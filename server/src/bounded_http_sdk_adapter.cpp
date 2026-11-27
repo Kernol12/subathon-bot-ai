@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "account_capture_erasure.hpp"
 #include "account_capture_identity.hpp"
+#include "session_ingress_fence.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
@@ -98,6 +99,7 @@ struct Core final : io::Producer, sdk::Sink {
     RawHooks hooks{};
     account_capture::detail::SecureErasure account_erasure;
     account_capture::Callbacks account_callbacks{};
+    ingress::Fence fence{}; // SESSION-010 S3: private request-start fence, cold only
     U64 connection_counter{}, http_listener_id{};
     Observation observation{};
     std::array<Route, 8> routes{};
@@ -335,6 +337,8 @@ struct Core final : io::Producer, sdk::Sink {
             }
             p.request_started = true;
             p.idle_deadline = 0;
+            if (fence.start && !p.native)
+                fence.start(fence.owner, p.index, p.capture_facts.connection, p.sequence);
         }
     }
     bool guard(PeerRecord &p, bool allow_committed = false) noexcept {
@@ -756,6 +760,7 @@ struct Factory {
     static Core &core(Foundation &f) noexcept { return *f.state_->core; }
     static StateRecord *state(const Peer &h) noexcept { return h.state_.get(); }
     static StateRecord *state(const Wake &h) noexcept { return h.state_.get(); }
+    static StateRecord *state(const Request &h) noexcept { return h.state_.get(); }
 };
 namespace {
 std::span<std::byte> PeerRecord::control_storage() noexcept {
@@ -1174,6 +1179,8 @@ void Core::owner_turn() noexcept {
             }
             p.revoked.store(true, std::memory_order_release);
             p.transport = nullptr;
+            if (fence.retired && !p.native)
+                fence.retired(fence.owner, p.index);
             if (p.attached_once) {
                 (void)callback([&] { callbacks.removed(callbacks.owner, p.context); });
             }
@@ -1807,6 +1814,34 @@ Result<std::unique_ptr<Foundation>> create(Limits l, std::span<const Route> rout
     } catch (...) {
         return Error::allocation_failure;
     }
+}
+
+U64 ingress::slots(Foundation &f) noexcept { return Factory::core(f).limits.peers; }
+Result<Done> ingress::install_fence(Foundation &f, Fence fence) noexcept {
+    auto &c = Factory::core(f);
+    if (std::this_thread::get_id() != c.creator)
+        return Error::wrong_thread;
+    if (fence.owner && (!fence.start || !fence.retired))
+        return Error::invalid_config;
+    if (c.registered || (fence.owner && c.fence.owner))
+        return Error::invalid_state;
+    c.fence = fence.owner ? fence : Fence{};
+    return Done{};
+}
+ingress::Disposition ingress::retire(Request &request) noexcept {
+    request.release_raw(); // terminates on a foreign thread, as Request::release_raw does
+    const auto *s = Factory::state(request);
+    if (!s)
+        return {};
+    auto &c = *s->core;
+    auto &p = *s->peer;
+    // Clean only for the same live sequence, raw retired with every wipe successful,
+    // no stop, quarantine, capture failure or terminal end other than a drained wire.
+    const bool clean = state_guard(s) == Error::unavailable && !p.raw_live && !p.quarantined &&
+                       !c.quarantine.load(std::memory_order_acquire) &&
+                       !c.stopping.load(std::memory_order_acquire) && !p.capture_failed &&
+                       !(p.has_end && p.end != End::drained);
+    return {p.capture_facts.connection, s->sequence, clean};
 }
 } // namespace subathon::server::bounded_http
 

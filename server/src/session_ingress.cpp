@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SESSION-010 S3 (#893) ingress binding. Order per request (contract r2 l.57-60):
+// start fence pins the current snapshot -> capture checks the registry, exact
+// registration and trust facts -> reference media/primitive checks -> one S1
+// preparation -> release retires raw and hands off only on a clean disposition.
+#include "session_ingress.hpp"
+
+#include "session_ingress_fence.hpp"
+
+#include <arpa/inet.h>
+#include <string_view>
+
+namespace subathon::server::session_ingress {
+namespace {
+using namespace std::literals;
+using session_policy::Facts;
+
+bool ascii_equal(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        auto x = a[i], y = b[i];
+        if (x >= 'A' && x <= 'Z')
+            x = static_cast<char>(x + 32);
+        if (y >= 'A' && y <= 'Z')
+            y = static_cast<char>(y + 32);
+        if (x != y)
+            return false;
+    }
+    return true;
+}
+
+// The admitted single-hop edge vector (#888 stock profile): one occurrence each.
+// Any other count, a `Forwarded` field or a different value is not proven.
+struct Vector {
+    unsigned host = 0, via = 0, proto = 0, forwarded_host = 0, forwarded_for = 0, forwarded = 0;
+    bool values = true;
+};
+
+// Field occurrences resolved into the arena; empty on any out-of-bounds record.
+struct Fields {
+    std::array<AccountHeaderView, 64> views{};
+    std::size_t count = 0;
+    bh::U64 projection = 0;
+    bool valid = false;
+};
+Fields resolve(const bh::RequestView &r) noexcept {
+    Fields out;
+    out.projection = r.method.size() + r.escaped_target.size() + 12 + 2;
+    if (r.fields.size() > out.views.size())
+        return out;
+    const auto *arena = reinterpret_cast<const char *>(r.arena.data());
+    for (const auto &f : r.fields) {
+        if (bh::U64(f.name) + f.name_size > r.arena.size() ||
+            bh::U64(f.value) + f.value_size > r.arena.size())
+            return out;
+        out.views[out.count++] = {{arena + f.name, f.name_size}, {arena + f.value, f.value_size}};
+        out.projection += f.name_size + f.value_size + 4;
+    }
+    out.valid = true;
+    return out;
+}
+
+bool numeric_address(std::string_view value) noexcept {
+    std::array<char, 46> text{};
+    std::array<unsigned char, 16> bytes{};
+    if (value.empty() || value.size() >= text.size())
+        return false;
+    std::copy(value.begin(), value.end(), text.begin());
+    return ::inet_pton(AF_INET, text.data(), bytes.data()) == 1 ||
+           ::inet_pton(AF_INET6, text.data(), bytes.data()) == 1;
+}
+
+// Exact registration and trust facts of the pinned snapshot (r2 l.45-47).
+bool bound(const Facts &f, std::span<const std::pair<std::string, std::string>> routes,
+           const ac::CaptureView &view, const Fields &fields) noexcept {
+    const auto &r = view.request;
+    const auto &n = view.native;
+    if (f.listener != n.listener || f.routes.size() != routes.size() ||
+        r.route_index >= routes.size() || routes[r.route_index].first != r.method ||
+        routes[r.route_index].second != r.escaped_target || r.method != "GET"sv)
+        return false;
+    for (std::size_t i = 0; i < routes.size(); ++i)
+        if (f.routes[i].method != routes[i].first || f.routes[i].target != routes[i].second)
+            return false;
+    const std::string_view peer(n.peer_address.data());
+    bool listed = false;
+    for (const auto &p : f.peers)
+        listed |= p == peer;
+    if (!listed || f.address != peer || f.mode != Facts::Mode::proxied || !f.forwarded_metadata ||
+        !f.origin.starts_with("https://"sv))
+        return false;
+    const auto authority = std::string_view(f.origin).substr(8);
+    Vector v;
+    for (std::size_t i = 0; i < fields.count; ++i) {
+        const auto [name, value] = fields.views[i];
+        if (ascii_equal(name, "host"))
+            ++v.host, v.values &= ascii_equal(value, authority);
+        else if (ascii_equal(name, "via"))
+            ++v.via, v.values &= value == "1.1 Caddy"sv;
+        else if (ascii_equal(name, "x-forwarded-proto"))
+            ++v.proto, v.values &= value == "https"sv;
+        else if (ascii_equal(name, "x-forwarded-host"))
+            ++v.forwarded_host, v.values &= ascii_equal(value, authority);
+        else if (ascii_equal(name, "x-forwarded-for"))
+            ++v.forwarded_for, v.values &= numeric_address(value);
+        else if (ascii_equal(name, "forwarded"))
+            ++v.forwarded;
+    }
+    return v.values && v.host == 1 && v.via == 1 && v.proto == 1 && v.forwarded_host == 1 &&
+           v.forwarded_for == 1 && v.forwarded == 0;
+}
+
+// Reference GET media then primitive checks (r2 l.111, R2 order 415 before 400).
+std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields &fields) noexcept {
+    unsigned encodings = 0;
+    bool identity = true;
+    for (std::size_t i = 0; i < fields.count; ++i)
+        if (ascii_equal(fields.views[i].name, "content-encoding"))
+            ++encodings, identity &= ascii_equal(fields.views[i].value, "identity");
+    if (encodings > 1 || !identity)
+        return ReferenceRefusal::unsupported_media;
+    if (!r.body.empty())
+        return ReferenceRefusal::invalid_primitive;
+    return std::nullopt;
+}
+
+// One synchronous source read over the scoped views; any later read is unavailable.
+class Source final : public AccountIngressSource {
+  public:
+    Source(const Facts &facts, std::string_view reference, std::string_view method,
+           const Fields &fields) noexcept
+        : facts_(facts),
+          view_{method, facts.origin, reference, {fields.views.data(), fields.count}} {}
+    AccountIngressRead read_current(const AccountTransportLimits &limits) override {
+        if (std::exchange(read_, true) || !(limits == facts_.limits))
+            return AccountIngressUnavailable{};
+        return view_;
+    }
+
+  private:
+    const Facts &facts_;
+    AccountIngressView view_;
+    bool read_ = false;
+};
+
+// Exactly one registry entry for `id`, carrying the running hash (893.3).
+bool admitted(std::span<const std::pair<session_policy::Identity, Sha256>> entries,
+              session_policy::Identity id, const Sha256 &running) noexcept {
+    unsigned matches = 0;
+    bool equal = false;
+    for (const auto &[entry, hash] : entries)
+        if (entry == id)
+            ++matches, equal = hash == running;
+    return matches == 1 && equal;
+}
+} // namespace
+
+std::unique_ptr<Binding> Binding::install(bh::Foundation &foundation,
+                                          std::span<const bh::Route> routes,
+                                          AdmittedRegistry registry) {
+    std::unique_ptr<Binding> binding;
+    try {
+        if (routes.empty())
+            return {};
+        binding.reset(new Binding);
+        for (const auto &r : routes)
+            binding->routes_.emplace_back(r.method, r.target);
+        binding->registry_ = std::move(registry);
+        binding->scopes_.resize(bh::ingress::slots(foundation));
+    } catch (...) {
+        return {};
+    }
+    if (!std::holds_alternative<bh::Done>(
+            bh::ingress::install_fence(foundation, {binding.get(), start, retired})))
+        return {};
+    if (!std::holds_alternative<bh::Done>(ac::install(foundation, {binding.get(), capture}))) {
+        (void)bh::ingress::install_fence(foundation, {}); // cold unwind, nothing dangles
+        return {};
+    }
+    return binding;
+}
+
+void Binding::publish(session_policy::Pin pin) noexcept { current_.store(std::move(pin)); }
+void Binding::suspend() noexcept { current_.store(nullptr); }
+
+void Binding::start(void *owner, bh::U64 slot, bh::U64 connection, bh::U64 sequence) noexcept {
+    auto &b = *static_cast<Binding *>(owner);
+    if (slot >= b.scopes_.size())
+        return;
+    auto &s = b.scopes_[slot];
+    s.live = true;
+    s.connection = connection;
+    s.sequence = sequence;
+    s.pin = b.current_.load(); // null while unpublished or suspended
+    s.handoff.reset();
+}
+void Binding::retired(void *owner, bh::U64 slot) noexcept {
+    auto &b = *static_cast<Binding *>(owner);
+    if (slot >= b.scopes_.size())
+        return;
+    auto &s = b.scopes_[slot];
+    s.live = false;
+    s.pin.reset();
+    s.handoff.reset();
+}
+Binding::Scope *Binding::find(bh::U64 connection, bh::U64 sequence) noexcept {
+    for (auto &s : scopes_)
+        if (s.live && s.connection == connection && s.sequence == sequence)
+            return &s;
+    return nullptr;
+}
+
+void Binding::capture(void *owner, ac::CaptureLease lease) {
+    // A refused visit leaves no handoff; the lease is revoked when capture returns.
+    (void)lease.with_capture(owner, visit);
+}
+void Binding::visit(void *owner, ac::CaptureView view) {
+    auto &b = *static_cast<Binding *>(owner);
+    const auto &n = view.native;
+    auto *scope = b.find(n.connection, n.request_sequence);
+    if (!scope) // no request-start scope: absent association, nothing to hand off
+        return;
+    const auto fields = resolve(view.request);
+    Handoff h{AccountTransportResult{AccountTransportFailure::ingress_unavailable},
+              {scope->pin, n.listener, n.connection, n.request_sequence, n.peer_address,
+               n.peer_port, view.request.fields.size(), fields.projection}};
+    if (const auto &pin = scope->pin) {
+        const auto &f = pin->facts;
+        if (!admitted(b.registry_.artifacts, f.native_artifact, n.artifact_sha256) ||
+            !admitted(b.registry_.profiles, f.profile, n.profile_sha256))
+            return; // unadmitted running artifact/profile: no handoff (893.3)
+        if (fields.valid && bound(f, b.routes_, view, fields)) {
+            if (const auto refusal = reference(view.request, fields)) {
+                h.outcome = *refusal;
+            } else {
+                Source source(f, pin->reference, view.request.method, fields);
+                h.outcome = prepare_account_transport(
+                    source, f.routes[view.request.route_index].purpose, f.limits);
+            }
+        }
+    }
+    scope->handoff = std::move(h);
+}
+
+std::optional<Handoff> Binding::release(bh::Request &request) noexcept {
+    const auto disposition = bh::ingress::retire(request);
+    auto *scope = find(disposition.connection, disposition.sequence);
+    if (!scope)
+        return std::nullopt;
+    auto handoff = std::exchange(scope->handoff, std::nullopt);
+    scope->live = false; // revoke before any publication of the result
+    scope->pin.reset();
+    if (!disposition.clean)
+        return std::nullopt;
+    return handoff;
+}
+} // namespace subathon::server::session_ingress
