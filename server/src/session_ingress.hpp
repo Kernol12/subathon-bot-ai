@@ -53,6 +53,11 @@ struct Handoff {
 // pointing at it until then.
 class Binding {
   public:
+    // Implements only the single #888 stock Caddy forwarding grammar, proxied mode;
+    // direct and unspecified modes are refused. It does not resolve S2's opaque
+    // Facts::forwarding_grammar, Facts::foundation or Facts::native_abi ids: host
+    // composition (#894) must pair them with this binding or refuse.
+    //
     // Cold only, on the creator thread before bh::register_listeners. Installs the
     // #591 account capture and a private request-start fence on the same Foundation.
     // `routes` is the exact table given to bh::create; the native route index is
