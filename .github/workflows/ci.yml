@@ -1249,7 +1249,9 @@ jobs:
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
             -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
             -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0 \
-            -DSUBATHON_BUILD_API_023_HOST_CONSUMER_TESTS=ON
+            -DSUBATHON_BUILD_API_023_HOST_CONSUMER_TESTS=ON \
+            -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
+            -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --parallel 2
       - name: Verify the shared SDK seal is unchanged after the host baseline build
         # The host consumers reuse the bounded successor prepared, sealed and
@@ -1318,6 +1320,29 @@ jobs:
                   raise SystemExit("Host baseline results must not be rewritten")
           print(json.dumps(selected, indent=2))
           PYTHON
+      - name: Verify and run all 28 startup custody cases
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import subprocess
+
+          data = json.loads(subprocess.check_output(
+              ["ctest", "--preset", "api-host-native-debug", "-L", "^startup-custody$",
+               "--show-only=json-v1"], text=True))
+          cases = data["tests"]
+          if len(cases) != 28 or len({case["name"] for case in cases}) != 28:
+              raise SystemExit("Expected exactly 28 distinct startup custody tests")
+          for case in cases:
+              props = {item["name"]: item["value"] for item in case["properties"]}
+              if (not {"startup-custody", "acceptance", "server"}.issubset(props.get("LABELS", []))
+                      or "intentional-red" in props.get("LABELS", [])
+                      or props.get("DISABLED") or props.get("WILL_FAIL")
+                      or any(key.startswith("SKIP_") or key in {
+                          "PASS_REGULAR_EXPRESSION", "FAIL_REGULAR_EXPRESSION"
+                      } for key in props)):
+                  raise SystemExit("Startup custody requires ordinary acceptance semantics")
+          PYTHON
+          ctest --preset api-host-native-debug -L '^startup-custody$' --no-tests=error --output-on-failure
       - name: Check existing infrastructure and tooling
         run: ctest --preset api-host-native-debug -L '^scaffold$' --no-tests=error --verbose
       # Apart from the API-023 Host consumer selectors above, no host consumer is
