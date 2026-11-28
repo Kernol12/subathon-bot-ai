@@ -1262,6 +1262,8 @@ jobs:
       - name: Configure and compile both enabled host baselines
         run: |
           cmake --preset api-host-native-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
+            -DSUBATHON_ACCEPTANCE_SUITES="api-host-native;account-capture" \
+            -DSUBATHON_BUILD_SESSION_HOST_S4_TESTS=ON \
             -DSUBATHON_DROGON_ROOT="$RUNNER_TEMP/bounded-http-foundation/sdk" \
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
             -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
@@ -1291,6 +1293,17 @@ jobs:
               raise SystemExit("The shared SDK identity changed after it was sealed")
           print("Shared SDK seal unchanged")
           PYTHON
+      - name: Run required-success SESSION-010 S4 Host composition acceptance
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^session-010-s4$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 28 || { echo "Expected exactly 28 SESSION-010 S4 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-023 Host fatal consumer acceptance
         run: ctest --preset api-host-native-debug -L '^api-023-host-consumer$' --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
