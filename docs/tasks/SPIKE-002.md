@@ -79,7 +79,7 @@ these provider results unclassified until verified.
 On 28 November 2026, one owner-authorized run used an installation-owned,
 registered public Twitch app and a dedicated test account. The harness requested
 no scopes and used no client secret. It waited for confirmed consent before
-polling. The installation talked directly to Twitch throughout.
+polling.
 
 | Operation | Observed result |
 | --- | --- |
