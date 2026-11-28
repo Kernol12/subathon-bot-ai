@@ -211,6 +211,7 @@ void check_bounds(const DisposableFile &donor, const BoundCase &test) {
                     QFileInfo(file.path() + "-shm").size() == recognition_shm_bytes &&
                     !QFileInfo::exists(file.path() + "-journal"),
                 "One WAL-index page, empty WAL and no rollback journal at the ordinary entry");
+        const auto settings = owner_settings(writer);
         // Normal open selects WAL. Seal after that transition so refusals
         // compare against the bytes at the actual admission boundary.
         before = file.seal();
@@ -229,7 +230,7 @@ void check_bounds(const DisposableFile &donor, const BoundCase &test) {
                     "Ordinary owner delivers the bounds result");
             // r8 ORACLES: a permitting row also reads back the restored owner.
             if (test.permit)
-                require_restored_owner(writer);
+                require_restored_owner(writer, settings);
         }
     }
     if (inert) {

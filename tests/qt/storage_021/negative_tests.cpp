@@ -46,6 +46,7 @@ struct NegativeRun {
         : witness(authenticate(donor)), specimen(file.path(), phase) {
         require(writer.open(file.path(), setup_profile) == StorageError::none,
                 "Open the real writer");
+        settings = owner_settings(writer);
         before = cancelled_main_bytes(file.path());
         auto lease = V23RebuildAccess::acquire(writer);
         result = collect_migration<MigrationResult>([&](auto done) {
@@ -71,6 +72,7 @@ struct NegativeRun {
     V23NegativeSpecimen specimen;
     SqliteWriter writer;
     QByteArray before;
+    QList<SqlRows> settings; // owner TEMP and spill values before the run
     MigrationResult result;
 };
 
@@ -125,7 +127,7 @@ void require_reopened_v22(NegativeRun &run) {
     SqliteWriter reopened;
     require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
             "Normal reopen after the refused rebuild");
-    require_restored_owner(reopened);
+    require_restored_owner(reopened, run.settings);
     shutdown_writer(reopened);
     expect_rows(read_stopped(run.file, select_history, 24), expected_history(22),
                 "The durable history is exactly v22");
@@ -157,7 +159,7 @@ void busy_contender(const QString &donor) {
     require(cancelled_main_bytes(run.file.path()) == run.before &&
                 !QFileInfo::exists(run.file.path() + "-journal"),
             "The refused run wrote nothing to the main file");
-    require_restored_owner(run.writer);
+    require_restored_owner(run.writer, run.settings);
     require_reopened_v22(run);
 }
 
@@ -172,11 +174,9 @@ void off_readback(const QString &donor) {
     require(!sql.contains("BEGIN IMMEDIATE") && sql.value(at + 1) == "PRAGMA foreign_keys=ON" &&
                 sql.value(at + 2) == "PRAGMA foreign_keys",
             "Restoration starts with FK ON and its readback, without a transaction");
-    // r8 permits restoration or quarantine; prove whichever occurred.
-    if (run.specimen.foreign_keys_restored)
-        require_restored_owner(run.writer);
-    else
-        require_retired(run.writer);
+    // The fixture faults only the OFF readback, so FK ON reads back and the owner restores.
+    require(run.specimen.foreign_keys_restored, "FK ON read back after the OFF readback fault");
+    require_restored_owner(run.writer, run.settings);
     require_reopened_v22(run);
 }
 
@@ -235,7 +235,7 @@ void committed_restore_failure(const QString &donor) {
     SqliteWriter reopened;
     require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
             "Independent normal reopen");
-    require_restored_owner(reopened);
+    require_restored_owner(reopened, run.settings);
     shutdown_writer(reopened);
     authenticate_stopped_v23(run.file);
     expect_v23_inspection(run.file, MigrationReason::none);

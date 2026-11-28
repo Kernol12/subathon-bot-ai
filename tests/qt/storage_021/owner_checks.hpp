@@ -83,19 +83,41 @@ inline QByteArray cancelled_main_bytes(const QString &path) {
     return bytes;
 }
 
-inline void require_restored_owner(SqliteWriter &writer) {
+// Runs read-only PRAGMAs on the owner's connection and returns one row set each.
+inline QList<SqlRows> owner_pragmas(SqliteWriter &writer, const WriteBatch &pragmas) {
     auto observed = std::make_shared<std::optional<WriteResult>>();
-    require(writer.enqueue({{"PRAGMA journal_mode", {}}, {"PRAGMA foreign_keys", {}}},
-                           [observed](auto result) { *observed = std::move(result); }) ==
+    require(writer.enqueue(pragmas, [observed](auto result) { *observed = std::move(result); }) ==
                 StorageError::none,
-            "Released owner admits read-only PRAGMA checks");
+            "Owner admits read-only PRAGMA checks");
     require(QTest::qWaitFor([observed] { return observed->has_value(); }, 10000),
-            "Owner delivers restored PRAGMA values");
+            "Owner delivers PRAGMA values");
     const auto &result = observed->value();
-    require(result.error == StorageError::none && result.rows.size() == 2,
-            "Owner completed both PRAGMA checks");
-    expect_rows(result.rows[0], {{QString("wal")}}, "Restored owner journal_mode");
-    expect_rows(result.rows[1], {{integer(1)}}, "Restored owner foreign_keys");
+    require(result.error == StorageError::none && result.rows.size() == pragmas.size(),
+            "Owner completed every PRAGMA check");
+    return result.rows;
+}
+
+// The owner admits only four diagnostic PRAGMAs, so TEMP and spill are read
+// through SQLite's pragma table-valued functions on the same connection.
+inline const WriteBatch settings_reads{{"SELECT * FROM pragma_temp_store", {}},
+                                       {"SELECT * FROM pragma_cache_spill('main')", {}}};
+
+// The owner's TEMP and spill settings. Read before a run; the restored owner
+// must report the same values afterwards.
+inline QList<SqlRows> owner_settings(SqliteWriter &writer) {
+    auto rows = owner_pragmas(writer, settings_reads);
+    require(rows[0].size() == 1 && rows[1].size() == 1, "Owner reports one TEMP and one spill row");
+    return rows;
+}
+
+inline void require_restored_owner(SqliteWriter &writer, const QList<SqlRows> &settings) {
+    const auto rows =
+        owner_pragmas(writer, WriteBatch{{"PRAGMA journal_mode", {}}, {"PRAGMA foreign_keys", {}}} +
+                                  settings_reads);
+    expect_rows(rows[0], {{QString("wal")}}, "Restored owner journal_mode");
+    expect_rows(rows[1], {{integer(1)}}, "Restored owner foreign_keys");
+    expect_rows(rows[2], settings.value(0), "Restored owner temp_store equals its pre-run value");
+    expect_rows(rows[3], settings.value(1), "Restored owner cache_spill equals its pre-run value");
 }
 
 // A quarantined owner admits no further statement on its retired connection.

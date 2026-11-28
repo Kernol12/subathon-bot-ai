@@ -108,6 +108,7 @@ class Fixture final {
         if (scan_control)
             verify_scan_donor(file);
         open(writer);
+        settings = owner_settings(writer);
     }
 
     void open(SqliteWriter &owner) const {
@@ -149,6 +150,7 @@ class Fixture final {
     DisposableFile file;
     V22PreOpenWitness witness;
     SqliteWriter writer;
+    QList<SqlRows> settings; // owner TEMP and spill values before any run
 };
 
 void commit_v23(Fixture &f, V23RebuildBudget budget = {}) {
@@ -733,7 +735,7 @@ void cancel_before_begin(Fixture &f, V23StoppedWriterLease lease, Ops02UpdateHol
     {
         auto replacement = f.reserve();
     }
-    require_restored_owner(f.writer);
+    require_restored_owner(f.writer, f.settings);
 }
 
 // After a writer stops, the stopped store is exactly the authentic v22 predecessor.
@@ -777,7 +779,7 @@ void cancel_in_transaction(Fixture &f, MigrationCheckpoint checkpoint, qsizetype
     {
         auto replacement = f.reserve();
     }
-    require_restored_owner(f.writer);
+    require_restored_owner(f.writer, f.settings);
     shutdown_writer(f.writer);
     require_stopped_v22(f.file);
 }
@@ -808,7 +810,7 @@ void lost_acknowledgement(Fixture &f, bool commit) {
     shutdown_writer(f.writer);
     SqliteWriter reopened;
     f.open(reopened);
-    require_restored_owner(reopened);
+    require_restored_owner(reopened, f.settings);
     shutdown_writer(reopened);
     if (commit)
         authenticate_stopped_v23(f.file);
@@ -864,7 +866,7 @@ void scan_budget(Fixture &f, bool exact_fit) {
     }
 
     budget.scan_pages = 20'479;
-    require_restored_owner(f.writer);
+    require_restored_owner(f.writer, f.settings);
     const auto before = f.file_state();
     auto checkpoints = std::make_shared<QList<MigrationCheckpoint>>();
     auto completions = std::make_shared<QList<MigrationResult>>();
@@ -893,7 +895,7 @@ void scan_budget(Fixture &f, bool exact_fit) {
     {
         auto replacement = f.reserve();
     }
-    require_restored_owner(f.writer);
+    require_restored_owner(f.writer, f.settings);
 }
 
 enum class OrdinaryCase { advance, changed_starts, changed_prefix, caller_id, inspect };
