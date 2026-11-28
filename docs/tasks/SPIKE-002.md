@@ -74,7 +74,29 @@ these provider results unclassified until verified.
 
 [Twitch token validation](https://dev.twitch.tv/docs/authentication/validate-tokens/)
 
-No app was registered, no device flow or token exchange ran, and no Twitch
-API operation was attempted. Live feasibility and the public route's full MVP
-operation coverage remain unverified. Any live experiment requires separate
-owner approval.
+## Observed public-client feasibility
+
+On 28 November 2026, one owner-authorized run used an installation-owned,
+registered public Twitch app and a dedicated test account. The harness requested
+no scopes and used no client secret. It waited for confirmed consent before
+polling. The installation talked directly to Twitch throughout.
+
+| Operation | Observed result |
+| --- | --- |
+| Device-code request and token exchange | HTTP 200 for each. |
+| Initial token validation | HTTP 200. Client and account matched, no scopes, 15,356 seconds until expiry. |
+| Helix Get Users | HTTP 200. The returned account matched the validated identity. |
+| Single refresh and replacement validation | HTTP 200 for each. Same client and account, no scopes, 15,121 seconds until expiry. |
+| EventSub WebSocket | Welcome received. One no-scope `channel.update` v2 subscription returned HTTP 202 and was enabled. The socket closed. |
+| Access-token revocation | HTTP 200 for both access tokens. The owner then disconnected the app and deleted its registration. |
+
+The result establishes feasibility for this registered public client and these
+user-token operations. Registration-free onboarding, confidential-client
+authorization, broadcaster and bot grants, chat, webhook/app-token operations,
+separate OIDC sign-in, and restart or lost-response refresh recovery still
+need their own evidence. The proposed offline cases above have yet to be run
+as connector tests. Any further live experiment requires a new registration
+and separate owner approval.
+
+[Redacted live result](https://github.com/Kernol12/subathon-bot-ai/issues/166#issuecomment-7245804182) ·
+[Cleanup confirmation](https://github.com/Kernol12/subathon-bot-ai/issues/166#issuecomment-7245853179)
