@@ -213,10 +213,10 @@ when all its commits are in `main`, no worktree or session uses it and no open o
 parked PR or pending stage needs it, removes a worktree only when no session or
 pending stage uses it and it holds no uncommitted or unpushed work, and never forces
 a deletion or a removal. A worktree also stays when it holds unmerged work, when an
-open or parked PR needs it, or when it holds material that the checkpoint or the
-workflow requires to be kept. What does not meet these conditions stays and is
-reported. The `main` branch and the primary checkout are never removed. Any other
-deletion still needs my own request, and this grants nothing else.
+open or parked PR or a pending stage needs it, or when it holds material that the
+checkpoint or the workflow requires to be kept. What does not meet these conditions
+stays and is reported. The `main` branch and the primary checkout are never removed.
+Any other deletion still needs my own request, and this grants nothing else.
 
 ## Commands
 
