@@ -11,7 +11,7 @@
      # set(BUILD_EXAMPLES FALSE)
 --- /dev/null
 +++ b/lib/inc/drogon/BoundedHttp.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,78 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
 +#include <array>
@@ -58,6 +58,7 @@
 +    static InstallFailure install_failure() noexcept;
 +    static bool discard(trantor::bounded_io::Producer&) noexcept;
 +    static bool listener(HttpAppFramework &, Endpoint, trantor::bounded_io::Role) noexcept;
++    static bool before_listen(HttpAppFramework &, trantor::bounded_io::ListenCallback) noexcept;
 +    static bool stop_acceptors() noexcept;
 +    static void poll() noexcept;
 +    static bool bind_wake(trantor::bounded_io::Producer &, int fd) noexcept;
@@ -113,7 +114,7 @@
  };
 --- /dev/null
 +++ b/lib/src/BoundedHttp.cc
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,176 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "BoundedHttpInternal.h"
 +#include "HttpAppFrameworkImpl.h"
@@ -282,6 +283,13 @@
 +bool Runtime::arm_first_wire() noexcept { return producer && !bound_loop && trantor::bounded_io::arm_wire_gate(); }
 +bool Runtime::wire_held() noexcept { auto *loop=bound_loop.load(std::memory_order_acquire); return loop && loop->isInLoopThread() && trantor::bounded_io::wire_held(); }
 +bool Runtime::release_wire() noexcept { auto *loop=bound_loop.load(std::memory_order_acquire); return loop && loop->isInLoopThread() && trantor::bounded_io::release_wire_gate(); }
++bool Runtime::before_listen(HttpAppFramework &app,trantor::bounded_io::ListenCallback cb) noexcept {
++    if(!producer || &app!=&drogon::app() || app.isRunning() || !cb) return false;
++    auto &slot=static_cast<HttpAppFrameworkImpl&>(app).listenerManagerPtr_->boundedListenCallback_;
++    if(slot) return false;
++    slot=std::move(cb);
++    return true;
++}
 +}
 --- /dev/null
 +++ b/lib/src/BoundedHttpInternal.h
@@ -995,12 +1003,15 @@
 
      ~HttpServer();
 
-@@ -43,6 +46,8 @@
+@@ -43,6 +46,11 @@
      }
 
      void start();
 +    bool boundedStopAccepting() noexcept { return server_.boundedStopAccepting(); }
 +    void boundedPoll() noexcept { server_.boundedPoll(); }
++    void setBoundedListenCallback(trantor::bounded_io::ListenCallback cb) {
++        server_.setBoundedListenCallback(std::move(cb));
++    }
      void stop();
 
      void enableSSL(trantor::TLSPolicyPtr policy)
@@ -1069,12 +1080,14 @@
              {
                  DrogonFileLocker lock;
                  // Check whether the port is in use.
-@@ -112,7 +130,7 @@
+@@ -112,7 +130,9 @@
                  std::make_shared<HttpServer>(ioLoops[i],
                                               listenAddress,
                                               "drogon",
 -                                             listener.nativeProfile_);
 +                                             listener.nativeProfile_, listener.bounded_, listener.role_);
++            if (listener.bounded_ && boundedListenCallback_)
++                serverPtr->setBoundedListenCallback(boundedListenCallback_);
              if (beforeListenSetSockOptCallback_)
              {
                  serverPtr->setBeforeListenSockOptCallback(
@@ -1116,11 +1129,12 @@
      std::vector<trantor::InetAddress> getListeners() const;
      void createListeners(
          const std::string &globalCertFile,
-@@ -71,6 +75,7 @@
+@@ -71,6 +75,8 @@
      void reloadSSLFiles();
 
    private:
 +    friend class bounded_http_sdk::Runtime;
++    trantor::bounded_io::ListenCallback boundedListenCallback_;
      struct ListenerInfo
      {
          ListenerInfo(

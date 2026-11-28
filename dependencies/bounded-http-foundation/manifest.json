@@ -30,12 +30,12 @@
     {
       "file": "0003-trantor-bounded-http.patch",
       "apply_at": "trantor",
-      "sha256": "08249407fe9fa4a95860152d657ed2c440e74305561d0cd925a05d5eab28e5a4"
+      "sha256": "7d4fec4b32b22ee61ab718170ef0697adc18008c567e6d025fc5b044b0bc5dba"
     },
     {
       "file": "0004-drogon-bounded-http.patch",
       "apply_at": "drogon",
-      "sha256": "cfe4f4545094a5fe7531bfd9660e57330a14119ade8be5236d110297a19ef0ea"
+      "sha256": "1baad2117cd08b53129a2ad04f07f30e1a4ce0d7b1d96785ea4af0d399496a0a"
     },
     {
       "file": "0005-native-source-binding.patch",

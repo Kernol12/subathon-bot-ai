@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "api_host_internal.hpp"
+#include "startup_custody.hpp"
 #include <QMetaObject>
 #include <QObject>
 #include <algorithm>
@@ -22,6 +23,35 @@ namespace subathon::server::api_host {
 namespace {
 namespace bh = bounded_http;
 namespace fs = std::filesystem;
+namespace sc = startup_custody;
+
+struct ListenerSocket {
+    int fd;
+    const std::string &configured;
+
+    sc::SocketEndpoint endpoint() const {
+        sockaddr_storage storage{};
+        socklen_t bytes = sizeof(storage);
+        if (::getsockname(fd, reinterpret_cast<sockaddr *>(&storage), &bytes) ||
+            (storage.ss_family != AF_INET && storage.ss_family != AF_INET6))
+            return {};
+        const auto actual = storage.ss_family == AF_INET6
+            ? trantor::InetAddress(*reinterpret_cast<const sockaddr_in6 *>(&storage))
+            : trantor::InetAddress(*reinterpret_cast<const sockaddr_in *>(&storage));
+        const trantor::InetAddress expected(configured, 0, configured.find(':') != std::string::npos);
+        if (actual.family() != expected.family() || actual.toIp() != expected.toIp())
+            return {};
+        return {configured, actual.toPort()};
+    }
+
+    bool verify_options() const {
+        int zero = 0, reuse = 0, address = 0;
+        socklen_t length = sizeof(int);
+        return !::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &zero, sizeof(zero)) &&
+               !::getsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, &length) && !reuse &&
+               !::getsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &address, &length) && address == 1;
+    }
+};
 template <class T> bool ok(const bh::Result<T> &r) { return std::holds_alternative<T>(r); }
 struct ConnectionRecord {
     const void *identity = nullptr;
@@ -57,8 +87,10 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     trantor::TimerId native_close_timer_ = trantor::InvalidTimerId; // IO0 only
     StopDeadline native_drain_{};
     std::optional<std::uint64_t> native_close_time_;
-    ListenerEndpoints endpoints_{};
-    std::atomic<unsigned> socket_count_{0};
+    std::unique_ptr<sc::Custody> custody_;
+    inline static std::atomic<sc::Startup> next_startup_{1};
+    const sc::Startup startup_id_ = next_startup_.fetch_add(1);
+    bool network_drained_ = false; // IO0 only
     bool native_first_ = false;
     struct Life {
         std::atomic<DrogonTransport *> target{nullptr};
@@ -241,8 +273,51 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     }
     static void drained(void *owner) {
         auto &s = self(owner);
-        s.drained_.store(true, std::memory_order_release);
-        drogon::app().quit(); // after actual socket/acceptor/callback drain, never signal handler
+        s.network_drained_ = true;
+        s.try_finish_io();
+    }
+    void try_finish_io() {
+        if (network_drained_ && custody_->acknowledge(startup_id_, sc::Party::io) &&
+            !drained_.exchange(true))
+            drogon::app().quit(); // Preserve the network drain → quit order.
+    }
+    void publish(sc::Startup identity, bool handoff) {
+        const auto turn = custody_->publish(identity, handoff);
+        if (turn == sc::Turn::terminal)
+            std::_Exit(1);
+        if (turn == sc::Turn::accepted) {
+            auto life = life_;
+            QMetaObject::invokeMethod(&owner_, [life, identity] {
+                auto *s = life->target.load();
+                if (!s)
+                    return;
+                auto record = s->custody_->admit_observer(identity);
+                if (!record)
+                    return;
+                ListenerEndpoints endpoints{};
+                const auto &app = record->application.binding;
+                std::copy(app.address.begin(), app.address.end(), endpoints.address.begin());
+                std::copy(record->scratch_root.begin(), record->scratch_root.end(),
+                          endpoints.scratch_root.begin());
+                endpoints.port = app.port;
+                endpoints.http_port = record->overlay.binding.port;
+                endpoints.native_socket_options = record->application.options_verified;
+                endpoints.http_socket_options = record->overlay.options_verified;
+                bool available = true;
+                try {
+                    if (s->observer_)
+                        s->observer_(endpoints);
+                } catch (...) {
+                    available = false;
+                }
+                s->custody_->release_observer(identity);
+                if (available)
+                    s->startup_(StartAccepted{});
+                else
+                    s->startup_(Failure::unavailable);
+            }, Qt::QueuedConnection);
+        }
+        try_finish_io();
     }
     static void opened(void *owner, void *context, const native_ws::Connection &c) {
         auto &s = self(owner);
@@ -344,18 +419,21 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         refusal->setStatusCode(drogon::k400BadRequest);
         refusal->addHeader("Connection", "close");
         app.registerSyncAdvice(
-            [life, refusal](const drogon::HttpRequestPtr &request) -> drogon::HttpResponsePtr {
+            [life, refusal, identity = startup_id_](const drogon::HttpRequestPtr &request) -> drogon::HttpResponsePtr {
                 auto *transport = life->target.load();
                 if (!transport || transport->stopping_.load())
                     return refusal;
                 const auto &path = request->getOriginalPath();
                 if (path != request->path() || !request->query().empty())
                     return refusal;
-                const bool native = request->localAddr().toPort() == transport->endpoints_.port;
+                const auto port = request->localAddr().toPort();
+                const bool native = transport->custody_->route(identity, sc::Role::application, port) ==
+                                    sc::Route::use_existing_predicates;
                 if (native)
                     return request->method() == drogon::Get && path == "/api-host/ws" ? nullptr
                                                                                       : refusal;
-                if (request->localAddr().toPort() != transport->endpoints_.http_port ||
+                if (transport->custody_->route(identity, sc::Role::overlay, port) !=
+                        sc::Route::use_existing_predicates ||
                     request->method() != drogon::Post)
                     return refusal;
                 if (path != "/api-host/diagnostic" && path != "/api-host/installation" &&
@@ -367,29 +445,40 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                         return refusal;
                 return nullptr;
             });
-        app.setBeforeListenSockOptCallback([life](int fd) {
-            auto *s = life->target.load(std::memory_order_acquire);
-            if (!s)
-                std::_Exit(1);
-            int zero = 0, reuse = 0, address = 0;
-            socklen_t length = sizeof(int);
-            if (::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &zero, sizeof(zero)) ||
-                ::getsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, &length) || reuse ||
-                ::getsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &address, &length) || address != 1)
-                std::_Exit(1);
-            const auto index = s->socket_count_.fetch_add(1);
-            if (index >= 2)
-                std::_Exit(1);
-            const bool native = s->native_first_ ? index == 0 : index == 1;
-            (native ? s->endpoints_.native_socket_options : s->endpoints_.http_socket_options) = 1;
-        });
-        // Existing SDK registration supplies the same bounded two-listener path;
-        // order fixed endpoints first so an ephemeral bind cannot consume one.
         namespace sdk = drogon::bounded_http_sdk;
         namespace io = trantor::bounded_io;
-        sdk::Endpoint native_endpoint{endpoints_.address, options_.port},
-            http_endpoint{endpoints_.address, options_.http_port};
         native_first_ = options_.port && !options_.http_port;
+        const sc::Binding native{sc::Role::application, options_.address, options_.port};
+        const sc::Binding http{sc::Role::overlay, options_.address, options_.http_port};
+        custody_ = std::make_unique<sc::Custody>(startup_id_,
+            std::array<sc::Registration, 2>{{
+                {sc::Acceptor::first, native_first_ ? native : http},
+                {sc::Acceptor::second, native_first_ ? http : native},
+            }}, scratch_);
+        std::array<char, 46> address{};
+        std::copy(options_.address.begin(), options_.address.end(), address.begin());
+        sdk::Endpoint native_endpoint{address, options_.port}, http_endpoint{address, options_.http_port};
+        if (!sdk::Runtime::before_listen(app, [life, identity = startup_id_](io::Role role, int fd) {
+                auto *s = life->target.load(std::memory_order_acquire);
+                if (!s || (role != io::Role::native && role != io::Role::http))
+                    std::_Exit(1);
+                const bool is_native = role == io::Role::native;
+                const auto owner_role = is_native ? sc::Role::application : sc::Role::overlay;
+                const auto acceptor = is_native == s->native_first_ ? sc::Acceptor::first : sc::Acceptor::second;
+                const auto turn = s->custody_->socket_options(identity, acceptor, owner_role,
+                                                               ListenerSocket{fd, s->options_.address});
+                if (turn == sc::Turn::terminal)
+                    std::_Exit(1);
+                if (turn == sc::Turn::accepted)
+                    trantor::EventLoop::getEventLoopOfCurrentThread()->queueInLoop(
+                        [life, identity, owner_role] {
+                            if (auto *owner = life->target.load()) {
+                                owner->custody_->listen_return(identity, owner_role);
+                                owner->publish(identity, false);
+                            }
+                        });
+            }))
+            throw std::runtime_error("Host bounded listener callback registration refused");
         // API-024 Correction 1: seal the cold arm windows before the first SDK call.
         if (!ok(bh::seal_listener_registration(*foundation_)))
             throw std::runtime_error("Host listener registration refused");
@@ -400,43 +489,11 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                              sdk::Runtime::listener(app, native_endpoint, io::Role::native));
         if (!registered)
             throw std::runtime_error("Host listener registration refused");
-        app.registerBeginningAdvice([life] {
-            if (life->target.load())
-                drogon::app().getLoop()->queueInLoop([life] {
-                    auto *s = life->target.load();
-                    if (!s)
-                        return;
-                    auto actual = drogon::app().getListeners();
-                    if (actual.size() != 2)
-                        std::_Exit(1);
-                    const auto native = actual[s->native_first_ ? 0 : 1].toPort();
-                    const auto http = actual[s->native_first_ ? 1 : 0].toPort();
-                    if (!native || !http || native == http ||
-                        (s->options_.port && s->options_.port != native) ||
-                        (s->options_.http_port && s->options_.http_port != http))
-                        std::_Exit(1);
-                    drogon::app().getIOLoop(0)->queueInLoop([life, native, http] {
-                        auto *ready_owner = life->target.load();
-                        if (!ready_owner)
-                            return;
-                        ready_owner->endpoints_.port = native;
-                        ready_owner->endpoints_.http_port = http;
-                        QMetaObject::invokeMethod(
-                            &ready_owner->owner_,
-                            [ready_owner] {
-                                if (ready_owner->stopping_.load())
-                                    return;
-                                try {
-                                    if (ready_owner->observer_)
-                                        ready_owner->observer_(ready_owner->endpoints_);
-                                } catch (...) {
-                                    ready_owner->startup_(Failure::unavailable);
-                                    return;
-                                }
-                                ready_owner->startup_(StartAccepted{});
-                            },
-                            Qt::QueuedConnection);
-                    });
+        app.registerBeginningAdvice([life, identity = startup_id_] {
+            if (auto *s = life->target.load(); s && s->custody_->offer(identity))
+                drogon::app().getIOLoop(0)->queueInLoop([life, identity] {
+                    if (auto *owner = life->target.load())
+                        owner->publish(identity, true);
                 });
         });
     }
@@ -507,8 +564,6 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             scratch_created_ = true;
             fs::create_directory(scratch_ + "/empty");
             fs::create_directory(scratch_ + "/upload");
-            std::copy(options_.address.begin(), options_.address.end(), endpoints_.address.begin());
-            std::copy(scratch_.begin(), scratch_.end(), endpoints_.scratch_root.begin());
             configure_app();
             framework_ = std::thread([this] {
                 bool returned_normally = true;
@@ -517,6 +572,10 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                 } catch (...) {
                     returned_normally = false;
                 }
+                if (returned_normally)
+                    custody_->acknowledge(startup_id_, sc::Party::framework);
+                else
+                    custody_->framework_exception(startup_id_);
                 QMetaObject::invokeMethod(
                     &owner_,
                     [this, returned_normally] {
@@ -576,10 +635,14 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     }
     void handoff(ResponseLease) override { /* Real host uses the private issued-peer binding. */ }
     void stop(StopDeadline deadline, NetworkBarrierObserver barrier) override {
+        if (custody_)
+            custody_->stop(startup_id_);
         if (stopping_.exchange(true))
             return;
         barrier_ = std::move(barrier);
         if (!framework_launched_) {
+            if (custody_)
+                custody_->cancel_cold(startup_id_);
             // No run() means no sockets, IO callbacks or joins were created.
             // The existing foundation destructor verifies creator ownership and
             // discards the unstarted SDK binding (including listener records).
