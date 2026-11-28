@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "account_capture_erasure.hpp"
 #include "account_capture_identity.hpp"
+#include "session_ingress_fence.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
@@ -58,6 +59,8 @@ struct PeerRecord final : io::PeerStorage {
     End end{End::cancelled};
     unsigned mailbox{}, executing{};
     int desired{-1};
+    // True while the peer has any pending or executing intent; counted in Core::pending_count.
+    bool pending() const noexcept { return mailbox || desired >= 0 || executing; }
     std::span<std::byte> receive_with_prefix() noexcept override { return {payload, 65544}; }
     std::span<std::byte> sdk_storage() noexcept override { return {metadata + 2048, 8192}; }
     std::span<std::byte> control_storage() noexcept override;
@@ -96,6 +99,7 @@ struct Core final : io::Producer, sdk::Sink {
     RawHooks hooks{};
     account_capture::detail::SecureErasure account_erasure;
     account_capture::Callbacks account_callbacks{};
+    ingress::Fence fence{}; // SESSION-010 S3: private request-start fence, cold only
     U64 connection_counter{}, http_listener_id{};
     Observation observation{};
     std::array<Route, 8> routes{};
@@ -167,7 +171,17 @@ struct Core final : io::Producer, sdk::Sink {
         return mapping + limits.peers * peer_bytes + limits.input_slots * limits.body_bytes +
                i * (limits.reply_bytes + 128);
     }
-    U64 peak_pending{}; // Protected by the same mutex as pending/executing records.
+    // Peers with PeerRecord::pending(), adjusted by delta at every intent transition.
+    // pending_count, peak_pending and the intent fields share the same mutex.
+    U64 pending_count{}, peak_pending{};
+    // API-033 test observation: post's visits to peer records other than its own target;
+    // same mutex. Post visits none, so it stays 0 unless such a visit is reintroduced.
+    U64 post_peer_visits{};
+    // Applies one record's pending() change; called under the mutex after the transition.
+    void repend(bool before, const PeerRecord &p) noexcept {
+        if (before != p.pending())
+            before ? --pending_count : ++pending_count;
+    }
     void peaks() noexcept {
         observation.peak.peers=std::max(observation.peak.peers,observation.current.peers);
         observation.peak.http_peers=std::max(observation.peak.http_peers,observation.current.http_peers);
@@ -323,6 +337,8 @@ struct Core final : io::Producer, sdk::Sink {
             }
             p.request_started = true;
             p.idle_deadline = 0;
+            if (fence.start && !p.native)
+                fence.start(fence.owner, p.index, p.capture_facts.connection, p.sequence);
         }
     }
     bool guard(PeerRecord &p, bool allow_committed = false) noexcept {
@@ -744,6 +760,7 @@ struct Factory {
     static Core &core(Foundation &f) noexcept { return *f.state_->core; }
     static StateRecord *state(const Peer &h) noexcept { return h.state_.get(); }
     static StateRecord *state(const Wake &h) noexcept { return h.state_.get(); }
+    static StateRecord *state(const Request &h) noexcept { return h.state_.get(); }
 };
 namespace {
 std::span<std::byte> PeerRecord::control_storage() noexcept {
@@ -865,6 +882,15 @@ sdk::Decision Core::head(io::PeerStorage &value, sdk::Head h) noexcept {
         auto str = [&](std::uint32_t off, std::uint32_t n) {
             return std::string_view(reinterpret_cast<const char *>(h.raw.data() + off), n);
         };
+        // A line without a colon is one invalid record, never a field occurrence, whatever
+        // its text (#765, correction to foundation contract section 4). The SDK describes
+        // it as its whole line for a name, followed by the line end rather than a colon,
+        // with an empty value. It keeps its syntax place after the route header, body and
+        // aggregate limits, and no framing or occurrence check below sees it.
+        if (h.raw[f.name + f.name_size] != std::byte{':'}) {
+            syntax = true;
+            continue;
+        }
         auto name = str(f.name, f.name_size), v = str(f.value, f.value_size);
         if (ascii_equal(name, "content-length")) {
             if (seen_length || v.empty())
@@ -916,11 +942,10 @@ sdk::Decision Core::head(io::PeerStorage &value, sdk::Head h) noexcept {
             // An ordinary head applies the whole-list grammar to the comma-joined values of
             // all occurrences, so an empty member fails wherever it sits. The loop above
             // refuses leading and interior ones but stops before a terminal one, and it never
-            // sees an empty occurrence, which is valid only alone. Only field lines count as
-            // occurrences. The SDK also describes a line without a colon, as a name with an
-            // empty value: that is a syntax error, decided after the route limits, and its
-            // name is followed by the line end, not by a colon. Native Upgrade is unchanged.
-            if (!p.native && h.raw[f.name + f.name_size] == std::byte{':'}) {
+            // sees an empty occurrence, which is valid only alone. Lines without a colon never
+            // reach this loop body, so every Connection here is an occurrence. Native Upgrade
+            // is unchanged.
+            if (!p.native) {
                 ++connection_fields;
                 empty_connection = empty_connection || v.empty();
                 if ((!v.empty() && v.back() == ',') || (empty_connection && connection_fields > 1))
@@ -1143,8 +1168,10 @@ void Core::owner_turn() noexcept {
                 std::lock_guard lock(mutex);
                 p.removed = true;
                 // A removed peer has no work to deliver, even while handles pin it.
+                const bool before = p.pending();
                 p.mailbox = p.executing = 0;
                 p.desired = -1;
+                repend(before, p);
             }
             if (p.retiring_charge) {
                 p.retiring_charge = false;
@@ -1152,6 +1179,8 @@ void Core::owner_turn() noexcept {
             }
             p.revoked.store(true, std::memory_order_release);
             p.transport = nullptr;
+            if (fence.retired && !p.native)
+                fence.retired(fence.owner, p.index);
             if (p.attached_once) {
                 (void)callback([&] { callbacks.removed(callbacks.owner, p.context); });
             }
@@ -1167,8 +1196,11 @@ void Core::owner_turn() noexcept {
                 observation.current.metadata_charge -= 16384;
                 const auto index = p.index, incarnation = p.incarnation;
                 auto *data = p.payload, *meta = p.metadata;
-                // Any-thread post scans these records under the same mutex.
+                // Any-thread post writes these records under the same mutex. A post that
+                // raced in after removal but before revoked was stored is uncounted here.
                 std::lock_guard lock(mutex);
+                if (p.pending())
+                    --pending_count;
                 p.~PeerRecord();
                 new (&p) PeerRecord;
                 p.core = this;
@@ -1183,6 +1215,7 @@ void Core::owner_turn() noexcept {
         int desired = -1;
         {
             std::lock_guard lock(mutex);
+            const bool before = p.pending();
             intents = p.mailbox;
             if (!(intents & 2) && turn_work[p.native ? 1 : 0] >= 8) {
                 intents &= ~1u; // Leave one coalesced ready record for the next turn.
@@ -1192,6 +1225,7 @@ void Core::owner_turn() noexcept {
             desired = p.desired;
             p.desired = -1;
             p.executing = intents | (desired >= 0 ? 4u : 0u);
+            repend(before, p);
         }
         if (intents & 2)
             terminate(p, End::cancelled);
@@ -1204,7 +1238,12 @@ void Core::owner_turn() noexcept {
                     terminate(p, End::callback_failed);
             }
         }
-        { std::lock_guard lock(mutex); p.executing = 0; }
+        {
+            std::lock_guard lock(mutex);
+            const bool before = p.pending();
+            p.executing = 0;
+            repend(before, p);
+        }
         if (!stop && !p.socket_gone && !p.control && !p.close_requested && p.wanted) {
             if (p.ended &&
                 !(p.states.load(std::memory_order_acquire) & (request_bit | reply_bit))) {
@@ -1520,6 +1559,7 @@ Result<Post> Foundation::post(const Wake &h, Intent intent) noexcept {
     if (p.revoked.load(std::memory_order_acquire))
         return Error::revoked;
     const bool existing = p.mailbox != 0 || p.desired >= 0;
+    const bool before = p.pending();
     if (intent == Intent::close) {
         p.mailbox = 2;
         p.desired = -1;
@@ -1529,10 +1569,8 @@ Result<Post> Foundation::post(const Wake &h, Intent intent) noexcept {
         else
             p.desired = intent == Intent::admit ? 1 : 0;
     }
-    U64 pending=0;
-    for (U64 i=0;i<c.limits.peers;++i)
-        if(c.record(i).mailbox || c.record(i).desired>=0 || c.record(i).executing) ++pending;
-    c.peak_pending=std::max(c.peak_pending,pending);
+    c.repend(before, p);
+    c.peak_pending = std::max(c.peak_pending, c.pending_count);
     const U64 one = 1;
     const auto n = ::write(c.event_fd, &one, sizeof(one));
     const int e = errno;
@@ -1620,6 +1658,27 @@ Result<Done> testing::Access::arm_first_wire(Foundation &f) noexcept {
         return Error::invalid_state;
     return sdk::Runtime::arm_first_wire() ? Result<Done>(Done{})
                                           : Result<Done>(Error::invalid_state);
+}
+Result<U64> testing::Access::post_peer_visits(Foundation &f) noexcept {
+    auto &c = Factory::core(f);
+    std::unique_lock lock(c.mutex, std::defer_lock);
+    try {
+        lock.lock();
+    } catch (...) {
+        return Error::unavailable;
+    }
+    return c.post_peer_visits;
+}
+Result<U64> testing::Access::pending_peers(Foundation &f) noexcept {
+    auto &c = Factory::core(f);
+    std::unique_lock lock(c.mutex, std::defer_lock);
+    try {
+        lock.lock();
+    } catch (...) {
+        return Error::unavailable;
+    }
+    // The maintained count; inspect's record scan stays the independent oracle.
+    return c.pending_count;
 }
 Result<Done> testing::Access::release_wire(Foundation &f) noexcept {
     auto &c = Factory::core(f);
@@ -1755,6 +1814,38 @@ Result<std::unique_ptr<Foundation>> create(Limits l, std::span<const Route> rout
     } catch (...) {
         return Error::allocation_failure;
     }
+}
+
+U64 ingress::slots(Foundation &f) noexcept { return Factory::core(f).limits.peers; }
+Result<Done> ingress::install_fence(Foundation &f, Fence fence) noexcept {
+    auto &c = Factory::core(f);
+    if (std::this_thread::get_id() != c.creator)
+        return Error::wrong_thread;
+    if (fence.owner && (!fence.start || !fence.retired))
+        return Error::invalid_config;
+    if (c.registered || (fence.owner && c.fence.owner))
+        return Error::invalid_state;
+    c.fence = fence.owner ? fence : Fence{};
+    return Done{};
+}
+ingress::Disposition ingress::retire(Request &request) noexcept {
+    request.release_raw(); // terminates on a foreign thread, as Request::release_raw does
+    const auto *s = Factory::state(request);
+    if (!s)
+        return {};
+    auto &c = *s->core;
+    auto &p = *s->peer;
+    // Report only the Request's own scope: a stale incarnation's slot holds another
+    // connection, so {0,0} (ids start at 1) matches no live scope.
+    if (p.incarnation != s->incarnation)
+        return {};
+    // Clean only for the same live sequence, raw retired with every wipe successful,
+    // no stop, quarantine, capture failure or terminal end other than a drained wire.
+    const bool clean = state_guard(s) == Error::unavailable && !p.raw_live && !p.quarantined &&
+                       !c.quarantine.load(std::memory_order_acquire) &&
+                       !c.stopping.load(std::memory_order_acquire) && !p.capture_failed &&
+                       !(p.has_end && p.end != End::drained);
+    return {p.capture_facts.connection, s->sequence, clean};
 }
 } // namespace subathon::server::bounded_http
 

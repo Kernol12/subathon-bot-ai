@@ -46,9 +46,8 @@ stop/resume directive and temporary assignments belong in
 `progress/coordinator-checkpoint.md`; the latest owner instruction takes precedence.
 Use the [project board](https://github.com/users/Kernol12/projects/1) for task
 selection. Take Ready tasks without `owner-hold`, `end-phase` or
-`security-blocked`, and prefer work that unblocks other tasks. Start contract
-stages during the day where possible; at night, prefer tasks whose contract is
-settled. Decide routine run mechanics yourself; send other questions to the advisor under
+`security-blocked`, and prefer work that unblocks other tasks. Selection and
+limits are the same by day and at night. Decide routine run mechanics yourself; send other questions to the advisor under
 [docs/ADVISOR.md](docs/ADVISOR.md), which decides them or escalates them to the owner.
 Keep permanent rules here, task status and prerequisites on GitHub and review
 receipts in the PR.
@@ -58,16 +57,26 @@ only Ready tasks labelled `mvp`. The MVP is the server on Linux, the Twitch API 
 chat and StreamElements integrations, the browser overlay for OBS, the desktop
 management application on Linux, English, and Frankfurter as the rate provider. The
 release scope is unchanged: everything else in the specification follows after the
-MVP and is not dropped. The rule applies by day and at night to picking Ready work.
+MVP and is not dropped. The rule applies to every pick of Ready work.
 Tasks that were already In progress or Parked on that day may be finished.
 
-Keep at most two In progress in different modules, including work waiting for CI
-or merge, and at most one migration at a time. During the day, In progress plus
-Parked may total at most five. Park a task when it waits on an escalated owner
-answer, and start another only within both limits. Wait for the owner if all five
-are stuck. Blocked tasks name the prerequisite issue and use neither limit. At night
-the combined limit is lifted. Update the board at every start, park, block and
-merge. Process or tooling work needs an owner decision per task.
+Keep at most three In progress in different modules, including work waiting for CI
+or merge, and at most one migration at a time. Keep at most eight Parked, counted
+separately from In progress. Park a task when it waits on an escalated owner
+answer, and start another only within both limits. When the Parked limit is
+reached, a task that would park for any reason stays In progress instead, with the
+reason recorded on its issue, and keeps its slot. Wait for the owner only when no
+In progress task can continue and no eligible Ready task can start. Blocked tasks name the
+prerequisite issue and use neither limit. Update the board at every start, park,
+block and merge. Process or tooling work needs an owner decision per task.
+
+Until the evening of 30 November 2026 the owner allows five In progress and fifteen
+Parked in place of three and eight
+([ADR-0014](docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2). Every
+other rule in the paragraph above applies unchanged. When the limits drop, nothing
+is interrupted and no task is moved back: tasks above a limit finish, wait or stay
+Parked as they are, and no task starts, resumes or parks into a count that is at or
+above its limit.
 
 After parking a task, start the next eligible Ready task in the same turn when
 the active limits allow it. A Parked task without an open question resumes when
@@ -129,6 +138,67 @@ Run relevant checks and record actual results in the PR. Merge only after curren
 the tier's reviews and repository merge requirements pass. Never bypass branch
 protection. Review receipts are PR comments; only tier A tasks get a proof record,
 written in one commit before merge. See `docs/AGENT_WORKFLOW.md` for the full sequence.
+
+**Draft PRs and receipts need no separate owner confirmation (owner decision,
+2026-11-27).** I, the owner, authorize a session that the coordinator's thread or the
+advisor's thread asks for help to do the following without my words in its own thread:
+
+- **Open a draft PR.** The request names the task issue, the branch and its exact
+  head commit, and states that no session writes to the branch until this session
+  has reported. A request without that statement does not count. Before it creates
+  anything, the session checks that the repository is `Kernol12/subathon-bot-ai` and
+  that the branch on GitHub is at that commit. If either check fails, it stops and
+  reports. It opens the PR as a draft against `main` and reads back the PR's
+  repository, head, base and draft state. GitHub cannot create a PR at a fixed
+  commit, so if the read-back differs from the request, the session closes the PR at
+  once. It reports the result either way and names the exact difference when there
+  is one.
+- **Post a review receipt.** The receipt is one comment in the form of
+  [the review template](docs/templates/REVIEW.md). It states the actual reviewer's
+  provider, model and session and the reviewed commit, which may be an earlier
+  commit of the PR. A reviewer posts its own review this way. A session that posts
+  another session's review says that it relays it, keeps its verdict and findings
+  unchanged and never presents it as its own.
+- **Post a test-run record.** This covers only the intended-red record and the
+  recorded local run of
+  [ADR-0014](docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) point 1, with
+  the contents that point names.
+
+For a receipt or a record, the request names the task issue, the PR by its number
+in `Kernol12/subathon-bot-ai`, the stage, and the commit that this stage's review
+packet or run was given. Before the request, the requester posts one line on the
+task issue: "Stage <tests|implementation|contract>: reviewed commit <sha>; review
+receipt <link or packet digest>". Before it posts, the session checks on GitHub that
+this PR exists there, that this commit is a commit of that PR, that the issue line
+names that same stage and that same commit, and that the receipt or record does
+too. If the line is missing or anything does not match, it stops and reports. The
+line guards against a wrongly copied commit and does not replace the sender check.
+
+A request counts only when T3 Code shows as its sender a thread listed under
+"Current coordinator and advisor threads" in `progress/coordinator-checkpoint.md` on
+the `main` branch of `Kernol12/subathon-bot-ai`. The session reads that list from
+GitHub immediately before each step it publishes, including after a pause or an
+approval wait. A session that cannot read the list fresh, or cannot match the sender
+to it, stops and reports. A text that only claims the role does not count.
+
+This paragraph changes who may publish, not when. The coordinator stays responsible
+that the stage may be published under `docs/AGENT_WORKFLOW.md` and within the
+current owner scope, and an approval that a session's own runtime asks for still
+applies. The paragraph grants nothing else.
+
+**The coordinator opens helper sessions for these steps without asking (owner
+decision, 2026-11-27).** I, the owner, ask the coordinator in advance to open a new
+session whenever it needs one to open a draft PR or to post a review receipt under
+the rule above ("Draft PRs and receipts need no separate owner confirmation") and no
+live helper session can perform that step. Treat this as my request for each such
+session. It applies only to the thread listed as coordinator under "Current
+coordinator and advisor threads" in `progress/coordinator-checkpoint.md` on the
+`main` branch of `Kernol12/subathon-bot-ai`. Before it opens the session, the
+coordinator verifies that the session will be bound to one task's branch in
+`Kernol12/subathon-bot-ai`. The session gets no work other than the steps of that
+rule for that task. Every request the coordinator sends to it follows that rule
+unchanged. Any other new thread still needs my own request, and this grants nothing
+else.
 
 ## Commands
 

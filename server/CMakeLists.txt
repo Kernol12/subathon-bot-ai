@@ -14,6 +14,13 @@ target_include_directories(subathon_connector_lifecycle PUBLIC "${CMAKE_CURRENT_
 target_link_libraries(subathon_connector_lifecycle PUBLIC subathon_contribution)
 subathon_target_options(subathon_connector_lifecycle)
 
+if(TARGET subathon_exact_numeric)
+    add_library(subathon_streamelements_astro STATIC EXCLUDE_FROM_ALL src/streamelements_astro.cpp)
+    target_include_directories(subathon_streamelements_astro PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_streamelements_astro PUBLIC subathon_core PRIVATE subathon_exact_numeric)
+    subathon_target_options(subathon_streamelements_astro)
+endif()
+
 # The explicit acceptance suite requires dependencies that ordinary builds may omit.
 if(BUILD_TESTING AND SUBATHON_BUILD_FRANKFURTER_RATES_TESTS)
     if(NOT TARGET subathon_rate_overrides)
@@ -44,7 +51,7 @@ if(TARGET subathon_rate_snapshots)
     subathon_target_options(subathon_open_exchange_rates)
 endif()
 
-add_library(subathon_scheduled_pause STATIC EXCLUDE_FROM_ALL src/scheduled_pause.cpp)
+add_library(subathon_scheduled_pause STATIC EXCLUDE_FROM_ALL src/scheduled_pause.cpp src/schedule_command.cpp)
 target_include_directories(subathon_scheduled_pause PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(subathon_scheduled_pause PUBLIC
     subathon_recurring_schedule subathon_timer_lifecycle)
@@ -78,7 +85,8 @@ if(BUILD_TESTING AND SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
 endif()
 
 if(TARGET Sodium::Sodium)
-    add_library(subathon_session_resolution STATIC src/session_resolution.cpp)
+    add_library(subathon_session_resolution STATIC
+        src/session_resolution.cpp src/session_transport.cpp src/session_policy.cpp)
     target_include_directories(subathon_session_resolution PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_session_resolution PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_session_resolution)
@@ -269,6 +277,7 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
 
     add_library(subathon_contribution_review STATIC EXCLUDE_FROM_ALL
         src/connector_intake_start.cpp
+        src/connector_history_profile.cpp
         src/contribution_review.cpp
         src/sqlite_milestone_interruption.cpp
         src/sqlite_milestone_playback.cpp
@@ -276,8 +285,11 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         src/sqlite_connector_intake_read.cpp
         src/sqlite_connector_intake_history.cpp
         src/sqlite_connector_intake_page.cpp
-        src/sqlite_connector_intake_receipt.cpp)
-    target_link_libraries(subathon_contribution_review PUBLIC subathon_sqlite_milestone_target_edits)
+        src/sqlite_connector_intake_receipt.cpp
+        src/sqlite_connector_intake_recovery.cpp
+        src/intake_recovery_codec.cpp)
+    target_link_libraries(subathon_contribution_review PUBLIC subathon_sqlite_milestone_target_edits
+        PRIVATE subathon_reference_capture_values subathon_modifier_capture)
     subathon_target_options(subathon_contribution_review)
 
     add_library(subathon_sqlite_v23_rebuild_support STATIC EXCLUDE_FROM_ALL
@@ -341,8 +353,9 @@ if(TARGET Drogon::Drogon AND TARGET Sodium::Sodium AND sbt_bounded_http_successo
     subathon_target_options(subathon_bounded_http_storage)
 
     # Successor producer and SDK interfaces are reviewed together in the tier A cycle.
+    # SESSION-010 S3 (#893): the ingress binding shares the adapter's private fence.
     add_library(subathon_bounded_http_development STATIC src/bounded_http_sdk_adapter.cpp
-        src/account_capture_observer.cpp
+        src/account_capture_observer.cpp src/session_ingress.cpp
         $<TARGET_OBJECTS:subathon_bounded_http_storage>)
     set(sbt_account_seal "${sbt_drogon_root}/dependency-build.json")
     set(sbt_account_profile "${sbt_drogon_root}/share/subathon-bounded-http-foundation/manifest.json")
@@ -359,7 +372,8 @@ if(TARGET Drogon::Drogon AND TARGET Sodium::Sodium AND sbt_bounded_http_successo
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private/account_capture_identity.hpp" @ONLY)
     target_include_directories(subathon_bounded_http_development PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
-    target_link_libraries(subathon_bounded_http_development PRIVATE Drogon::Drogon Sodium::Sodium)
+    target_link_libraries(subathon_bounded_http_development PRIVATE Drogon::Drogon Sodium::Sodium
+        subathon_session_resolution)
     target_include_directories(subathon_bounded_http_development PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include")
     subathon_target_options(subathon_bounded_http_development)

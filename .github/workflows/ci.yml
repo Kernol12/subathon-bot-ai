@@ -108,6 +108,9 @@ jobs:
       - name: Configure all pure core suites with pinned Boost and GoogleTest sources
         run: >-
           cmake --preset core-acceptance-debug -DSUBATHON_FETCH_GOOGLETEST=ON
+          -DSUBATHON_BUILD_SCHEDULE_846_F3=ON
+          -DSUBATHON_BUILD_STREAMELEMENTS_001_STAGE1=ON
+          -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
@@ -207,6 +210,9 @@ jobs:
               "pause-policy": ({"acceptance", "core"}, None),
               "recurring-schedule": ({"acceptance", "core"}, None),
               "scheduled-pause": ({"acceptance", "server"}, 30),
+              "schedule-f3": ({"acceptance", "server"}, 30),
+              "schedule-command": ({"acceptance", "server"}, 30),
+              "announcement-management": ({"acceptance", "server"}, 30),
               "downtime-recovery": ({"acceptance", "core"}, 30),
               "finished-timer": ({"acceptance", "core"}, 30),
               "application-plan": ({"acceptance", "core"}, None),
@@ -220,6 +226,7 @@ jobs:
               "timer-editorial": ({"acceptance", "core"}, 30),
               "rate-snapshot": ({"acceptance", "core"}, None),
               "exchange-rate-api": ({"acceptance", "simulation", "server"}, 10),
+              "streamelements-001": ({"acceptance"}, None),
               "open-exchange-rates": ({"acceptance", "simulation", "server"}, 10),
               "rate-override": ({"acceptance", "core"}, 30),
               "valuation-snapshot-codec": ({"acceptance", "core"}, 30),
@@ -273,12 +280,20 @@ jobs:
               raise SystemExit(f"Expected 25 recurring schedule cases, got {found['recurring-schedule']}")
           if found["scheduled-pause"] != 36:
               raise SystemExit(f"Expected 36 scheduled pause cases, got {found['scheduled-pause']}")
+          if found["schedule-f3"] != 6:
+              raise SystemExit(f"Expected 6 reviewed Schedule F3 cases, got {found['schedule-f3']}")
+          if found["schedule-command"] != 35:
+              raise SystemExit(f"Expected 35 schedule command cases, got {found['schedule-command']}")
+          if found["announcement-management"] != 18:
+              raise SystemExit(f"Expected 18 announcement management cases, got {found['announcement-management']}")
           if found["downtime-recovery"] != 49:
               raise SystemExit(f"Expected 49 downtime recovery cases, got {found['downtime-recovery']}")
           if found["finished-timer"] != 22:
               raise SystemExit(f"Expected 22 finished timer cases, got {found['finished-timer']}")
           if found["valuation-snapshot-codec"] != 25:
               raise SystemExit(f"Expected 25 valuation snapshot codec cases, got {found['valuation-snapshot-codec']}")
+          if found["streamelements-001"] != 47:
+              raise SystemExit(f"Expected 47 StreamElements cases, got {found['streamelements-001']}")
           if found["exchange-rate-api"] != 28:
               raise SystemExit(f"Expected 28 ExchangeRate-API cases, got {found['exchange-rate-api']}")
           if found["open-exchange-rates"] != 53:
@@ -326,7 +341,7 @@ jobs:
   # the development server executable.
   qt:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -428,7 +443,7 @@ jobs:
       - name: Configure reviewed SQL suites
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
-          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031"
+          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030"
           -DSUBATHON_BUILD_REFERENCE_INTAKE_BASELINE=ON
           -DSUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE=ON
           -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON
@@ -552,6 +567,10 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run connector intake startup and first checkpoint acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-031$' --output-on-failure --no-tests=error
+      - name: Run trusted connector history profile acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^api-029$' --output-on-failure --no-tests=error
+      - name: Run authoritative intake recovery acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^api-030$' --output-on-failure --no-tests=error
       - name: Run all reviewed milestone interruption storage suites
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-027$' \
@@ -899,7 +918,9 @@ jobs:
           ctest --preset password-hashing-debug -L '^password-hashing$' --no-tests=error --verbose
       - name: Build the reviewed session supplier acceptance
         run: |
-          cmake --preset session-resolution-debug -DSUBATHON_FETCH_GOOGLETEST=ON \
+          cmake --preset session-resolution-debug -DSUBATHON_FETCH_GOOGLETEST=ON -DSUBATHON_BUILD_SESSION_TRANSPORT_STAGE1=ON \
+            -DSUBATHON_BUILD_SESSION_POLICY_S2_TESTS=ON \
+            -DSUBATHON_BUILD_SESSION_POLICY_ZERO_CHANNEL_TESTS=ON \
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
           cmake --build --preset session-resolution-debug
       - name: Check session-resolution-debug test programs against their closure list
@@ -918,6 +939,12 @@ jobs:
                       if "session-resolution" in next((p["value"] for p in test["properties"] if p["name"] == "LABELS"), [])]
           if not selected:
               raise SystemExit("No enabled session-resolution tests were discovered")
+          if sum(test["name"].startswith("SessionTransportS1.") for test in selected) != 11:
+              raise SystemExit("Expected exactly 11 SESSION-010 S1 tests")
+          if sum(test["name"].startswith("SessionPolicyS2.") for test in selected) != 32:
+              raise SystemExit("Expected exactly 32 SESSION-010 S2 tests")
+          if sum(test["name"].startswith("SessionPolicyZeroChannels.") for test in selected) != 4:
+              raise SystemExit("Expected exactly 4 SESSION-010 S2 zero-channel tests")
           for test in selected:
               props = {p["name"]: p["value"] for p in test["properties"]}
               if not {'session-resolution', 'acceptance', 'server'}.issubset(props.get("LABELS", [])):
@@ -1102,12 +1129,27 @@ jobs:
           CC=gcc CFLAGS=-O2 /usr/bin/bash "$RUNNER_TEMP/sodium-source/libsodium-1.0.22/configure" --prefix="$SUBATHON_SODIUM_ROOT" --libdir="$SUBATHON_SODIUM_ROOT/lib" --disable-shared --enable-static
           make -j2
           make -j2 install
+      - name: Fetch and verify the pinned Caddy 2.10.2 edge for SESSION-010
+        working-directory: ${{ runner.temp }}
+        # Official release asset over HTTPS only. The pin is the SHA-256 of the caddy
+        # binary in that asset, equal to the locally reviewed reference; any mismatch
+        # fails here, before a test runs.
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz --output caddy-2.10.2.tar.gz
+          mkdir caddy-2.10.2
+          tar -xzf caddy-2.10.2.tar.gz -C caddy-2.10.2 caddy
+          echo '4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6  caddy-2.10.2/caddy' | sha256sum --check --strict
+          echo "SUBATHON_SESSION010_CADDY=$RUNNER_TEMP/caddy-2.10.2/caddy" >> "$GITHUB_ENV"
       - name: Configure the successor foundation and native consumers
         run: |
           cmake --preset bounded-http-foundation-debug \
             -DSUBATHON_DROGON_ROOT="$RUNNER_TEMP/bounded-http-foundation/sdk" \
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
-            -DSUBATHON_BOUNDED_HTTP_ADMISSION="$RUNNER_TEMP/bounded-http-foundation/receipts/foundation/development-admission.json"
+            -DSUBATHON_BOUNDED_HTTP_ADMISSION="$RUNNER_TEMP/bounded-http-foundation/receipts/foundation/development-admission.json" \
+            -DSUBATHON_ACCEPTANCE_SUITES="bounded-http-foundation;account-capture" \
+            -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON \
+            -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
+            -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON
           cmake --build --preset bounded-http-foundation-debug --parallel 2
       - name: Record consumer commands without loading either observer
         run: ninja -C build/bounded-http-foundation-debug -t commands native_websocket_probe bounded_http_probe
@@ -1162,6 +1204,29 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
             LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
             "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^bounded-http-foundation$' --no-tests=error --verbose
+      - name: Run required-success account-capture synthetic loopback acceptance
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+            LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+            "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^account-capture$' --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-010 edge capture through the pinned edge
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+            LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+            "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010$' --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-010 S3 ingress binding through the pinned edge
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010-s3$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 37 || { echo "Expected exactly 37 SESSION-010 S3 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
       - name: Run existing infrastructure and tooling
         run: ctest --test-dir build/bounded-http-foundation-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Install archive, Qt runtime and pinned Boost headers
@@ -1201,7 +1266,10 @@ jobs:
             -DSUBATHON_DROGON_ROOT="$RUNNER_TEMP/bounded-http-foundation/sdk" \
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
             -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
-            -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
+            -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0 \
+            -DSUBATHON_BUILD_API_023_HOST_CONSUMER_TESTS=ON \
+            -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
+            -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --parallel 2
       - name: Verify the shared SDK seal is unchanged after the host baseline build
         # The host consumers reuse the bounded successor prepared, sealed and
@@ -1224,6 +1292,8 @@ jobs:
               raise SystemExit("The shared SDK identity changed after it was sealed")
           print("Shared SDK seal unchanged")
           PYTHON
+      - name: Run required-success API-023 Host fatal consumer acceptance
+        run: ctest --preset api-host-native-debug -L '^api-023-host-consumer$' --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
           python3 - <<'PYTHON'
@@ -1268,8 +1338,46 @@ jobs:
                   raise SystemExit("Host baseline results must not be rewritten")
           print(json.dumps(selected, indent=2))
           PYTHON
+      - name: Verify and run all 28 startup custody cases
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import subprocess
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          selection = ["ctest", "--preset", "api-host-native-debug", "-L", "^startup-custody$"]
+          data = json.loads(subprocess.check_output(
+              [*selection, "--show-only=json-v1"], text=True))
+          cases = data["tests"]
+          expected = {case["name"] for case in cases}
+          if len(cases) != 28 or len(expected) != 28:
+              raise SystemExit("Expected exactly 28 distinct startup custody tests")
+          stock_skip = [r"\[  SKIPPED \]"]
+          for case in cases:
+              props = {item["name"]: item["value"] for item in case["properties"]}
+              if (not {"startup-custody", "acceptance", "server"}.issubset(props.get("LABELS", []))
+                      or "intentional-red" in props.get("LABELS", [])
+                      or props.get("DISABLED") or props.get("WILL_FAIL")
+                      or props.get("SKIP_REGULAR_EXPRESSION", stock_skip) != stock_skip
+                      or any(key in {"PASS_REGULAR_EXPRESSION", "FAIL_REGULAR_EXPRESSION"}
+                             or (key.startswith("SKIP_") and key != "SKIP_REGULAR_EXPRESSION")
+                             for key in props)):
+                  raise SystemExit("Startup custody requires ordinary acceptance semantics")
+
+          report = Path("build/api-host-native-debug/startup-custody.xml").resolve()
+          subprocess.run([*selection, "--no-tests=error", "--output-on-failure",
+                          "--output-junit", report], check=True)
+          results = ET.parse(report).findall(".//testcase")
+          if len(results) != 28 or {case.get("name") for case in results} != expected:
+              raise SystemExit("Startup custody results must match all 28 discovered tests")
+          if any(case.find("failure") is not None or case.find("skipped") is not None
+                 for case in results):
+              raise SystemExit("Startup custody requires 28 passes with zero skips")
+          PYTHON
       - name: Check existing infrastructure and tooling
         run: ctest --preset api-host-native-debug -L '^scaffold$' --no-tests=error --verbose
-      # No new consumer is launched here. Intended red is one plain local run
-      # (ADR-0014); this lane proves compilation/registration.
+      # Apart from the API-023 Host consumer selectors above, no host consumer is
+      # launched here. Intended red is one plain local run (ADR-0014); for the host
+      # baselines this lane proves compilation/registration.
       # Existing green product suites retain their own ordinary acceptance jobs.

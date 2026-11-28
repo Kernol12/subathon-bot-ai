@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "api_host_internal.hpp"
 #include "session_clock_host_internal.hpp"
+#include <QAbstractEventDispatcher>
+#include <QBasicTimer>
 #include <QCoreApplication>
 #include <QThread>
+#include <QTimerEvent>
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -13,6 +18,7 @@
 #include <subathon/server/sqlite_reference_authority.hpp>
 #include <subathon/server/testing/api_host_observers.hpp>
 #include <thread>
+#include <utility>
 
 namespace subathon::server::api_host {
 namespace {
@@ -21,6 +27,35 @@ namespace obs = testing;
 using K = obs::EventKind;
 using End = obs::CommandEnd;
 constexpr U64 max = std::numeric_limits<U64>::max();
+namespace bh = bounded_http;
+// Exact enumerator spellings for the fixed diagnostic line (API-023 r4 §2).
+constexpr std::array<std::string_view, 3> fatal_reasons{"sample_unavailable", "sample_regressed",
+                                                        "deadline_overflow"};
+constexpr std::array<std::string_view, 11> fatal_sites{"scan",
+                                                       "accept_sample",
+                                                       "peer_guard",
+                                                       "idle_sample",
+                                                       "accept_deadline",
+                                                       "upgrade_deadline",
+                                                       "request_deadline",
+                                                       "idle_deadline",
+                                                       "reply_deadline",
+                                                       "control_deadline",
+                                                       "listener_hold_sample"};
+static_assert(fatal_reasons.size() == std::size_t(bh::FatalElapsedReason::deadline_overflow) + 1);
+static_assert(fatal_sites.size() == std::size_t(bh::FatalElapsedSite::listener_hold_sample) + 1);
+constexpr std::string_view fatal_prefix = "api_host.foundation_elapsed_fatal/";
+constexpr std::size_t longest(const auto &names) {
+    std::size_t n = 0;
+    for (auto name : names)
+        n = std::max(n, name.size());
+    return n;
+}
+constexpr std::size_t fatal_line_max =
+    fatal_prefix.size() + longest(fatal_reasons) + 1 + longest(fatal_sites) + 1;
+static_assert(fatal_line_max == 74); // r4: at most 74 bytes including LF, no NUL
+// Present bit, reason and site in one word: publication is one release store.
+constexpr std::uint32_t fatal_present = 0x10000;
 struct Peer {
     std::atomic<bool> live{true};
     std::thread::id owner;
@@ -60,6 +95,8 @@ struct Engine : std::enable_shared_from_this<Engine> {
     QObject context;
     const std::thread::id owner = std::this_thread::get_id();
     Options options;
+    // Declared before transport so the relay target outlives transport threads.
+    std::atomic<std::uint32_t> fatal_word{0};
     std::unique_ptr<Transport> transport;
     std::unique_ptr<CommandDispatcher> dispatcher;
     std::unique_ptr<SqliteWriter> writer;
@@ -73,7 +110,10 @@ struct Engine : std::enable_shared_from_this<Engine> {
     std::shared_ptr<session_clock::detail::BindingState> clock_state;
     bool clock_claimed = false;
     U64 clock_unit = 0;
-    std::atomic<bool> stop_requested{false}, wake_pending{false};
+    std::atomic<bool> stop_requested{false};
+    // Owner-turn wake bookkeeping; see wake() for the claim/obligation scheme.
+    std::atomic<U64> wake_claim{0}, wake_tokens{0};
+    std::atomic<bool> wake_owed{false};
     std::atomic<U64> ordinal{0};
     U64 next_id = 0;
     std::optional<U64> owner_time, io_time;
@@ -82,6 +122,7 @@ struct Engine : std::enable_shared_from_this<Engine> {
     std::optional<subathon::server::testing::WorkControlFault> cold_fault;
     bool started = false, transport_started = false, writer_stopping = false, failed = false;
     bool dispatching = false, writer_open = false;
+    bool fatal_consumed = false; // Qt owner only
     std::function<void(std::shared_ptr<Record>)> execute, deliver;
     StartupObserver startup;
     Engine(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d)
@@ -123,18 +164,132 @@ struct Engine : std::enable_shared_from_this<Engine> {
             return {};
         return now + ms * 1000000;
     }
+    // A published fatal is a stop at every existing final gate (Correction 2).
     bool stopping() const {
-        return stop_requested.load(std::memory_order_acquire) || detail::signal_pending();
+        return stop_requested.load(std::memory_order_acquire) || detail::signal_pending() ||
+               (fatal_word.load(std::memory_order_acquire) & fatal_present);
     }
-    void wake() {
-        if (!wake_pending.exchange(true)) {
-            QMetaObject::invokeMethod(
-                &context,
-                [this] {
-                    wake_pending.store(false);
-                    turn();
-                },
-                Qt::QueuedConnection);
+    // The relay binding: any thread, first valid value wins, store only.
+    static void publish_fatal(void *owner, bh::FatalElapsed fact) noexcept {
+        const auto reason = std::uint32_t(fact.reason), site = std::uint32_t(fact.site);
+        if (reason >= fatal_reasons.size() || site >= fatal_sites.size())
+            return; // closed sets; no arbitrary fact can be published
+        std::uint32_t none = 0;
+        static_cast<Engine *>(owner)->fatal_word.compare_exchange_strong(
+            none, fatal_present | reason << 8 | site, std::memory_order_release,
+            std::memory_order_relaxed);
+    }
+    detail::FatalRelay fatal_relay() noexcept { return {this, &Engine::publish_fatal}; }
+    std::optional<bh::FatalElapsed> published_fatal() const noexcept {
+        const auto word = fatal_word.load(std::memory_order_acquire);
+        if (!(word & fatal_present))
+            return {};
+        return bh::FatalElapsed{bh::FatalElapsedReason((word >> 8) & 0xff),
+                                bh::FatalElapsedSite(word & 0xff)};
+    }
+    // Once, on Qt, outside Host locks. A refusal or absent sink keeps inspection.
+    void report_fatal(bh::FatalElapsed fact) noexcept {
+        const auto &sink = options.fatal_diagnostic;
+        if (!sink || !sink->write)
+            return;
+        std::array<char, 96> line{};
+        static_assert(fatal_line_max <= line.size());
+        std::size_t size = 0;
+        for (auto part :
+             {fatal_prefix, fatal_reasons[std::size_t(fact.reason)], std::string_view("/"),
+              fatal_sites[std::size_t(fact.site)], std::string_view("\n")}) {
+            std::copy(part.begin(), part.end(), line.begin() + size);
+            size += part.size();
+        }
+        (void)sink->write(sink->context, {line.data(), size});
+    }
+    // Record a published fatal once after the stop fence, then report it.
+    void consume_fatal() {
+        if (fatal_consumed)
+            return;
+        const auto fact = published_fatal();
+        if (!fact)
+            return;
+        {
+            std::lock_guard lock(mutex);
+            if (snapshot.owner_cleanup)
+                return;
+            snapshot.fatal_elapsed = *fact;
+        }
+        fatal_consumed = true;
+        failed = true;
+        report_fatal(*fact);
+    }
+    // Test-only seams (testing::HostAccess); production never sets them.
+    std::atomic<unsigned> post_faults{0};
+    std::atomic<bool> post_fault_raises{false};
+    std::function<void()> before_writer_open; // owner, one-shot
+    bool registration_refused = false;        // owner
+    unsigned timer_registrations = 0;         // owner
+    // The queued owner-turn post for claim `token`. An injected fault refuses or
+    // throws instead; production always takes the real post below.
+    bool post_turn(U64 token) {
+        auto faults = post_faults.load();
+        while (faults && !post_faults.compare_exchange_weak(faults, faults - 1)) {
+        }
+        if (faults) {
+            if (post_fault_raises.load())
+                throw testing::InjectedPostFault{};
+            return false;
+        }
+        return QMetaObject::invokeMethod(
+            &context,
+            [this, token] {
+                release_claim(token);
+                turn();
+            },
+            Qt::QueuedConnection);
+    }
+    // Clears the pending claim only if it is still `token`; a newer claim stays.
+    void release_claim(U64 token) noexcept {
+        wake_claim.compare_exchange_strong(token, 0, std::memory_order_acq_rel,
+                                           std::memory_order_relaxed);
+    }
+    // Any thread. Asks the Qt owner for one turn after the caller's fact; never
+    // throws, never retries (r4 "Delivery and wake").
+    //
+    // Claims (W5): `wake_claim` is 0 when no owner-turn post is pending, else the
+    // unique nonzero token of the one pending post (tokens never repeat). Every
+    // wake() is an acq_rel RMW on it: the claimer swaps 0 for a fresh token and
+    // posts; a coalescing waker rewrites the held token to itself. The RMW that
+    // later clears that token (its delivery or its failure cleanup) therefore
+    // reads from every coalesced waker through the release sequence, so their
+    // facts precede the turn or obligation that follows the clear. Delivery and
+    // failure clear only their own token, so a stale or uncertain delivery can at
+    // most nudge the same idempotent turn and cannot erase a newer claim.
+    //
+    // Obligation: a refused or throwing post releases its own claim first, then
+    // stores `wake_owed` (release). Only owner-side OwnerTimer::drive or a tick consumes it,
+    // by exchange before its turn, so a concurrent new obligation survives. A
+    // failed post changes only this bookkeeping; no fact is rolled back or invented.
+    void wake() noexcept {
+        auto held = wake_claim.load(std::memory_order_acquire);
+        for (;;) {
+            if (held) {
+                if (wake_claim.compare_exchange_weak(held, held, std::memory_order_acq_rel,
+                                                     std::memory_order_acquire))
+                    return; // coalesced into the pending claim
+                continue;
+            }
+            const auto token = wake_tokens.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (wake_claim.compare_exchange_weak(held, token, std::memory_order_acq_rel,
+                                                 std::memory_order_acquire)) {
+                bool posted = false;
+                try {
+                    posted = post_turn(token);
+                } catch (...) {
+                }
+                if (!posted) {
+                    release_claim(token);
+                    wake_owed.store(true, std::memory_order_release);
+                }
+                return;
+            }
         }
     }
     void request_stop() noexcept {
@@ -198,12 +353,16 @@ struct Engine : std::enable_shared_from_this<Engine> {
                 first = true;
             }
         }
-        if (!first)
-            return;
+        if (first)
+            fence_stop();
+        consume_fatal();
+    }
+    void fence_stop() {
         if (clock_state)
             session_clock::detail::HostBindingAccess::revoke(*clock_state);
         started = true; // A consumed cold stop also consumes this process's attempt.
-        const auto now = sample();
+        // Fatal first: immediate closure, no elapsed read and no deadline (r4 §2).
+        const auto now = published_fatal() ? std::nullopt : sample();
         const auto until = now ? deadline(*now, options.limits.drain_ms) : std::nullopt;
         {
             std::lock_guard lock(mutex);
@@ -283,12 +442,15 @@ struct Engine : std::enable_shared_from_this<Engine> {
         }
         if (!ready)
             return;
+        // r4 §3.3: Qt consumes any published fatal before terminal cleanup.
+        consume_fatal();
         dispatcher.reset();
         event(K::dispatcher_destroyed);
         profile_source = nullptr;
         elapsed.reset();
         hooks.elapsed.reset();
         event(K::source_destroyed);
+        std::optional<bh::FatalElapsed> late;
         {
             std::lock_guard lock(mutex);
             for (auto &p : peers) {
@@ -296,10 +458,18 @@ struct Engine : std::enable_shared_from_this<Engine> {
                     p->live.store(false);
                 p.reset();
             }
+            // A fatal published after the check above still decides the state here.
+            if (!fatal_consumed && (late = published_fatal())) {
+                snapshot.fatal_elapsed = *late;
+                fatal_consumed = true;
+                failed = true;
+            }
             snapshot.control_charge = 0;
             snapshot.owner_cleanup = true;
             snapshot.state = failed ? State::failed : State::stopped;
         }
+        if (late)
+            report_fatal(*late);
         event(K::owner_cleanup);
         event(K::stopped);
     }
@@ -642,12 +812,81 @@ struct ResponseLease::Impl {
             }
     }
 };
+// Qt owner timer (r4 §2 "Delivery and wake"). The fatal relay never posts and a
+// failed wake post leaves only an obligation, so one repeating 10 ms tick drives
+// the existing owner turn for a pending obligation or while a published fatal
+// persists; idle ticks do no lifecycle work. Host::Impl owns it so it is armed,
+// stopped and destroyed on the owner, before the Engine it borrows.
+//
+// Cold setup arms it when the owner's dispatcher exists. Otherwise setup()
+// queues one bootstrap event to this receiver on the owner's posted-event queue
+// (Qt drops it if the receiver dies first). Its delivery consumes a pending stop
+// first, else arms once if still unarmed and not cleaned up. start() arms at
+// prelaunch if it gets there first; arm() never registers twice.
+struct OwnerTimer final : QObject {
+    Engine &engine;
+    QBasicTimer timer;
+    bool bootstrap_pending = false; // owner
+    explicit OwnerTimer(Engine &e) : engine(e) {}
+    static QEvent::Type bootstrap_type() {
+        static const auto type = QEvent::Type(QEvent::registerEventType());
+        return type;
+    }
+    void setup() {
+        if (QAbstractEventDispatcher::instance()) {
+            (void)arm(); // start() refuses if it is still unarmed
+            return;
+        }
+        QCoreApplication::postEvent(this, new QEvent(bootstrap_type()));
+        bootstrap_pending = true;
+    }
+    bool arm() {
+        if (!timer.isActive() && !engine.registration_refused &&
+            QAbstractEventDispatcher::instance()) {
+            timer.start(std::chrono::milliseconds(10), this);
+            if (timer.isActive())
+                ++engine.timer_registrations;
+        }
+        return timer.isActive();
+    }
+    // Whether a failed wake post would still reach an owner turn.
+    bool backs_wake() const { return timer.isActive() || bootstrap_pending; }
+    bool cleaned() const {
+        std::lock_guard lock(engine.mutex);
+        return engine.snapshot.owner_cleanup;
+    }
+    // Consume the obligation before the turn; one set during the turn survives.
+    void drive() {
+        engine.wake_owed.exchange(false, std::memory_order_acq_rel);
+        engine.turn();
+    }
+    void customEvent(QEvent *event) override {
+        if (event->type() != bootstrap_type())
+            return QObject::customEvent(event);
+        bootstrap_pending = false;
+        if (engine.stopping())
+            drive();
+        else if (!cleaned())
+            (void)arm();
+    }
+    void timerEvent(QTimerEvent *event) override {
+        if (event->id() != timer.id())
+            return QObject::timerEvent(event);
+        if (cleaned())
+            timer.stop();
+        else if (engine.wake_owed.exchange(false, std::memory_order_acq_rel) ||
+                 engine.published_fatal())
+            engine.turn();
+    }
+};
 struct Host::Impl {
     std::shared_ptr<Engine> engine;
     Ingress ingress;
+    OwnerTimer timer{*engine};
     Impl(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d)
         : engine(std::make_shared<Engine>(std::move(o), std::move(t), std::move(d))),
           ingress(std::make_unique<Ingress::Impl>(Ingress::Impl{engine})) {
+        timer.setup(); // cold setup: arm now, or queue the one bootstrap event
         engine->execute = [this](auto r) {
             auto h = std::make_unique<CommandHandle::Impl>();
             h->engine = engine;
@@ -716,6 +955,8 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
             U64(e.options.writer_limits.pending_batches) >= l.associations;
     if (!valid)
         return Failure::invalid_options;
+    if (!impl_->timer.arm())
+        return e.fail_start();
     try {
         e.elapsed = e.hooks.elapsed;
         if (!e.elapsed) {
@@ -738,10 +979,25 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
             std::lock_guard lock(e.mutex);
             e.snapshot.state = State::starting;
         }
-        if (auto *composition = dynamic_cast<detail::TransportComposition *>(e.transport.get()))
+        if (auto *composition = dynamic_cast<detail::TransportComposition *>(e.transport.get())) {
             composition->configure(e.elapsed, l);
+            composition->bind_fatal(e.fatal_relay());
+        }
+        if (auto hook = std::exchange(e.before_writer_open, {}))
+            hook();
+        // Early stop before writer open or transport start: keep StartAccepted.
+        // Re-wake only when the timer or a pending bootstrap backs a failed post;
+        // otherwise this owner consumes the stop itself after releasing the
+        // unstarted profile, without a post. With today's prelaunch refusal on a
+        // failed arm the timer is always active here, so the direct path is
+        // unreachable and untested; keep it if the prelaunch arm ever moves.
         if (e.stopping()) {
-            e.wake();
+            if (impl_->timer.backs_wake())
+                e.wake();
+            else {
+                std::get<std::unique_ptr<native_ws::Profile>>(profile).reset();
+                impl_->timer.drive();
+            }
             return StartAccepted{};
         }
         e.writer = std::make_unique<SqliteWriter>();
@@ -1059,6 +1315,10 @@ Result<CommandView> ResponseLease::take() {
         return Failure::unavailable;
     if (r.consumed)
         return Failure::invalid_completion;
+    // Correction 3: under a published fatal the lease refuses and changes nothing;
+    // its normal owner still releases it. Ordinary stop keeps the output window.
+    if (e->published_fatal())
+        return Failure::stopping;
     if (!r.record->peer->live.load())
         return Failure::disconnected;
     auto now = e->sample(true);
@@ -1072,6 +1332,8 @@ Result<CommandView> ResponseLease::take() {
         std::lock_guard lock(e->mutex);
         if (r.consumed)
             return Failure::invalid_completion;
+        if (e->published_fatal())
+            return Failure::stopping;
         if (!r.record->peer->live.load())
             return Failure::disconnected;
         r.consumed = true;
@@ -1090,6 +1352,8 @@ Result<ResponseLease> ResponseLease::try_copy() const {
         return Failure::wrong_thread;
     if (!e || r.consumed)
         return Failure::invalid_completion;
+    if (e->published_fatal()) // Correction 3, as in take()
+        return Failure::stopping;
     if (!r.record->peer->live.load())
         return Failure::disconnected;
     auto now = e->sample(true);
@@ -1104,6 +1368,8 @@ Result<ResponseLease> ResponseLease::try_copy() const {
     {
         std::lock_guard lock(e->mutex);
         auto &pool = e->snapshot.response;
+        if (e->published_fatal())
+            return Failure::stopping;
         if (!r.record->peer->live.load())
             return Failure::disconnected;
         if (r.consumed)
@@ -1159,6 +1425,42 @@ testing::HostAccess::inject_next_control_ack_loss(Host &h,
                *e.writer, f) == StorageError::none
                ? Result<Connected>{Connected{}}
                : Result<Connected>{Failure::invalid_completion};
+}
+void testing::HostAccess::inject_post_faults(Host &h, PostFault fault, unsigned count) noexcept {
+    auto &e = *h.impl_->engine;
+    e.post_fault_raises.store(fault == PostFault::raise);
+    e.post_faults.store(count);
+}
+unsigned testing::HostAccess::pending_post_faults(const Host &h) noexcept {
+    return h.impl_->engine->post_faults.load();
+}
+Result<Connected> testing::HostAccess::refuse_timer_registration(Host &h) {
+    auto &e = *h.impl_->engine;
+    if (e.owner != std::this_thread::get_id())
+        return Failure::wrong_thread;
+    if (e.started)
+        return Failure::already_started;
+    h.impl_->timer.timer.stop();
+    e.registration_refused = true;
+    return Connected{};
+}
+Result<Connected> testing::HostAccess::before_writer_open(Host &h, std::function<void()> hook) {
+    auto &e = *h.impl_->engine;
+    if (e.owner != std::this_thread::get_id())
+        return Failure::wrong_thread;
+    if (e.started)
+        return Failure::already_started;
+    if (e.before_writer_open || !hook)
+        return Failure::invalid_completion;
+    e.before_writer_open = std::move(hook);
+    return Connected{};
+}
+testing::OwnerTimerObservation testing::HostAccess::owner_timer(const Host &h) {
+    return {h.impl_->timer.timer.isActive(), h.impl_->engine->timer_registrations};
+}
+void testing::HostAccess::publish_fatal(Host &h, bh::FatalElapsed fact) noexcept {
+    const auto relay = h.impl_->engine->fatal_relay();
+    relay.publish(relay.owner, fact);
 }
 testing::ElapsedIdentity testing::HostAccess::elapsed_identity(const Host &h) {
     const auto *source = h.impl_->engine->elapsed.get();
