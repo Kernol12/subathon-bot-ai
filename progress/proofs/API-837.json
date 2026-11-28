@@ -31,15 +31,19 @@
     "https://github.com/Kernol12/subathon-bot-ai/pull/923#issuecomment-7240587751",
     "https://github.com/Kernol12/subathon-bot-ai/pull/923#issuecomment-7240591764",
     "https://github.com/Kernol12/subathon-bot-ai/actions/runs/46153997358",
-    "https://github.com/Kernol12/subathon-bot-ai/actions/runs/46158983611"
+    "https://github.com/Kernol12/subathon-bot-ai/actions/runs/46158983611",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/923#issuecomment-7243167222",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/923#issuecomment-7243261747",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/837#issuecomment-7214215938"
   ],
   "limitations": [
     "The suite is synthetic. Its 28 cases run the production Custody with fake borrowed sockets that count accesses. Real-SDK callback, native Host runtime behaviour and Correction 1 row 5 (an observer exception reports unavailable) are NOT verified and are deferred to #927.",
     "Credited intended red at f102822c: 28 failed cases, 198 assertion failures, 0 skips. Log SHA-256 da9c2e9e45d39913cf53b4d1d968833b4605bb1eb9ae56f24b70d04d469ae4ae (fixture-build/round-6-fixture.log). Stub-passing, never-red assertions (TC837-R6-N1, with TC837-N2): tests :357 and :379 (EXPECT_FALSE admission_open) and helper :54-58 inside the new expect_stale_effect_free calls, including zero descriptor access on late.",
     "Claude tests re-checks in track 001f702b are history only, not stage entries: runs 35-38 at aa3523b2, a550a7da, 181ca17d and c23187df, and the 27 Nov sixth-round delta closing, run 40, at f102822c (comment 7215016696, relayed on #907). Run identities are in decision 837.32.",
     "Scratch implementation history, not stage entries: Codex /root/verify837 and the Claude closing in thread delegate-task 43940f34-e0a5-4d42-8d6d-1fd602c2fc0f reviewed scratch manifest review.sha256 5481858721f3a004c6f7491b4729b9dbbe05403e4dbd866ec00133c95f1a0ac7. The bound initial reviewed that manifest; its six paths are byte-identical at ec0debd3 and da265a8a (comment 7241862406).",
-    "Tests bind the brief and the frozen assertion file. The CMake files and candidate header changed later and are bound by implementation. .github/workflows/ci.yml is not bound: head 54616716 adds only main's Qt timeout and zero-channel hunks to the reviewed da265a8a file. /root/verify837sync approved that main-only merge delta (comment 7241862406); it is supporting evidence, not a stage review.",
-    "Local admitted run: 28/28 passed, log SHA-256 748e4fda8504e8bb76c34f3d6a052900223e21673a4bf13a9f5442a29e55617e. Hosted CI passed at da265a8a and 54616716. The proof commit requires its own CI."
+    "Tests bind the brief and the frozen assertion file. The CMake files, candidate header and .github/workflows/ci.yml are bound by implementation at 3988db2b, the head after the second main sync. History, superseded by that sync: at 54616716 Codex /root/verify837sync approved the first main-only merge delta (comment 7241862406) and the run-79 Claude confirmation in track 001f702b followed; that pair is not a stage entry.",
+    "CV3 (Codex at c23187df) is recorded as its reviewer classified it, nonblocking. Advisor decision 837.23 (comment 7214215938) treated CV3 as a blocker for fix-round purposes; tests fix round 5 fixed it, verified at c35a929e.",
+    "Local admitted run: 28/28 passed, log SHA-256 748e4fda8504e8bb76c34f3d6a052900223e21673a4bf13a9f5442a29e55617e. Hosted CI passed at da265a8a and 54616716; CI at 3988db2b is not recorded here. The proof commit requires its own CI."
   ],
   "verification": {
     "intended_red": "observed_red",
@@ -173,8 +177,9 @@
         "authors": [
           "git:Kernol12"
         ],
-        "revision": "da265a8a779fae7747474836c4c7a18a6ca3315c",
+        "revision": "3988db2b25fb4d71da8ebd426131ebf3b61c833f",
         "paths": [
+          ".github/workflows/ci.yml",
           "dependencies/bounded-http-foundation/0003-trantor-bounded-http.patch",
           "dependencies/bounded-http-foundation/0004-drogon-bounded-http.patch",
           "dependencies/bounded-http-foundation/manifest.json",
@@ -248,6 +253,34 @@
             "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/923#issuecomment-7240591764",
             "findings": [
               "JUnit check omits error elements"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:/root/verify837syncedyaml",
+            "revision": "3988db2b25fb4d71da8ebd426131ebf3b61c833f",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/923#issuecomment-7243167222",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:track:001f702b91ec564d21758375950a735d8dcc45aebec1d600ac4b5e51675f8fb8:run-81",
+            "revision": "3988db2b25fb4d71da8ebd426131ebf3b61c833f",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/923#issuecomment-7243261747",
+            "findings": [
+              "ci.yml only changed path",
+              "Main-only workflow delta",
+              "Branch changes only task and proof paths",
+              "tests/qt already on main",
+              "No contradiction with earlier reviews"
             ],
             "blocking_findings": []
           }
