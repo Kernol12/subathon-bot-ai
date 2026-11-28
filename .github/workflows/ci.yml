@@ -1325,24 +1325,38 @@ jobs:
           python3 - <<'PYTHON'
           import json
           import subprocess
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
 
+          selection = ["ctest", "--preset", "api-host-native-debug", "-L", "^startup-custody$"]
           data = json.loads(subprocess.check_output(
-              ["ctest", "--preset", "api-host-native-debug", "-L", "^startup-custody$",
-               "--show-only=json-v1"], text=True))
+              [*selection, "--show-only=json-v1"], text=True))
           cases = data["tests"]
-          if len(cases) != 28 or len({case["name"] for case in cases}) != 28:
+          expected = {case["name"] for case in cases}
+          if len(cases) != 28 or len(expected) != 28:
               raise SystemExit("Expected exactly 28 distinct startup custody tests")
+          stock_skip = [r"\[  SKIPPED \]"]
           for case in cases:
               props = {item["name"]: item["value"] for item in case["properties"]}
               if (not {"startup-custody", "acceptance", "server"}.issubset(props.get("LABELS", []))
                       or "intentional-red" in props.get("LABELS", [])
                       or props.get("DISABLED") or props.get("WILL_FAIL")
-                      or any(key.startswith("SKIP_") or key in {
-                          "PASS_REGULAR_EXPRESSION", "FAIL_REGULAR_EXPRESSION"
-                      } for key in props)):
+                      or props.get("SKIP_REGULAR_EXPRESSION", stock_skip) != stock_skip
+                      or any(key in {"PASS_REGULAR_EXPRESSION", "FAIL_REGULAR_EXPRESSION"}
+                             or (key.startswith("SKIP_") and key != "SKIP_REGULAR_EXPRESSION")
+                             for key in props)):
                   raise SystemExit("Startup custody requires ordinary acceptance semantics")
+
+          report = Path("build/api-host-native-debug/startup-custody.xml").resolve()
+          subprocess.run([*selection, "--no-tests=error", "--output-on-failure",
+                          "--output-junit", report], check=True)
+          results = ET.parse(report).findall(".//testcase")
+          if len(results) != 28 or {case.get("name") for case in results} != expected:
+              raise SystemExit("Startup custody results must match all 28 discovered tests")
+          if any(case.find("failure") is not None or case.find("skipped") is not None
+                 for case in results):
+              raise SystemExit("Startup custody requires 28 passes with zero skips")
           PYTHON
-          ctest --preset api-host-native-debug -L '^startup-custody$' --no-tests=error --output-on-failure
       - name: Check existing infrastructure and tooling
         run: ctest --preset api-host-native-debug -L '^scaffold$' --no-tests=error --verbose
       # Apart from the API-023 Host consumer selectors above, no host consumer is
