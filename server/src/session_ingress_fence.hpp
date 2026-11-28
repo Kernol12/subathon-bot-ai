@@ -24,6 +24,7 @@ Result<Done> install_fence(Foundation &, Fence) noexcept;
 // IO0: retires the raw request (Request::release_raw) and reports the synchronous
 // cleanup disposition of that same live peer/sequence. `clean` is false after a
 // failed wipe, cancel, stop, disconnect or any other terminal end before drain.
+// A stale handle (its slot's incarnation moved on) reports {0,0,false}.
 struct Disposition {
     U64 connection{}, sequence{};
     bool clean{};

@@ -1835,6 +1835,10 @@ ingress::Disposition ingress::retire(Request &request) noexcept {
         return {};
     auto &c = *s->core;
     auto &p = *s->peer;
+    // Report only the Request's own scope: a stale incarnation's slot holds another
+    // connection, so {0,0} (ids start at 1) matches no live scope.
+    if (p.incarnation != s->incarnation)
+        return {};
     // Clean only for the same live sequence, raw retired with every wipe successful,
     // no stop, quarantine, capture failure or terminal end other than a drained wire.
     const bool clean = state_guard(s) == Error::unavailable && !p.raw_live && !p.quarantined &&
