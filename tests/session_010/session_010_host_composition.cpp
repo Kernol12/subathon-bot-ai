@@ -77,8 +77,16 @@ TEST(SessionHostS4, RefusedColdInstallDoesNotRegisterListeners) {
     EXPECT_FALSE(f.composed);
     EXPECT_EQ(f.registration_attempts, 0U)
         << "composition tried to register listeners despite failed binding installation";
-    EXPECT_EQ(f.requests, 0U);
+    ASSERT_NE(f.publish(), nullptr); // The policy alone must not admit the account request.
+    f.start();
+    f.send(0);
+    ASSERT_TRUE(f.wait([&] { return f.requests == 1; }));
+    qt.drain(a.lifetime);
+    EXPECT_EQ(crypto_calls.load(), 0U);
     EXPECT_EQ(f.queue_calls, 0U);
+    EXPECT_TRUE(f.received.empty());
+    f.close_client(0);
+    f.stop();
 }
 
 TEST(SessionHostS4, SameGenerationDoesNotGiveAnotherOwnerAuthority) {

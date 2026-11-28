@@ -133,6 +133,7 @@ class LiveFoundation {
         if (install == Install::after_registration) {
             auto result = bh::register_listeners(*foundation_, app, endpoints);
             take<bh::Done>(result);
+            listeners_registered_for_refusal_probe_ = true;
         }
         composed = host::install_then_register(*foundation_, routes_, admitted(), binding_, [&] {
             ++registration_attempts;
@@ -152,7 +153,7 @@ class LiveFoundation {
     }
 
     void start() {
-        if (!composed)
+        if (!composed && !listeners_registered_for_refusal_probe_)
             throw std::runtime_error("FIXTURE: cannot start refused composition");
         auto &app = drogon::app();
         app.registerBeginningAdvice([this, &app] {
@@ -285,7 +286,11 @@ class LiveFoundation {
             request,
             [&s, &release_returned](bh::Request &owned_request) {
                 s.releasing_ = true;
-                auto handoff = s.binding_->release(owned_request);
+                std::optional<si::Handoff> handoff;
+                if (s.binding_)
+                    handoff = s.binding_->release(owned_request);
+                else
+                    owned_request.release_raw();
                 s.releasing_ = false;
                 release_returned = true;
                 return handoff;
@@ -330,6 +335,7 @@ class LiveFoundation {
     QtOwner &owner_;
     bool fail_wipe_;
     fx::Deadline watchdog_;
+    bool listeners_registered_for_refusal_probe_ = false;
     fx::OwnedScratch scratch_;
     std::shared_ptr<fx::Clock> clock_ = std::make_shared<fx::Clock>();
     std::array<bh::Route, 1> routes_{bh::Route{"GET", target, 4096, 4096, 4096}};
