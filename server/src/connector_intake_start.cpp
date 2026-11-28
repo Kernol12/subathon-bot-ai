@@ -237,8 +237,13 @@ auto decode_policy(const QByteArray &bytes) {
     });
 }
 
+QByteArray policy_document(const QByteArray &mode, const QByteArray &configuration,
+                           const StartupPermit &permit) {
+    return frame(mode) + frame(configuration) + frame(permit.decision);
+}
+
 QByteArray policy_document(const StartupConfiguration &config, const StartupPermit &permit) {
-    return frame(mode_token(config.mode)) + frame(config.revision) + frame(permit.decision);
+    return policy_document(mode_token(config.mode), config.revision, permit);
 }
 
 bool exceeds_scope(const Scope &scope) {
@@ -392,16 +397,19 @@ struct Owner {
 using Permits = QList<StartupPermit>;
 
 std::variant<Status, Permits> authorize(const SqliteWorkSession &session, const Owner &owner,
-                                        StartupAction action, const QList<Scope> &scopes) {
+                                        StartupAction action, const QList<Scope> &scopes,
+                                        std::optional<qint64> policy_revision = {}) {
     Permits permits;
     bool unavailable = false;
     for (const auto &scope : scopes) {
-        auto decision = owner.authority.resolve(
-            session, {action, owner.binding, scope, owner.configuration.require_fresh});
+        auto decision =
+            owner.authority.resolve(session, {action, owner.binding, scope,
+                                              owner.configuration.require_fresh, policy_revision});
         if (std::holds_alternative<StartupDenied>(decision))
             return Status::denied;
         auto *permit = std::get_if<StartupPermit>(&decision);
         if (!permit || permit->action != action || permit->scope != scope ||
+            (policy_revision && permit->policy_revision != policy_revision) ||
             !bounded(permit->principal, reference_limit) ||
             !bounded(permit->account_snapshot, reference_limit) ||
             !bounded(permit->permission_snapshot, reference_limit) ||
@@ -1861,6 +1869,172 @@ bool acknowledged(const SqliteWorkResult &work) {
            work.value.has_value();
 }
 
+std::optional<Status> enrollment_shape(const StartupConfiguration &config,
+                                       const LaterEnrollmentRequest &request) {
+    const auto &incoming = request.incoming;
+    const auto &member = incoming.member;
+    if (exceeds_scope(request.existing) || exceeds_scope(member.scope) ||
+        over_ref(request.expected.generation) || over_ref(request.configuration_revision) ||
+        over_ref(incoming.lane_ref) || over_ref(incoming.enrollment_generation) ||
+        over_ref(incoming.planned_generation) || over_ref(incoming.profile_revision) ||
+        over_ref(member.award_class) || over_ref(member.effect_scope) ||
+        over_ref(member.overlap_set) || incoming.cursor_contract.size() > document_limit ||
+        member.document.size() > document_limit ||
+        request.expected_policy_head == std::numeric_limits<qint64>::max())
+        return Status::limit_exceeded;
+    if (!detail::valid_scope(request.existing) || !detail::valid_scope(member.scope) ||
+        request.existing.installation != config.installation ||
+        member.scope.installation != config.installation || request.existing == member.scope ||
+        request.expected_policy_head <= 0 || !valid_fence(request.expected) || member.primary)
+        return Status::invalid_input;
+    return {};
+}
+
+bool same_enrollment_lane(const StartupLane &claim, const StartupLane &configured) {
+    return claim.member == configured.member && claim.lane_ref == configured.lane_ref &&
+           claim.enrollment_generation == configured.enrollment_generation &&
+           claim.planned_generation == configured.planned_generation &&
+           claim.profile_revision == configured.profile_revision &&
+           claim.cursor_contract == configured.cursor_contract &&
+           claim.fresh_lane == configured.fresh_lane;
+}
+
+StartupResult replay_enrollment(const SqliteWorkSession &session, const QByteArray &installation,
+                                const Policy &previous, const QByteArray &configuration,
+                                StartupProjection projection,
+                                const std::optional<StartupSource> &current, bool inspecting) {
+    const auto policy = decode_policy(projection.policy);
+    const auto members = read_members(session, installation, projection.policy_head);
+    if (!policy || !members)
+        return {Status::unavailable};
+    if (!current && std::ranges::find(*members, projection.sources.front().scope,
+                                      &PolicyMember::scope) == members->end())
+        return {Status::stale};
+    if (policy->mode != previous.mode || policy->configuration != configuration ||
+        !same_members(projection.members, *members))
+        return {Status::conflict};
+    if (!current)
+        return {Status::unavailable};
+
+    // The original enrollment generation and source document only survive in
+    // the pending row. A later handoff is not evidence of either value.
+    if (current->fence.epoch != 1 || current->fence.revision != 1 ||
+        current->fence.policy_revision != projection.policy_head || current->state != 0 ||
+        current->cut || current->frontier)
+        return {Status::unavailable};
+    if (*current != projection.sources.front())
+        return {Status::conflict};
+    return applied(inspecting, std::move(projection));
+}
+
+StartupResult decide_enrollment(const SqliteWorkSession &session, const Owner &owner,
+                                const LaterEnrollmentRequest &request, bool inspecting) {
+    const auto &config = owner.configuration;
+    const auto &incoming = request.incoming;
+    if (const auto invalid = enrollment_shape(config, request))
+        return {*invalid};
+
+    const auto previous_revision = request.expected_policy_head;
+    const auto revision = previous_revision + 1;
+    const Scope installation_scope{config.installation, {}, {}, {}};
+    const auto action = inspecting ? StartupAction::inspect : StartupAction::enroll_source;
+    const auto authorization =
+        authorize(session, owner, action, {incoming.member.scope, installation_scope}, revision);
+    if (const auto *refusal = std::get_if<Status>(&authorization))
+        return {*refusal};
+    if (const auto invalid = configuration_shape(config))
+        return {*invalid};
+    const auto *configured = lane_for(config, incoming.member.scope);
+    if (config.revision != request.configuration_revision || !configured ||
+        !same_enrollment_lane(incoming, *configured) ||
+        !select_profile(owner.profiles, *configured, configured->planned_generation))
+        return {Status::stale};
+    const auto member_document = configured_member_document(config, *configured);
+    if (member_document.size() > document_limit)
+        return {Status::limit_exceeded};
+    if (member_document != incoming.member.document)
+        return {Status::invalid_input};
+    if (!detail::local_installation(session, config.installation))
+        return {Status::unavailable};
+
+    const auto current_head = policy_head(session, config.installation);
+    if (current_head < previous_revision)
+        return {Status::stale};
+    const auto existing_policy = read_policy(session, config.installation, previous_revision);
+    const auto previous = decode_policy(existing_policy);
+    if (!previous)
+        return {Status::invalid_input};
+    auto members = read_members(session, config.installation, previous_revision);
+    if (!members)
+        return {Status::unavailable};
+    const auto existing_member =
+        std::ranges::find(*members, request.existing, &PolicyMember::scope);
+    if (existing_member == members->end() || !existing_member->primary ||
+        existing_member->effect_scope != incoming.member.effect_scope ||
+        existing_member->overlap_set != incoming.member.overlap_set ||
+        std::ranges::find(*members, incoming.member.scope, &PolicyMember::scope) != members->end())
+        return {Status::conflict};
+    if (members->size() == cohort_limit)
+        return {Status::limit_exceeded};
+
+    const auto current = read_source(session, incoming.member.scope);
+    auto pending = pending_source(*configured);
+    pending.fence.policy_revision = revision;
+    StartupProjection projection{revision, {}, *members, {std::move(pending)}, {}};
+    projection.members.append(incoming.member);
+    if (current_head > previous_revision) {
+        projection.policy = read_policy(session, config.installation, revision);
+        return replay_enrollment(session, config.installation, *previous, config.revision,
+                                 std::move(projection), current, inspecting);
+    }
+    if (current)
+        return {Status::conflict};
+
+    const auto existing = read_source(session, request.existing);
+    if (!existing || existing->fence != request.expected ||
+        existing->fence.policy_revision != previous_revision)
+        return {Status::stale};
+    if (existing->state != 1 || !existing->cut || !decode_cut(*existing->cut) ||
+        !existing->frontier)
+        return {Status::unproved};
+    const auto *existing_lane = lane_for(config, request.existing);
+    if (!existing_lane || *existing_member != existing_lane->member ||
+        existing->cursor_contract != existing_lane->cursor_contract)
+        return {Status::stale};
+    if (inspecting)
+        return stale(true, StartupReadback::absent_at_before);
+
+    // The installation authority permits the immutable policy append.
+    const auto &permit = std::get<Permits>(authorization).back();
+    projection.policy = policy_document(previous->mode, config.revision, permit);
+    if (!documents_fit(projection))
+        return {Status::limit_exceeded};
+    insert_policy(session, config.installation, projection);
+    insert_source(session, projection.sources.front());
+    return {Status::committed, std::move(projection)};
+}
+
+StorageError submit_enrollment(StartupOwner &owner, LaterEnrollmentRequest request,
+                               StartupCompletion complete, bool inspecting) {
+    if (!complete)
+        return StorageError::invalid_work;
+    Owner services{owner.writer, owner.configuration, owner.profiles, owner.authority,
+                   owner.binding};
+    auto decision = std::make_shared<std::optional<StartupResult>>();
+    return owner.writer.enqueue_work(
+        [services, request = std::move(request), decision,
+         inspecting](const auto &context) -> QVariant {
+            const auto session = context.begin();
+            decision->emplace(decide_enrollment(session, services, request, inspecting));
+            session.commit();
+            return true;
+        },
+        [decision, complete = std::move(complete)](SqliteWorkResult work) {
+            auto result = acknowledged(work) ? std::move(*decision) : std::nullopt;
+            complete({StorageError::none, std::move(work), std::move(result)});
+        });
+}
+
 class Submission final : public std::enable_shared_from_this<Submission> {
   public:
     Submission(Owner services, StartupSelector selection, StartupCompletion completion,
@@ -2024,6 +2198,16 @@ StorageError submit(StartupOwner &owner, StartupSelector selector, StartupComple
 StorageError register_first(StartupOwner &owner, RegisterRequest request,
                             StartupCompletion complete, StartupFaults faults) {
     return submit(owner, {std::move(request)}, std::move(complete), std::move(faults), false);
+}
+
+StorageError enroll_source(StartupOwner &owner, LaterEnrollmentRequest request,
+                           StartupCompletion complete) {
+    return submit_enrollment(owner, std::move(request), std::move(complete), false);
+}
+
+StorageError inspect_enrollment(StartupOwner &owner, LaterEnrollmentRequest request,
+                                StartupCompletion complete) {
+    return submit_enrollment(owner, std::move(request), std::move(complete), true);
 }
 
 StorageError activate_first(StartupOwner &owner, ActivateRequest request,

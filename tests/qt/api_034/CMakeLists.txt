@@ -7,4 +7,4 @@ subathon_add_qt_suite(server_api_034_stage1
         subathon_sqlite_modifier_activations subathon_refund_entitlement
         subathon_sqlite_account_sessions subathon_sqlite_permission_graph
         subathon_session_resolution subathon_connector_lifecycle
-    LABELS "api-034;intentional-red;server;qt" TIMEOUT 240)
+    LABELS "api-034;acceptance;server;qt" TIMEOUT 240)
