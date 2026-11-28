@@ -1145,7 +1145,8 @@ jobs:
             -DSUBATHON_BOUNDED_HTTP_ADMISSION="$RUNNER_TEMP/bounded-http-foundation/receipts/foundation/development-admission.json" \
             -DSUBATHON_ACCEPTANCE_SUITES="bounded-http-foundation;account-capture" \
             -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON \
-            -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY"
+            -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
+            -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON
           cmake --build --preset bounded-http-foundation-debug --parallel 2
       - name: Record consumer commands without loading either observer
         run: ninja -C build/bounded-http-foundation-debug -t commands native_websocket_probe bounded_http_probe
@@ -1212,6 +1213,17 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
             LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
             "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010$' --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-010 S3 ingress binding through the pinned edge
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010-s3$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 37 || { echo "Expected exactly 37 SESSION-010 S3 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
       - name: Run existing infrastructure and tooling
         run: ctest --test-dir build/bounded-http-foundation-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Install archive, Qt runtime and pinned Boost headers
