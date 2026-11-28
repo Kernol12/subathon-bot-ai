@@ -7,7 +7,13 @@
 
 namespace subathon::server::connector_intake {
 
-enum class StartupAction { register_first, activate_first, checkpoint_first, inspect };
+enum class StartupAction {
+    register_first,
+    activate_first,
+    checkpoint_first,
+    inspect,
+    enroll_source
+};
 struct StartupExecutionAccount {
     QByteArray installation, account;
 };
@@ -18,11 +24,14 @@ struct StartupAuthorityRequest {
     StartupBinding binding;
     Scope scope;
     bool require_fresh;
+    // Enrollment and its inspection bind both scopes to the successor policy.
+    std::optional<qint64> policy_revision{};
 };
 struct StartupPermit {
     StartupAction action;
     Scope scope;
     QByteArray principal, account_snapshot, permission_snapshot, actor, decision;
+    std::optional<qint64> policy_revision{};
 };
 struct StartupDenied {};
 struct StartupUnavailable {};
@@ -169,6 +178,14 @@ struct RegisterRequest {
     QList<PolicyMember> members;
     QList<EnrollmentEcho> enrollment;
 };
+struct LaterEnrollmentRequest {
+    Scope existing;
+    // A's live fence guards the initial write only.
+    Fence expected;
+    qint64 expected_policy_head;
+    StartupLane incoming;
+    QByteArray configuration_revision;
+};
 struct ActivationSource {
     Scope scope;
     Fence expected;
@@ -235,6 +252,10 @@ struct StartupFaults {
 
 [[nodiscard]] StorageError register_first(StartupOwner &, RegisterRequest, StartupCompletion,
                                           StartupFaults = {});
+// Enrollment projections contain the successor policy, its members, and the pending source.
+[[nodiscard]] StorageError enroll_source(StartupOwner &, LaterEnrollmentRequest, StartupCompletion);
+[[nodiscard]] StorageError inspect_enrollment(StartupOwner &, LaterEnrollmentRequest,
+                                              StartupCompletion);
 [[nodiscard]] StorageError activate_first(StartupOwner &, ActivateRequest, StartupCompletion,
                                           StartupFaults = {});
 [[nodiscard]] StorageError checkpoint_first(StartupOwner &, CheckpointRequest, StartupCompletion,
