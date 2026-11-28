@@ -76,14 +76,15 @@ installation, 94A readiness acknowledgment, digest preparation, policy pin,
 session lookup or authenticated route. These two positives do not qualify refusal,
 logging, resource, reload or later scope-to-queue gates.
 
-## S3 ingress binding (#893, opt-in intentional red)
+## S3 ingress binding (#893)
 
 `SUBATHON_BUILD_SESSION_INGRESS_S3_TESTS` (default OFF, account-capture build only)
 adds `session_010_ingress` and `session_010_ingress_upstream` under the
-`session-010-s3` label, outside required CI. They test the candidate binding in
-`session_ingress_candidate.hpp` (inert bodies) against the actual #591 capture lane,
-the shipped S2 policy owner and the unchanged S1 supplier, with BLAKE2b calls counted
-through a linker wrap. Direct cases send synthetic loopback literals through
+`session-010-s3` label; the required CI S3 step enables it, as for S2. They test the
+binding in `server/src/session_ingress.hpp`, named through
+`session_ingress_candidate.hpp`, against the actual #591 capture lane, the shipped S2
+policy owner and the unchanged S1 supplier, with BLAKE2b calls counted through a
+linker wrap. Direct cases send synthetic loopback literals through
 `ingress_fixture.hpp`. The upstream positive reuses this driver with
 `--suite ingress`. That producer publishes `g1` only after the driver observed the
 edge listener and sent `P`, and reports `prepared=1` only after its binding handed

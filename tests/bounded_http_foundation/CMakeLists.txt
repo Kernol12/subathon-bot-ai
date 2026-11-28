@@ -136,7 +136,7 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
             set_target_properties(${sbt_s3} PROPERTIES BUILD_RPATH "${sbt_drogon_root}/lib")
         endforeach()
         subathon_discover_gtests(session_010_ingress
-            LABELS "session-010-s3;intentional-red;server;loopback" TIMEOUT 40)
+            LABELS "session-010-s3;server;loopback" TIMEOUT 40)
         if(SUBATHON_SESSION010_CADDY)
             foreach(selector IN ITEMS Desktop252 Browser282)
                 add_test(NAME "session-010-s3.upstream.${selector}"
@@ -145,7 +145,7 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
                         --producer "$<TARGET_FILE:session_010_ingress_upstream>"
                         --caddy "${SUBATHON_SESSION010_CADDY}" --selector "${selector}" --suite ingress)
                 set_tests_properties("session-010-s3.upstream.${selector}" PROPERTIES
-                    LABELS "session-010-s3;intentional-red;server;loopback" TIMEOUT 60
+                    LABELS "session-010-s3;server;loopback" TIMEOUT 60
                     ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
             endforeach()
         endif()
