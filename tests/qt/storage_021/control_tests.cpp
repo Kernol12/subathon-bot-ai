@@ -2,11 +2,10 @@
 #include "../storage_003/constraint_specimen.hpp"
 #include "../../fixtures/valuation_snapshot_codec_vectors.hpp"
 #include "contribution_review_writer_access.hpp"
-#include "donor_pins.hpp"
+#include "owner_checks.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "sqlite_v23_rebuild.hpp"
 #include "sqlite_terminal_partition.hpp"
-#include "v23_inspection_fixture.hpp"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -22,6 +21,7 @@
 #include <QScopeGuard>
 #include <QStorageInfo>
 #include <QTest>
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 #include <limits>
 #include <thread>
@@ -79,8 +79,6 @@ struct FileState {
 
     bool operator==(const FileState &) const = default;
 };
-
-SqlRows read_stopped(const DisposableFile &file, const QString &sql, qsizetype max_rows);
 
 void verify_scan_donor(const DisposableFile &file) {
     expect_rows(read_stopped(file,
@@ -153,54 +151,6 @@ class Fixture final {
     SqliteWriter writer;
 };
 
-// Literals from the independently checked 609.9 step and projection witness.
-constexpr auto v23_id = "exact-valuation-plan-revisions-rebuild-and-snapshots-v1";
-constexpr auto v23_digest = "236e900671482ea7b73162b45c78b9bd576f46cdf20191414748bc7e4632de28";
-constexpr auto v23_prefix = "cbadf8cc4def9035e315c94af7174f87e4abba3dfca4e7970523e0e1ca7376d9";
-
-void expect_v23_inspection(const DisposableFile &file, MigrationReason expected) {
-    const auto before = file.seal();
-    const auto path = file.path();
-    const auto inspected =
-        subathon::server::detail::testing::V23InspectionFixture::inspect(path);
-    require(file.seal() == before && !QFileInfo::exists(path + "-journal"),
-            "Private v23 inspection leaves the stopped database unchanged");
-    if (const auto *reason = std::get_if<MigrationReason>(&inspected)) {
-        require(expected != MigrationReason::none && *reason == expected,
-                QString("Private v23 inspection reason %1, expected %2")
-                    .arg(static_cast<int>(*reason))
-                    .arg(static_cast<int>(expected)));
-    } else {
-        const auto &observation = std::get<V23PreOpenObservation>(inspected);
-        require(expected == MigrationReason::none && observation.version == 23 &&
-                    observation.prefix == QByteArray::fromHex(v23_prefix) &&
-                    observation.projection_objects == 294,
-                "Private inspection returns the exact v23 identity only for the authentic store");
-    }
-}
-
-SqlRows read_stopped(const DisposableFile &file, const QString &sql, qsizetype max_rows) {
-    SqliteReader reader;
-    require(reader.open(file.path()) == StorageError::none, "Open independent read-only reader");
-    const auto result = reader.read({sql, {}}, max_rows);
-    require(result.error == StorageError::none, "Read independent physical evidence");
-    return result.rows;
-}
-
-SqlRows history23() {
-    auto rows = expected_history(22);
-    rows.append(
-        SqlRow{integer(23), QString::fromLatin1(v23_id), blob(QByteArray::fromHex(v23_digest))});
-    return rows;
-}
-
-void shutdown_writer(SqliteWriter &writer) {
-    const auto stopped = std::make_shared<bool>(false);
-    require(writer.shutdown([stopped] { *stopped = true; }) == StorageError::none &&
-                QTest::qWaitFor([stopped] { return *stopped; }, 10000),
-            "Writer closes before stopped-store inspection");
-}
-
 void commit_v23(Fixture &f, V23RebuildBudget budget = {}) {
     require(f.witness.version == 22 && f.witness.prefix == QByteArray::fromHex(prefix22) &&
                 f.witness.projection_objects == 292,
@@ -213,13 +163,6 @@ void commit_v23(Fixture &f, V23RebuildBudget budget = {}) {
             QString("Ordinary private v23 owner failed to commit, reason %1")
                 .arg(static_cast<int>(result.reason)));
     expect_current(result, 23, 1);
-}
-
-void authenticate_stopped_v23(const DisposableFile &file) {
-    expect_rows(read_stopped(file, select_history, 24), history23(),
-                "Complete ordered typed v23 history on a stopped store");
-    expect_rows(read_stopped(file, "SELECT count(*) FROM subathon_plan_revisions", 1),
-                {{integer(128)}}, "Populated donor retains all 128 plan revisions");
 }
 
 void commit_and_stop_v23(Fixture &f) {
@@ -748,40 +691,9 @@ void owning_port_controls(Fixture &f) {
     require(passed, "All v23 owning-port and reader controls");
 }
 
-QByteArray cancelled_main_bytes(const QString &path) {
-    QFile file(path);
-    require(file.open(QIODevice::ReadOnly), "Open disposable main file for byte comparison");
-    auto bytes = file.readAll();
-    require(file.error() == QFileDevice::NoError && bytes.size() == file.size() &&
-                bytes.size() >= 100,
-            "Read the complete disposable main file and SQLite header");
-    require(bytes.sliced(18, 2) == QByteArray::fromHex("0202"),
-            "SQLite header read and write versions are both WAL");
-    // The WAL/DELETE round trip may update the change counter, version-valid-for
-    // number and SQLite library version. Compare all other bytes exactly.
-    bytes.replace(24, 4, QByteArray(4, '\0'));
-    bytes.replace(92, 8, QByteArray(8, '\0'));
-    return bytes;
-}
-
 void require_frameless_wal(const QString &path) {
     const auto wal = wal_bytes(path);
     require(wal.isEmpty() || wal.size() == 32, "WAL is empty or contains only its header");
-}
-
-void require_restored_owner(SqliteWriter &writer) {
-    auto observed = std::make_shared<std::optional<WriteResult>>();
-    require(writer.enqueue({{"PRAGMA journal_mode", {}}, {"PRAGMA foreign_keys", {}}},
-                           [observed](auto result) { *observed = std::move(result); }) ==
-                StorageError::none,
-            "Released owner admits read-only PRAGMA checks");
-    require(QTest::qWaitFor([observed] { return observed->has_value(); }, 10000),
-            "Owner delivers restored PRAGMA values");
-    const auto &result = observed->value();
-    require(result.error == StorageError::none && result.rows.size() == 2,
-            "Owner completed both PRAGMA checks");
-    expect_rows(result.rows[0], {{QString("wal")}}, "Restored owner journal_mode");
-    expect_rows(result.rows[1], {{integer(1)}}, "Restored owner foreign_keys");
 }
 
 void cancel_before_begin(Fixture &f, V23StoppedWriterLease lease, Ops02UpdateHold hold,
@@ -822,6 +734,86 @@ void cancel_before_begin(Fixture &f, V23StoppedWriterLease lease, Ops02UpdateHol
         auto replacement = f.reserve();
     }
     require_restored_owner(f.writer);
+}
+
+// After a writer stops, the stopped store is exactly the authentic v22 predecessor.
+void require_stopped_v22(const DisposableFile &file) {
+    expect_rows(read_stopped(file, select_history, 24), expected_history(22),
+                "The durable history is exactly v22");
+    require(
+        std::holds_alternative<V22PreOpenWitness>(inspect_v22_pre_open(file.path(), setup_profile)),
+        "The stopped store authenticates as v22");
+}
+
+// r8 B7/B8: cancellation inside BEGIN IMMEDIATE, before a frozen statement,
+// history or COMMIT, rolls back, restores the owner and leaves exact v22.
+void cancel_in_transaction(Fixture &f, MigrationCheckpoint checkpoint, qsizetype statement = 0) {
+    const auto path = f.file.path();
+    const auto before = cancelled_main_bytes(path);
+    auto seen = std::make_shared<QList<MigrationProgress>>();
+    const auto result = collect_migration<MigrationResult>([&](auto done) {
+        return enqueue_v23_rebuild(
+            f.witness, FakeOps02UpdateHoldIssuer::issue(), f.reserve(), {},
+            [seen, checkpoint, statement](const MigrationProgress &progress) {
+                seen->append(progress);
+                return progress.checkpoint == checkpoint &&
+                       (checkpoint != MigrationCheckpoint::before_statement ||
+                        progress.statement == statement);
+            },
+            std::move(done));
+    });
+    require(!seen->isEmpty() && seen->front().checkpoint == MigrationCheckpoint::before_begin &&
+                seen->back().checkpoint == checkpoint && seen->back().version == 23 &&
+                (checkpoint != MigrationCheckpoint::before_statement ||
+                 seen->back().statement == statement),
+            "The last probe is the requested v23 checkpoint");
+    require(result.reason == MigrationReason::cancelled &&
+                result.work.transaction == TransactionOutcome::rolled_back && !result.report &&
+                !result.work.value,
+            "Cancellation inside the transaction rolls back without a report or value");
+    require(cancelled_main_bytes(path) == before && !QFileInfo::exists(path + "-journal"),
+            "Rollback preserves main file contents and leaves no rollback journal");
+    require_frameless_wal(path);
+    {
+        auto replacement = f.reserve();
+    }
+    require_restored_owner(f.writer);
+    shutdown_writer(f.writer);
+    require_stopped_v22(f.file);
+}
+
+// r8 B7/B8: one lost COMMIT or ROLLBACK acknowledgement, armed while idle,
+// is uncertain and retires the owner; normal reopen identifies the durable head.
+void lost_acknowledgement(Fixture &f, bool commit) {
+    using subathon::server::testing::SqliteWriterWorkAccess;
+    using subathon::server::testing::WorkControlFault;
+    require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                f.writer, commit ? WorkControlFault::lose_next_commit_ack
+                                 : WorkControlFault::lose_next_rollback_ack) == StorageError::none,
+            "Arm one acknowledgement loss on the idle writer");
+    V23Cancellation cancel;
+    if (!commit)
+        cancel = [](const MigrationProgress &progress) {
+            return progress.checkpoint == MigrationCheckpoint::before_commit;
+        };
+    const auto result = collect_migration<MigrationResult>([&](auto done) {
+        return enqueue_v23_rebuild(f.witness, FakeOps02UpdateHoldIssuer::issue(), f.reserve(), {},
+                                   std::move(cancel), std::move(done));
+    });
+    require(result.reason == MigrationReason::uncertain_outcome &&
+                result.work.transaction == TransactionOutcome::outcome_unknown && !result.report &&
+                !result.work.value,
+            "A lost acknowledgement is uncertain, without a report or value");
+    require_retired(f.writer);
+    shutdown_writer(f.writer);
+    SqliteWriter reopened;
+    f.open(reopened);
+    require_restored_owner(reopened);
+    shutdown_writer(reopened);
+    if (commit)
+        authenticate_stopped_v23(f.file);
+    else
+        require_stopped_v22(f.file);
 }
 
 void zero_budget(Fixture &f, V23RebuildBudget budget) {
@@ -1086,6 +1078,17 @@ int main(int argc, char **argv) {
     run("memory compiled plus one", [](Fixture &f) {
         f.reject(f.reserve(), FakeOps02UpdateHoldIssuer::issue(), invalid, {{}, 184'549'377});
     });
+    for (qsizetype statement = 1; statement <= 5; ++statement)
+        run(qPrintable(QString("cancel before statement %1").arg(statement)),
+            [statement](Fixture &f) {
+                cancel_in_transaction(f, MigrationCheckpoint::before_statement, statement);
+            });
+    run("cancel before history",
+        [](Fixture &f) { cancel_in_transaction(f, MigrationCheckpoint::before_history); });
+    run("cancel before commit",
+        [](Fixture &f) { cancel_in_transaction(f, MigrationCheckpoint::before_commit); });
+    run("uncertain commit", [](Fixture &f) { lost_acknowledgement(f, true); });
+    run("uncertain rollback", [](Fixture &f) { lost_acknowledgement(f, false); });
     run("zero disk", [](Fixture &f) { zero_budget(f, {0, {}}); });
     run("zero memory", [](Fixture &f) { zero_budget(f, {{}, 0}); });
     run("scan exact fit", [](Fixture &f) { scan_budget(f, true); }, true);

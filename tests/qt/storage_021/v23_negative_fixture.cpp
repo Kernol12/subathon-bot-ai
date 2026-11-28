@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "v23_negative_fixture.hpp"
 
+#include <QSqlDatabase>
+#include <QSqlQuery>
+
 namespace subathon::server::detail::testing {
 namespace {
 
 // SqliteWriter drains on its owning Qt thread. Each run arms one disposable path.
 thread_local V23NegativeSpecimen *active_specimen{};
 constexpr auto history_insert = "INSERT INTO main.subathon_migration_history(";
+constexpr auto copy_insert = "INSERT INTO main.subathon_plan_revisions_rebuild(";
+constexpr auto first_staged = "(SELECT min(rowid) FROM main.subathon_plan_revisions_rebuild)";
+using Phase = V23NegativeSpecimen::Phase;
 
 } // namespace
 
@@ -30,9 +36,14 @@ ReadResult V23NegativeOwner::read(const QString &sql) {
     if (!specimen_ || result.error != StorageError::none)
         return result;
 
-    if (specimen_->phase == V23NegativeSpecimen::Phase::after_history &&
-        sql.startsWith(QLatin1StringView(history_insert)))
+    const auto phase = specimen_->phase;
+    if (phase == Phase::after_history && sql.startsWith(QLatin1StringView(history_insert)))
         inject_orphan();
+    if ((phase == Phase::mutate_copy || phase == Phase::omit_copy || phase == Phase::extra_copy) &&
+        sql.startsWith(QLatin1StringView(copy_insert)))
+        inject_copy_fault();
+    if (sql == "PRAGMA foreign_keys")
+        fault_readback(result);
 
     const auto &attempts = specimen_->attempts;
     if (sql == "PRAGMA foreign_keys" && attempts.size() >= 2 &&
@@ -49,15 +60,105 @@ ReadResult V23NegativeOwner::read(const QString &sql) {
 V23OwnerConnection::Control
 V23NegativeOwner::transaction(V23OwnerConnection::Transaction operation) {
     using Transaction = V23OwnerConnection::Transaction;
-    if (specimen_)
-        specimen_->attempts.append(operation == Transaction::begin    ? "BEGIN IMMEDIATE"
-                                   : operation == Transaction::commit ? "COMMIT"
-                                                                      : "ROLLBACK");
-    return owner_.transaction(operation);
+    if (!specimen_ || operation != Transaction::begin ||
+        specimen_->phase != Phase::busy_contender) {
+        if (specimen_)
+            specimen_->attempts.append(operation == Transaction::begin    ? "BEGIN IMMEDIATE"
+                                       : operation == Transaction::commit ? "COMMIT"
+                                                                          : "ROLLBACK");
+        return owner_.transaction(operation);
+    }
+    // The approved contender: its own QSQLITE connection on the writer thread
+    // takes RESERVED without writing, holds it through the owner BEGIN and is
+    // released before the owner restores any setting.
+    const auto name = QStringLiteral("storage-021-busy-contender");
+    V23OwnerConnection::Control control{};
+    {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+        db.setDatabaseName(specimen_->path);
+        QSqlQuery query(db);
+        specimen_->contender_locked = db.open() && query.exec("BEGIN IMMEDIATE");
+        specimen_->attempts.append("contender BEGIN IMMEDIATE");
+        specimen_->attempts.append("BEGIN IMMEDIATE");
+        control = owner_.transaction(operation);
+        query.exec("ROLLBACK");
+        query.finish();
+        db.close();
+        specimen_->attempts.append("contender released");
+    }
+    QSqlDatabase::removeDatabase(name);
+    return control;
+}
+
+// Runs after the real FK readback and swaps in the same value as TEXT, once
+// per armed exit: after OFF, and after the first ON (post-COMMIT if so armed).
+void V23NegativeOwner::fault_readback(ReadResult &result) {
+    const auto &attempts = specimen_->attempts;
+    const auto previous = attempts.size() >= 2 ? attempts[attempts.size() - 2] : QString();
+    const auto phase = specimen_->phase;
+    const auto faults = specimen_->readback_faults;
+    const bool off = previous == "PRAGMA foreign_keys=OFF" && faults == 0 &&
+                     (phase == Phase::off_readback || phase == Phase::off_and_on_readback);
+    const bool on =
+        previous == "PRAGMA foreign_keys=ON" &&
+        ((phase == Phase::off_and_on_readback && faults == 1) ||
+         (phase == Phase::committed_restore && faults == 0 && attempts.contains("COMMIT")));
+    if ((!off && !on) || result.rows.size() != 1 || result.rows.front().size() != 1)
+        return;
+    result.rows = {{QString::number(result.rows.front().front().toLongLong())}};
+    if (specimen_->readback_faults++ == 0)
+        specimen_->fault_at = attempts.size() - 1;
+}
+
+// One keyed data fault between the copy and the product's comparison, proved
+// by an unlimited rowid-keyed count on the same transaction.
+void V23NegativeOwner::inject_copy_fault() {
+    if (specimen_->injection_after != 0)
+        return;
+    specimen_->injection_after = specimen_->attempts.size();
+    const QString first = QLatin1StringView(first_staged);
+    ReadResult fault;
+    if (specimen_->phase == Phase::mutate_copy) {
+        fault = owner_.read(
+            "UPDATE main.subathon_plan_revisions_rebuild SET "
+            "policy_ref=CASE policy_ref WHEN X'01' THEN X'02' ELSE X'01' END WHERE rowid=" +
+            first + " RETURNING rowid");
+    } else if (specimen_->phase == Phase::omit_copy) {
+        fault =
+            owner_.read("DELETE FROM main.subathon_plan_revisions_rebuild WHERE rowid=" + first +
+                        " RETURNING rowid");
+    } else {
+        // The first staged row again under a new rowid and an unused plan_ref.
+        const auto columns = owner_.read(
+            "SELECT group_concat(name,',') FROM (SELECT name FROM "
+            "pragma_table_info('subathon_plan_revisions_rebuild') WHERE name<>'plan_ref' "
+            "ORDER BY cid)");
+        if (columns.error != StorageError::none || columns.rows.size() != 1)
+            return;
+        fault = owner_.read(QString("INSERT INTO main.subathon_plan_revisions_rebuild"
+                                    "(rowid,plan_ref,%1) SELECT (SELECT max(rowid)+1 FROM "
+                                    "main.subathon_plan_revisions_rebuild),X'FEFEFEFEFEFEFEFE',%1 "
+                                    "FROM main.subathon_plan_revisions_rebuild WHERE rowid=%2 "
+                                    "RETURNING rowid")
+                                .arg(columns.rows.front().front().toString(), first));
+    }
+    if (fault.error != StorageError::none || fault.rows.size() != 1)
+        return;
+    const auto keyed = owner_.read(
+        "SELECT (SELECT count(*) FROM main.subathon_plan_revisions AS o LEFT JOIN "
+        "main.subathon_plan_revisions_rebuild AS n ON n.rowid=o.rowid WHERE n.rowid IS NULL),"
+        "(SELECT count(*) FROM main.subathon_plan_revisions_rebuild AS n LEFT JOIN "
+        "main.subathon_plan_revisions AS o ON o.rowid=n.rowid WHERE o.rowid IS NULL),"
+        "(SELECT count(*) FROM main.subathon_plan_revisions AS o JOIN "
+        "main.subathon_plan_revisions_rebuild AS n ON n.rowid=o.rowid WHERE "
+        "typeof(n.policy_ref)<>typeof(o.policy_ref) OR n.policy_ref IS NOT o.policy_ref)");
+    if (keyed.error == StorageError::none && keyed.rows.size() == 1)
+        for (const auto &count : keyed.rows.front())
+            specimen_->keyed.append(count.toLongLong());
 }
 
 void V23NegativeOwner::before_history() {
-    if (specimen_ && specimen_->phase == V23NegativeSpecimen::Phase::before_history)
+    if (specimen_ && specimen_->phase == Phase::before_history)
         inject_orphan();
 }
 

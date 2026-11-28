@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "donor_pins.hpp"
+#include "owner_checks.hpp"
 #include "fake_ops02_update_hold.hpp"
 
 #include <QCoreApplication>
@@ -227,6 +227,9 @@ void check_bounds(const DisposableFile &donor, const BoundCase &test) {
                     "Bounded request reaches the ordinary owner");
             require(QTest::qWaitFor([result] { return result->has_value(); }, 10000),
                     "Ordinary owner delivers the bounds result");
+            // r8 ORACLES: a permitting row also reads back the restored owner.
+            if (test.permit)
+                require_restored_owner(writer);
         }
     }
     if (inert) {

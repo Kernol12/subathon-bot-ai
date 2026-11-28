@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "donor_pins.hpp"
 #include "fake_ops02_update_hold.hpp"
+#include "owner_checks.hpp"
 #include "v23_negative_fixture.hpp"
 
 #include <QCoreApplication>
@@ -40,27 +40,46 @@ void require_rollback(const DisposableFile &file, SqliteWriter &writer,
             "The reopened store has authentic v22 schema and clean integrity and foreign keys");
 }
 
-void run_specimen(const QString &donor, V23NegativeSpecimen::Phase phase) {
+// One fixture-owner rebuild of an authenticated disposable copy of the donor.
+struct NegativeRun {
+    NegativeRun(const QString &donor, V23NegativeSpecimen::Phase phase)
+        : witness(authenticate(donor)), specimen(file.path(), phase) {
+        require(writer.open(file.path(), setup_profile) == StorageError::none,
+                "Open the real writer");
+        before = cancelled_main_bytes(file.path());
+        auto lease = V23RebuildAccess::acquire(writer);
+        result = collect_migration<MigrationResult>([&](auto done) {
+            return enqueue_v23_rebuild(witness, FakeOps02UpdateHoldIssuer::issue(),
+                                       std::move(lease), {}, {}, std::move(done));
+        });
+    }
+
+    V22PreOpenWitness authenticate(const QString &donor) {
+        require(!QFileInfo::exists(donor + "-wal") && !QFileInfo::exists(donor + "-shm") &&
+                    !QFileInfo::exists(donor + "-journal") && QFile::copy(donor, file.path()),
+                "Copy the stopped donor without sidecars");
+        require(file.seal().toHex() == storage_021_donor_pin(1024),
+                "Copied independently pinned v22 donor");
+        const auto v22 = inspect_v22_pre_open(file.path(), setup_profile);
+        const auto *authentic = std::get_if<V22PreOpenWitness>(&v22);
+        require(authentic && authentic->version == 22, "Authenticate clean v22 before injecting");
+        return *authentic;
+    }
+
     DisposableFile file;
-    require(!QFileInfo::exists(donor + "-wal") && !QFileInfo::exists(donor + "-shm") &&
-                !QFileInfo::exists(donor + "-journal") && QFile::copy(donor, file.path()),
-            "Copy the stopped donor without sidecars");
-    require(file.seal().toHex() ==
-                storage_021_donor_pin(1024),
-            "Copied independently pinned v22 donor");
-    const auto v22 = inspect_v22_pre_open(file.path(), setup_profile);
-    const auto *witness = std::get_if<V22PreOpenWitness>(&v22);
-    require(witness && witness->version == 22, "Authenticate clean v22 before injecting");
-
-    V23NegativeSpecimen specimen(file.path(), phase);
+    V22PreOpenWitness witness;
+    V23NegativeSpecimen specimen;
     SqliteWriter writer;
-    require(writer.open(file.path(), setup_profile) == StorageError::none, "Open the real writer");
-    auto lease = V23RebuildAccess::acquire(writer);
-    const auto result = collect_migration<MigrationResult>([&](auto done) {
-        return enqueue_v23_rebuild(*witness, FakeOps02UpdateHoldIssuer::issue(), std::move(lease),
-                                   {}, {}, std::move(done));
-    });
+    QByteArray before;
+    MigrationResult result;
+};
 
+void run_specimen(const QString &donor, V23NegativeSpecimen::Phase phase) {
+    NegativeRun run(donor, phase);
+    const auto &file = run.file;
+    auto &writer = run.writer;
+    const auto &specimen = run.specimen;
+    const auto &result = run.result;
     const auto &sql = specimen.attempts;
     const auto rename = sql.indexOf(
         "ALTER TABLE main.subathon_plan_revisions_rebuild RENAME TO subathon_plan_revisions");
@@ -100,6 +119,128 @@ void run_specimen(const QString &donor, V23NegativeSpecimen::Phase phase) {
             "Integrity then FK checks were attempted after the violation and before rollback");
 }
 
+// After the writer stops, normal reopen restores the owner and the store is exact v22.
+void require_reopened_v22(NegativeRun &run) {
+    shutdown_writer(run.writer);
+    SqliteWriter reopened;
+    require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
+            "Normal reopen after the refused rebuild");
+    require_restored_owner(reopened);
+    shutdown_writer(reopened);
+    expect_rows(read_stopped(run.file, select_history, 24), expected_history(22),
+                "The durable history is exactly v22");
+    require(std::holds_alternative<V22PreOpenWitness>(
+                inspect_v22_pre_open(run.file.path(), setup_profile)),
+            "The reopened store authenticates as v22");
+}
+
+void require_not_started(const MigrationResult &result, MigrationReason reason) {
+    require(result.reason == reason && result.work.transaction == TransactionOutcome::not_started &&
+                !result.report && !result.work.value,
+            QString("Refusal before a transaction with reason %1 (observed %2), no report or value")
+                .arg(static_cast<int>(reason))
+                .arg(static_cast<int>(result.reason)));
+}
+
+// r8 B7/B8 Before BEGIN: an approved contender holds RESERVED through BEGIN.
+void busy_contender(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::busy_contender);
+    const auto &sql = run.specimen.attempts;
+    require(run.specimen.contender_locked, "The contender held RESERVED before the owner BEGIN");
+    require_not_started(run.result, MigrationReason::busy);
+    const auto begin = sql.indexOf("BEGIN IMMEDIATE");
+    const auto released = sql.indexOf("contender released");
+    require(begin > 0 && sql[begin - 1] == "contender BEGIN IMMEDIATE" && released == begin + 1 &&
+                sql.indexOf("PRAGMA main.journal_mode=WAL") > released && !sql.contains("COMMIT") &&
+                !sql.contains("ROLLBACK"),
+            "The contender held the lock through BEGIN and was released before WAL restoration");
+    require(cancelled_main_bytes(run.file.path()) == run.before &&
+                !QFileInfo::exists(run.file.path() + "-journal"),
+            "The refused run wrote nothing to the main file");
+    require_restored_owner(run.writer);
+    require_reopened_v22(run);
+}
+
+// r8 B7/B8 OFF readback failure: a typed fault refuses before BEGIN.
+void off_readback(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::off_readback);
+    const auto &sql = run.specimen.attempts;
+    const auto at = run.specimen.fault_at;
+    require(run.specimen.readback_faults == 1 && at > 0 && sql[at - 1] == "PRAGMA foreign_keys=OFF",
+            "Applied the typed readback fault after FK OFF");
+    require_not_started(run.result, MigrationReason::sql_failure);
+    require(!sql.contains("BEGIN IMMEDIATE") && sql.value(at + 1) == "PRAGMA foreign_keys=ON" &&
+                sql.value(at + 2) == "PRAGMA foreign_keys",
+            "Restoration starts with FK ON and its readback, without a transaction");
+    // r8 permits restoration or quarantine; prove whichever occurred.
+    if (run.specimen.foreign_keys_restored)
+        require_restored_owner(run.writer);
+    else
+        require_retired(run.writer);
+    require_reopened_v22(run);
+}
+
+// r8 B7/B8 and BOUNDS B6: one keyed data fault between copy and comparison.
+void copy_fault(const QString &donor, V23NegativeSpecimen::Phase phase,
+                const QList<qlonglong> &keyed) {
+    NegativeRun run(donor, phase);
+    const auto &sql = run.specimen.attempts;
+    const auto injected = run.specimen.injection_after;
+    require(run.specimen.keyed == keyed,
+            "The keyed missing/extra/changed counts show exactly the intended mismatch");
+    require(injected > 0 &&
+                sql[injected - 1].startsWith("INSERT INTO main.subathon_plan_revisions_rebuild("),
+            "The fault follows the successful copy statement");
+    qsizetype probes = 0;
+    bool dropped = false;
+    for (auto i = injected; i < sql.size(); ++i) {
+        probes += sql[i].startsWith("SELECT 1 FROM main.subathon_plan_revisions") ? 1 : 0;
+        dropped = dropped || sql[i].startsWith("DROP TABLE");
+    }
+    require(probes > 0 && !dropped, "The copy comparison refuses before DROP");
+    require_rollback(run.file, run.writer, run.specimen, run.result);
+}
+
+// r8 B7/B8 ON restoration failure: the primary reason stays and the owner retires.
+void on_restore_failure(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::off_and_on_readback);
+    const auto &sql = run.specimen.attempts;
+    require(run.specimen.readback_faults == 2, "Applied the typed OFF and FK ON readback faults");
+    require_not_started(run.result, MigrationReason::sql_failure);
+    require(sql.size() >= 2 && sql.back() == "PRAGMA foreign_keys" &&
+                sql[sql.size() - 2] == "PRAGMA foreign_keys=ON" && !sql.contains("BEGIN IMMEDIATE"),
+            "Restoration stops at the failed FK ON readback");
+    require_retired(run.writer);
+    require_reopened_v22(run);
+}
+
+// Correction 607.6: restoration fails after a confirmed COMMIT.
+void committed_restore_failure(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::committed_restore);
+    const auto &sql = run.specimen.attempts;
+    const auto &result = run.result;
+    const auto commit = sql.indexOf("COMMIT");
+    require(run.specimen.readback_faults == 1 && commit >= 0 && run.specimen.fault_at > commit,
+            "Applied the typed FK ON readback fault after COMMIT");
+    qInfo("committed restore failure: work error %d (observation only, not contracted)",
+          static_cast<int>(result.work.error));
+    require(result.reason == MigrationReason::committed_restore_failed &&
+                result.work.transaction == TransactionOutcome::committed && !result.report &&
+                !result.work.value,
+            "Confirmed commit with failed restoration reports neither success nor a value");
+    require(sql.size() == run.specimen.fault_at + 1,
+            "No statement follows the failed readback on the quarantined connection");
+    require_retired(run.writer);
+    shutdown_writer(run.writer);
+    SqliteWriter reopened;
+    require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
+            "Independent normal reopen");
+    require_restored_owner(reopened);
+    shutdown_writer(reopened);
+    authenticate_stopped_v23(run.file);
+    expect_v23_inspection(run.file, MigrationReason::none);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -112,15 +253,24 @@ int main(int argc, char **argv) {
 
     bool passed = true;
     using Phase = V23NegativeSpecimen::Phase;
-    for (const auto phase : {Phase::before_history, Phase::after_history}) {
-        const char *name = phase == Phase::before_history ? "before history" : "after history";
+    const auto run = [&](const char *name, auto check) {
         try {
-            run_specimen(args[1], phase);
+            check(args[1]);
             qInfo("%s: PASS", name);
         } catch (const std::exception &failure) {
             qCritical("%s: %s", name, failure.what());
             passed = false;
         }
-    }
+    };
+    run("before history", [](const QString &d) { run_specimen(d, Phase::before_history); });
+    run("after history", [](const QString &d) { run_specimen(d, Phase::after_history); });
+    run("busy contender", busy_contender);
+    run("OFF readback fault", off_readback);
+    run("copy fault: mutate",
+        [](const QString &d) { copy_fault(d, Phase::mutate_copy, {0, 0, 1}); });
+    run("copy fault: omit", [](const QString &d) { copy_fault(d, Phase::omit_copy, {1, 0, 0}); });
+    run("copy fault: extra", [](const QString &d) { copy_fault(d, Phase::extra_copy, {0, 1, 0}); });
+    run("ON restoration failure", on_restore_failure);
+    run("committed restore failure", committed_restore_failure);
     return passed ? 0 : 1;
 }
