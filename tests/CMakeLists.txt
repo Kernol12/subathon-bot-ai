@@ -30,7 +30,7 @@ if(SUBATHON_BUILD_STARTUP_CUSTODY_TESTS)
     target_link_libraries(server_startup_custody_tests PRIVATE GTest::gtest_main)
     subathon_target_options(server_startup_custody_tests)
     subathon_discover_gtests(server_startup_custody_tests
-        LABELS "startup-custody;intentional-red;server" TIMEOUT 10)
+        LABELS "startup-custody;acceptance;server" TIMEOUT 10)
 endif()
 
 if(SUBATHON_BUILD_EVENT_ANNOUNCEMENT_STAGE1)

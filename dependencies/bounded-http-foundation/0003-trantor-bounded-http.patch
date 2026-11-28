@@ -86,16 +86,18 @@
 +}
 --- /dev/null
 +++ b/trantor/net/BoundedIo.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,93 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
 +#include <array>
 +#include <cstddef>
 +#include <cstdint>
 +#include <span>
++#include <functional>
 +namespace trantor::bounded_io {
 +using U64 = std::uint64_t;
 +enum class Role : std::uint8_t { http, native };
++using ListenCallback = std::function<void(Role, int)>;
 +struct Sample { bool available; U64 ns; };
 +// Accepted numeric endpoint: family 4/6, network-order address bytes, HOST-order port.
 +// IPv4 uses the first four bytes, zero-filling the remainder. No string ownership.
@@ -471,7 +473,7 @@
      if (loop_->isInLoopThread())
      {
          acceptorPtr_.reset();
-@@ -253,4 +306,83 @@
+@@ -253,4 +306,86 @@
              }
          });
      }
@@ -481,6 +483,9 @@
 +void TcpServer::setBoundedProfile(bounded_io::Producer &p,bounded_io::Role role) noexcept {
 +    boundedProducer_=&p; boundedRole_=role; idleTimeout_=0;
 +    acceptorPtr_->boundedProfile(p,role);
++}
++void TcpServer::setBoundedListenCallback(bounded_io::ListenCallback cb) {
++    acceptorPtr_->boundedListenCallback_=std::move(cb);
 +}
 +bool TcpServer::boundedStopAccepting() noexcept {
 +    loop_->assertInLoopThread();
@@ -569,11 +574,12 @@
  #include <trantor/exports.h>
  #include <trantor/net/EventLoopThreadPool.h>
  #include <trantor/net/InetAddress.h>
-@@ -36,6 +39,15 @@
+@@ -36,6 +39,16 @@
  class TRANTOR_EXPORT TcpServer : NonCopyable
  {
    public:
 +    void setBoundedProfile(bounded_io::Producer &, bounded_io::Role) noexcept;
++    void setBoundedListenCallback(bounded_io::ListenCallback);
 +    void boundedPoll() noexcept;
 +    bool boundedStopAccepting() noexcept;
 +    bounded_io::Producer *boundedProducer_{};
@@ -638,7 +644,7 @@
  #ifndef O_CLOEXEC
  #define O_CLOEXEC O_NOINHERIT
  #endif
-@@ -45,23 +87,78 @@
+@@ -45,23 +87,80 @@
  }
  Acceptor::~Acceptor()
  {
@@ -656,6 +662,8 @@
      loop_->assertInLoopThread();
      if (beforeListenSetSockOptCallback_)
          beforeListenSetSockOptCallback_(sock_.fd());
++    if (boundedProducer_ && boundedListenCallback_)
++        boundedListenCallback_(boundedRole_,sock_.fd());
 +    if(boundedProducer_) {
 +        const int disabled=0;
 +        int reuse=1, address=0; socklen_t bytes=sizeof(int);
@@ -789,7 +797,7 @@
 
  #include <trantor/net/EventLoop.h>
  #include <trantor/utils/NonCopyable.h>
-@@ -42,6 +43,19 @@
+@@ -42,6 +43,20 @@
          newConnectionCallback_ = cb;
      };
      void listen();
@@ -799,6 +807,7 @@
 +    void boundedRefresh() noexcept;
 +    void boundedStop() noexcept;
 +    bool boundedStopped_{};
++    bounded_io::ListenCallback boundedListenCallback_;
 +    bounded_io::Producer *boundedProducer_{};
 +    bounded_io::Role boundedRole_{};
 +    // API-024 listener record (R4 correction 19), IO0 only: phase (ListenerPhase),
