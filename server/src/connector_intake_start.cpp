@@ -1907,9 +1907,6 @@ StartupResult replay_enrollment(const SqliteWorkSession &session, const QByteArr
     const auto members = read_members(session, installation, projection.policy_head);
     if (!policy || !members)
         return {Status::unavailable};
-    if (!current && std::ranges::find(*members, projection.sources.front().scope,
-                                      &PolicyMember::scope) == members->end())
-        return {Status::stale};
     if (policy->mode != previous.mode || policy->configuration != configuration ||
         !same_members(projection.members, *members))
         return {Status::conflict};
