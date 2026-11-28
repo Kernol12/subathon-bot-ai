@@ -33,12 +33,19 @@ struct Registry {
 bool install_then_register(bh::Foundation &, std::span<const bh::Route>, si::AdmittedRegistry,
                            std::unique_ptr<si::Binding> &, const std::function<bool()> &);
 
+// Called on the Qt policy owner thread. The drained form represents an empty
+// affected-channel set.
 sp::Pin publish(sp::Policy &, si::Binding *, const sp::Facts &, const BindingIdentities &,
                 const Registry &, sp::Identity acknowledgment, bool drained,
                 const std::function<void(const sp::Readiness &)> &);
 
+// The owner must release all strong producer references to revoke readiness
+// through the policy's weak reference.
 void retire(std::shared_ptr<sp::ReadinessProducer> &, si::Binding *);
+// The retire callback must perform the binding's synchronous verified release.
 void release(bh::Request &, const Release &, const HandoffSink &);
+// Called on the Qt policy owner thread. Returns 200 when it dispatches to the
+// supplier and 503 when dispatch is unavailable. Route outcomes belong to the caller.
 int execute(sp::Policy &, const si::Handoff &, const std::function<void(const si::Handoff &)> &);
 
 } // namespace subathon::server::session_host

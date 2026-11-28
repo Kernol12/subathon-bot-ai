@@ -90,3 +90,13 @@ linker wrap. Direct cases send synthetic loopback literals through
 edge listener and sent `P`, and reports `prepared=1` only after its binding handed
 off digestZ under that `g1`. The driver still matches the reported peer to Caddy's
 upstream socket in `/proc`.
+
+## S4 Host composition (#894)
+
+`SUBATHON_BUILD_SESSION_HOST_S4_TESTS` enables the `session-010-s4` suite in an
+account-capture build with Qt Core. Native CI enables it in the Host preset.
+Each selector runs in its own process. The candidate alias binds the frozen
+tests to the private server composition in `server/src/session_host.hpp`.
+The suite exercises Qt owner pairing, real Foundation admission and release,
+and currentness before supplier dispatch. Shipping Host call-site reachability
+is tracked in SESSION-003 (#264).

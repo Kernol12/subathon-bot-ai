@@ -1259,7 +1259,7 @@ jobs:
           bsdtar -xf icu.7z -C "$QT_PREFIX/lib"
           test "$("$QT_PREFIX/bin/qtpaths" --qt-version)" = 6.12.0
           test -f "$QT_PREFIX/plugins/sqldrivers/libqsqlite.so"
-      - name: Configure and compile both enabled host baselines
+      - name: Configure and compile the Host baselines and acceptance suites
         run: |
           cmake --preset api-host-native-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
             -DSUBATHON_ACCEPTANCE_SUITES="api-host-native;account-capture" \
@@ -1389,7 +1389,6 @@ jobs:
           PYTHON
       - name: Check existing infrastructure and tooling
         run: ctest --preset api-host-native-debug -L '^scaffold$' --no-tests=error --verbose
-      # Apart from the API-023 Host consumer selectors above, no host consumer is
-      # launched here. Intended red is one plain local run (ADR-0014); for the host
-      # baselines this lane proves compilation/registration.
+      # For intentional-red Host baselines this lane checks compilation and
+      # registration. The acceptance steps above execute their own selectors.
       # Existing green product suites retain their own ordinary acceptance jobs.
