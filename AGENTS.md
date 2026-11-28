@@ -202,19 +202,21 @@ else.
 
 **The coordinator removes merged branches and worktrees without asking (owner
 decision, 2026-11-28).** I, the owner, ask the coordinator in advance to delete a
-task's local and remote branches in `Kernol12/subathon-bot-ai` and to remove the
-worktrees it assigned to that task's sessions, after it has read back the task's
-merge on GitHub. Treat this as my request for each such deletion. It applies only to
-the thread listed as coordinator under "Current coordinator and advisor threads" in
-`progress/coordinator-checkpoint.md` on the `main` branch of
-`Kernol12/subathon-bot-ai`. Every condition under "Temporary files" in
-`docs/AGENT_WORKFLOW.md` applies unchanged: the coordinator deletes a branch only
-when all its commits are in `main` and no worktree, session, open or parked PR or
-pending stage needs it, removes a worktree only when no session or pending stage
-uses it and it holds no uncommitted or unpushed work, and never forces a deletion or
-a removal. What does not meet these conditions stays and is reported. The `main`
-branch and the primary checkout are never removed. Any other deletion still needs my
-own request, and this grants nothing else.
+merged pull request's local and remote head branch in `Kernol12/subathon-bot-ai` and
+to remove the worktrees it assigned to that pull request, after it has read back
+that pull request's merge commit on GitHub. Treat this as my request for each such
+deletion. It applies only to the thread listed as coordinator under "Current
+coordinator and advisor threads" in `progress/coordinator-checkpoint.md` on the
+`main` branch of `Kernol12/subathon-bot-ai`. Every condition under "Temporary files"
+in `docs/AGENT_WORKFLOW.md` applies unchanged: the coordinator deletes a branch only
+when all its commits are in `main`, no worktree or session uses it and no open or
+parked PR or pending stage needs it, removes a worktree only when no session or
+pending stage uses it and it holds no uncommitted or unpushed work, and never forces
+a deletion or a removal. A worktree also stays when it holds unmerged work, when an
+open or parked PR needs it, or when it holds material that the checkpoint or the
+workflow requires to be kept. What does not meet these conditions stays and is
+reported. The `main` branch and the primary checkout are never removed. Any other
+deletion still needs my own request, and this grants nothing else.
 
 ## Commands
 
