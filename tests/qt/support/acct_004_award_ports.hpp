@@ -49,25 +49,30 @@ struct AwardClockSample {
 struct AwardEvidence {
     std::optional<QByteArray> sealed_command; // encode_original_application_command document
     int samples_served{0};                    // armed samples returned; refusals are not counted
+    int refusals_served{0};                   // refusal observations (K_refuse) returned
     std::vector<std::string> issued_refs;     // F_<case>_<purpose>, in issue order
 };
 
+// Clock state: E3c's deliberate absence (unarmed) is distinct from a spent sample.
+enum class AwardClockState { unarmed, armed, spent };
+
 class AwardPorts final : public qt_test_support::ApplicationPortFake {
   public:
-    // Replaces the case, grants and sample and clears the seal. An armed case with no
-    // sample and no seal is E3c: observe returns ApplicationUnavailable{R_noclk}.
+    // Replaces the case, grants and sample and clears the seal. No sample: unarmed, and
+    // observe returns ApplicationUnavailable{R_noclk} (E3c, contract r4 l.152).
     void arm(AwardCase award, AwardGrants grants, std::optional<AwardClockSample> sample) {
         case_ = std::move(award);
         grants_ = grants;
+        clock_ = sample ? AwardClockState::armed : AwardClockState::unarmed;
         sample_ = std::move(sample);
         evidence_ = {};
     }
-    // After a reopen, on ports already armed with no sample: access allows only this
-    // exact command. A restored seal with no sample is a spent sample ("The sample is
-    // spent on use", contract r4 l.26), so a clock call gets K_refuse, never a hold;
-    // E3c's deliberate absence is distinct from the spent sample (l.152). 937.5.
+    // After a reopen, on ports armed with no sample: access allows only this exact
+    // command. A restored seal is a spent sample ("The sample is spent on use", contract
+    // r4 l.26): the clock becomes spent and gets K_refuse, never a hold (937.5).
     void restore_seal(QByteArray sealed_command) {
         evidence_.sealed_command = std::move(sealed_command);
+        clock_ = AwardClockState::spent;
     }
     [[nodiscard]] const AwardEvidence &evidence() const { return evidence_; }
 
@@ -113,6 +118,7 @@ class AwardPorts final : public qt_test_support::ApplicationPortFake {
     std::optional<AwardCase> case_;
     AwardGrants grants_;
     std::optional<AwardClockSample> sample_;
+    AwardClockState clock_{AwardClockState::unarmed}; // serving the sample sets spent
     AwardEvidence evidence_;
 };
 

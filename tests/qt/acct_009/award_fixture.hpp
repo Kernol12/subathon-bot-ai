@@ -48,7 +48,7 @@ inline const char *name(D d) {
                                      "not_ready",
                                      "stale_contribution",
                                      "stale_state",
-                                     "token_conflict",
+                                     "state_token_conflict",
                                      "subject_unavailable",
                                      "stage_conflict"};
     return names[int(d)];
@@ -248,7 +248,8 @@ struct Store {
             [&](auto done) { return service.enqueue(c, std::move(done)).error; });
     }
 
-    // Every application and hold table plus the head: "no rows" compares these.
+    // "No rows": head, states, operations, claims, effects, components, jobs, hold causes
+    // and versions (a bundle writes operations and states; a hold, a cause and version).
     std::vector<SqlRows> app_rows() {
         std::vector<SqlRows> out;
         for (const auto *table :

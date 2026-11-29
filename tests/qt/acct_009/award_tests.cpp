@@ -35,11 +35,13 @@ void same_head_retry(const std::string &id, std::int64_t planned, bool missing_r
     const auto before = s.app_rows();
     ports.arm(s.award(id, item, missing_rate ? planned : 5000), all_grants, sample(id));
     normal(s.submit(ports, cmd), first);
-    require(ports.evidence().samples_served == 1 && s.app_rows() == before,
+    require(ports.evidence().samples_served == 1 && ports.evidence().refusals_served == 0 &&
+                s.app_rows() == before,
             "First refusal spends the sample and writes no rows");
     refused_binding(s.submit(ports, cmd));
-    require(ports.evidence().samples_served == 1 && s.app_rows() == before,
-            "Retry gets the refusal observation: no second result, no hold, no rows");
+    require(ports.evidence().samples_served == 1 && ports.evidence().refusals_served == 1 &&
+                s.app_rows() == before,
+            "Retry gets the clock's refusal observation: no second result, no hold, no rows");
 }
 
 // E3d and E4 read back each of A1-A3 committed on its own fresh store.
@@ -135,7 +137,8 @@ class Acct009AwardTests final : public QObject {
             s.recorded(mover, "E1b.A3", a3, 20000, 100000, 100000, 120000);
             const auto moved = s.app_rows();
             refused_binding(s.submit(first, Store::command("E1b", a1)));
-            require(s.app_rows() == moved, "No A1 rows; the head stays A3's after-state");
+            require(s.app_rows() == moved && first.evidence().refusals_served == 0,
+                    "Policy echo refuses before the clock; no A1 rows, head stays A3's");
         });
     }
 
