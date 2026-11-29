@@ -241,6 +241,60 @@ void committed_restore_failure(const QString &donor) {
     expect_v23_inspection(run.file, MigrationReason::none);
 }
 
+// I21-I1 (a): an unclassified exception inside BEGIN, before COMMIT.
+void rebuild_exception(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::throw_rebuild);
+    const auto &sql = run.specimen.attempts;
+    const auto &result = run.result;
+    const auto at = run.specimen.thrown_at;
+    require(at > 0 && sql.lastIndexOf("BEGIN IMMEDIATE", at) >= 0 && !sql.contains("COMMIT"),
+            "Threw inside the transaction, before any COMMIT");
+    const auto outcome = result.work.transaction;
+    require(outcome != TransactionOutcome::not_started && !result.report && !result.work.value,
+            QString("A thrown rebuild is never not_started and reports no success "
+                    "(observed outcome %1, reason %2)")
+                .arg(static_cast<int>(outcome))
+                .arg(static_cast<int>(result.reason)));
+    // Sibling runner: work_exception maps to sql_failure on a proved rollback.
+    require((outcome == TransactionOutcome::rolled_back &&
+             result.reason == MigrationReason::sql_failure && sql.indexOf("ROLLBACK", at) > at) ||
+                (outcome == TransactionOutcome::outcome_unknown &&
+                 result.reason == MigrationReason::uncertain_outcome),
+            "Proved rollback reports sql_failure, otherwise uncertain_outcome");
+    for (auto i = at + 1; i < sql.size(); ++i)
+        require(sql[i] == "ROLLBACK" || sql[i].startsWith("PRAGMA "),
+                "Only rollback and setting restoration follow the exception");
+    require_retired(run.writer);
+    require_reopened_v22(run);
+}
+
+// I21-I1 (b): an unclassified exception during restoration after a confirmed COMMIT.
+void restore_exception(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::throw_restore);
+    const auto &sql = run.specimen.attempts;
+    const auto &result = run.result;
+    const auto at = run.specimen.thrown_at;
+    const auto commit = sql.indexOf("COMMIT");
+    require(commit >= 0 && at > commit, "Threw during restoration after COMMIT");
+    require(result.reason == MigrationReason::committed_restore_failed &&
+                result.work.transaction == TransactionOutcome::committed && !result.report &&
+                !result.work.value,
+            QString("Confirmed commit with a thrown restoration reports committed_restore_failed "
+                    "(observed outcome %1, reason %2)")
+                .arg(static_cast<int>(result.work.transaction))
+                .arg(static_cast<int>(result.reason)));
+    require(sql.size() == at + 1, "No statement follows the exception on the connection");
+    require_retired(run.writer);
+    shutdown_writer(run.writer);
+    SqliteWriter reopened;
+    require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
+            "Independent normal reopen");
+    require_restored_owner(reopened, run.settings);
+    shutdown_writer(reopened);
+    authenticate_stopped_v23(run.file);
+    expect_v23_inspection(run.file, MigrationReason::none);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -272,5 +326,7 @@ int main(int argc, char **argv) {
     run("copy fault: extra", [](const QString &d) { copy_fault(d, Phase::extra_copy, {0, 1, 0}); });
     run("ON restoration failure", on_restore_failure);
     run("committed restore failure", committed_restore_failure);
+    run("rebuild exception", rebuild_exception);
+    run("restore exception", restore_exception);
     return passed ? 0 : 1;
 }

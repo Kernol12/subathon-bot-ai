@@ -3,6 +3,7 @@
 
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <stdexcept>
 
 namespace subathon::server::detail::testing {
 namespace {
@@ -32,6 +33,15 @@ V23NegativeOwner::V23NegativeOwner(V23OwnerConnection &owner)
 ReadResult V23NegativeOwner::read(const QString &sql) {
     if (specimen_)
         specimen_->attempts.append(sql);
+    if (specimen_ && specimen_->thrown_at < 0 &&
+        ((specimen_->phase == Phase::throw_rebuild &&
+          sql.startsWith(QLatin1StringView(copy_insert))) ||
+         (specimen_->phase == Phase::throw_restore && sql == "PRAGMA foreign_keys=ON" &&
+          specimen_->attempts.contains("COMMIT")))) {
+        // An unclassified exception in place of the statement, never executed.
+        specimen_->thrown_at = specimen_->attempts.size() - 1;
+        throw std::runtime_error("storage-021 fixture exception");
+    }
     auto result = owner_.read(sql);
     if (!specimen_ || result.error != StorageError::none)
         return result;

@@ -19,6 +19,8 @@ struct V23NegativeSpecimen final {
         omit_copy,           // after the copy: delete one staging row
         extra_copy,          // after the copy: insert one staging row under a new rowid
         committed_restore,   // TEXT '1' for the first FK ON readback after COMMIT
+        throw_rebuild,       // std::runtime_error instead of the copy INSERT, inside BEGIN
+        throw_restore,       // std::runtime_error instead of the first FK ON after COMMIT
     };
 
     V23NegativeSpecimen(QString path, Phase phase);
@@ -35,6 +37,8 @@ struct V23NegativeSpecimen final {
     // Typed readback faults applied, and the attempt index of the first.
     int readback_faults{};
     qsizetype fault_at{-1};
+    // Attempt index of the one-shot std::runtime_error, if thrown.
+    qsizetype thrown_at{-1};
     bool contender_locked{};
     // Keyed counts after a copy fault: missing, extra and changed policy_ref rows.
     QList<qlonglong> keyed;
