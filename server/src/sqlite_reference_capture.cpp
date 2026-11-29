@@ -2,6 +2,7 @@
 #include <subathon/server/sqlite_reference_capture.hpp>
 
 #include "reference_capture_codec_p.hpp"
+#include "sqlite_reference_capture_read.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -81,14 +82,7 @@ bool same(const ReferenceInitialCapture &a, const ReferenceInitialCapture &b) {
                std::tie(b.configuration_ref, b.arrival_context_ref, b.event_ref, b.plan.plan_ref,
                         b.plan.revision, b.execution_context_ref);
 }
-bool same(const ReferenceRule &a, const ReferenceRule &b) {
-    return std::tie(a.rule_ref, a.rule_version_ref, a.action_ref, a.action_version_ref, a.timer_ref,
-                    a.add_ms, a.automation.kind, a.automation.installation_ref,
-                    a.automation.principal_ref, a.automation_capability_ref) ==
-           std::tie(b.rule_ref, b.rule_version_ref, b.action_ref, b.action_version_ref, b.timer_ref,
-                    b.add_ms, b.automation.kind, b.automation.installation_ref,
-                    b.automation.principal_ref, b.automation_capability_ref);
-}
+
 // Descriptors refer only to fixed adapter-owned SQL identifiers. Scalars carry
 // their semantic width; payloads are NEVER returned by the metadata query.
 enum class Kind { reference, value, document, id, integer };
@@ -249,7 +243,9 @@ struct Refused {
 };
 class Access final {
   public:
-    Access(SqliteWorkSession s, ReferenceCaptureLimits l) : session_(std::move(s)), limits_(l) {}
+    enum class ReadPolicy { owning, selected };
+    Access(SqliteWorkSession s, ReferenceCaptureLimits l, ReadPolicy policy = ReadPolicy::owning)
+        : session_(std::move(s)), limits_(l), policy_(policy) {}
     template <class F> auto guarded(F body) -> decltype(body()) {
         try {
             return body();
@@ -267,11 +263,19 @@ class Access final {
         }
     }
     [[noreturn]] void fail(Reason reason) {
+        if (selected()) {
+            using Failure = reference_capture_read::Failure;
+            throw reason == Reason::result_limit || reason == Reason::resource_limit
+                ? Failure::resource_limit
+                : Failure::invalid_data;
+        }
         session_.rollback();
         wrote_ = false;
         throw ReferenceCaptureStorageFailure(reason);
     }
     SqlRows execute(const SqlStatement &statement) {
+        if (selected())
+            return session_.execute(statement);
         try {
             return session_.execute(statement);
         } catch (const SqliteWorkFailure &e) {
@@ -308,7 +312,13 @@ class Access final {
         for (const auto &c : cols) {
             const auto n = QString::fromLatin1(c.name);
             projection.append("typeof(" + n + ")");
-            projection.append("length(" + n + ")");
+            // The selected authority path checks byte lengths before type
+            // decoding. Owning capture keeps its original length projection.
+            projection.append(selected()
+                                  ? "CASE WHEN typeof(" + n +
+                                        ")='null' THEN NULL ELSE length(CAST(" + n +
+                                        " AS BLOB)) END"
+                                  : "length(" + n + ")");
             projection.append(c.kind == Kind::id
                                   ? "CASE WHEN typeof(" + n + ")='blob' AND length(" + n +
                                         ")=8 THEN " + n + " ELSE NULL END"
@@ -341,6 +351,11 @@ class Access final {
             if (!integer_type(length) || length.toLongLong() < 0)
                 fail(Reason::invalid_stored_data);
             m.length = length.toLongLong();
+            if (selected() && c.kind != Kind::integer &&
+                ((c.kind == Kind::reference && m.length > limits_.reference_bytes) ||
+                 (c.kind == Kind::document && m.length > limits_.document_bytes) ||
+                 std::uint64_t(m.length) > std::uint64_t(limits_.owned_bytes)))
+                fail(Reason::result_limit);
             if (c.kind == Kind::integer) {
                 if (type.toString() != "integer" || !integer_type(scalar))
                     fail(Reason::invalid_stored_data);
@@ -623,6 +638,8 @@ class Access final {
         } catch (const ReferenceInputFailure &e) {
             if (e.code() == Input::allocation_failure || e.code() == Input::invalid_limits) {
                 // Allocation failure is not evidence that persisted bytes were corrupt.
+                if (selected())
+                    fail(Reason::resource_limit);
                 const auto error = session_.cleanup();
                 if (error != WorkError::none)
                     throw SqliteWorkFailure(error);
@@ -703,7 +720,7 @@ class Access final {
         (void)retained(text(row, 19), false, true, true);
         return {target, row};
     }
-    void closure(const ReferenceInitialCapture &r, bool indexed);
+    ReferenceExecutionBinding closure(const ReferenceInitialCapture &r, bool indexed);
     void stage(const ReferenceInitialCapture &r) {
         QStringList names, marks;
         for (const auto &c : index_columns) {
@@ -731,6 +748,10 @@ class Access final {
         bool dependent;
     };
     ChildShape children(const char *table, std::string_view plan) {
+        // Keep the owning catalog's aggregate and the selected path's bounded
+        // singleton query, including their distinct refusal order.
+        if (selected())
+            return selected_children(table, plan);
         const bool requests = std::string_view(table) == "subathon_plan_requests";
         const auto dependency =
             requests ? QString("coalesce(max(CASE WHEN typeof(requires_historical_valuation)="
@@ -763,11 +784,38 @@ class Access final {
     }
 
   private:
+    bool selected() const { return policy_ == ReadPolicy::selected; }
+
+    ChildShape selected_children(const char *table, std::string_view plan) {
+        const bool requests = std::string_view(table) == "subathon_plan_requests";
+        // The supported immutable profile has exactly one rule/request and no
+        // modifiers. Read at most two fixed metadata rows; never aggregate an
+        // attacker-sized plan or materialize its unselected payloads.
+        const auto dependency =
+            requests ? QString("CASE WHEN typeof(requires_historical_valuation)='integer' "
+                               "AND requires_historical_valuation IN (0,1) THEN "
+                               "requires_historical_valuation ELSE NULL END")
+                     : QString("0");
+        const auto rows =
+            execute({"SELECT CASE WHEN typeof(ordinal)='integer' THEN ordinal ELSE NULL END," +
+                         dependency + " FROM main." + QString::fromLatin1(table) +
+                         " WHERE plan_ref=? AND revision=? ORDER BY ordinal LIMIT 2",
+                     {blob(plan), encode_plan_revision_uint64(1)}});
+        if (rows.size() > 1)
+            fail(Reason::invalid_stored_data);
+        if (rows.empty())
+            return {0, false};
+        if (!integer_type(rows[0][0]) || rows[0][0].toLongLong() != 1 || !integer_type(rows[0][1]))
+            fail(Reason::invalid_stored_data);
+        return {1, rows[0][1].toLongLong() != 0};
+    }
+
     SqliteWorkSession session_;
     ReferenceCaptureLimits limits_;
+    ReadPolicy policy_;
     bool wrote_{false};
 };
-void Access::closure(const ReferenceInitialCapture &r, bool indexed) {
+ReferenceExecutionBinding Access::closure(const ReferenceInitialCapture &r, bool indexed) {
     // Selected roots validate their own storage structure/targets before any
     // comparison with a newly proposed binding. Current state is never read.
     const auto receipt_shape = [&](const Selection &s) {
@@ -915,7 +963,7 @@ void Access::closure(const ReferenceInitialCapture &r, bool indexed) {
     auto execution_document = retained(r.execution_context_ref, false, indexed);
     if (!execution_document.configuration)
         fail(Reason::invalid_stored_data);
-    const auto execution =
+    auto execution =
         decode(execution_document.bytes, reference_capture_detail::decode_execution_body);
     match(*execution_document.configuration == cfg_ref &&
               execution.execution_context_ref == r.execution_context_ref &&
@@ -924,7 +972,7 @@ void Access::closure(const ReferenceInitialCapture &r, bool indexed) {
               execution.receipt_id == r.receipt_id &&
               execution.contribution_id == r.contribution_id &&
               execution.plan.plan_ref == r.plan.plan_ref && execution.plan.revision == 1 &&
-              same(execution.rule, cfg.rule),
+              reference_capture_read::same_rule(execution.rule, cfg.rule),
           indexed);
 
     const auto header = required(
@@ -1045,8 +1093,30 @@ void Access::closure(const ReferenceInitialCapture &r, bool indexed) {
               integer(q, 11) == cfg.rule.add_ms && equals(12, "reference.integer-ms.v1") &&
               equals(13, "reference.original-time.v1"),
           indexed);
+    return execution;
 }
 } // namespace
+
+namespace reference_capture_read {
+bool same_rule(const ReferenceRule &a, const ReferenceRule &b) {
+    return std::tie(a.rule_ref, a.rule_version_ref, a.action_ref, a.action_version_ref, a.timer_ref,
+                    a.add_ms, a.automation.kind, a.automation.installation_ref,
+                    a.automation.principal_ref, a.automation_capability_ref) ==
+           std::tie(b.rule_ref, b.rule_version_ref, b.action_ref, b.action_version_ref, b.timer_ref,
+                    b.add_ms, b.automation.kind, b.automation.installation_ref,
+                    b.automation.principal_ref, b.automation_capability_ref);
+}
+
+std::optional<ReferenceExecutionBinding>
+find_execution(SqliteWorkSession session, ReferenceCaptureLimits limits,
+               const ReferenceCaptureKey &key) {
+    Access access(std::move(session), limits, Access::ReadPolicy::selected);
+    auto index = access.index(key);
+    if (!index)
+        return std::nullopt;
+    return access.closure(*index, true);
+}
+} // namespace reference_capture_read
 
 MigrationManifest reference_capture_repository_manifest() {
     auto manifest = application_hold_repository_manifest();

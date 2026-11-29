@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "sqlite_plan_reader.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include <algorithm>
 #include <array>
@@ -9,7 +10,100 @@
 #include <utility>
 
 namespace subathon::server {
+namespace sqlite_row_values {
+using namespace core;
+
+const QStringList header_columns{"plan_ref",       "event_ref",  "parent_event_ref",
+                                 "root_event_ref", "receipt_id", "contribution_id",
+                                 "head_revision"};
+
+const QStringList revision_columns{"plan_ref",
+                                   "revision",
+                                   "parent_revision",
+                                   "payment_evidence",
+                                   "monetary",
+                                   "original_decimal",
+                                   "currency",
+                                   "resolution_ref",
+                                   "missing_rate",
+                                   "review",
+                                   "evidence_policy",
+                                   "policy_ref",
+                                   "decision_choice",
+                                   "decision_ref",
+                                   "decision_actor_ref",
+                                   "application",
+                                   "reversal",
+                                   "settlement",
+                                   "valuation_state",
+                                   "historical_resolution_ref",
+                                   "historical_original_decimal",
+                                   "historical_currency",
+                                   "comparison_currency",
+                                   "effective_rate_decimal",
+                                   "fetched_rate_decimal",
+                                   "snapshot_ref",
+                                   "rate_source_ref",
+                                   "rate_timestamp_utc_ms",
+                                   "fetch_timestamp_utc_ms",
+                                   "manual_decision_ref",
+                                   "override_authority",
+                                   "override_actor_ref",
+                                   "override_reason",
+                                   "override_decision_ref"};
+
+const QStringList rule_columns{"plan_ref",    "revision", "ordinal",    "rule_ref",
+                               "version_ref", "selected", "explanation"};
+
+const QStringList modifier_columns{"plan_ref",
+                                   "revision",
+                                   "ordinal",
+                                   "definition_version_ref",
+                                   "instance_revision_ref",
+                                   "target_ref",
+                                   "group_ref",
+                                   "group_operator",
+                                   "target_operator",
+                                   "original_factor_decimal"};
+
+const QStringList request_columns{"plan_ref",
+                                  "revision",
+                                  "ordinal",
+                                  "action_ref",
+                                  "action_version_ref",
+                                  "rule_ref",
+                                  "target_ref",
+                                  "unit",
+                                  "requires_historical_valuation",
+                                  "exact_numerator",
+                                  "exact_denominator",
+                                  "requested_units",
+                                  "calculation_explanation",
+                                  "reversal_behavior_ref"};
+
+bool valid_valuation(const core::PlanValuation &v, const core::PlanEvent &event, bool dependent,
+                     qsizetype reference_bytes, qsizetype value_bytes) {
+    if ((int(v.state) < 0 || int(v.state) > 2) ||
+        (v.state == PlanValuationState::resolved) != v.historical.has_value() ||
+        (v.state == PlanValuationState::missing_historical && dependent))
+        return false;
+    if (!v.historical)
+        return true;
+    const auto &q = *v.historical;
+    return event.facts.money && q.original_money == *event.facts.money &&
+           bounded(q.resolution_ref, reference_bytes) &&
+           bounded(q.original_money.original_decimal, value_bytes) &&
+           bounded(q.original_money.currency, value_bytes) &&
+           bounded(q.comparison_currency, value_bytes) &&
+           bounded(q.effective_rate_decimal, value_bytes) &&
+           (!q.fetched_rate_decimal || bounded(*q.fetched_rate_decimal, value_bytes)) &&
+           bounded(q.snapshot_ref, reference_bytes) &&
+           (!q.source_ref || bounded(*q.source_ref, reference_bytes)) &&
+           (!q.manual_decision_ref || bounded(*q.manual_decision_ref, reference_bytes));
+}
+} // namespace sqlite_row_values
 namespace {
+using namespace sqlite_row_values;
 using namespace core;
 using Input = SqlitePlanInputError;
 using Reason = SqlitePlanStorageReason;
@@ -106,118 +200,7 @@ const std::array<QString, 5> migration_sql{
     "OT NULL CHECK(typeof(reversal_behavior_ref)='blob'), PRIMARY KEY(plan_ref,revision,ordinal"
     "), FOREIGN KEY(plan_ref,revision) REFERENCES subathon_plan_revisions(plan_ref,revision))",
 };
-const QStringList receipt_columns{"receipt_id",
-                                  "provider",
-                                  "source_account",
-                                  "identifier_namespace",
-                                  "opaque_id",
-                                  "event_type",
-                                  "schema_version",
-                                  "source_timestamp_utc_ms",
-                                  "actor_id",
-                                  "actor_display_name",
-                                  "money_original_decimal",
-                                  "money_currency",
-                                  "payment_namespace",
-                                  "payment_opaque_id",
-                                  "activity_namespace",
-                                  "activity_opaque_id",
-                                  "server_timestamp_utc_ms",
-                                  "connection_ref",
-                                  "configuration_ref",
-                                  "modifier_context_ref"};
-const QStringList condition_columns{"monetary",        "original_decimal",   "currency",
-                                    "resolution_ref",  "missing_rate",       "review",
-                                    "evidence_policy", "policy_ref",         "decision_choice",
-                                    "decision_ref",    "decision_actor_ref", "application",
-                                    "reversal",        "settlement"};
-const QStringList header_columns{"plan_ref",       "event_ref",  "parent_event_ref",
-                                 "root_event_ref", "receipt_id", "contribution_id",
-                                 "head_revision"};
-const QStringList revision_columns{"plan_ref",
-                                   "revision",
-                                   "parent_revision",
-                                   "payment_evidence",
-                                   "monetary",
-                                   "original_decimal",
-                                   "currency",
-                                   "resolution_ref",
-                                   "missing_rate",
-                                   "review",
-                                   "evidence_policy",
-                                   "policy_ref",
-                                   "decision_choice",
-                                   "decision_ref",
-                                   "decision_actor_ref",
-                                   "application",
-                                   "reversal",
-                                   "settlement",
-                                   "valuation_state",
-                                   "historical_resolution_ref",
-                                   "historical_original_decimal",
-                                   "historical_currency",
-                                   "comparison_currency",
-                                   "effective_rate_decimal",
-                                   "fetched_rate_decimal",
-                                   "snapshot_ref",
-                                   "rate_source_ref",
-                                   "rate_timestamp_utc_ms",
-                                   "fetch_timestamp_utc_ms",
-                                   "manual_decision_ref",
-                                   "override_authority",
-                                   "override_actor_ref",
-                                   "override_reason",
-                                   "override_decision_ref"};
-const QStringList rule_columns{"plan_ref",    "revision", "ordinal",    "rule_ref",
-                               "version_ref", "selected", "explanation"};
-const QStringList modifier_columns{"plan_ref",
-                                   "revision",
-                                   "ordinal",
-                                   "definition_version_ref",
-                                   "instance_revision_ref",
-                                   "target_ref",
-                                   "group_ref",
-                                   "group_operator",
-                                   "target_operator",
-                                   "original_factor_decimal"};
-const QStringList request_columns{"plan_ref",
-                                  "revision",
-                                  "ordinal",
-                                  "action_ref",
-                                  "action_version_ref",
-                                  "rule_ref",
-                                  "target_ref",
-                                  "unit",
-                                  "requires_historical_valuation",
-                                  "exact_numerator",
-                                  "exact_denominator",
-                                  "requested_units",
-                                  "calculation_explanation",
-                                  "reversal_behavior_ref"};
-QString projection(const QStringList &columns) {
-    QStringList fields;
-    for (const auto &column : columns) {
-        fields.append(column);
-        fields.append("typeof(" + column + ")");
-        fields.append("length(" + column + ")");
-    }
-    return fields.join(',');
-}
-SqlStatement insertion(const QString &table, const QStringList &columns, QList<QVariant> values) {
-    QStringList marks;
-    for (qsizetype i = 0; i < columns.size(); ++i)
-        marks.append("?");
-    return {"INSERT INTO main." + table + "(" + columns.join(',') + ") VALUES (" + marks.join(',') +
-                ")",
-            std::move(values)};
-}
-QByteArray bytes(const std::string &value) {
-    return value.empty() ? QByteArray("", 0) : QByteArray(value.data(), qsizetype(value.size()));
-}
 [[noreturn]] void invalid(Input error) { throw SqlitePlanInputFailure(error); }
-bool bounded(const std::string &v, qsizetype n, bool required = false) {
-    return (!required || !v.empty()) && v.size() <= size_t(n);
-}
 template <class E> bool enum_in(E v, int maximum) { return int(v) >= 0 && int(v) <= maximum; }
 void validate_options(SqlitePlanLimits l) {
     const auto count = [](qsizetype n) {
@@ -241,68 +224,15 @@ void preflight(const std::string &ref, SqlitePlanLimits l) {
         invalid(Input::invalid_plan_ref);
 }
 void validate_receipt(const ContributionReceipt &receipt, SqlitePlanLimits limits) {
-    const auto &k = receipt.identity;
-    const auto &f = receipt.facts;
-    const auto &a = receipt.arrival;
-    const auto optional = [&](const std::optional<std::string> &v) {
-        return !v || bounded(*v, limits.value_bytes);
-    };
-    const auto link = [&](const std::optional<core::ReceiptLinkReference> &v) {
-        return !v || (bounded(v->identifier_namespace, limits.reference_bytes) &&
-                      bounded(v->opaque_id, limits.reference_bytes));
-    };
-    if (!bounded(k.origin.provider, limits.reference_bytes, true) ||
-        !bounded(k.origin.source_account, limits.reference_bytes, true) ||
-        !bounded(k.identifier_namespace, limits.reference_bytes, true) ||
-        !bounded(k.opaque_id, limits.reference_bytes, true) ||
-        !bounded(f.event_type, limits.value_bytes) || !optional(f.actor_id) ||
-        !optional(f.actor_display_name) ||
-        (f.money && (!bounded(f.money->original_decimal, limits.value_bytes) ||
-                     !bounded(f.money->currency, limits.value_bytes))) ||
-        !link(f.payment_reference) || !link(f.activity_reference) ||
-        !bounded(a.connection_ref, limits.reference_bytes) ||
-        !bounded(a.configuration_ref, limits.reference_bytes, true) ||
-        !bounded(a.modifier_context_ref, limits.reference_bytes, true))
+    if (!valid_receipt_fields(receipt, limits.reference_bytes, limits.value_bytes))
         invalid(Input::invalid_event);
-}
-void validate_conditions(const core::ContributionConditions &c, SqlitePlanLimits limits) {
-    const auto &v = c.valuation;
-    const auto &a = c.evidence_admission;
-    if (!enum_in(c.review, 3) || !enum_in(a.policy, 2) || !enum_in(c.application, 1) ||
-        !enum_in(c.reversal, 2) || !enum_in(c.settlement, 1) ||
-        (v.original_money && (!bounded(v.original_money->original_decimal, limits.value_bytes) ||
-                              !bounded(v.original_money->currency, limits.value_bytes))) ||
-        (v.resolution_ref && !bounded(*v.resolution_ref, limits.reference_bytes)) ||
-        !bounded(a.policy_ref, limits.reference_bytes) ||
-        (a.review_decision && (!enum_in(a.review_decision->choice, 1) ||
-                               !bounded(a.review_decision->decision_ref, limits.reference_bytes) ||
-                               !bounded(a.review_decision->actor_ref, limits.reference_bytes))))
+}void validate_conditions(const core::ContributionConditions &c, SqlitePlanLimits limits) {
+    if (!valid_conditions(c, limits.reference_bytes, limits.value_bytes))
         invalid(Input::invalid_contribution_state);
-}
-void validate_state(const core::ContributionState &state, SqlitePlanLimits limits) {
+}void validate_state(const core::ContributionState &state, SqlitePlanLimits limits) {
     if (!enum_in(state.payment_evidence, 3))
         invalid(Input::invalid_contribution_state);
     validate_conditions(state.conditions, limits);
-}
-bool valid_valuation(const PlanValuation &v, const PlanEvent &event, bool dependent,
-                     SqlitePlanLimits l) {
-    if (!enum_in(v.state, 2) ||
-        (v.state == PlanValuationState::resolved) != v.historical.has_value() ||
-        (v.state == PlanValuationState::missing_historical && dependent))
-        return false;
-    if (!v.historical)
-        return true;
-    const auto &q = *v.historical;
-    return event.facts.money && q.original_money == *event.facts.money &&
-           bounded(q.resolution_ref, l.reference_bytes) &&
-           bounded(q.original_money.original_decimal, l.value_bytes) &&
-           bounded(q.original_money.currency, l.value_bytes) &&
-           bounded(q.comparison_currency, l.value_bytes) &&
-           bounded(q.effective_rate_decimal, l.value_bytes) &&
-           (!q.fetched_rate_decimal || bounded(*q.fetched_rate_decimal, l.value_bytes)) &&
-           bounded(q.snapshot_ref, l.reference_bytes) &&
-           (!q.source_ref || bounded(*q.source_ref, l.reference_bytes)) &&
-           (!q.manual_decision_ref || bounded(*q.manual_decision_ref, l.reference_bytes));
 }
 void validate_revision(const CapturedPlanRevision &r, bool initial, SqlitePlanLimits l) {
     if (initial ? (r.revision != 1 || r.parent_revision.has_value())
@@ -333,7 +263,7 @@ void validate_revision(const CapturedPlanRevision &r, bool initial, SqlitePlanLi
     const bool dependent =
         std::any_of(r.captured.requested_effects.begin(), r.captured.requested_effects.end(),
                     [](const auto &q) { return q.requires_historical_valuation; });
-    if (!valid_valuation(r.captured.valuation, e, dependent, l))
+    if (!valid_valuation(r.captured.valuation, e, dependent, l.reference_bytes, l.value_bytes))
         invalid(Input::invalid_valuation);
     for (const auto &v : r.rules)
         if (!bounded(v.rule_ref, l.reference_bytes) || !bounded(v.version_ref, l.reference_bytes) ||
@@ -357,24 +287,6 @@ void validate_revision(const CapturedPlanRevision &r, bool initial, SqlitePlanLi
         (void)encode_plan_exact(v.exact_requested_units, l.component_bytes);
     }
 }
-QList<QVariant> condition_values(const core::ContributionConditions &c) {
-    const auto &v = c.valuation;
-    const auto &a = c.evidence_admission;
-    return {int(v.monetary),
-            v.original_money ? QVariant(bytes(v.original_money->original_decimal)) : QVariant{},
-            v.original_money ? QVariant(bytes(v.original_money->currency)) : QVariant{},
-            v.resolution_ref ? QVariant(bytes(*v.resolution_ref)) : QVariant{},
-            int(v.missing_rate),
-            int(c.review),
-            int(a.policy),
-            bytes(a.policy_ref),
-            a.review_decision ? QVariant(int(a.review_decision->choice)) : QVariant{},
-            a.review_decision ? QVariant(bytes(a.review_decision->decision_ref)) : QVariant{},
-            a.review_decision ? QVariant(bytes(a.review_decision->actor_ref)) : QVariant{},
-            int(c.application),
-            int(c.reversal),
-            int(c.settlement)};
-}
 [[noreturn]] void map_work_failure(const SqliteWorkFailure &e) {
     switch (e.error()) {
     case WorkError::busy:
@@ -391,7 +303,9 @@ QList<QVariant> condition_values(const core::ContributionConditions &c) {
 }
 // Each operation uses a private ephemeral decoder. It owns no transaction and
 // never inspects mutable receipt attempts/current contribution payloads.
-class Access final {
+class Access final : public PlanReader<Access, Reason> {
+    friend PlanReader<Access, Reason>;
+    friend RowReader<Access, Reason>;
   public:
     Access(SqliteWorkSession session, SqlitePlanLimits limits)
         : session_(std::move(session)), limits_(limits) {}
@@ -409,131 +323,26 @@ class Access final {
         }
     }
     SqlRows execute(const SqlStatement &s) {
-        try {
-            return session_.execute(s);
-        } catch (const SqliteWorkFailure &e) {
-            // These writer failures already performed the actual rollback. Clear
-            // own-write tracking BEFORE constructing the mapped exception, which
-            // can itself allocate; never replace that allocation failure with a
-            // second control operation on an already terminal session.
-            switch (e.error()) {
-            case WorkError::busy:
-            case WorkError::sql_failure:
-            case WorkError::resource_limit:
-            case WorkError::result_limit:
-                wrote_ = false;
-                break;
-            default:
-                break;
-            }
-            map_work_failure(e);
-        }
+        return execute_owning(session_, s, wrote_, map_work_failure);
     }
     [[noreturn]] void fail(Reason reason) {
         session_.rollback();
         wrote_ = false;
         throw SqlitePlanStorageFailure(reason);
     }
-    void shape(const SqlRow &row, qsizetype count) {
-        if (row.size() != count * 3)
-            fail(Reason::invalid_stored_data);
+    qsizetype plan_child_limit() const { return limits_.items_per_vector; }
+    static QByteArray receipt_key(core::ReceiptId receipt) {
+        return encode_plan_revision_uint64(receipt.value);
     }
-    bool type(const SqlRow &row, qsizetype index, const char *expected) const {
-        return row[index * 3 + 1].metaType().id() == QMetaType::QString &&
-               row[index * 3 + 1].toString() == expected;
+    std::optional<ContributionReceipt> original(core::ReceiptId receipt) {
+        return read_original(receipt);
     }
-    bool null(const SqlRow &row, qsizetype index) {
-        if (!type(row, index, "null"))
-            return false;
-        if (!row[index * 3].isNull() || !row[index * 3 + 2].isNull())
-            fail(Reason::invalid_stored_data);
-        return true;
-    }
-    qint64 integer(const SqlRow &row, qsizetype index) {
-        const auto &value = row[index * 3];
-        if (!type(row, index, "integer") || (value.metaType().id() != QMetaType::Int &&
-                                             value.metaType().id() != QMetaType::LongLong))
-            fail(Reason::invalid_stored_data);
-        return value.toLongLong();
-    }
-    qint64 enumeration(const SqlRow &row, qsizetype index, qint64 maximum) {
-        const auto value = integer(row, index);
-        if (value < 0 || value > maximum)
-            fail(Reason::invalid_stored_data);
-        return value;
-    }
-    std::string string(const SqlRow &row, qsizetype index, qsizetype bound, bool required = false) {
-        const auto &value = row[index * 3], &length = row[index * 3 + 2];
-        if (!type(row, index, "blob") ||
-            (length.metaType().id() != QMetaType::Int &&
-             length.metaType().id() != QMetaType::LongLong) ||
-            length.toLongLong() < 0)
-            fail(Reason::invalid_stored_data);
-        const auto size = length.toLongLong();
-        if (!(size == 0 && value.isNull()) &&
-            (value.metaType().id() != QMetaType::QByteArray || value.toByteArray().size() != size))
-            fail(Reason::invalid_stored_data);
-        if (required && size == 0)
-            fail(Reason::invalid_stored_data);
-        if (size > bound)
-            fail(Reason::result_limit);
-        const auto data = value.toByteArray();
-        return size == 0 ? std::string{} : std::string(data.constData(), size_t(data.size()));
-    }
-    std::uint64_t id(const SqlRow &row, qsizetype index, bool receipt = false) {
-        if (!type(row, index, "blob") || row[index * 3 + 2].toLongLong() != 8)
-            fail(Reason::invalid_stored_data);
-        const auto value = decode_plan_revision_uint64(bytes(string(row, index, 8, true)));
-        if (receipt && value == 0)
-            fail(Reason::invalid_stored_data);
-        return value;
-    }
-    std::optional<std::string> optional_string(const SqlRow &row, qsizetype index,
-                                               qsizetype bound) {
-        return null(row, index) ? std::nullopt
-                                : std::optional<std::string>(string(row, index, bound));
-    }
-    std::optional<std::pair<std::string, std::string>> group(const SqlRow &row, qsizetype index,
-                                                             qsizetype bound) {
-        const bool a = null(row, index), b = null(row, index + 1);
-        if (a != b)
-            fail(Reason::invalid_stored_data);
-        if (a)
-            return std::nullopt;
-        return std::pair{string(row, index, bound), string(row, index + 1, bound)};
-    }
-    core::ContributionConditions read_conditions(const SqlRow &row, qsizetype offset) {
-        core::ContributionConditions c;
-        c.valuation.monetary = enumeration(row, offset, 1) != 0;
-        if (auto money = group(row, offset + 1, limits_.value_bytes))
-            c.valuation.original_money =
-                core::ReceiptMoney{std::move(money->first), std::move(money->second)};
-        c.valuation.resolution_ref = optional_string(row, offset + 3, limits_.reference_bytes);
-        c.valuation.missing_rate = enumeration(row, offset + 4, 1) != 0;
-        c.review = static_cast<core::ContributionReview>(enumeration(row, offset + 5, 3));
-        c.evidence_admission.policy =
-            static_cast<core::EvidencePolicy>(enumeration(row, offset + 6, 2));
-        c.evidence_admission.policy_ref = string(row, offset + 7, limits_.reference_bytes);
-        const bool a = null(row, offset + 8), b = null(row, offset + 9), d = null(row, offset + 10);
-        if (a != b || a != d)
-            fail(Reason::invalid_stored_data);
-        if (!a)
-            c.evidence_admission.review_decision = core::EvidenceReviewDecision{
-                static_cast<core::EvidenceReviewChoice>(enumeration(row, offset + 8, 1)),
-                string(row, offset + 9, limits_.reference_bytes),
-                string(row, offset + 10, limits_.reference_bytes)};
-        c.application =
-            static_cast<core::ContributionApplication>(enumeration(row, offset + 11, 1));
-        c.reversal = static_cast<core::ContributionReversal>(enumeration(row, offset + 12, 2));
-        c.settlement = static_cast<core::SettlementGate>(enumeration(row, offset + 13, 1));
-        return c;
+    static std::uint64_t decode_id(const QByteArray &encoded) {
+        return decode_plan_revision_uint64(encoded);
     }
     void resolve(const core::ReceiptArrival &arrival) {
         try {
-            const SqliteRetainedContextStore retained(
-                session_, {limits_.reference_bytes, limits_.value_bytes});
-            if (!retained.find({RetainedKind::configuration, arrival.configuration_ref}) ||
-                !retained.find({RetainedKind::arrival_context, arrival.modifier_context_ref}))
+            if (!arrival_refs_exist(session_, arrival, limits_.reference_bytes, limits_.value_bytes))
                 fail(Reason::invalid_stored_data);
         } catch (const RetentionFailure &e) {
             // The retained primitive already established rollback; do not replace
@@ -547,75 +356,6 @@ class Access final {
             map_work_failure(e);
         }
     }
-    std::optional<ContributionReceipt> original(core::ReceiptId receipt) {
-        const auto rows = execute({"SELECT " + projection(receipt_columns) +
-                                       " FROM main.subathon_receipts WHERE receipt_id=? LIMIT 2",
-                                   {encode_plan_revision_uint64(receipt.value)}});
-        if (rows.isEmpty())
-            return std::nullopt;
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        const auto &row = rows.front();
-        shape(row, 20);
-        if (id(row, 0, true) != receipt.value)
-            fail(Reason::invalid_stored_data);
-        core::ReceiptIdentity identity{{string(row, 1, limits_.reference_bytes, true),
-                                        string(row, 2, limits_.reference_bytes, true)},
-                                       string(row, 3, limits_.reference_bytes, true),
-                                       string(row, 4, limits_.reference_bytes, true)};
-        core::ReceiptFacts facts;
-        facts.event_type = string(row, 5, limits_.value_bytes);
-        const auto schema = integer(row, 6);
-        if (schema < 0 || std::uint64_t(schema) > std::numeric_limits<std::uint32_t>::max())
-            fail(Reason::invalid_stored_data);
-        facts.schema_version = std::uint32_t(schema);
-        if (!null(row, 7))
-            facts.source_timestamp_utc_ms = integer(row, 7);
-        facts.actor_id = optional_string(row, 8, limits_.value_bytes);
-        facts.actor_display_name = optional_string(row, 9, limits_.value_bytes);
-        if (auto money = group(row, 10, limits_.value_bytes))
-            facts.money = core::ReceiptMoney{std::move(money->first), std::move(money->second)};
-        if (auto payment = group(row, 12, limits_.reference_bytes))
-            facts.payment_reference =
-                core::ReceiptLinkReference{std::move(payment->first), std::move(payment->second)};
-        if (auto activity = group(row, 14, limits_.reference_bytes))
-            facts.activity_reference =
-                core::ReceiptLinkReference{std::move(activity->first), std::move(activity->second)};
-        core::ReceiptArrival arrival{integer(row, 16), string(row, 17, limits_.reference_bytes),
-                                     string(row, 18, limits_.reference_bytes, true),
-                                     string(row, 19, limits_.reference_bytes, true)};
-        resolve(arrival);
-        return ContributionReceipt{receipt, std::move(identity), std::move(facts),
-                                   std::move(arrival)};
-    }
-    void contribution_identity(ContributionId wanted, Reason missing) {
-        const auto rows =
-            execute({"SELECT " + projection({"contribution_id", "original_receipt_id"}) +
-                         " FROM main.subathon_contributions WHERE contribution_id=? LIMIT 2",
-                     {encode_plan_revision_uint64(wanted.value)}});
-        if (rows.isEmpty())
-            fail(missing);
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        shape(rows.front(), 2);
-        if (id(rows.front(), 0) != wanted.value)
-            fail(Reason::invalid_stored_data);
-        const auto receipt = id(rows.front(), 1, true);
-        const auto identities =
-            execute({"SELECT " +
-                         projection({"receipt_id", "provider", "source_account",
-                                     "identifier_namespace", "opaque_id"}) +
-                         " FROM main.subathon_receipts WHERE receipt_id=? LIMIT 2",
-                     {encode_plan_revision_uint64(receipt)}});
-        if (identities.size() != 1)
-            fail(Reason::invalid_stored_data);
-        const auto &row = identities.front();
-        shape(row, 5);
-        if (id(row, 0, true) != receipt)
-            fail(Reason::invalid_stored_data);
-        for (qsizetype i = 1; i < 5; ++i)
-            (void)string(row, i, limits_.reference_bytes, true);
-    }
     void source(const PlanEvent &event) {
         const auto actual = original(event.receipt_id);
         if (!actual)
@@ -626,143 +366,8 @@ class Access final {
             actual->arrival != event.arrival)
             fail(Reason::receipt_mismatch);
     }
-    struct Header {
-        PlanEvent event;
-        std::uint64_t head;
-    };
-    std::optional<Header> header(const std::string &ref) {
-        const auto rows = execute({"SELECT " + projection(header_columns) +
-                                       " FROM main.subathon_plan_headers WHERE plan_ref=? LIMIT 2",
-                                   {bytes(ref)}});
-        if (rows.isEmpty())
-            return std::nullopt;
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        const auto &row = rows.front();
-        shape(row, 7);
-        if (string(row, 0, limits_.reference_bytes, true) != ref)
-            fail(Reason::invalid_stored_data);
-        PlanEvent e;
-        e.event_ref = string(row, 1, limits_.reference_bytes, true);
-        e.parent_event_ref = optional_string(row, 2, limits_.reference_bytes);
-        e.root_event_ref = string(row, 3, limits_.reference_bytes, true);
-        e.receipt_id = {id(row, 4, true)};
-        if (!null(row, 5))
-            e.contribution_id = ContributionId{id(row, 5)};
-        const auto head = id(row, 6, true);
-        const auto receipt = original(e.receipt_id);
-        if (!receipt)
-            fail(Reason::invalid_stored_data);
-        e.identity = receipt->identity;
-        e.facts = receipt->facts;
-        e.arrival = receipt->arrival;
-        if (e.contribution_id)
-            contribution_identity(*e.contribution_id, Reason::invalid_stored_data);
-        return Header{std::move(e), head};
-    }
-    void key(const SqlRow &row, const std::string &ref, std::uint64_t revision) {
-        if (string(row, 0, limits_.reference_bytes, true) != ref || id(row, 1, true) != revision)
-            fail(Reason::invalid_stored_data);
-    }
     // Aggregate validates every key's type/domain before comparing count/head.
     // No full-read quota is applied to this health check.
-    void summary(const std::string &ref, const Header &h) {
-        const QString bad =
-            "coalesce(sum(CASE WHEN typeof(revision)<>'blob' OR length(revision)<>8 OR "
-            "revision=X'0000000000000000' THEN 1 ELSE 0 END),0)";
-        const auto rows =
-            execute({"SELECT " + projection({"count(*)", "min(revision)", "max(revision)", bad}) +
-                         " FROM main.subathon_plan_revisions WHERE plan_ref=?",
-                     {bytes(ref)}});
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        const auto &row = rows.front();
-        shape(row, 4);
-        const auto n = integer(row, 0);
-        if (n <= 0 || integer(row, 3) != 0 || id(row, 1, true) != 1 || id(row, 2, true) != h.head ||
-            std::uint64_t(n) != h.head)
-            fail(Reason::invalid_stored_data);
-    }
-    void selected_max(const std::string &ref, const Header &h) {
-        const auto rows = execute({"SELECT " + projection({"plan_ref", "revision"}) +
-                                       " FROM main.subathon_plan_revisions WHERE plan_ref=? ORDER "
-                                       "BY revision DESC LIMIT 1",
-                                   {bytes(ref)}});
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        shape(rows.front(), 2);
-        key(rows.front(), ref, h.head);
-    }
-    bool dependent(const std::string &ref, std::uint64_t revision) {
-        const QString bad =
-            "coalesce(sum(CASE WHEN typeof(requires_historical_valuation)<>'integer' OR "
-            "requires_historical_valuation NOT IN (0,1) THEN 1 ELSE 0 END),0)";
-        const auto rows = execute(
-            {"SELECT " +
-                 projection({"count(*)", bad, "coalesce(max(requires_historical_valuation),0)"}) +
-                 " FROM main.subathon_plan_requests WHERE plan_ref=? AND revision=?",
-             {bytes(ref), encode_plan_revision_uint64(revision)}});
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        const auto &row = rows.front();
-        shape(row, 3);
-        if (integer(row, 0) < 0 || integer(row, 1) != 0)
-            fail(Reason::invalid_stored_data);
-        return enumeration(row, 2, 1) != 0;
-    }
-    CapturedPlanRevision scalar(const SqlRow &row, const std::string &ref, const Header &h,
-                                qsizetype columns = 34) {
-        shape(row, columns);
-        CapturedPlanRevision r;
-        r.revision = id(row, 1, true);
-        key(row, ref, r.revision);
-        if (!null(row, 2))
-            r.parent_revision = id(row, 2, true);
-        r.captured.event = h.event;
-        r.captured.contribution_state = {static_cast<PaymentEvidence>(enumeration(row, 3, 3)),
-                                         read_conditions(row, 4)};
-        auto &v = r.captured.valuation;
-        v.state = static_cast<PlanValuationState>(enumeration(row, 18, 2));
-        if (v.state == PlanValuationState::resolved) {
-            HistoricalValuation q{
-                string(row, 19, limits_.reference_bytes),
-                {string(row, 20, limits_.value_bytes), string(row, 21, limits_.value_bytes)},
-                string(row, 22, limits_.value_bytes),
-                string(row, 23, limits_.value_bytes),
-                optional_string(row, 24, limits_.value_bytes),
-                string(row, 25, limits_.reference_bytes),
-                optional_string(row, 26, limits_.reference_bytes),
-                {},
-                {},
-                optional_string(row, 29, limits_.reference_bytes)};
-            if (!null(row, 27))
-                q.rate_timestamp_utc_ms = integer(row, 27);
-            if (!null(row, 28))
-                q.fetch_timestamp_utc_ms = integer(row, 28);
-            v.historical = std::move(q);
-        } else
-            for (qsizetype i = 19; i < 30; ++i)
-                if (!null(row, i))
-                    fail(Reason::invalid_stored_data);
-        if (r.revision == 1) {
-            if (r.parent_revision)
-                fail(Reason::invalid_stored_data);
-            for (qsizetype i = 30; i < 34; ++i)
-                if (!null(row, i))
-                    fail(Reason::invalid_stored_data);
-        } else {
-            if (!r.parent_revision || *r.parent_revision != r.revision - 1 ||
-                enumeration(row, 30, 2) != 2)
-                fail(Reason::invalid_stored_data);
-            r.override_decision = PlanOverrideDecision{
-                OverrideAuthority::authorized, string(row, 31, limits_.reference_bytes, true),
-                string(row, 32, limits_.value_bytes, true),
-                string(row, 33, limits_.reference_bytes, true)};
-        }
-        if (!valid_valuation(v, h.event, dependent(ref, r.revision), limits_))
-            fail(Reason::invalid_stored_data);
-        return r;
-    }
     std::optional<CapturedPlanRevision> selected_scalar(const std::string &ref,
                                                         std::uint64_t revision, const Header &h,
                                                         bool v23 = false,
@@ -800,18 +405,6 @@ class Access final {
             fail(Reason::invalid_stored_data);
         return r;
     }
-    void parent_target(const std::string &ref, const CapturedPlanRevision &r) {
-        if (!r.parent_revision)
-            return;
-        const auto rows = execute(
-            {"SELECT " + projection({"plan_ref", "revision"}) +
-                 " FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
-             {bytes(ref), encode_plan_revision_uint64(*r.parent_revision)}});
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        shape(rows.front(), 2);
-        key(rows.front(), ref, *r.parent_revision);
-    }
     // Bounded keyset pages audit old structural metadata only. They do not load
     // or certify historical child strings/ordinals/rationals, nor impose read caps.
     void audit(const std::string &ref, const Header &h) {
@@ -837,71 +430,8 @@ class Access final {
         if (previous != h.head)
             fail(Reason::invalid_stored_data);
     }
-    SqlRows children(const QString &table, const QStringList &columns, const std::string &ref,
-                     std::uint64_t revision) {
-        auto rows = execute({"SELECT " + projection(columns) + " FROM main." + table +
-                                 " WHERE plan_ref=? AND revision=? ORDER BY ordinal LIMIT ?",
-                             {bytes(ref), encode_plan_revision_uint64(revision),
-                              qint64(limits_.items_per_vector + 1)}});
-        if (rows.size() > limits_.items_per_vector)
-            fail(Reason::result_limit);
-        qint64 ordinal = 0;
-        for (const auto &row : rows) {
-            shape(row, columns.size());
-            key(row, ref, revision);
-            if (integer(row, 2) != ++ordinal)
-                fail(Reason::invalid_stored_data);
-        }
-        return rows;
-    }
     // Validate BOTH SQL component shapes before their common size check, then
     // invoke the canonical mathematical decoder; no repair/normalization on read.
-    Exact exact(const SqlRow &row, qsizetype n, qsizetype d) {
-        for (const auto i : {n, d}) {
-            const auto &length = row[i * 3 + 2], &value = row[i * 3];
-            if (!type(row, i, "blob") ||
-                (length.metaType().id() != QMetaType::Int &&
-                 length.metaType().id() != QMetaType::LongLong) ||
-                length.toLongLong() <= 0 || value.metaType().id() != QMetaType::QByteArray ||
-                value.toByteArray().size() != length.toLongLong())
-                fail(Reason::invalid_stored_data);
-        }
-        if (row[n * 3 + 2].toLongLong() > limits_.component_bytes ||
-            row[d * 3 + 2].toLongLong() > limits_.component_bytes)
-            fail(Reason::result_limit);
-        try {
-            return decode_plan_exact({row[n * 3].toByteArray(), row[d * 3].toByteArray()},
-                                     limits_.component_bytes);
-        } catch (const SqlitePlanInputFailure &) {
-            fail(Reason::invalid_stored_data);
-        }
-    }
-    void body(const std::string &ref, CapturedPlanRevision &r) {
-        const auto rules = children("subathon_plan_rules", rule_columns, ref, r.revision);
-        r.rules.reserve(size_t(rules.size()));
-        for (const auto &row : rules)
-            r.rules.push_back({string(row, 3, limits_.reference_bytes),
-                               string(row, 4, limits_.reference_bytes), enumeration(row, 5, 1) != 0,
-                               string(row, 6, limits_.value_bytes)});
-        const auto modifiers =
-            children("subathon_plan_modifiers", modifier_columns, ref, r.revision);
-        r.modifiers.reserve(size_t(modifiers.size()));
-        for (const auto &row : modifiers)
-            r.modifiers.push_back(
-                {string(row, 3, limits_.reference_bytes), string(row, 4, limits_.reference_bytes),
-                 string(row, 5, limits_.reference_bytes), string(row, 6, limits_.reference_bytes),
-                 string(row, 7, limits_.reference_bytes), string(row, 8, limits_.reference_bytes),
-                 string(row, 9, limits_.value_bytes)});
-        const auto requests = children("subathon_plan_requests", request_columns, ref, r.revision);
-        r.captured.requested_effects.reserve(size_t(requests.size()));
-        for (const auto &row : requests)
-            r.captured.requested_effects.push_back(
-                {string(row, 3, limits_.reference_bytes), string(row, 4, limits_.reference_bytes),
-                 string(row, 5, limits_.reference_bytes), string(row, 6, limits_.reference_bytes),
-                 static_cast<RequestedUnit>(enumeration(row, 7, 2)), enumeration(row, 8, 1) != 0,
-                 exact(row, 9, 10), integer(row, 11), string(row, 12, limits_.value_bytes),
-                 string(row, 13, limits_.reference_bytes)});
-    }
     std::optional<ApplicationPlan> find(const std::string &ref) {
         const auto h = header(ref);
         if (!h)

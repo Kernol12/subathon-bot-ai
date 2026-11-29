@@ -4,6 +4,7 @@
 #include "sqlite_clock_checkpoint.hpp"
 #include <QtEndian>
 namespace subathon::server {
+using namespace bundle_access;
 namespace {
 
 bool checkpoint_ref(std::string_view ref) {

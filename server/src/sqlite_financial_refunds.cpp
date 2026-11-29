@@ -12,6 +12,7 @@
 #include <subathon/server/sqlite_modifier_activations.hpp>
 
 namespace subathon::server {
+using namespace bundle_access;
 MigrationManifest financial_refunds_repository_manifest() {
     auto manifest = modifier_activations_repository_manifest();
     MigrationStep step{15, "financial-refunds-v1", {}, manifest.steps.back().expected_schema};

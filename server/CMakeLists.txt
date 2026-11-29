@@ -153,7 +153,9 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
     target_link_libraries(subathon_sqlite_receipts PUBLIC subathon_sqlite_retained_context subathon_receipt_intake Qt6::Core)
     subathon_target_options(subathon_sqlite_receipts)
 
-    add_library(subathon_sqlite_contributions STATIC src/sqlite_contributions.cpp)
+    add_library(subathon_sqlite_contributions STATIC
+        src/sqlite_contributions.cpp
+        src/sqlite_row_values.cpp)
     target_include_directories(subathon_sqlite_contributions PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_contributions PUBLIC subathon_sqlite_receipts subathon_contribution_evidence Qt6::Core)
     subathon_target_options(subathon_sqlite_contributions)
@@ -165,7 +167,9 @@ if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
     target_link_libraries(subathon_sqlite_application_plans PUBLIC subathon_sqlite_contributions subathon_application_plan Qt6::Core)
     subathon_target_options(subathon_sqlite_application_plans)
 
-    add_library(subathon_sqlite_application_bundle STATIC src/sqlite_application_bundle.cpp)
+    add_library(subathon_sqlite_application_bundle STATIC
+        src/sqlite_application_bundle.cpp
+        src/sqlite_application_bundle_access.cpp)
     target_include_directories(subathon_sqlite_application_bundle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_application_bundle PUBLIC subathon_sqlite_application_plans Qt6::Core)
     subathon_target_options(subathon_sqlite_application_bundle)

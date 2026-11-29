@@ -7,6 +7,7 @@
 #include <subathon/server/sqlite_application_holds.hpp>
 
 namespace subathon::server {
+using namespace bundle_access;
 namespace {
 using HR = SqliteHoldStorageReason;
 using HD = SqliteHoldMutationDisposition;

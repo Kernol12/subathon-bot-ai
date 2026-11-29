@@ -5,6 +5,10 @@
 #include <subathon/server/sqlite_application_plans.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
 namespace subathon::server::reference_intake_detail {
+using bundle_access::Access;
+using bundle_access::bytes;
+using bundle_access::projection;
+using bundle_access::receipt_columns;
 using namespace reference_runtime_detail;
 // Traverse the exact prospective calculator value using only borrowed facts.
 // Its policy entries are flattened in the same order as later materialization.

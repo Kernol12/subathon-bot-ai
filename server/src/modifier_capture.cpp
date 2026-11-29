@@ -4,6 +4,7 @@
 #include "sqlite_application_bundle_access.hpp"
 
 namespace subathon::server {
+using namespace bundle_access;
 namespace {
 using namespace core;
 namespace stack = core::modifier_detail;

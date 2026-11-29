@@ -4,6 +4,8 @@
 // only bounded routing keys and integer scalars are read before payload admission.
 namespace subathon::server {
 namespace {
+using namespace bundle_access;
+using namespace core;
 class SelectedMetadata : public Access {
   public:
     using Failure = selected_record_read::Failure;

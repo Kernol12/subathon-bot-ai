@@ -15,6 +15,7 @@
 #include <tuple>
 
 namespace subathon::server {
+using namespace bundle_access;
 namespace {
 using D = ApplicationServiceDisposition;
 using S = ApplicationServiceFailureSource;
