@@ -275,7 +275,7 @@ class Storage036ReaderRoutingTests final : public QObject {
     // A: Review SAR2 origin, pending groups and edit job, then at v21 a Stop of
     // the application occurrence and a committed edit-slot replacement.
     void build_a() {
-        a = std::make_unique<Populated>(ProducerOptions{.hold_edit = true});
+        a = std::make_unique<Populated>(ProducerOptions{.third_target = true, .hold_edit = true});
         (void)a->add_third_occurrence();
         const auto eligible = a->seed("eligible", Case::positive());
         advance_fixture(a->db);
