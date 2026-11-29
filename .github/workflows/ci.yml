@@ -1293,19 +1293,6 @@ jobs:
               raise SystemExit("The shared SDK identity changed after it was sealed")
           print("Shared SDK seal unchanged")
           PYTHON
-      - name: Admit the exact native Host probe
-        run: >-
-          python3 tools/native_websocket_ci.py gate --profile bounded-http-foundation
-          --root "$RUNNER_TEMP/bounded-http-foundation"
-          --build-dir build/api-host-native-debug --consumer api-host --qt-prefix "$QT_PREFIX"
-      - name: Run real-SDK Host observer and dual-endpoint qualification
-        run: >-
-          python3 tests/api_host_lifecycle/test_api_host_lifecycle.py
-          --probe build/api-host-native-debug/tests/api_host_lifecycle/api_host_probe
-          --admission "$RUNNER_TEMP/bounded-http-foundation/receipts/api-host/api-host-admission.json"
-          -v
-          ApiHostNative.test_endpoint_observer_exception_uses_failed_start_barriers_L02_L08
-          ApiHostNative.test_dual_ephemeral_endpoints_and_correct_positive_routes_L01_L02
       - name: Run required-success SESSION-010 S4 Host composition acceptance
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
@@ -1402,6 +1389,19 @@ jobs:
           PYTHON
       - name: Check existing infrastructure and tooling
         run: ctest --preset api-host-native-debug -L '^scaffold$' --no-tests=error --verbose
+      - name: Admit the exact native Host probe
+        run: >-
+          python3 tools/native_websocket_ci.py gate --profile bounded-http-foundation
+          --root "$RUNNER_TEMP/bounded-http-foundation"
+          --build-dir build/api-host-native-debug --consumer api-host --qt-prefix "$QT_PREFIX"
+      - name: Run real-SDK Host observer and dual-endpoint qualification
+        run: >-
+          python3 tests/api_host_lifecycle/test_api_host_lifecycle.py
+          --probe build/api-host-native-debug/tests/api_host_lifecycle/api_host_probe
+          --admission "$RUNNER_TEMP/bounded-http-foundation/receipts/api-host/api-host-admission.json"
+          -v
+          ApiHostNative.test_endpoint_observer_exception_uses_failed_start_barriers_L02_L08
+          ApiHostNative.test_dual_ephemeral_endpoints_and_correct_positive_routes_L01_L02
       # For intentional-red Host baselines this lane checks compilation and
       # registration. The acceptance steps above execute their own selectors.
       # Existing green product suites retain their own ordinary acceptance jobs.
