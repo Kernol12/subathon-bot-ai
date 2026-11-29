@@ -280,11 +280,25 @@ Effects effects_of(const std::vector<ApplicationEffect> &effects) {
     return out;
 }
 
-// The disclosed preview members a routed reader must keep.
-auto preview_shape(const ReviewPreviewFacts &f) {
-    const auto effects = effects_of(f.prospective_effects);
-    return std::tuple{f.selector, f.basis, f.may_decide,  f.may_apply,
-                      f.blockers, effects, f.occurrences, f.reached_deficit.has_value()};
+// Every field of an effect and of its components (sqlite_application_bundle.hpp:157-175).
+auto effect_fields(const ApplicationEffect &e) {
+    std::vector<std::tuple<ApplicationComponentKind, std::int64_t, std::optional<std::string>>>
+        parts;
+    for (const auto &c : e.components)
+        parts.emplace_back(c.kind, c.units, c.target_ref);
+    return std::tuple(e.request_ordinal, e.arithmetic_role, e.unit, e.exact_requested_units,
+                      e.requested_units, e.rounding_residual, e.maximum_main_ms, e.deficit_policy,
+                      e.deficit_disposition, e.application_explanation, parts);
+}
+
+// The disclosed preview members a routed reader must keep, effects in full.
+bool same_preview(const ReviewPreviewFacts &a, const ReviewPreviewFacts &b) {
+    const auto shape = [](const ReviewPreviewFacts &f) {
+        return std::tie(f.selector, f.basis, f.may_decide, f.may_apply, f.blockers, f.occurrences);
+    };
+    return shape(a) == shape(b) && a.reached_deficit.has_value() == b.reached_deficit.has_value() &&
+           std::ranges::equal(a.prospective_effects, b.prospective_effects, {}, effect_fields,
+                              effect_fields);
 }
 } // namespace
 
@@ -349,8 +363,7 @@ class Storage036ReaderRoutingTests final : public QObject {
                  int policies = 0;
                  const auto result = review_call<Preview>(w, facts, preview, &policies);
                  const auto *f = row(result);
-                 require(f && policies == 1 && preview_shape(*f) == preview_shape(v21) &&
-                             f->may_apply &&
+                 require(f && policies == 1 && same_preview(*f, v21) && f->may_apply &&
                              effects_of(f->prospective_effects) ==
                                  Effects{{2, core::RequestedUnit::micro_points, 7}},
                          "Preview projects policy once and keeps P's applicable row");
@@ -529,9 +542,8 @@ class Storage036ReaderRoutingTests final : public QObject {
         }));
     }
 
-    // F1: a held live refund beside an ordinary hold; F2: then the linked ordinary
-    // resolution and credit-backed closure (STORAGE-027). W1 refuses Active and no
-    // writer returns to Ready, so a bundle-stage application finishes it (867.5).
+    // F1: a held refund beside an ordinary hold; F2: then their closures (STORAGE-027).
+    // W1 refuses Active, so a bundle-stage application finishes the timer (867.5).
     void build_financial(bool closed) {
         const live::OriginalCredit credited{
             .amount = "10", .requested = 10, .main = 10, .cap_tail = 0, .score = 100, .count = 8};
