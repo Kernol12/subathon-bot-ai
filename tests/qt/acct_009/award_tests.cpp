@@ -81,9 +81,11 @@ class Acct009AwardTests final : public QObject {
             ports.arm(s.award("A2", item, 60000), all_grants, sample("A2"));
             const auto r = normal(s.submit(ports, Store::command("A2", item)), D::applied);
             const auto *record = std::get_if<RecordedApplicationBundle>(&r.payload);
+            // 937.6: ContributionId0 is valid (sqlite-contributions-v1.md:140-150); the
+            // allocator gives a fresh store's first contribution 0 (absent ? 0 : last + 1).
             require(record && record->intent.contribution_id &&
-                        record->intent.contribution_id->value != 0,
-                    "Applied bundle names a non-zero contribution");
+                        record->intent.contribution_id->value == 0,
+                    "Applied bundle names contribution 0, the store's first allocation");
             s.recorded(ports, "A2", item, 20000, 40000, 100000);
         });
     }
