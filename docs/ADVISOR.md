@@ -139,6 +139,10 @@ point 2 gives the reason.
 
 ## Security-blocked tasks
 
+While the Claude trial under "Roles and providers" in
+[the checkpoint](../progress/coordinator-checkpoint.md) stands, that paragraph
+decides what happens to a refused step, and step 2 below starts no Claude track.
+
 1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
    an otherwise authorized step, or the next step requires restricted material,
    the coordinator parks the task (or holds it In progress when the Parked limit is

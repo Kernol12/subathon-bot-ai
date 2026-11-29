@@ -40,9 +40,9 @@ checks are not completion: name the remaining work or the concrete blocker.
 
 ## Run mechanics
 
-- Run GitHub network commands (`git push`, `git fetch`, `git ls-remote`, and
-  `gh`) with `sandbox_permissions: "require_escalated"` and a one-line
-  justification.
+- A Codex coordinator runs GitHub network commands (`git push`, `git fetch`,
+  `git ls-remote`, and `gh`) with `sandbox_permissions: "require_escalated"` and a
+  one-line justification. A Claude coordinator runs them directly.
 - If the runner permits CLI PR creation, open a PR for a branch outside the
   current thread with `gh pr create --head <branch>`, then call
   `link_pull_request`. A runner that requires a branch-bound PR tool needs a
@@ -57,8 +57,10 @@ checks are not completion: name the remaining work or the concrete blocker.
   required CI for a credited pass, one plain local run for intended red. Set no
   merge hold and create no pin for a test run. Add a suite to its existing CI job
   in the implementation PR without asking.
-- Keep security-flagged material out of the coordinator context and refer the
-  step to a Claude track through the advisor.
+- A Codex coordinator keeps security-flagged material out of its context and
+  refers the step to a Claude track through the advisor. With either provider,
+  when a safeguard or a permission check refuses a step, make no retry, rewording
+  or workaround and send the exact step to the advisor.
 - After a restart, verify the checkout, branch and PR head before running anything.
 
 ## Starting prompt

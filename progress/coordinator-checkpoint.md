@@ -18,8 +18,11 @@ Sessions check the sender of a publication request against this list
 ([AGENTS.md](../AGENTS.md), "Work protocol"). Update it when either thread is
 replaced.
 
-- Coordinator: `mcp:launch:f1ee79a5e11251893a2b1f1f060365f119d97d329a08fe8d349d0102b7fcfb52`
-  ("Subathon Bot Coordinator 2026-11-24")
+- Coordinator: `mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0`
+  ("Subathon Bot Coordinator 2026-11-29 (Claude)"). Under the Claude trial in
+  "Roles and providers" below it replaced the Codex thread
+  `mcp:launch:f1ee79a5e11251893a2b1f1f060365f119d97d329a08fe8d349d0102b7fcfb52`
+  ("Subathon Bot Coordinator 2026-11-24"), which is no longer the coordinator.
 - Advisor: `mcp:launch:12ffde70f0dff8951bf9974306820d3a8fe79bfb5e86718338325d950115fa03`
   ("Coordinator Auto-Advisor 2026-11-23")
 
@@ -203,6 +206,49 @@ needs the owner. Other standing rules remain unchanged.
 Codex child use `gpt-6.2-sol`, including authors, investigators and verifiers.
 The provider stays Codex, so this is within the standing authorization. Existing
 running sessions, completed reviews and receipts retain their original models.
+
+**Roles and providers — Claude trial (owner decision, 2026-11-29).** The owner
+approved this trial with the words "plan yes, switch when ready". While this
+paragraph stands, it replaces the three paragraphs above ("Provider flags", "Roles
+and providers — default restored" and "Codex model") wherever they differ from it.
+Removing this paragraph restores them. The trial starts with the owner's handover
+instruction in the former coordinator's thread. Work that Codex authored before
+that, and reviews completed or running then, stay valid and are not redone.
+
+- **Roles.** The coordinator is the Claude thread listed under "Current coordinator
+  and advisor threads". Claude sessions author, fix, investigate and measure. Codex
+  sessions only review.
+- **Reviews.** Tier A keeps its order: a Claude initial review, a Codex
+  verification and a fresh Claude closing review, with the fixes written by a
+  Claude author. Tier B is one Codex review, and the same Codex reviewer re-checks
+  the fixes.
+- **Independence.** Every reviewer is a fresh session. It is neither the
+  coordinator thread nor a session that authored or fixed the work under review.
+  A tier A proof lists under `authors` every session that wrote any part of the
+  stage, including the coordinator thread when it integrated a shared file or
+  resolved a conflict there.
+- **Models.** The coordinator and the Claude authors and reviewers use
+  `claude-opus-5-5`. Tier B reviews use `gpt-6.2-astra` and tier A verifications
+  use `gpt-6.2-sol`. The owner may change
+  the review models after the review-cost test that began on 2026-11-29. Any other
+  provider or model switch needs the owner.
+- **A Codex review that cannot run.** When Codex reports a usage limit, the review
+  waits and other authorized work continues. When a safeguard refuses a Codex
+  review, the coordinator makes no retry or rewording, and the advisor escalates
+  that review to the owner. In neither case does a Claude review replace the Codex
+  review without the owner's own words for that review. The advisor tells the
+  owner of every review that has waited more than five hours.
+- **A Claude step that is refused.** When a Claude safeguard or a permission check
+  refuses an authorized step, the coordinator makes no retry, rewording or
+  workaround and sends the step to no other provider. The advisor escalates it to
+  the owner. The advisor starts no Claude track under step 2 of "Security-blocked
+  tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) during the trial.
+- **A Claude usage limit.** It can stop the coordinator, the authors and the
+  advisor together. In its first pass afterwards the advisor tells the owner from
+  when to when all work was stopped.
+- **Review of the trial.** After three working days the advisor's digest reports
+  the Codex use, the Claude use, the number of stops with their causes and the
+  merges per day. The owner then keeps, changes or ends the trial.
 
 ## Working rules from the owner (2026-11-15)
 
