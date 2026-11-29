@@ -272,11 +272,25 @@ class Storage036ReaderRoutingTests final : public QObject {
     std::array<Stores, base_count> stores;
     std::vector<ReaderEntry> entries;
 
-    // A: Review SAR2 origin, pending groups and edit job, then at v21 a Stop of
-    // the application occurrence and a committed edit-slot replacement.
+    // A: the Review SAR2 origin and its application group, the held edit B with
+    // its job, the pending edit C and the edit D. At v21 the application group is
+    // released, B's slot is replaced and B and D are stopped.
     void build_a() {
-        a = std::make_unique<Populated>(ProducerOptions{.third_target = true, .hold_edit = true});
+        a = std::make_unique<Populated>(
+            ProducerOptions{.third_target = true, .fourth_target = true, .hold_edit = true});
         (void)a->add_third_occurrence();
+        const MilestoneOccurrenceKey d{"d-edit"};
+        const auto fourth = edit::single("earn-D", {"D", 105}, {{d, MilestoneActionChoice::run}});
+        a->edit_authority.facts.captures = {{"D", d, {}, {}, {}}};
+        a->db.write([&](const auto &s) {
+            const auto p = preview_milestone_target_edit(s, a->edit_authority, edit::actor, fourth);
+            edit::File::confirmable(p);
+            const auto saved = confirm_milestone_target_edit(s, a->edit_authority, edit::actor,
+                                                             fourth, *p.confirmation);
+            require(saved.result && saved.result->achievements.size() == 1 &&
+                        saved.result->achievements[0].order == 4,
+                    "The edit owner retains a fourth unreleased occurrence D");
+        });
         const auto eligible = a->seed("eligible", Case::positive());
         advance_fixture(a->db);
         const auto released = finance::completed<MilestoneReleaseCompletion>([&](auto done) {
@@ -290,6 +304,8 @@ class Storage036ReaderRoutingTests final : public QObject {
         const auto bound = bind_replace(a->db, owner, replacing);
         const auto replaced = commit(a->db, owner, replacing, Disposition::committed, bound.get());
         (void)commit(a->db, owner, stop("stop-held-edit", edited(*a)), Disposition::committed);
+        (void)commit(a->db, owner, stop("stop-edit-d", {edit::track, d, fourth.key}),
+                     Disposition::committed);
         stores[base_a] = derive(snapshot(a->db.path()), "A");
 
         auto &facts = a->facts;
@@ -328,15 +344,16 @@ class Storage036ReaderRoutingTests final : public QObject {
                                        "Lookup selects the committed journal and its SAR2 bundle");
                            },
                            review_refused<Result>(facts, lookup), true});
-        // pending() drops released groups (milestone_detail.hpp:259-262) and a
-        // stopped group unless it is independently held (sqlite_milestone_groups.cpp:
-        // 292-303), in queue order (:601-689): the released application group
-        // drops out, the held and stopped edit B stays, then the pending edit C.
+        // pending() drops released groups (milestone_detail.hpp:259-262) and, with
+        // the interruption catalog, a stopped group unless it is independently
+        // held (sqlite_milestone_groups.cpp:292-303; stopped() milestone_detail.hpp:
+        // 202-205), in queue order (:601-689). The released application group and
+        // the stopped, unheld D drop out; the held and stopped B stays, then C.
         entries.push_back(reader("E3 pending", base_a, [](const auto &s) {
             const auto pending = SqliteMilestoneGroupStore(s).pending();
             require(pending.size() == 2 && pending[0].group.occurrence == edit::b &&
                         pending[1].group.occurrence == edit::c,
-                    "Held, stopped B then pending C; the released group is gone");
+                    "Held, stopped B then pending C; released and stopped D are gone");
         }));
         entries.push_back(reader("E3 stranded", base_a, [](const auto &s) {
             const auto page = SqliteDeliveryJobStore(s).stranded({}, 8);
