@@ -145,7 +145,9 @@ steps" rule governs a refused step. Step 1 applies to a refusal by either
 provider. For a refused step that rule supersedes steps 2 to 4 below: escalate
 the refusal to the owner under the digest rules, and assign the refused step to
 no Claude track and to no Junie run. This holds for every refusal, not only one
-that a Claude track declined (item 14 above). For restricted material that no
+that a Claude track declined (item 14 above). A permission-check refusal that the
+trial's "Plain second attempt" resolves is not a refused step; list it for the
+owner's next digest as that item says. For restricted material that no
 provider has refused, follow steps 1 and 2, including the evidence limits in
 step 2. If the advisor determines that the step cannot proceed within the Claude
 track's safeguards, keep the task parked under step 1 and escalate it as a gap
