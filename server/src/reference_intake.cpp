@@ -395,8 +395,8 @@ ReferenceIntake::make_capture_work(core::ReceiptId id, core::ContributionId cid,
             }
             auto plan = draw(entropy_, "RPL1", limits_),
                  execution = draw(entropy_, "REX1", limits_);
-            metadata(s, "subathon_contributions", contribution_columns(), "contribution_id",
-                     encode_contribution_id(cid), limits_);
+            metadata(s, "subathon_contributions", sqlite_row_values::contribution_columns(),
+                     "contribution_id", encode_contribution_id(cid), limits_);
             auto parent =
                 s.execute({"SELECT CASE WHEN typeof(original_receipt_id)='blob' AND "
                            "length(original_receipt_id)=8 THEN original_receipt_id ELSE NULL END "
