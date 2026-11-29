@@ -555,25 +555,23 @@ class Api036IntakeTests final : public QObject {
         });
     }
 
-    // 944.18 (V944B-4): a non-RCF1 BLOB of L + 1 bytes is not_recorded, since r5
-    // rule 4 sets no size condition for it; under a unit budget of L no fetch of
-    // it may happen, and the untouched unit commits.
+    // 944.18 / K03 (V944B-4): a non-RCF1 BLOB of L + 1 bytes is not_recorded, since
+    // r5 rule 4 sets no size condition for it. K03 lets the shipped receipt read
+    // fetch it, so the normal fixture budget applies; the unit stays untouched and
+    // commits without a writer result limit.
     void x16OpaqueOverLimitNotRecorded() {
         check([] {
             File f;
             const auto r =
                 commit(f, arrival({.key = "k1", .config = "A", .document = QByteArray(L + 1, 'o')}),
                        Path::managed);
-            auto limits = fixture::profile();
-            limits.result_value_bytes = L;
-            f.db.reopen(limits);
             const auto out = resolve(f, r.receipt, true);
             if (out.thrown)
                 std::rethrow_exception(out.thrown);
             require(out.value->status == Resolved::not_recorded && !out.value->configuration &&
                         !out.closed && out.work.transaction == TransactionOutcome::committed &&
                         out.work.error != WorkError::result_limit,
-                    "The over-L opaque document is not_recorded and never fetched");
+                    "The over-L opaque document is not_recorded in an untouched, committed unit");
         });
     }
 
