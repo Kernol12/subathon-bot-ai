@@ -12,7 +12,7 @@ enum class Corruption {
     missing_capture,    // C5
     drop_root,          // C6: the operation stays, the roots row goes
     second_pass,        // C14: a second event_pass unit for an acknowledged anchor
-    oversized_configuration, // C16: a _configurations document of 262145 bytes (776.37)
+    oversized_configuration, // C16: a _configurations document of configuration_bytes + 1
     oversized_capture,  // A1: a _captures document of capture_bound + 1 bytes
     hide_unit,          // C41: the anchor's committed unit is absent at the reset
     reveal_unit,        // C41: the hidden unit row is present again

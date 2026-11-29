@@ -20,9 +20,8 @@ using Kind = core::RuleTriggerKind;
 using Actions = std::vector<core::RuleActionDefinition>;
 
 inline const char *name(ChainRefusal r) {
-    static const char *names[] = {"none", "not_implemented", "conflict", "resource_limit",
-                                  "history_unavailable", "capacity_hold", "unavailable",
-                                  "unsupported_version", "invalid_manifest", "not_offered"};
+    static const char *names[] = {"none", "not_implemented", "conflict", "resource_limit", "history_unavailable",
+                                  "capacity_hold", "unavailable", "unsupported_version", "invalid_manifest", "not_offered"};
     return names[int(r)];
 }
 // Every scenario's first RULES-007 call; in the tests stage it stops at not_implemented.
@@ -245,7 +244,5 @@ inline void expect_cancellation_unit(const ChainRows &r, const std::string &even
     });
     require(stops, "Cancellation pass stops every selected rule with reset_cancelled");
 }
-inline std::size_t count(const auto &range, auto predicate) {
-    return std::size_t(std::ranges::count_if(range, predicate));
-}
+inline std::size_t count(const auto &range, auto p) { return std::size_t(std::ranges::count_if(range, p)); }
 } // namespace rules_007

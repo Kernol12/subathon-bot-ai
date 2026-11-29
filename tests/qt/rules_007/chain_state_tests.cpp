@@ -32,16 +32,13 @@ bool has(const std::vector<Audit> &a, AuditKind k) {
     return std::ranges::any_of(a, [&](const auto &x) { return x.kind == k; });
 }
 std::optional<OccurrenceDisposition> disposition(const ChainRows &r, const std::string &occurrence) {
-    for (const auto &o : r.occurrences)
-        if (o.occurrence.occurrence == occurrence)
-            return o.disposition;
-    return {};
+    const auto o = std::ranges::find_if(r.occurrences, [&](auto &x) { return x.occurrence.occurrence == occurrence; });
+    return o == r.occurrences.end() ? std::nullopt : std::optional{o->disposition};
 }
 std::optional<CancellationKind> last_cancellation(const ChainRows &r, const std::string &event) {
     std::optional<CancellationKind> kind;
     for (const auto &c : r.cancellations)
-        if (c.event == event)
-            kind = c.kind;
+        kind = c.event == event ? std::optional{c.kind} : kind;
     return kind;
 }
 
@@ -277,7 +274,7 @@ class RulesChainState : public QObject {
                 compiled.profile.owned_bytes == std::size_t{1} << 29 && compiled.pass_bytes == std::size_t{1} << 29);
         QVERIFY(compiled.held_pending_events == 65600 && compiled.held_bytes == std::size_t{1} << 27 &&
                 compiled.closure_rows == 32 && compiled.capture_bytes == 8847360 &&
-                compiled.configuration_bytes == 262144);
+                compiled.configuration_bytes == FakeArrivals::activation_limit);
         s.arrive("R", configure({41, 3}, {rule("S", Kind::cheer, {}, {add("r", 1)})}));
         s.run();
         for (const core::RuleGenerationLimits over : {core::RuleGenerationLimits{65, 3}, core::RuleGenerationLimits{2, 1025}})
@@ -334,26 +331,28 @@ class RulesChainState : public QObject {
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::capacity_hold);
         QVERIFY(s.host->open_chains().empty());
         QCOMPARE(s.rows("R").events.size(), std::size_t{257});
-        CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_configuration)); // 262145 B RCF1
+        QCOMPARE(s.limits.configuration_bytes, FakeArrivals::activation_limit);
+        CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_configuration)); // limit + 1 B
         CHAIN_OK(s.restart(ChainStoreLimits{}));
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::resource_limit);
     }
     void a1CaptureAtAuthorMaximumAcceptedOneByteOverRefused() {
-        std::vector<core::RuleDefinition> rules;
-        std::size_t strings = 3; // "cfg"
-        for (int i = 0; i < 2048; ++i) {
-            auto r = rule("r" + std::to_string(i), Kind::schedule, {}, {});
-            strings += 2 * r.rule_ref.size() + 2;
-            rules.push_back(std::move(r));
+        // 776.40: add rules until the next one would exceed #944's activation limit.
+        core::RuleConfigurationInput input{"cfg", {32, 256}, {}};
+        const auto next = [&] { return rule("r" + std::to_string(input.rules.size()), Kind::schedule, {}, {}); };
+        for (auto candidate = input;; input = candidate) { // input always fits; candidate is one more
+            candidate.rules.push_back(next());
+            if (FakeArrivals::encoded_bytes(candidate) > FakeArrivals::activation_limit)
+                break;
         }
-        for (auto &r : rules) { // Fill the string aggregate S exactly.
-            const auto room = std::min<std::size_t>(262144 - strings, 4096);
-            r.description.assign(room, 'd');
-            strings += room;
-        }
+        const auto over = [&] { auto more = input; more.rules.push_back(next()); return more; }();
+        qInfo("A1 derived rule count: %zu (%zu B; one more rule: %zu B)", input.rules.size(),
+              FakeArrivals::encoded_bytes(input), FakeArrivals::encoded_bytes(over));
+        QVERIFY(!input.rules.empty() && FakeArrivals::encoded_bytes(input) <= FakeArrivals::activation_limit &&
+                FakeArrivals::encoded_bytes(over) > FakeArrivals::activation_limit);
         Scenario s;
         CHAIN_OK(s.vn());
-        s.arrive("R", configure({32, 256}, std::move(rules), std::string(4096, 'a')));
+        s.arrive("R", configure({32, 256}, std::move(input.rules), std::string(4096, 'a')));
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::none);
         CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_capture));

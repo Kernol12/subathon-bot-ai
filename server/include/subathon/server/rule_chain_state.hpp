@@ -29,10 +29,11 @@ enum class ChainRefusal {
     not_offered,
 };
 
-// Compiled host profile and notice ceilings (776.5, 776.33-776.37). _configurations
-// stores the receipt's RCF1 bytes, capped at 262144 (944.1). The captures bound
-// S + F*E + 2048*4100 with F = 46 is provisional until RCF1 framing exists (776.37).
-inline constexpr std::size_t configuration_bound = 262144;
+// Compiled host profile and notice ceilings (776.5, 776.33-776.41). _configurations
+// stores the receipt's RCF1 bytes, capped at #944's activation limit (944.9). The
+// captures bound S + F*E + 2048*4100 (S = 262144, the captured input's string budget;
+// F = 46) is provisional until RCF1 framing exists (776.37, 776.41).
+inline constexpr std::size_t configuration_bound = 32768;
 inline constexpr std::size_t capture_bound = 262144 + 46 * 4096 + 2048 * 4100;
 struct ChainStoreLimits {
     chain::ChainProfile profile{{64, 1024}, 64, 65600, std::size_t{1} << 29};

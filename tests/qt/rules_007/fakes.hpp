@@ -73,6 +73,21 @@ class FakeArrivals final : public ArrivalPort {
         std::optional<RootCapture> capture; // nullopt: none resolves (C27)
     };
     std::vector<Seed> seeds;
+    // #944 activation limit (944.9); replaced by #944's constant at implementation.
+    static constexpr std::size_t activation_limit = 32768;
+    // Stand-in for the size of #944's encode_rule_configuration, at the shipped MCA1/SRC1
+    // widths (F = 46 provisional, 776.37). Sizes unconditional, action-free rules only.
+    static std::size_t encoded_bytes(const core::RuleConfigurationInput &c) {
+        std::size_t n = 4 + 4 + c.configuration_ref.size() + 4 + 4 + 4; // magic, ref, limits, count
+        for (const auto &r : c.rules) {
+            require(r.common_condition.empty() && r.actions.empty() && r.excluded_rule_refs.empty() &&
+                        !r.exclusive_group_ref && std::ranges::all_of(r.triggers, [](auto &t) { return t.condition.empty(); }),
+                    "Stand-in sizes only unconditional, action-free rules");
+            n += 4 * 4 + r.rule_ref.size() + r.version_ref.size() + r.name.size() + r.description.size() +
+                 1 + 8 + 1 + 4 + 4 + 4 + 5 * r.triggers.size() + 4;
+        }
+        return n;
+    }
     std::optional<RootCapture> active; // The configuration in force.
     std::optional<RootCapture> in_force(const SqliteWorkSession &) override { return active; }
     std::vector<Arrival> pending(const SqliteWorkSession &) override {
@@ -165,9 +180,7 @@ class FakeMilestones final : public MilestonePort {
 
 // Restore owner and reset owner stand-ins write their rows through RULES-007.
 struct FakeRestoreOwner {
-    static ChainRefusal write_marker(RuleChainHost &host, const std::string &ref) {
-        return host.record_marker(ref);
-    }
+    static ChainRefusal write_marker(RuleChainHost &host, const std::string &ref) { return host.record_marker(ref); }
 };
 struct FakeResetOwner {
     static ChainRefusal reset(RuleChainHost &host, ResetDecision decision) {
