@@ -110,6 +110,8 @@ class MigrationExecution;
 class CatalogWriterAccess;
 struct ClockStatementLedger;
 class ContributionReviewWriterAccess;
+class V23RebuildAccess;
+class IntakeRecoveryWriterAccess;
 } // namespace detail
 namespace testing {
 class SqliteWriterWorkAccess;
@@ -122,6 +124,9 @@ class SqliteWorkSession final {
   public:
     SqliteWorkSession() = default;
     [[nodiscard]] SqlRows execute(const SqlStatement &statement) const;
+    // Check a complete upcoming result projection against the remaining
+    // cumulative work budget before materializing any of its value cells.
+    void preflight_result(qsizetype rows, qsizetype value_bytes) const;
     void commit() const; // Performs the actual synchronous COMMIT, never an outer vote.
     void rollback() const;
     // Idempotent RAII cleanup: inactive/stale tickets return none, foreign tickets
@@ -137,6 +142,7 @@ class SqliteWorkSession final {
         : state_(std::move(state)) {}
     std::weak_ptr<detail::SqliteWorkState> state_;
     friend class detail::ContributionReviewWriterAccess;
+    friend class detail::IntakeRecoveryWriterAccess;
     friend class detail::MigrationExecution;
     friend class detail::CatalogWriterAccess;
     friend class SqliteWorkContext;
@@ -172,14 +178,21 @@ class SqliteWriter final : public QObject {
     [[nodiscard]] StorageError open(const QString &path, StorageLimits limits = {});
     [[nodiscard]] StorageError enqueue(const WriteBatch &batch, Completion completion);
     [[nodiscard]] StorageError enqueue_work(Work work, WorkCompletion completion);
+    // An already serialized owner turn may run on an idle writer without
+    // pumping events or overtaking admitted work. Applies the same ordinary
+    // catalog admission and migration reservation fence as enqueue_work.
+    // Returns only after the ordinary work-finalization path revokes the session.
+    [[nodiscard]] SqliteWorkResult run_idle_owner_work(const Work &);
     [[nodiscard]] StorageError shutdown(std::function<void()> completion);
 
   private:
     class Impl;
     std::unique_ptr<Impl> impl_;
+    friend class detail::V23RebuildAccess;
     friend class testing::SqliteWriterWorkAccess;
     friend class detail::CatalogWriterAccess;
     friend class detail::ContributionReviewWriterAccess;
+    friend class detail::IntakeRecoveryWriterAccess;
 };
 
 // A distinct connection opened with SQLite's real read-only flag as well as

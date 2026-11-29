@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "contribution_review_bundle_history.hpp"
-#include "sqlite_application_bundle_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_clock_checkpoint.hpp"
 #include <QtEndian>
 namespace subathon::server {
+using namespace bundle_access;
 namespace {
 
 bool checkpoint_ref(std::string_view ref) {
@@ -242,6 +243,7 @@ SqliteApplicationBundleStore::read_inputs(const ApplicationPlanKey &p,
     if (int(k) < 0 || int(k) > 1)
         throw SqliteBundleInputFailure(SqliteBundleInputError::invalid_source);
     Access a(session_, limits_);
+    a.owning_plan_read_ = true;
     return a.guarded([&] { return a.inputs(p, k); });
 }
 std::optional<RecordedApplicationBundle>
@@ -317,7 +319,7 @@ review_detail::BundleHistory review_detail::bundle_history(const SqliteWorkSessi
 }
 } // namespace subathon::server
 
-#include "sqlite_selected_metadata.hpp"
+#include "sqlite_selected_metadata_p.hpp"
 namespace subathon::server::selected_record_read {
 ApplicationResult read_application(const SqliteWorkSession &session,
                                    const ApplicationOperationKey &operation,

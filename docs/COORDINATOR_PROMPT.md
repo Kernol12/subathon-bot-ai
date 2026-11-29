@@ -41,17 +41,27 @@ checks are not completion: name the remaining work or the concrete blocker.
 ## Run mechanics
 
 - Run GitHub network commands (`git push`, `git fetch`, `git ls-remote`, and
-  `gh`) with `sandbox_permissions: "require_escalated"` and a one-line
-  justification.
+  `gh`) as the runner's permission rules require. A Codex runner needs
+  `sandbox_permissions: "require_escalated"` and a one-line justification.
 - If the runner permits CLI PR creation, open a PR for a branch outside the
   current thread with `gh pr create --head <branch>`, then call
   `link_pull_request`. A runner that requires a branch-bound PR tool needs a
   thread on the target branch.
 - Keep builds and results in durable directories, outside `/tmp`.
-- Pin runs to exact commits or private refs. Avoid remote-tracking refs.
-- Keep security-flagged material out of the coordinator context and refer the
-  step to the single Claude track.
-- After a restart, verify pins and checksums again before running anything.
+- Decide routine run mechanics yourself: paths, environment, ref refreshes,
+  rebuilds and merge-conflict resolutions. A choice is routine when it changes no
+  test's isolation, needs no sandbox exception and weakens no check or assertion.
+  Isolation changes go to the advisor and sandbox exceptions to the owner. Note a
+  choice in the PR when a reader needs it.
+- Test runs follow [ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md):
+  required CI for a credited pass, one plain local run for intended red. Set no
+  merge hold and create no pin for a test run. Add a suite to its existing CI job
+  in the implementation PR without asking.
+- Keep security-flagged material out of a Codex coordinator's context. When the
+  next step requires restricted material, or a provider's safeguard, approval
+  review or permission check refuses a step, follow "Security-blocked tasks" in
+  [the advisor page](ADVISOR.md).
+- After a restart, verify the checkout, branch and PR head before running anything.
 
 ## Starting prompt
 

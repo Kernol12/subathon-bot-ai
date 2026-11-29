@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "task_id": "SESSIONSLICE-004",
+  "issue": {
+    "repository": "Kernol12/subathon-bot-ai",
+    "number": 894
+  },
+  "kind": "implementation",
+  "brief": "docs/tasks/SESSION-010-S4.md",
+  "evidence": [
+    "https://github.com/Kernol12/subathon-bot-ai/issues/894",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/264",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/929",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/930",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7244984345",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7244985182",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7244988617",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7244989763",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7244990462",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7245086745",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245584027",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245584710",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245585375",
+    "https://github.com/Kernol12/subathon-bot-ai/actions/runs/46188455813",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245969306",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245976723"
+  ],
+  "limitations": [
+    "Intended red at ad2b38be: 11 controls passed, 17 behavioral failures and zero skips or setup failures, exit 8. The run record on #929 gives the command and digests.",
+    "Tests-stage binding covers the surviving assertions and fixture. Candidate binding, build registration, and the canonical task pointer are bound at the implementation stage.",
+    "In the retirement row B is observed at policy level. Stale or mismatched dispositions are source-reviewed S3 behavior. Existing duplicate-ID runtime evidence covers S3 artifact/profile entries.",
+    "The caller supplies the Qt owner's producer and the Foundation identities. The drained path covers an empty affected-channel set. Shipping Host call-site reachability not claimed; tracked on #264 (894.3).",
+    "All seven required checks passed on reviewed 646e2bbd, tested merge ref 1f422127ff695f5f0b4d14e1f20231f1e601a13f. The proof commit requires current-head CI.",
+    "The post-CI delta at 0ae54482 corrects only the task pointer ID and received independent verification and closing approval."
+  ],
+  "verification": {
+    "intended_red": "observed_red",
+    "hosted_ci": "passed"
+  },
+  "workflow": {
+    "required_stages": [
+      "tests",
+      "implementation"
+    ],
+    "stages": {
+      "tests": {
+        "authors": [
+          "git:Kernol12",
+          "codex:/root/s4_tests_author"
+        ],
+        "revision": "ad2b38be44ba12b658052a1699fe06a6c8e4f1c2",
+        "paths": [
+          "tests/session_010/session_010_host_composition.cpp",
+          "tests/session_010/session_host_fixture.hpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:a4c8e7dc-7d61-428d-acda-e7b43bb19263",
+            "revision": "d75329fa3b10d3549ff79c76b369d7719fa27fd8",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7244984345",
+            "findings": [
+              "S4T-1",
+              "S4T-2",
+              "S4T-3",
+              "S4T-4",
+              "S4T-5",
+              "S4T-6",
+              "S4T-7"
+            ],
+            "blocking_findings": [
+              "S4T-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:/root/s4_tests_verify",
+            "revision": "ad2b38be44ba12b658052a1699fe06a6c8e4f1c2",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7244988617",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:aba0d90e-cc5e-42ba-bff6-27fa528eff39",
+            "revision": "ad2b38be44ba12b658052a1699fe06a6c8e4f1c2",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/929#issuecomment-7244989763",
+            "findings": [
+              "S4T-2",
+              "S4T-3",
+              "S4T-4"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "authors": [
+          "git:Kernol12",
+          "codex:/root/s4_implementation"
+        ],
+        "revision": "0ae54482538a5f3d3b0d26b0596be633a21a5c15",
+        "paths": [
+          ".github/workflows/ci.yml",
+          "CMakeLists.txt",
+          "docs/tasks/SESSION-010-S4.md",
+          "server/CMakeLists.txt",
+          "server/src/session_host.cpp",
+          "server/src/session_host.hpp",
+          "tests/bounded_http_foundation/CMakeLists.txt",
+          "tests/session_010/README.md",
+          "tests/session_010/session_host_candidate.hpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:1b907976-5a0f-4d2d-a886-edf7677a117f",
+            "revision": "dfddc4eca9746e5e9066b891a14e8f5c2bfa5aef",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245584027",
+            "findings": [
+              "S4-I1",
+              "S4-I2",
+              "S4-I3",
+              "S4-I4",
+              "S4-I5"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:/root/s4_implementation_verify",
+            "revision": "646e2bbd3f9e37fd6a223601e2618f4f3124e569",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245584710",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:75aebe6b-3a56-4b2f-b414-dfbca0a8b6b0",
+            "revision": "646e2bbd3f9e37fd6a223601e2618f4f3124e569",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245585375",
+            "findings": [
+              "S4-I4",
+              "S4-I5"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:/root/s4_proof_id_verify",
+            "revision": "0ae54482538a5f3d3b0d26b0596be633a21a5c15",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245969306",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:delegate:95a415a3-c3d0-492e-81ef-f4d6f40119ac",
+            "revision": "0ae54482538a5f3d3b0d26b0596be633a21a5c15",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/930#issuecomment-7245976723",
+            "findings": [],
+            "blocking_findings": []
+          }
+        ]
+      }
+    }
+  }
+}

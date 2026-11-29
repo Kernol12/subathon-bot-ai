@@ -15,62 +15,65 @@ coordinator works under [AGENTS.md](../AGENTS.md) and
 - An owner answer applies to the same kind of step later in the same task,
   in the same context with the same safeguards. This includes a rebuild, a
   re-check after a reviewed fix and a credited run after a trial run. Escalate
-  a different kind of step or a wider context.
+  a different kind of step or a wider context. This concerns steps that needed the
+  owner's answer; routine run mechanics need no answer at all.
 - The owner can reverse any advisor decision. A reversal applies from then on and
   never relabels evidence that was already recorded.
 
 ## Loop
 
-Run every 20 minutes by day and every 30 to 60 minutes at night, and whenever the
-coordinator ends a turn.
+Run whenever the coordinator ends a turn or asks a question, and every 30 minutes
+otherwise. The owner shortened this from once an hour on 26 November 2026;
+[ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2 gives the
+reason.
 
 1. Read the coordinator's new messages.
 2. Find every question in dialogs and numbered messages.
 3. Decide each question or escalate it.
-4. Check that every In progress task has running work.
+4. Check that every In progress task has running work. The one exception is a task
+   held In progress because the Parked limit is reached, with the reason recorded
+   on its issue ([AGENTS.md](../AGENTS.md)).
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
 evidence shows that the step ran. Never pass on the coordinator's recommendation
 unchecked.
 
+## Not the advisor's
+
+Routine run mechanics belong to the coordinator
+([ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md)): paths,
+environment, ref refreshes, rebuilds, merge-conflict resolutions and scripts that
+stay in a task's ignored build folder. A choice is routine when it changes no
+test's isolation, needs no sandbox exception and weakens no check or assertion. The
+coordinator decides these without asking; send such a question back with that
+answer. Isolation changes and sandbox exceptions are not routine and stay where the
+lists below put them.
+
 ## The advisor decides
 
-- **Run mechanics:** sandbox, paths, seals, pins, environment, ref refreshes,
-  merge-conflict resolutions and re-pointing a procedure at the current build.
-  A change that matches an established passing procedure or a reviewed artifact,
-  and weakens no check, isolation or assertion, needs only an independent review.
-- **Task-local run scripts.** The advisor may approve a script for one task's
-  run when it meets all three conditions.
-
-  - It stays in that task's ignored build folder, is never committed and is
-    never used by CI.
-  - It is derived from a reviewed script or is a small piece of glue.
-  - It preserves every check, isolation boundary and assertion.
-
-  Obtain independent review before running it. Name the script and review in
-  the report so the advisor can include them in the owner's digest. Existing
-  approvals for task-local run scripts still apply.
 - **Readings of the specification.** Quote the applicable section. When a
   feature has a gap, apply and quote the nearest similar feature's rule.
   Record the decision in the owner's digest for review.
 - **Fail-closed answers:** refuse what is unknown or unproved.
 - **Contract changes** within the issue's goal, compatible growth of a merged
-  contract, and splitting extra work into a new Planned issue.
+  contract, and splitting extra work into a new Planned issue under the split rule
+  in [the workflow](AGENT_WORKFLOW.md).
 - **Revised test baselines** for a genuine test defect, with an independent test
   review and fresh intended red.
 - **Isolation changes** that keep the setup at least as strict.
 - **Fix rounds three to five.** From round three, also check whether the task
-  should be split.
+  should be split under that rule.
 - **Order and priority** within the standing limits.
 
 ## Escalated to the owner
 
 1. A specification contradiction or a gap without an applicable sibling rule.
 2. A new dependency or a provider change outside the standing Claude track.
-3. Process changes outside the task-local rule, reusable tools, anything under
-   `tools/`, committed scripts or tooling, and CI changes. Escalate before
-   authoring any of these.
+3. Process changes, reusable tools, anything under `tools/`, committed scripts or
+   tooling, and CI changes. Escalate before authoring any of these. Adding a suite
+   to its existing CI job, with its library-list entry, is routine task work and is
+   not escalated.
 4. An incompatible change to a merged contract: stored data, a wire format or an
    existing caller breaks.
 5. Streamer-visible behavior without an applicable specification or sibling rule.
@@ -96,7 +99,10 @@ the owner is deciding and that no technical judgment is needed.
 - Record each decision as a comment on the task's GitHub issue, with the question,
   the answer and a one-line reason.
 - Add one line per decision to `build/advisor/decisions-YYYY-MM-DD.md`.
-- Send the owner one daily digest of decisions and open escalations.
+- Send the owner two digests a day, in the morning and in the evening, each with
+  the decisions taken and every open escalation with options and a recommendation.
+  Between digests, contact the owner only when all work is stopped or a step would
+  touch real providers, credentials, chat or payments.
 
 ## Board
 
@@ -114,32 +120,52 @@ the active limits allow it. A Parked task without an open question resumes when
 a slot is available or returns to Ready. Starting the next test stage does not
 require separate authorization.
 
-## Night
+## Day and night
 
-- The coordinator picks Ready tasks and prefers tasks whose contract is settled.
-- A task that waits on an escalation parks, and the next one starts. The combined
-  limit is lifted at night.
-- Start contract stages during the day where possible.
-- The owner answers open escalations in a short evening check.
-- Tasks with malformed-input tests or HTTP, SDK or ELF material do not go to the
-  Codex coordinator at night.
+The same rules apply by day and at night. The owner removed the night rules on
+26 November 2026; [ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md)
+point 2 gives the reason.
+
+- The coordinator picks Ready tasks under the selection rules and limits in
+  [AGENTS.md](../AGENTS.md), including the MVP rule, at any hour.
+- A task that waits on an escalation parks, and the next one starts within those
+  limits. When the Parked limit is reached, a task that would park stays In
+  progress instead, as [AGENTS.md](../AGENTS.md) says.
+- Open escalations reach the owner through the digests, as described under
+  "Decision log" above.
+- A task with malformed-input tests or HTTP, SDK or ELF material is selected at any
+  hour like any other task. "Security-blocked tasks" below applies when its own
+  conditions are met.
 
 ## Security-blocked tasks
 
+While the Claude trial under "Roles and providers" in
+[the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused
+steps" rule governs a refused step. Step 1 applies to a refusal by either
+provider. For a refused step that rule supersedes steps 2 to 4 below: escalate
+the refusal to the owner under the digest rules, and assign the refused step to
+no Claude track and to no Junie run. This holds for every refusal, not only one
+that a Claude track declined (item 14 above). For restricted material that no
+provider has refused, follow steps 1 and 2, including the evidence limits in
+step 2. If the advisor determines that the step cannot proceed within the Claude
+track's safeguards, keep the task parked under step 1 and escalate it as a gap
+under item 1 of "Escalated to the owner".
+
 1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
    an otherwise authorized step, or the next step requires restricted material,
-   the coordinator parks the task and records the exact step in a numbered
+   the coordinator parks the task (or holds it In progress when the Parked limit is
+   reached, as [AGENTS.md](../AGENTS.md) says) and records the exact step in a numbered
    question for the advisor. Use `security-blocked` for a safeguard refusal.
    Preserve the evidence. The coordinator makes no retry or rewording and sends
    no execution request to another provider.
-2. **Claude track.** The advisor starts the single Claude track without another
+2. **Claude track.** The advisor starts a Claude track without another
    owner decision for the same authorized step if the work is permitted within
-   the track's safeguards. Run one track at a time. Give an honest brief with the
+   the track's safeguards. Run at most two tracks at a time, and two only when
+   their material is separate. Give an honest brief with the
    exact task, scope and safeguards, and require independent
-   reviews before and after. This also applies to the passive library and ELF
-   closure check of a task's exact test program. For restricted material, report
+   reviews before and after. For restricted material, report
    pass or fail and checksums only, and keep raw listings private. Record the run
-   in the owner's daily digest. Each provider's safeguards still apply.
+   in the owner's next digest. Each provider's safeguards still apply.
 3. **Escalate after a Claude decline.** Stop without retrying or rewording and
    escalate to the owner. Explain the options in plain language, such as redesign,
    `end-phase`, dropping the scope or outside expertise.
@@ -154,8 +180,9 @@ require separate authorization.
 
 ## Provider usage limits
 
-When a provider reports a usage limit, the advisor notifies the owner once
-and attempts a short resume every hour. Resume on the existing allocation
+When a provider reports a usage limit, the advisor tells the owner once, in the
+next digest or at once when all work is stopped, and attempts a short resume every
+hour. Resume on the existing allocation
 with the same provider.
 
 ## Review

@@ -14,6 +14,13 @@ target_include_directories(subathon_connector_lifecycle PUBLIC "${CMAKE_CURRENT_
 target_link_libraries(subathon_connector_lifecycle PUBLIC subathon_contribution)
 subathon_target_options(subathon_connector_lifecycle)
 
+if(TARGET subathon_exact_numeric)
+    add_library(subathon_streamelements_astro STATIC EXCLUDE_FROM_ALL src/streamelements_astro.cpp)
+    target_include_directories(subathon_streamelements_astro PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_streamelements_astro PUBLIC subathon_core PRIVATE subathon_exact_numeric)
+    subathon_target_options(subathon_streamelements_astro)
+endif()
+
 # The explicit acceptance suite requires dependencies that ordinary builds may omit.
 if(BUILD_TESTING AND SUBATHON_BUILD_FRANKFURTER_RATES_TESTS)
     if(NOT TARGET subathon_rate_overrides)
@@ -44,7 +51,7 @@ if(TARGET subathon_rate_snapshots)
     subathon_target_options(subathon_open_exchange_rates)
 endif()
 
-add_library(subathon_scheduled_pause STATIC EXCLUDE_FROM_ALL src/scheduled_pause.cpp)
+add_library(subathon_scheduled_pause STATIC EXCLUDE_FROM_ALL src/scheduled_pause.cpp src/schedule_command.cpp)
 target_include_directories(subathon_scheduled_pause PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(subathon_scheduled_pause PUBLIC
     subathon_recurring_schedule subathon_timer_lifecycle)
@@ -78,7 +85,8 @@ if(BUILD_TESTING AND SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
 endif()
 
 if(TARGET Sodium::Sodium)
-    add_library(subathon_session_resolution STATIC src/session_resolution.cpp)
+    add_library(subathon_session_resolution STATIC
+        src/session_resolution.cpp src/session_transport.cpp src/session_policy.cpp)
     target_include_directories(subathon_session_resolution PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_session_resolution PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_session_resolution)
@@ -98,6 +106,11 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
     add_library(subathon_sqlite_v22_catalog STATIC src/sqlite_v22_catalog.cpp)
     subathon_target_options(subathon_sqlite_v22_catalog)
 
+    # Sealed v23 step data. The writer recognizes the v23 head from this leaf;
+    # only the private rebuild owner applies it.
+    add_library(subathon_sqlite_v23_step STATIC src/v23_executor/step_data.cpp)
+    subathon_target_options(subathon_sqlite_v23_step)
+
     add_library(subathon_sqlite_catalog_inspection STATIC src/sqlite_catalog_inspection.cpp)
     target_include_directories(subathon_sqlite_catalog_inspection PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_catalog_inspection PRIVATE Qt6::Sql)
@@ -106,7 +119,8 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
     add_library(subathon_sqlite_writer STATIC src/sqlite_writer.cpp)
     target_include_directories(subathon_sqlite_writer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_writer PUBLIC Qt6::Core Qt6::Sql
-        PRIVATE subathon_sqlite_v22_catalog subathon_sqlite_catalog_inspection)
+        PRIVATE subathon_sqlite_v22_catalog subathon_sqlite_v23_step
+            subathon_sqlite_catalog_inspection)
     subathon_target_options(subathon_sqlite_writer)
 
     if(TARGET subathon_credential_record)
@@ -139,7 +153,9 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
     target_link_libraries(subathon_sqlite_receipts PUBLIC subathon_sqlite_retained_context subathon_receipt_intake Qt6::Core)
     subathon_target_options(subathon_sqlite_receipts)
 
-    add_library(subathon_sqlite_contributions STATIC src/sqlite_contributions.cpp)
+    add_library(subathon_sqlite_contributions STATIC
+        src/sqlite_contributions.cpp
+        src/sqlite_row_values.cpp)
     target_include_directories(subathon_sqlite_contributions PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_contributions PUBLIC subathon_sqlite_receipts subathon_contribution_evidence Qt6::Core)
     subathon_target_options(subathon_sqlite_contributions)
@@ -151,7 +167,9 @@ if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
     target_link_libraries(subathon_sqlite_application_plans PUBLIC subathon_sqlite_contributions subathon_application_plan Qt6::Core)
     subathon_target_options(subathon_sqlite_application_plans)
 
-    add_library(subathon_sqlite_application_bundle STATIC src/sqlite_application_bundle.cpp)
+    add_library(subathon_sqlite_application_bundle STATIC
+        src/sqlite_application_bundle.cpp
+        src/sqlite_application_bundle_access.cpp)
     target_include_directories(subathon_sqlite_application_bundle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_application_bundle PUBLIC subathon_sqlite_application_plans Qt6::Core)
     subathon_target_options(subathon_sqlite_application_bundle)
@@ -263,6 +281,7 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
 
     add_library(subathon_contribution_review STATIC EXCLUDE_FROM_ALL
         src/connector_intake_start.cpp
+        src/connector_history_profile.cpp
         src/contribution_review.cpp
         src/sqlite_milestone_interruption.cpp
         src/sqlite_milestone_playback.cpp
@@ -270,9 +289,24 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         src/sqlite_connector_intake_read.cpp
         src/sqlite_connector_intake_history.cpp
         src/sqlite_connector_intake_page.cpp
-        src/sqlite_connector_intake_receipt.cpp)
-    target_link_libraries(subathon_contribution_review PUBLIC subathon_sqlite_milestone_target_edits)
+        src/sqlite_connector_intake_receipt.cpp
+        src/sqlite_connector_intake_recovery.cpp
+        src/intake_recovery_codec.cpp)
+    target_link_libraries(subathon_contribution_review PUBLIC subathon_sqlite_milestone_target_edits
+        PRIVATE subathon_reference_capture_values subathon_modifier_capture)
     subathon_target_options(subathon_contribution_review)
+
+    add_library(subathon_sqlite_v23_rebuild_support STATIC EXCLUDE_FROM_ALL
+        src/sqlite_clock_checkpoint.cpp
+        src/v23_executor/fixture_bounds.cpp src/v23_executor/copy_comparison.cpp)
+    target_link_libraries(subathon_sqlite_v23_rebuild_support PUBLIC
+        subathon_contribution_review subathon_sqlite_v22_catalog subathon_sqlite_v23_step
+        subathon_sqlite_catalog_inspection)
+    subathon_target_options(subathon_sqlite_v23_rebuild_support)
+
+    add_library(subathon_sqlite_v23_rebuild STATIC EXCLUDE_FROM_ALL src/sqlite_v23_rebuild.cpp)
+    target_link_libraries(subathon_sqlite_v23_rebuild PRIVATE subathon_sqlite_v23_rebuild_support)
+    subathon_target_options(subathon_sqlite_v23_rebuild)
 endif()
 
 # Current reference authority and finite selected historical reads.
@@ -323,8 +357,9 @@ if(TARGET Drogon::Drogon AND TARGET Sodium::Sodium AND sbt_bounded_http_successo
     subathon_target_options(subathon_bounded_http_storage)
 
     # Successor producer and SDK interfaces are reviewed together in the tier A cycle.
+    # SESSION-010 S3 (#893): the ingress binding shares the adapter's private fence.
     add_library(subathon_bounded_http_development STATIC src/bounded_http_sdk_adapter.cpp
-        src/account_capture_observer.cpp
+        src/account_capture_observer.cpp src/session_ingress.cpp
         $<TARGET_OBJECTS:subathon_bounded_http_storage>)
     set(sbt_account_seal "${sbt_drogon_root}/dependency-build.json")
     set(sbt_account_profile "${sbt_drogon_root}/share/subathon-bounded-http-foundation/manifest.json")
@@ -341,7 +376,8 @@ if(TARGET Drogon::Drogon AND TARGET Sodium::Sodium AND sbt_bounded_http_successo
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private/account_capture_identity.hpp" @ONLY)
     target_include_directories(subathon_bounded_http_development PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
-    target_link_libraries(subathon_bounded_http_development PRIVATE Drogon::Drogon Sodium::Sodium)
+    target_link_libraries(subathon_bounded_http_development PRIVATE Drogon::Drogon Sodium::Sodium
+        subathon_session_resolution)
     target_include_directories(subathon_bounded_http_development PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include")
     subathon_target_options(subathon_bounded_http_development)
@@ -378,9 +414,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_sqlite_permission_grap
     subathon_target_options(subathon_diagnostics)
 endif()
 
+if(TARGET Qt6::Core AND TARGET subathon_bounded_http_development)
+    add_library(subathon_session_host STATIC src/session_host.cpp)
+    target_link_libraries(subathon_session_host PRIVATE Qt6::Core
+        subathon_bounded_http_development subathon_session_resolution)
+    subathon_target_options(subathon_session_host)
+endif()
+
 if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
     add_library(subathon_api_host_drogon STATIC src/api_host_drogon.cpp)
-    target_link_libraries(subathon_api_host_drogon PUBLIC subathon_api_host PRIVATE Drogon::Drogon subathon_bounded_http_development)
+    target_link_libraries(subathon_api_host_drogon PUBLIC subathon_api_host PRIVATE Drogon::Drogon subathon_bounded_http_development subathon_session_host)
     target_compile_definitions(subathon_api_host_drogon PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_api_host_drogon)
 endif()

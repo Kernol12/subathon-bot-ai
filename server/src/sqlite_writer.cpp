@@ -2,15 +2,19 @@
 #include <subathon/server/sqlite_writer.hpp>
 
 #include "contribution_review_writer_access.hpp"
+#include "intake_recovery_writer_access.hpp"
 #include "sqlite_connection.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_v22_catalog.hpp"
+#include "sqlite_v23_rebuild.hpp"
+#include "v23_executor/step_data.hpp"
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 #include <QDir>
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSqlQuery>
 #include <QSqlRecord>
@@ -23,7 +27,11 @@
 #include <vector>
 
 namespace subathon::server {
+namespace detail {
+bool allowed_governing_sql(QStringView sql);
+}
 namespace {
+using detail::allowed_governing_sql;
 using detail::ClockStatementLedger;
 using detail::Connection;
 using detail::consume;
@@ -80,19 +88,275 @@ bool allowed_writer_sql(const QString &sql) {
            verb == "ALTER";
 }
 
+// The recognized schema has no indirect path to either reserved table. Scan
+// only the outer command and target, leaving the rest of SQL grammar to QSQLITE.
+class WriterSqlTokens {
+  public:
+    explicit WriterSqlTokens(QStringView sql) : sql_(sql) { next(); }
+
+    bool keyword(QLatin1StringView word) const { return name_ && quote_.isNull() && matches(word); }
+
+    bool matches(QLatin1StringView word) const {
+        if (!name_ || text_.size() != word.size())
+            return false;
+        for (qsizetype i = 0; i < text_.size(); ++i) {
+            auto ch = text_[i].unicode();
+            if (ch >= 'A' && ch <= 'Z')
+                ch += 'a' - 'A';
+            if (ch != word[i].unicode())
+                return false;
+        }
+        return true;
+    }
+
+    bool name() const { return name_; }
+    bool at_end() const { return !name_ && text_.isEmpty(); }
+
+    bool take(QLatin1StringView word) {
+        if (!keyword(word))
+            return false;
+        next();
+        return true;
+    }
+
+    bool take(QChar punctuation) {
+        if (name_ || text_.size() != 1 || text_.front() != punctuation)
+            return false;
+        next();
+        return true;
+    }
+
+    bool group() {
+        if (!take(u'('))
+            return false;
+        qsizetype depth = 1;
+        while (!at_end()) {
+            if (take(u')')) {
+                if (--depth == 0)
+                    return true;
+            } else if (take(u'(')) {
+                ++depth;
+            } else {
+                next();
+            }
+        }
+        return false;
+    }
+
+    void next() {
+        text_ = {};
+        name_ = false;
+        quote_ = {};
+        for (;;) {
+            if (sql_.isEmpty())
+                return;
+            const auto ch = sql_.front();
+            if (starts_whitespace(ch)) {
+                // SQLite accepts VT only after another character started the whitespace run.
+                qsizetype width = 1;
+                while (width < sql_.size() &&
+                       (starts_whitespace(sql_[width]) || sql_[width] == u'\v'))
+                    ++width;
+                sql_.slice(width);
+            } else if (ch == QChar::ByteOrderMark) {
+                sql_.slice(1);
+            } else if (sql_.startsWith(u"--")) {
+                const auto end = sql_.indexOf(u'\n');
+                sql_ = end < 0 ? QStringView{} : sql_.sliced(end + 1);
+            } else if (sql_.size() > 2 && sql_.startsWith(u"/*")) {
+                const auto end = sql_.indexOf(u"*/", 2);
+                sql_ = end < 0 ? QStringView{} : sql_.sliced(end + 2);
+            } else {
+                break;
+            }
+        }
+
+        const auto ch = sql_.front();
+        if (ch == u'\'' || ch == u'"' || ch == u'`' || ch == u'[') {
+            quote_ = ch;
+            const QChar closing = ch == u'[' ? QChar(u']') : ch;
+            qsizetype end = 1;
+            while ((end = sql_.indexOf(closing, end)) >= 0) {
+                if (ch == u'[' || end + 1 == sql_.size() || sql_[end + 1] != closing) {
+                    text_ = sql_.sliced(1, end - 1);
+                    sql_.slice(end + 1);
+                    name_ = true;
+                    return;
+                }
+                end += 2;
+            }
+            text_ = sql_.first(1);
+            sql_ = {};
+            return;
+        }
+
+        qsizetype width = 1;
+        name_ = identifier_character(ch) && ch != u'$' && !(ch >= u'0' && ch <= u'9');
+        if (name_) {
+            while (width < sql_.size() && identifier_character(sql_[width]))
+                ++width;
+        }
+        text_ = sql_.first(width);
+        sql_.slice(width);
+    }
+
+  private:
+    static bool starts_whitespace(QChar ch) {
+        return ch == u' ' || ch == u'\t' || ch == u'\n' || ch == u'\r' || ch == u'\f';
+    }
+
+    static bool identifier_character(QChar ch) {
+        const auto value = ch.unicode();
+        return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
+               (value >= '0' && value <= '9') || value == '_' || value == '$' || value >= 0x80;
+    }
+
+    QStringView sql_;
+    QStringView text_;
+    QChar quote_;
+    bool name_{false};
+};
+
+bool skip_writer_ctes(WriterSqlTokens &tokens) {
+    using namespace Qt::Literals::StringLiterals;
+    tokens.take("recursive"_L1);
+    do {
+        if (!tokens.name())
+            return false;
+        tokens.next();
+        if (!tokens.take("as"_L1) && (!tokens.group() || !tokens.take("as"_L1)))
+            return false;
+        if (tokens.take("not"_L1)) {
+            if (!tokens.take("materialized"_L1))
+                return false;
+        } else {
+            tokens.take("materialized"_L1);
+        }
+        if (!tokens.group())
+            return false;
+    } while (tokens.take(u','));
+    return true;
+}
+
+enum class MutationVerb { insert, replace, update, erase };
+
+std::optional<MutationVerb> take_mutation_verb(WriterSqlTokens &tokens) {
+    using namespace Qt::Literals::StringLiterals;
+    if (tokens.take("insert"_L1))
+        return MutationVerb::insert;
+    if (tokens.take("replace"_L1))
+        return MutationVerb::replace;
+    if (tokens.take("update"_L1))
+        return MutationVerb::update;
+    if (tokens.take("delete"_L1))
+        return MutationVerb::erase;
+    return std::nullopt;
+}
+
+bool valid_target_continuation(WriterSqlTokens &tokens, MutationVerb verb) {
+    using namespace Qt::Literals::StringLiterals;
+    if (tokens.take("as"_L1)) {
+        if (!tokens.name())
+            return false;
+        tokens.next();
+    }
+
+    if (verb == MutationVerb::insert || verb == MutationVerb::replace) {
+        if (tokens.take(u'(')) {
+            do {
+                if (!tokens.name())
+                    return false;
+                tokens.next();
+            } while (tokens.take(u','));
+            if (!tokens.take(u')'))
+                return false;
+        }
+        if (tokens.take("default"_L1))
+            return tokens.keyword("values"_L1);
+        return tokens.keyword("values"_L1) || tokens.keyword("select"_L1) ||
+               tokens.keyword("with"_L1);
+    }
+
+    if (tokens.take("indexed"_L1)) {
+        if (!tokens.take("by"_L1) || !tokens.name())
+            return false;
+        tokens.next();
+    } else if (tokens.take("not"_L1) && !tokens.take("indexed"_L1)) {
+        return false;
+    }
+    if (verb == MutationVerb::update)
+        return tokens.keyword("set"_L1);
+    return tokens.at_end() || tokens.keyword("where"_L1) || tokens.keyword("returning"_L1) ||
+           tokens.keyword("order"_L1) || tokens.keyword("limit"_L1);
+}
+} // namespace
+
+bool detail::allowed_governing_sql(QStringView sql) {
+    using namespace Qt::Literals::StringLiterals;
+    // Embedded NUL is outside the tokenized interface and may truncate driver SQL.
+    if (sql.contains(u'\0'))
+        return false;
+    WriterSqlTokens tokens(sql);
+    if (tokens.take("with"_L1) && !skip_writer_ctes(tokens))
+        return false;
+    if (tokens.keyword("select"_L1) || tokens.keyword("pragma"_L1))
+        return true;
+
+    const auto verb = take_mutation_verb(tokens);
+    if (!verb)
+        return false;
+    if ((*verb == MutationVerb::insert || *verb == MutationVerb::update) && tokens.take("or"_L1)) {
+        if (!tokens.take("rollback"_L1) && !tokens.take("abort"_L1) && !tokens.take("replace"_L1) &&
+            !tokens.take("fail"_L1) && !tokens.take("ignore"_L1))
+            return false;
+    }
+    switch (*verb) {
+    case MutationVerb::insert:
+    case MutationVerb::replace:
+        if (!tokens.take("into"_L1))
+            return false;
+        break;
+    case MutationVerb::erase:
+        if (!tokens.take("from"_L1))
+            return false;
+        break;
+    case MutationVerb::update:
+        break;
+    }
+
+    if (!tokens.name())
+        return false;
+    const auto reserved = [&] {
+        return tokens.matches("subathon_catalog"_L1) ||
+               tokens.matches("subathon_migration_history"_L1);
+    };
+    const bool main_schema = tokens.matches("main"_L1);
+    bool reserved_target = reserved();
+    tokens.next();
+    if (tokens.take(u'.')) {
+        if (!tokens.name())
+            return false;
+        reserved_target = main_schema && reserved();
+        tokens.next();
+    }
+    return !reserved_target && valid_target_continuation(tokens, *verb);
+}
+
+namespace {
 bool valid_limits(const StorageLimits &limits) {
     return limits.pending_batches > 0 && limits.statements_per_batch > 0 &&
            limits.statement_utf8_bytes > 0 && limits.bound_value_bytes > 0 &&
            limits.result_rows > 0 && limits.result_value_bytes > 0;
 }
 
-bool valid_batch(const WriteBatch &batch, const StorageLimits &limits) {
+bool valid_batch(const WriteBatch &batch, const StorageLimits &limits, bool governing) {
     if (batch.isEmpty() || batch.size() > limits.statements_per_batch)
         return false;
     qsizetype remaining = limits.bound_value_bytes;
     for (const auto &statement : batch) {
         if (statement.sql.toUtf8().size() > limits.statement_utf8_bytes ||
-            !allowed_writer_sql(statement.sql))
+            (!allowed_writer_sql(statement.sql) ||
+             (governing && !allowed_governing_sql(statement.sql))))
             return false;
         for (const auto &value : statement.bindings)
             if (!consume_value(remaining, value))
@@ -200,9 +464,12 @@ ReadResult statement_result(Connection &connection, const SqlStatement &statemen
     return {StorageError::none, std::move(rows)};
 }
 
+// A recognized protected head is 22 or 23. Both heads use the governing SQL
+// policy; only head 22 satisfies consumers that require the exact v22 catalog.
 struct CatalogMode {
-    bool v22{false};
+    qint32 head{0};
     MigrationReason refusal{MigrationReason::none};
+    bool governing() const { return head != 0; }
 };
 
 QString catalog_text(std::string_view text) {
@@ -257,7 +524,8 @@ CatalogMode inspect_writer_catalog(Connection &connection) {
             return {};
 
         // 834.17 leaves catalogs below the v22 boundary with their existing
-        // owner checks. Count at most 22 rows on the same open snapshot.
+        // owner checks. Count at most 22 rows on the same open snapshot. The
+        // exact v23 successor shares the v22 prefix and is recognized below.
         const auto count = run("SELECT count(*) FROM (SELECT 1 FROM "
                                "main.subathon_migration_history LIMIT 22)");
         if (count.size() != 1 || count.front().size() != 1 ||
@@ -266,30 +534,44 @@ CatalogMode inspect_writer_catalog(Connection &connection) {
         if (count.front()[0].toLongLong() < 22)
             return {};
 
+        // Sealed identities only: v22 step digests and projection, then the
+        // v23 step digest and its witnessed projection. Earlier heads have no
+        // projection here and therefore cannot match.
         static const auto expected = [] {
             MigrationManifest manifest;
             QList<QByteArray> hashes;
-            const auto &seal = detail::sqlite_v22_catalog();
-            for (const auto &step : seal.steps) {
+            const auto hash = [](std::string_view hex) {
+                return QByteArray::fromHex(QByteArray::fromStdString(std::string(hex)));
+            };
+            const auto object = [](const auto &sealed) {
+                return CatalogObject{catalog_text(sealed.type), catalog_text(sealed.name),
+                                     catalog_text(sealed.table_name),
+                                     sealed.sql ? std::optional{catalog_text(*sealed.sql)}
+                                                : std::nullopt};
+            };
+            for (const auto &step : detail::sqlite_v22_catalog().steps) {
                 const auto version = static_cast<qint32>(manifest.steps.size() + 1);
                 manifest.steps.append({version, catalog_text(step.id), {}, {}});
                 manifest.supported_starting_versions.append(version);
-                hashes.append(QByteArray::fromHex(
-                    QByteArray::fromStdString(std::string(step.content_sha256_hex))));
+                hashes.append(hash(step.content_sha256_hex));
             }
-            for (const auto &object : detail::sqlite_v22_projection())
-                manifest.steps.back().expected_schema.append(
-                    {catalog_text(object.type), catalog_text(object.name),
-                     catalog_text(object.table_name),
-                     object.sql ? std::optional{catalog_text(*object.sql)} : std::nullopt});
+            for (const auto &sealed : detail::sqlite_v22_projection())
+                manifest.steps.back().expected_schema.append(object(sealed));
+            const auto &v23 = detail::sqlite_v23_step_data();
+            manifest.steps.append({v23.version, catalog_text(v23.id), {}, {}});
+            manifest.supported_starting_versions.append(v23.version);
+            hashes.append(hash(v23.step_sha256_hex));
+            for (const auto &sealed : v23.projection)
+                manifest.steps.back().expected_schema.append(object(sealed));
             return std::pair{std::move(manifest), std::move(hashes)};
         }();
         const auto query = [&](detail::ClockProbeQuery, const QString &sql) { return run(sql); };
-        return {detail::inspect_store(expected.first, expected.second, query) ==
-                    expected.first.steps.size(),
-                MigrationReason::none};
+        const auto head = detail::inspect_store(expected.first, expected.second, query);
+        if (head < 22)
+            return {};
+        return {head, MigrationReason::none};
     } catch (const MigrationFailure &error) {
-        return {false, error.reason()};
+        return {0, error.reason()};
     }
 }
 
@@ -322,12 +604,12 @@ class SqliteWorkState final {
   public:
     SqliteWorkState(Connection &connection, StorageLimits limits,
                     std::function<WorkControlReply(WorkControl)> control,
-                    std::function<void()> fail_close, bool verified_v22)
+                    std::function<void()> fail_close, qint32 verified_catalog_head)
         : owner_(QThread::currentThread()), connection_(&connection), control_(std::move(control)),
           fail_close_(std::move(fail_close)), limits_(limits),
           statements_left_(limits.statements_per_batch), bindings_left_(limits.bound_value_bytes),
           rows_left_(limits.result_rows), values_left_(limits.result_value_bytes),
-          verified_v22_(verified_v22) {}
+          verified_catalog_head_(verified_catalog_head) {}
 
     bool on_owner() const noexcept { return QThread::currentThread() == owner_; }
     void require_live() const {
@@ -341,7 +623,7 @@ class SqliteWorkState final {
         if (phase_ != WorkPhase::active)
             fail(WorkError::session_closed);
     }
-    bool verified_v22() { require_active(); return verified_v22_; }
+    qint32 verified_catalog_head() { require_active(); return verified_catalog_head_; }
     void verified_advance() { require_active(); verified_advance_ = true; }
     bool advanced() const { return verified_advance_ && phase_ == WorkPhase::committed; }
     void begin() {
@@ -370,9 +652,24 @@ class SqliteWorkState final {
         review_.emplace(ReviewSqlAllowance{ceiling * 32, ceiling * 104});
     }
 
+    StorageLimits intake_recovery_limits() {
+        require_active();
+        return limits_;
+    }
+    detail::IntakeRecoveryRemaining intake_recovery_remaining() {
+        require_active();
+        return {statements_left_, bindings_left_, rows_left_, values_left_};
+    }
+
     detail::ReviewReadCost review_remaining() {
         require_active();
         return {statements_left_, rows_left_, review_->result_documents};
+    }
+
+    void preflight_result(qsizetype rows, qsizetype value_bytes) {
+        require_active();
+        if (rows < 0 || value_bytes < 0 || rows > rows_left_ || value_bytes > values_left_)
+            fail(WorkError::result_limit);
     }
 
     void enter_retained_authority() {
@@ -385,7 +682,8 @@ class SqliteWorkState final {
 
     SqlRows execute(const SqlStatement &statement, ClockStatementLedger *clock = nullptr) {
         return execute_metered(statement, clock, [&] {
-            if (!allowed_writer_sql(statement.sql))
+            if (!allowed_writer_sql(statement.sql) ||
+                (verified_catalog_head_ != 0 && !allowed_governing_sql(statement.sql)))
                 fail(WorkError::invalid_statement);
         });
     }
@@ -501,7 +799,7 @@ class SqliteWorkState final {
     std::optional<ReviewSqlAllowance> review_;
     RetainedAuthorityAllowance retained_authority_;
     bool in_retained_authority_{};
-    bool verified_v22_;
+    qint32 verified_catalog_head_;
     bool verified_advance_{};
     WorkPhase phase_{WorkPhase::not_started};
     WorkError first_error_{WorkError::none};
@@ -615,6 +913,9 @@ SqliteWorkSession SqliteWorkContext::begin() const {
 SqlRows SqliteWorkSession::execute(const SqlStatement &statement) const {
     return live_work_state(state_)->execute(statement);
 }
+void SqliteWorkSession::preflight_result(qsizetype rows, qsizetype value_bytes) const {
+    live_work_state(state_)->preflight_result(rows, value_bytes);
+}
 SqlRows SqliteWorkSession::execute_clock_preflight(const SqlStatement &statement,
                                                     ClockStatementLedger &ledger) const {
     return live_work_state(state_)->execute(statement, &ledger);
@@ -627,7 +928,9 @@ WorkError SqliteWorkSession::cleanup() const noexcept {
 }
 
 class SqliteWriter::Impl {
+    friend class detail::V23RebuildAccess;
     friend class detail::ContributionReviewWriterAccess;
+    friend class detail::IntakeRecoveryWriterAccess;
     friend class detail::CatalogWriterAccess;
     bool review_active_ = false;
 
@@ -673,7 +976,7 @@ class SqliteWriter::Impl {
                 return StorageError::open_failed;
             }
         } else {
-            catalog_ = {false, recognition_error(begun)};
+            catalog_ = {0, recognition_error(begun)};
         }
         limits_ = limits;
         return StorageError::none;
@@ -681,11 +984,14 @@ class SqliteWriter::Impl {
     StorageError enqueue(const WriteBatch &batch, Completion completion) {
         if (!on_owner())
             return StorageError::wrong_thread;
+        if (!v23_reservation_.expired())
+            return StorageError::busy;
         if (stopping_)
             return StorageError::shutting_down;
         if (!connection_.is_open())
             return StorageError::not_open;
-        if (catalog_.refusal != MigrationReason::none || !completion || !valid_batch(batch, limits_))
+        if (catalog_.refusal != MigrationReason::none || !completion ||
+            !valid_batch(batch, limits_, catalog_.governing()))
             return StorageError::invalid_batch;
         const auto outstanding = static_cast<qsizetype>(queue_.size()) + (active_ ? 1 : 0);
         if (outstanding >= limits_.pending_batches)
@@ -694,9 +1000,12 @@ class SqliteWriter::Impl {
         schedule();
         return StorageError::none;
     }
-    StorageError enqueue_work(Work work, WorkCompletion completion, bool inspect = false) {
+    StorageError enqueue_work(Work work, WorkCompletion completion, bool inspect = false,
+                              detail::CatalogWriterAccess::DequeueCheck migration_check = {}) {
         if (!on_owner())
             return StorageError::wrong_thread;
+        if (!v23_reservation_.expired())
+            return StorageError::busy;
         if (stopping_)
             return StorageError::shutting_down;
         if (!connection_.is_open())
@@ -706,9 +1015,29 @@ class SqliteWriter::Impl {
         const auto outstanding = static_cast<qsizetype>(queue_.size()) + (active_ ? 1 : 0);
         if (outstanding >= limits_.pending_batches)
             return StorageError::queue_full;
-        queue_.push_back({{}, {}, std::move(work), std::move(completion)});
+        queue_.push_back(
+            {{}, {}, std::move(work), std::move(completion), std::move(migration_check)});
         schedule();
         return StorageError::none;
+    }
+    SqliteWorkResult run_idle_owner_work(const Work &work) {
+        if (!on_owner())
+            return {TransactionOutcome::not_started, WorkError::wrong_thread, {}};
+        if (stopping_ || !connection_.is_open())
+            return {TransactionOutcome::not_started, WorkError::writer_unavailable, {}};
+        if (active_ || scheduled_ || !queue_.empty())
+            return {TransactionOutcome::not_started, WorkError::busy, {}};
+        if (!work)
+            return {TransactionOutcome::not_started, WorkError::protocol_error, {}};
+        if (catalog_.refusal != MigrationReason::none || !v23_reservation_.expired())
+            return {TransactionOutcome::not_started, WorkError::protocol_error, {}};
+        active_ = true;
+        const auto finish = qScopeGuard([&] {
+            active_ = false;
+            if (!queue_.empty() || stopping_)
+                schedule();
+        });
+        return execute_work(work);
     }
     StorageError inject_control_fault(testing::WorkControlFault fault) {
         if (!on_owner())
@@ -731,6 +1060,8 @@ class SqliteWriter::Impl {
             return StorageError::invalid_options;
         stopping_ = true;
         shutdown_completions_.push_back(std::move(completion));
+        v23_generation_.reset();
+        v23_reservation_.reset();
         schedule();
         return StorageError::none;
     }
@@ -741,6 +1072,37 @@ class SqliteWriter::Impl {
         Completion completion;
         Work work;
         WorkCompletion work_completion;
+        detail::CatalogWriterAccess::DequeueCheck migration_check{};
+        // Private v23 maintenance. The pending entry owns the reservation, so
+        // the fence stays closed until the job and its restoration finish.
+        detail::V23OwnerJob v23_job{};
+        std::shared_ptr<const detail::V23StoppedWriterLease::Reservation> v23_fence{};
+        std::function<void()> v23_deliver{};
+    };
+    // The fenced job's only view of the owned connection.
+    class V23Port final : public detail::V23OwnerConnection {
+      public:
+        explicit V23Port(Impl &impl) : impl_(impl) {}
+        ReadResult read(const QString &sql) override {
+            if (!impl_.connection_.is_open())
+                return {StorageError::sql_failure, {}};
+            qsizetype rows = impl_.limits_.result_rows;
+            qsizetype bytes = impl_.limits_.result_value_bytes;
+            return statement_result(impl_.connection_, {sql, {}}, rows, bytes);
+        }
+        Control transaction(Transaction operation) override {
+            if (!impl_.connection_.is_open())
+                return {StorageError::sql_failure, true};
+            const auto reply = impl_.work_control(
+                operation == Transaction::begin    ? detail::WorkControl::begin
+                : operation == Transaction::commit ? detail::WorkControl::commit
+                                                   : detail::WorkControl::rollback);
+            return {reply.error, reply.acknowledged};
+        }
+        QString path() const override { return impl_.lease_; }
+
+      private:
+        Impl &impl_;
     };
     SqliteWriter *writer_;
     QThread *const owner_;
@@ -754,8 +1116,12 @@ class SqliteWriter::Impl {
     bool active_{false};
     bool scheduled_{false};
     std::optional<testing::WorkControlFault> control_fault_;
+    std::shared_ptr<const detail::V23StoppedWriterLease::Generation> v23_generation_;
+    std::weak_ptr<const detail::V23StoppedWriterLease::Reservation> v23_reservation_;
 
     void close() {
+        v23_generation_.reset();
+        v23_reservation_.reset();
         connection_.close();
         catalog_ = {};
         release_writer_lease(lease_);
@@ -771,6 +1137,10 @@ class SqliteWriter::Impl {
             return {StorageError::invalid_batch, {}};
         if (!connection_.is_open())
             return {StorageError::sql_failure, {}};
+        if (catalog_.governing() && !std::ranges::all_of(batch, [](const auto &statement) {
+                return allowed_governing_sql(statement.sql);
+            }))
+            return {StorageError::invalid_batch, {}};
         auto error = control(connection_, "BEGIN IMMEDIATE");
         if (error != StorageError::none)
             return {error, {}};
@@ -827,7 +1197,8 @@ class SqliteWriter::Impl {
             [this] {
                 stopping_ = true;
                 close();
-            }, catalog_.v22);
+            },
+            catalog_.head);
         QVariant value;
         bool body_exception = false;
         try {
@@ -838,7 +1209,7 @@ class SqliteWriter::Impl {
         auto result = state->finish(body_exception, std::move(value));
         if (state->advanced()) {
             if (result.error == WorkError::none && result.value)
-                catalog_ = {true, MigrationReason::none};
+                catalog_ = {22, MigrationReason::none};
             else {
                 stopping_ = true;
                 close();
@@ -853,8 +1224,32 @@ class SqliteWriter::Impl {
             active_ = true;
             Pending pending = std::move(queue_.front());
             queue_.pop_front();
+            if (pending.v23_job) {
+                // A stop request or closed connection skips the job; its
+                // completion then reports that the writer was unavailable.
+                if (!stopping_ && connection_.is_open()) {
+                    auto state = detail::V23OwnerState::retire;
+                    try {
+                        V23Port port(*this);
+                        state = pending.v23_job(port);
+                    } catch (...) {
+                    }
+                    if (state == detail::V23OwnerState::committed_v23)
+                        catalog_ = {23, MigrationReason::none};
+                    else if (state == detail::V23OwnerState::retire)
+                        close();
+                }
+                pending.v23_fence.reset();
+                active_ = false;
+                if (!queue_.empty() || (stopping_ && !shutdown_completions_.empty()))
+                    schedule();
+                complete(pending.v23_deliver);
+                return;
+            }
             if (pending.work) {
-                SqliteWorkResult result = execute_work(pending.work);
+                SqliteWorkResult result;
+                if (!pending.migration_check || pending.migration_check(catalog_.head))
+                    result = execute_work(pending.work);
                 active_ = false;
                 if (!queue_.empty() || (stopping_ && !shutdown_completions_.empty()))
                     schedule();
@@ -880,15 +1275,20 @@ class SqliteWriter::Impl {
     }
 };
 
-MigrationAdmission detail::CatalogWriterAccess::enqueue(
-    SqliteWriter &writer, MigrationMode mode, SqliteWriter::Work work,
-    SqliteWriter::WorkCompletion completion) {
+MigrationAdmission detail::CatalogWriterAccess::enqueue(SqliteWriter &writer, MigrationMode mode,
+                                                        bool governing_allowed,
+                                                        SqliteWriter::Work work,
+                                                        SqliteWriter::WorkCompletion completion,
+                                                        DequeueCheck check) {
     auto &impl = *writer.impl_;
     if (impl.on_owner() && !impl.stopping_ && impl.connection_.is_open() &&
         mode == MigrationMode::advance && impl.catalog_.refusal != MigrationReason::none)
         return {StorageError::invalid_options, impl.catalog_.refusal};
+    if (impl.on_owner() && !impl.stopping_ && impl.connection_.is_open() &&
+        impl.catalog_.governing() && !governing_allowed)
+        return {StorageError::invalid_options, MigrationReason::invalid_manifest};
     return {impl.enqueue_work(std::move(work), std::move(completion),
-                              mode == MigrationMode::inspect),
+                              mode == MigrationMode::inspect, std::move(check)),
             MigrationReason::none};
 }
 
@@ -897,12 +1297,70 @@ void detail::CatalogWriterAccess::verified_advance(const SqliteWorkSession &sess
 }
 
 bool detail::CatalogWriterAccess::verified_v22(const SqliteWorkSession &session) {
-    return live_work_state(session.state_)->verified_v22();
+    return live_work_state(session.state_)->verified_catalog_head() == 22;
+}
+
+bool detail::CatalogWriterAccess::verified_v23(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->verified_catalog_head() == 23;
 }
 
 SqliteWriter::SqliteWriter(QObject *parent)
     : QObject(parent), impl_(std::make_unique<Impl>(this)) {}
 SqliteWriter::~SqliteWriter() = default;
+
+detail::V23StoppedWriterLease detail::V23RebuildAccess::acquire(SqliteWriter &writer) {
+    auto &impl = *writer.impl_;
+    if (!impl.on_owner() || !impl.connection_.is_open() || impl.stopping_ || impl.active_ ||
+        impl.scheduled_ || impl.review_active_ || !impl.queue_.empty() ||
+        !impl.v23_reservation_.expired())
+        return {};
+
+    V23StoppedWriterLease lease;
+    // The reservation allocation identifies this one-shot lease within this
+    // open generation. Closing invalidates the generation before SQL teardown.
+    if (!impl.v23_generation_)
+        impl.v23_generation_ =
+            std::make_shared<const V23StoppedWriterLease::Generation>(&writer, impl.owner_);
+    lease.reservation_ = std::make_shared<const V23StoppedWriterLease::Reservation>();
+    lease.generation_ = impl.v23_generation_;
+    lease.owner_ = impl.owner_;
+    impl.v23_reservation_ = lease.reservation_;
+    return lease;
+}
+
+StorageError detail::V23RebuildAccess::submit(V23StoppedWriterLease lease, V23OwnerJob job,
+                                              std::function<void()> deliver) {
+    const auto generation = lease.generation_.lock();
+    if (!generation || !lease.reservation_ || !job || !deliver)
+        return StorageError::invalid_options;
+    auto &impl = *generation->writer->impl_;
+    // Only the live reservation of this open generation may queue the job,
+    // and only while nothing else is queued or running.
+    if (!impl.on_owner() || impl.v23_generation_ != generation ||
+        impl.v23_reservation_.lock() != lease.reservation_ || impl.stopping_ ||
+        !impl.connection_.is_open() || impl.active_ || !impl.queue_.empty())
+        return StorageError::invalid_options;
+    impl.queue_.push_back(
+        {{}, {}, {}, {}, {}, std::move(job), std::move(lease.reservation_), std::move(deliver)});
+    impl.schedule();
+    return StorageError::none;
+}
+
+std::optional<StorageLimits>
+detail::IntakeRecoveryWriterAccess::limits(const SqliteWriter &writer) {
+    if (!writer.impl_->on_owner() || !writer.impl_->connection_.is_open())
+        return {};
+    return writer.impl_->limits_;
+}
+
+StorageLimits detail::IntakeRecoveryWriterAccess::limits(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->intake_recovery_limits();
+}
+
+detail::IntakeRecoveryRemaining
+detail::IntakeRecoveryWriterAccess::remaining(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->intake_recovery_remaining();
+}
 
 StorageLimits detail::ContributionReviewWriterAccess::limits(const SqliteWriter &writer) {
     return writer.impl_->on_owner() ? writer.impl_->limits_ : StorageLimits{};
@@ -910,7 +1368,7 @@ StorageLimits detail::ContributionReviewWriterAccess::limits(const SqliteWriter 
 
 bool detail::ContributionReviewWriterAccess::acquire(SqliteWriter &writer) {
     auto &impl = *writer.impl_;
-    if (!impl.on_owner() || impl.review_active_)
+    if (!impl.on_owner() || impl.review_active_ || !impl.v23_reservation_.expired())
         return false;
     impl.review_active_ = true;
     return true;
@@ -958,6 +1416,9 @@ StorageError SqliteWriter::enqueue(const WriteBatch &batch, Completion completio
 }
 StorageError SqliteWriter::enqueue_work(Work work, WorkCompletion completion) {
     return impl_->enqueue_work(std::move(work), std::move(completion));
+}
+SqliteWorkResult SqliteWriter::run_idle_owner_work(const Work &work) {
+    return impl_->run_idle_owner_work(work);
 }
 StorageError testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(SqliteWriter &writer,
                                                                            WorkControlFault fault) {

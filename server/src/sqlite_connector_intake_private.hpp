@@ -3,6 +3,8 @@
 
 #include <subathon/server/sqlite_connector_intake.hpp>
 
+#include <variant>
+
 namespace subathon::server::connector_intake::detail {
 
 inline constexpr qsizetype reference_limit = 4096;
@@ -38,6 +40,10 @@ inline void require_changed_one(const SqliteWorkSession &session) {
         throw SqliteWorkFailure(WorkError::sql_failure);
 }
 
+// Shape and canonical size checks shared by operation staging and collision preflight.
+[[nodiscard]] std::variant<QByteArray, HistoryStatus>
+checked_operation_document(const OperationIntent &);
+
 // One writer unit captures the exact active page before its generation moves.
 [[nodiscard]] std::optional<QByteArray> retain_page_reconnect(const SqliteWorkSession &,
                                                               const Reconnect &,
@@ -54,3 +60,16 @@ inline void require_changed_one(const SqliteWorkSession &session) {
 void advance_page_prefix(const SqliteWorkSession &, const Scope &, const PageSlot &);
 
 } // namespace subathon::server::connector_intake::detail
+
+namespace subathon::server::connector_intake::recovery {
+struct Recovery;
+}
+
+namespace subathon::server::connector_intake::recovery::detail {
+
+bool matches_scope(const Scope &, const core::ReceiptIdentity &);
+// Admission owns the authorized scope and replays only its own entry.
+Recovery read_admitted_closure(const SqliteWorkSession &, const Scope &, const QByteArray &);
+qsizetype admitted_readback_statement_width();
+
+} // namespace subathon::server::connector_intake::recovery::detail

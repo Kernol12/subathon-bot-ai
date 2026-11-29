@@ -15,6 +15,33 @@ import native_websocket_ci as recipe
 
 
 class BoundedHttpSdkTests(unittest.TestCase):
+    def test_host_rpath_accepts_only_pinned_qt_origin(self):
+        with tempfile.TemporaryDirectory() as folder:
+            qt_lib = Path(folder).resolve()
+            owner = qt_lib / "libicuuc.so"
+            needed = qt_lib / "libicudata.so"
+            needed.touch()
+            recipe.qt_origin_rpath(owner, ["$ORIGIN"], [], qt_lib)
+            closure = {str(owner): {"rpath": ["$ORIGIN"], "needed": [needed.name]}}
+            self.assertEqual(recipe.check_qt_rpath(closure, qt_lib, lambda _: needed),
+                             [str(owner)])
+
+    def test_host_rpath_refuses_other_value(self):
+        qt_lib = Path("/selected/qt/lib")
+        with self.assertRaisesRegex(ValueError, "Unsupported ELF loading policy"):
+            recipe.qt_origin_rpath(qt_lib / "libicuuc.so", ["$ORIGIN/.."], [], qt_lib)
+
+    def test_host_rpath_refuses_changed_dependency_resolution(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            qt_lib = root / "qt"
+            qt_lib.mkdir()
+            needed = qt_lib / "libicuuc.so"
+            needed.touch()
+            closure = {str(needed): {"rpath": ["$ORIGIN"], "needed": [needed.name]}}
+            with self.assertRaisesRegex(ValueError, "Qt RPATH changes dependency resolution"):
+                recipe.check_qt_rpath(closure, qt_lib, lambda _: root / needed.name)
+
     def fixture(self, root):
         profile = root / "profile"
         shutil.copytree(ROOT / "dependencies/bounded-http-foundation", profile)

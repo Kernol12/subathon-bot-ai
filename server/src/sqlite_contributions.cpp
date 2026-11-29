@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "sqlite_contribution_reader_p.hpp"
 #include <QStringList>
 #include <QThread>
 #include <algorithm>
@@ -11,6 +12,7 @@
 
 namespace subathon::server {
 namespace {
+using namespace sqlite_row_values;
 // Exact approved migration3 literals. Earlier factories retain immutable prefixes1/2.
 const std::array<QString, 4> migration_sql = {
     "CREATE TABLE subathon_contribution_allocator(singleton INTEGER PRIMARY KEY CHECK(typeof(si"
@@ -79,73 +81,8 @@ const std::array<QString, 4> migration_sql = {
     "ation IS NULL AND support_reversal IS NULL AND support_settlement IS NULL))))",
     "INSERT INTO subathon_contribution_allocator(singleton,last_allocated) VALUES (1,NULL)",
 };
-const QStringList receipt_columns{"receipt_id",
-                                  "provider",
-                                  "source_account",
-                                  "identifier_namespace",
-                                  "opaque_id",
-                                  "event_type",
-                                  "schema_version",
-                                  "source_timestamp_utc_ms",
-                                  "actor_id",
-                                  "actor_display_name",
-                                  "money_original_decimal",
-                                  "money_currency",
-                                  "payment_namespace",
-                                  "payment_opaque_id",
-                                  "activity_namespace",
-                                  "activity_opaque_id",
-                                  "server_timestamp_utc_ms",
-                                  "connection_ref",
-                                  "configuration_ref",
-                                  "modifier_context_ref"};
-const QStringList activity_columns{"activity_provider", "activity_source_account",
-                                   "activity_namespace", "activity_id"};
-const QStringList condition_columns{"monetary",        "original_decimal",   "currency",
-                                    "resolution_ref",  "missing_rate",       "review",
-                                    "evidence_policy", "policy_ref",         "decision_choice",
-                                    "decision_ref",    "decision_actor_ref", "application",
-                                    "reversal",        "settlement"};
-QStringList contribution_columns() {
-    QStringList columns{"contribution_id", "original_receipt_id"};
-    columns.append(activity_columns);
-    columns.append("payment_evidence");
-    columns.append(condition_columns);
-    return columns;
-}
-QStringList observation_columns() {
-    QStringList columns{"receipt_id", "contribution_id", "kind", "evidence"};
-    columns.append(activity_columns);
-    columns.append("verification_ref");
-    for (const auto &column : condition_columns)
-        columns.append("support_" + column);
-    return columns;
-}
-QString projection(const QStringList &columns) {
-    QStringList fields;
-    for (const auto &column : columns) {
-        fields.append(column);
-        fields.append("typeof(" + column + ")");
-        fields.append("length(" + column + ")");
-    }
-    return fields.join(',');
-}
-SqlStatement insertion(const QString &table, const QStringList &columns, QList<QVariant> values) {
-    QStringList marks;
-    for (qsizetype i = 0; i < columns.size(); ++i)
-        marks.append("?");
-    return {"INSERT INTO main." + table + "(" + columns.join(',') + ") VALUES (" + marks.join(',') +
-                ")",
-            std::move(values)};
-}
-QByteArray bytes(const std::string &value) {
-    return value.empty() ? QByteArray("", 0) : QByteArray(value.data(), qsizetype(value.size()));
-}
 [[noreturn]] void invalid(SqliteContributionInputError error) {
     throw SqliteContributionInputFailure(error);
-}
-bool bounded(const std::string &value, qsizetype limit, bool required = false) {
-    return (!required || !value.empty()) && value.size() <= size_t(limit);
 }
 void validate_options(SqliteContributionLimits limits) {
     if (limits.reference_bytes <= 0 || limits.value_bytes <= 0 ||
@@ -174,47 +111,18 @@ void validate_receipt_id(core::ReceiptId id) {
 }
 void validate_receipt(const ContributionReceipt &receipt, SqliteContributionLimits limits) {
     validate_receipt_id(receipt.id);
-    const auto &k = receipt.identity;
-    const auto &f = receipt.facts;
-    const auto &a = receipt.arrival;
-    const auto optional = [&](const std::optional<std::string> &v) {
-        return !v || bounded(*v, limits.value_bytes);
-    };
-    const auto link = [&](const std::optional<core::ReceiptLinkReference> &v) {
-        return !v || (bounded(v->identifier_namespace, limits.reference_bytes) &&
-                      bounded(v->opaque_id, limits.reference_bytes));
-    };
-    if (!bounded(k.origin.provider, limits.reference_bytes, true) ||
-        !bounded(k.origin.source_account, limits.reference_bytes, true) ||
-        !bounded(k.identifier_namespace, limits.reference_bytes, true) ||
-        !bounded(k.opaque_id, limits.reference_bytes, true) ||
-        !bounded(f.event_type, limits.value_bytes) || !optional(f.actor_id) ||
-        !optional(f.actor_display_name) ||
-        (f.money && (!bounded(f.money->original_decimal, limits.value_bytes) ||
-                     !bounded(f.money->currency, limits.value_bytes))) ||
-        !link(f.payment_reference) || !link(f.activity_reference) ||
-        !bounded(a.connection_ref, limits.reference_bytes) ||
-        !bounded(a.configuration_ref, limits.reference_bytes, true) ||
-        !bounded(a.modifier_context_ref, limits.reference_bytes, true))
+    if (!valid_receipt_fields(receipt, limits.reference_bytes, limits.value_bytes))
         invalid(SqliteContributionInputError::invalid_receipt);
 }
+
 template <class Enum> bool enum_in(Enum value, int maximum) {
     return int(value) >= 0 && int(value) <= maximum;
 }
 void validate_conditions(const core::ContributionConditions &c, SqliteContributionLimits limits) {
-    const auto &v = c.valuation;
-    const auto &a = c.evidence_admission;
-    if (!enum_in(c.review, 3) || !enum_in(a.policy, 2) || !enum_in(c.application, 1) ||
-        !enum_in(c.reversal, 2) || !enum_in(c.settlement, 1) ||
-        (v.original_money && (!bounded(v.original_money->original_decimal, limits.value_bytes) ||
-                              !bounded(v.original_money->currency, limits.value_bytes))) ||
-        (v.resolution_ref && !bounded(*v.resolution_ref, limits.reference_bytes)) ||
-        !bounded(a.policy_ref, limits.reference_bytes) ||
-        (a.review_decision && (!enum_in(a.review_decision->choice, 1) ||
-                               !bounded(a.review_decision->decision_ref, limits.reference_bytes) ||
-                               !bounded(a.review_decision->actor_ref, limits.reference_bytes))))
+    if (!valid_conditions(c, limits.reference_bytes, limits.value_bytes))
         invalid(SqliteContributionInputError::invalid_state);
 }
+
 void validate_state(const core::ContributionState &state, SqliteContributionLimits limits) {
     if (!enum_in(state.payment_evidence, 3))
         invalid(SqliteContributionInputError::invalid_state);
@@ -241,24 +149,6 @@ QList<QVariant> activity_values(const std::optional<VerifiedActivityIdentity> &k
     return {bytes(key->origin.provider), bytes(key->origin.source_account),
             bytes(key->identifier_namespace), bytes(key->opaque_id)};
 }
-QList<QVariant> condition_values(const core::ContributionConditions &c) {
-    const auto &v = c.valuation;
-    const auto &a = c.evidence_admission;
-    return {int(v.monetary),
-            v.original_money ? QVariant(bytes(v.original_money->original_decimal)) : QVariant{},
-            v.original_money ? QVariant(bytes(v.original_money->currency)) : QVariant{},
-            v.resolution_ref ? QVariant(bytes(*v.resolution_ref)) : QVariant{},
-            int(v.missing_rate),
-            int(c.review),
-            int(a.policy),
-            bytes(a.policy_ref),
-            a.review_decision ? QVariant(int(a.review_decision->choice)) : QVariant{},
-            a.review_decision ? QVariant(bytes(a.review_decision->decision_ref)) : QVariant{},
-            a.review_decision ? QVariant(bytes(a.review_decision->actor_ref)) : QVariant{},
-            int(c.application),
-            int(c.reversal),
-            int(c.settlement)};
-}
 void check_owner(QThread *owner) {
     if (QThread::currentThread() != owner)
         throw SqliteWorkFailure(WorkError::wrong_thread);
@@ -278,7 +168,12 @@ void check_owner(QThread *owner) {
     }
 }
 
-class SqliteContributionTransaction final : public ContributionTransaction {
+class SqliteContributionTransaction final
+    : public ContributionTransaction,
+      private RowReader<SqliteContributionTransaction, SqliteContributionStorageReason>,
+      private ContributionReader<SqliteContributionTransaction, SqliteContributionStorageReason> {
+    friend RowReader<SqliteContributionTransaction, SqliteContributionStorageReason>;
+    friend ContributionReader<SqliteContributionTransaction, SqliteContributionStorageReason>;
   public:
     SqliteContributionTransaction(SqliteContributionLimits limits, QThread *owner)
         : limits_(limits), owner_(owner) {}
@@ -504,121 +399,24 @@ class SqliteContributionTransaction final : public ContributionTransaction {
             map_work_failure(e);
         }
     }
+    bool pending_anchor(core::ContributionId id) const {
+        return pending(id.value);
+    }
     bool pending(std::uint64_t value) const {
         return std::find(pending_.begin(), pending_.end(), value) != pending_.end();
     }
-    void shape(const SqlRow &row, qsizetype count) {
-        if (row.size() != count * 3)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
+    static QByteArray receipt_key(core::ReceiptId receipt) {
+        return encode_receipt_uint64(receipt.value);
     }
-    bool type(const SqlRow &row, qsizetype index, const char *expected) const {
-        return row[index * 3 + 1].metaType().id() == QMetaType::QString &&
-               row[index * 3 + 1].toString() == expected;
+    std::optional<ContributionReceipt> original(core::ReceiptId receipt) {
+        return read_original(receipt);
     }
-    bool null(const SqlRow &row, qsizetype index) {
-        if (!type(row, index, "null"))
-            return false;
-        if (!row[index * 3].isNull() || !row[index * 3 + 2].isNull())
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        return true;
-    }
-    qint64 integer(const SqlRow &row, qsizetype index) {
-        const auto &value = row[index * 3];
-        if (!type(row, index, "integer") || (value.metaType().id() != QMetaType::Int &&
-                                             value.metaType().id() != QMetaType::LongLong))
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        return value.toLongLong();
-    }
-    qint64 enumeration(const SqlRow &row, qsizetype index, qint64 maximum) {
-        const auto value = integer(row, index);
-        if (value < 0 || value > maximum)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        return value;
-    }
-    std::string string(const SqlRow &row, qsizetype index, qsizetype bound, bool required = false) {
-        const auto &value = row[index * 3], &length = row[index * 3 + 2];
-        if (!type(row, index, "blob") ||
-            (length.metaType().id() != QMetaType::Int &&
-             length.metaType().id() != QMetaType::LongLong) ||
-            length.toLongLong() < 0)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        const auto size = length.toLongLong();
-        if (!(size == 0 && value.isNull()) &&
-            (value.metaType().id() != QMetaType::QByteArray || value.toByteArray().size() != size))
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        if (required && size == 0)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        if (size > bound)
-            fail(SqliteContributionStorageReason::result_limit);
-        const auto data = value.toByteArray();
-        return size == 0 ? std::string{} : std::string(data.constData(), size_t(data.size()));
-    }
-    std::uint64_t id(const SqlRow &row, qsizetype index, bool receipt = false) {
-        if (!type(row, index, "blob") || row[index * 3 + 2].toLongLong() != 8)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        const auto value = decode_contribution_id(bytes(string(row, index, 8, true))).value;
-        if (receipt && value == 0)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        return value;
-    }
-    std::optional<std::string> optional_string(const SqlRow &row, qsizetype index,
-                                               qsizetype bound) {
-        return null(row, index) ? std::nullopt
-                                : std::optional<std::string>(string(row, index, bound));
-    }
-    std::optional<std::pair<std::string, std::string>> group(const SqlRow &row, qsizetype index,
-                                                             qsizetype bound) {
-        const bool a = null(row, index), b = null(row, index + 1);
-        if (a != b)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        if (a)
-            return std::nullopt;
-        return std::pair{string(row, index, bound), string(row, index + 1, bound)};
-    }
-    core::ContributionConditions read_conditions(const SqlRow &row, qsizetype offset) {
-        core::ContributionConditions c;
-        c.valuation.monetary = enumeration(row, offset, 1) != 0;
-        if (auto money = group(row, offset + 1, limits_.value_bytes))
-            c.valuation.original_money =
-                core::ReceiptMoney{std::move(money->first), std::move(money->second)};
-        c.valuation.resolution_ref = optional_string(row, offset + 3, limits_.reference_bytes);
-        c.valuation.missing_rate = enumeration(row, offset + 4, 1) != 0;
-        c.review = static_cast<core::ContributionReview>(enumeration(row, offset + 5, 3));
-        c.evidence_admission.policy =
-            static_cast<core::EvidencePolicy>(enumeration(row, offset + 6, 2));
-        c.evidence_admission.policy_ref = string(row, offset + 7, limits_.reference_bytes);
-        const bool a = null(row, offset + 8), b = null(row, offset + 9), d = null(row, offset + 10);
-        if (a != b || a != d)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        if (!a)
-            c.evidence_admission.review_decision = core::EvidenceReviewDecision{
-                static_cast<core::EvidenceReviewChoice>(enumeration(row, offset + 8, 1)),
-                string(row, offset + 9, limits_.reference_bytes),
-                string(row, offset + 10, limits_.reference_bytes)};
-        c.application =
-            static_cast<core::ContributionApplication>(enumeration(row, offset + 11, 1));
-        c.reversal = static_cast<core::ContributionReversal>(enumeration(row, offset + 12, 2));
-        c.settlement = static_cast<core::SettlementGate>(enumeration(row, offset + 13, 1));
-        return c;
-    }
-    std::optional<VerifiedActivityIdentity> read_activity(const SqlRow &row, qsizetype offset) {
-        bool absent = null(row, offset);
-        for (qsizetype i = 1; i < 4; ++i)
-            if (null(row, offset + i) != absent)
-                fail(SqliteContributionStorageReason::invalid_stored_data);
-        if (absent)
-            return std::nullopt;
-        return VerifiedActivityIdentity{{string(row, offset, limits_.reference_bytes, true),
-                                         string(row, offset + 1, limits_.reference_bytes, true)},
-                                        string(row, offset + 2, limits_.reference_bytes, true),
-                                        string(row, offset + 3, limits_.reference_bytes, true)};
+    static std::uint64_t decode_id(const QByteArray &encoded) {
+        return decode_contribution_id(encoded).value;
     }
     void resolve(const core::ReceiptArrival &arrival) {
         try {
-            const SqliteRetainedContextStore retained(
-                session_, {limits_.reference_bytes, limits_.value_bytes});
-            if (!retained.find({RetainedKind::configuration, arrival.configuration_ref}) ||
-                !retained.find({RetainedKind::arrival_context, arrival.modifier_context_ref}))
+            if (!arrival_refs_exist(session_, arrival, limits_.reference_bytes, limits_.value_bytes))
                 fail(SqliteContributionStorageReason::invalid_stored_data);
         } catch (const RetentionFailure &e) {
             // The retained primitive already established rollback; do not replace
@@ -634,163 +432,12 @@ class SqliteContributionTransaction final : public ContributionTransaction {
             map_work_failure(e);
         }
     }
-    std::optional<ContributionReceipt> original(core::ReceiptId receipt) {
-        const auto rows = execute({"SELECT " + projection(receipt_columns) +
-                                       " FROM main.subathon_receipts WHERE receipt_id=? LIMIT 2",
-                                   {encode_receipt_uint64(receipt.value)}});
-        if (rows.isEmpty())
-            return std::nullopt;
-        if (rows.size() != 1)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        const auto &row = rows.front();
-        shape(row, 20);
-        if (id(row, 0, true) != receipt.value)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        core::ReceiptIdentity identity{{string(row, 1, limits_.reference_bytes, true),
-                                        string(row, 2, limits_.reference_bytes, true)},
-                                       string(row, 3, limits_.reference_bytes, true),
-                                       string(row, 4, limits_.reference_bytes, true)};
-        core::ReceiptFacts facts;
-        facts.event_type = string(row, 5, limits_.value_bytes);
-        const auto schema = integer(row, 6);
-        if (schema < 0 || std::uint64_t(schema) > std::numeric_limits<std::uint32_t>::max())
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        facts.schema_version = std::uint32_t(schema);
-        if (!null(row, 7))
-            facts.source_timestamp_utc_ms = integer(row, 7);
-        facts.actor_id = optional_string(row, 8, limits_.value_bytes);
-        facts.actor_display_name = optional_string(row, 9, limits_.value_bytes);
-        if (auto money = group(row, 10, limits_.value_bytes))
-            facts.money = core::ReceiptMoney{std::move(money->first), std::move(money->second)};
-        if (auto payment = group(row, 12, limits_.reference_bytes))
-            facts.payment_reference =
-                core::ReceiptLinkReference{std::move(payment->first), std::move(payment->second)};
-        if (auto activity = group(row, 14, limits_.reference_bytes))
-            facts.activity_reference =
-                core::ReceiptLinkReference{std::move(activity->first), std::move(activity->second)};
-        core::ReceiptArrival arrival{integer(row, 16), string(row, 17, limits_.reference_bytes),
-                                     string(row, 18, limits_.reference_bytes, true),
-                                     string(row, 19, limits_.reference_bytes, true)};
-        resolve(arrival);
-        return ContributionReceipt{receipt, std::move(identity), std::move(facts),
-                                   std::move(arrival)};
-    }
     void require_receipt(const ContributionReceipt &supplied) {
         const auto stored = original(supplied.id);
         if (!stored)
             fail(SqliteContributionStorageReason::missing_receipt);
         if (*stored != supplied)
             fail(SqliteContributionStorageReason::receipt_mismatch);
-    }
-    ContributionEvidenceRecord read_observation(const SqlRow &row) {
-        shape(row, 23);
-        const core::ReceiptId receipt{id(row, 0, true)};
-        auto source = original(receipt);
-        if (!source)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        std::optional<core::ContributionId> associated;
-        if (!null(row, 1))
-            associated = core::ContributionId{id(row, 1)};
-        const auto kind = static_cast<ContributionObservationKind>(enumeration(row, 2, 1));
-        const auto evidence = static_cast<core::PaymentEvidence>(enumeration(row, 3, 3));
-        auto activity = read_activity(row, 4);
-        std::optional<VerifiedActivityLink> verified;
-        if (activity) {
-            if (activity->origin != source->identity.origin)
-                fail(SqliteContributionStorageReason::invalid_stored_data);
-            verified = VerifiedActivityLink{std::move(*activity),
-                                            string(row, 8, limits_.reference_bytes, true)};
-        } else if (!null(row, 8))
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        std::optional<core::ContributionConditions> conditions;
-        if (kind == ContributionObservationKind::support)
-            conditions = read_conditions(row, 9);
-        else {
-            if (evidence != core::PaymentEvidence::confirmed)
-                fail(SqliteContributionStorageReason::invalid_stored_data);
-            for (qsizetype i = 9; i < 23; ++i)
-                if (!null(row, i))
-                    fail(SqliteContributionStorageReason::invalid_stored_data);
-        }
-        return {{std::move(*source), kind, evidence, std::move(verified), std::move(conditions)},
-                associated};
-    }
-    bool compatible(const ContributionObservation &o, const ContributionRecord &c) const {
-        if (o.verified_activity)
-            return c.activity_identity ==
-                   std::optional<VerifiedActivityIdentity>(o.verified_activity->identity);
-        return !c.activity_identity && o.kind == ContributionObservationKind::support &&
-               o.receipt.id == c.original_receipt_id;
-    }
-    bool anchor_matches(const ContributionRecord &c,
-                        const std::optional<ContributionEvidenceRecord> &o) const {
-        return o && o->contribution_id == std::optional<core::ContributionId>(c.id) &&
-               o->observation.kind == ContributionObservationKind::support &&
-               o->observation.support_conditions && compatible(o->observation, c) &&
-               o->observation.receipt.id == c.original_receipt_id &&
-               o->observation.receipt.facts == c.original_facts &&
-               o->observation.receipt.arrival == c.original_arrival;
-    }
-    std::optional<ContributionRecord> contribution(const QString &where, QList<QVariant> bindings,
-                                                   bool anchor = true) {
-        const auto rows =
-            execute({"SELECT " + projection(contribution_columns()) +
-                         " FROM main.subathon_contributions WHERE " + where + " LIMIT 2",
-                     std::move(bindings)});
-        if (rows.isEmpty())
-            return std::nullopt;
-        if (rows.size() != 1)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        const auto &row = rows.front();
-        shape(row, 21);
-        const core::ContributionId cid{id(row, 0)};
-        const core::ReceiptId rid{id(row, 1, true)};
-        auto key = read_activity(row, 2);
-        auto receipt = original(rid);
-        if (!receipt || (key && key->origin != receipt->identity.origin))
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        core::ContributionState state{static_cast<core::PaymentEvidence>(enumeration(row, 6, 3)),
-                                      read_conditions(row, 7)};
-        ContributionRecord result{cid,
-                                  std::move(key),
-                                  rid,
-                                  std::move(receipt->facts),
-                                  std::move(receipt->arrival),
-                                  std::move(state)};
-        if (anchor) {
-            const auto support = observation(rid, false);
-            if (support || !pending(cid.value)) {
-                if (!anchor_matches(result, support))
-                    fail(SqliteContributionStorageReason::invalid_stored_data);
-            }
-        }
-        return result;
-    }
-    std::optional<ContributionRecord> contribution_by_id(core::ContributionId cid) {
-        auto result = contribution("contribution_id=?", {encode_contribution_id(cid)});
-        if (result && result->id != cid)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        return result;
-    }
-    std::optional<ContributionEvidenceRecord> observation(core::ReceiptId rid,
-                                                          bool validate_association) {
-        const auto rows =
-            execute({"SELECT " + projection(observation_columns()) +
-                         " FROM main.subathon_contribution_observations WHERE receipt_id=? LIMIT 2",
-                     {encode_receipt_uint64(rid.value)}});
-        if (rows.isEmpty())
-            return std::nullopt;
-        if (rows.size() != 1)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        auto result = read_observation(rows.front());
-        if (result.observation.receipt.id != rid)
-            fail(SqliteContributionStorageReason::invalid_stored_data);
-        if (validate_association && result.contribution_id) {
-            const auto target = contribution_by_id(*result.contribution_id);
-            if (!target || !compatible(result.observation, *target))
-                fail(SqliteContributionStorageReason::invalid_stored_data);
-        }
-        return result;
     }
     std::uint64_t next_id() {
         const auto rows = execute({"SELECT " + projection({"singleton", "last_allocated"}) +
