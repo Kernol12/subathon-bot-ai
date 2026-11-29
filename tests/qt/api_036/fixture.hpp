@@ -122,7 +122,11 @@ inline core::RuleDefinition rule(std::string ref, std::string version = "v1",
             .version_ref = std::move(version),
             .name = "n",
             .description = std::move(description),
-            .triggers = {{core::RuleTriggerKind::subscription, {}}}};
+            .exclusive_group_ref = std::nullopt,
+            .excluded_rule_refs = {},
+            .common_condition = {},
+            .triggers = {{core::RuleTriggerKind::subscription, {}}},
+            .actions = {}};
 }
 inline core::RuleConfigurationInput
 configuration(std::string ref, std::vector<core::RuleDefinition> rules = {rule("T")}) {
