@@ -48,9 +48,9 @@ enum Id { P, S22, S23, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count }
 }
 constexpr const char *store_names[]{"P",    "S22",  "S23", "Fa22", "Fa23", "Fb22", "Fb23",
                                     "Fc22", "Fc23", "H21", "D",    "U",    "I"};
-// The populated v21 stores: A (STORAGE-027 producer), E (bundle, modifier and
-// rate owners) and two live financial stores: a held (F1) or closed (F2) refund.
-enum Base { base_a, base_e, base_f1, base_f2, base_count };
+// The populated v21 stores: A and G (STORAGE-027 producer), E (bundle, modifier
+// and rate owners) and two live financial stores: a held (F1) or closed (F2) refund.
+enum Base { base_a, base_g, base_e, base_f1, base_f2, base_count };
 using Stores = std::map<int, Owned>;
 
 template <class Body> void detached(const QString &path, Body body) {
@@ -90,9 +90,6 @@ Owned snapshot(const QString &live_path) {
     return copy;
 }
 
-// Setup failures, collected so that every P store reports its own (867.5).
-QStringList setup_failures;
-
 // Shipped W1 advance of a stopped populated v21 store (#834).
 void advance_v22(const s3::DisposableFile &file) {
     const auto probe = s3::probe_stopped(file, s3::setup_profile);
@@ -127,15 +124,10 @@ constexpr auto forged_step1 =
 constexpr auto foreign_header = "UPDATE subathon_catalog SET store_identity='foreign.store'";
 
 // All stores of one family, from the stopped populated v21 store P (§4).
-Stores derive(Owned p, const char *label) {
+Stores derive(Owned p) {
     Stores out;
     out[st::S22] = copy_of(*p);
-    try {
-        advance_v22(*out[st::S22]);
-    } catch (const std::exception &failure) {
-        setup_failures.append(QString("%1: %2").arg(label, failure.what()));
-        return out;
-    }
+    advance_v22(*out[st::S22]);
     out[st::S23] = copy_of(*out[st::S22]);
     advance_v23(*out[st::S23]);
     for (const auto top : {st::S22, st::S23}) {
@@ -266,7 +258,7 @@ template <class Result> Call review_refused(ContributionReviewFacts &facts, auto
 class Storage036ReaderRoutingTests final : public QObject {
     Q_OBJECT
 
-    std::unique_ptr<Populated> a;
+    std::unique_ptr<Populated> a, g;
     std::unique_ptr<predecessor::Populated> e;
     std::array<std::unique_ptr<live::Fixture>, 2> fins;
     std::array<Stores, base_count> stores;
@@ -291,7 +283,7 @@ class Storage036ReaderRoutingTests final : public QObject {
         const auto bound = bind_replace(a->db, owner, replacing);
         const auto replaced = commit(a->db, owner, replacing, Disposition::committed, bound.get());
         (void)commit(a->db, owner, stop("stop-held-edit", edited(*a)), Disposition::committed);
-        stores[base_a] = derive(snapshot(a->db.path()), "A");
+        stores[base_a] = derive(snapshot(a->db.path()));
 
         auto &facts = a->facts;
         using Preview = ContributionReview::PreviewResult;
@@ -333,6 +325,7 @@ class Storage036ReaderRoutingTests final : public QObject {
         // stopped group unless it is independently held (sqlite_milestone_groups.cpp:
         // 292-303), in queue order (:601-689): the released application group
         // drops out, the held and stopped edit B stays, then the pending edit C.
+        // Base G carries the interruption flag's distinction (E3 interrupted).
         entries.push_back(reader("E3 pending", base_a, [](const auto &s) {
             const auto pending = SqliteMilestoneGroupStore(s).pending();
             require(pending.size() == 2 && pending[0].group.occurrence == edit::b &&
@@ -359,6 +352,37 @@ class Storage036ReaderRoutingTests final : public QObject {
             require(read.disposition == Disposition::replay, "Read replays the replacement");
             read.disposition = Disposition::committed;
             require(read == replaced, "Replay returns the committed members");
+        }));
+    }
+
+    // G: an unheld Stop of the application group, then edit B released behind
+    // it (the STORAGE-027 stopped-origin path, readers_tests.cpp:293-372).
+    void build_g() {
+        g = std::make_unique<Populated>();
+        advance_fixture(g->db);
+        Authority owner;
+        (void)commit(g->db, owner,
+                     stop("stop-unheld-application", application(*g), QueueChoice::continue_queue),
+                     Disposition::committed);
+        struct Release final : MilestoneEditReleaseAuthority {
+            bool allows(const SqliteWorkSession &, const MilestoneTrackKey &,
+                        const MilestoneOccurrenceKey &occurrence) override {
+                return occurrence == edit::b;
+            }
+        };
+        const auto released = finance::completed<MilestoneReleaseCompletion>([&](auto done) {
+            return release_milestone_head(g->db.writer(), Populated::edit_occurrence,
+                                          std::make_shared<Release>(), std::move(done));
+        });
+        require(released.disposition == MilestoneReleaseDisposition::released,
+                "Edit B is released behind the stopped application group");
+        stores[base_g] = derive(snapshot(g->db.path()));
+        // pending() drops the stopped group no decision holds only with the
+        // interruption flag (sqlite_milestone_groups.cpp:292-303; milestone_detail.hpp:
+        // 177-205) and the released edit always (:400-404), so the list is empty.
+        entries.push_back(reader("E3 interrupted", base_g, [](const auto &s) {
+            require(SqliteMilestoneGroupStore(s).pending().empty(),
+                    "The unheld stopped group and the released edit are not pending");
         }));
     }
 
@@ -419,7 +443,7 @@ class Storage036ReaderRoutingTests final : public QObject {
             "AND operation_ref=? AND request_ordinal=1",
             {QByteArray::fromStdString(contradictory.operation_scope),
              QByteArray::fromStdString(contradictory.operation_ref)});
-        stores[base_e] = derive(snapshot(e->db.path()), "E");
+        stores[base_e] = derive(snapshot(e->db.path()));
 
         entries.push_back(reader("E1 dense", base_e, [dense](const auto &s) {
             require(SqliteApplicationBundleStore(s).lookup(dense).has_value(),
@@ -533,7 +557,7 @@ class Storage036ReaderRoutingTests final : public QObject {
         };
         if (!closed) {
             finish();
-            stores[base_f1] = derive(snapshot(file.path), "F1");
+            stores[base_f1] = derive(snapshot(file.path));
             const auto cid = file.cid;
             entries.push_back(reader("E5 active", base_f1, [cid, hold](const auto &s) {
                 const auto held = SqliteFinancialRefundStore(s).active({cid});
@@ -556,7 +580,7 @@ class Storage036ReaderRoutingTests final : public QObject {
         const auto saved = live::resolved(fin->resolve(closure), closure,
                                           RefundTimerOutcome{finance::TD::applied, {4}});
         finish();
-        stores[base_f2] = derive(snapshot(file.path), "F2");
+        stores[base_f2] = derive(snapshot(file.path));
         entries.push_back(reader("E5 lookup", base_f2, [original, first](const auto &s) {
             const auto r = SqliteFinancialRefundStore(s).lookup(original.operation);
             require(r && r->timer == first.timer && r->payment_position == first.payment_position,
@@ -574,17 +598,35 @@ class Storage036ReaderRoutingTests final : public QObject {
     void initTestCase() {
         try {
             build_a();
+            build_g();
             build_e();
             build_financial(false);
             build_financial(true);
         } catch (const std::exception &failure) {
             QFAIL(failure.what());
         }
-        if (!setup_failures.isEmpty())
-            QFAIL(qPrintable(setup_failures.join('\n')));
     }
 
     void init() { qt_test_support::fail_on_sql_warnings(); }
+
+    // Base G before routing (867.9): one unreleased application group that a
+    // Stop fences and no decision holds; edit B is released.
+    void interruptedBaseIsUnheldAndStopped() {
+        try {
+            require(s3::read_stopped(
+                        *stores[base_g].at(st::P),
+                        "SELECT (SELECT group_concat(released) FROM subathon_milestone_groups),"
+                        "(SELECT group_concat(origin_kind) FROM subathon_milestone_stop_fences),"
+                        "(SELECT count(*) FROM subathon_milestone_acceptance_decisions WHERE "
+                        "choice=1)+(SELECT count(*) FROM subathon_milestone_refund_decisions "
+                        "WHERE policy=1),(SELECT group_concat(released) FROM "
+                        "subathon_milestone_edit_occurrences)",
+                        1) == SqlRows{{"0", "1", 0, "1"}},
+                    "G has one unheld stopped application group and a released edit");
+        } catch (const std::exception &failure) {
+            QFAIL(failure.what());
+        }
+    }
 
     // AC1 (867.4): every store the shipped runner produces, blank through v21,
     // has a qualifying header and a non-empty history, so X1 never sees an
