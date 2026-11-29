@@ -379,6 +379,10 @@ if(SUBATHON_BUILD_ACCT_009_STAGE1)
     add_subdirectory(acct_009)
 endif()
 
+if(SUBATHON_BUILD_RULES_007_STAGE1)
+    add_subdirectory(rules_007)
+endif()
+
 option(SUBATHON_BUILD_API_031_STAGE1 "Build the API-031 startup acceptance baseline" OFF)
 if(SUBATHON_BUILD_API_031_TESTS OR SUBATHON_BUILD_API_031_STAGE1)
     add_subdirectory(api_031)
