@@ -29,7 +29,7 @@ point proposed by #872 in PR #941 at `f0446bfa`. Contract only: no SQL, tests or
 16. [776.14] An internal receipt carries the configuration and modifier context captured at the child's admission, retained and immutable like any receipt's (spec l.243, l.140, l.257, l.260); C23.
 17. [Q3] A child capture never takes its own rate snapshot; a child valuing the root's money uses the root contribution's recorded valuation (l.140).
 18. [776.15a] Released-group automation runs before pending children, because that is the committed unit sequence (C9).
-19. [776.15b] Chains held in Review or Defer do not count in `active_roots` (RULE-03: the affected chain, not the server); own durable ceiling with an audit notice (§4); C22.
+19. [776.15b] Chains held in Review or Defer do not count in `active_roots` (RULE-03: the affected chain, not the server); own notice-only ceiling (776.16 = A, §4); C22.
 20. [776.15c] An open attempt after a crash holds the chain.
 21. [Q2] The operator chooses Resume or End chain, both permissioned and audited; there is no automatic choice (l.243; sibling rule l.508); §6.
 22. [Q4] Re-earning after a reset runs automation only for actions not yet performed, unless an authorized replay is recorded (MILE-07, l.648); §6.
@@ -175,9 +175,11 @@ predecessor to vN, then uses the reader's normal entry.
 - **Held chains [19]:** a chain whose only remaining work is held (Review or Defer
   groups, an open attempt, or a restore marker) is not an open context and is not in
   `active_roots`. It reopens by keyed lookup when its release or decision commits. Its
-  retained bytes and pending events count against a separate durable held ceiling.
-  Reaching that ceiling emits one audit notice and refuses nothing: held chains hold
-  only rows that already exist, and new roots never consult it.
+  retained bytes and pending events count against a separate held ceiling. Each upward
+  crossing writes one audited notice, again after usage falls back below it (not one-shot
+  per process). The ceiling enforces nothing: it refuses, delays and drops nothing, and new
+  roots never consult it. A held group adds no chain row: `awaiting_release` records no
+  disposition (`core/src/rule_chain.cpp:1079-1080`) and no unit begins while held.
 - **For tests-stage proposal and advisor approval [6]:** the pending_events,
   owned_bytes, active_roots and held ceilings, the pass_document bound, and the
   per-chain closure-row ceiling.
@@ -289,12 +291,10 @@ value. Every example starts from a store at vN.
 
 ## 8. Boundary
 
-In scope: the vN entry and tables, the chain repository, `prepare_unit`, the selector
-and §6. Out of scope: restoration, marker writing, host composition [4], R4/R5/R7
-routing (#867), edit and manual groups [9], the rule editor and delivery workers.
+In scope: vN, the chain repository, `prepare_unit`, the selector and §6. Out of scope: restoration,
+marker writing, host composition [4], R4/R5/R7 routing (#867), edit/manual groups [9], editor, delivery.
 
 ## 9. Resolved questions
 
-Q1, the modifier context of generated events, is settled by [16]. Q2, clearing an
-uncertain attempt, by [21]. Q3, child rate snapshots, by [17]. Q4, re-earning after a
-reset, by [22]. No question remains open.
+Q1 (child modifier context) is settled by [16], Q2 (uncertain attempts) by [21], Q3
+(child rate snapshots) by [17] and Q4 (re-earning) by [22]. No question remains open.
