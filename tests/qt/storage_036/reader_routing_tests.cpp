@@ -12,7 +12,8 @@
 // Correction 867.5: §4 (PR #948 body l.191) 'its lifecycle is ready' reads as
 // 'its lifecycle is admitted by W1 (Ready or Finished)'; populated P stores
 // reach that state through the shipped owner (867.5).
-// E7 (rate overrides) is staged for tests PR 2 (867.10).
+// E7 (rate overrides) is tests PR 2 (867.10), with V867T-4.
+#include "../rate_override_removal/fixture.hpp"
 #include "../storage_003/protected_predecessor_fixture.hpp"
 #include "../storage_027/command_fixture.hpp"
 #include "../support/sqlite_live_financial_refunds_fixture.hpp"
@@ -33,6 +34,7 @@ namespace {
 using namespace storage_027_fixture;
 namespace s3 = storage_003_fixture;
 namespace live = live_financial_refund_fixture;
+namespace rm = removal_test;
 namespace m = modifier_activation_fixture;
 namespace sd = subathon::server::detail;
 namespace tp = subathon::server::terminal_partition;
@@ -44,8 +46,8 @@ enum Id { P, S22, S23, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count }
 }
 constexpr const char *store_names[]{"P",    "S22",  "S23", "Fa22", "Fa23", "Fb22", "Fb23",
                                     "Fc22", "Fc23", "H21", "D",    "U",    "I"};
-// The populated v21 stores: A and G (STORAGE-027 producer), E (bundle and modifier
-// owners) and two live financial stores: a held (F1) or closed (F2) refund.
+// The populated v21 stores: A and G (STORAGE-027 producer), E (bundle, modifier and
+// rate owners) and two live financial stores: a held (F1) or closed (F2) refund.
 enum Base { base_a, base_g, base_e, base_f1, base_f2, base_count };
 using Stores = std::map<int, Owned>;
 
@@ -197,6 +199,7 @@ struct ReaderEntry {
     Call value;
     Call refused;
     bool review{};
+    bool writes{}; // value cells commit rows (E7)
 };
 
 ReaderEntry reader(const char *name, Base base, SessionBody body) {
@@ -278,6 +281,41 @@ Effects effects_of(const std::vector<ApplicationEffect> &effects) {
     for (const auto &e : effects)
         out.emplace_back(e.request_ordinal, e.unit, e.requested_units);
     return out;
+}
+
+// rate_image() over an open unit.
+struct SessionRows {
+    const SqliteWorkSession &s;
+    SqlRows rows(const char *sql) const { return s.execute({sql, {}}); }
+};
+using RateImage = decltype(rate_fixture::rate_image(std::declval<SessionRows>()));
+
+// The committed delta of rm::expect_transition (rate_override_removal/fixture.hpp:306-333)
+// for the temporary removal without an acceptance time: the U revision and M decision
+// are appended, the head moves to U and every other row is unchanged.
+void expect_removal_delta(RateImage before, RateImage after, const rm::Example &contract) {
+    const auto take = [](SqlRows &rows, const SqlRow &row) {
+        const auto index = rows.indexOf(row);
+        require(index >= 0 && std::ranges::all_of(rows[index],
+                                                  [](const QVariant &v) {
+                                                      return v.metaType().id() ==
+                                                             QMetaType::QByteArray;
+                                                  }),
+                "The removal appends its exact BLOB row");
+        rows.removeAt(index);
+    };
+    const auto base = rate_fixture::blob(contract.before.snapshot_ref);
+    using rate_fixture::blob;
+    take(after[0],
+         {blob("U"), base, rate_fixture::rsv_format, rate_fixture::snapshot_bytes(contract.after)});
+    take(after[2], {blob("M"), blob("I"), blob("Z"), base, blob("U"),
+                    QByteArray("subathon.internal.rate-override-removal-intent.v1"),
+                    rm::expected_intent(rm::Start::temporary),
+                    QByteArray("subathon.internal.rate-override-removal-decision.v1"),
+                    rm::expected_audit(rm::Start::temporary, false)});
+    require(after[4] == SqlRows{{blob("H"), blob("U")}}, "Exactly one head moves to U");
+    before[4] = after[4];
+    require(after == before, "Every preexisting rate row is unchanged");
 }
 
 // Every field of an effect and of its components (sqlite_application_bundle.hpp:157-175).
@@ -453,7 +491,7 @@ class Storage036ReaderRoutingTests final : public QObject {
         }));
     }
 
-    // E: a dense SAR1 original from v20, two SAR2 originals and modifiers; at v21
+    // E: a dense SAR1 original from v20, two SAR2 originals, modifiers and rates; at v21
     // one SAR2 record loses terminal ordinal 1, so its mask contradicts its rows.
     void build_e() {
         e = std::make_unique<predecessor::Populated>();
@@ -489,6 +527,19 @@ class Storage036ReaderRoutingTests final : public QObject {
                             SqliteModifierDefinitionRevision{m::new_definition, 2},
                     "Modifier owner commits active and predecessor revisions");
         });
+        const auto example = rm::example(rm::Start::temporary);
+        for (const auto &input : example.introductions)
+            e->db.write([&](const auto &s) {
+                const SqliteRateOverrideUnit rates(s);
+                rate_fixture::Authority source(rm::permitted());
+                const auto preview =
+                    rates.preview(source, rate_fixture::literal_rate_trust(), input, example.basis);
+                const auto *p = std::get_if<RateEditPreview>(&preview);
+                require(p && std::holds_alternative<RateReceiptSelection>(rates.save(
+                                 source, rate_fixture::literal_rate_trust(), p->edit, *p, p->basis,
+                                 [] { return std::optional<std::int64_t>{0}; })),
+                        "Rate owner saves each introduction");
+            });
         advance_fixture(e->db);
         predecessor::mutate(
             e->db,
@@ -540,6 +591,61 @@ class Storage036ReaderRoutingTests final : public QObject {
                             m::initial_instance, 1, Op::activation, "z-old", live_lifetime, {}},
                 "Live and prior instance keep exact duration and provenance");
         }));
+        // E7 on the reviewed temporary removal (rate_override_removal/oracle.hpp): the
+        // v21 head, preview and receipt, then the committed row delta read after COMMIT.
+        // The forged heads refuse head, preview and the valid save alike (V867T-4).
+        const auto expected = example.expected_preview();
+        const auto removal = [example, expected](auto &w) {
+            RateImage before, after;
+            in_unit(w, [&](const auto &s) { before = rate_fixture::rate_image(SessionRows{s}); });
+            in_unit(w, [&](const auto &s) {
+                const SqliteRateOverrideUnit unit(s);
+                rm::expect_snapshot(unit.head(), example.before);
+                rate_fixture::Authority source(rm::permitted());
+                const auto trust = rate_fixture::literal_rate_trust();
+                const auto previewed =
+                    unit.preview_removal(source, trust, expected.edit, expected.basis);
+                const auto *p = std::get_if<RateRemovalPreview>(&previewed);
+                require(p && rm::edit_fields(p->edit) == rm::edit_fields(expected.edit),
+                        "Removal preview for the active occurrence");
+                rm::expect_basis(p->basis, expected.basis);
+                rm::expect_proposal(p->proposal, expected.proposal);
+                const auto saved = unit.save_removal(source, trust, p->edit, *p, p->basis,
+                                                     [] { return std::optional<std::int64_t>{}; });
+                const auto *receipt = std::get_if<RateRemovalReceiptSelection>(&saved);
+                require(receipt != nullptr, "The removal stages its receipt");
+                rm::expect_receipt(*receipt, RateReceiptOrigin::newly_staged, expected);
+            });
+            in_unit(w, [&](const auto &s) {
+                after = rate_fixture::rate_image(SessionRows{s});
+                rm::expect_snapshot(SqliteRateOverrideUnit(s).head(), example.after);
+            });
+            expect_removal_delta(before, after, example);
+        };
+        const auto unavailable = [expected](auto &w) {
+            in_unit(w, [&](const auto &s) {
+                const SqliteRateOverrideUnit unit(s);
+                rate_fixture::Authority source(rm::permitted());
+                const auto trust = rate_fixture::literal_rate_trust();
+                bool sampled = false;
+                const auto refused = [](const auto &result) {
+                    const auto *r = std::get_if<RateStoreRefusal>(&result);
+                    return r && *r == RateStoreRefusal::unavailable;
+                };
+                require(refused(unit.head()) &&
+                            refused(unit.preview_removal(source, trust, expected.edit,
+                                                         expected.basis)) &&
+                            refused(unit.save_removal(source, trust, expected.edit, expected,
+                                                      expected.basis,
+                                                      [&] {
+                                                          sampled = true;
+                                                          return std::optional<std::int64_t>{};
+                                                      })) &&
+                            !sampled,
+                        "Rate head, removal preview and save are unavailable and unsampled");
+            });
+        };
+        entries.push_back({"E7 rates", base_e, removal, unavailable, false, true});
     }
 
     // F1: a held refund beside an ordinary hold; F2: then their closures (STORAGE-027).
@@ -737,7 +843,8 @@ class Storage036ReaderRoutingTests final : public QObject {
             s3::shutdown_writer(writer);
             if (failure)
                 std::rethrow_exception(failure);
-            require(file->seal() == before && !QFileInfo::exists(file->path() + "-journal"),
+            require((store <= st::S23 && e.writes) ||
+                        (file->seal() == before && !QFileInfo::exists(file->path() + "-journal")),
                     "The stopped file is unchanged");
         } catch (const std::exception &failure) {
             QFAIL(failure.what());
