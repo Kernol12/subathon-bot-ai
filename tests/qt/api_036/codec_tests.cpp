@@ -119,7 +119,8 @@ RuleConfigurationInput everything() {
                             RuleOrder::at_most})}}};
     second.actions = {
         {"chat-b", "v2",
-         RuleChatAction{"route", RuleChatSender::configured_default, "template-v2", std::nullopt}}};
+         RuleChatAction{"route", RuleChatSender::configured_default, "template-v2", std::nullopt}},
+        {"named-b", "v2", RuleNamedEvent{"event-b", std::nullopt}}};
     return {"x13",
             {7, std::numeric_limits<std::uint32_t>::max()},
             {std::move(first), std::move(second)}};
