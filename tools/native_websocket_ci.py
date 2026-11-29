@@ -21,6 +21,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 import setup_drogon
 
@@ -144,21 +145,36 @@ def profile() -> dict:
     return manifest
 
 
-def elf(path: Path, receipts: Path) -> dict:
+def qt_origin_rpath(path: Path, rpaths: list[str], runpaths: list[str],
+                    qt_lib: Path | None) -> None:
+    if rpaths:
+        require(qt_lib is not None and path.parent == qt_lib and
+                rpaths == ["$ORIGIN"] and not runpaths,
+                f"Unsupported ELF loading policy: {path}")
+
+
+def elf(path: Path, receipts: Path, *, qt_lib: Path | None = None) -> dict:
     """readelf only: never ldd, a loader invocation, dlopen or an executable probe."""
     text = run("readelf", "--wide", "--file-header", "--program-headers", "--dynamic",
                "--notes", "--version-info", "--dyn-syms", path, env=clean_env(), echo=False)
     require(re.search(r"Class:\s+ELF64\b", text) is not None and
             re.search(r"Machine:\s+Advanced Micro Devices X86-64\b", text) is not None,
             f"Non-x86-64 ELF: {path}")
-    # A general loader emulator is out of scope. Refuse nonselected search mechanisms.
-    require(not re.search(r"\((?:RPATH|AUDIT|DEPAUDIT|FILTER|AUXILIARY)\)", text) and
+    # Host admission permits only the pinned Qt lib directory as a legacy
+    # search prefix. All other legacy search mechanisms remain unsupported.
+    require(not re.search(r"\((?:AUDIT|DEPAUDIT|FILTER|AUXILIARY)\)", text) and
             "NODEFLIB" not in text, f"Unsupported ELF loading policy: {path}")
+    rpaths = re.findall(r"\(RPATH\).*?\[([^\]]*)\]", text)
+    runpaths = re.findall(r"\(RUNPATH\).*?\[([^\]]*)\]", text)
+    require(text.count("(RPATH)") == len(rpaths) and text.count("(RUNPATH)") == len(runpaths),
+            f"Unreadable ELF search paths: {path}")
+    qt_origin_rpath(path, rpaths, runpaths, qt_lib)
     metadata = {
         **file_identity(path),
         "needed": re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", text),
         "soname": re.findall(r"\(SONAME\).*?\[([^\]]+)\]", text),
-        "runpath": re.findall(r"\(RUNPATH\).*?\[([^\]]*)\]", text),
+        "runpath": runpaths,
+        "rpath": rpaths,
         "interpreter": re.findall(r"Requesting program interpreter:\s*([^\]]+)\]", text),
         **elf_symbols_and_versions(text),
     }
@@ -214,7 +230,8 @@ def exported(symbol: dict) -> bool:
             and symbol["visibility"] in ("DEFAULT", "PROTECTED"))
 
 
-def admit_symbols(closure: dict, resolve_needed, probe: Path, sdk: Path) -> dict:
+def admit_symbols(closure: dict, resolve_needed, probe: Path, sdk: Path,
+                  plugin: Path | None = None) -> dict:
     """Check the selected ABI and all VERNEEDs passively, before --identity loads it."""
     versions = []
     providers = {}
@@ -234,7 +251,10 @@ def admit_symbols(closure: dict, resolve_needed, probe: Path, sdk: Path) -> dict
     drogon = str((sdk / "lib/libdrogon.so.1.9.14").resolve(strict=True))
     trantor = str((sdk / "lib/libtrantor.so.1.5.29").resolve(strict=True))
     resolutions = {}
-    for path in (str(probe), drogon, trantor):
+    consumers = [str(probe), drogon, trantor]
+    if plugin is not None:
+        consumers.append(str(plugin))
+    for path in consumers:
         resolutions[path] = []
         for symbol in closure[path]["symbols"]:
             if symbol["index"] != "UND" or symbol["binding"] == "WEAK":
@@ -594,41 +614,67 @@ def foundation_identity(root: Path, probe: Path, environment: dict, expected: di
     print("Foundation technical gate passed; development execution permitted")
 
 
-def gate(root: Path) -> None:
-    sdk = (root / "sdk").resolve(strict=True)
-    environment = clean_env(sdk)
-    receipts = root / "receipts" / CONSUMER if SUCCESSOR else root / "receipts"
-    seal = checked_seal(sdk)
-    ctest = configured_ctest()
-    ctest_identity = {"path": str(ctest), **file_identity(ctest)}
-    discovery = passive_inventory(environment, ctest)  # No probe/feature body.
-    probe = (binary_directory() / ("tests/native_websocket_profile/native_websocket_probe"
-             if CONSUMER == "native" else "tests/bounded_http_foundation/bounded_http_probe")).resolve(strict=True)
+def closure_inputs(sdk: Path, qt_lib: Path | None = None):
     require(not Path("/etc/ld.so.preload").exists(), "Unadmitted system-wide preload configuration")
-    allowed_dirs = {d.resolve(strict=True) for d in (sdk / "lib", *SYSTEM_LIB_DIRS)}
+    host_dirs = (qt_lib, *SYSTEM_LIB_DIRS) if qt_lib else SYSTEM_LIB_DIRS
+    allowed_dirs = {d.resolve(strict=True) for d in (sdk / "lib", *host_dirs)}
 
     def resolve_needed(name: str) -> Path:
         require("/" not in name and name not in ("", ".", ".."), f"Nonselected NEEDED: {name}")
+        if qt_lib is not None and name.startswith("libQt6"):
+            resolved = (qt_lib / name).resolve(strict=True)
+            require(resolved.parent == qt_lib, f"Qt library escapes selected lib directory: {name}")
+            return resolved
         local = sdk / "lib" / name
         if local.exists() or local.is_symlink():
             resolved = local.resolve(strict=True)
             require(resolved.is_relative_to(sdk), f"SDK alias escape: {local}")
             return resolved
-        candidates = {p.resolve(strict=True) for d in SYSTEM_LIB_DIRS
+        candidates = {p.resolve(strict=True) for d in host_dirs
                       if (p := d / name).exists() or p.is_symlink()}
         require(len(candidates) == 1, f"Unresolved/ambiguous host dependency: {name}: {candidates}")
         selected, = candidates
         require(selected.parent in allowed_dirs, f"Host dependency alias escape: {selected}")
         return selected
 
-    closure = {}
-    pending = [probe]
+    return allowed_dirs, resolve_needed
+
+
+def check_qt_rpath(closure: dict, qt_lib: Path, resolve_needed) -> list[str]:
+    accepted = sorted(path for path, metadata in closure.items() if metadata["rpath"])
+    if not accepted:
+        return accepted
+    hwcaps = qt_lib / "glibc-hwcaps"
+    require(not hwcaps.exists() and not hwcaps.is_symlink(),
+            "Qt RPATH does not admit hardware-capability alternatives")
+    # Every accepted RPATH expands to this same directory. Model it before the
+    # normal search on every edge, even where glibc would suppress inheritance.
+    # Requiring identical results in both orders covers either loader choice
+    # without assigning a particular first-loading parent to a shared object.
+    for metadata in closure.values():
+        for name in metadata["needed"]:
+            selected = resolve_needed(name)
+            candidate = qt_lib / name
+            present = candidate.exists() or candidate.is_symlink()
+            if str(selected) in accepted:
+                require(present, f"Qt RPATH object lacks a pinned NEEDED entry: {name}")
+            if present:
+                require(candidate.resolve(strict=True) == selected and selected.parent == qt_lib,
+                        f"Qt RPATH changes dependency resolution: {name}")
+    return accepted
+
+
+def passive_closure(probe: Path, receipts: Path, allowed_dirs: set[Path], resolve_needed,
+                    *, previous: dict | None = None, plugin: Path | None = None,
+                    qt_lib: Path | None = None) -> dict:
+    closure = dict(previous or {})
+    pending = [plugin] if plugin else [probe]
     while pending:
         path = pending.pop(0)
         if str(path) in closure:
             continue
         require(path.is_file(), f"Missing ELF file: {path}")
-        metadata = elf(path, receipts / "elf")
+        metadata = elf(path, receipts / "elf", qt_lib=qt_lib)
         for runpath in metadata["runpath"]:
             for entry in runpath.split(":"):
                 expanded = entry.replace("${ORIGIN}", str(path.parent)).replace("$ORIGIN", str(path.parent))
@@ -650,13 +696,36 @@ def gate(root: Path) -> None:
         for name in metadata["needed"]:
             dependency = resolve_needed(name)
             pending.append(dependency)
+    return closure
+
+
+def identities(closure: dict) -> dict:
+    return {p: {key: item[key] for key in ("sha256", "bytes")} for p, item in closure.items()}
+
+
+def check_sdk_libraries(closure: dict, sdk: Path) -> None:
     require(all(str((sdk / "lib" / name).resolve(strict=True)) in closure
                 for name in ("libdrogon.so.1.9.14", "libtrantor.so.1.5.29")),
             "Consumer closure must include both corrected SDK libraries")
+
+
+def gate(root: Path) -> None:
+    sdk = (root / "sdk").resolve(strict=True)
+    environment = clean_env(sdk)
+    receipts = root / "receipts" / CONSUMER if SUCCESSOR else root / "receipts"
+    seal = checked_seal(sdk)
+    ctest = configured_ctest()
+    ctest_identity = {"path": str(ctest), **file_identity(ctest)}
+    discovery = passive_inventory(environment, ctest)  # No probe/feature body.
+    probe = (binary_directory() / ("tests/native_websocket_profile/native_websocket_probe"
+             if CONSUMER == "native" else "tests/bounded_http_foundation/bounded_http_probe")).resolve(strict=True)
+    allowed_dirs, resolve_needed = closure_inputs(sdk)
+    closure = passive_closure(probe, receipts, allowed_dirs, resolve_needed)
+    check_sdk_libraries(closure, sdk)
     write_json(receipts / "prospective-closure.json", closure)  # BEFORE any selected native load.
     abi = admit_symbols(closure, resolve_needed, probe, sdk)
     write_json(receipts / "passive-abi.json", abi)
-    expected = {p: {key: item[key] for key in ("sha256", "bytes")} for p, item in closure.items()}
+    expected = identities(closure)
     require(checked_seal(sdk) == seal and all(file_identity(Path(p)) == item for p, item in expected.items()),
             "Inputs changed before identity")
     if SUCCESSOR:
@@ -704,6 +773,102 @@ def gate(root: Path) -> None:
     print(json.dumps(checked, indent=2, sort_keys=True))
 
 
+def host_identity(probe: Path, environment: dict, scratch: Path) -> dict:
+    # This existing mode exits before application construction or listener setup.
+    with tempfile.TemporaryFile(dir=scratch) as protocol:
+        fd = protocol.fileno()
+        result = subprocess.run([str(probe), "--identity"], cwd=scratch,
+                                env={**environment, "APITEST_PROTOCOL_FD": str(fd)},
+                                pass_fds=(fd,), capture_output=True, timeout=15)
+        protocol.seek(0)
+        payload = protocol.read(131073)
+    require(result.returncode == 0 and not result.stdout and not result.stderr and
+            0 < len(payload) <= 131072, "Host identity capture/exit fault")
+    lines = payload.splitlines()
+    require(len(lines) == 1, "Expected exactly one Host identity event")
+    identity = json.loads(lines[0])
+    qt = identity["qt_runtime"]
+    require(identity.get("event") == "identity" and identity.get("complete") is True and
+            identity.get("incomplete_reason") == "none" and
+            identity.get("backend") == "admitted_corrected" and
+            identity.get("consumer_cplusplus") == 202002 and qt == identity["qt_compiled"] and
+            tuple(int(n) for n in qt.split(".")) >= (6, 12, 0), "Wrong Host identity/ABI")
+    objects = identity["loaded_objects"]
+    require(isinstance(objects, list) and 0 < len(objects) <= 128, "Host identity object bound")
+    actual = {}
+    main = []
+    virtual = []
+    for item in objects:
+        require(set(item) == {"kind", "path", "load_address"}, "Unexpected Host map shape")
+        kind, path = item["kind"], item["path"]
+        if kind == "virtual":
+            virtual.append(path)
+            continue
+        require(kind in ("main", "file") and Path(path).is_absolute() and len(path) <= 512,
+                "Unresolved Host map entry")
+        path = Path(path).resolve(strict=True)
+        require(str(path) not in actual, "Duplicate Host map entry")
+        actual[str(path)] = file_identity(path)
+        if kind == "main":
+            main.append(path)
+    require(main == [probe] and virtual == ["linux-vdso.so.1"], "Wrong Host main or vDSO")
+    return actual
+
+
+def host_gate(root: Path, qt_prefix: Path) -> None:
+    sdk = (root / "sdk").resolve(strict=True)
+    seal = checked_seal(sdk)
+    producer_seal = json.loads((root / "receipts/sdk-seal.json").read_text(encoding="utf-8"))
+    require(seal == producer_seal["identity"], "Host SDK differs from the producer seal")
+    receipts = root / "receipts/api-host"
+    receipts.mkdir(parents=True, exist_ok=True)
+    destination = receipts / "api-host-admission.json"
+    require(not destination.exists() and not destination.is_symlink(), "Fresh Host admission required")
+    probe = (binary_directory() / "tests/api_host_lifecycle/api_host_probe").resolve(strict=True)
+    qt_lib = (qt_prefix / "lib").resolve(strict=True)
+    plugins = (qt_prefix / "plugins").resolve(strict=True)
+    plugin = (plugins / "sqldrivers/libqsqlite.so").resolve(strict=True)
+    require(qt_lib.is_relative_to(qt_prefix) and plugins.is_relative_to(qt_prefix) and
+            plugin.is_relative_to(plugins), "Selected Qt path escapes its prefix")
+    environment = clean_env(sdk)
+    environment["LD_LIBRARY_PATH"] += os.pathsep + str(qt_lib)
+    environment["QT_PLUGIN_PATH"] = str(plugins)
+    allowed_dirs, resolve_needed = closure_inputs(sdk, qt_lib)
+    initial = passive_closure(probe, receipts, allowed_dirs, resolve_needed, qt_lib=qt_lib)
+    runtime = passive_closure(probe, receipts, allowed_dirs, resolve_needed,
+                              previous=initial, plugin=plugin, qt_lib=qt_lib)
+    accepted_rpaths = check_qt_rpath(runtime, qt_lib, resolve_needed)
+    check_sdk_libraries(initial, sdk)
+    require_successor_marker(initial, sdk)
+    initial_objects, runtime_objects = identities(initial), identities(runtime)
+    require(len(runtime) <= 128 and str(plugin) not in initial_objects,
+            "Unexpected Host phase closure")
+    write_json(receipts / "prospective-closure.json", runtime)
+    write_json(receipts / "passive-abi.json", {
+        "initial": admit_symbols(initial, resolve_needed, probe, sdk),
+        "runtime": admit_symbols(runtime, resolve_needed, probe, sdk, plugin)})
+    require(checked_seal(sdk) == seal and
+            all(file_identity(Path(path)) == item for path, item in runtime_objects.items()),
+            "Host inputs changed before identity")
+    with tempfile.TemporaryDirectory(dir=receipts, prefix="identity-") as scratch:
+        actual = host_identity(probe, environment, Path(scratch))
+        require(not any(Path(scratch).iterdir()), "Unexpected Host identity scratch output")
+    require(actual == initial_objects, "Host initial map differs from passive closure")
+    require(checked_seal(sdk) == seal and
+            all(file_identity(Path(path)) == item for path, item in runtime_objects.items()),
+            "Host inputs changed during identity")
+    write_json(receipts / "checked-identity.json", {"actual": actual, "expected": initial_objects,
+                                                    "sdk_seal": seal, "environment": environment,
+                                                    "accepted_rpath_objects": accepted_rpaths})
+    # The existing driver independently checks each of these maps. The only
+    # late-load root admitted in this lane is the selected QSQLITE plugin.
+    write_json(destination, {"format": 1, "consumer": initial_objects[str(probe)],
+                             "initial_objects": initial_objects, "runtime_objects": runtime_objects,
+                             "serving_objects": runtime_objects, "stopped_objects": runtime_objects,
+                             "environment": environment})
+    print("Host initial identity matched; QSQLITE phase closures recorded before acceptance")
+
+
 def main() -> None:
     global SUCCESSOR, PROFILE, PROVENANCE, BINARY_DIR, SOURCE_SEED, SYSTEM_LIB_DIRS
     global LOCAL_DEVELOPMENT, CONSUMER
@@ -714,7 +879,8 @@ def main() -> None:
     parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--source-seed", type=Path)
     parser.add_argument("--local-development", action="store_true")
-    parser.add_argument("--consumer", choices=("native", "foundation"), default="native")
+    parser.add_argument("--consumer", choices=("native", "foundation", "api-host"), default="native")
+    parser.add_argument("--qt-prefix", type=Path)
     args = parser.parse_args()
     SUCCESSOR = args.profile == "bounded-http-foundation"
     LOCAL_DEVELOPMENT = args.local_development
@@ -732,7 +898,14 @@ def main() -> None:
     root = args.root.resolve()
     require(root.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve()) and
             root != Path(os.environ["RUNNER_TEMP"]).resolve(), "Use a disposable RUNNER_TEMP child")
-    if args.stage == "prepare":
+    require(bool(args.qt_prefix) == (CONSUMER == "api-host"), "Qt prefix is required only for Host admission")
+    if CONSUMER == "api-host":
+        require(args.stage == "gate" and args.build_dir is not None, "Host admission requires an exact build")
+        qt_prefix = args.qt_prefix.resolve(strict=True)
+        require(qt_prefix.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve()),
+                "Select the verified Qt prefix under RUNNER_TEMP")
+        host_gate(root, qt_prefix)
+    elif args.stage == "prepare":
         prepare(root)
     else:
         gate(root)
