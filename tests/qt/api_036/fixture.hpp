@@ -21,10 +21,16 @@ template <class Body> void check(Body body) {
     }
 }
 
+// L, the RCF1 limit on main: r5 rule 6, min(32,768, 43,004) = 32,768 B, pinned by
+// a static_assert. A literal, so a moved constant cannot shift the oracle.
+inline constexpr qsizetype L = 32768;
+
 // X13 oracle (R944-12): main has no operator== for the rule types, and
 // rule_definition.hpp stays unchanged. members() names every member of each rule
 // type in declaration order; same() compares them recursively, including the
 // active variant alternative, optional presence, list order and exact bytes.
+// Read completeness only; a later member is not caught here. Under T944-2 any
+// change to the rule types' shapes needs a new reviewed codec revision.
 template <class T> bool same(const T &, const T &);
 template <class T> bool same(const std::vector<T> &, const std::vector<T> &);
 template <class T> bool same(const std::optional<T> &, const std::optional<T> &);
@@ -152,9 +158,12 @@ inline core::RuleConfigurationInput sized(std::string ref, qsizetype bytes) {
     return input;
 }
 
-// Rule 7 frames each string and list as a big-endian u32 followed by its
-// elements, so the first byte where two encodings differ is the low byte of the
-// count or length that changed, whatever the field order.
+// Rule 7 gives each string a u32 length and each list a u32 count, big-endian.
+// The fixture also reads a list's elements as directly following its count; the
+// builders below require the bytes they rely on, so a different layout fails
+// there instead of producing a document with another defect. Under that reading,
+// the first byte where two encodings differ is the low byte of the count or
+// length that changed, whatever the field order.
 inline qsizetype first_difference(const QByteArray &a, const QByteArray &b) {
     qsizetype at = 0;
     while (at < a.size() && at < b.size() && a[at] == b[at])
@@ -162,26 +171,53 @@ inline qsizetype first_difference(const QByteArray &a, const QByteArray &b) {
     return at;
 }
 
-// X7 and X16 documents, each starting with RCF1 and refused by a strict decoder.
-enum class Invalid { trailing_byte, no_trigger, over_limit };
-inline const char *const invalid_names[]{"trailing-byte", "no-trigger", "over-limit"};
+// X7 and X16 documents, each starting with RCF1 except wrong_magic, and each
+// refused by a strict decoder. X7 names the first three.
+enum class Invalid { trailing_byte, no_trigger, over_limit, bool_two, truncated, wrong_magic };
+inline const char *const invalid_names[]{"trailing-byte", "no-trigger", "over-limit",
+                                         "bool-two",      "truncated",  "magic-RCF2"};
 inline QByteArray invalid(Invalid kind, const std::string &ref) {
-    if (kind == Invalid::trailing_byte)
-        return rcf1(configuration(ref)) + QByteArray(1, '\0');
-    if (kind == Invalid::no_trigger) {
+    auto bytes = rcf1(configuration(ref));
+    switch (kind) {
+    case Invalid::trailing_byte:
+        return bytes + QByteArray(1, '\0');
+    case Invalid::truncated:
+        return bytes.chopped(1);
+    case Invalid::wrong_magic:
+        require(bytes.startsWith("RCF1"), "The encoding starts with the RCF1 magic");
+        return bytes.replace(0, 4, "RCF2");
+    case Invalid::bool_two: {
+        // Non-canonical bool: the enabled byte 1 written as 2.
+        auto disabled = rule("T");
+        disabled.enabled = false;
+        const auto at = first_difference(bytes, rcf1(configuration(ref, {disabled})));
+        require(bytes[at] == '\1', "The enabled byte is 1 for an enabled rule");
+        bytes[at] = '\2';
+        return bytes;
+    }
+    case Invalid::no_trigger: {
         // A second bare trigger raises the trigger count; zero it and drop the
-        // one 5 B trigger that follows it.
+        // one bare trigger (kind subscription 0, empty condition count) after it.
         auto twice = rule("T");
         twice.triggers.push_back(twice.triggers.front());
-        auto once = rcf1(configuration(ref));
-        const auto at = first_difference(once, rcf1(configuration(ref, {twice})));
-        once[at] = '\0';
-        return once.remove(at + 1, 5);
+        const auto at = first_difference(bytes, rcf1(configuration(ref, {twice})));
+        require(at >= 3 && bytes.mid(at - 3, 4) == QByteArray::fromHex("00000001") &&
+                    bytes.mid(at + 1, 5) == QByteArray(5, '\0'),
+                "A big-endian count of 1 is followed by the 5 B bare trigger");
+        bytes[at] = '\0';
+        return bytes.remove(at + 1, 5);
+    }
+    case Invalid::over_limit:
+        break;
     }
     // A canonical L + 1 byte encoding, which no encoder returns: lengthen the
-    // last description of an L-byte encoding by one byte.
-    auto longer = rcf1(sized(ref, 32768));
-    const auto at = first_difference(rcf1(sized(ref, 32767)), longer);
+    // last description of an L-byte encoding by one byte. With a one-byte ref
+    // that description is L - 421 - 7 * 4,096 = 3,675 B (0x0E5B).
+    require(ref.size() == 1, "The over-limit document uses a one-byte ref");
+    auto longer = rcf1(sized(ref, L));
+    const auto at = first_difference(rcf1(sized(ref, L - 1)), longer);
+    require(at >= 3 && longer.mid(at - 3, 4) == QByteArray::fromHex("00000e5b"),
+            "The last description has the big-endian length 3,675");
     longer[at] = char(longer[at] + 1);
     return longer.insert(at + 1, 'd');
 }
