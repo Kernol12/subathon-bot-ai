@@ -248,7 +248,8 @@ and providers — default restored" and "Codex model") wherever they differ from
   provider's safeguard, approval review or permission check refuses an otherwise
   authorized step, no session retries it, rewords it, works around it or moves it
   to another provider or session. The only exception is the plain second attempt
-  in the next item. The coordinator records the exact step,
+  in the next item. When this rule requires a stop, the coordinator records the
+  exact step,
   preserves the evidence and parks the task, as step 1 of "Security-blocked tasks"
   in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
   to the owner under its digest rules. A refused step is not a usage limit and is
@@ -271,24 +272,30 @@ and providers — default restored" and "Codex model") wherever they differ from
   conditions:
   - It first states in its thread each action it will take and what that action
     acts on.
-  - It runs one action per command. Together the actions do what the refused
-    command would have done and nothing else.
+  - It runs one action per command. Each action must have the same target and
+    intended effect as that action in the original command. Leave out the actions
+    listed below and any action that depends on one of them. Add no substitute
+    actions.
   - Every command goes through the same permission check. The session uses no
     other tool, session, provider, permission mode or setting to get past the
     check, and it disguises nothing.
-  - It leaves out every action that deletes anything, uses a force option, merges
-    a pull request, or touches credentials, real providers, live services, chat
-    or payments. No session attempts such an action again without the owner.
+  - It leaves out every action that deletes, uses a force option, performs a
+    merge, touches credentials or live services, or uses real providers, real
+    chat or real payments. Any further attempt at an excluded action requires a
+    separate owner decision.
 
-  If one of these commands is refused, nothing more is tried and "Refused steps"
-  applies to the step. "Refused steps" also applies at once when the refused
-  command is itself a left-out action and the task cannot continue without it. A
-  task that can continue without a left-out action continues, and the action
-  stays undone. The session reports every permission-check refusal and its
-  outcome to the coordinator, whether or not the second attempt succeeded. The
-  coordinator passes each report to the advisor, and the advisor lists it for the
-  owner's next digest with the time, the task, the kind of command, the likely
-  trigger, the resolution and the wait.
+  If the task requires an excluded action, apply "Refused steps" at once to that
+  action, whether it was the whole command or part of it. If the task can continue
+  without it, leave it undone and continue with any remaining eligible actions. If
+  no eligible action remains, there is no second attempt. If any command on the
+  second attempt is refused, stop the attempt immediately, run none of its
+  remaining commands, and apply "Refused steps" to the action refused again.
+  Record which actions had already completed. The session reports each refusal
+  covered by this item to the coordinator, including whether it retried, left an
+  action undone or stopped. Include the time, task, kind of command, trigger if
+  known, outcome or current status, and any wait so far. The coordinator forwards
+  each report to the advisor, who includes it in the owner's next digest and
+  follows the existing escalation rules for any step that remains blocked.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
