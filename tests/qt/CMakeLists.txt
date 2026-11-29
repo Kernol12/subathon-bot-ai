@@ -499,3 +499,7 @@ endif()
 if(SUBATHON_BUILD_API_030_TESTS OR SUBATHON_BUILD_API_030_STAGE1)
     add_subdirectory(api_030)
 endif()
+
+if(SUBATHON_BUILD_API_036_STAGE1)
+    add_subdirectory(api_036)
+endif()
