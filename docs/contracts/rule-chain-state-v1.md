@@ -61,7 +61,7 @@ DEFERRABLE INITIALLY DEFERRED. `_x` is `subathon_rule_chain_x`, and `…` is (in
 | `_configurations` | installation_ref, configuration_ref, document | PK; the same ref holds the same bytes (else conflict) |
 | `_captures` | …, capture_ref, configuration_ref, document | PK(…, capture_ref); FK configuration |
 | `_ends` | …, kind (0 operator, 1 capture_limit), decision_ref, unit_ref | PK(…, kind), append-only [51]. Kind 0 needs an audited decision; one decision may cover a batch [40] |
-| `_cancellations`, `_replays` | …, event_ref, unit_ref, decision_ref; installation_ref, milestone_ref, reset_ref, decision_ref | Written by the reset owner with audited decisions [42]. A cancellation FKs its cancellation unit [56]; PK(installation_ref, milestone_ref, reset_ref) for a replay [57] |
+| `_cancellations`, `_replays`, `_reearnings` | …, event_ref, kind (0 applied, 1 pending, 2 void), unit_ref, decision_ref; installation_ref, milestone_ref, reset_ref, decision_ref; installation_ref, occurrence_ref, reset_ref, authorized | Audited, append-only. Cancellations: PK(…, event_ref, kind); kind 0 FKs its cancellation unit [56, 60]. Replays: PK(installation_ref, milestone_ref, reset_ref) [57]. Re-earnings: PK(installation_ref, occurrence_ref), written in the re-earned achievement's commit [62] |
 | `subathon_restore_markers` and `_clearances` | marker_ref; marker_ref, decision_ref | PK marker_ref; clearance FK to marker |
 
 ### 3.1 Mapping onto r3, with no change to existing declarations
@@ -182,7 +182,7 @@ Startup finishes before any queue turn:
 
 Selection reads one chain in one read transaction into `ModeledHistory`. An attempt with no unit row and no closure row gives
 `blocked = unresolved`: uncertain, never rolled back [12, 20]. Decode, contiguity or FK failures give `Unavailable`. The operator
-decides; every decision is permissioned and audited (C4, C24). **Resume** (kind 1) runs the pass once as a fresh attempt under the
+decides; every decision is permissioned and audited (C4, C24). **Resume** (kind 1; not offered under a pending reset cancellation [60]) runs the pass once as a fresh attempt under the
 duplicate guard. **End chain** (kind 2 plus an `_ends` kind 0 row), only after the first unit has committed, makes the chain
 terminal and keeps committed effects [21]; Recovery review can also end held chains, singly or in a batch [40]. A first-unit
 attempt offers only Resume, or stays held and listed in Recovery review [43].
@@ -194,8 +194,9 @@ Group states onto `OccurrenceState` (`milestone_group_decisions.cpp:88-114`):
 | `released=1`, without a stop cancellation committed before admission [32] | `released` |
 | Skip (choice 2, resolution 1 or refund policy 2); a stop cancellation before admission (step 21); reset cancellation (MILE-07) | `skipped` |
 | Review or Defer hold, or ready with `released=0` | `awaiting_release` |
-| Re-earned after a reset [22, 33, 42, 57]: an earlier occurrence for the same `milestone_ref` has a committed pass with ≥1 accepted action, and no `_replays` row for this milestone and reset when the re-earned occurrence is evaluated. A cancelled or action-less earlier occurrence does not count. The reset owner writes the replay with the reset or later, before re-earning. A committed skip is final; a later replay row has no effect and is audited, and a later wish is an ordinary manual action. Limitation: a partly performed occurrence is skipped whole | `skipped` |
-| An admitted occurrence child of a reset milestone without a committed pass (l.282) | cancelled [56]: the reset transaction writes an attempt, a cancellation `_units` row and a `_cancellations` row. The unit's pass lists every rule the child's capture selects, each with `RuleStop{0, handler_refusal, "reset_cancelled"}` (accepted empty and no stop for a zero-action rule). This uses only the r3 types `RuleCommittedPass` and `RuleStop`; `valid_pass` accepts it (`core/src/rule_chain.cpp:244-251`); the frozen `G10RetainedHistoryRestoresExactCutoffAndFinishedClaims` (`tests/acceptance/rules_004/generation_tests.cpp:183-200`, `:254-270`) restores a pass made only of a position-0 `handler_refusal` stop as a finished claim. Core then counts the event as passed (`rule_chain.cpp:561`), so it neither runs nor holds capacity (C38) |
+| Re-earned after a reset [22, 33, 42, 57]: an earlier occurrence for the same `milestone_ref` has a committed pass with ≥1 accepted action, and no `_replays` row for this milestone and reset when the re-earned occurrence is evaluated. A cancelled or action-less earlier occurrence does not count. The replay cutoff is the re-earned achievement's commit [62]: that transaction writes `_reearnings` with `authorized` = whether the replay row had already committed, and projection reads only that pin. A replay row after the achievement commit, before or after the skip row, has no effect and is audited; a later wish is an ordinary manual action. Limitation: a partly performed occurrence is skipped whole | `skipped` |
+| An admitted occurrence child of a reset milestone without a committed pass (l.282) | cancelled [56]: the reset transaction writes an attempt, a cancellation `_units` row and a `_cancellations` row. The unit's pass lists every rule the child's capture selects, each with `RuleStop{0, handler_refusal, "reset_cancelled"}` (accepted empty and no stop for a zero-action rule). This uses only the r3 types `RuleCommittedPass` and `RuleStop`; `valid_pass` accepts it (`core/src/rule_chain.cpp:244-251`); the frozen `G10RetainedHistoryRestoresExactCutoffAndFinishedClaims` (`tests/acceptance/rules_004/generation_tests.cpp:183-200`, `:254-270`) restores a pass made only of a position-0 `handler_refusal` stop as a finished claim. Core then counts the event as passed (`rule_chain.cpp:561`), so it neither runs nor holds capacity (C38). An open chain's retained view is replaced by reopening from the durable selection after the reset commits and before its next turn, so live capacity and duplicate checks see the cancellation at once [61] (C38b) |
+| An admitted event of a reset milestone whose attempt is open (no unit, no closure) [60] | pending: `_cancellations` kind 1, no cancellation pass, so `check_history` sees only the blocked unit (`rule_chain.cpp:544-555`). A commit witness (its unit row) voids it (kind 2), keeping the pass and its effects (l.282). A rollback witness (closure kind 0) applies it (cancellation unit and kind 0). With no witness, Recovery review offers only "apply the reset cancellation", which writes closure kind 2, the cancellation unit and kind 0 in one transaction; Resume is not offered (C40-C43) |
 | Absent group row | conflict |
 
 Restart order [18, 55]: groups without an occurrence row that are released or terminally skipped (Skip with `released=0`, a stop
@@ -245,7 +246,7 @@ r3 G1–G10 names are reused; D/N is the limit and d/n the observed value. Each 
 | C27 · Pre-vN intake | Intake pending from before vN, whose retained refs are SRA1/SRC1; first unit after the advance | No `RuleConfiguration` resolves: held and listed in Recovery review, no credit decided, no root [47] |
 | C29 · Admitted, not passed | X1 admitted, reset before its pass; M1 re-earned | X1 cancelled; the new occurrence is admitted and runs once |
 | C30 · Replay authorized | X1's pass accepted 1 of 2 actions; reset with a `_replays` row; M1 re-earned | Admitted and run once [57] |
-| C30b · Replay too late | As C30, but the reset has no replay; M1 re-earned; then a `_replays` row | Skipped; the later row has no effect and is audited [57] |
+| C30b · Replay too late | As C30, but the reset has no replay; M1 re-earned (pin `authorized` 0); a `_replays` row then commits (a) before the delayed projection, or (b) after the skip row | Skipped in both; each late row has no effect and is audited [57, 62] |
 | C31 · Batch end | Two held chains ended in one Recovery review decision | Two `_ends` rows with one decision ref; both terminal; effects kept |
 | C32 · Fully cancelled | Reset cancels O1 unstarted (skipped, no child); M1 re-earned | The new occurrence is admitted and runs once |
 | C33 · Stop, then restart | C26 with E2 admitted but not passed; one run continues, a second restarts first | Both runs pass E2 once with equal credit; the chain is terminal only after E2's pass [45] |
@@ -254,7 +255,12 @@ r3 G1–G10 names are reused; D/N is the limit and d/n the observed value. Each 
 | C36 · Bounded identity | Root ref of 4096 bytes, child ref of 4096 bytes | Opaque ID of 64 bytes; it round-trips through the receipt readers; a digest bound to another tuple gives a typed conflict [52] |
 | C37 · Skip before projection | O1 skipped by its decision; crash before its occurrence row | At restart the skip is selected and projected once: `skipped` row, no event; the chain reaches terminal [55] |
 | C38 · Cancelled sibling | Pending ceiling 2: X1 cancelled at reset, runnable E1 offers a named child | Reopen counts X1 as passed; E1's offer is not `capacity_hold`; E1's credit commits [56] |
+| C38b · Cancelled, no restart | As C38 with the chain open and no restart | After the reset commits the view is reopened before E1's turn: `begin_event(X1)` gives `duplicate_event`, E1's offer is not `capacity_hold`, E1's credit commits [61] |
 | C39 · Expired before release | ×2 active at U1's commit, expires before O1's release unit admits X1; X1's rule awards 60 s | X1 is credited 60000 ms; also after a restart before the release [53] |
+| C40 · Reset over open attempt | X1's attempt open after a crash; X2 admitted, not passed; reset M1 and M2 | X1 pending (kind 1), X2 cancelled; `open_chain` succeeds with no conflict; other X1-chain units wait (`in_flight_hold`) until X1 resolves; other chains proceed [60] |
+| C41 · Pending, commit witness | C40, X1's unit row is present after restart | Kind 2 void; X1's pass and effects kept [60] |
+| C42 · Pending, rollback witness | C40, closure kind 0 for X1's attempt | Cancellation unit and kind 0; X1 never runs [60] |
+| C43 · Pending, no witness | C40 with neither; then the operator applies the cancellation | Held, Resume not offered; after the decision closure kind 2, cancellation unit and kind 0; the chain proceeds [60] |
 
 ## 8. Boundary and questions
 
