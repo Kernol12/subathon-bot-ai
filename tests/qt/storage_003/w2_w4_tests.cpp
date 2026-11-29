@@ -89,6 +89,7 @@ struct Attempt {
     int completions{0};
     bool tail_reached{false};
     bool done{false};
+    std::string thrown; // Diagnostic only: what() of an exception leaving the real body.
 };
 
 // Runs one real service work pair. An arm and then a control fault are
@@ -112,7 +113,13 @@ std::shared_ptr<Attempt> run(SqliteWriter &writer, OriginalApplicationService &s
                 "Install the reviewed idle writer acknowledgement fault");
     require(writer.enqueue_work(
                 [attempt, body = std::move(work.body), tail](SqliteWorkContext context) {
-                    auto value = body(context);
+                    QVariant value;
+                    try {
+                        value = body(context);
+                    } catch (const std::exception &error) {
+                        attempt->thrown = error.what();
+                        throw;
+                    }
                     if (tail == Tail::throw_after_commit) {
                         require(
                             value.metaType() == QMetaType::fromType<ApplicationServiceResponse>() &&
@@ -138,14 +145,26 @@ std::shared_ptr<Attempt> run(SqliteWriter &writer, OriginalApplicationService &s
     return attempt;
 }
 
-QString tuple(const ApplicationServiceCompletion &c) {
-    return QString("{transaction %1, work_error %2, failure %3, response %4}")
+// Failure text: the reason prints as variant index:enumerator value.
+QString tuple(const Attempt &a) {
+    const auto &c = *a.outward;
+    const auto reason = [](const ApplicationServiceFailure &f) {
+        return std::visit(
+            [&f](auto value) {
+                return QString("%1:%2").arg(f.reason.index()).arg(static_cast<int>(value));
+            },
+            f.reason);
+    };
+    return QString("{transaction %1, work_error %2, failure %3, response %4, thrown %5}")
         .arg(static_cast<int>(c.transaction))
         .arg(static_cast<int>(c.work_error))
-        .arg(c.failure ? QString("source %1").arg(static_cast<int>(c.failure->source))
+        .arg(c.failure ? QString("source %1 reason %2")
+                             .arg(static_cast<int>(c.failure->source))
+                             .arg(reason(*c.failure))
                        : QString("none"))
         .arg(c.response ? QString::number(static_cast<int>(c.response->disposition))
-                        : QString("none"));
+                        : QString("none"))
+        .arg(a.thrown.empty() ? QString("none") : QString::fromStdString(a.thrown));
 }
 
 // {transaction, work_error, failure, response} with no response.
@@ -153,14 +172,14 @@ void expect_failure(const Attempt &a, Transaction transaction, WorkError error,
                     std::optional<ApplicationServiceFailure> failure = {}) {
     const auto &c = *a.outward;
     require(c.transaction == transaction && c.work_error == error && !c.response && !a.raw.value,
-            "Exact settlement and error without a response, got " + tuple(c));
+            "Exact settlement and error without a response, got " + tuple(a));
     if (!failure) {
-        require(!c.failure, "No failure detail, got " + tuple(c));
+        require(!c.failure, "No failure detail, got " + tuple(a));
         return;
     }
     require(c.failure && c.failure->source == failure->source &&
                 c.failure->reason == failure->reason,
-            "Exact failure source and typed reason, got " + tuple(c));
+            "Exact failure source and typed reason, got " + tuple(a));
 }
 
 void expect_state(const ApplicationStateSnapshot &s, const char *token, const QByteArray &document,
@@ -230,7 +249,7 @@ void expect_response(const Attempt &a, D disposition) {
         c.transaction == Transaction::committed && c.work_error == WorkError::none && !c.failure &&
             c.response && c.response->disposition == disposition,
         QString("Committed response with disposition %1, got ").arg(static_cast<int>(disposition)) +
-            tuple(c));
+            tuple(a));
     if (disposition == D::applied || disposition == D::existing_operation)
         expect_recorded(std::get<RecordedApplicationBundle>(c.response->payload));
     else
