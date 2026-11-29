@@ -204,6 +204,8 @@ void expect_recorded(const RecordedApplicationBundle &r) {
                 i.choices.format_ref == "subathon.internal.application-command.v1" &&
                 i.choices.document == sac && !i.reversal_ref,
             "Exact S/Q intent and command envelope");
+    require(i.expected_state_token == "A" && i.expected_contribution_state == unapplied,
+            "The intent keeps the expected A token and the unapplied contribution state");
     expect_state(r.persisted_head, "A", sas_a, original_main);
     expect_state(r.advanced_before, "D", sas_d, advanced_main);
     expect_state(r.after, "B", sas_b, applied_main);
@@ -310,6 +312,25 @@ void applied_basis(const DisposableFile &file) {
     require(applied.trace == fresh_path, "W3 basis reached the real fresh path");
     expect_response(*applied.attempt, D::applied);
     Observer(file).expect(Cut::applied);
+}
+
+// A stopped contradictory copy of an applied basis. The shipped lookup still
+// succeeds on it, so only the closure fence can refuse a retry.
+void contradictory_copy(const DisposableFile &source, const DisposableFile &copy, CopyFault fault,
+                        Cut cut) {
+    source.copy_to(copy);
+    mutate_stopped_copy(copy, fault);
+    Observer(copy).expect(cut);
+    commit_unit(copy, "Shipped lookup unit", [](SqliteWorkContext context) -> QVariant {
+        const auto session = context.begin();
+        const auto found =
+            SqliteApplicationBundleStore(session, bundle_limits).lookup(application_key);
+        require(found.has_value(), "The shipped bundle lookup succeeds on the copy");
+        expect_recorded(*found);
+        session.commit();
+        return 1;
+    });
+    Observer(copy).expect(cut);
 }
 
 void expect_receipt(const Fresh &f, ClockFixtureArm arm, bool rollback_acknowledged) {
@@ -422,9 +443,22 @@ class Storage003W2W4Tests final : public QObject {
                 auto ports = facts.ports();
                 OriginalApplicationService service(writer, ports);
                 auto work = service.make_work(command, [](auto) {});
-                require(work.body && work.completion,
-                        "A new service prepares the only valid retry basis");
-                require(facts.trace().empty(), "The retry is never enqueued");
+                // S/Q stays unexecuted. One side-effect-free unit on the same
+                // writer proves it admits governed work at the verified v22 head.
+                const auto v22 = std::make_shared<bool>(false);
+                const auto unit = qt_test_support::run_work(
+                    writer,
+                    [v22](SqliteWorkContext context) -> QVariant {
+                        const auto session = context.begin();
+                        *v22 = detail::CatalogWriterAccess::verified_v22(session);
+                        session.rollback();
+                        return 0;
+                    },
+                    timeout_ms);
+                require(*v22, "The reopened writer admits governed work at the verified v22 head");
+                require(unit.transaction == Transaction::rolled_back &&
+                            unit.error == WorkError::not_committed && !unit.value,
+                        "The admitted check unit rolls back without writing");
             }
             Observer(file).expect(Cut::old);
         });
@@ -492,21 +526,32 @@ class Storage003W2W4Tests final : public QObject {
                  {std::pair{CopyFault::wrong_operation, Cut::wrong_operation},
                   std::pair{CopyFault::wrong_before, Cut::wrong_before}}) {
                 DisposableFile copy;
-                source.copy_to(copy);
-                mutate_stopped_copy(copy, fault);
-                Observer(copy).expect(cut);
-                commit_unit(copy, "Shipped lookup unit", [](SqliteWorkContext context) -> QVariant {
-                    const auto session = context.begin();
-                    const auto found = SqliteApplicationBundleStore(session, bundle_limits)
-                                           .lookup(application_key);
-                    require(found.has_value(), "The shipped bundle lookup succeeds on the copy");
-                    expect_recorded(*found);
-                    session.commit();
-                    return 1;
-                });
-                Observer(copy).expect(cut);
+                contradictory_copy(source, copy, fault, cut);
                 const auto [refused, trace] = retry(copy, command);
                 require(trace == fenced_path, "The closure fence refuses before disclosure");
+                expect_failure(*refused, Transaction::rolled_back, WorkError::sql_failure);
+                Observer(copy).expect(cut);
+            }
+        });
+    }
+
+    // Brief P1 precedence: the fence runs before the envelope comparison, so a
+    // well-formed conflicting envelope on a contradictory copy gets the private
+    // rollback tuple, with no disclosure and no repair.
+    void w4ConflictingContradictoryRoot() {
+        check([] {
+            DisposableFile source;
+            applied_basis(source);
+            auto conflicting = command;
+            conflicting.choices = {{"C", "Z"}};
+            for (const auto &[fault, cut] :
+                 {std::pair{CopyFault::wrong_operation, Cut::wrong_operation},
+                  std::pair{CopyFault::wrong_before, Cut::wrong_before}}) {
+                DisposableFile copy;
+                contradictory_copy(source, copy, fault, cut);
+                const auto [refused, trace] = retry(copy, conflicting);
+                require(trace == fenced_path,
+                        "The fence refuses before disclosure and envelope comparison");
                 expect_failure(*refused, Transaction::rolled_back, WorkError::sql_failure);
                 Observer(copy).expect(cut);
             }

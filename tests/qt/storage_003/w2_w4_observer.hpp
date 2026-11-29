@@ -92,6 +92,11 @@ inline constexpr std::array observer_recipes{
                    "SELECT plan_ref,revision,ordinal,action_ref,action_version_ref,rule_ref,target_ref,unit,requires_historical_valuation,exact_numerator,exact_denominator,requested_units,calculation_explanation,reversal_behavior_ref FROM subathon_plan_requests ORDER BY plan_ref,revision,ordinal LIMIT 2",
                    14, 2},
 };
+// Fix round 1 supplement (V834-4), listed apart from the 22 sealed selectors:
+// every column of the typed current contribution condition.
+inline constexpr ObserverRecipe condition_full_recipe{"condition_full",
+    "SELECT contribution_id,original_receipt_id,activity_provider,activity_source_account,activity_namespace,activity_id,payment_evidence,monetary,original_decimal,currency,resolution_ref,missing_rate,review,evidence_policy,policy_ref,decision_choice,decision_ref,decision_actor_ref,application,reversal,settlement FROM subathon_contributions ORDER BY contribution_id LIMIT 2",
+    21, 2};
 // clang-format on
 
 inline QVariant id8(quint64 value) {
@@ -133,6 +138,17 @@ inline const SqlRow row_condition_old{id8(0),     id8(1),     integer(1),
                                       integer(0), integer(0), integer(1)};
 inline const SqlRow row_condition_new{id8(0),     id8(1),     integer(1),
                                       integer(1), integer(0), integer(1)};
+// Contribution 0 of receipt 1 from `unapplied`: no activity link,
+// not_applicable 3, non-money, review not_required 1, require_evidence_review 0
+// with policy G, no decision, reversal none 0, settlement clear 1. Only the
+// application column advances, from 0 to 1.
+inline SqlRow row_condition_full(qint64 application) {
+    return {id8(0),     id8(1),     sql_null(), sql_null(),           sql_null(),
+            sql_null(), integer(3), integer(0), sql_null(),           sql_null(),
+            sql_null(), integer(0), integer(1), integer(0),           blob("G"),
+            sql_null(), sql_null(), sql_null(), integer(application), integer(0),
+            integer(1)};
+}
 inline const SqlRow row_effect{
     blob("S"),         blob("Q"),  integer(1),  blob("F"),  id8(1),
     integer(1),        integer(0), blob("137"), blob("1"),  integer(requested_main),
@@ -245,28 +261,30 @@ class Observer final {
     void expect(Cut cut) {
         const auto expected = oracle(cut);
         control("BEGIN");
-        for (size_t i = 0; i < observer_recipes.size(); ++i) {
-            const auto &recipe = observer_recipes[i];
-            const auto subject = QString::fromLatin1(recipe.name);
-            QSqlQuery query(db_);
-            require(query.exec(QString::fromLatin1(recipe.sql)),
-                    subject + ": " + query.lastError().text());
-            require(query.record().count() == recipe.columns, subject + ": column count");
-            SqlRows rows;
-            while (query.next()) {
-                require(rows.size() + 1 < recipe.cap, subject + ": the cap row was returned");
-                SqlRow row;
-                for (int c = 0; c < recipe.columns; ++c)
-                    row.append(query.value(c));
-                rows.append(std::move(row));
-            }
-            require(!query.lastError().isValid(), subject + ": " + query.lastError().text());
-            expect_rows(rows, expected[i], subject);
-        }
+        for (size_t i = 0; i < observer_recipes.size(); ++i)
+            read(observer_recipes[i], expected[i]);
+        read(condition_full_recipe, {row_condition_full(cut == Cut::old ? 0 : 1)});
         control("ROLLBACK");
     }
 
   private:
+    void read(const ObserverRecipe &recipe, const SqlRows &expected) {
+        const auto subject = QString::fromLatin1(recipe.name);
+        QSqlQuery query(db_);
+        require(query.exec(QString::fromLatin1(recipe.sql)),
+                subject + ": " + query.lastError().text());
+        require(query.record().count() == recipe.columns, subject + ": column count");
+        SqlRows rows;
+        while (query.next()) {
+            require(rows.size() + 1 < recipe.cap, subject + ": the cap row was returned");
+            SqlRow row;
+            for (int c = 0; c < recipe.columns; ++c)
+                row.append(query.value(c));
+            rows.append(std::move(row));
+        }
+        require(!query.lastError().isValid(), subject + ": " + query.lastError().text());
+        expect_rows(rows, expected, subject);
+    }
     void control(const char *sql) {
         QSqlQuery query(db_);
         require(query.exec(QString::fromLatin1(sql)), query.lastError().text());
