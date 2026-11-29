@@ -1,13 +1,12 @@
-# Durable rule-chain state and host recovery — draft revision 3
+# Durable rule-chain state and host recovery — draft revision 4
 
-Task: [RULES-007 #776](https://github.com/Kernol12/subathon-bot-ai/issues/776), tier A.
-Protected pin `26dc092e`. Authority: [specification](../specification.md) v0.45 §3.2,
-§3.4, §6 with RULE-03, §8 with MILE-01 and MILE-03 to MILE-07, §16 with OPS-02 and
-OPS-04, the §18 rows "Generated-event chain reaches a configured limit" and "Server
-restarts during countdown/action queue", and DB-01 with S61. Upstream sources: the
-frozen #210 r3 ([freeze](https://github.com/Kernol12/subathon-bot-ai/issues/210#issuecomment-7066812204))
-with corrections 153B, 154A and 155A and owner decision 130A; the successor extension
-point proposed by #872 in PR #941 at `f0446bfa`. Contract only: no SQL, tests or code.
+Task: [RULES-007 #776](https://github.com/Kernol12/subathon-bot-ai/issues/776), tier A. Protected pin `26dc092e`.
+Authority: [specification](../specification.md) v0.45 §3.2, §3.4, §6 with RULE-03, §8 with MILE-01 and MILE-03 to
+MILE-07, §16 with OPS-02 and OPS-04, the §18 rows "Generated-event chain reaches a configured limit" and "Server
+restarts during countdown/action queue", and DB-01 with S61. Upstream sources: the frozen #210 r3
+([freeze](https://github.com/Kernol12/subathon-bot-ai/issues/210#issuecomment-7066812204)) with corrections 153B, 154A
+and 155A and owner decision 130A; the successor extension point proposed by #872 in PR #941 at `f0446bfa`. Contract
+only: no SQL, tests or code.
 
 ## Corrections
 
@@ -32,7 +31,7 @@ point proposed by #872 in PR #941 at `f0446bfa`. Contract only: no SQL, tests or
 19. [776.15b, 776.16 = A] Chains held in Review or Defer do not count in `active_roots` (RULE-03: the affected chain, not the server). A notice-only ceiling applies (§4); C22.
 20. [776.15c] An open attempt after a crash holds the chain.
 21. [Q2] For a chain with a committed first unit, the operator chooses Resume or End chain, both permissioned and audited; there is no automatic choice (l.243; sibling rule l.508).
-22. [Q4] Re-earning after a reset runs automation only for actions not yet performed, unless an authorized replay is recorded (MILE-07, l.648). The correlation key is in [33].
+22. [Q4, 776.22] Re-earning skips an occurrence only when an earlier occurrence for the same milestone_ref performed at least one action and no authorized replay is recorded (MILE-07, l.648); §6.
 23. [R776-2, 776.10 fallback] A valid configuration can exceed the retained-context limit of 262144 bytes, so captures go to owned tables `_configurations` and `_captures` (§3.2).
 24. [776.17] A root's first attempt is keyed to its intake receipt, and startup also selects open attempts by receipt. Its operator choices are Resume or Record without credit (l.508); End chain is not offered (C24).
 25. [R776-15] The internal receipt ID includes root_ref. Every installation-wide key is audited (§3).
@@ -47,6 +46,12 @@ point proposed by #872 in PR #941 at `f0446bfa`. Contract only: no SQL, tests or
 34. [R776-21] Restored: the cutoff notice key, the cutoff and unit FKs, depth = parent + 1, and in-process `outcome_unknown` handling.
 35. [R776-22] At most 299 lines; edge detail lives in the example rows.
 36. [776.20 = A] Recovery review lists the held chains and their pending work. After clearance the held child passes run once, in committed unit order (776.13); nothing runs silently (§6, C25).
+37. [R776-23, 776.21] Internal receipts reference retained configuration and context records written at child admission (≤262144 bytes); larger is refused, audited, and stops the chain (§3.3).
+38. [R776-23] A pre-vN pending intake builds its root capture at its first unit from its receipt's existing retained refs (C27).
+39. [R776-24, 776.21] **Open, STOP:** no existing operator-reachable "recorded without credit" intake state was found (§8 Q5).
+40. [R776-26, 776.21] Recovery review ends held chains individually or in batches (§6); held jobs need the delivery owner (§2).
+41. [R776-15] UNIQUE(installation_ref, normalized_occurrence_ref), UNIQUE(installation_ref, admission_ref) and UNIQUE(installation_ref, occurrence_ref) are spelled out (§3).
+42. [776.22] Reset cancels admitted, unpassed occurrences; re-earning follows [22]; a partly performed occurrence is skipped unless replay is authorized (§6).
 
 ## 1. State owners today
 
@@ -75,7 +80,8 @@ point proposed by #872 in PR #941 at `f0446bfa`. Contract only: no SQL, tests or
 | Group release, skip, hold and stop state | Observed at heads ≤21 only (`server/src/sqlite_milestone_detail.hpp:118-140` refuses ≥22); at vN it needs #867 |
 | Clock recovery at restart (§18) | Observed at v21 and v22 only (R4, R5); at vN it needs #834 and #318 |
 | Rate snapshot behind a root capture's `arrival_rates` | Unknown at vN; a child capture takes none [17] |
-| Restore-marker writer; reset cancellation and replay record (MILE-07) | Unknown, not shipped |
+| Restore-marker writer; reset cancellations and replays (MILE-07) | Unknown, not shipped; RULES-007 defines the rows |
+| Ending a held delivery job | Unknown: `DeliveryJobState` has no ended state (`server/include/subathon/server/delivery_jobs.hpp:22-28`) [40] |
 | Provider behaviour | None relied on |
 
 ## 3. Schema successor vN `rule-chain-state-v1`
@@ -89,29 +95,29 @@ the global receipt_id, (installation_ref, configuration_ref), group occurrence_r
 
 | Table | Columns | Keys and checks |
 | --- | --- | --- |
-| `_roots` | …, normalized_occurrence_ref, admission_ref, admitted profile (depth, count, active_roots, pending_events, owned_bytes), first_unit_ref | PK(…). Profile maxima between 32/256 and 64/1024; other fields positive uint32 or int64 |
+| `_roots` | …, normalized_occurrence_ref, admission_ref, admitted profile (depth, count, active_roots, pending_events, owned_bytes), first_unit_ref | PK(…); UNIQUE(installation_ref, normalized_occurrence_ref); UNIQUE(installation_ref, admission_ref). Profile maxima between 32/256 and 64/1024; other fields positive uint32 or int64 |
 | `_events` | …, event_ref, ordinal, depth, parent_ref, capture_ref, unit_ref, cause_kind, named cause (rule_ref, rule_version, action_ref, action_version, position), milestone cause (source_unit_ref, occurrence_ref, occurrence_ordinal), receipt_id | PK(…, event_ref); UNIQUE(…, ordinal); UNIQUE(receipt_id). Ordinal 0 ⇔ depth 0 ⇔ no parent and no cause ⇔ event_ref = root_ref. FK parent in the chain; the owner checks depth = parent depth + 1 [34]. Partial UNIQUE on the named cause with the parent, and on the milestone cause |
 | `_attempts` | …, unit_ref, purpose, anchor_ref; for a first unit also receipt_id and normalized_occurrence_ref | PK(…, unit_ref). FK receipt. Committed before the unit's work (§5) |
 | `_closures` | …, unit_ref, kind (0 rolled_back, 1 resumed, 2 abandoned, 3 recorded_without_credit), decision_ref | PK; FK attempt. Kind 0 after a writer-reported rollback, with decision_ref NULL. Kinds 1–3 need an audited operator decision. Kind 2 only after a first unit commits; kind 3 only for a first unit [24] |
 | `_units` | …, unit_ref, sequence, purpose (0 event_pass, 1 released_occurrences), anchor_ref, receipt_id, operation_scope, operation_ref, pass_format, pass_document | PK(…, unit_ref); FK attempt; FK anchor event [34]; UNIQUE(…, sequence) with no gaps; partial UNIQUE(…, anchor_ref) WHERE purpose=0; UNIQUE(receipt_id). Pass ⇔ purpose 0. The operation is required |
-| `_occurrences` | …, source_unit_ref, occurrence_ref, ordinal, parent_ref, unit_ref, disposition (0 admitted, 1 skipped, 2 cutoff, 3 retained_policy_exceeds_profile), event_ref, capture_ref | PK(…, source_unit_ref, occurrence_ref); UNIQUE(…, source_unit_ref, ordinal). FKs group and units. Disposition 0 ⇔ an event row with that cause |
+| `_occurrences` | …, source_unit_ref, occurrence_ref, ordinal, parent_ref, unit_ref, disposition (0 admitted, 1 skipped, 2 cutoff, 3 retained_policy_exceeds_profile), event_ref, capture_ref | PK(…, source_unit_ref, occurrence_ref); UNIQUE(…, source_unit_ref, ordinal); UNIQUE(installation_ref, occurrence_ref). FKs group and units. Disposition 0 ⇔ an event row with that cause |
 | `_cutoffs` | …, last_event_ref, reason (0 depth, 1 count, 2 both), unit_ref | PK(…); FK last event and unit [34] |
 | `_configurations` | installation_ref, configuration_ref, document | PK; the same ref holds the same bytes (else conflict) |
 | `_captures` | …, capture_ref, configuration_ref, document | PK(…, capture_ref); FK configuration |
+| `_ends` | …, kind (0 operator, 1 capture_limit), decision_ref, unit_ref | PK(…). Kind 0 needs an audited decision; one decision may cover a batch [40] |
+| `_cancellations`, `_replays` | …, event_ref, decision_ref; installation_ref, occurrence_ref, decision_ref | Written by the reset owner with audited decisions [42] |
 | `subathon_restore_markers` and `_clearances` | marker_ref; marker_ref, decision_ref | PK marker_ref; clearance FK to marker |
 
 ### 3.1 Mapping onto r3, with no change to existing declarations
 
-`ChainKey` is (installation_ref, root_ref). `RootBinding` is the ordinal-0 event row
-plus normalized_occurrence_ref. `admission` and `admitted_profile` come from the roots
-row. `AdmittedEvent` is an event row. `Publication` is a unit row with its events,
-occurrences and cutoff. An open attempt gives `blocked`. `pass_document` encodes the
-`RuleCommittedPass` and the ordered `NamedSuppression` list losslessly; its bound is a
-tests-stage proposal (§4). `MilestoneOccurrence` is (source_unit_ref, occurrence_ref,
-ordinal) [14]. One operation stages its groups in one call, with consecutive
-`queue_order` (`server/src/sqlite_milestone_groups.cpp:557-587`). Ordinal i is the
-group's zero-based rank. The unit transaction checks that rank i carries the milestone
-of `completed_prefix[newly_completed_begin + i]`; a mismatch is a conflict.
+`ChainKey` is (installation_ref, root_ref). `RootBinding` is the ordinal-0 event row plus normalized_occurrence_ref.
+`admission` and `admitted_profile` come from the roots row. `AdmittedEvent` is an event row. `Publication` is a unit
+row with its events, occurrences and cutoff. An open attempt gives `blocked`. `pass_document` encodes the
+`RuleCommittedPass` and the ordered `NamedSuppression` list losslessly; its bound is a tests-stage proposal (§4).
+`MilestoneOccurrence` is (source_unit_ref, occurrence_ref, ordinal) [14]. One operation stages its groups in one call,
+with consecutive `queue_order` (`server/src/sqlite_milestone_groups.cpp:557-587`). Ordinal i is the group's zero-based
+rank. The unit transaction checks that rank i carries the milestone of `completed_prefix[newly_completed_begin + i]`;
+a mismatch is a conflict.
 
 ### 3.2 Capture tables [23]
 
@@ -127,7 +133,8 @@ F, the codec's per-entry framing, fixed by the tests stage); larger is `resource
 - **Origin [25]:** provider `subathon.internal`, installation as source account, namespace `rule-chain.event` or
   `rule-chain.release`, opaque ID length-prefixed (root_ref, event_ref or unit_ref); only through the receipt repository and
   allocator (`server/src/sqlite_receipts.cpp:625-646`), one attempt of disposition 0.
-- **Context [16]:** the arrival refs name the context captured at the child's (or release unit's) admission, as of the parent unit's committed state.
+- **Context [16, 37]:** at child or release-unit admission RULES-007 writes one retained configuration and one arrival-context record (modifier capture owner's existing format) as of the parent unit's committed state; the internal receipt, its attempt and any child hold cause reference them. Each is ≤262144 bytes (`sqlite_retained_context.hpp:33`). Larger: known refusal `child_capture_resource_limit`, audit and `_ends` kind 1 (C26).
+- **Pre-vN roots [38]:** the root capture is built at the first unit from the receipt's existing retained refs.
 - **(a)** Every connector and intake write path refuses the reserved provider:
   `server/src/receipt_intake.cpp:5`, `server/src/reference_intake.cpp:280`,
   `sqlite_receipts.cpp:777-830`, `server/include/subathon/server/streamelements_astro.hpp:44` (C21).
@@ -147,11 +154,10 @@ F, the codec's per-entry framing, fixed by the tests stage); larger is `resource
 
 ### 3.4 Catalog step and readers
 
-vN is one entry in `sqlite_successor_catalog()`, applied by the guarded advance from an
-exactly authenticated predecessor head. Caller manifests above v22 stay refused
-(`server/src/sqlite_migrations.cpp:509-516`). The chain repository composes on the
-caller's session. Each control advances a populated store from the protected
-predecessor to vN, then uses the reader's normal entry.
+vN is one entry in `sqlite_successor_catalog()`, applied by the guarded advance from an exactly authenticated
+predecessor head. Caller manifests above v22 stay refused (`server/src/sqlite_migrations.cpp:509-516`). The chain
+repository composes on the caller's session. Each control advances a populated store from the protected predecessor to
+vN, then uses the reader's normal entry.
 
 | # | Reader | At vN without this step | Upgrade control |
 | --- | --- | --- | --- |
@@ -169,10 +175,9 @@ predecessor to vN, then uses the reader's normal entry.
   (`core/src/rule_definition.cpp:420-421`), fixed by the root's capture.
 - **Maxima:** 64/1024 [6]. `check_generation_policy` returns `exceeds_profile` (`rule_chain.hpp:188-189`); the old configuration stays.
 - **Counting and cutoff:** as in r3 §3. The first committed child at a limit latches one cutoff.
-- **Rows per chain:** N+1 event rows and N+1 event_pass units at most; one cutoff; one
-  open attempt at a time (r3 single in-flight unit); occurrences bounded by the profile.
-  The repository refuses a release unit with no occurrence, which the core would accept
-  (`valid_occurrences`, `rule_chain.cpp:379`).
+- **Rows per chain:** N+1 event rows and N+1 event_pass units at most; one cutoff; one open attempt at a time (r3
+  single in-flight unit); occurrences bounded by the profile. The repository refuses a release unit with no
+  occurrence, which the core would accept (`valid_occurrences`, `rule_chain.cpp:379`).
 - **Held chains [19, 28]:** a chain whose only remaining work is held (Review or Defer groups, an open attempt, a
   restore marker) is not open and not in `active_roots`; it reopens by keyed lookup when its release or decision commits.
   A held group adds no row (`core/src/rule_chain.cpp:1079-1080`).
@@ -202,9 +207,7 @@ guarantees. Existing signatures, callers and frozen assertions are unchanged. In
 4. Run `finish_unit` with the writer outcome. `committed` returns the same `Publication`. A writer-reported
    `rolled_back` is the positive witness: write closure kind 0, then `reconcile_unit(UnitIdentity)`. On `outcome_unknown`
    the writer fail-closes: the host stops all chain turns and the unit stays unresolved until a process restart with a
-   new writer runs §6 [34].
-
-Nothing is written after commit.
+   new writer runs §6 [34]. Nothing is written after commit.
 
 ## 6. Host recovery handoff
 
@@ -214,17 +217,17 @@ Startup finishes before any queue turn:
    each root's first unit (its own credit) continue; children are admitted but not run (C19). Recovery review lists
    the held chains and their pending work; after clearance they run once, in committed unit order [36].
 3. Only non-terminal chains with runnable work are opened [13]. A chain is terminal when
-   it has an abandoned closure, or when every event has its pass unit, every group of its
-   source units has an occurrence row and no attempt is open. Held chains stay closed [19].
+   it has an `_ends` row, or when every event has its pass unit or a cancellation, every group of its source
+   units has an occurrence row (not required once ended) and no attempt is open. Held chains stay closed [19].
    Open first-unit attempts are also selected by receipt, with no roots row [24].
 
 Selection reads one chain in one read transaction into `ModeledHistory`. An attempt
 with no unit row and no closure row gives `blocked = unresolved`: uncertain, never
 rolled back [12, 20]. Decode, contiguity or FK failures give `Unavailable`. The operator
 decides; every decision is permissioned and audited (C4, C24). **Resume** (kind 1) runs the pass once as a fresh
-attempt under the duplicate guard. **End chain** (kind 2), only after the first unit has committed, makes the chain
-terminal and keeps committed effects [21]. **Record without credit** (kind 3), for a first unit only, keeps the receipt
-with no operation and no roots row [24].
+attempt under the duplicate guard. **End chain** (kind 2 plus an `_ends` kind 0 row), only after the first unit
+has committed, makes the chain terminal and keeps committed effects [21]; Recovery review can also end held chains,
+singly or in a batch [40]. **Record without credit** (kind 3), for a first unit only, has no terminal target yet [39].
 
 Group states onto `OccurrenceState` (`milestone_group_decisions.cpp:88-114`):
 
@@ -233,15 +236,15 @@ Group states onto `OccurrenceState` (`milestone_group_decisions.cpp:88-114`):
 | `released=1`, without a stop cancellation committed before admission [32] | `released` |
 | Skip (choice 2, resolution 1 or refund policy 2); a stop cancellation before admission (step 21); reset cancellation (MILE-07) | `skipped` |
 | Review or Defer hold, or ready with `released=0` | `awaiting_release` |
-| Re-earned after a reset [33]: an earlier group with the same `milestone_ref` has an admitted occurrence whose pass committed, and no authorized replay is recorded | `skipped` |
+| Re-earned after a reset [22, 33, 42]: an earlier occurrence for the same `milestone_ref` has a committed pass with ≥1 accepted action, and no `_replays` row for this group. A cancelled or action-less earlier occurrence does not count. Limitation: a partly performed occurrence is skipped whole; the operator's authorized replay (l.648) runs it once | `skipped` |
+| An admitted occurrence child of a reset milestone without a committed pass (l.282) | cancelled: a `_cancellations` row; its pass never begins (C29) |
 | Absent group row | conflict |
 
 Restart order [18]: released groups without an occurrence row, by `queue_order`, each
 after its source unit's acknowledgement (154A); then pending event passes, by ordinal.
 
-A new root is `VerifiedNew` only when its intake is pending and its normalized
-occurrence has no roots row, no operation and no open attempt. An operation without a
-roots row gives `Unavailable`, so no new budget is granted.
+A new root is `VerifiedNew` only when its intake is pending and its normalized occurrence has no roots row, no
+operation and no open attempt. An operation without a roots row gives `Unavailable`, so no new budget is granted.
 
 No blind replay: a committed pass gives `duplicate_event`. A rolled-back unit performed
 nothing, because its jobs never committed. Work starts only after its attempt is
@@ -276,15 +279,19 @@ r3 G1–G10 names are reused; D/N is the limit and d/n the observed value. Each 
 | C21 · Reserved origin | A connector receipt with provider `subathon.internal` | Refused at intake; no row |
 | C22 · Startup scope | `active_roots` 1: a terminal chain, a chain held on Review group O, and a new root; O released while the new root is open; then the new root becomes terminal | Neither stored chain opens; the new root takes the slot. The held chain's reopen gets `capacity_hold` and succeeds on retry after the slot frees. A ceiling crossing gives one notice and refuses nothing |
 | C23 · Child modifier | Root R (60 s award) activates M ×2 for subsequent events and emits E1; E1's rule awards 60 s; no cap | R credited 60000 ms (its arrival context has no M). E1's receipt carries its admission context with M: 120000 ms |
-| C24 · First-unit crash | Receipt K's first attempt open, no roots row; restart; then Resume, or Record without credit | Selected by receipt; held; not `VerifiedNew`; End chain not offered. Resume: credit applied once. Record without credit: receipt kept, no operation, no root |
+| C24 · First-unit crash | Receipt K's first attempt open, no roots row; restart; then Resume, or Record without credit | Selected by receipt; held; not `VerifiedNew`; End chain not offered. Resume: credit applied once. Record without credit: waits for Q5 [39] |
 | C25 · Restore then clearance | Marker without clearance; receipt K arrives, root R_K credits 60 s and emits E1 and E2 with a chat job; then Recovery review clears the marker | Before clearance: R_K credited 60000 ms once, E1 and E2 present but inert, no job dispatched, both listed in Recovery review. After clearance: E1 then E2 run once each, in committed unit order, and the job dispatches once |
+| C26 · Capture limit | E1's admission context would exceed 262144 bytes | Known refusal, audit, `_ends` kind 1: no further named offer and no release unit; no E1 row; admitted children still run; the server and other roots continue |
+| C27 · Pre-vN intake | Intake pending from before vN; its first unit after the advance | Root capture built from the receipt's retained refs; one root |
+| C29 · Admitted, not passed | X1 admitted, reset before its pass; M1 re-earned | X1 cancelled; the new occurrence is admitted and runs once |
+| C30 · Partly performed | X1's pass accepted 1 of 2 actions; reset; M1 re-earned; then a `_replays` row | Skipped; with the replay, admitted and run once |
+| C31 · Batch end | Two held chains ended in one Recovery review decision | Two `_ends` rows with one decision ref; both terminal; effects kept |
+| C32 · Fully cancelled | Reset cancels O1 unstarted (skipped, no child); M1 re-earned | The new occurrence is admitted and runs once |
 
-## 8. Boundary
+## 8. Boundary and questions
 
-In scope: vN, the chain repository, `prepare_unit`, the selector and §6. Out of scope:
-restoration, marker writing, host composition [4], R4/R5/R7 routing, edit and manual
-groups [9], the editor and delivery.
+In scope: vN, the chain repository, `prepare_unit`, the selector and §6. Out of scope: restoration, marker writing,
+host composition [4], R4/R5/R7 routing, edit and manual groups [9], the editor and delivery.
+Q1 is settled by [16], Q2 by [21] and [24], Q3 by [17] and Q4 by [22], [33] and [42].
 
-## 9. Resolved questions
-
-Q1 is settled by [16], Q2 by [21] and [24], Q3 by [17] and Q4 by [22] and [33]. No question remains open.
+5. **Open (R776-24): the target of closure kind 3.** Shipped "record without credit" is a catch-up mode captured at intake (`server/include/subathon/server/connector_intake.hpp:12`, `server/src/connector_intake_start.cpp:215-235`), giving the captured `EvidencePolicy::record_only` blocker (`core/src/contribution.cpp:11-12`). That policy is fixed at admission; a retrospective override needs its own audited contract ([contribution eligibility](contribution-eligibility-v1.md) l.79-81). `IntakeStatus::record_only` is declared (`connector_intake.hpp:23`) but never produced, and non-support roots have no contribution. C28 waits for the decision.
