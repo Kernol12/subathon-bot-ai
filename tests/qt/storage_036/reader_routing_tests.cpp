@@ -318,16 +318,18 @@ class Storage036ReaderRoutingTests final : public QObject {
         const auto lookup = [key](ContributionReview &r, std::function<void(Result)> done) {
             r.lookup(key, principal, "synthetic", std::move(done));
         };
-        entries.push_back(
-            {"E2 lookup", base_a,
-             [&facts, lookup, original](auto &w) {
-                 const auto &rows = Case::reply(review_call<Result>(w, facts, lookup)).rows;
-                 require(rows.size() == 1 && rows[0].outcome && rows[0].outcome->facts &&
-                             rows[0].outcome->facts->bundle &&
-                             finance::same(*rows[0].outcome->facts->bundle, original),
-                         "Lookup selects the committed journal and its SAR2 bundle");
-             },
-             review_refused<Result>(facts, lookup), true});
+        entries.push_back({"E2 lookup", base_a,
+                           [&facts, lookup, original](auto &w) {
+                               // Keep the reply alive: Case::reply returns a reference into it.
+                               const auto result = review_call<Result>(w, facts, lookup);
+                               const auto &rows = Case::reply(result).rows;
+                               require(rows.size() == 1 && rows[0].outcome &&
+                                           rows[0].outcome->facts &&
+                                           rows[0].outcome->facts->bundle &&
+                                           finance::same(*rows[0].outcome->facts->bundle, original),
+                                       "Lookup selects the committed journal and its SAR2 bundle");
+                           },
+                           review_refused<Result>(facts, lookup), true});
         entries.push_back(reader("E3 pending", base_a, [](const auto &s) {
             const auto pending = SqliteMilestoneGroupStore(s).pending();
             require(pending.size() == 1 &&
@@ -338,16 +340,20 @@ class Storage036ReaderRoutingTests final : public QObject {
             const auto page = SqliteDeliveryJobStore(s).stranded({}, 8);
             require(page.attempts.empty() && !page.next_after, "No stranded delivery attempt");
         }));
+        // A journaled command answers as a replay: the preview stops at the
+        // journal (sqlite_milestone_interruption.cpp:683-684), and the read decodes
+        // the stored MSR1 result, which holds no disposition, into replay
+        // (result_document :593-611, read_result :613-617).
         entries.push_back(reader("E4 preview", base_a, [replacing](const auto &s) {
             Authority authority;
             const auto preview = preview_milestone_replacement(s, authority, replacing);
             const auto *saved = std::get_if<Disposition>(&preview);
-            require(saved && *saved == Disposition::committed, "Preview returns the saved replace");
+            require(saved && *saved == Disposition::replay, "Preview replays the saved replace");
         }));
         entries.push_back(reader("E4 read", base_a, [replacing](const auto &s) {
             Authority authority;
-            require(read_command(s, authority, replacing).disposition == Disposition::committed,
-                    "Read returns the committed replacement decision");
+            require(read_command(s, authority, replacing).disposition == Disposition::replay,
+                    "Read replays the committed replacement decision");
         }));
     }
 
