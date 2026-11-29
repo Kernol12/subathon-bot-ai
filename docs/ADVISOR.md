@@ -141,11 +141,15 @@ point 2 gives the reason.
 
 While the Claude trial under "Roles and providers" in
 [the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused
-steps" rule governs a refused step. Step 1 applies to a refusal by either
-provider. For a refused step that rule supersedes steps 2 to 4 below: escalate
-the refusal to the owner under the digest rules, and assign the refused step to
-no Claude track and to no Junie run. This holds for every refusal, not only one
-that a Claude track declined (item 14 above). For restricted material that no
+steps" rule governs a refused step. When a Claude runner refuses a command,
+apply the trial's "Plain second attempt" item first to determine whether the
+session may retry, continue with an excluded action left undone, or must stop.
+Apply Step 1 to refusals that remain blocked under "Refused steps", including
+refusals by either provider. For those refusals, the trial supersedes steps 2 to
+4 below. Escalate under the digest rules and assign the refused step to no Claude
+track or Junie run. List every refusal covered by "Plain second attempt" in the
+owner's next digest, including when the task continues without the refused
+action. For restricted material that no
 provider has refused, follow steps 1 and 2, including the evidence limits in
 step 2. If the advisor determines that the step cannot proceed within the Claude
 track's safeguards, keep the task parked under step 1 and escalate it as a gap

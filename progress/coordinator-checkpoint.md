@@ -247,7 +247,9 @@ and providers — default restored" and "Codex model") wherever they differ from
 - **Refused steps.** One rule covers both providers and every role. When a
   provider's safeguard, approval review or permission check refuses an otherwise
   authorized step, no session retries it, rewords it, works around it or moves it
-  to another provider or session. The coordinator records the exact step,
+  to another provider or session. The only exception is the plain second attempt
+  in the next item. When this rule requires a stop, the coordinator records the
+  exact step,
   preserves the evidence and parks the task, as step 1 of "Security-blocked tasks"
   in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
   to the owner under its digest rules. A refused step is not a usage limit and is
@@ -257,9 +259,43 @@ and providers — default restored" and "Codex model") wherever they differ from
   sentence in point 2 of
   [ADR-0014](../docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) by which
   the advisor starts a Claude track: no Claude track and no Junie run is assigned
-  a refused step. Restricted material that no provider has refused is outside this
-  rule. The trial changes nothing for it: steps 1 and 2 of "Security-blocked
-  tasks" apply as before, with the evidence limits of step 2.
+  a refused step. For restricted material that no provider has refused, follow
+  the pre-refusal procedure in "Security-blocked tasks" in the advisor page,
+  including the evidence limits in step 2 and escalation to the owner if the
+  Claude track's safeguards prevent the step from proceeding.
+- **Plain second attempt (owner decision, 2026-11-29, "perm rule yes").** This
+  item applies only when the permission check of a Claude session's runner refuses
+  a command, either its automatic check or its built-in command guard. It never
+  applies when Claude, Codex or a provider's safeguard refuses the content of a
+  task, and never to the Codex approval review. The session that received the
+  refusal may try the same authorized step once more, under all of these
+  conditions:
+  - It first states in its thread each action it will take and what that action
+    acts on.
+  - It runs one action per command. Each action must have the same target and
+    intended effect as that action in the original command. Leave out the actions
+    listed below and any action that depends on one of them. Add no substitute
+    actions.
+  - Every command goes through the same permission check. The session uses no
+    other tool, session, provider, permission mode or setting to get past the
+    check, and it disguises nothing.
+  - It leaves out every action that deletes, uses a force option, performs a
+    merge, touches credentials or live services, or uses real providers, real
+    chat or real payments. Any further attempt at an excluded action requires a
+    separate owner decision.
+
+  If the task requires an excluded action, apply "Refused steps" at once to that
+  action, whether it was the whole command or part of it. If the task can continue
+  without it, leave it undone and continue with any remaining eligible actions. If
+  no eligible action remains, there is no second attempt. If any command on the
+  second attempt is refused, stop the attempt immediately, run none of its
+  remaining commands, and apply "Refused steps" to the action refused again.
+  Record which actions had already completed. The session reports each refusal
+  covered by this item to the coordinator, including whether it retried, left an
+  action undone or stopped. Include the time, task, kind of command, trigger if
+  known, outcome or current status, and any wait so far. The coordinator forwards
+  each report to the advisor, who includes it in the owner's next digest and
+  follows the existing escalation rules for any step that remains blocked.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
