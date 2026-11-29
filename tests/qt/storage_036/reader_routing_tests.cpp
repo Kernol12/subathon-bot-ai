@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// STORAGE-036 (#867), contract r4 (the PR #948 body). Every reader family that
-// knows only steps up to 21 runs its normal entry on populated v21 stores (P),
-// on their authentic W1 v22 and private v23 successors (S22, S23), on forged
-// heads the writer opens at head 0 (Fa, Fb, Fc, H21) and on heads it refuses
-// (D, U, I). P, S22 and S23 share the family's reviewed v21 literal.
+// STORAGE-036 (#867), contract r4 (PR #948 body). Each reader family that knows
+// only steps up to 21 runs its normal entry on populated v21 stores (P), their W1
+// v22 and private v23 successors (S22, S23), forged heads opened at head 0 (Fa,
+// Fb, Fc, H21) and refused heads (D, U, I). P, S22 and S23 share one v21 literal.
 //
-// Intended red at the tests commit (C867-1): the S22 and S23 cells of every
-// entry except E1 contradictory (refused at either head), and E1 dense on Fc22,
-// Fc23 and H21, where main reads the empty X1 marker as legacy (867.4). Every
-// other cell passes on main. E1 dense is a non-reversal original, so its lookup
-// never reaches X8 (grouped_time). No cell expects X1 to refuse a second header
-// row (C867-2).
+// Intended red (C867-1): S22 and S23 of every entry except E1 contradictory, and
+// E1 dense on Fc22, Fc23 and H21, where main reads the empty X1 marker as legacy
+// (867.4). All else passes on main. E1 dense is a non-reversal original, so it
+// never reaches X8 (grouped_time). No cell expects a second-header refusal (C867-2).
 //
 // Correction 867.5: §4 (PR #948 body l.191) 'its lifecycle is ready' reads as
 // 'its lifecycle is admitted by W1 (Ready or Finished)'; populated P stores
 // reach that state through the shipped owner (867.5).
-#include "../rate_override_removal/fixture.hpp"
+// E7 (rate overrides) is staged for tests PR 2 (867.10).
 #include "../storage_003/protected_predecessor_fixture.hpp"
 #include "../storage_027/command_fixture.hpp"
 #include "../support/sqlite_live_financial_refunds_fixture.hpp"
@@ -37,7 +34,6 @@ using namespace storage_027_fixture;
 namespace s3 = storage_003_fixture;
 namespace live = live_financial_refund_fixture;
 namespace m = modifier_activation_fixture;
-namespace rm = removal_test;
 namespace sd = subathon::server::detail;
 namespace tp = subathon::server::terminal_partition;
 using sd::testing::FakeOps02UpdateHoldIssuer;
@@ -48,8 +44,8 @@ enum Id { P, S22, S23, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count }
 }
 constexpr const char *store_names[]{"P",    "S22",  "S23", "Fa22", "Fa23", "Fb22", "Fb23",
                                     "Fc22", "Fc23", "H21", "D",    "U",    "I"};
-// The populated v21 stores: A and G (STORAGE-027 producer), E (bundle, modifier
-// and rate owners) and two live financial stores: a held (F1) or closed (F2) refund.
+// The populated v21 stores: A and G (STORAGE-027 producer), E (bundle and modifier
+// owners) and two live financial stores: a held (F1) or closed (F2) refund.
 enum Base { base_a, base_g, base_e, base_f1, base_f2, base_count };
 using Stores = std::map<int, Owned>;
 
@@ -194,15 +190,13 @@ template <class Body> void refuses(SqliteWriter &writer, Body body) {
 using SessionBody = std::function<void(const SqliteWorkSession &)>;
 using Call = std::function<void(SqliteWriter &)>;
 
-// One normal entry: its v21 literal (P, S22, S23) and its refusal (Fa..H21).
-// D, U and I are refused at enqueue; Review reports that as unavailable.
+// One entry: v21 literal (P, S22, S23), refusal (Fa..H21); D, U, I refuse at enqueue.
 struct ReaderEntry {
     QByteArray name;
     Base base;
     Call value;
     Call refused;
     bool review{};
-    bool writes{};
 };
 
 ReaderEntry reader(const char *name, Base base, SessionBody body) {
@@ -238,20 +232,59 @@ ApplicationOperationKey review_commit(predecessor::Populated &f, const std::stri
     return *f.reply(result).rows[0].outcome->facts->bundle;
 }
 
+// The fixture's Review facts, counting policy projections (V867T-1).
+struct CountedFacts final : ContributionReviewFacts {
+    explicit CountedFacts(ContributionReviewFacts &inner) : inner(inner) {}
+    AccessDecision check(const ApplicationReferenceReadView &view,
+                         const ReviewAuthorityQuery &query) override {
+        return inner.check(view, query);
+    }
+    std::optional<ReviewPolicyFacts> policy(const ApplicationReferenceReadView &view,
+                                            const ReviewSelector &selector) override {
+        ++calls;
+        return inner.policy(view, selector);
+    }
+    ContributionReviewFacts &inner;
+    int calls = 0;
+};
+
 template <class Result>
 Result review_call(SqliteWriter &writer, ContributionReviewFacts &facts,
-                   std::function<void(ContributionReview &, std::function<void(Result)>)> call) {
-    ContributionReview review(writer, facts);
-    return await<Result>([&](auto done) { call(review, std::move(done)); });
+                   std::function<void(ContributionReview &, std::function<void(Result)>)> call,
+                   int *policies = nullptr) {
+    CountedFacts counted(facts);
+    ContributionReview review(writer, counted);
+    auto result = await<Result>([&](auto done) { call(review, std::move(done)); });
+    if (policies)
+        *policies = counted.calls;
+    return result;
 }
 
 // Review refuses before policy projection or at admission.
 template <class Result> Call review_refused(ContributionReviewFacts &facts, auto call) {
     return [&facts, call](auto &w) {
-        const auto result = review_call<Result>(w, facts, call);
+        int policies = -1;
+        const auto result = review_call<Result>(w, facts, call, &policies);
         const auto *reason = std::get_if<ReviewRefusal>(&result);
-        require(reason && *reason == ReviewRefusal::unavailable, "Review is unavailable");
+        require(reason && *reason == ReviewRefusal::unavailable && policies == 0,
+                "Review is unavailable before policy projection");
     };
+}
+
+// Effect identities: request ordinal, unit and requested units.
+using Effects = std::vector<std::tuple<std::int64_t, core::RequestedUnit, std::int64_t>>;
+Effects effects_of(const std::vector<ApplicationEffect> &effects) {
+    Effects out;
+    for (const auto &e : effects)
+        out.emplace_back(e.request_ordinal, e.unit, e.requested_units);
+    return out;
+}
+
+// The disclosed preview members a routed reader must keep.
+auto preview_shape(const ReviewPreviewFacts &f) {
+    const auto effects = effects_of(f.prospective_effects);
+    return std::tuple{f.selector, f.basis, f.may_decide,  f.may_apply,
+                      f.blockers, effects, f.occurrences, f.reached_deficit.has_value()};
 }
 } // namespace
 
@@ -264,9 +297,8 @@ class Storage036ReaderRoutingTests final : public QObject {
     std::array<Stores, base_count> stores;
     std::vector<ReaderEntry> entries;
 
-    // A: the Review SAR2 origin and its application group, the held edit B with
-    // its job and the pending edit C. At v21 the application group is released,
-    // B's slot is replaced and B is stopped.
+    // A: SAR2 origin with its group, held edit B with its job, pending edit C. At
+    // v21 the application group is released, B's slot replaced and B stopped.
     void build_a() {
         a = std::make_unique<Populated>(ProducerOptions{.third_target = true, .hold_edit = true});
         (void)a->add_third_occurrence();
@@ -290,42 +322,65 @@ class Storage036ReaderRoutingTests final : public QObject {
         const auto preview = [eligible](ContributionReview &r, std::function<void(Preview)> done) {
             r.preview({principal, {eligible}}, "synthetic", std::move(done));
         };
-        entries.push_back({"E2 preview", base_a,
-                           [&facts, eligible, preview](auto &w) {
-                               const auto result = review_call<Preview>(w, facts, preview);
-                               const auto *rows =
-                                   std::get_if<std::vector<ReviewPreviewRow>>(&result);
-                               require(rows && rows->size() == 1 && rows->front().ordinal == 1 &&
-                                           rows->front().facts &&
-                                           rows->front().facts->selector == eligible.selector &&
-                                           !rows->front().facts->basis.isEmpty() &&
-                                           rows->front().facts->may_decide,
-                                       "Preview discloses the pending contribution's row");
-                           },
-                           review_refused<Preview>(facts, preview), true});
+        // The one disclosed row of a preview, or null.
+        const auto row = [](const Preview &result) -> const ReviewPreviewFacts * {
+            const auto *rows = std::get_if<std::vector<ReviewPreviewRow>>(&result);
+            return rows && rows->size() == 1 && rows->front().ordinal == 1 && rows->front().facts
+                       ? &*rows->front().facts
+                       : nullptr;
+        };
+        // P's preview through the shipped v21 reader is the oracle (867.11).
+        const auto v21 = [&] {
+            const auto copy = copy_of(*stores[base_a].at(st::P));
+            SqliteWriter writer;
+            require(writer.open(copy->path(), s3::setup_profile) == StorageError::none,
+                    "Open P for the v21 preview");
+            const auto result = review_call<Preview>(writer, facts, preview);
+            s3::shutdown_writer(writer);
+            require(row(result) && row(result)->selector == eligible.selector,
+                    "P discloses the eligible row");
+            return *row(result);
+        }();
+        // Store A's finished timer keeps only the score request as an effect: the
+        // policy lists micro-points as a finished sibling (producer_fixture.hpp:64-67).
+        entries.push_back(
+            {"E2 preview", base_a,
+             [&facts, preview, row, v21](auto &w) {
+                 int policies = 0;
+                 const auto result = review_call<Preview>(w, facts, preview, &policies);
+                 const auto *f = row(result);
+                 require(f && policies == 1 && preview_shape(*f) == preview_shape(v21) &&
+                             f->may_apply &&
+                             effects_of(f->prospective_effects) ==
+                                 Effects{{2, core::RequestedUnit::micro_points, 7}},
+                         "Preview projects policy once and keeps P's applicable row");
+             },
+             review_refused<Preview>(facts, preview), true});
         using Result = ContributionReview::Result;
         const auto key = a->review_command.key;
         const auto original = a->original;
         const auto lookup = [key](ContributionReview &r, std::function<void(Result)> done) {
             r.lookup(key, principal, "synthetic", std::move(done));
         };
-        entries.push_back({"E2 lookup", base_a,
-                           [&facts, lookup, original](auto &w) {
-                               // Keep the reply alive: Case::reply returns a reference into it.
-                               const auto result = review_call<Result>(w, facts, lookup);
-                               const auto &rows = Case::reply(result).rows;
-                               require(rows.size() == 1 && rows[0].outcome &&
-                                           rows[0].outcome->facts &&
-                                           rows[0].outcome->facts->bundle &&
-                                           finance::same(*rows[0].outcome->facts->bundle, original),
-                                       "Lookup selects the committed journal and its SAR2 bundle");
-                           },
-                           review_refused<Result>(facts, lookup), true});
-        // pending() drops released groups (milestone_detail.hpp:259-262) and a
-        // stopped group unless it is independently held (sqlite_milestone_groups.cpp:
-        // 292-303), in queue order (:601-689): the released application group
-        // drops out, the held and stopped edit B stays, then the pending edit C.
-        // Base G carries the interruption flag's distinction (E3 interrupted).
+        entries.push_back(
+            {"E2 lookup", base_a,
+             [&facts, lookup, original](auto &w) {
+                 // Keep the reply alive: Case::reply returns a reference into it.
+                 const auto result = review_call<Result>(w, facts, lookup);
+                 const auto &rows = Case::reply(result).rows;
+                 // Journaled ordinals read as existing (contribution_review_journal.hpp:426).
+                 require(rows.size() == 1 && rows[0].ordinal == 1 &&
+                             rows[0].disposition == ReviewDisposition::existing &&
+                             rows[0].outcome && rows[0].outcome->status == ReviewStatus::applied &&
+                             rows[0].outcome->facts && rows[0].outcome->facts->bundle &&
+                             finance::same(*rows[0].outcome->facts->bundle, original),
+                         "Lookup selects the committed journal and its SAR2 bundle");
+             },
+             review_refused<Result>(facts, lookup), true});
+        // pending() drops released groups (milestone_detail.hpp:259-262) and stopped
+        // ones not independently held (sqlite_milestone_groups.cpp:292-303), in queue
+        // order (:601-689): held, stopped B then pending C. Base G carries the
+        // interruption flag's distinction (E3 interrupted).
         entries.push_back(reader("E3 pending", base_a, [](const auto &s) {
             const auto pending = SqliteMilestoneGroupStore(s).pending();
             require(pending.size() == 2 && pending[0].group.occurrence == edit::b &&
@@ -336,10 +391,9 @@ class Storage036ReaderRoutingTests final : public QObject {
             const auto page = SqliteDeliveryJobStore(s).stranded({}, 8);
             require(page.attempts.empty() && !page.next_after, "No stranded delivery attempt");
         }));
-        // A journaled command answers as a replay: the preview stops at the
-        // journal (sqlite_milestone_interruption.cpp:683-684), and the read decodes
-        // the stored MSR1 result, which holds no disposition, into replay
-        // (result_document :593-611, read_result :613-617).
+        // A journaled command replays. Preview stops at the journal; read decodes the
+        // stored MSR1 result, which has no disposition, as replay
+        // (sqlite_milestone_interruption.cpp:683-684, :593-611, :613-617).
         entries.push_back(reader("E4 preview", base_a, [replacing](const auto &s) {
             Authority authority;
             const auto preview = preview_milestone_replacement(s, authority, replacing);
@@ -378,17 +432,16 @@ class Storage036ReaderRoutingTests final : public QObject {
                 "Edit B is released behind the stopped application group");
         stores[base_g] = derive(snapshot(g->db.path()));
         // pending() drops the stopped group no decision holds only with the
-        // interruption flag (sqlite_milestone_groups.cpp:292-303; milestone_detail.hpp:
-        // 177-205) and the released edit always (:400-404), so the list is empty.
+        // interruption flag (sqlite_milestone_groups.cpp:292-303, milestone_detail.hpp:
+        // 177-205) and the released edit always (sqlite_milestone_groups.cpp:400-404).
         entries.push_back(reader("E3 interrupted", base_g, [](const auto &s) {
             require(SqliteMilestoneGroupStore(s).pending().empty(),
                     "The unheld stopped group and the released edit are not pending");
         }));
     }
 
-    // E: a dense SAR1 original written at v20 (lookup takes it as dense by its
-    // format), two SAR2 originals, modifiers and rates; at v21 one SAR2 record
-    // loses its terminal ordinal 1, so its mask contradicts its rows.
+    // E: a dense SAR1 original from v20, two SAR2 originals and modifiers; at v21
+    // one SAR2 record loses terminal ordinal 1, so its mask contradicts its rows.
     void build_e() {
         e = std::make_unique<predecessor::Populated>();
         install_protected(*e);
@@ -423,19 +476,6 @@ class Storage036ReaderRoutingTests final : public QObject {
                             SqliteModifierDefinitionRevision{m::new_definition, 2},
                     "Modifier owner commits active and predecessor revisions");
         });
-        const auto example = rm::example(rm::Start::temporary);
-        for (const auto &input : example.introductions)
-            e->db.write([&](const auto &s) {
-                const SqliteRateOverrideUnit rates(s);
-                rate_fixture::Authority source(rm::permitted());
-                const auto preview =
-                    rates.preview(source, rate_fixture::literal_rate_trust(), input, example.basis);
-                const auto *p = std::get_if<RateEditPreview>(&preview);
-                require(p && std::holds_alternative<RateReceiptSelection>(rates.save(
-                                 source, rate_fixture::literal_rate_trust(), p->edit, *p, p->basis,
-                                 [] { return std::optional<std::int64_t>{0}; })),
-                        "Rate owner saves each introduction");
-            });
         advance_fixture(e->db);
         predecessor::mutate(
             e->db,
@@ -445,9 +485,14 @@ class Storage036ReaderRoutingTests final : public QObject {
              QByteArray::fromStdString(contradictory.operation_ref)});
         stores[base_e] = derive(snapshot(e->db.path()));
 
+        // Case::positive() requests 4 ms and 7 micro-points, both physical effects.
         entries.push_back(reader("E1 dense", base_e, [dense](const auto &s) {
-            require(SqliteApplicationBundleStore(s).lookup(dense).has_value(),
-                    "Dense SAR1 history stays selectable");
+            const auto b = SqliteApplicationBundleStore(s).lookup(dense);
+            using core::RequestedUnit;
+            require(b && finance::same(b->intent.operation, dense) &&
+                        effects_of(b->effects) == Effects{{1, RequestedUnit::milliseconds, 4},
+                                                          {2, RequestedUnit::micro_points, 7}},
+                    "Dense SAR1 history keeps its operation and both effects");
         }));
         entries.push_back(reader("E1 tagged", base_e, [tagged](const auto &s) {
             const auto b = SqliteApplicationBundleStore(s).lookup(tagged);
@@ -482,42 +527,11 @@ class Storage036ReaderRoutingTests final : public QObject {
                             m::initial_instance, 1, Op::activation, "z-old", live_lifetime, {}},
                 "Live and prior instance keep exact duration and provenance");
         }));
-        const auto rates = [example](const auto &s) {
-            const SqliteRateOverrideUnit unit(s);
-            rm::expect_snapshot(unit.head(), example.before);
-            const auto expected = example.expected_preview();
-            rate_fixture::Authority source(rm::permitted());
-            const auto trust = rate_fixture::literal_rate_trust();
-            const auto previewed =
-                unit.preview_removal(source, trust, expected.edit, expected.basis);
-            const auto *p = std::get_if<RateRemovalPreview>(&previewed);
-            require(p && rm::edit_fields(p->edit) == rm::edit_fields(expected.edit),
-                    "Removal preview for the active occurrence");
-            rm::expect_basis(p->basis, expected.basis);
-            rm::expect_proposal(p->proposal, expected.proposal);
-            const auto saved = unit.save_removal(source, trust, p->edit, *p, p->basis,
-                                                 [] { return std::optional<std::int64_t>{0}; });
-            const auto *receipt = std::get_if<RateRemovalReceiptSelection>(&saved);
-            require(receipt && receipt->origin == RateReceiptOrigin::newly_staged,
-                    "The removal stages its receipt");
-            rm::expect_snapshot(unit.head(), example.after);
-        };
-        entries.push_back({"E7 rates", base_e, [rates](auto &w) { in_unit(w, rates); },
-                           [](auto &w) {
-                               in_unit(w, [](const auto &s) {
-                                   const auto head = SqliteRateOverrideUnit(s).head();
-                                   const auto *r = std::get_if<RateStoreRefusal>(&head);
-                                   require(r && *r == RateStoreRefusal::unavailable,
-                                           "Rate head is unavailable");
-                               });
-                           },
-                           false, true});
     }
 
-    // F1: a held live refund beside an ordinary hold. F2: the linked ordinary
-    // resolution and the credit-backed closure (STORAGE-027). W1 refuses an
-    // Active head and no shipped writer returns to Ready, so a fixture
-    // application through the bundle stage finishes the timer first (867.5).
+    // F1: a held live refund beside an ordinary hold; F2: then the linked ordinary
+    // resolution and credit-backed closure (STORAGE-027). W1 refuses Active and no
+    // writer returns to Ready, so a bundle-stage application finishes it (867.5).
     void build_financial(bool closed) {
         const live::OriginalCredit credited{
             .amount = "10", .requested = 10, .main = 10, .cap_tail = 0, .score = 100, .count = 8};
@@ -610,7 +624,7 @@ class Storage036ReaderRoutingTests final : public QObject {
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
     // Base G before routing (867.9): one unreleased application group that a
-    // Stop fences and no decision holds; edit B is released.
+    // Stop fences and no decision holds or skips; edit B is released.
     void interruptedBaseIsUnheldAndStopped() {
         try {
             require(s3::read_stopped(
@@ -618,8 +632,8 @@ class Storage036ReaderRoutingTests final : public QObject {
                         "SELECT (SELECT group_concat(released) FROM subathon_milestone_groups),"
                         "(SELECT group_concat(origin_kind) FROM subathon_milestone_stop_fences),"
                         "(SELECT count(*) FROM subathon_milestone_acceptance_decisions WHERE "
-                        "choice=1)+(SELECT count(*) FROM subathon_milestone_refund_decisions "
-                        "WHERE policy=1),(SELECT group_concat(released) FROM "
+                        "choice<>0)+(SELECT count(*) FROM subathon_milestone_refund_decisions "
+                        "WHERE policy<>0),(SELECT group_concat(released) FROM "
                         "subathon_milestone_edit_occurrences)",
                         1) == SqlRows{{"0", "1", 0, "1"}},
                     "G has one unheld stopped application group and a released edit");
@@ -628,9 +642,8 @@ class Storage036ReaderRoutingTests final : public QObject {
         }
     }
 
-    // AC1 (867.4): every store the shipped runner produces, blank through v21,
-    // has a qualifying header and a non-empty history, so X1 never sees an
-    // empty marker. A blank v0 file has neither table.
+    // AC1 (867.4): every shipped-runner store from blank to v21 has a qualifying
+    // header and history, so X1 never sees an empty marker; blank v0 has neither.
     void supportedStoresHaveAnX1Marker() {
         using tp::Catalog;
         try {
@@ -712,8 +725,7 @@ class Storage036ReaderRoutingTests final : public QObject {
             s3::shutdown_writer(writer);
             if (failure)
                 std::rethrow_exception(failure);
-            require((store <= st::S23 && e.writes) ||
-                        (file->seal() == before && !QFileInfo::exists(file->path() + "-journal")),
+            require(file->seal() == before && !QFileInfo::exists(file->path() + "-journal"),
                     "The stopped file is unchanged");
         } catch (const std::exception &failure) {
             QFAIL(failure.what());
