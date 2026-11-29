@@ -239,11 +239,13 @@ intake::AttemptLocator replayed(File &f, const Arrival &a) {
 struct Resolution {
     std::optional<ArrivalRuleConfiguration> value;
     std::exception_ptr thrown;
-    bool closed = false; // The resolver ended the caller's unit.
+    bool closed = false;   // The resolver ended the caller's unit.
+    SqliteWorkResult work; // Keeps the writer's sticky first error.
 };
-Resolution resolve(File &f, core::ReceiptId id) {
+// An untouched unit is rolled back, or committed with `commit`.
+Resolution resolve(File &f, core::ReceiptId id, bool commit = false) {
     Resolution out;
-    (void)qt_test_support::run_work(
+    out.work = qt_test_support::run_work(
         f.db.writer(),
         [&](auto context) -> QVariant {
             const auto session = context.begin();
@@ -254,7 +256,10 @@ Resolution resolve(File &f, core::ReceiptId id) {
             }
             try {
                 (void)session.execute({"SELECT 1", {}});
-                session.rollback();
+                if (commit)
+                    session.commit();
+                else
+                    session.rollback();
             } catch (const SqliteWorkFailure &failure) {
                 out.closed = failure.error() == WorkError::session_closed;
             }
@@ -273,9 +278,14 @@ void expect(File &f, core::ReceiptId id, Resolved status,
                 (!expected || same(r.value->configuration->data(), *expected)),
             "The resolver returns the expected outcome and leaves the session untouched");
 }
+// A writer limit also rolls back and stays the unit's first error, so a refusal
+// that follows a fetch the budget refused (X16) shows as result_limit.
 void expect_stored_failure(File &f, core::ReceiptId id, bool receipt_row = false) {
     const auto r = resolve(f, id);
     require(r.thrown != nullptr, "Stored invalid data throws");
+    require(r.work.transaction == TransactionOutcome::rolled_back &&
+                r.work.error != WorkError::result_limit,
+            "The refusal follows a known rollback, not a writer result limit");
     try {
         std::rethrow_exception(r.thrown);
     } catch (const RetentionFailure &failure) {
@@ -545,10 +555,33 @@ class Api036IntakeTests final : public QObject {
         });
     }
 
+    // 944.18 (V944B-4): a non-RCF1 BLOB of L + 1 bytes is not_recorded, since r5
+    // rule 4 sets no size condition for it; under a unit budget of L no fetch of
+    // it may happen, and the untouched unit commits.
+    void x16OpaqueOverLimitNotRecorded() {
+        check([] {
+            File f;
+            const auto r =
+                commit(f, arrival({.key = "k1", .config = "A", .document = QByteArray(L + 1, 'o')}),
+                       Path::managed);
+            auto limits = fixture::profile();
+            limits.result_value_bytes = L;
+            f.db.reopen(limits);
+            const auto out = resolve(f, r.receipt, true);
+            if (out.thrown)
+                std::rethrow_exception(out.thrown);
+            require(out.value->status == Resolved::not_recorded && !out.value->configuration &&
+                        !out.closed && out.work.transaction == TransactionOutcome::committed &&
+                        out.work.error != WorkError::result_limit,
+                    "The over-L opaque document is not_recorded and never fetched");
+        });
+    }
+
     void x17RecoveryRuleFlagRcf1() {
         check([] {
             File f;
-            const auto a = configuration("A");
+            // An unrelated rule precedes the matching (T, v1).
+            const auto a = configuration("A", {rule("S", "v9"), rule("T", "v1")});
             const auto r = replayed(
                 f, arrival(
                        {.key = "k1", .config = "A", .document = rcf1(a), .rule = Rule{"T", "v1"}}));
@@ -556,19 +589,21 @@ class Api036IntakeTests final : public QObject {
         });
     }
 
+    // r5 rule 1: one rule must carry both the ref and the revision. The split pair
+    // has each value on a different rule.
     void x18RecoveryRuleFlagNoSuchRule_data() {
-        QTest::addColumn<QString>("rule_ref");
-        QTest::addColumn<QString>("version");
-        QTest::newRow("T-only-at-v2") << QString("T") << QString("v2");
-        QTest::newRow("no-T") << QString("U") << QString("v1");
+        QTest::addColumn<int>("rules");
+        QTest::newRow("T-only-at-v2") << 0;
+        QTest::newRow("no-T") << 1;
+        QTest::newRow("split-pair") << 2;
     }
     void x18RecoveryRuleFlagNoSuchRule() {
-        QFETCH(QString, rule_ref);
-        QFETCH(QString, version);
+        QFETCH(int, rules);
         check([&] {
             File f;
-            const auto a =
-                rcf1(configuration("A", {rule(rule_ref.toStdString(), version.toStdString())}));
+            const std::vector<std::vector<core::RuleDefinition>> sets{
+                {rule("T", "v2")}, {rule("U", "v1")}, {rule("T", "v2"), rule("U", "v1")}};
+            const auto a = rcf1(configuration("A", sets[rules]));
             refuse(f, arrival({.key = "k1", .config = "A", .document = a, .rule = Rule{"T", "v1"}}),
                    Path::recovery, Status::conflict);
         });
@@ -581,11 +616,20 @@ class Api036IntakeTests final : public QObject {
         });
     }
 
+    // 944.17: the receipt read runs on every non-throwing path, so a valid RCF1
+    // does not hide the corrupt receipt row.
+    void k01MalformedReceiptRow_data() {
+        QTest::addColumn<bool>("rcf1_document");
+        QTest::newRow("opaque-cfg") << false;
+        QTest::newRow("valid-rcf1") << true;
+    }
     void k01MalformedReceiptRow() {
-        check([] {
+        QFETCH(bool, rcf1_document);
+        check([&] {
             File f;
-            const auto r =
-                commit(f, arrival({.key = "k1", .config = "A", .document = "cfg"}), Path::managed);
+            const auto document = rcf1_document ? rcf1(configuration("A")) : QByteArray("cfg");
+            const auto r = commit(f, arrival({.key = "k1", .config = "A", .document = document}),
+                                  Path::managed);
             corrupt(f, "UPDATE main.subathon_receipts SET actor_id='text' WHERE receipt_id=?",
                     {encode_receipt_uint64(r.receipt.value)});
             expect_stored_failure(f, r.receipt, true);
