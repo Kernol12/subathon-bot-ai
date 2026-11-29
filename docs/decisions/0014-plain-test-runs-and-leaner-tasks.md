@@ -92,7 +92,9 @@ were caused by the procedure.
    and ELF material away from the Codex coordinator at night. The owner's reason: the
    coordinator and the advisor now work unattended well enough that the night rules
    are no longer needed. The advisor runs every 30 minutes at any hour and starts a
-   Claude track for a security-blocked task itself. What depends on the owner being
+   Claude track for a security-blocked task itself. (While the Claude trial of
+   29 November 2026 under "Roles and providers" in the checkpoint stands, the
+   advisor starts no such track.) What depends on the owner being
    present is unchanged: the two digests, and the owner's own word for live steps and
    for a password prompt.
    Until the evening of 30 November 2026 the owner allows five In progress and fifteen

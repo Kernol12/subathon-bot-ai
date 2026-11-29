@@ -211,44 +211,64 @@ running sessions, completed reviews and receipts retain their original models.
 approved this trial with the words "plan yes, switch when ready". While this
 paragraph stands, it replaces the three paragraphs above ("Provider flags", "Roles
 and providers — default restored" and "Codex model") wherever they differ from it.
-Removing this paragraph restores them. The trial starts with the owner's handover
-instruction in the former coordinator's thread. Work that Codex authored before
-that, and reviews completed or running then, stay valid and are not redone.
 
-- **Roles.** The coordinator is the Claude thread listed under "Current coordinator
-  and advisor threads". Claude sessions author, fix, investigate and measure. Codex
-  sessions only review.
+- **Transition.** The owner's handover instruction in the former coordinator's
+  thread stops that thread. The merge of the pull request that added this
+  paragraph, [#936](https://github.com/Kernol12/subathon-bot-ai/pull/936), is the
+  transition. From that merge the thread listed under "Current coordinator and
+  advisor threads" is the coordinator for every rule that names the listed
+  coordinator, under that rule's own conditions, and the former thread no longer
+  is. The new coordinator starts after the merge. Work that Codex authored before
+  the transition, and reviews completed or running at the transition, stay valid
+  and are not redone. "Provider flags" above still applies to a Codex author
+  session that is still running then.
+- **Roles.** The coordinator is a Claude thread. Claude sessions author, fix,
+  investigate and measure. Codex sessions only review.
 - **Reviews.** Tier A keeps its order: a Claude initial review, a Codex
-  verification and a fresh Claude closing review, with the fixes written by a
-  Claude author. Tier B is one Codex review, and the same Codex reviewer re-checks
-  the fixes.
-- **Independence.** Every reviewer is a fresh session. It is neither the
-  coordinator thread nor a session that authored or fixed the work under review.
-  A tier A proof lists under `authors` every session that wrote any part of the
-  stage, including the coordinator thread when it integrated a shared file or
-  resolved a conflict there.
-- **Models.** The coordinator and the Claude authors and reviewers use
-  `claude-opus-5-5`. Tier B reviews use `gpt-6.2-astra` and tier A verifications
-  use `gpt-6.2-sol`. The owner may change
-  the review models after the review-cost test that began on 2026-11-29. Any other
-  provider or model switch needs the owner.
-- **A Codex review that cannot run.** When Codex reports a usage limit, the review
-  waits and other authorized work continues. When a safeguard refuses a Codex
-  review, the coordinator makes no retry or rewording, and the advisor escalates
-  that review to the owner. In neither case does a Claude review replace the Codex
-  review without the owner's own words for that review. The advisor tells the
-  owner of every review that has waited more than five hours.
-- **A Claude step that is refused.** When a Claude safeguard or a permission check
-  refuses an authorized step, the coordinator makes no retry, rewording or
-  workaround and sends the step to no other provider. The advisor escalates it to
-  the owner. The advisor starts no Claude track under step 2 of "Security-blocked
-  tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) during the trial.
-- **A Claude usage limit.** It can stop the coordinator, the authors and the
-  advisor together. In its first pass afterwards the advisor tells the owner from
-  when to when all work was stopped.
-- **Review of the trial.** After three working days the advisor's digest reports
-  the Codex use, the Claude use, the number of stops with their causes and the
+  verification and a Claude closing review, with the fixes written by a Claude
+  author. Tier B is one Codex review.
+- **Independence.** Each new review assignment and each investigation goes to a
+  fresh session that is neither the coordinator thread nor a session that authored
+  or fixed the work under review. In tier B the same reviewer session re-checks
+  the fixes. In tier A the closing review goes to a separate fresh session. A
+  tier A proof lists under `authors` every session that wrote any part of the
+  stage, including the coordinator thread when it wrote part of it.
+- **Models.** Tier B reviews use `gpt-6.2-astra`. Tier A verifications keep
+  `gpt-6.2-sol`, as "Codex model" above says. The owner has named no Claude model.
+  The coordinator thread was created on `claude-opus-5-5`, and the coordinator
+  records the actual provider and model of every author and reviewer session, as
+  before.
+- **A Codex review at a usage limit.** The review waits and other authorized work
+  continues. "Provider usage limits" in [docs/ADVISOR.md](../docs/ADVISOR.md)
+  applies unchanged. The Codex gate stays pending, and this paragraph gives no
+  permission to replace it with a Claude review. If the owner decides otherwise
+  for one tier A review, its proof links that decision in `owner_authorization`;
+  that `tools/workflow.py` accepts such a link grants nothing by itself. The
+  coordinator sends the advisor a note for every Codex review that has waited more
+  than five hours, and the note reaches the owner in the advisor's next digest.
+- **Refused steps.** One rule covers both providers and every role. When a
+  provider's safeguard, approval review or permission check refuses an otherwise
+  authorized step, no session retries it, rewords it, works around it or moves it
+  to another provider or session. The coordinator records the exact step,
+  preserves the evidence and parks the task, as step 1 of "Security-blocked tasks"
+  in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
+  to the owner under its digest rules. A refused step is not a usage limit and is
+  never resumed by the hourly attempt. A refused Codex review leaves its gate
+  pending like one at a usage limit. While the trial stands, this rule takes the
+  place of step 2 of "Security-blocked tasks" and of the sentence in point 2 of
+  [ADR-0014](../docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) by which
+  the advisor starts a Claude track. Those tracks existed to move work from Codex
+  to Claude. Under the trial that work is ordinary Claude work within Claude's
+  safeguards, and no track is started for it.
+- **Review of the trial.** Three working days after the transition the coordinator
+  reports to the owner the Codex use, the Claude use, the number of stops and the
   merges per day. The owner then keeps, changes or ends the trial.
+- **Ending the trial.** Ending it removes this paragraph and the three sentences
+  that point to it: in "Roles" of [the workflow](../docs/AGENT_WORKFLOW.md), at the
+  head of "Security-blocked tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) and in
+  point 2 of ADR-0014. It also lists the coordinator the owner then names. The
+  three paragraphs above then apply again in full. The other edits of #936 hold
+  with either provider and stay.
 
 ## Working rules from the owner (2026-11-15)
 
