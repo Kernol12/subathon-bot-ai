@@ -429,7 +429,7 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
 
     add_executable(server_storage_021_stage1_negative
         storage_021/negative_tests.cpp storage_021/v23_negative_fixture.cpp
-        storage_021/fake_ops02_update_hold.cpp
+        storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         "${PROJECT_SOURCE_DIR}/server/src/sqlite_v23_rebuild.cpp")
     target_compile_definitions(server_storage_021_stage1_negative PRIVATE
         SUBATHON_V23_NEGATIVE_FIXTURE)
@@ -438,6 +438,22 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
     target_link_libraries(server_storage_021_stage1_negative PRIVATE
         subathon_sqlite_v23_rebuild_support Qt6::Sql Qt6::Test)
     subathon_target_options(server_storage_021_stage1_negative)
+    # Standalone witnesses: the typed copy comparison, and spill evidence that
+    # requires the hosted SQLite 3.53.4 engine (label storage-021-hosted).
+    add_executable(server_storage_021_typed_copy storage_021/witnesses/typed_copy_witness.cpp
+        storage_021/witnesses/typed_copy_witness_access.cpp)
+    add_executable(server_storage_021_spill_evidence storage_021/witnesses/spill_evidence.cpp)
+    foreach(witness server_storage_021_typed_copy server_storage_021_spill_evidence)
+        target_include_directories(${witness} PRIVATE
+            "${PROJECT_SOURCE_DIR}/server/src/v23_executor")
+        target_link_libraries(${witness} PRIVATE subathon_sqlite_v23_rebuild_support Qt6::Sql)
+        subathon_target_options(${witness})
+    endforeach()
+    add_test(NAME storage-021.typed-copy COMMAND server_storage_021_typed_copy)
+    add_test(NAME storage-021.spill-evidence COMMAND server_storage_021_spill_evidence)
+    set_tests_properties(storage-021.typed-copy PROPERTIES LABELS "storage-021" TIMEOUT 60)
+    set_tests_properties(storage-021.spill-evidence PROPERTIES
+        LABELS "storage-021-hosted" TIMEOUT 60)
     set(storage_021_donors "${CMAKE_CURRENT_BINARY_DIR}/storage-021-donors")
     add_test(NAME storage-021.donor-setup COMMAND bash -ec
         "mkdir -- \"\$1\" && exec \"\$2\" --assemble \"\$1\"" --

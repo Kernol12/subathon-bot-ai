@@ -5,7 +5,7 @@ class QSqlDatabase;
 
 namespace subathon::server::detail::testing {
 
-// Linked solely into the disposable negative fixture target.
+// Linked solely into the disposable typed-copy witness target.
 void require_v23_typed_fixture_copy_match(const QSqlDatabase &database);
 
 } // namespace subathon::server::detail::testing
