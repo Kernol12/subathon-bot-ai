@@ -200,7 +200,7 @@ struct HeldItem {
     std::optional<chain::ChainKey> chain; // Absent for a first unit without a roots row.
     std::optional<core::ReceiptId> receipt;
     HoldReason reason;
-    std::vector<Offer> offers;
+    std::vector<Offer> offers; // In Offer declaration order.
     std::string attempt_unit;
     std::vector<std::string> pending_events; // Held pending work by ordinal (§6 step 2).
 };

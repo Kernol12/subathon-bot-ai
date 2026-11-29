@@ -38,7 +38,7 @@ bool x1_partly_performed(const ChainRows &r) {
                                         [](auto &x) { return x.occurrence.occurrence == "O1-R"; });
     if (o == r.occurrences.end() || o->disposition != OccurrenceDisposition::admitted || !o->event)
         return false;
-    // The referenced event row carries O1-R's milestone cause (contract l.44; V776T-15).
+    // The referenced event row carries O1-R's milestone cause (contract l.59; V776T-15).
     const auto e =
         std::ranges::find_if(r.events, [&](auto &x) { return x.event.binding.event == *o->event; });
     if (e == r.events.end() || e->event.binding.cause != chain::ChainCause{o->occurrence})
@@ -48,6 +48,12 @@ bool x1_partly_performed(const ChainRows &r) {
     });
     return u != r.units.end() && u->pass && u->pass->rules.size() == 1 &&
            u->pass->rules.at(0).accepted.size() == 1;
+}
+// A closure of `kind` for `attempt`, carrying the operator decision's ref (C776T-1).
+bool decided(const ChainRows &r, const std::string &attempt, ClosureKind kind) {
+    return std::ranges::any_of(r.closures, [&](auto &c) {
+        return c.unit == attempt && c.kind == kind && c.decision == operator_decision.decision_ref;
+    });
 }
 bool has(const std::vector<Audit> &a, AuditKind k) {
     return std::ranges::any_of(a, [&](const auto &x) { return x.kind == k; });
@@ -145,11 +151,17 @@ class RulesChainState : public QObject {
                 CHAIN_OK(s.host->resume(held.at(0).attempt_unit, operator_decision));
                 s.run();
                 QCOMPARE(s.credit(e1), 5);
+                QVERIFY(decided(s.rows("R"), held.at(0).attempt_unit, ClosureKind::resumed));
+                QVERIFY(has(s.host->audits(), AuditKind::decision));
             } else {
                 const std::vector keys{s.key("R")};
                 CHAIN_OK(s.host->end_chains(keys, operator_decision));
                 QCOMPARE(s.credit(e1), 0);
-                QVERIFY(s.rows("R").terminal);
+                const auto r = s.rows("R");
+                QVERIFY(r.terminal && decided(r, held.at(0).attempt_unit, ClosureKind::abandoned));
+                QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::operator_end &&
+                        r.ends.at(0).decision == operator_decision.decision_ref);
+                QVERIFY(has(s.host->audits(), AuditKind::decision));
             }
             QCOMPARE(s.credit("R"), 9);
         }
@@ -656,6 +668,7 @@ class RulesChainState : public QObject {
         QCOMPARE(s.credit("R"), 5000);
         QVERIFY(count(r.closures, [](auto &c) { return c.kind == ClosureKind::resumed; }) == 1 &&
                 r.units.size() == 1);
+        QVERIFY(decided(r, attempt, ClosureKind::resumed));
     }
     void c29ResetCancelsAdmittedUnpassedOccurrence() {
         Scenario s;
@@ -668,6 +681,7 @@ class RulesChainState : public QObject {
         const auto x1 = s.event("R", 1);
         CHAIN_OK(s.reset({"M1"}, "r1"));
         expect_cancellation_unit(s.rows("R"), x1, m1_rule);
+        QVERIFY(has(s.host->audits(), AuditKind::reset_cancellation));
         s.arrive("R2", milestones());
         stage(s, "R2", {"M1"});
         QVERIFY(s.step().outcome == TurnOutcome::committed);
@@ -740,6 +754,7 @@ class RulesChainState : public QObject {
                     r.ends.at(0).decision == "decision-1");
             QCOMPARE(s.credit(root), 5000);
         }
+        QVERIFY(has(s.host->audits(), AuditKind::decision));
     }
     void c32FullyCancelledEarlierOccurrenceDoesNotBlock() {
         Scenario s;
@@ -975,9 +990,7 @@ class RulesChainState : public QObject {
         QVERIFY(s.step().outcome == TurnOutcome::stopped); // the fault was consumed: fail-closed
         CHAIN_OK(s.restart());
         const auto r = s.rows("R");
-        QVERIFY(std::ranges::any_of(r.closures, [&](auto &c) {
-            return c.unit == held.at(0).attempt_unit && c.kind == ClosureKind::abandoned;
-        }));
+        QVERIFY(decided(r, held.at(0).attempt_unit, ClosureKind::abandoned));
         expect_cancellation_unit(r, x1, m1_rule);
         QVERIFY(r.ends.empty());
         s.group("O3-R", GroupState::released);
