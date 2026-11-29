@@ -270,8 +270,12 @@ and providers — default restored" and "Codex model") wherever they differ from
   that point to it: in "Roles" of [the workflow](../docs/AGENT_WORKFLOW.md), at the
   head of "Security-blocked tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) and in
   point 2 of ADR-0014. It also lists the coordinator the owner then names. The
-  three paragraphs above then apply again in full. The other edits of #936 hold
-  with either provider and stay.
+  three paragraphs above then apply again in full. Before removing the trial
+  paragraph, carry forward the stop in each still-open escalation for a step
+  refused during the trial. Keep the exact refused step stopped across sessions,
+  providers, Claude tracks and Junie runs. Record the owner's disposition before
+  returning a task to Ready, and resume only work that can proceed without
+  repeating or working around the refused step. Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
 
