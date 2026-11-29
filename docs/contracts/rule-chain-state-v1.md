@@ -46,6 +46,7 @@ point proposed by #872 in PR #941 at `f0446bfa`. Contract only: no SQL, tests or
 33. [R776-20] "Already performed" correlates by milestone_ref (§6).
 34. [R776-21] Restored: the cutoff notice key, the cutoff and unit FKs, depth = parent + 1, and in-process `outcome_unknown` handling.
 35. [R776-22] At most 299 lines; edge detail lives in the example rows.
+36. [776.20 = A] Recovery review lists the held chains and their pending work. After clearance the held child passes run once, in committed unit order (776.13); nothing runs silently (§6, C25).
 
 ## 1. State owners today
 
@@ -210,7 +211,8 @@ Nothing is written after commit.
 Startup finishes before any queue turn:
 1. vN is recognized (R1) and inspection reports current. Otherwise the host refuses and writes nothing.
 2. A restore marker without a clearance holds generation and outbound dispatch in every chain [29]. Intake and
-   each root's first unit (its own credit) continue; children are admitted but not run (C19).
+   each root's first unit (its own credit) continue; children are admitted but not run (C19). Recovery review lists
+   the held chains and their pending work; after clearance they run once, in committed unit order [36].
 3. Only non-terminal chains with runnable work are opened [13]. A chain is terminal when
    it has an abandoned closure, or when every event has its pass unit, every group of its
    source units has an occurrence row and no attempt is open. Held chains stay closed [19].
@@ -275,6 +277,7 @@ r3 G1–G10 names are reused; D/N is the limit and d/n the observed value. Each 
 | C22 · Startup scope | `active_roots` 1: a terminal chain, a chain held on Review group O, and a new root; O released while the new root is open; then the new root becomes terminal | Neither stored chain opens; the new root takes the slot. The held chain's reopen gets `capacity_hold` and succeeds on retry after the slot frees. A ceiling crossing gives one notice and refuses nothing |
 | C23 · Child modifier | Root R (60 s award) activates M ×2 for subsequent events and emits E1; E1's rule awards 60 s; no cap | R credited 60000 ms (its arrival context has no M). E1's receipt carries its admission context with M: 120000 ms |
 | C24 · First-unit crash | Receipt K's first attempt open, no roots row; restart; then Resume, or Record without credit | Selected by receipt; held; not `VerifiedNew`; End chain not offered. Resume: credit applied once. Record without credit: receipt kept, no operation, no root |
+| C25 · Restore then clearance | Marker without clearance; receipt K arrives, root R_K credits 60 s and emits E1 and E2 with a chat job; then Recovery review clears the marker | Before clearance: R_K credited 60000 ms once, E1 and E2 present but inert, no job dispatched, both listed in Recovery review. After clearance: E1 then E2 run once each, in committed unit order, and the job dispatches once |
 
 ## 8. Boundary
 
