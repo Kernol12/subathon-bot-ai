@@ -100,7 +100,7 @@ CREATE TABLE subathon_rate_sync_publication_occurrences(
 | Step digest | `add365e2e34bca62754db656035a1f0599365809f292bb8fea4a8ea9a5bb8f3a` |
 | Prefix | `de2ac39f12d110fc9d2f1cb8ac61ea23b812c735118e41aef3491573d259dbc7` |
 | Manifest budget [02.1] | The step adds 1,929 UTF-8 bytes over the v23 projection. The advance limits are listed under Catalog advance and extension point |
-| Entry point [872.4; 02.1] | A private, compiled, guarded, additive advance from an exactly authenticated head of v23 or above, run by the migration runner with the full compiled v1–v24 manifest |
+| Entry point [872.4; 02.1; 02.8] | A private, compiled, guarded, additive advance that admits an exactly authenticated head from v23 up to the compiled head (the compiled head itself is verified only), run by the migration runner with the full compiled v1–v24 manifest |
 | Extension point [872.4; 02.4] | `sqlite_successor_catalog()`, specified under Catalog advance and extension point |
 | Recognition [872.4, 872.6; M8] | Authenticated heads are exactly {22, 23} plus each entry version. The writer's recognition budget is unchanged at 12/187/1322 and 634/7334/693858; v24 charges 10/187/1009 and 328/3747/352983 |
 | Exact plan dispatch [872.6] | Exact authenticated set {23, 24}, never `>= 23`. Unknown or forged heads refuse typed with no fallback |
@@ -110,7 +110,7 @@ CREATE TABLE subathon_rate_sync_publication_occurrences(
 
 ## Catalog advance and extension point
 
-**Path [02.1].** The advance uses the runner and preflight path, with the full compiled v1–v24 manifest. It is built like #609's `compile_v23` (`sqlite_v23_rebuild.cpp:43–84`): the compiled v1–v22 manifest (`clock_checkpoint_manifest()`), the sealed v23 step, then each successor entry. The existing migration runner (`sqlite_migrations.cpp:238–299`) executes it under a successor guard. As in the clock advance, the compiled manifest replaces any supplied manifest. The guard admits exactly one authenticated head of v23 or above, below the compiled head. The clock guard's v21 predecessor rule is not reused. Writer recognition keeps its literal-digest path (`sqlite_writer.cpp:540–567`), which skips preflight, and derives its expected chain from the same compiled list.
+**Path [02.1].** The advance uses the runner and preflight path, with the full compiled v1–v24 manifest. It is built like #609's `compile_v23` (`sqlite_v23_rebuild.cpp:43–84`): the compiled v1–v22 manifest (`clock_checkpoint_manifest()`), the sealed v23 step, then each successor entry. The existing migration runner (`sqlite_migrations.cpp:238–299`) executes it under a successor guard. As in the clock advance, the compiled manifest replaces any supplied manifest. The guard admits an exactly authenticated head from v23 up to the compiled head. It applies the missing entries above a lower head, and only verifies the compiled head itself [02.8]. The clock guard's v21 predecessor rule is not reused. Writer recognition keeps its literal-digest path (`sqlite_writer.cpp:540–567`), which skips preflight, and derives its expected chain from the same compiled list.
 
 **Preflight limits [02.1].** These are the advance's `MigrationLimits` for the v1–v24 manifest. The implementation seals each value at its measured requirement.
 
@@ -134,7 +134,13 @@ Preflight's fixed checks also apply: catalog format 1; store identity; starting 
 - the head is forged or unauthenticated (`catalog_mismatch`), or is newer than the list (`unsupported_version`);
 - the head is below v23 (`unsupported_version`). v22 → v23 stays with #609's rebuild owner.
 
-A head already at the compiled version is verified without reapplying anything.
+At the compiled head the advance verifies and applies nothing (`applied` 0) [02.8].
+
+**No clock-only steps [02.7].** The successor guard runs none of the guarded runner's clock behaviours. It skips the clock predecessor inspection and its ledger (`sqlite_migrations.cpp:307–333`), and it skips the empty-checkpoint check (`post_empty`, `:23–25`, `:274–275`). Populated v23 stores keep every row byte-for-byte, including clock checkpoint and evidence rows. It does not set the clock `verified_advance` flag (`:277–278`), so the writer never sets the literal `{22, none}` (`sqlite_writer.cpp:1210–1217`).
+
+**Writer after a committed advance [02.7].** The writer closes its connection after the commit, as the v23 retire path does (`sqlite_writer.cpp:1239–1240`), and releases its lease without setting `stopping_`. The completion reports the committed result. The owner then reopens through the normal authenticated `open()` (R1), which re-verifies the catalog, so no derived in-memory state survives. `open()` refuses only a stopping, already-open, wrong-thread or invalid-option writer (`:946–953`). Work queued behind the advance fails typed as unavailable, because `execute_work` requires an open connection. A committed result with an error keeps the existing stop-and-close path.
+
+**Advance controls [02.7].** (1) A populated v23 store with clock checkpoint and evidence rows advances to v24 and keeps those rows byte-equal. (2) After the advance completes, the same process reopens the same `SqliteWriter`. It verifies head 24, admits the {23, 24} plan gate (R3) and refuses clock staging (R2). The writer is never observed at `{22, none}`.
 
 **Capability sets [C4].** Capability sets, such as the valuation-column heads {23, 24}, are exact literal sets next to their consumer. A later entry appends its own version in its own change (777 F3). Ranges are never used.
 
@@ -229,6 +235,8 @@ These items answer the Tier A initial review on PR #941, findings R872-1 to R872
 - **02.4 / R872-4** — The `compile_v23` recompute-and-compare rule is stated for every entry. Refusal happens at runtime, at list compilation, with no compile-time claim. `kind` is removed until a rebuild step needs it.
 - **02.5 / R872-5** — Restored: the codec stage "reviews the typed decision/occurrence codecs and reader dispatch together".
 - **02.6 / R872-6** — `server/dev/main.cpp` is named in the census as covered by R1 and R4.
+- **02.7 / R872-7, advisor [872.12](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7260050475)** — The successor guard runs none of the guarded runner's clock-only steps: no clock predecessor inspection, no empty-checkpoint check, no `verified_advance` → `{22, none}`. Populated clock rows are kept. After a committed advance the writer closes, and the owner reopens through the normal authenticated open path, as the advisor prefers. The lifecycle permits this: `close()` leaves `stopping_` unset, and `open()` admits a closed writer. Two advance controls are added. Class audit in `rebind-correction-02.md`.
+- **02.8 / R872-8** — One wording for the admitted head: from v23 up to the compiled head; the compiled head itself is verified only.
 
 ## Review packet
 
@@ -245,7 +253,7 @@ probe results.
 | [`docs/contracts/rate-sync-publication-logic-v1.md`](rate-sync-publication-logic-v1.md) (reviewed logical contract, tracked) | `2b34d7869b5b8f4dfb1f4de71cd634e7fee142d1f0ece9bae53621ca8a77eeb1` |
 | `probe/recognition-budget-output.txt` | `29cdda80c6c02d74723d99e821e88d8cfe562ee854937b5b68a41415c5dbe3a2` |
 | `probe/digest-output.txt` | `afc19a3e828e438cb04ad2ca9826d3d1c446f0d79c665694c60e891a1e50f016` |
-| `rebind-correction-02.md` | `2875b2e9efb1eb708748a29f9748f1c5e118a5597bdc41000457b75819620c1f` |
+| `rebind-correction-02.md` | `8e350d745036e2a2a4daf24f8dcd35449853046967ab2c739e98f284314fde51` |
 | `probe/advance-limits-output.txt` | `3d42b576a4349a6d85d0bb8c56b837a44496e991e9a07395ca9daa98e4273b80` |
 | `probe/probe-output.txt` | `b7548348b9f848642628d73115d76c51cb457bc89f4ac19f86fdbd6a3f239594` |
 
