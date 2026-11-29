@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// RULES-007 scenario fixture: a disposable real SQLite store at the shipped v21
+// predecessor, advanced to vN by the test body through RULES-007's own entry.
+// Restart closes the host and the writer and reopens both on the same file.
+#include "fakes.hpp"
+
+#include <QFile>
+#include <QTemporaryDir>
+#include <subathon/server/receipt_intake.hpp>
+#include <subathon/server/sqlite_receipts.hpp>
+#include <subathon/server/sqlite_retained_context.hpp>
+#include <subathon/server/testing/rule_chain_state_access.hpp>
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
+
+namespace rules_007 {
+using subathon::server::rule_chain_state::testing::Corruption;
+namespace faults = subathon::server::testing;
+using Kind = core::RuleTriggerKind;
+using Actions = std::vector<core::RuleActionDefinition>;
+
+inline const char *name(ChainRefusal r) {
+    static const char *names[] = {"none", "not_implemented", "conflict", "resource_limit",
+                                  "history_unavailable", "capacity_hold", "unavailable",
+                                  "unsupported_version", "invalid_manifest", "not_offered"};
+    return names[int(r)];
+}
+// Every scenario's first RULES-007 call; in the tests stage it stops at not_implemented.
+#define CHAIN_OK(expr)                                                                             \
+    do {                                                                                           \
+        const auto chain_result_ = (expr);                                                         \
+        QVERIFY2(chain_result_ == ChainRefusal::none,                                              \
+                 qPrintable(QString("first stop: %1").arg(::rules_007::name(chain_result_))));    \
+    } while (false)
+
+inline core::RuleActionDefinition spawn(std::string id, std::string event) {
+    return {std::move(id), "v1", core::RuleNamedEvent{std::move(event), {}}};
+}
+inline core::RuleActionDefinition add(std::string id, std::int64_t ms) {
+    return {std::move(id), "v1",
+            core::RuleDeltaAction{core::RuleDeltaUnit::milliseconds, "main",
+                                  core::RuleFixedDelta{std::to_string(ms)}}};
+}
+inline core::RuleActionDefinition activate(std::string id, std::string modifier) {
+    return {std::move(id), "v1",
+            core::RuleActivateModifier{std::move(modifier), core::ModifierTriggerTiming::subsequent_only}};
+}
+inline core::RuleActionDefinition chat(std::string id) {
+    return {std::move(id), "v1", core::RuleChatAction{"route", core::RuleChatSender::bot, "tpl", {}}};
+}
+// An empty `on` is unconditional; otherwise named_event or milestone_completion match it.
+inline core::RuleDefinition rule(std::string ref, Kind kind, std::string on, Actions actions) {
+    core::RuleCondition condition;
+    if (!on.empty())
+        condition.push_back(core::RulePredicate{core::RuleComparison<core::RuleText, core::RuleEquality>{
+            {kind == Kind::named_event ? core::RuleTextField::event_name : core::RuleTextField::milestone_ref,
+             std::move(on)},
+            core::RuleEquality::equal}});
+    return {ref, "v1", ref, {}, true, 0, {}, {}, {}, {{kind, std::move(condition)}}, std::move(actions)};
+}
+inline RootCapture configure(core::RuleGenerationLimits limits, std::vector<core::RuleDefinition> rules,
+                             std::string author = "author") {
+    const auto count = rules.size();
+    return {core::validate_rule_configuration({"cfg", limits, std::move(rules)}),
+            std::vector<std::string>(count, std::move(author))};
+}
+
+class Scenario {
+  public:
+    FakeSuccessorCatalog successor;
+    FakeArrivals arrivals;
+    FakeActions actions;
+    FakeMilestones milestones;
+    ChainStoreLimits limits;
+    std::unique_ptr<SqliteWriter> writer;
+    std::unique_ptr<RuleChainHost> host;
+
+    explicit Scenario(ChainStoreLimits l = {}) : limits(l) {
+        require(dir_.isValid(), "Disposable store directory");
+        open();
+        const auto r = migrate(*writer, MigrationMode::advance, FakeSuccessorCatalog::predecessor());
+        require(r.reason == MigrationReason::none && r.report,
+                QString("Shipped v21 predecessor store: reason %1, work error %2")
+                    .arg(int(r.reason)).arg(int(r.work.error)));
+        // Receipt arrivals reference these retained documents ("cfg", "ctx").
+        normal(qt_test_support::run_work(*writer, [](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            SqliteRetainedContextStore retained(session);
+            require(retained.retain({{RetainedKind::configuration, "cfg"}, "configuration", {}}) ==
+                            RetainDisposition::inserted &&
+                        retained.retain({{RetainedKind::arrival_context, "ctx"}, "arrival",
+                                         ConfigurationReference{"cfg"}}) == RetainDisposition::inserted,
+                    "Retained arrival documents");
+            session.commit();
+            return QVariant(1);
+        }, 10000));
+    }
+    QString path() const { return dir_.filePath("store.sqlite"); }
+    chain::ChainKey key(const std::string &root) const { return {"I", root}; }
+
+    // §3.4 then §6: every example starts at vN.
+    ChainRefusal vn() {
+        make();
+        const auto advanced = host->advance(successor);
+        return advanced == ChainRefusal::none ? host->start() : advanced;
+    }
+    ChainRefusal restart(std::optional<ChainStoreLimits> l = {}) {
+        host.reset();
+        writer.reset();
+        if (l)
+            limits = *l;
+        open();
+        make();
+        return host->start();
+    }
+    // Close, then copy the store file (OPS-02 backup and restore, C20).
+    void copy_store(const QString &from, const QString &to) {
+        host.reset();
+        writer.reset();
+        QFile::remove(to);
+        require(QFile::copy(from, to), "Store file copied");
+        open();
+    }
+
+    core::ReceiptId arrive(const std::string &root, const RootCapture &capture, bool resolves = true,
+                           const std::string &provider = "twitch") {
+        core::ReceiptInput input{{{provider, "account"}, "event", "id-" + root.substr(0, 64)},
+                                 {"cheer", 1, {}, {}, {}, {}, {}, {}},
+                                 {1000, "connection", "cfg", "ctx"}};
+        core::ReceiptId id{0};
+        normal(qt_test_support::run_work(*writer, [&](SqliteWorkContext ctx) {
+            SqliteReceiptRepository repository(ctx);
+            id = ReceiptIntake(repository).ingest(input).receipt_id;
+            return QVariant(1);
+        }, 10000));
+        arrivals.seeds.push_back({{id, root, "normalized-" + root.substr(0, 64), Kind::cheer,
+                                   {core::RuleCount{core::RuleCountField::bits, 100}}},
+                                  resolves ? std::optional{capture} : std::nullopt});
+        arrivals.active.emplace(capture);
+        return id;
+    }
+    Turn step() { return host->step(); }
+    std::vector<Turn> run() {
+        std::vector<Turn> turns;
+        for (int i = 0; i < 4096; ++i) {
+            auto turn = host->step();
+            if (turn.outcome == TurnOutcome::idle || turn.outcome == TurnOutcome::stopped)
+                return turns;
+            turns.push_back(std::move(turn));
+        }
+        require(false, "Turns drain within 4096 steps");
+        return turns;
+    }
+    ChainRows rows(const std::string &root) const {
+        auto found = host->rows(key(root));
+        require(found.has_value(), "Chain rows are readable");
+        return *found;
+    }
+    std::string event(const std::string &root, std::size_t ordinal) const {
+        return rows(root).events.at(ordinal).event.binding.event;
+    }
+    std::int64_t credit(const std::string &event) {
+        return scalar("SELECT COALESCE(SUM(ms),0) FROM rules007_effects WHERE event=?",
+                      {QByteArray::fromStdString(event)});
+    }
+    qint64 scalar(const QString &sql, const QList<QVariant> &bindings = {}) {
+        qint64 value = 0;
+        normal(qt_test_support::run_work(*writer, [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            const auto rows = session.execute({sql, bindings});
+            value = rows.isEmpty() ? 0 : rows.at(0).at(0).toLongLong();
+            session.commit();
+            return QVariant(1);
+        }, 10000));
+        return value;
+    }
+    void group(const std::string &occurrence, GroupState state) {
+        (void)scalar("UPDATE rules007_groups SET state=? WHERE occurrence=? RETURNING 1",
+                     {int(state), QByteArray::fromStdString(occurrence)});
+    }
+    void expire(const std::string &modifier) {
+        (void)scalar("UPDATE rules007_modifiers SET active=0 WHERE name=? RETURNING 1",
+                     {QByteArray::fromStdString(modifier)});
+    }
+    void lose_commit_ack() { fault(faults::WorkControlFault::lose_next_commit_ack); }
+    // The next unit fails inside its transaction and the rollback ack is lost:
+    // the attempt row stays open with no unit and no closure, as after a crash.
+    void crash_next_unit() {
+        actions.fail_next = true;
+        fault(faults::WorkControlFault::lose_next_rollback_ack);
+    }
+    ChainRefusal corrupt(const std::string &root, const std::string &anchor, Corruption c) {
+        return subathon::server::rule_chain_state::testing::ChainStoreAccess::apply(*writer, key(root), anchor, c);
+    }
+    ChainRefusal reset(std::vector<std::string> milestones_, const std::string &ref, bool replay = false) {
+        for (const auto &m : milestones_)
+            (void)scalar("UPDATE rules007_groups SET state=? WHERE milestone=? AND state<>? RETURNING 1",
+                         {int(GroupState::reset), QByteArray::fromStdString(m), int(GroupState::released)});
+        return FakeResetOwner::reset(*host, {std::move(milestones_), ref, {"reset-" + ref, "operator"}, replay});
+    }
+
+  private:
+    QTemporaryDir dir_;
+    void open() {
+        writer = std::make_unique<SqliteWriter>();
+        StorageLimits budget;
+        budget.statements_per_batch = 16384;
+        budget.statement_utf8_bytes = 4 * 1024 * 1024;
+        budget.bound_value_bytes = 32 * 1024 * 1024; // As the shipped full-catalog fixtures.
+        budget.result_rows = 65536;
+        budget.result_value_bytes = 32 * 1024 * 1024;
+        require(writer->open(path(), budget) == StorageError::none, "Writer opens the store");
+    }
+    void make() {
+        host = std::make_unique<RuleChainHost>(*writer, "I", HostPorts{arrivals, actions, milestones}, limits);
+    }
+    void fault(faults::WorkControlFault f) {
+        require(faults::SqliteWriterWorkAccess::inject_next_control_ack_loss(*writer, f) ==
+                    StorageError::none, "Fault installed");
+    }
+    static void normal(const SqliteWorkResult &r) {
+        require(r.transaction == TransactionOutcome::committed && r.error == WorkError::none,
+                "Fixture work commits");
+    }
+};
+
+// C776-1: a cancellation unit carries the anchor's own internal receipt and an
+// operation, has a fresh attempt, and is linked from _cancellations as applied.
+inline void expect_cancellation_unit(const ChainRows &r, const std::string &event) {
+    const auto ev = std::ranges::find_if(r.events, [&](const auto &e) { return e.event.binding.event == event; });
+    const auto c = std::ranges::find_if(r.cancellations, [&](const auto &x) {
+        return x.event == event && x.kind == CancellationKind::applied;
+    });
+    require(ev != r.events.end() && c != r.cancellations.end() && c->unit, "_cancellations applied row");
+    const auto u = std::ranges::find_if(r.units, [&](const auto &x) { return x.unit == *c->unit; });
+    require(u != r.units.end() && u->anchor == event && u->purpose == chain::UnitPurpose::event_pass &&
+                u->receipt == ev->receipt && !u->operation_ref.empty(),
+            "Cancellation unit: anchor receipt and operation");
+    require(std::ranges::any_of(r.attempts, [&](const auto &a) { return a.unit == u->unit; }),
+            "Fresh attempt for the cancellation unit");
+    const auto stops = u->pass && std::ranges::all_of(u->pass->rules, [](const auto &rule) {
+        return rule.accepted.empty() && (!rule.stop || (rule.stop->position == 0 &&
+            rule.stop->refusal == core::RuleActionRefusal::handler_refusal && rule.stop->detail &&
+            rule.stop->detail->opaque_reason == "reset_cancelled"));
+    });
+    require(stops, "Cancellation pass stops every selected rule with reset_cancelled");
+}
+inline std::size_t count(const auto &range, auto predicate) {
+    return std::size_t(std::ranges::count_if(range, predicate));
+}
+} // namespace rules_007
