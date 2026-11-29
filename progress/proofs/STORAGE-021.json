@@ -1,0 +1,293 @@
+{
+  "version": 1,
+  "task_id": "STORAGE-021",
+  "issue": {
+    "repository": "Kernol12/subathon-bot-ai",
+    "number": 609
+  },
+  "kind": "implementation",
+  "brief": "docs/tasks/EPIC-009/STORAGE-021.md",
+  "evidence": [
+    "https://github.com/Kernol12/subathon-bot-ai/issues/609",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/609#issuecomment-7255782699",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7245295619",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7245380725",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7245417278",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7246335497",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7247410265",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7248086785",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255697871",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255722478",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255724612",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255726560",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255756792",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255759339",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255761471",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255763674",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255767625",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255770415",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255773205",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255775312",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255944217",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255961233"
+  ],
+  "limitations": [
+    "Planned prerequisite exposed by RATECONTRACT-002: existing plan CHECKs/FKs and writer PRAGMA allowlist do not supply a proven safe parent rebuild. No approved contract/baseline/red/implementation yet.",
+    "The spill witness storage-021.spill-evidence needs SQLite 3.53.4. It runs under the hosted label storage-021-hosted and is red on local engines.",
+    "The known intentional red storage-003-writer w1RuntimeRecipeDenials is deferred to #834.",
+    "Receipts without a concrete reviewer identity, and re-checks or closings without a same-revision approved verification, are listed as evidence only.",
+    "The proof commit requires current-head CI."
+  ],
+  "verification": {},
+  "review": null,
+  "workflow": {
+    "required_stages": [
+      "tests",
+      "implementation"
+    ],
+    "stages": {
+      "tests": {
+        "authors": [
+          "git:Kernol12",
+          "codex:coordinator",
+          "claude:mcp:launch:001f702b91ec564d21758375950a735d8dcc45aebec1d600ac4b5e51675f8fb8"
+        ],
+        "revision": "e1d71b06208efbb6b61fc6ac37e24eff932b7cb2",
+        "paths": [
+          ".github/workflows/ci.yml",
+          "tests/qt/CMakeLists.txt",
+          "tests/qt/storage_003/CMakeLists.txt",
+          "tests/qt/storage_021/bounds_tests.cpp",
+          "tests/qt/storage_021/control_tests.cpp",
+          "tests/qt/storage_021/donor_pins.hpp",
+          "tests/qt/storage_021/fake_ops02_update_hold.cpp",
+          "tests/qt/storage_021/fake_ops02_update_hold.hpp",
+          "tests/qt/storage_021/link_baseline.cpp",
+          "tests/qt/storage_021/negative_tests.cpp",
+          "tests/qt/storage_021/owner_checks.hpp",
+          "tests/qt/storage_021/v23_inspection_fixture.cpp",
+          "tests/qt/storage_021/v23_inspection_fixture.hpp",
+          "tests/qt/storage_021/v23_negative_fixture.cpp",
+          "tests/qt/storage_021/v23_negative_fixture.hpp",
+          "tests/qt/storage_021/witnesses/spill_evidence.cpp",
+          "tests/qt/storage_021/witnesses/typed_copy_fixture.inc",
+          "tests/qt/storage_021/witnesses/typed_copy_witness.cpp",
+          "tests/qt/storage_021/witnesses/typed_copy_witness_access.cpp",
+          "tests/qt/storage_021/witnesses/typed_copy_witness_access.hpp",
+          "tools/binary_closures/sqlite-reference-capture-debug.json"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:7ef1a31d-188e-4de3-9499-79478736bfc3",
+            "revision": "44fdadde5b2476a357a9fcc2c10c5722bbff0782",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7246335497",
+            "findings": [
+              "T21-I1",
+              "T21-I2",
+              "T21-I3",
+              "T21-I4",
+              "T21-I5",
+              "T21-I6",
+              "T21-I7"
+            ],
+            "blocking_findings": [
+              "T21-I1",
+              "T21-I2",
+              "T21-I3"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:/root/verify609tests",
+            "revision": "ff8f53bf6d4cbe3d3a593a7f0801b2d0f34a0b1b",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255697871",
+            "findings": [
+              "T21-V1",
+              "T21-V2"
+            ],
+            "blocking_findings": [
+              "T21-V1",
+              "T21-V2"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a224c5-9577-7113-9a2f-f69cc618af22",
+            "revision": "ff8f53bf6d4cbe3d3a593a7f0801b2d0f34a0b1b",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255722478",
+            "findings": [
+              "T21-V2"
+            ],
+            "blocking_findings": [
+              "T21-V2"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2254c-e064-7b31-9025-b5b742ca98dc",
+            "revision": "7a0eed4d66ec35857d41a96d51d4139525684de3",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255767625",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:thread:delegated-task:command%3Amcp%3A100dc7d8-6462-437f-8c5b-98e9de208284%3Adelegate-task%3A22df66b9-1328-45ea-8491-0ad9775b8044",
+            "revision": "e1d71b06208efbb6b61fc6ac37e24eff932b7cb2",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255944217",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:53113d0f-4026-4f9e-9e88-849b6eda283f",
+            "revision": "e1d71b06208efbb6b61fc6ac37e24eff932b7cb2",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255961233",
+            "findings": [],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "authors": [
+          "git:Kernol12",
+          "codex:coordinator",
+          "claude:mcp:launch:001f702b91ec564d21758375950a735d8dcc45aebec1d600ac4b5e51675f8fb8"
+        ],
+        "revision": "e1d71b06208efbb6b61fc6ac37e24eff932b7cb2",
+        "paths": [
+          "CMakeLists.txt",
+          "server/CMakeLists.txt",
+          "server/include/subathon/server/sqlite_application_bundle.hpp",
+          "server/include/subathon/server/sqlite_application_holds.hpp",
+          "server/include/subathon/server/sqlite_application_plans.hpp",
+          "server/include/subathon/server/sqlite_migration_manifest.hpp",
+          "server/include/subathon/server/sqlite_reference_capture.hpp",
+          "server/include/subathon/server/sqlite_writer.hpp",
+          "server/src/reference_enum_internal.hpp",
+          "server/src/sqlite_application_bundle.cpp",
+          "server/src/sqlite_application_bundle_access.hpp",
+          "server/src/sqlite_application_holds.cpp",
+          "server/src/sqlite_application_plans.cpp",
+          "server/src/sqlite_catalog_inspection.cpp",
+          "server/src/sqlite_catalog_inspection.hpp",
+          "server/src/sqlite_clock_checkpoint.cpp",
+          "server/src/sqlite_connection.hpp",
+          "server/src/sqlite_migration_inspection.hpp",
+          "server/src/sqlite_migrations.cpp",
+          "server/src/sqlite_reference_capture.cpp",
+          "server/src/sqlite_v23_rebuild.cpp",
+          "server/src/sqlite_v23_rebuild.hpp",
+          "server/src/sqlite_writer.cpp",
+          "server/src/v23_executor/connection_pragmas.hpp",
+          "server/src/v23_executor/copy_comparison.cpp",
+          "server/src/v23_executor/copy_comparison.hpp",
+          "server/src/v23_executor/fixture_bounds.cpp",
+          "server/src/v23_executor/fixture_bounds.hpp",
+          "server/src/v23_executor/step_data.cpp",
+          "server/src/v23_executor/step_data.hpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:2fbc4318-12db-4b82-9433-1647be9989fb",
+            "revision": "9b569dfc6cedcfb27a676bc67e024780bfd5aa3f",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255756792",
+            "findings": [
+              "I21-I1",
+              "I21-I2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a22516-84cc-76d0-89b2-d2ea4e41f0e9",
+            "revision": "9b569dfc6cedcfb27a676bc67e024780bfd5aa3f",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255759339",
+            "findings": [
+              "I21-I1",
+              "I21-I2"
+            ],
+            "blocking_findings": [
+              "I21-I1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2254c-e064-7b31-9025-b5b742ca98dc",
+            "revision": "544f124c00545d2d0cd2f0f67e38d6c64dc7004e",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255770415",
+            "findings": [
+              "I21-I3"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:67c4bb8c-ddca-4535-bd60-d56f5641acc1",
+            "revision": "544f124c00545d2d0cd2f0f67e38d6c64dc7004e",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255775312",
+            "findings": [
+              "I21-I3"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:thread:delegated-task:command%3Amcp%3A100dc7d8-6462-437f-8c5b-98e9de208284%3Adelegate-task%3A22df66b9-1328-45ea-8491-0ad9775b8044",
+            "revision": "e1d71b06208efbb6b61fc6ac37e24eff932b7cb2",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255944217",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:53113d0f-4026-4f9e-9e88-849b6eda283f",
+            "revision": "e1d71b06208efbb6b61fc6ac37e24eff932b7cb2",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/868#issuecomment-7255961233",
+            "findings": [],
+            "blocking_findings": []
+          }
+        ]
+      }
+    }
+  }
+}
