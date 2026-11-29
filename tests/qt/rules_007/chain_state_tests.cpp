@@ -38,6 +38,11 @@ bool x1_partly_performed(const ChainRows &r) {
                                         [](auto &x) { return x.occurrence.occurrence == "O1-R"; });
     if (o == r.occurrences.end() || o->disposition != OccurrenceDisposition::admitted || !o->event)
         return false;
+    // The referenced event row carries O1-R's milestone cause (contract l.44; V776T-15).
+    const auto e =
+        std::ranges::find_if(r.events, [&](auto &x) { return x.event.binding.event == *o->event; });
+    if (e == r.events.end() || e->event.binding.cause != chain::ChainCause{o->occurrence})
+        return false;
     const auto u = std::ranges::find_if(r.units, [&](auto &x) {
         return x.anchor == *o->event && x.purpose == chain::UnitPurpose::event_pass;
     });
@@ -593,6 +598,9 @@ class RulesChainState : public QObject {
         QVERIFY(!ended.terminal && ended.ends.size() == 1 &&
                 ended.ends.at(0).kind == EndKind::capture_limit); // terminal later [45]
         s.group("O1-R", GroupState::released); // eligible after the end: no release unit
+        QCOMPARE(s.scalar("SELECT count(*) FROM rules007_groups WHERE occurrence=? AND state=?",
+                          {QByteArray("O1-R"), int(GroupState::released)}),
+                 1); // exactly one staged group is now released (V776T-14)
         s.run();
         const auto r = s.rows("R");
         QVERIFY(r.terminal && !disposition(r, "O1-R"));
