@@ -347,6 +347,9 @@ void expect_receipt(const Fresh &f, ClockFixtureArm arm, bool rollback_acknowled
             "Actual rollback acknowledgement is recorded");
     require(r.failure == StorageError::sql_failure, "The mapped storage error is sql_failure");
     if (arm == ClockFixtureArm::omit_slot_follow) {
+        expect_rows(r.root_changes.rows, {{integer(1)}}, "The S/Q root append staged one row");
+        require(r.root_changes.value_bytes == changes_result_bytes,
+                "The root changes witness charges one cell of eight bytes");
         require(!r.slot_changes, "The slot follow-up was omitted");
         require(r.joined && r.joined->value_bytes == joined_bytes,
                 "The joined mismatch read charges 298 value bytes");

@@ -34,6 +34,9 @@ struct ClockFixtureArmReceipt {
     ClockFixtureArm consumed{ClockFixtureArm::omit_slot_follow};
     ApplicationOperationKey operation;
     ClockFixtureWitness head_changes;
+    // The immediate changes() witness of the S/Q root 2/0 append. Fix round 1
+    // (V834-3a) adds it as compatible growth of the r2 receipt.
+    ClockFixtureWitness root_changes;
     // Absent when the slot follow-up was omitted.
     std::optional<ClockFixtureWitness> slot_changes;
     // The joined head/slot/root read after the omitted follow-up.
