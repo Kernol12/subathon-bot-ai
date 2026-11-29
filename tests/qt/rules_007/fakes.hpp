@@ -106,6 +106,8 @@ class FakeArrivals final : public ArrivalPort {
             out.push_back(s.arrival);
         return out;
     }
+    // Gate #944: replaced by resolve_arrival_rule_configuration. Then each receipt names
+    // its cfg-N with RCF1(cfg-N) retained and a valid MCA1 for its context (T776-18).
     Resolved resolve(const SqliteWorkSession &, core::ReceiptId id) override {
         for (const auto &s : seeds)
             if (s.arrival.receipt == id)

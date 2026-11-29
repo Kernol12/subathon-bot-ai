@@ -13,7 +13,7 @@
 namespace subathon::server {
 // Gate #944 (API-036 r2 rule 6): the RCF1 configuration document limit, derived in
 // code and never a literal. The tests-stage stub supplies it until #944 merges.
-[[nodiscard]] std::size_t rule_configuration_document_limit();
+[[nodiscard]] qsizetype rule_configuration_document_limit() noexcept; // As #944 r5.
 } // namespace subathon::server
 
 // RULES-007 (#776): durable rule-chain state and host recovery. Contract
@@ -37,15 +37,16 @@ enum class ChainRefusal {
 
 // Compiled host profile and notice ceilings (776.5, 776.33-776.43). _configurations
 // stores the receipt's RCF1 bytes, capped at rule_configuration_document_limit() (944.9).
-// The captures bound S + F*E + 2048*4100 (S = 262144, the captured input's string
-// budget; F = 46) is provisional until RCF1 framing exists (776.37, 776.41).
+// The captures bound is S + F*E + 2048*4100 (S = 262144, the captured input's string
+// budget; F = 46, fixed by #944 r5 rule 7 and 944.10, 776.41). Each notice ceiling
+// gives one audited notice when usage exceeds it, and enforces nothing (§4).
 inline constexpr std::size_t capture_bound = 262144 + 46 * 4096 + 2048 * 4100;
 struct ChainStoreLimits {
     chain::ChainProfile profile{{64, 1024}, 64, 65600, std::size_t{1} << 29};
     std::uint32_t held_pending_events = 65600;     // Notice only.
     std::size_t held_bytes = std::size_t{1} << 27; // Durable bytes; notice only.
     std::uint32_t closure_rows = 32;               // Per chain; notice only.
-    std::size_t configuration_bytes = rule_configuration_document_limit();
+    std::size_t configuration_bytes = std::size_t(rule_configuration_document_limit());
     std::size_t capture_bytes = capture_bound;
     std::size_t pass_bytes = std::size_t{1} << 29; // pass_document; equals owned_bytes.
 };
@@ -201,7 +202,7 @@ struct HeldItem {
     HoldReason reason;
     std::vector<Offer> offers;
     std::string attempt_unit;
-    std::vector<std::string> pending_events; // The chain's held pending work (§6 step 2).
+    std::vector<std::string> pending_events; // Held pending work by ordinal (§6 step 2).
 };
 enum class NoticeKind { cutoff, held_work_ceiling, closure_ceiling };
 struct Notice {

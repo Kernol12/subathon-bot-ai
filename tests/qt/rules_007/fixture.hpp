@@ -229,6 +229,11 @@ class Scenario {
     [[nodiscard]] ChainRefusal lose_unit_commit_ack() {
         return unit_fault(faults::WorkControlFault::lose_next_commit_ack);
     }
+    // The next operator decision's first writing COMMIT lands and its ack is lost.
+    [[nodiscard]] ChainRefusal lose_decision_commit_ack() {
+        return subathon::server::rule_chain_state::testing::ChainStoreAccess::arm_decision_fault(
+            *host, faults::WorkControlFault::lose_next_commit_ack);
+    }
     // The next unit fails inside its transaction and its rollback ack is lost: the
     // attempt row stays open with no unit and no closure, as after a crash.
     [[nodiscard]] ChainRefusal crash_next_unit() {

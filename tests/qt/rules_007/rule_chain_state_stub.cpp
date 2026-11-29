@@ -7,8 +7,8 @@
 #include <subathon/server/testing/rule_chain_state_access.hpp>
 
 namespace subathon::server {
-std::size_t rule_configuration_document_limit() {
-    return rules_007::FakeArrivals::activation_limit;
+qsizetype rule_configuration_document_limit() noexcept {
+    return qsizetype(rules_007::FakeArrivals::activation_limit);
 }
 } // namespace subathon::server
 
@@ -66,6 +66,10 @@ ChainRefusal ChainStoreAccess::apply(SqliteWriter &, const chain::ChainKey &, co
     return ChainRefusal::not_implemented;
 }
 ChainRefusal ChainStoreAccess::arm_unit_fault(RuleChainHost &, server::testing::WorkControlFault) {
+    return ChainRefusal::not_implemented;
+}
+ChainRefusal ChainStoreAccess::arm_decision_fault(RuleChainHost &,
+                                                  server::testing::WorkControlFault) {
     return ChainRefusal::not_implemented;
 }
 } // namespace testing

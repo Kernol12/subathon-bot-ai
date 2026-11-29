@@ -307,9 +307,10 @@ class RulesChainState : public QObject {
         QVERIFY(compiled.held_pending_events == 65600 &&
                 compiled.held_bytes == std::size_t{1} << 27 && compiled.closure_rows == 32 &&
                 compiled.capture_bytes == 8847360 &&
-                compiled.configuration_bytes == rule_configuration_document_limit());
-        QCOMPARE(rule_configuration_document_limit(), FakeArrivals::activation_limit);
-        // Refusing 65/3 and 2/1025 is shipped core behaviour (rules_004 profile_tests).
+                compiled.configuration_bytes == std::size_t(rule_configuration_document_limit()));
+        QCOMPARE(std::size_t(rule_configuration_document_limit()), FakeArrivals::activation_limit);
+        // Refusing a configuration above the profile is shipped core behaviour (rules_004
+        // profile_tests: 41/3 and 2/513 against 40/512); 64/1024 is asserted above.
         s.arrive("R", configure({41, 3}, {rule("S", Kind::cheer, {}, {add("r", 1)})}));
         s.run();
         CHAIN_OK(s.restart());
@@ -334,19 +335,20 @@ class RulesChainState : public QObject {
         const auto old =
             migrate(*s.writer, MigrationMode::inspect, FakeSuccessorCatalog::predecessor());
         QVERIFY(old.reason == MigrationReason::unsupported_version);
-        auto changed = FakeSuccessorCatalog::predecessor();
-        changed.steps.append({22,
-                              "rule-chain-state-changed",
-                              {"CREATE TABLE changed(x)"},
-                              {{"table", "changed", "changed", "CREATE TABLE changed(x)"}}});
-        changed.supported_starting_versions.append(22);
+        // R1: a changed vN digest, placed by the fake (T776-17).
+        auto changed =
+            s.successor.manifest({0,
+                                  "rule-chain-state-changed",
+                                  {"CREATE TABLE changed(x)"},
+                                  {{"table", "changed", "changed", "CREATE TABLE changed(x)"}}});
         QVERIFY(migrate(*s.writer, MigrationMode::inspect, changed).reason ==
                 MigrationReason::catalog_mismatch);
-        changed.steps.append({23,
-                              "above-v22",
-                              {"CREATE TABLE later(x)"},
-                              {{"table", "later", "later", "CREATE TABLE later(x)"}}});
-        changed.supported_starting_versions.append(23);
+        // R2: one step above the fake's vN, so above the protected v22 prefix.
+        auto above = changed.steps.back();
+        above.version += 1;
+        above.id = "above-v22";
+        changed.steps.append(above);
+        changed.supported_starting_versions.append(above.version);
         const auto bytes = [&] { // R2: refused before SQL, so the store bytes are unchanged
             QFile file(s.path()), wal(s.path() + "-wal");
             return file.open(QIODevice::ReadOnly)
@@ -358,8 +360,8 @@ class RulesChainState : public QObject {
         QVERIFY(migrate(*s.writer, MigrationMode::advance, changed).reason ==
                 MigrationReason::invalid_manifest);
         QVERIFY(!before.isEmpty() && bytes() == before);
-        // R3-R7 controls and vN's placement after the shipped successors are proposed for
-        // the second tests PR: #943's contract fixes vN's real position (round 1 report).
+        // R3-R7 and vN's placement after the shipped successors are tests PR 2 (776.46):
+        // #943's contract fixes vN's real position.
         CHAIN_OK(s.restart());
     }
     void c16BoundsSuppressHoldAndRefuse() {
@@ -383,7 +385,6 @@ class RulesChainState : public QObject {
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::capacity_hold);
         QVERIFY(s.host->open_chains().empty());
         QCOMPARE(s.rows("R").events.size(), std::size_t{257});
-        QCOMPARE(s.limits.configuration_bytes, rule_configuration_document_limit());
         CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_configuration)); // limit + 1 B
         CHAIN_OK(s.restart(ChainStoreLimits{}));
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::resource_limit);
@@ -456,6 +457,7 @@ class RulesChainState : public QObject {
         s.host->capacity_reported();
         QCOMPARE(s.run().size(), std::size_t{1});
         QVERIFY(s.run().empty());
+        QVERIFY(s.host->rows(s.key("R")));
         QCOMPARE(s.host->rows(s.key("R"))->closures.size(), std::size_t{2});
         // §4: crossing the closure ceiling gives one notice and refuses nothing.
         QCOMPARE(
@@ -504,24 +506,25 @@ class RulesChainState : public QObject {
     void c21bManagedReceiptWriteRefusesReservedOrigin() {
         Scenario s;
         CHAIN_OK(s.vn());
-        std::optional<ManagedReceiptStatus> status;
+        // 776.48: write_managed_receipt reaches owner.find_original (sqlite_receipts.cpp:818-820),
+        // whose validate_identity (:215-216) throws invalid_identity (:121-126, :109).
+        std::optional<SqliteReceiptInputError> refused;
         (void)qt_test_support::run_work(
             *s.writer,
             [&](SqliteWorkContext ctx) {
                 const auto session = ctx.begin();
                 try {
-                    status = write_managed_receipt(
-                                 session, Scenario::receipt("Y", "subathon.internal"),
-                                 [](const auto &, const auto *) { return true; },
-                                 [](const auto &, auto, auto, auto) { return true; })
-                                 .status;
-                } catch (const SqliteReceiptInputFailure &) {
-                    status.reset(); // a throw is not this path's contracted refusal
+                    (void)write_managed_receipt(
+                        session, Scenario::receipt("Y", "subathon.internal"),
+                        [](const auto &, const auto *) { return true; },
+                        [](const auto &, auto, auto, auto) { return true; });
+                } catch (const SqliteReceiptInputFailure &failure) {
+                    refused = failure.error();
                 }
                 return QVariant(1);
             },
             10000);
-        QVERIFY(status == ManagedReceiptStatus::rolled_back);
+        QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
         QCOMPARE(s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?",
                           {QByteArray("id-Y")}),
                  0);
@@ -1011,8 +1014,8 @@ class RulesChainState : public QObject {
                 ChainRefusal::not_offered);
         // The decision writes the closure, the cancellation unit's attempt, the unit and
         // _cancellations in one transaction (§6 reset transaction; review T776-14). Its
-        // COMMIT's acknowledgement is lost, so every row is present after restart or none.
-        CHAIN_OK(s.lose_unit_commit_ack());
+        // first writing COMMIT's ack is lost, so a split decision leaves rows missing (T776-15).
+        CHAIN_OK(s.lose_decision_commit_ack());
         (void)s.host->apply_reset_cancellation(s.key("R"), x1, operator_decision);
         CHAIN_OK(s.restart());
         const auto r = s.rows("R");

@@ -24,11 +24,15 @@ class ChainStoreAccess final {
   public:
     [[nodiscard]] static ChainRefusal apply(SqliteWriter &, const chain::ChainKey &,
                                             const std::string &anchor, Corruption);
-    // Arms `fault` for the next transaction that writes a _units row, and for no other
-    // work item (attempt, read or closure). For a §5 unit it is installed after the
-    // unit's attempt is acknowledged. A decision or reset that writes its attempt with
-    // its cancellation unit consumes it in that one transaction (T776-1, T776-14).
+    // Arms `fault` for the next §5 unit transaction (the one that writes its _units row),
+    // installed after that unit's attempt is acknowledged; no attempt, read or closure
+    // work item consumes it (T776-1, T776-14).
     [[nodiscard]] static ChainRefusal arm_unit_fault(RuleChainHost &,
                                                      server::testing::WorkControlFault);
+    // Arms `fault` for the first writing transaction of the next operator decision or
+    // reset, whatever rows it writes. If the decision is split, either order leaves rows
+    // missing after the lost acknowledgement, so C43 fails (T776-15).
+    [[nodiscard]] static ChainRefusal arm_decision_fault(RuleChainHost &,
+                                                         server::testing::WorkControlFault);
 };
 } // namespace subathon::server::rule_chain_state::testing
