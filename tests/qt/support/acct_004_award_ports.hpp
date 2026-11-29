@@ -54,8 +54,8 @@ struct AwardEvidence {
 
 class AwardPorts final : public qt_test_support::ApplicationPortFake {
   public:
-    // Replaces the case, grants and sample and clears the seal. With no sample,
-    // observe returns ApplicationUnavailable{R_noclk} (E3c).
+    // Replaces the case, grants and sample and clears the seal. An armed case with no
+    // sample and no seal is E3c: observe returns ApplicationUnavailable{R_noclk}.
     void arm(AwardCase award, AwardGrants grants, std::optional<AwardClockSample> sample) {
         case_ = std::move(award);
         grants_ = grants;
@@ -63,7 +63,9 @@ class AwardPorts final : public qt_test_support::ApplicationPortFake {
         evidence_ = {};
     }
     // After a reopen, on ports already armed with no sample: access allows only this
-    // exact command, and a clock call gets the refusal observation, never a hold.
+    // exact command. A restored seal with no sample is a spent sample ("The sample is
+    // spent on use", contract r4 l.26), so a clock call gets K_refuse, never a hold;
+    // E3c's deliberate absence is distinct from the spent sample (l.152). 937.5.
     void restore_seal(QByteArray sealed_command) {
         evidence_.sealed_command = std::move(sealed_command);
     }
