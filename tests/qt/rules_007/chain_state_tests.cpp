@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RULES-007 examples C1-C43, C30b, C38b and A1 (776.33). Expected values come from
 // docs/contracts/rule-chain-state-v1.md §7, r3 G1-G10 and specification v0.45.
+#include "../../../server/src/sqlite_receipt_read.hpp"
 #include "fixture.hpp"
 
 namespace {
@@ -17,11 +18,12 @@ RootCapture g10() {
 }
 // R credits 5000 and emits E1 and E2; milestone rules credit 1000 (M3 also chats).
 RootCapture milestones(Actions root = {add("r", 5000)}) {
-    return configure({32, 256}, {rule("S", Kind::cheer, {}, std::move(root)),
-                                 rule("A", Kind::named_event, "a", {add("a", 7000), spawn("a2", "c")}),
-                                 rule("M1", Kind::milestone_completion, "M1", {add("m1", 1000), chat("m1c")}),
-                                 rule("M2", Kind::milestone_completion, "M2", {add("m2", 1000)}),
-                                 rule("M3", Kind::milestone_completion, "M3", {add("m3", 1000)})});
+    return configure({32, 256},
+                     {rule("S", Kind::cheer, {}, std::move(root)),
+                      rule("A", Kind::named_event, "a", {add("a", 7000), spawn("a2", "c")}),
+                      rule("M1", Kind::milestone_completion, "M1", {add("m1", 1000), chat("m1c")}),
+                      rule("M2", Kind::milestone_completion, "M2", {add("m2", 1000)}),
+                      rule("M3", Kind::milestone_completion, "M3", {add("m3", 1000)})});
 }
 void stage(Scenario &s, const std::string &source, std::vector<std::string> milestones_) {
     std::uint32_t order = 1;
@@ -31,8 +33,10 @@ void stage(Scenario &s, const std::string &source, std::vector<std::string> mile
 bool has(const std::vector<Audit> &a, AuditKind k) {
     return std::ranges::any_of(a, [&](const auto &x) { return x.kind == k; });
 }
-std::optional<OccurrenceDisposition> disposition(const ChainRows &r, const std::string &occurrence) {
-    const auto o = std::ranges::find_if(r.occurrences, [&](auto &x) { return x.occurrence.occurrence == occurrence; });
+std::optional<OccurrenceDisposition> disposition(const ChainRows &r,
+                                                 const std::string &occurrence) {
+    const auto o = std::ranges::find_if(
+        r.occurrences, [&](auto &x) { return x.occurrence.occurrence == occurrence; });
     return o == r.occurrences.end() ? std::nullopt : std::optional{o->disposition};
 }
 std::optional<CancellationKind> last_cancellation(const ChainRows &r, const std::string &event) {
@@ -57,13 +61,17 @@ class RulesChainState : public QObject {
         QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::both);
         QVERIFY(r.cutoff->chain == s.key("R") && r.cutoff->limits.maximum_depth == 2 &&
                 r.cutoff->limits.maximum_generated_events == 2);
-        QVERIFY(r.cutoff->last == r.events.at(2).event && r.cutoff->last.binding.parent == s.event("R", 1));
-        QVERIFY((r.cutoff->last.binding.cause == chain::ChainCause{chain::NamedAction{{"T", "v1", "emit-end", "v1", 0}}}));
-        QVERIFY(s.host->begin_disposition(s.key("R"), s.event("R", 2)) == chain::BeginDisposition::duplicate_event);
+        QVERIFY(r.cutoff->last == r.events.at(2).event &&
+                r.cutoff->last.binding.parent == s.event("R", 1));
+        QVERIFY((r.cutoff->last.binding.cause ==
+                 chain::ChainCause{chain::NamedAction{{"T", "v1", "emit-end", "v1", 0}}}));
+        QVERIFY(s.host->begin_disposition(s.key("R"), s.event("R", 2)) ==
+                chain::BeginDisposition::duplicate_event);
         QVERIFY(s.run().empty());
         QCOMPARE(s.rows("R").events.size(), std::size_t{3});
         QCOMPARE(s.host->audits().size(), audits);
-        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }), std::size_t{1});
+        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
+                 std::size_t{1});
     }
     void c2PendingChildResumesWithoutRepeatingRoot() {
         Scenario s;
@@ -79,9 +87,10 @@ class RulesChainState : public QObject {
         Scenario s;
         CHAIN_OK(s.vn());
         s.arrive("R", configure({3, 2}, {rule("S", Kind::cheer, {}, {spawn("e1", "one")}),
-                                         rule("T", Kind::named_event, "one", {add("plus", 5), spawn("e2", "two")})}));
+                                         rule("T", Kind::named_event, "one",
+                                              {add("plus", 5), spawn("e2", "two")})}));
         QVERIFY(s.step().outcome == TurnOutcome::committed);
-        s.lose_commit_ack();
+        CHAIN_OK(s.lose_unit_commit_ack()); // E1's unit COMMIT, not its attempt (T776-1)
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
@@ -89,21 +98,26 @@ class RulesChainState : public QObject {
         QCOMPARE(s.credit(s.event("R", 1)), 5);
         QCOMPARE(r.events.size(), std::size_t{3});
         QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::count);
-        QCOMPARE(count(s.host->audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }), std::size_t{1});
-        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }), std::size_t{1});
+        QCOMPARE(count(s.host->audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
+                 std::size_t{1});
+        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
+                 std::size_t{1});
     }
     void c4LostAckAbsentHoldsThenResumeOrEnd() {
         for (const bool resume : {true, false}) {
             Scenario s;
             CHAIN_OK(s.vn());
-            s.arrive("R", configure({3, 2}, {rule("S", Kind::cheer, {}, {add("r", 9), spawn("e1", "one")}),
-                                             rule("T", Kind::named_event, "one", {add("plus", 5), spawn("e2", "two")})}));
+            s.arrive("R", configure({3, 2},
+                                    {rule("S", Kind::cheer, {}, {add("r", 9), spawn("e1", "one")}),
+                                     rule("T", Kind::named_event, "one",
+                                          {add("plus", 5), spawn("e2", "two")})}));
             QVERIFY(s.step().outcome == TurnOutcome::committed);
             const auto e1 = s.event("R", 1);
-            s.crash_next_unit(); // the commit did not land: no unit row after restart
+            CHAIN_OK(s.crash_next_unit()); // the commit did not land: no unit row after restart
             QVERIFY(s.step().outcome == TurnOutcome::stopped);
             CHAIN_OK(s.restart());
-            QVERIFY(s.host->begin_disposition(s.key("R"), e1) == chain::BeginDisposition::in_flight_hold);
+            QVERIFY(s.host->begin_disposition(s.key("R"), e1) ==
+                    chain::BeginDisposition::in_flight_hold);
             const auto held = s.host->review();
             QCOMPARE(held.size(), std::size_t{1});
             QVERIFY(held.at(0).reason == HoldReason::open_attempt &&
@@ -122,10 +136,12 @@ class RulesChainState : public QObject {
         }
     }
     void c5UnreadableHistoryIsUnavailable() {
-        for (const auto c : {Corruption::ordinal_gap, Corruption::undecodable_pass, Corruption::missing_capture}) {
+        for (const auto c :
+             {Corruption::ordinal_gap, Corruption::undecodable_pass, Corruption::missing_capture}) {
             Scenario s;
             CHAIN_OK(s.vn());
-            const auto k = s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a"), spawn("to-a2", "a")}));
+            const auto k = s.arrive(
+                "R", milestones({add("r", 5000), spawn("to-a", "a"), spawn("to-a2", "a")}));
             QVERIFY(s.step().outcome == TurnOutcome::committed);
             CHAIN_OK(s.corrupt("R", s.event("R", 1), c));
             CHAIN_OK(s.restart());
@@ -139,8 +155,9 @@ class RulesChainState : public QObject {
         CHAIN_OK(s.vn());
         const auto k = s.arrive("R", milestones());
         QVERIFY(s.step().outcome == TurnOutcome::committed);
-        CHAIN_OK(s.corrupt("R", "R", Corruption::drop_root));
+        CHAIN_OK(s.corrupt("R", "R", Corruption::drop_root)); // only receipt and operation stay
         CHAIN_OK(s.restart());
+        QVERIFY(!s.host->rows(s.key("R")));
         QVERIFY(std::holds_alternative<chain::Unavailable>(s.host->select(k)));
         QVERIFY(s.run().empty());
     }
@@ -154,7 +171,8 @@ class RulesChainState : public QObject {
         QVERIFY(first.outcome == TurnOutcome::rolled_back && !first.reconciled);
         const auto failed = s.host->rows(s.key("RK"));
         QVERIFY(failed && failed->units.empty() && failed->closures.size() == 1 &&
-                failed->closures.at(0).kind == ClosureKind::rolled_back && !failed->closures.at(0).decision);
+                failed->closures.at(0).kind == ClosureKind::rolled_back &&
+                !failed->closures.at(0).decision);
         QVERIFY(std::holds_alternative<chain::VerifiedNew>(s.host->select(k)));
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         QCOMPARE(s.credit("RK"), 5000);
@@ -166,10 +184,14 @@ class RulesChainState : public QObject {
         const auto release = s.step();
         QVERIFY(release.outcome == TurnOutcome::rolled_back && !release.reconciled &&
                 release.purpose == UnitPurpose::released_occurrences);
-        QCOMPARE(count(s.rows("RK").closures, [](auto &c) { return c.kind == ClosureKind::rolled_back; }),
+        QCOMPARE(count(s.rows("RK").closures,
+                       [](auto &c) { return c.kind == ClosureKind::rolled_back; }),
                  std::size_t{3});
+        QVERIFY(!has(s.host->audits(), AuditKind::conflict)); // no reconcile_unit after RolledBack
         s.run();
         QCOMPARE(s.credit("RK"), 5000);
+        QCOMPARE(s.credit(s.event("RK", 1)), 7000);
+        QCOMPARE(s.credit(s.event("RK", 2)), 1000);
     }
     void c8SecondRootForOccurrenceConflicts() {
         Scenario s;
@@ -194,9 +216,11 @@ class RulesChainState : public QObject {
         const auto r = s.rows("R");
         const auto &x1 = r.events.at(2).event;
         QVERIFY((x1.depth == 1 && x1.ordinal == 2 &&
-                 x1.binding.cause == chain::ChainCause{chain::MilestoneOccurrence{r.units.at(0).unit, "O1-R", 0}}));
+                 x1.binding.cause ==
+                     chain::ChainCause{chain::MilestoneOccurrence{r.units.at(0).unit, "O1-R", 0}}));
         QVERIFY(turns.at(1).anchor == s.event("R", 1));
-        QVERIFY(r.events.at(3).event.ordinal == 3 && r.events.at(3).event.binding.parent == s.event("R", 1));
+        QVERIFY(r.events.at(3).event.ordinal == 3 &&
+                r.events.at(3).event.binding.parent == s.event("R", 1));
         QCOMPARE(r.events.size(), std::size_t{4});
         QVERIFY(!disposition(r, "O2-R"));
     }
@@ -209,15 +233,17 @@ class RulesChainState : public QObject {
         s.group("O1-R", GroupState::released);
         CHAIN_OK(s.restart());
         s.run();
-        QCOMPARE(count(s.rows("R").occurrences, [](auto &o) { return o.occurrence.occurrence == "O1-R"; }),
+        QCOMPARE(count(s.rows("R").occurrences,
+                       [](auto &o) { return o.occurrence.occurrence == "O1-R"; }),
                  std::size_t{1});
         s.group("O2-R", GroupState::released);
-        s.crash_next_unit();
+        CHAIN_OK(s.crash_next_unit());
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
         QVERIFY(s.run().empty());
         QVERIFY(!disposition(s.rows("R"), "O2-R"));
-        QVERIFY(s.host->review().at(0).reason == HoldReason::open_attempt);
+        const auto held = s.host->review();
+        QVERIFY(!held.empty() && held.at(0).reason == HoldReason::open_attempt);
     }
     void c11GroupStatesMapOntoOccurrenceStates() {
         Scenario s;
@@ -240,7 +266,8 @@ class RulesChainState : public QObject {
         for (int pass = 0; pass < 2; ++pass) {
             s.run();
             const auto r = s.rows("R");
-            QVERIFY(disposition(r, "O2-R") == OccurrenceDisposition::skipped && !disposition(r, "O3-R") &&
+            QVERIFY(disposition(r, "O2-R") == OccurrenceDisposition::skipped &&
+                    !disposition(r, "O3-R") &&
                     disposition(r, "O4-R") == OccurrenceDisposition::skipped);
             QVERIFY(disposition(s.rows("R2"), "O1-R2") == OccurrenceDisposition::skipped);
             QCOMPARE(r.events.size(), std::size_t{2});
@@ -251,16 +278,19 @@ class RulesChainState : public QObject {
     void c12OneCutoffAuditAndNotice() {
         Scenario s;
         CHAIN_OK(s.vn());
-        s.arrive("R", configure({2, 256}, {rule("S", Kind::cheer, {}, {spawn("a", "a"), spawn("b", "b")}),
-                                           rule("A", Kind::named_event, "a", {spawn("a2", "a2")}),
-                                           rule("B", Kind::named_event, "b", {spawn("b2", "b2")})}));
+        s.arrive("R", configure({2, 256},
+                                {rule("S", Kind::cheer, {}, {spawn("a", "a"), spawn("b", "b")}),
+                                 rule("A", Kind::named_event, "a", {spawn("a2", "a2")}),
+                                 rule("B", Kind::named_event, "b", {spawn("b2", "b2")})}));
         s.run();
         CHAIN_OK(s.restart());
         s.run();
         const auto r = s.rows("R");
         QCOMPARE(r.events.size(), std::size_t{4});
-        QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::depth && r.cutoff->last.ordinal == 3);
-        QCOMPARE(count(s.host->audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }), std::size_t{1});
+        QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::depth &&
+                r.cutoff->last.ordinal == 3);
+        QCOMPARE(count(s.host->audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
+                 std::size_t{1});
         const auto notices = s.host->notices();
         QCOMPARE(notices.size(), std::size_t{1});
         QVERIFY(notices.at(0).chain == s.key("R") && notices.at(0).ordinal == 3);
@@ -269,17 +299,19 @@ class RulesChainState : public QObject {
         Scenario s;
         CHAIN_OK(s.vn());
         const ChainStoreLimits compiled;
-        QVERIFY(compiled.profile.maximum.maximum_depth == 64 && compiled.profile.maximum.maximum_generated_events == 1024);
+        QVERIFY(compiled.profile.maximum.maximum_depth == 64 &&
+                compiled.profile.maximum.maximum_generated_events == 1024);
         QVERIFY(compiled.profile.active_roots == 64 && compiled.profile.pending_events == 65600 &&
-                compiled.profile.owned_bytes == std::size_t{1} << 29 && compiled.pass_bytes == std::size_t{1} << 29);
-        QVERIFY(compiled.held_pending_events == 65600 && compiled.held_bytes == std::size_t{1} << 27 &&
-                compiled.closure_rows == 32 && compiled.capture_bytes == 8847360 &&
-                compiled.configuration_bytes == FakeArrivals::activation_limit);
+                compiled.profile.owned_bytes == std::size_t{1} << 29 &&
+                compiled.pass_bytes == std::size_t{1} << 29);
+        QVERIFY(compiled.held_pending_events == 65600 &&
+                compiled.held_bytes == std::size_t{1} << 27 && compiled.closure_rows == 32 &&
+                compiled.capture_bytes == 8847360 &&
+                compiled.configuration_bytes == rule_configuration_document_limit());
+        QCOMPARE(rule_configuration_document_limit(), FakeArrivals::activation_limit);
+        // Refusing 65/3 and 2/1025 is shipped core behaviour (rules_004 profile_tests).
         s.arrive("R", configure({41, 3}, {rule("S", Kind::cheer, {}, {add("r", 1)})}));
         s.run();
-        for (const core::RuleGenerationLimits over : {core::RuleGenerationLimits{65, 3}, core::RuleGenerationLimits{2, 1025}})
-            QVERIFY(chain::check_generation_policy(core::validate_rule_configuration({"cfg2", over, {}}),
-                                                   compiled.profile) == chain::PolicyCheck::exceeds_profile);
         CHAIN_OK(s.restart());
         const auto r = s.rows("R");
         QVERIFY(r.limits.maximum_depth == 41 && r.limits.maximum_generated_events == 3);
@@ -299,17 +331,35 @@ class RulesChainState : public QObject {
         Scenario s;
         CHAIN_OK(s.vn());
         s.host.reset();
-        const auto old = migrate(*s.writer, MigrationMode::inspect, FakeSuccessorCatalog::predecessor());
+        const auto old =
+            migrate(*s.writer, MigrationMode::inspect, FakeSuccessorCatalog::predecessor());
         QVERIFY(old.reason == MigrationReason::unsupported_version);
         auto changed = FakeSuccessorCatalog::predecessor();
-        changed.steps.append({22, "rule-chain-state-changed", {"CREATE TABLE changed(x)"},
+        changed.steps.append({22,
+                              "rule-chain-state-changed",
+                              {"CREATE TABLE changed(x)"},
                               {{"table", "changed", "changed", "CREATE TABLE changed(x)"}}});
         changed.supported_starting_versions.append(22);
-        QVERIFY(migrate(*s.writer, MigrationMode::inspect, changed).reason == MigrationReason::catalog_mismatch);
-        changed.steps.append({23, "above-v22", {"CREATE TABLE later(x)"},
+        QVERIFY(migrate(*s.writer, MigrationMode::inspect, changed).reason ==
+                MigrationReason::catalog_mismatch);
+        changed.steps.append({23,
+                              "above-v22",
+                              {"CREATE TABLE later(x)"},
                               {{"table", "later", "later", "CREATE TABLE later(x)"}}});
         changed.supported_starting_versions.append(23);
-        QVERIFY(migrate(*s.writer, MigrationMode::advance, changed).reason == MigrationReason::invalid_manifest);
+        const auto bytes = [&] { // R2: refused before SQL, so the store bytes are unchanged
+            QFile file(s.path()), wal(s.path() + "-wal");
+            return file.open(QIODevice::ReadOnly)
+                       ? file.readAll() +
+                             (wal.open(QIODevice::ReadOnly) ? wal.readAll() : QByteArray())
+                       : QByteArray();
+        };
+        const auto before = bytes();
+        QVERIFY(migrate(*s.writer, MigrationMode::advance, changed).reason ==
+                MigrationReason::invalid_manifest);
+        QVERIFY(!before.isEmpty() && bytes() == before);
+        // R3-R7 controls and vN's placement after the shipped successors are proposed for
+        // the second tests PR: #943's contract fixes vN's real position (round 1 report).
         CHAIN_OK(s.restart());
     }
     void c16BoundsSuppressHoldAndRefuse() {
@@ -322,7 +372,9 @@ class RulesChainState : public QObject {
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         auto r = s.rows("R");
         QCOMPARE(r.events.size(), std::size_t{257});
-        QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::count && r.cutoff->last.ordinal == 256);
+        QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::count &&
+                r.cutoff->last.ordinal == 256);
+        QVERIFY(!r.units.empty() && r.units.at(0).pass && !r.units.at(0).pass->rules.empty());
         const auto &rule0 = r.units.at(0).pass->rules.at(0);
         QVERIFY(rule0.accepted.size() == 256 && rule0.stop && rule0.stop->position == 256);
         auto tight = s.limits;
@@ -331,28 +383,39 @@ class RulesChainState : public QObject {
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::capacity_hold);
         QVERIFY(s.host->open_chains().empty());
         QCOMPARE(s.rows("R").events.size(), std::size_t{257});
-        QCOMPARE(s.limits.configuration_bytes, FakeArrivals::activation_limit);
+        QCOMPARE(s.limits.configuration_bytes, rule_configuration_document_limit());
         CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_configuration)); // limit + 1 B
         CHAIN_OK(s.restart(ChainStoreLimits{}));
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::resource_limit);
     }
     void a1CaptureAtAuthorMaximumAcceptedOneByteOverRefused() {
         // 776.40: add rules until the next one would exceed #944's activation limit.
-        core::RuleConfigurationInput input{"cfg", {32, 256}, {}};
-        const auto next = [&] { return rule("r" + std::to_string(input.rules.size()), Kind::schedule, {}, {}); };
-        for (auto candidate = input;; input = candidate) { // input always fits; candidate is one more
+        // Limitation (776.44): the ~2.37 MB capture fits this fixture's 32 MiB writer
+        // budget; the default StorageLimits would not (a #294 composition constraint).
+        core::RuleConfigurationInput input{"cfg-a1", {32, 256}, {}};
+        const auto next = [&] {
+            return rule("r" + std::to_string(input.rules.size()), Kind::schedule, {}, {});
+        };
+        for (auto candidate = input;;
+             input = candidate) { // input always fits; candidate is one more
             candidate.rules.push_back(next());
             if (FakeArrivals::encoded_bytes(candidate) > FakeArrivals::activation_limit)
                 break;
         }
-        const auto over = [&] { auto more = input; more.rules.push_back(next()); return more; }();
+        const auto over = [&] {
+            auto more = input;
+            more.rules.push_back(next());
+            return more;
+        }();
         qInfo("A1 derived rule count: %zu (%zu B; one more rule: %zu B)", input.rules.size(),
               FakeArrivals::encoded_bytes(input), FakeArrivals::encoded_bytes(over));
-        QVERIFY(!input.rules.empty() && FakeArrivals::encoded_bytes(input) <= FakeArrivals::activation_limit &&
+        QVERIFY(!input.rules.empty() &&
+                FakeArrivals::encoded_bytes(input) <= FakeArrivals::activation_limit &&
                 FakeArrivals::encoded_bytes(over) > FakeArrivals::activation_limit);
         Scenario s;
         CHAIN_OK(s.vn());
-        s.arrive("R", configure({32, 256}, std::move(input.rules), std::string(4096, 'a')));
+        const auto authors = std::vector<std::string>(input.rules.size(), std::string(4096, 'a'));
+        s.arrive("R", {core::validate_rule_configuration(input), authors});
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::none);
         CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_capture));
@@ -374,26 +437,17 @@ class RulesChainState : public QObject {
         CHAIN_OK(s.restart());
         s.run();
         QCOMPARE(s.credit(s.event("R", 1)), 7000);
-        auto tight = s.limits; // capacity variant: E1's child does not fit
-        tight.profile.pending_events = 1;
-        Scenario c(tight);
-        CHAIN_OK(c.vn());
-        c.arrive("Q", milestones({add("q", 1), spawn("to-a", "a")}));
-        QVERIFY(c.step().outcome == TurnOutcome::rolled_back);
-        QVERIFY(c.host->rows(c.key("Q"))->closures.at(0).kind == ClosureKind::rolled_back);
-        c.arrive("P", milestones());
-        c.crash_next_unit(); // crash before any closure commits
-        QVERIFY(c.step().outcome == TurnOutcome::stopped);
-        CHAIN_OK(c.restart());
-        QVERIFY(std::ranges::any_of(c.host->review(), [](auto &h) { return h.reason == HoldReason::first_unit; }));
+        // The capacity clause is C18's and the crash clause C4's and C24's (review T776-6).
     }
     void c18NamedCapacityHoldRetriesOnceAfterReport() {
         auto tight = ChainStoreLimits{};
         tight.profile.pending_events = 1;
+        tight.closure_rows = 1;
         Scenario s(tight);
         CHAIN_OK(s.vn());
         s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
         QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+        QVERIFY(s.host->rows(s.key("R")));
         auto r = *s.host->rows(s.key("R"));
         QVERIFY(r.closures.size() == 1 && r.closures.at(0).kind == ClosureKind::rolled_back);
         QVERIFY(r.events.empty() && r.units.empty() && !r.cutoff);
@@ -403,21 +457,10 @@ class RulesChainState : public QObject {
         QCOMPARE(s.run().size(), std::size_t{1});
         QVERIFY(s.run().empty());
         QCOMPARE(s.host->rows(s.key("R"))->closures.size(), std::size_t{2});
-    }
-    void c19RestoreMarkerHoldsGenerationNotCredit() {
-        Scenario s;
-        CHAIN_OK(s.vn());
-        s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
-        QVERIFY(s.step().outcome == TurnOutcome::committed);
-        CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
-        CHAIN_OK(s.restart());
-        s.arrive("R2", milestones({add("r2", 60000), spawn("to-a", "a"), chat("hello")}));
-        s.run();
-        QCOMPARE(s.credit("R2"), 60000);
-        QVERIFY(s.rows("R2").events.size() == 2 && s.rows("R2").units.size() == 1);
-        QCOMPARE(s.rows("R").units.size(), std::size_t{1});
-        QVERIFY(s.actions.dispatched.empty());
-        QVERIFY(std::ranges::any_of(s.host->review(), [](auto &h) { return h.reason == HoldReason::restore_marker; }));
+        // §4: crossing the closure ceiling gives one notice and refuses nothing.
+        QCOMPARE(
+            count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::closure_ceiling; }),
+            std::size_t{1});
     }
     void c20UpdateRollbackLosesChainRowsOnly() {
         Scenario s;
@@ -434,17 +477,54 @@ class RulesChainState : public QObject {
         s.run();
         QCOMPARE(s.credit("R"), 5000);
     }
-    void c21ReservedOriginRefusedAtIntake() {
+    // C21 per §3.3 (a), one case per write path; reference_intake.cpp:280 and
+    // streamelements_astro.hpp:44 are proposed for the second tests PR (round 1 report).
+    void c21aReceiptIntakeRefusesReservedOrigin() {
         Scenario s;
         CHAIN_OK(s.vn());
-        bool refused = false;
-        try {
-            s.arrive("X", milestones(), true, "subathon.internal");
-        } catch (const std::exception &) {
-            refused = true;
-        }
-        QVERIFY(refused);
-        QCOMPARE(s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?", {QByteArray("id-X")}), 0);
+        std::optional<SqliteReceiptInputError> refused;
+        (void)qt_test_support::run_work(
+            *s.writer,
+            [&](SqliteWorkContext ctx) {
+                SqliteReceiptRepository repository(ctx);
+                try {
+                    (void)ReceiptIntake(repository)
+                        .ingest(Scenario::receipt("X", "subathon.internal"));
+                } catch (const SqliteReceiptInputFailure &failure) {
+                    refused = failure.error();
+                }
+                return QVariant(1);
+            },
+            10000);
+        QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+        QCOMPARE(s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?",
+                          {QByteArray("id-X")}),
+                 0);
+    }
+    void c21bManagedReceiptWriteRefusesReservedOrigin() {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        std::optional<ManagedReceiptStatus> status;
+        (void)qt_test_support::run_work(
+            *s.writer,
+            [&](SqliteWorkContext ctx) {
+                const auto session = ctx.begin();
+                try {
+                    status = write_managed_receipt(
+                                 session, Scenario::receipt("Y", "subathon.internal"),
+                                 [](const auto &, const auto *) { return true; },
+                                 [](const auto &, auto, auto, auto) { return true; })
+                                 .status;
+                } catch (const SqliteReceiptInputFailure &) {
+                    status.reset(); // a throw is not this path's contracted refusal
+                }
+                return QVariant(1);
+            },
+            10000);
+        QVERIFY(status == ManagedReceiptStatus::rolled_back);
+        QCOMPARE(s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?",
+                          {QByteArray("id-Y")}),
+                 0);
     }
     void c22HeldChainsStayClosedAndCeilingsOnlyNotify() {
         auto one = ChainStoreLimits{};
@@ -459,7 +539,8 @@ class RulesChainState : public QObject {
         s.group("O1-H", GroupState::review);
         CHAIN_OK(s.restart());
         QVERIFY(s.host->open_chains().empty());
-        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::held_work_ceiling; }),
+        QCOMPARE(count(s.host->notices(),
+                       [](auto &n) { return n.kind == NoticeKind::held_work_ceiling; }),
                  std::size_t{1});
         s.arrive("N", milestones({add("n", 1), spawn("to-a", "a")}));
         QVERIFY(s.step().outcome == TurnOutcome::committed);
@@ -473,9 +554,10 @@ class RulesChainState : public QObject {
     void c23ChildCarriesAdmissionModifierContext() {
         Scenario s;
         CHAIN_OK(s.vn());
-        s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 60000), activate("x2", "M"),
-                                                                       spawn("to-e1", "e1")}),
-                                            rule("E", Kind::named_event, "e1", {add("e", 60000)})}));
+        s.arrive("R", configure({32, 256},
+                                {rule("S", Kind::cheer, {},
+                                      {add("r", 60000), activate("x2", "M"), spawn("to-e1", "e1")}),
+                                 rule("E", Kind::named_event, "e1", {add("e", 60000)})}));
         s.run();
         const auto r = s.rows("R");
         QCOMPARE(s.credit("R"), 60000);
@@ -487,29 +569,45 @@ class RulesChainState : public QObject {
         Scenario s;
         CHAIN_OK(s.vn());
         const auto k = s.arrive("R", milestones());
-        s.crash_next_unit();
+        CHAIN_OK(s.crash_next_unit());
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
         QVERIFY(s.run().empty());
         const auto held = s.host->review();
-        QVERIFY(held.size() == 1 && held.at(0).receipt == k && held.at(0).reason == HoldReason::first_unit);
+        QVERIFY(held.size() == 1 && held.at(0).receipt == k &&
+                held.at(0).reason == HoldReason::first_unit);
         QVERIFY(held.at(0).offers == std::vector{Offer::resume});
         QVERIFY(!std::holds_alternative<chain::VerifiedNew>(s.host->select(k)));
         QCOMPARE(s.credit("R"), 0);
     }
-    void c25ClearanceRunsHeldWorkOnceInOrder() {
+    // C25 with C19 folded in (review T776-6): R's pending child is an existing chain's work.
+    void c25RestoreMarkerHoldsGenerationUntilClearance() {
         Scenario s;
         CHAIN_OK(s.vn());
+        s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
         CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
         CHAIN_OK(s.restart());
-        s.arrive("RK", milestones({add("r", 60000), spawn("to-a", "a"), spawn("to-a2", "a"), chat("hello")}));
+        s.arrive("RK", milestones({add("r", 60000), spawn("to-a", "a"), spawn("to-a2", "a"),
+                                   chat("hello")}));
         s.run();
         QCOMPARE(s.credit("RK"), 60000);
         QVERIFY(s.rows("RK").events.size() == 3 && s.rows("RK").units.size() == 1);
+        QCOMPARE(s.rows("R").units.size(), std::size_t{1});
         QVERIFY(s.actions.dispatched.empty());
+        const auto held = s.host->review();
+        const auto rk = std::ranges::find_if(held, [&](auto &h) { return h.chain == s.key("RK"); });
+        QVERIFY(rk != held.end() && rk->reason == HoldReason::restore_marker);
+        QVERIFY((rk->pending_events == std::vector{s.event("RK", 1), s.event("RK", 2)}));
+        QVERIFY(std::ranges::any_of(held, [&](auto &h) { return h.chain == s.key("R"); }));
         CHAIN_OK(s.host->clear_marker("marker-1", operator_decision));
-        const auto turns = s.run();
-        QVERIFY(turns.size() >= 2 && turns.at(0).anchor == s.event("RK", 1) && turns.at(1).anchor == s.event("RK", 2));
+        std::vector<std::string> order; // RK's passes, in committed unit order
+        for (const auto &turn : s.run())
+            if (turn.chain == s.key("RK") && turn.anchor != "RK")
+                order.push_back(turn.anchor);
+        QVERIFY(order.size() >= 2 && order.at(0) == s.event("RK", 1) &&
+                order.at(1) == s.event("RK", 2));
+        QCOMPARE(s.rows("R").units.size(), std::size_t{2});
         QCOMPARE(s.credit(s.event("RK", 1)), 7000);
         QCOMPARE(s.credit(s.event("RK", 2)), 7000);
         QCOMPARE(s.actions.dispatched.size(), std::size_t{1});
@@ -523,16 +621,22 @@ class RulesChainState : public QObject {
         s.actions.oversized_context = true;
         QVERIFY(s.step().outcome == TurnOutcome::committed); // A's emit of E1 is refused
         s.actions.oversized_context = false;
+        QVERIFY(!s.rows("R").terminal); // terminal only after every admitted pass [45]
         s.run();
         const auto r = s.rows("R");
+        QVERIFY(r.terminal);
         QCOMPARE(r.events.size(), std::size_t{3});
         QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::capture_limit);
         QVERIFY(has(s.host->audits(), AuditKind::capture_limit));
-        for (const std::size_t i : {1U, 2U}) { // C776-2: both admitted children credit and stop typed
+        for (const std::size_t i :
+             {1U, 2U}) { // C776-2: both admitted children credit and stop typed
             QCOMPARE(s.credit(s.event("R", i)), 7000);
-            const auto &pass = std::ranges::find_if(r.units, [&](auto &u) { return u.anchor == s.event("R", i); })->pass;
-            QVERIFY(pass && pass->rules.at(0).stop &&
-                    pass->rules.at(0).stop->detail->opaque_reason == "child_capture_resource_limit");
+            const auto unit =
+                std::ranges::find_if(r.units, [&](auto &u) { return u.anchor == s.event("R", i); });
+            QVERIFY(unit != r.units.end() && unit->pass && !unit->pass->rules.empty());
+            const auto &stop = unit->pass->rules.at(0).stop;
+            QVERIFY(stop && stop->detail &&
+                    stop->detail->opaque_reason == "child_capture_resource_limit");
         }
         s.arrive("R2", milestones());
         s.run();
@@ -544,7 +648,8 @@ class RulesChainState : public QObject {
         CHAIN_OK(s.vn());
         QVERIFY(s.run().empty());
         const auto held = s.host->review();
-        QVERIFY(held.size() == 1 && held.at(0).receipt == k && held.at(0).reason == HoldReason::no_root_capture);
+        QVERIFY(held.size() == 1 && held.at(0).receipt == k &&
+                held.at(0).reason == HoldReason::no_root_capture);
         QVERIFY(!s.host->rows(s.key("R")) || s.host->rows(s.key("R"))->units.empty());
         QCOMPARE(s.credit("R"), 0);
     }
@@ -552,17 +657,20 @@ class RulesChainState : public QObject {
         Scenario s;
         CHAIN_OK(s.vn());
         s.arrive("R", milestones());
-        s.crash_next_unit();
+        CHAIN_OK(s.crash_next_unit());
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
+        QVERIFY(!s.host->review().empty());
         const auto attempt = s.host->review().at(0).attempt_unit;
         CHAIN_OK(s.host->resume(attempt, operator_decision));
         s.run();
-        QVERIFY(s.host->resume(attempt, operator_decision) != ChainRefusal::none);
+        const auto again = s.host->resume(attempt, operator_decision); // the duplicate guard
+        QVERIFY(again != ChainRefusal::none && again != ChainRefusal::not_implemented);
         s.run();
         const auto r = s.rows("R");
         QCOMPARE(s.credit("R"), 5000);
-        QVERIFY(count(r.closures, [](auto &c) { return c.kind == ClosureKind::resumed; }) == 1 && r.units.size() == 1);
+        QVERIFY(count(r.closures, [](auto &c) { return c.kind == ClosureKind::resumed; }) == 1 &&
+                r.units.size() == 1);
     }
     void c29ResetCancelsAdmittedUnpassedOccurrence() {
         Scenario s;
@@ -592,7 +700,9 @@ class RulesChainState : public QObject {
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         s.group("O1-R", GroupState::released);
         s.run();
-        QCOMPARE(s.rows("R").units.back().pass->rules.at(0).accepted.size(), std::size_t{1});
+        const auto x1 = s.rows("R").units;
+        QVERIFY(!x1.empty() && x1.back().pass && !x1.back().pass->rules.empty());
+        QCOMPARE(x1.back().pass->rules.at(0).accepted.size(), std::size_t{1});
         CHAIN_OK(s.reset({"M1"}, "r1", true));
         s.arrive("R2", milestones());
         stage(s, "R2", {"M1"});
@@ -638,7 +748,8 @@ class RulesChainState : public QObject {
         CHAIN_OK(s.host->end_chains(keys, operator_decision));
         for (const std::string root : {"R1", "R2"}) {
             const auto r = s.rows(root);
-            QVERIFY(r.terminal && r.ends.size() == 1 && r.ends.at(0).kind == EndKind::operator_end &&
+            QVERIFY(r.terminal && r.ends.size() == 1 &&
+                    r.ends.at(0).kind == EndKind::operator_end &&
                     r.ends.at(0).decision == "decision-1");
             QCOMPARE(s.credit(root), 5000);
         }
@@ -660,28 +771,28 @@ class RulesChainState : public QObject {
         s.run();
         QCOMPARE(s.credit(s.event("R2", 1)), 1000);
     }
-    void c33CaptureLimitCreditsSameWithOrWithoutRestart() {
-        std::vector<std::int64_t> credits;
-        for (const bool restart : {false, true}) {
-            Scenario s;
-            CHAIN_OK(s.vn());
-            s.arrive("R", milestones({add("r", 1), spawn("to-a", "a"), spawn("to-a2", "a")}));
-            QVERIFY(s.step().outcome == TurnOutcome::committed);
-            s.actions.oversized_context = true;
-            QVERIFY(s.step().outcome == TurnOutcome::committed);
-            s.actions.oversized_context = false;
-            QVERIFY(!s.rows("R").terminal);
-            if (restart)
-                CHAIN_OK(s.restart());
-            s.run();
-            const auto e2 = s.event("R", 2);
-            credits.push_back(s.credit(e2));
-            const auto r = s.rows("R");
-            QVERIFY(r.terminal);
-            QVERIFY(std::ranges::find_if(r.units, [&](auto &u) { return u.anchor == e2; })
-                        ->pass->rules.at(0).stop->detail->opaque_reason == "child_capture_resource_limit");
-        }
-        QVERIFY(credits.at(0) == credits.at(1) && credits.at(0) == 7000);
+    // C26 is the run that continues; this is the run that restarts first. Both credit
+    // E2 7000 ms (review T776-6).
+    void c33CaptureLimitThenRestartCreditsTheSame() {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", milestones({add("r", 1), spawn("to-a", "a"), spawn("to-a2", "a")}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        s.actions.oversized_context = true;
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        s.actions.oversized_context = false;
+        QVERIFY(!s.rows("R").terminal);
+        CHAIN_OK(s.restart());
+        s.run();
+        const auto e2 = s.event("R", 2);
+        QCOMPARE(s.credit(e2), 7000);
+        const auto r = s.rows("R");
+        QVERIFY(r.terminal);
+        const auto unit = std::ranges::find_if(r.units, [&](auto &u) { return u.anchor == e2; });
+        QVERIFY(unit != r.units.end() && unit->pass && !unit->pass->rules.empty());
+        const auto &stop = unit->pass->rules.at(0).stop;
+        QVERIFY(stop && stop->detail &&
+                stop->detail->opaque_reason == "child_capture_resource_limit");
     }
     void c34OverLimitReleaseEndsBeforeUnit() {
         Scenario s;
@@ -719,13 +830,37 @@ class RulesChainState : public QObject {
         s.arrive(root, milestones({add("r", 1), spawn("to-a", "a")}));
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         const auto child = s.rows(root).events.at(1).receipt;
-        const auto id = s.scalar("SELECT count(*) FROM subathon_receipts WHERE receipt_id=? AND "
-                                 "provider=CAST('subathon.internal' AS BLOB) AND length(opaque_id)=64 AND "
-                                 "CAST(opaque_id AS TEXT) GLOB '[0-9a-f]*' AND "
-                                 "NOT CAST(opaque_id AS TEXT) GLOB '*[^0-9a-f]*'",
-                                 {encode_receipt_uint64(child.value)});
+        const auto id =
+            s.scalar("SELECT count(*) FROM subathon_receipts WHERE receipt_id=? AND "
+                     "provider=CAST('subathon.internal' AS BLOB) AND length(opaque_id)=64 AND "
+                     "CAST(opaque_id AS TEXT) GLOB '[0-9a-f]*' AND "
+                     "NOT CAST(opaque_id AS TEXT) GLOB '*[^0-9a-f]*'",
+                     {encode_receipt_uint64(child.value)});
         QCOMPARE(id, 1);
-        CHAIN_OK(s.corrupt(root, s.rows(root).events.at(1).event.binding.event, Corruption::foreign_digest));
+        std::optional<core::ReceiptId> found; // round trip through the receipt reader
+        (void)qt_test_support::run_work(
+            *s.writer,
+            [&](SqliteWorkContext ctx) {
+                const auto session = ctx.begin();
+                const auto row = session.execute(
+                    {"SELECT CAST(source_account AS TEXT),CAST(identifier_namespace AS TEXT),"
+                     "CAST(opaque_id AS TEXT) FROM subathon_receipts WHERE receipt_id=?",
+                     {encode_receipt_uint64(child.value)}});
+                if (row.size() == 1) {
+                    SqliteReceiptRepository readers(adopt_active_receipt_session, session);
+                    const auto record = readers.begin()->find(
+                        {{"subathon.internal", row.at(0).at(0).toString().toStdString()},
+                         row.at(0).at(1).toString().toStdString(),
+                         row.at(0).at(2).toString().toStdString()});
+                    if (record)
+                        found = record->id;
+                }
+                return QVariant(1);
+            },
+            10000);
+        QVERIFY(found == child);
+        CHAIN_OK(s.corrupt(root, s.rows(root).events.at(1).event.binding.event,
+                           Corruption::foreign_digest));
         QVERIFY(s.step().outcome == TurnOutcome::conflict);
     }
     void c37SkipBeforeProjectionIsProjectedOnce() {
@@ -738,52 +873,46 @@ class RulesChainState : public QObject {
         CHAIN_OK(s.restart());
         s.run();
         const auto r = s.rows("R");
-        QVERIFY(count(r.occurrences, [](auto &o) { return o.disposition == OccurrenceDisposition::skipped; }) == 1);
+        QVERIFY(count(r.occurrences, [](auto &o) {
+                    return o.disposition == OccurrenceDisposition::skipped;
+                }) == 1);
         QVERIFY(r.events.size() == 1 && r.terminal);
     }
-    void c38CancelledSiblingFreesPendingOnReopen() {
-        auto two = ChainStoreLimits{};
-        two.profile.pending_events = 2;
-        Scenario s(two);
-        CHAIN_OK(s.vn());
-        s.arrive("R", milestones({add("r", 1), spawn("to-a", "a")}));
-        stage(s, "R", {"M1"});
-        QVERIFY(s.step().outcome == TurnOutcome::committed);
-        s.group("O1-R", GroupState::released);
-        QVERIFY(s.step().purpose == UnitPurpose::released_occurrences);
-        const auto x1 = s.event("R", 2);
-        CHAIN_OK(s.reset({"M1"}, "r1"));
-        CHAIN_OK(s.restart());
-        expect_cancellation_unit(s.rows("R"), x1);
-        const auto turns = s.run();
-        QVERIFY(std::ranges::none_of(turns, [](auto &t) { return t.outcome == TurnOutcome::rolled_back; }));
-        QCOMPARE(s.credit(s.event("R", 1)), 7000);
-        QCOMPARE(s.rows("R").events.size(), std::size_t{4});
-    }
-    void c38bCancelledSiblingFreesPendingWithoutRestart() {
-        auto two = ChainStoreLimits{};
-        two.profile.pending_events = 2;
-        Scenario s(two);
-        CHAIN_OK(s.vn());
-        s.arrive("R", milestones({add("r", 1), spawn("to-a", "a")}));
-        stage(s, "R", {"M1"});
-        QVERIFY(s.step().outcome == TurnOutcome::committed);
-        s.group("O1-R", GroupState::released);
-        QVERIFY(s.step().purpose == UnitPurpose::released_occurrences);
-        const auto x1 = s.event("R", 2);
-        CHAIN_OK(s.reset({"M1"}, "r1"));
-        QVERIFY(s.host->begin_disposition(s.key("R"), x1) == chain::BeginDisposition::duplicate_event);
-        const auto turns = s.run();
-        QVERIFY(std::ranges::none_of(turns, [](auto &t) { return t.outcome == TurnOutcome::rolled_back; }));
-        QCOMPARE(s.credit(s.event("R", 1)), 7000);
-        expect_cancellation_unit(s.rows("R"), x1);
+    // C38 (restart) and C38b (no restart) in one body (review T776-6).
+    void c38CancelledSiblingFreesPendingWithAndWithoutRestart() {
+        for (const bool restart : {true, false}) {
+            auto two = ChainStoreLimits{};
+            two.profile.pending_events = 2;
+            Scenario s(two);
+            CHAIN_OK(s.vn());
+            s.arrive("R", milestones({add("r", 1), spawn("to-a", "a")}));
+            stage(s, "R", {"M1"});
+            QVERIFY(s.step().outcome == TurnOutcome::committed);
+            s.group("O1-R", GroupState::released);
+            QVERIFY(s.step().purpose == UnitPurpose::released_occurrences);
+            const auto x1 = s.event("R", 2);
+            CHAIN_OK(s.reset({"M1"}, "r1"));
+            if (restart)
+                CHAIN_OK(s.restart());
+            else // the open view is replaced before E1's turn [61]
+                QVERIFY(s.host->begin_disposition(s.key("R"), x1) ==
+                        chain::BeginDisposition::duplicate_event);
+            const auto turns = s.run();
+            QVERIFY(std::ranges::none_of(
+                turns, [](auto &t) { return t.outcome == TurnOutcome::rolled_back; }));
+            QCOMPARE(s.credit(s.event("R", 1)), 7000);
+            QCOMPARE(s.rows("R").events.size(), std::size_t{4});
+            expect_cancellation_unit(s.rows("R"), x1);
+        }
     }
     void c39ReleaseChildTakesReleaseTurnContext() {
         for (const bool restart : {false, true}) {
             Scenario s;
             CHAIN_OK(s.vn());
-            s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 1), activate("x2", "M")}),
-                                                rule("M2", Kind::milestone_completion, "M2", {add("m2", 60000)})}));
+            s.arrive("R",
+                     configure({32, 256},
+                               {rule("S", Kind::cheer, {}, {add("r", 1), activate("x2", "M")}),
+                                rule("M2", Kind::milestone_completion, "M2", {add("m2", 60000)})}));
             stage(s, "R", {"M2"});
             QVERIFY(s.step().outcome == TurnOutcome::committed);
             s.expire("M");
@@ -812,7 +941,7 @@ class RulesChainState : public QObject {
             QVERIFY(s.step().outcome == TurnOutcome::committed);
             CHAIN_OK(s.corrupt("R", s.event("R", 1), Corruption::hide_unit));
         } else {
-            s.crash_next_unit();
+            CHAIN_OK(s.crash_next_unit());
             QVERIFY(s.step().outcome == TurnOutcome::stopped);
         }
         CHAIN_OK(s.restart());
@@ -825,19 +954,25 @@ class RulesChainState : public QObject {
     void c40ResetOverOpenAttemptHoldsWholeChain() {
         auto one = ChainStoreLimits{};
         one.profile.active_roots = 1;
+        one.held_pending_events = 0; // §4: the held chain's pending work crosses the ceiling
         Scenario s(one);
         reset_over_open_attempt(s, false);
         if (QTest::currentTestFailed())
             return;
         CHAIN_OK(s.restart());
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::none); // no conflict
-        QVERIFY(s.host->open_chains().empty());                 // C776-4: held, not counted
-        s.group("O3-R", GroupState::released); // waits behind X1 (in_flight_hold)
+        QVERIFY(s.host->open_chains().empty());                  // C776-4: held, not counted
+        s.group("O3-R", GroupState::released);                   // waits behind X1 (in_flight_hold)
         s.arrive("R2", milestones());
         s.run();
         QCOMPARE(s.credit("R2"), 5000);
         QVERIFY(!disposition(s.rows("R"), "O3-R"));
-        QVERIFY(std::ranges::any_of(s.host->review(), [](auto &h) { return h.reason == HoldReason::pending_cancellation; }));
+        QVERIFY(std::ranges::any_of(s.host->review(), [](auto &h) {
+            return h.reason == HoldReason::pending_cancellation;
+        }));
+        QCOMPARE(count(s.host->notices(),
+                       [](auto &n) { return n.kind == NoticeKind::held_work_ceiling; }),
+                 std::size_t{1}); // notice only: R2 above was admitted
         expect_cancellation_unit(s.rows("R"), s.event("R", 2));
     }
     void c41PendingCancellationVoidedByCommitWitness() {
@@ -870,9 +1005,14 @@ class RulesChainState : public QObject {
             return;
         const auto x1 = s.event("R", 1);
         const auto held = s.host->review();
-        QVERIFY(held.size() == 1 && held.at(0).offers == std::vector{Offer::apply_reset_cancellation});
-        QVERIFY(s.host->resume(held.at(0).attempt_unit, operator_decision) != ChainRefusal::none);
-        s.lose_commit_ack(); // the first commit carries every row of the decision, or none
+        QVERIFY(held.size() == 1 &&
+                held.at(0).offers == std::vector{Offer::apply_reset_cancellation});
+        QVERIFY(s.host->resume(held.at(0).attempt_unit, operator_decision) ==
+                ChainRefusal::not_offered);
+        // The decision writes the closure, the cancellation unit's attempt, the unit and
+        // _cancellations in one transaction (§6 reset transaction; review T776-14). Its
+        // COMMIT's acknowledgement is lost, so every row is present after restart or none.
+        CHAIN_OK(s.lose_unit_commit_ack());
         (void)s.host->apply_reset_cancellation(s.key("R"), x1, operator_decision);
         CHAIN_OK(s.restart());
         const auto r = s.rows("R");

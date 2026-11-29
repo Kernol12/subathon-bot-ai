@@ -8,9 +8,9 @@
 #include <QSet>
 #include <algorithm>
 #include <map>
-#include <subathon/server/sqlite_milestone_interruption.hpp>
 #include <subathon/server/rule_chain_state.hpp>
 #include <subathon/server/sqlite_migrations.hpp>
+#include <subathon/server/sqlite_milestone_interruption.hpp>
 
 namespace rules_007 {
 using namespace subathon::server;
@@ -27,15 +27,20 @@ inline const QList<QString> synthetic_ddl{
     "CREATE TABLE rules007_groups(source BLOB NOT NULL, occurrence BLOB NOT NULL, "
     "milestone BLOB NOT NULL, queue_order INTEGER NOT NULL, state INTEGER NOT NULL)"};
 
-inline MigrationResult migrate(SqliteWriter &writer, MigrationMode mode, MigrationManifest manifest) {
+inline MigrationResult migrate(SqliteWriter &writer, MigrationMode mode,
+                               MigrationManifest manifest) {
     auto state = std::make_shared<std::optional<MigrationResult>>();
     MigrationLimits limits; // As storage_003's predecessor fixture: the full projected schema.
-    limits.schema_objects = std::max<qsizetype>(limits.schema_objects, manifest.steps.back().expected_schema.size());
-    const auto admitted = SqliteMigrationRunner::enqueue(
-        writer, {mode, std::move(manifest), limits, {}}, [state](MigrationResult r) { *state = std::move(r); });
+    limits.schema_objects =
+        std::max<qsizetype>(limits.schema_objects, manifest.steps.back().expected_schema.size());
+    const auto admitted =
+        SqliteMigrationRunner::enqueue(writer, {mode, std::move(manifest), limits, {}},
+                                       [state](MigrationResult r) { *state = std::move(r); });
     if (admitted.error != StorageError::none || admitted.reason != MigrationReason::none)
-        return {{}, admitted.reason == MigrationReason::none ? MigrationReason::inspection_failed
-                                                              : admitted.reason, {}};
+        return {{},
+                admitted.reason == MigrationReason::none ? MigrationReason::inspection_failed
+                                                         : admitted.reason,
+                {}};
     require(QTest::qWaitFor([state] { return state->has_value(); }, 60000), "Migration completes");
     return std::move(**state);
 }
@@ -44,7 +49,9 @@ inline MigrationResult migrate(SqliteWriter &writer, MigrationMode mode, Migrati
 // vN SQL and the synthetic owner tables, so inspection stays exact.
 class FakeSuccessorCatalog final : public SuccessorCatalogPort {
   public:
-    static MigrationManifest predecessor() { return milestone_slot_interruption_repository_manifest(); }
+    static MigrationManifest predecessor() {
+        return milestone_slot_interruption_repository_manifest();
+    }
     MigrationManifest manifest(const MigrationStep &vn) const {
         auto result = predecessor();
         MigrationStep step{22, vn.id, vn.sql, vn.expected_schema};
@@ -62,7 +69,8 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
     }
     ChainRefusal advance(SqliteWriter &writer, const MigrationStep &vn) override {
         const auto r = migrate(writer, MigrationMode::advance, manifest(vn));
-        return r.reason == MigrationReason::none && r.report ? ChainRefusal::none : ChainRefusal::conflict;
+        return r.reason == MigrationReason::none && r.report ? ChainRefusal::none
+                                                             : ChainRefusal::conflict;
     }
 };
 
@@ -75,16 +83,18 @@ class FakeArrivals final : public ArrivalPort {
     std::vector<Seed> seeds;
     // #944 activation limit (944.9); replaced by #944's constant at implementation.
     static constexpr std::size_t activation_limit = 32768;
-    // Stand-in for the size of #944's encode_rule_configuration, at the shipped MCA1/SRC1
-    // widths (F = 46 provisional, 776.37). Sizes unconditional, action-free rules only.
+    // Stand-in for the size of #944's encode_rule_configuration, per #944 r2 rule 7
+    // (F = 46, 944.10). Sizes unconditional, action-free rules only.
     static std::size_t encoded_bytes(const core::RuleConfigurationInput &c) {
         std::size_t n = 4 + 4 + c.configuration_ref.size() + 4 + 4 + 4; // magic, ref, limits, count
         for (const auto &r : c.rules) {
-            require(r.common_condition.empty() && r.actions.empty() && r.excluded_rule_refs.empty() &&
-                        !r.exclusive_group_ref && std::ranges::all_of(r.triggers, [](auto &t) { return t.condition.empty(); }),
-                    "Stand-in sizes only unconditional, action-free rules");
-            n += 4 * 4 + r.rule_ref.size() + r.version_ref.size() + r.name.size() + r.description.size() +
-                 1 + 8 + 1 + 4 + 4 + 4 + 5 * r.triggers.size() + 4;
+            require(
+                r.common_condition.empty() && r.actions.empty() && r.excluded_rule_refs.empty() &&
+                    !r.exclusive_group_ref &&
+                    std::ranges::all_of(r.triggers, [](auto &t) { return t.condition.empty(); }),
+                "Stand-in sizes only unconditional, action-free rules");
+            n += 4 * 4 + r.rule_ref.size() + r.version_ref.size() + r.name.size() +
+                 r.description.size() + 1 + 8 + 1 + 4 + 4 + 4 + 5 * r.triggers.size() + 4;
         }
         return n;
     }
@@ -108,10 +118,10 @@ class FakeArrivals final : public ArrivalPort {
 // activates modifiers and queues chat jobs, all inside the unit's session.
 class FakeActions final : public ActionOwner {
   public:
-    bool fail_next = false;          // A SQLite CHECK failure: the writer reports rolled_back.
-    bool oversized_context = false;  // Context over 262144 bytes (C26, C34).
-    bool refuse_chat = false;        // Chat actions refused by their owner (C30).
-    bool bad_observation = false;    // A lineage observed for a delta action (C17 conflict).
+    bool fail_next = false;         // A SQLite CHECK failure: the writer reports rolled_back.
+    bool oversized_context = false; // Context over 262144 bytes (C26, C34).
+    bool refuse_chat = false;       // Chat actions refused by their owner (C30).
+    bool bad_observation = false;   // A lineage observed for a delta action (C17 conflict).
     std::vector<std::string> dispatched;
     void fail_if_armed(const SqliteWorkSession &s) {
         if (std::exchange(fail_next, false))
@@ -121,7 +131,8 @@ class FakeActions final : public ActionOwner {
         fail_if_armed(s);
         const auto unit = QByteArray::fromStdString(r.event.event);
         if (std::exchange(bad_observation, false))
-            return core::RuleOwnerAcceptance{core::RuleEventLineage{r.event.event, {}, r.event.chain.root, {}}};
+            return core::RuleOwnerAcceptance{
+                core::RuleEventLineage{r.event.event, {}, r.event.chain.root, {}}};
         if (refuse_chat && std::holds_alternative<core::RuleChatAction>(r.payload))
             return core::RuleOwnerRefusal{"declined"};
         if (const auto *delta = std::get_if<core::RuleDeltaAction>(&r.payload)) {
@@ -147,7 +158,8 @@ class FakeActions final : public ActionOwner {
         fail_if_armed(s);
         std::vector<std::string> out(oversized_context ? 65 : 0, std::string(4096, 'z'));
         for (const auto &row : s.execute({"SELECT CAST(name AS TEXT) FROM rules007_modifiers "
-                                          "WHERE active=1 ORDER BY rowid", {}}))
+                                          "WHERE active=1 ORDER BY rowid",
+                                          {}}))
             out.push_back(row.at(0).toString().toStdString());
         return out;
     }
@@ -158,7 +170,8 @@ class FakeActions final : public ActionOwner {
 class FakeMilestones final : public MilestonePort {
   public:
     std::map<std::string, std::vector<StagedGroup>> plan; // By source event ref.
-    std::vector<StagedGroup> stage(const SqliteWorkSession &s, const chain::EventBinding &source) override {
+    std::vector<StagedGroup> stage(const SqliteWorkSession &s,
+                                   const chain::EventBinding &source) override {
         const auto found = plan.find(source.event);
         if (found == plan.end())
             return {};
@@ -169,7 +182,8 @@ class FakeMilestones final : public MilestonePort {
                               QByteArray::fromStdString(g.milestone_ref), qint64(g.queue_order)}});
         return found->second;
     }
-    std::optional<GroupState> state(const SqliteWorkSession &s, const std::string &occurrence) override {
+    std::optional<GroupState> state(const SqliteWorkSession &s,
+                                    const std::string &occurrence) override {
         const auto rows = s.execute({"SELECT state FROM rules007_groups WHERE occurrence=?",
                                      {QByteArray::fromStdString(occurrence)}});
         if (rows.isEmpty())
@@ -180,7 +194,9 @@ class FakeMilestones final : public MilestonePort {
 
 // Restore owner and reset owner stand-ins write their rows through RULES-007.
 struct FakeRestoreOwner {
-    static ChainRefusal write_marker(RuleChainHost &host, const std::string &ref) { return host.record_marker(ref); }
+    static ChainRefusal write_marker(RuleChainHost &host, const std::string &ref) {
+        return host.record_marker(ref);
+    }
 };
 struct FakeResetOwner {
     static ChainRefusal reset(RuleChainHost &host, ResetDecision decision) {

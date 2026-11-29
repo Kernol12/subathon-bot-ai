@@ -20,8 +20,10 @@ using Kind = core::RuleTriggerKind;
 using Actions = std::vector<core::RuleActionDefinition>;
 
 inline const char *name(ChainRefusal r) {
-    static const char *names[] = {"none", "not_implemented", "conflict", "resource_limit", "history_unavailable",
-                                  "capacity_hold", "unavailable", "unsupported_version", "invalid_manifest", "not_offered"};
+    static const char *names[] = {"none",           "not_implemented",     "conflict",
+                                  "resource_limit", "history_unavailable", "capacity_hold",
+                                  "unavailable",    "unsupported_version", "invalid_manifest",
+                                  "not_offered"};
     return names[int(r)];
 }
 // Every scenario's first RULES-007 call; in the tests stage it stops at not_implemented.
@@ -29,7 +31,7 @@ inline const char *name(ChainRefusal r) {
     do {                                                                                           \
         const auto chain_result_ = (expr);                                                         \
         QVERIFY2(chain_result_ == ChainRefusal::none,                                              \
-                 qPrintable(QString("first stop: %1").arg(::rules_007::name(chain_result_))));    \
+                 qPrintable(QString("first stop: %1").arg(::rules_007::name(chain_result_))));     \
     } while (false)
 
 inline core::RuleActionDefinition spawn(std::string id, std::string event) {
@@ -42,25 +44,44 @@ inline core::RuleActionDefinition add(std::string id, std::int64_t ms) {
 }
 inline core::RuleActionDefinition activate(std::string id, std::string modifier) {
     return {std::move(id), "v1",
-            core::RuleActivateModifier{std::move(modifier), core::ModifierTriggerTiming::subsequent_only}};
+            core::RuleActivateModifier{std::move(modifier),
+                                       core::ModifierTriggerTiming::subsequent_only}};
 }
 inline core::RuleActionDefinition chat(std::string id) {
-    return {std::move(id), "v1", core::RuleChatAction{"route", core::RuleChatSender::bot, "tpl", {}}};
+    return {std::move(id), "v1",
+            core::RuleChatAction{"route", core::RuleChatSender::bot, "tpl", {}}};
 }
 // An empty `on` is unconditional; otherwise named_event or milestone_completion match it.
 inline core::RuleDefinition rule(std::string ref, Kind kind, std::string on, Actions actions) {
     core::RuleCondition condition;
     if (!on.empty())
-        condition.push_back(core::RulePredicate{core::RuleComparison<core::RuleText, core::RuleEquality>{
-            {kind == Kind::named_event ? core::RuleTextField::event_name : core::RuleTextField::milestone_ref,
-             std::move(on)},
-            core::RuleEquality::equal}});
-    return {ref, "v1", ref, {}, true, 0, {}, {}, {}, {{kind, std::move(condition)}}, std::move(actions)};
+        condition.push_back(
+            core::RulePredicate{core::RuleComparison<core::RuleText, core::RuleEquality>{
+                {kind == Kind::named_event ? core::RuleTextField::event_name
+                                           : core::RuleTextField::milestone_ref,
+                 std::move(on)},
+                core::RuleEquality::equal}});
+    return {ref,
+            "v1",
+            ref,
+            {},
+            true,
+            0,
+            {},
+            {},
+            {},
+            {{kind, std::move(condition)}},
+            std::move(actions)};
 }
-inline RootCapture configure(core::RuleGenerationLimits limits, std::vector<core::RuleDefinition> rules,
+// One configuration_ref per configuration built, so no ref ever holds two contents
+// (§3 _configurations, #944 r2 X9).
+inline RootCapture configure(core::RuleGenerationLimits limits,
+                             std::vector<core::RuleDefinition> rules,
                              std::string author = "author") {
+    static int built = 0;
     const auto count = rules.size();
-    return {core::validate_rule_configuration({"cfg", limits, std::move(rules)}),
+    const auto ref = "cfg-" + std::to_string(++built);
+    return {core::validate_rule_configuration({ref, limits, std::move(rules)}),
             std::vector<std::string>(count, std::move(author))};
 }
 
@@ -77,22 +98,33 @@ class Scenario {
     explicit Scenario(ChainStoreLimits l = {}) : limits(l) {
         require(dir_.isValid(), "Disposable store directory");
         open();
-        const auto r = migrate(*writer, MigrationMode::advance, FakeSuccessorCatalog::predecessor());
+        const auto r =
+            migrate(*writer, MigrationMode::advance, FakeSuccessorCatalog::predecessor());
         require(r.reason == MigrationReason::none && r.report,
                 QString("Shipped v21 predecessor store: reason %1, work error %2")
-                    .arg(int(r.reason)).arg(int(r.work.error)));
-        // Receipt arrivals reference these retained documents ("cfg", "ctx").
-        normal(qt_test_support::run_work(*writer, [](SqliteWorkContext ctx) {
-            const auto session = ctx.begin();
-            SqliteRetainedContextStore retained(session);
-            require(retained.retain({{RetainedKind::configuration, "cfg"}, "configuration", {}}) ==
-                            RetainDisposition::inserted &&
-                        retained.retain({{RetainedKind::arrival_context, "ctx"}, "arrival",
-                                         ConfigurationReference{"cfg"}}) == RetainDisposition::inserted,
-                    "Retained arrival documents");
-            session.commit();
-            return QVariant(1);
-        }, 10000));
+                    .arg(int(r.reason))
+                    .arg(int(r.work.error)));
+        // Receipts need retained documents (FKs, sqlite_receipts.cpp:41-44). RCF1 and a
+        // receipt-bound MCA1 do not exist before #944, so arrivals reference one opaque,
+        // not-recorded pair under refs no configuration uses; FakeArrivals resolves
+        // the configuration and supplies the root's modifier context (gate #944).
+        normal(qt_test_support::run_work(
+            *writer,
+            [](SqliteWorkContext ctx) {
+                const auto session = ctx.begin();
+                SqliteRetainedContextStore retained(session);
+                require(retained.retain(
+                            {{RetainedKind::configuration, "arrival-cfg"}, "configuration", {}}) ==
+                                RetainDisposition::inserted &&
+                            retained.retain({{RetainedKind::arrival_context, "ctx"},
+                                             "arrival",
+                                             ConfigurationReference{"arrival-cfg"}}) ==
+                                RetainDisposition::inserted,
+                        "Retained arrival documents");
+                session.commit();
+                return QVariant(1);
+            },
+            10000));
     }
     QString path() const { return dir_.filePath("store.sqlite"); }
     chain::ChainKey key(const std::string &root) const { return {"I", root}; }
@@ -121,22 +153,31 @@ class Scenario {
         open();
     }
 
-    core::ReceiptId arrive(const std::string &root, const RootCapture &capture, bool resolves = true,
-                           const std::string &provider = "twitch") {
-        core::ReceiptInput input{{{provider, "account"}, "event", "id-" + root.substr(0, 64)},
-                                 {"cheer", 1, {}, {}, {}, {}, {}, {}},
-                                 {1000, "connection", "cfg", "ctx"}};
+    core::ReceiptId arrive(const std::string &root, const RootCapture &capture,
+                           bool resolves = true, const std::string &provider = "twitch") {
+        const auto input = receipt(root, provider);
         core::ReceiptId id{0};
-        normal(qt_test_support::run_work(*writer, [&](SqliteWorkContext ctx) {
-            SqliteReceiptRepository repository(ctx);
-            id = ReceiptIntake(repository).ingest(input).receipt_id;
-            return QVariant(1);
-        }, 10000));
-        arrivals.seeds.push_back({{id, root, "normalized-" + root.substr(0, 64), Kind::cheer,
+        normal(qt_test_support::run_work(
+            *writer,
+            [&](SqliteWorkContext ctx) {
+                SqliteReceiptRepository repository(ctx);
+                id = ReceiptIntake(repository).ingest(input).receipt_id;
+                return QVariant(1);
+            },
+            10000));
+        arrivals.seeds.push_back({{id,
+                                   root,
+                                   "normalized-" + root.substr(0, 64),
+                                   Kind::cheer,
                                    {core::RuleCount{core::RuleCountField::bits, 100}}},
                                   resolves ? std::optional{capture} : std::nullopt});
         arrivals.active.emplace(capture);
         return id;
+    }
+    static core::ReceiptInput receipt(const std::string &root, const std::string &provider) {
+        return {{{provider, "account"}, "event", "id-" + root.substr(0, 64)},
+                {"cheer", 1, {}, {}, {}, {}, {}, {}},
+                {1000, "connection", "arrival-cfg", "ctx"}};
     }
     Turn step() { return host->step(); }
     std::vector<Turn> run() {
@@ -164,13 +205,16 @@ class Scenario {
     }
     qint64 scalar(const QString &sql, const QList<QVariant> &bindings = {}) {
         qint64 value = 0;
-        normal(qt_test_support::run_work(*writer, [&](SqliteWorkContext ctx) {
-            const auto session = ctx.begin();
-            const auto rows = session.execute({sql, bindings});
-            value = rows.isEmpty() ? 0 : rows.at(0).at(0).toLongLong();
-            session.commit();
-            return QVariant(1);
-        }, 10000));
+        normal(qt_test_support::run_work(
+            *writer,
+            [&](SqliteWorkContext ctx) {
+                const auto session = ctx.begin();
+                const auto rows = session.execute({sql, bindings});
+                value = rows.isEmpty() ? 0 : rows.at(0).at(0).toLongLong();
+                session.commit();
+                return QVariant(1);
+            },
+            10000));
         return value;
     }
     void group(const std::string &occurrence, GroupState state) {
@@ -181,21 +225,28 @@ class Scenario {
         (void)scalar("UPDATE rules007_modifiers SET active=0 WHERE name=? RETURNING 1",
                      {QByteArray::fromStdString(modifier)});
     }
-    void lose_commit_ack() { fault(faults::WorkControlFault::lose_next_commit_ack); }
-    // The next unit fails inside its transaction and the rollback ack is lost:
-    // the attempt row stays open with no unit and no closure, as after a crash.
-    void crash_next_unit() {
+    // The next unit's COMMIT lands and its acknowledgement is lost (seam arm_unit_fault).
+    [[nodiscard]] ChainRefusal lose_unit_commit_ack() {
+        return unit_fault(faults::WorkControlFault::lose_next_commit_ack);
+    }
+    // The next unit fails inside its transaction and its rollback ack is lost: the
+    // attempt row stays open with no unit and no closure, as after a crash.
+    [[nodiscard]] ChainRefusal crash_next_unit() {
         actions.fail_next = true;
-        fault(faults::WorkControlFault::lose_next_rollback_ack);
+        return unit_fault(faults::WorkControlFault::lose_next_rollback_ack);
     }
     ChainRefusal corrupt(const std::string &root, const std::string &anchor, Corruption c) {
-        return subathon::server::rule_chain_state::testing::ChainStoreAccess::apply(*writer, key(root), anchor, c);
+        return subathon::server::rule_chain_state::testing::ChainStoreAccess::apply(
+            *writer, key(root), anchor, c);
     }
-    ChainRefusal reset(std::vector<std::string> milestones_, const std::string &ref, bool replay = false) {
+    ChainRefusal reset(std::vector<std::string> milestones_, const std::string &ref,
+                       bool replay = false) {
         for (const auto &m : milestones_)
-            (void)scalar("UPDATE rules007_groups SET state=? WHERE milestone=? AND state<>? RETURNING 1",
-                         {int(GroupState::reset), QByteArray::fromStdString(m), int(GroupState::released)});
-        return FakeResetOwner::reset(*host, {std::move(milestones_), ref, {"reset-" + ref, "operator"}, replay});
+            (void)scalar(
+                "UPDATE rules007_groups SET state=? WHERE milestone=? AND state<>? RETURNING 1",
+                {int(GroupState::reset), QByteArray::fromStdString(m), int(GroupState::released)});
+        return FakeResetOwner::reset(
+            *host, {std::move(milestones_), ref, {"reset-" + ref, "operator"}, replay});
     }
 
   private:
@@ -211,11 +262,12 @@ class Scenario {
         require(writer->open(path(), budget) == StorageError::none, "Writer opens the store");
     }
     void make() {
-        host = std::make_unique<RuleChainHost>(*writer, "I", HostPorts{arrivals, actions, milestones}, limits);
+        host = std::make_unique<RuleChainHost>(*writer, "I",
+                                               HostPorts{arrivals, actions, milestones}, limits);
     }
-    void fault(faults::WorkControlFault f) {
-        require(faults::SqliteWriterWorkAccess::inject_next_control_ack_loss(*writer, f) ==
-                    StorageError::none, "Fault installed");
+    ChainRefusal unit_fault(faults::WorkControlFault f) {
+        return subathon::server::rule_chain_state::testing::ChainStoreAccess::arm_unit_fault(*host,
+                                                                                             f);
     }
     static void normal(const SqliteWorkResult &r) {
         require(r.transaction == TransactionOutcome::committed && r.error == WorkError::none,
@@ -226,23 +278,31 @@ class Scenario {
 // C776-1: a cancellation unit carries the anchor's own internal receipt and an
 // operation, has a fresh attempt, and is linked from _cancellations as applied.
 inline void expect_cancellation_unit(const ChainRows &r, const std::string &event) {
-    const auto ev = std::ranges::find_if(r.events, [&](const auto &e) { return e.event.binding.event == event; });
+    const auto ev = std::ranges::find_if(
+        r.events, [&](const auto &e) { return e.event.binding.event == event; });
     const auto c = std::ranges::find_if(r.cancellations, [&](const auto &x) {
         return x.event == event && x.kind == CancellationKind::applied;
     });
-    require(ev != r.events.end() && c != r.cancellations.end() && c->unit, "_cancellations applied row");
+    require(ev != r.events.end() && c != r.cancellations.end() && c->unit,
+            "_cancellations applied row");
     const auto u = std::ranges::find_if(r.units, [&](const auto &x) { return x.unit == *c->unit; });
-    require(u != r.units.end() && u->anchor == event && u->purpose == chain::UnitPurpose::event_pass &&
-                u->receipt == ev->receipt && !u->operation_ref.empty(),
+    require(u != r.units.end() && u->anchor == event &&
+                u->purpose == chain::UnitPurpose::event_pass && u->receipt == ev->receipt &&
+                !u->operation_ref.empty(),
             "Cancellation unit: anchor receipt and operation");
     require(std::ranges::any_of(r.attempts, [&](const auto &a) { return a.unit == u->unit; }),
             "Fresh attempt for the cancellation unit");
-    const auto stops = u->pass && std::ranges::all_of(u->pass->rules, [](const auto &rule) {
-        return rule.accepted.empty() && (!rule.stop || (rule.stop->position == 0 &&
-            rule.stop->refusal == core::RuleActionRefusal::handler_refusal && rule.stop->detail &&
-            rule.stop->detail->opaque_reason == "reset_cancelled"));
-    });
+    const auto stops =
+        u->pass && std::ranges::all_of(u->pass->rules, [](const auto &rule) {
+            return rule.accepted.empty() &&
+                   (!rule.stop ||
+                    (rule.stop->position == 0 &&
+                     rule.stop->refusal == core::RuleActionRefusal::handler_refusal &&
+                     rule.stop->detail && rule.stop->detail->opaque_reason == "reset_cancelled"));
+        });
     require(stops, "Cancellation pass stops every selected rule with reset_cancelled");
 }
-inline std::size_t count(const auto &range, auto p) { return std::size_t(std::ranges::count_if(range, p)); }
+inline std::size_t count(const auto &range, auto p) {
+    return std::size_t(std::ranges::count_if(range, p));
+}
 } // namespace rules_007

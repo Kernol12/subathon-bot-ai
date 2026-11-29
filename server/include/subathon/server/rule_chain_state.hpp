@@ -10,6 +10,12 @@
 #include <subathon/server/sqlite_writer.hpp>
 #include <vector>
 
+namespace subathon::server {
+// Gate #944 (API-036 r2 rule 6): the RCF1 configuration document limit, derived in
+// code and never a literal. The tests-stage stub supplies it until #944 merges.
+[[nodiscard]] std::size_t rule_configuration_document_limit();
+} // namespace subathon::server
+
 // RULES-007 (#776): durable rule-chain state and host recovery. Contract
 // docs/contracts/rule-chain-state-v1.md with corrections [1]-[62] (PR #938) and
 // 776.33-776.36. The host composes this owner on its single writer (API-009 #294).
@@ -29,18 +35,17 @@ enum class ChainRefusal {
     not_offered,
 };
 
-// Compiled host profile and notice ceilings (776.5, 776.33-776.41). _configurations
-// stores the receipt's RCF1 bytes, capped at #944's activation limit (944.9). The
-// captures bound S + F*E + 2048*4100 (S = 262144, the captured input's string budget;
-// F = 46) is provisional until RCF1 framing exists (776.37, 776.41).
-inline constexpr std::size_t configuration_bound = 32768;
+// Compiled host profile and notice ceilings (776.5, 776.33-776.43). _configurations
+// stores the receipt's RCF1 bytes, capped at rule_configuration_document_limit() (944.9).
+// The captures bound S + F*E + 2048*4100 (S = 262144, the captured input's string
+// budget; F = 46) is provisional until RCF1 framing exists (776.37, 776.41).
 inline constexpr std::size_t capture_bound = 262144 + 46 * 4096 + 2048 * 4100;
 struct ChainStoreLimits {
     chain::ChainProfile profile{{64, 1024}, 64, 65600, std::size_t{1} << 29};
-    std::uint32_t held_pending_events = 65600; // Notice only.
+    std::uint32_t held_pending_events = 65600;     // Notice only.
     std::size_t held_bytes = std::size_t{1} << 27; // Durable bytes; notice only.
     std::uint32_t closure_rows = 32;               // Per chain; notice only.
-    std::size_t configuration_bytes = configuration_bound;
+    std::size_t configuration_bytes = rule_configuration_document_limit();
     std::size_t capture_bytes = capture_bound;
     std::size_t pass_bytes = std::size_t{1} << 29; // pass_document; equals owned_bytes.
 };
@@ -67,12 +72,16 @@ struct Arrival {
     std::string normalized_occurrence;
     core::RuleTriggerKind kind;
     std::vector<core::RuleCapturedFact> facts;
+    // The root's arrival-time modifier context, decoded by its owner (MODIFIER-005).
+    std::vector<std::string> context_modifiers = {};
 };
 struct RootCapture {
     core::RuleConfiguration configuration;
     std::vector<std::string> authors;
 };
-enum class Resolution { resolved, none_resolves, not_implemented };
+// #944 r2 rule 5: missing_receipt maps to history_unavailable. A stored document that
+// fails to read (invalid_stored_data) is thrown by the resolver and is not a C27 hold.
+enum class Resolution { resolved, none_resolves, missing_receipt, not_implemented };
 struct Resolved {
     Resolution status;
     std::optional<RootCapture> capture; // Present only when resolved.
@@ -80,6 +89,8 @@ struct Resolved {
 class ArrivalPort {
   public:
     virtual ~ArrivalPort() = default;
+    // Intakes their owner has not ended. It may list one whose first unit already
+    // committed; RULES-007 applies the §6 VerifiedNew rule to each.
     [[nodiscard]] virtual std::vector<Arrival> pending(const SqliteWorkSession &) = 0;
     [[nodiscard]] virtual Resolved resolve(const SqliteWorkSession &, core::ReceiptId) = 0;
     // The configuration in force at a child or release-unit admission ([16], [53]).
@@ -176,7 +187,13 @@ struct ChainRows {
     bool terminal = false;
 };
 
-enum class HoldReason { open_attempt, restore_marker, first_unit, no_root_capture, pending_cancellation };
+enum class HoldReason {
+    open_attempt,
+    restore_marker,
+    first_unit,
+    no_root_capture,
+    pending_cancellation
+};
 enum class Offer { resume, end_chain, apply_reset_cancellation };
 struct HeldItem {
     std::optional<chain::ChainKey> chain; // Absent for a first unit without a roots row.
@@ -184,6 +201,7 @@ struct HeldItem {
     HoldReason reason;
     std::vector<Offer> offers;
     std::string attempt_unit;
+    std::vector<std::string> pending_events; // The chain's held pending work (§6 step 2).
 };
 enum class NoticeKind { cutoff, held_work_ceiling, closure_ceiling };
 struct Notice {
@@ -258,8 +276,7 @@ class RuleChainHost {
     [[nodiscard]] ChainRefusal resume(const std::string &attempt_unit, const Decision &);
     [[nodiscard]] ChainRefusal end_chains(std::span<const chain::ChainKey>, const Decision &);
     [[nodiscard]] ChainRefusal apply_reset_cancellation(const chain::ChainKey &,
-                                                        const std::string &event,
-                                                        const Decision &);
+                                                        const std::string &event, const Decision &);
     [[nodiscard]] ChainRefusal clear_marker(const std::string &marker_ref, const Decision &);
     // The owner reports capacity: one 153B retry per held chain (C18).
     void capacity_reported();
