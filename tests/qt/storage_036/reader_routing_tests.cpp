@@ -606,8 +606,9 @@ class Storage036ReaderRoutingTests final : public QObject {
                 const auto previewed =
                     unit.preview_removal(source, trust, expected.edit, expected.basis);
                 const auto *p = std::get_if<RateRemovalPreview>(&previewed);
-                require(p && rm::edit_fields(p->edit) == rm::edit_fields(expected.edit),
-                        "Removal preview for the active occurrence");
+                require(p && source.reads == 1 &&
+                            rm::edit_fields(p->edit) == rm::edit_fields(expected.edit),
+                        "Removal preview resolves current authority once (V867P2-1)");
                 rm::expect_basis(p->basis, expected.basis);
                 rm::expect_proposal(p->proposal, expected.proposal);
                 // As expect_saved (fixture.hpp:270-272): the save authorizes once with its
@@ -630,9 +631,13 @@ class Storage036ReaderRoutingTests final : public QObject {
             expect_removal_delta(before, after, example);
         };
         const auto unavailable = [expected](auto &w) {
+            // Both entries validate, authorize, then build RateRows
+            // (sqlite_rate_overrides.cpp:1383-1418): one authority read each and no
+            // sample, as expect_save_refusal (fixture.hpp:275-288). head() takes no
+            // authority.
             in_unit(w, [&](const auto &s) {
                 const SqliteRateOverrideUnit unit(s);
-                rate_fixture::Authority source(rm::permitted());
+                rate_fixture::Authority previewer(rm::permitted()), saver(rm::permitted());
                 const auto trust = rate_fixture::literal_rate_trust();
                 bool sampled = false;
                 const auto refused = [](const auto &result) {
@@ -640,16 +645,17 @@ class Storage036ReaderRoutingTests final : public QObject {
                     return r && *r == RateStoreRefusal::unavailable;
                 };
                 require(refused(unit.head()) &&
-                            refused(unit.preview_removal(source, trust, expected.edit,
+                            refused(unit.preview_removal(previewer, trust, expected.edit,
                                                          expected.basis)) &&
-                            refused(unit.save_removal(source, trust, expected.edit, expected,
+                            refused(unit.save_removal(saver, trust, expected.edit, expected,
                                                       expected.basis,
                                                       [&] {
                                                           sampled = true;
                                                           return std::optional<std::int64_t>{};
                                                       })) &&
-                            !sampled,
-                        "Rate head, removal preview and save are unavailable and unsampled");
+                            previewer.reads == 1 && saver.reads == 1 && !sampled,
+                        "Head, removal preview and save are unavailable after authorizing once "
+                        "each, unsampled");
             });
         };
         entries.push_back({"E7 rates", base_e, removal, unavailable, false, true});
