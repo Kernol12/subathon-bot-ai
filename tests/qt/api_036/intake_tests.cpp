@@ -156,7 +156,8 @@ qsizetype residual(const Arrival &a) {
 // the remaining terms total `free` bytes, padded through the display name.
 Arrival maximal(Path path, qsizetype free) {
     const std::string config(4096, 'c');
-    const auto document = rcf1(sized(config, 32768));
+    const auto document = rcf1(sized(config, L));
+    require(document.size() == L, "The X12 configuration document is exactly L bytes");
     for (std::string id = "x";; id += 'x') { // Lengthen the ID until the parity fits.
         auto a = arrival({.key = std::string(4096, 'k'),
                           .config = config,
@@ -288,22 +289,25 @@ void expect_stored_failure(File &f, core::ReceiptId id, bool receipt_row = false
 }
 
 // Raw SQL on a separate connection while the writer is idle, with CHECK
-// constraints off; SQLite leaves foreign keys off on a new connection.
+// constraints and foreign keys off.
 void corrupt(File &f, const QString &sql, const QVariantList &bindings) {
     const auto path =
         f.db.rows("SELECT file FROM pragma_database_list WHERE name='main'").front().front();
-    {
-        auto raw = QSqlDatabase::addDatabase("QSQLITE", "api-036-raw");
-        raw.setDatabaseName(path.toString());
-        require(raw.open(), "The raw corruption connection opens");
-        QSqlQuery query(raw);
-        require(query.exec("PRAGMA ignore_check_constraints=ON") && query.prepare(sql),
-                "The raw corruption statement prepares");
-        for (const auto &value : bindings)
-            query.addBindValue(value);
-        require(query.exec() && query.numRowsAffected() == 1, "The raw corruption changes one row");
-    }
-    QSqlDatabase::removeDatabase("api-036-raw");
+    // Declared first, so it removes the connection on every exit, including a
+    // failed require, after the query and database handles below are destroyed.
+    struct Remove {
+        ~Remove() { QSqlDatabase::removeDatabase("api-036-raw"); }
+    } remove;
+    auto raw = QSqlDatabase::addDatabase("QSQLITE", "api-036-raw");
+    raw.setDatabaseName(path.toString());
+    require(raw.open(), "The raw corruption connection opens");
+    QSqlQuery query(raw);
+    require(query.exec("PRAGMA ignore_check_constraints=ON") &&
+                query.exec("PRAGMA foreign_keys=OFF") && query.prepare(sql),
+            "The raw corruption statement prepares");
+    for (const auto &value : bindings)
+        query.addBindValue(value);
+    require(query.exec() && query.numRowsAffected() == 1, "The raw corruption changes one row");
 }
 
 void paths() {
@@ -535,7 +539,7 @@ class Api036IntakeTests final : public QObject {
                         .arg(text ? "CAST(? AS TEXT)" : "?"),
                     {invalid(Invalid::over_limit, "A"), QByteArray("A")});
             auto limits = fixture::profile();
-            limits.result_value_bytes = 32768;
+            limits.result_value_bytes = L;
             f.db.reopen(limits);
             expect_stored_failure(f, r.receipt);
         });

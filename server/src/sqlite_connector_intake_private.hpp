@@ -59,12 +59,6 @@ checked_operation_document(const OperationIntent &);
                                              bool replay);
 void advance_page_prefix(const SqliteWorkSession &, const Scope &, const PageSlot &);
 
-// API-036 rule 3 (#944): the one exact-closure budget of inspect(exact) for the
-// entry with this intake_ref, in the caller's unit: the same SQL sum, frames and
-// fit test. inspect and the admission stage callback both call it.
-[[nodiscard]] bool exact_closure_fits(const SqliteWorkSession &, const Scope &,
-                                      const QByteArray &intake_ref);
-
 } // namespace subathon::server::connector_intake::detail
 
 namespace subathon::server::connector_intake::recovery {
