@@ -13,9 +13,23 @@ void expect_same(const Publication &a, const Publication &b) {
     ASSERT_TRUE(a.pass && b.pass);
     ASSERT_EQ(a.pass->rules.size(), b.pass->rules.size());
     for (std::size_t i = 0; i < a.pass->rules.size(); ++i) {
+        EXPECT_EQ(a.pass->rules[i].captured_index, b.pass->rules[i].captured_index);
         ASSERT_EQ(a.pass->rules[i].accepted.size(), b.pass->rules[i].accepted.size());
-        for (std::size_t j = 0; j < a.pass->rules[i].accepted.size(); ++j)
-            EXPECT_EQ(a.pass->rules[i].accepted[j].key, b.pass->rules[i].accepted[j].key);
+        for (std::size_t j = 0; j < a.pass->rules[i].accepted.size(); ++j) {
+            const auto &x = a.pass->rules[i].accepted[j];
+            const auto &y = b.pass->rules[i].accepted[j];
+            EXPECT_EQ(x.key, y.key);
+            ASSERT_EQ(x.observed.index(), y.observed.index());
+            if (const auto *seen = std::get_if<RuleEventLineage>(&x.observed)) {
+                EXPECT_EQ(*seen, std::get<RuleEventLineage>(y.observed));
+            }
+            if (const auto *effect = std::get_if<RuleEffectObservation>(&x.observed)) {
+                const auto &other = std::get<RuleEffectObservation>(y.observed);
+                EXPECT_EQ(effect->effect_ref, other.effect_ref);
+                EXPECT_EQ(std::get<RuleTimeObservation>(effect->change),
+                          std::get<RuleTimeObservation>(other.change));
+            }
+        }
     }
 }
 
@@ -39,6 +53,13 @@ TEST(Rules007, E1PrepareUnitMutatesNothingAndMatchesCommittedFinish) {
     ASSERT_TRUE(std::holds_alternative<Publication>(first));
     const auto &prepared = std::get<Publication>(first);
     EXPECT_EQ(prepared.children, (std::vector{AdmittedEvent{e1, 1, 1}}));
+    // V776T-8: rule T (captured index 0) accepts the named child and the +5 time effect.
+    ASSERT_TRUE(prepared.pass && prepared.pass->rules.size() == 1);
+    const auto &report = prepared.pass->rules.front();
+    EXPECT_EQ(report.captured_index, 0U);
+    ASSERT_EQ(report.accepted.size(), 2U);
+    EXPECT_EQ(std::get<RuleEventLineage>(report.accepted[0].observed), lineage(e1));
+    expect_time(report.accepted[1], key("T", "add", 1), 5, 5);
     // Nothing was published: the child is unrecorded and a repeat gives the same answer.
     EXPECT_TRUE(std::holds_alternative<NotRecorded>(lookup_child(opened.chain, e1)));
     const auto again = prepare_unit(unit, staged);

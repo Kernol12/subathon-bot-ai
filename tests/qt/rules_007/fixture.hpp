@@ -74,7 +74,7 @@ inline core::RuleDefinition rule(std::string ref, Kind kind, std::string on, Act
             std::move(actions)};
 }
 // One configuration_ref per configuration built, so no ref ever holds two contents
-// (§3 _configurations, #944 r2 X9).
+// (§3 _configurations, #944 r5 X9).
 inline RootCapture configure(core::RuleGenerationLimits limits,
                              std::vector<core::RuleDefinition> rules,
                              std::string author = "author") {
@@ -237,8 +237,14 @@ class Scenario {
     // The next unit fails inside its transaction and its rollback ack is lost: the
     // attempt row stays open with no unit and no closure, as after a crash.
     [[nodiscard]] ChainRefusal crash_next_unit() {
-        actions.fail_next = true;
-        return unit_fault(faults::WorkControlFault::lose_next_rollback_ack);
+        const auto failed = fail_next_unit();
+        return failed == ChainRefusal::none
+                   ? unit_fault(faults::WorkControlFault::lose_next_rollback_ack)
+                   : failed;
+    }
+    // The next §5 unit transaction hits a real SQL failure: the writer reports rolled_back.
+    [[nodiscard]] ChainRefusal fail_next_unit() {
+        return subathon::server::rule_chain_state::testing::ChainStoreAccess::fail_next_unit(*host);
     }
     ChainRefusal corrupt(const std::string &root, const std::string &anchor, Corruption c) {
         return subathon::server::rule_chain_state::testing::ChainStoreAccess::apply(
@@ -282,7 +288,8 @@ class Scenario {
 
 // C776-1: a cancellation unit carries the anchor's own internal receipt and an
 // operation, has a fresh attempt, and is linked from _cancellations as applied.
-inline void expect_cancellation_unit(const ChainRows &r, const std::string &event) {
+inline void expect_cancellation_unit(const ChainRows &r, const std::string &event,
+                                     std::size_t selected_rule) {
     const auto ev = std::ranges::find_if(
         r.events, [&](const auto &e) { return e.event.binding.event == event; });
     const auto c = std::ranges::find_if(r.cancellations, [&](const auto &x) {
@@ -297,15 +304,15 @@ inline void expect_cancellation_unit(const ChainRows &r, const std::string &even
             "Cancellation unit: anchor receipt and operation");
     require(std::ranges::any_of(r.attempts, [&](const auto &a) { return a.unit == u->unit; }),
             "Fresh attempt for the cancellation unit");
-    const auto stops =
-        u->pass && std::ranges::all_of(u->pass->rules, [](const auto &rule) {
-            return rule.accepted.empty() &&
-                   (!rule.stop ||
-                    (rule.stop->position == 0 &&
-                     rule.stop->refusal == core::RuleActionRefusal::handler_refusal &&
-                     rule.stop->detail && rule.stop->detail->opaque_reason == "reset_cancelled"));
-        });
-    require(stops, "Cancellation pass stops every selected rule with reset_cancelled");
+    // The child's capture selects exactly `selected_rule`, which has actions, so its report
+    // must stop at position 0 with handler_refusal "reset_cancelled" (V776T-3).
+    require(u->pass && u->pass->rules.size() == 1, "Cancellation pass reports the selected rule");
+    const auto &report = u->pass->rules.at(0);
+    const auto &stop = report.stop;
+    require(report.captured_index == selected_rule && report.accepted.empty() && stop &&
+                stop->position == 0 && stop->refusal == core::RuleActionRefusal::handler_refusal &&
+                stop->detail && stop->detail->opaque_reason == "reset_cancelled",
+            "Cancellation pass stops the selected rule with reset_cancelled");
 }
 inline std::size_t count(const auto &range, auto p) {
     return std::size_t(std::ranges::count_if(range, p));

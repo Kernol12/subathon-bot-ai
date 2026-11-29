@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace subathon::server {
-// Gate #944 (API-036 r2 rule 6): the RCF1 configuration document limit, derived in
+// Gate #944 (API-036 r5 rule 6): the RCF1 configuration document limit, derived in
 // code and never a literal. The tests-stage stub supplies it until #944 merges.
 [[nodiscard]] qsizetype rule_configuration_document_limit() noexcept; // As #944 r5.
 } // namespace subathon::server
@@ -80,7 +80,7 @@ struct RootCapture {
     core::RuleConfiguration configuration;
     std::vector<std::string> authors;
 };
-// #944 r2 rule 5: missing_receipt maps to history_unavailable. A stored document that
+// #944 r5 rule 5: missing_receipt maps to history_unavailable. A stored document that
 // fails to read (invalid_stored_data) is thrown by the resolver and is not a C27 hold.
 enum class Resolution { resolved, none_resolves, missing_receipt, not_implemented };
 struct Resolved {

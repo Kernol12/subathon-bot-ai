@@ -81,9 +81,9 @@ class FakeArrivals final : public ArrivalPort {
         std::optional<RootCapture> capture; // nullopt: none resolves (C27)
     };
     std::vector<Seed> seeds;
-    // #944 activation limit (944.9); replaced by #944's constant at implementation.
+    // #944 activation limit (944.9); replaced by #944 r5's rule_configuration_document_limit().
     static constexpr std::size_t activation_limit = 32768;
-    // Stand-in for the size of #944's encode_rule_configuration, per #944 r2 rule 7
+    // Stand-in for the size of #944's encode_rule_configuration, per #944 r5 rule 7
     // (F = 46, 944.10). Sizes unconditional, action-free rules only.
     static std::size_t encoded_bytes(const core::RuleConfigurationInput &c) {
         std::size_t n = 4 + 4 + c.configuration_ref.size() + 4 + 4 + 4; // magic, ref, limits, count
@@ -120,17 +120,11 @@ class FakeArrivals final : public ArrivalPort {
 // activates modifiers and queues chat jobs, all inside the unit's session.
 class FakeActions final : public ActionOwner {
   public:
-    bool fail_next = false;         // A SQLite CHECK failure: the writer reports rolled_back.
     bool oversized_context = false; // Context over 262144 bytes (C26, C34).
     bool refuse_chat = false;       // Chat actions refused by their owner (C30).
     bool bad_observation = false;   // A lineage observed for a delta action (C17 conflict).
     std::vector<std::string> dispatched;
-    void fail_if_armed(const SqliteWorkSession &s) {
-        if (std::exchange(fail_next, false))
-            (void)s.execute({"INSERT INTO rules007_effects VALUES(X'00',X'00',13)", {}});
-    }
     core::RuleOwnerResult apply(const SqliteWorkSession &s, const ActionRequest &r) override {
-        fail_if_armed(s);
         const auto unit = QByteArray::fromStdString(r.event.event);
         if (std::exchange(bad_observation, false))
             return core::RuleOwnerAcceptance{
@@ -157,7 +151,6 @@ class FakeActions final : public ActionOwner {
             core::RuleDeliveryObservation{job, core::RuleDeliveryState::queued, 1, {}, {}}};
     }
     std::vector<std::string> modifiers(const SqliteWorkSession &s) override {
-        fail_if_armed(s);
         std::vector<std::string> out(oversized_context ? 65 : 0, std::string(4096, 'z'));
         for (const auto &row : s.execute({"SELECT CAST(name AS TEXT) FROM rules007_modifiers "
                                           "WHERE active=1 ORDER BY rowid",

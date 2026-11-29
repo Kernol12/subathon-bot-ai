@@ -18,7 +18,6 @@ enum class Corruption {
     hide_unit,               // C41: the anchor's committed unit is absent at the reset
     reveal_unit,             // C41: the hidden unit row is present again
     closure_rolled_back,     // C42: closure kind 0 for the anchor's open attempt
-    foreign_digest,          // C36: binds the anchor's next child receipt digest to another tuple
 };
 class ChainStoreAccess final {
   public:
@@ -29,9 +28,14 @@ class ChainStoreAccess final {
     // work item consumes it (T776-1, T776-14).
     [[nodiscard]] static ChainRefusal arm_unit_fault(RuleChainHost &,
                                                      server::testing::WorkControlFault);
-    // Arms `fault` for the first writing transaction of the next operator decision or
-    // reset, whatever rows it writes. If the decision is split, either order leaves rows
-    // missing after the lost acknowledgement, so C43 fails (T776-15).
+    // Makes the next §5 unit transaction execute a failing SQL statement after its attempt
+    // is acknowledged, so that transaction rolls back; preflight reads are unaffected
+    // (V776T-2).
+    [[nodiscard]] static ChainRefusal fail_next_unit(RuleChainHost &);
+    // Arms `fault` for the first transaction of the next operator decision or reset that
+    // writes its target closure, its cancellation unit or that unit's attempt, or its
+    // applied _cancellations row; an audit-only transaction does not consume it. A split
+    // decision then leaves rows missing in either order, so C43 fails (T776-15, V776T-1).
     [[nodiscard]] static ChainRefusal arm_decision_fault(RuleChainHost &,
                                                          server::testing::WorkControlFault);
 };

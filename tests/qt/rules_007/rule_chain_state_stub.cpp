@@ -68,6 +68,9 @@ ChainRefusal ChainStoreAccess::apply(SqliteWriter &, const chain::ChainKey &, co
 ChainRefusal ChainStoreAccess::arm_unit_fault(RuleChainHost &, server::testing::WorkControlFault) {
     return ChainRefusal::not_implemented;
 }
+ChainRefusal ChainStoreAccess::fail_next_unit(RuleChainHost &) {
+    return ChainRefusal::not_implemented;
+}
 ChainRefusal ChainStoreAccess::arm_decision_fault(RuleChainHost &,
                                                   server::testing::WorkControlFault) {
     return ChainRefusal::not_implemented;

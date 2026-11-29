@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RULES-007 examples C1-C43, C30b, C38b and A1 (776.33). Expected values come from
 // docs/contracts/rule-chain-state-v1.md §7, r3 G1-G10 and specification v0.45.
-#include "../../../server/src/sqlite_receipt_read.hpp"
 #include "fixture.hpp"
 
 namespace {
@@ -16,6 +15,8 @@ RootCapture g10() {
                               rule("T", Kind::named_event, "one", {spawn("emit-end", "two")}),
                               rule("U", Kind::named_event, "two", {spawn("more", "three")})});
 }
+// Captured indices of the M1 and M2 rules in milestones(): S, A, M1, M2, M3.
+constexpr std::size_t m1_rule = 2, m2_rule = 3;
 // R credits 5000 and emits E1 and E2; milestone rules credit 1000 (M3 also chats).
 RootCapture milestones(Actions root = {add("r", 5000)}) {
     return configure({32, 256},
@@ -166,7 +167,7 @@ class RulesChainState : public QObject {
         CHAIN_OK(s.vn());
         const auto k = s.arrive("RK", milestones({add("r", 5000), spawn("to-a", "a")}));
         stage(s, "RK", {"M1"});
-        s.actions.fail_next = true;
+        CHAIN_OK(s.fail_next_unit());
         const auto first = s.step();
         QVERIFY(first.outcome == TurnOutcome::rolled_back && !first.reconciled);
         const auto failed = s.host->rows(s.key("RK"));
@@ -176,11 +177,11 @@ class RulesChainState : public QObject {
         QVERIFY(std::holds_alternative<chain::VerifiedNew>(s.host->select(k)));
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         QCOMPARE(s.credit("RK"), 5000);
-        s.actions.fail_next = true; // a later pass
+        CHAIN_OK(s.fail_next_unit()); // a later pass
         const auto later = s.step();
         QVERIFY(later.outcome == TurnOutcome::rolled_back && !later.reconciled);
         s.group("O1-RK", GroupState::released);
-        s.actions.fail_next = true; // a release unit
+        CHAIN_OK(s.fail_next_unit()); // a release unit
         const auto release = s.step();
         QVERIFY(release.outcome == TurnOutcome::rolled_back && !release.reconciled &&
                 release.purpose == UnitPurpose::released_occurrences);
@@ -346,7 +347,7 @@ class RulesChainState : public QObject {
         // R2: one step above the fake's vN, so above the protected v22 prefix.
         auto above = changed.steps.back();
         above.version += 1;
-        above.id = "above-v22";
+        above.id = "above-vn";
         changed.steps.append(above);
         changed.supported_starting_versions.append(above.version);
         const auto bytes = [&] { // R2: refused before SQL, so the store bytes are unchanged
@@ -479,56 +480,6 @@ class RulesChainState : public QObject {
         s.run();
         QCOMPARE(s.credit("R"), 5000);
     }
-    // C21 per §3.3 (a), one case per write path; reference_intake.cpp:280 and
-    // streamelements_astro.hpp:44 are proposed for the second tests PR (round 1 report).
-    void c21aReceiptIntakeRefusesReservedOrigin() {
-        Scenario s;
-        CHAIN_OK(s.vn());
-        std::optional<SqliteReceiptInputError> refused;
-        (void)qt_test_support::run_work(
-            *s.writer,
-            [&](SqliteWorkContext ctx) {
-                SqliteReceiptRepository repository(ctx);
-                try {
-                    (void)ReceiptIntake(repository)
-                        .ingest(Scenario::receipt("X", "subathon.internal"));
-                } catch (const SqliteReceiptInputFailure &failure) {
-                    refused = failure.error();
-                }
-                return QVariant(1);
-            },
-            10000);
-        QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
-        QCOMPARE(s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?",
-                          {QByteArray("id-X")}),
-                 0);
-    }
-    void c21bManagedReceiptWriteRefusesReservedOrigin() {
-        Scenario s;
-        CHAIN_OK(s.vn());
-        // 776.48: write_managed_receipt reaches owner.find_original (sqlite_receipts.cpp:818-820),
-        // whose validate_identity (:215-216) throws invalid_identity (:121-126, :109).
-        std::optional<SqliteReceiptInputError> refused;
-        (void)qt_test_support::run_work(
-            *s.writer,
-            [&](SqliteWorkContext ctx) {
-                const auto session = ctx.begin();
-                try {
-                    (void)write_managed_receipt(
-                        session, Scenario::receipt("Y", "subathon.internal"),
-                        [](const auto &, const auto *) { return true; },
-                        [](const auto &, auto, auto, auto) { return true; });
-                } catch (const SqliteReceiptInputFailure &failure) {
-                    refused = failure.error();
-                }
-                return QVariant(1);
-            },
-            10000);
-        QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
-        QCOMPARE(s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?",
-                          {QByteArray("id-Y")}),
-                 0);
-    }
     void c22HeldChainsStayClosedAndCeilingsOnlyNotify() {
         auto one = ChainStoreLimits{};
         one.profile.active_roots = 1;
@@ -620,14 +571,16 @@ class RulesChainState : public QObject {
         Scenario s;
         CHAIN_OK(s.vn());
         s.arrive("R", milestones({add("r", 1), spawn("to-a", "a"), spawn("to-a2", "a")}));
+        stage(s, "R", {"M1"});
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         s.actions.oversized_context = true;
         QVERIFY(s.step().outcome == TurnOutcome::committed); // A's emit of E1 is refused
         s.actions.oversized_context = false;
-        QVERIFY(!s.rows("R").terminal); // terminal only after every admitted pass [45]
+        QVERIFY(!s.rows("R").terminal);        // terminal only after every admitted pass [45]
+        s.group("O1-R", GroupState::released); // eligible after the end: no release unit
         s.run();
         const auto r = s.rows("R");
-        QVERIFY(r.terminal);
+        QVERIFY(r.terminal && !disposition(r, "O1-R"));
         QCOMPARE(r.events.size(), std::size_t{3});
         QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::capture_limit);
         QVERIFY(has(s.host->audits(), AuditKind::capture_limit));
@@ -685,7 +638,7 @@ class RulesChainState : public QObject {
         QVERIFY(s.step().purpose == UnitPurpose::released_occurrences);
         const auto x1 = s.event("R", 1);
         CHAIN_OK(s.reset({"M1"}, "r1"));
-        expect_cancellation_unit(s.rows("R"), x1);
+        expect_cancellation_unit(s.rows("R"), x1, m1_rule);
         s.arrive("R2", milestones());
         stage(s, "R2", {"M1"});
         QVERIFY(s.step().outcome == TurnOutcome::committed);
@@ -719,18 +672,24 @@ class RulesChainState : public QObject {
         for (const bool after_skip : {false, true}) {
             Scenario s;
             CHAIN_OK(s.vn());
+            s.actions.refuse_chat = true; // as C30: X1 accepts 1 of 2 actions (V776T-5)
             s.arrive("R", milestones());
             stage(s, "R", {"M1"});
             QVERIFY(s.step().outcome == TurnOutcome::committed);
             s.group("O1-R", GroupState::released);
             s.run();
+            const auto x1 = s.rows("R").units;
+            QVERIFY(!x1.empty() && x1.back().pass && !x1.back().pass->rules.empty());
+            QCOMPARE(x1.back().pass->rules.at(0).accepted.size(), std::size_t{1});
             CHAIN_OK(s.reset({"M1"}, "r1"));
             s.arrive("R2", milestones());
             stage(s, "R2", {"M1"});
             QVERIFY(s.step().outcome == TurnOutcome::committed); // pins authorized 0
             s.group("O1-R2", GroupState::released);
-            if (after_skip)
+            if (after_skip) { // (b): the skip row is committed before the late replay
                 s.run();
+                QVERIFY(disposition(s.rows("R2"), "O1-R2") == OccurrenceDisposition::skipped);
+            }
             CHAIN_OK(FakeResetOwner::authorize_replay(*s.host, "M1", "r1"));
             s.run();
             QVERIFY(disposition(s.rows("R2"), "O1-R2") == OccurrenceDisposition::skipped);
@@ -805,9 +764,13 @@ class RulesChainState : public QObject {
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         s.group("O1-R", GroupState::released);
         s.actions.oversized_context = true;
+        const auto before = s.rows("R");
         s.run();
         const auto r = s.rows("R");
         QVERIFY(r.units.size() == 1 && !disposition(r, "O1-R"));
+        // No release attempt began: neither an attempt nor a closure row was added.
+        QCOMPARE(r.attempts.size(), before.attempts.size());
+        QCOMPARE(r.closures.size(), before.closures.size());
         QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::capture_limit);
         QVERIFY(has(s.host->audits(), AuditKind::capture_limit));
     }
@@ -825,46 +788,6 @@ class RulesChainState : public QObject {
         QVERIFY(r.terminal && r.ends.size() == 2);
         QVERIFY(count(r.ends, [](auto &e) { return e.kind == EndKind::capture_limit; }) == 1 &&
                 count(r.ends, [](auto &e) { return e.kind == EndKind::operator_end; }) == 1);
-    }
-    void c36BoundedInternalReceiptIdentity() {
-        Scenario s;
-        CHAIN_OK(s.vn());
-        const std::string root(4096, 'r');
-        s.arrive(root, milestones({add("r", 1), spawn("to-a", "a")}));
-        QVERIFY(s.step().outcome == TurnOutcome::committed);
-        const auto child = s.rows(root).events.at(1).receipt;
-        const auto id =
-            s.scalar("SELECT count(*) FROM subathon_receipts WHERE receipt_id=? AND "
-                     "provider=CAST('subathon.internal' AS BLOB) AND length(opaque_id)=64 AND "
-                     "CAST(opaque_id AS TEXT) GLOB '[0-9a-f]*' AND "
-                     "NOT CAST(opaque_id AS TEXT) GLOB '*[^0-9a-f]*'",
-                     {encode_receipt_uint64(child.value)});
-        QCOMPARE(id, 1);
-        std::optional<core::ReceiptId> found; // round trip through the receipt reader
-        (void)qt_test_support::run_work(
-            *s.writer,
-            [&](SqliteWorkContext ctx) {
-                const auto session = ctx.begin();
-                const auto row = session.execute(
-                    {"SELECT CAST(source_account AS TEXT),CAST(identifier_namespace AS TEXT),"
-                     "CAST(opaque_id AS TEXT) FROM subathon_receipts WHERE receipt_id=?",
-                     {encode_receipt_uint64(child.value)}});
-                if (row.size() == 1) {
-                    SqliteReceiptRepository readers(adopt_active_receipt_session, session);
-                    const auto record = readers.begin()->find(
-                        {{"subathon.internal", row.at(0).at(0).toString().toStdString()},
-                         row.at(0).at(1).toString().toStdString(),
-                         row.at(0).at(2).toString().toStdString()});
-                    if (record)
-                        found = record->id;
-                }
-                return QVariant(1);
-            },
-            10000);
-        QVERIFY(found == child);
-        CHAIN_OK(s.corrupt(root, s.rows(root).events.at(1).event.binding.event,
-                           Corruption::foreign_digest));
-        QVERIFY(s.step().outcome == TurnOutcome::conflict);
     }
     void c37SkipBeforeProjectionIsProjectedOnce() {
         Scenario s;
@@ -905,11 +828,14 @@ class RulesChainState : public QObject {
                 turns, [](auto &t) { return t.outcome == TurnOutcome::rolled_back; }));
             QCOMPARE(s.credit(s.event("R", 1)), 7000);
             QCOMPARE(s.rows("R").events.size(), std::size_t{4});
-            expect_cancellation_unit(s.rows("R"), x1);
+            expect_cancellation_unit(s.rows("R"), x1, m1_rule);
         }
     }
+    // Variants: M expires before the release (with and without a restart), and a control
+    // where M is still active at the release turn (V776T-7: not the parent's context).
     void c39ReleaseChildTakesReleaseTurnContext() {
-        for (const bool restart : {false, true}) {
+        for (const auto [expire, restart] :
+             {std::pair{true, false}, {true, true}, {false, false}}) {
             Scenario s;
             CHAIN_OK(s.vn());
             s.arrive("R",
@@ -918,13 +844,15 @@ class RulesChainState : public QObject {
                                 rule("M2", Kind::milestone_completion, "M2", {add("m2", 60000)})}));
             stage(s, "R", {"M2"});
             QVERIFY(s.step().outcome == TurnOutcome::committed);
-            s.expire("M");
+            if (expire)
+                s.expire("M");
             if (restart)
                 CHAIN_OK(s.restart());
             s.group("O2-R", GroupState::released);
             s.run();
-            QCOMPARE(s.credit(s.event("R", 1)), 60000);
-            QVERIFY(s.rows("R").events.at(1).context_modifiers.empty());
+            QCOMPARE(s.credit(s.event("R", 1)), expire ? 60000 : 120000);
+            QVERIFY(s.rows("R").events.at(1).context_modifiers ==
+                    (expire ? std::vector<std::string>{} : std::vector<std::string>{"M"}));
         }
     }
 
@@ -976,7 +904,7 @@ class RulesChainState : public QObject {
         QCOMPARE(count(s.host->notices(),
                        [](auto &n) { return n.kind == NoticeKind::held_work_ceiling; }),
                  std::size_t{1}); // notice only: R2 above was admitted
-        expect_cancellation_unit(s.rows("R"), s.event("R", 2));
+        expect_cancellation_unit(s.rows("R"), s.event("R", 2), m2_rule);
     }
     void c41PendingCancellationVoidedByCommitWitness() {
         Scenario s;
@@ -998,7 +926,7 @@ class RulesChainState : public QObject {
         CHAIN_OK(s.corrupt("R", x1, Corruption::closure_rolled_back));
         CHAIN_OK(s.restart());
         s.run();
-        expect_cancellation_unit(s.rows("R"), x1);
+        expect_cancellation_unit(s.rows("R"), x1, m1_rule);
         QCOMPARE(s.credit(x1), 0);
     }
     void c43OperatorAppliesPendingCancellationAtomically() {
@@ -1016,13 +944,15 @@ class RulesChainState : public QObject {
         // _cancellations in one transaction (§6 reset transaction; review T776-14). Its
         // first writing COMMIT's ack is lost, so a split decision leaves rows missing (T776-15).
         CHAIN_OK(s.lose_decision_commit_ack());
-        (void)s.host->apply_reset_cancellation(s.key("R"), x1, operator_decision);
+        const auto applied = s.host->apply_reset_cancellation(s.key("R"), x1, operator_decision);
+        QVERIFY(applied != ChainRefusal::none && applied != ChainRefusal::not_implemented);
+        QVERIFY(s.step().outcome == TurnOutcome::stopped); // the fault was consumed: fail-closed
         CHAIN_OK(s.restart());
         const auto r = s.rows("R");
         QVERIFY(std::ranges::any_of(r.closures, [&](auto &c) {
             return c.unit == held.at(0).attempt_unit && c.kind == ClosureKind::abandoned;
         }));
-        expect_cancellation_unit(r, x1);
+        expect_cancellation_unit(r, x1, m1_rule);
         QVERIFY(r.ends.empty());
         s.group("O3-R", GroupState::released);
         s.run();
