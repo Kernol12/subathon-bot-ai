@@ -33,7 +33,7 @@ only: no SQL, tests or code.
 21. [Q2] For a chain with a committed first unit, the operator chooses Resume or End chain, both permissioned and audited; there is no automatic choice (l.243; sibling rule l.508).
 22. [Q4, 776.22] Re-earning skips an occurrence only when an earlier occurrence for the same milestone_ref performed at least one action and no authorized replay is recorded (MILE-07, l.648); §6.
 23. [R776-2, 776.10 fallback] A valid configuration can exceed the retained-context limit of 262144 bytes, so captures go to owned tables `_configurations` and `_captures` (§3.2).
-24. [776.17] A root's first attempt is keyed to its intake receipt, and startup also selects open attempts by receipt. Its operator choices are Resume or Record without credit (l.508); End chain is not offered (C24).
+24. [776.17] A root's first attempt is keyed to its intake receipt, and startup also selects open attempts by receipt. Its operator choices are Resume or leaving it held (amended by [43]); End chain is not offered (C24).
 25. [R776-15] The internal receipt ID includes root_ref. Every installation-wide key is audited (§3).
 26. [R776-16] C20 now states what an OPS-02 rollback means for chains.
 27. [776.18] The closure-row ceiling is notice-only and bounded by automatic attempts. The rollback transaction after `prepare_unit` is defined, and the same staged pass is required (§5).
@@ -48,10 +48,12 @@ only: no SQL, tests or code.
 36. [776.20 = A] Recovery review lists the held chains and their pending work. After clearance the held child passes run once, in committed unit order (776.13); nothing runs silently (§6, C25).
 37. [R776-23, 776.21] Internal receipts reference retained configuration and context records written at child admission (≤262144 bytes); larger is refused, audited, and stops the chain (§3.3).
 38. [R776-23] A pre-vN pending intake builds its root capture at its first unit from its receipt's existing retained refs (C27).
-39. [R776-24, 776.21] **Open, STOP:** no existing operator-reachable "recorded without credit" intake state was found (§8 Q5).
-40. [R776-26, 776.21] Recovery review ends held chains individually or in batches (§6); held jobs need the delivery owner (§2).
+39. [R776-24, 776.21] No existing operator-reachable "recorded without credit" intake state was found; resolved by [43].
+40. [R776-26, 776.21] Recovery review ends held chains individually or in batches (§6); held jobs follow [44] (§2).
 41. [R776-15] UNIQUE(installation_ref, normalized_occurrence_ref), UNIQUE(installation_ref, admission_ref) and UNIQUE(installation_ref, occurrence_ref) are spelled out (§3).
 42. [776.22] Reset cancels admitted, unpassed occurrences; re-earning follows [22]; a partly performed occurrence is skipped unless replay is authorized (§6).
+43. [776.23 = A] A first-unit attempt is resumed exactly once under the duplicate guard, or stays held and visible in Recovery review; nothing on this path decides credit. Closure kind 3 is removed (C24, C28).
+44. [776.24] Limitation: a held delivery job cannot be ended alone (`DeliveryJobState` has no ended state); it stays held until clearance, then runs in order. Ending the chain [40] stops its automation. Ending one job is a delivery-owner follow-up (l.556), not yet filed, not built here.
 
 ## 1. State owners today
 
@@ -81,7 +83,7 @@ only: no SQL, tests or code.
 | Clock recovery at restart (§18) | Observed at v21 and v22 only (R4, R5); at vN it needs #834 and #318 |
 | Rate snapshot behind a root capture's `arrival_rates` | Unknown at vN; a child capture takes none [17] |
 | Restore-marker writer; reset cancellations and replays (MILE-07) | Unknown, not shipped; RULES-007 defines the rows |
-| Ending a held delivery job | Unknown: `DeliveryJobState` has no ended state (`server/include/subathon/server/delivery_jobs.hpp:22-28`) [40] |
+| Ending a held delivery job | Not available: `DeliveryJobState` has no ended state (`server/include/subathon/server/delivery_jobs.hpp:22-28`); follow-up, not yet filed [44] |
 | Provider behaviour | None relied on |
 
 ## 3. Schema successor vN `rule-chain-state-v1`
@@ -98,7 +100,7 @@ the global receipt_id, (installation_ref, configuration_ref), group occurrence_r
 | `_roots` | …, normalized_occurrence_ref, admission_ref, admitted profile (depth, count, active_roots, pending_events, owned_bytes), first_unit_ref | PK(…); UNIQUE(installation_ref, normalized_occurrence_ref); UNIQUE(installation_ref, admission_ref). Profile maxima between 32/256 and 64/1024; other fields positive uint32 or int64 |
 | `_events` | …, event_ref, ordinal, depth, parent_ref, capture_ref, unit_ref, cause_kind, named cause (rule_ref, rule_version, action_ref, action_version, position), milestone cause (source_unit_ref, occurrence_ref, occurrence_ordinal), receipt_id | PK(…, event_ref); UNIQUE(…, ordinal); UNIQUE(receipt_id). Ordinal 0 ⇔ depth 0 ⇔ no parent and no cause ⇔ event_ref = root_ref. FK parent in the chain; the owner checks depth = parent depth + 1 [34]. Partial UNIQUE on the named cause with the parent, and on the milestone cause |
 | `_attempts` | …, unit_ref, purpose, anchor_ref; for a first unit also receipt_id and normalized_occurrence_ref | PK(…, unit_ref). FK receipt. Committed before the unit's work (§5) |
-| `_closures` | …, unit_ref, kind (0 rolled_back, 1 resumed, 2 abandoned, 3 recorded_without_credit), decision_ref | PK; FK attempt. Kind 0 after a writer-reported rollback, with decision_ref NULL. Kinds 1–3 need an audited operator decision. Kind 2 only after a first unit commits; kind 3 only for a first unit [24] |
+| `_closures` | …, unit_ref, kind (0 rolled_back, 1 resumed, 2 abandoned), decision_ref | PK; FK attempt. Kind 0 after a writer-reported rollback, with decision_ref NULL. Kinds 1 and 2 need an audited operator decision. Kind 2 only after a first unit commits [24, 43] |
 | `_units` | …, unit_ref, sequence, purpose (0 event_pass, 1 released_occurrences), anchor_ref, receipt_id, operation_scope, operation_ref, pass_format, pass_document | PK(…, unit_ref); FK attempt; FK anchor event [34]; UNIQUE(…, sequence) with no gaps; partial UNIQUE(…, anchor_ref) WHERE purpose=0; UNIQUE(receipt_id). Pass ⇔ purpose 0. The operation is required |
 | `_occurrences` | …, source_unit_ref, occurrence_ref, ordinal, parent_ref, unit_ref, disposition (0 admitted, 1 skipped, 2 cutoff, 3 retained_policy_exceeds_profile), event_ref, capture_ref | PK(…, source_unit_ref, occurrence_ref); UNIQUE(…, source_unit_ref, ordinal); UNIQUE(installation_ref, occurrence_ref). FKs group and units. Disposition 0 ⇔ an event row with that cause |
 | `_cutoffs` | …, last_event_ref, reason (0 depth, 1 count, 2 both), unit_ref | PK(…); FK last event and unit [34] |
@@ -227,7 +229,7 @@ rolled back [12, 20]. Decode, contiguity or FK failures give `Unavailable`. The 
 decides; every decision is permissioned and audited (C4, C24). **Resume** (kind 1) runs the pass once as a fresh
 attempt under the duplicate guard. **End chain** (kind 2 plus an `_ends` kind 0 row), only after the first unit
 has committed, makes the chain terminal and keeps committed effects [21]; Recovery review can also end held chains,
-singly or in a batch [40]. **Record without credit** (kind 3), for a first unit only, has no terminal target yet [39].
+singly or in a batch [40]. A first-unit attempt offers only Resume, or stays held and listed in Recovery review [43].
 
 Group states onto `OccurrenceState` (`milestone_group_decisions.cpp:88-114`):
 
@@ -279,7 +281,8 @@ r3 G1–G10 names are reused; D/N is the limit and d/n the observed value. Each 
 | C21 · Reserved origin | A connector receipt with provider `subathon.internal` | Refused at intake; no row |
 | C22 · Startup scope | `active_roots` 1: a terminal chain, a chain held on Review group O, and a new root; O released while the new root is open; then the new root becomes terminal | Neither stored chain opens; the new root takes the slot. The held chain's reopen gets `capacity_hold` and succeeds on retry after the slot frees. A ceiling crossing gives one notice and refuses nothing |
 | C23 · Child modifier | Root R (60 s award) activates M ×2 for subsequent events and emits E1; E1's rule awards 60 s; no cap | R credited 60000 ms (its arrival context has no M). E1's receipt carries its admission context with M: 120000 ms |
-| C24 · First-unit crash | Receipt K's first attempt open, no roots row; restart; then Resume, or Record without credit | Selected by receipt; held; not `VerifiedNew`; End chain not offered. Resume: credit applied once. Record without credit: waits for Q5 [39] |
+| C24 · First-unit crash | Receipt K's first attempt open, no roots row; restart | Selected by receipt; held and listed in Recovery review; not `VerifiedNew`; no credit decided; End chain not offered |
+| C28 · First-unit resume | C24, then Resume; then a second Resume of the same attempt | First: closure kind 1, credit applied once, one root. Second: duplicate guard, no second credit or root |
 | C25 · Restore then clearance | Marker without clearance; receipt K arrives, root R_K credits 60 s and emits E1 and E2 with a chat job; then Recovery review clears the marker | Before clearance: R_K credited 60000 ms once, E1 and E2 present but inert, no job dispatched, both listed in Recovery review. After clearance: E1 then E2 run once each, in committed unit order, and the job dispatches once |
 | C26 · Capture limit | E1's admission context would exceed 262144 bytes | Known refusal, audit, `_ends` kind 1: no further named offer and no release unit; no E1 row; admitted children still run; the server and other roots continue |
 | C27 · Pre-vN intake | Intake pending from before vN; its first unit after the advance | Root capture built from the receipt's retained refs; one root |
@@ -293,5 +296,4 @@ r3 G1–G10 names are reused; D/N is the limit and d/n the observed value. Each 
 In scope: vN, the chain repository, `prepare_unit`, the selector and §6. Out of scope: restoration, marker writing,
 host composition [4], R4/R5/R7 routing, edit and manual groups [9], the editor and delivery.
 Q1 is settled by [16], Q2 by [21] and [24], Q3 by [17] and Q4 by [22], [33] and [42].
-
-5. **Open (R776-24): the target of closure kind 3.** Shipped "record without credit" is a catch-up mode captured at intake (`server/include/subathon/server/connector_intake.hpp:12`, `server/src/connector_intake_start.cpp:215-235`), giving the captured `EvidencePolicy::record_only` blocker (`core/src/contribution.cpp:11-12`). That policy is fixed at admission; a retrospective override needs its own audited contract ([contribution eligibility](contribution-eligibility-v1.md) l.79-81). `IntakeStatus::record_only` is declared (`connector_intake.hpp:23`) but never produced, and non-support roots have no contribution. C28 waits for the decision.
+Q5, the first-unit operator choice, is settled by [43]. Ending a single held job is a follow-up [44].
