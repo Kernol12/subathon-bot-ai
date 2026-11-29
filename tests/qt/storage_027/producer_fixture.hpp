@@ -26,7 +26,6 @@ struct ProducerOptions {
     bool predecessor_v20{true};
     std::size_t large_slots{};
     bool third_target{};
-    bool fourth_target{};
     bool audio_job{};
     int edit_slots{1};
     bool hold_edit{};
@@ -119,8 +118,6 @@ struct Populated : predecessor::Populated {
                                          {app_group.group.achievement, original, app_occurrence}}};
             if (options.third_target)
                 track.targets.push_back({"C", 300});
-            if (options.fourth_target)
-                track.targets.push_back({"D", 400});
             require(initialize_milestone_track(session, track),
                     "The shipped track initializer follows the protected SAR2 member");
             edit_authority.facts.lifecycle.timer =
