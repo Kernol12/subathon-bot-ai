@@ -50,7 +50,8 @@
       "tests": {
         "authors": [
           "git:Kernol12",
-          "codex:coordinator"
+          "codex:coordinator",
+          "claude:mcp:launch:001f702b91ec564d21758375950a735d8dcc45aebec1d600ac4b5e51675f8fb8"
         ],
         "revision": "e1d71b06208efbb6b61fc6ac37e24eff932b7cb2",
         "paths": [
@@ -170,7 +171,8 @@
       "implementation": {
         "authors": [
           "git:Kernol12",
-          "codex:coordinator"
+          "codex:coordinator",
+          "claude:mcp:launch:001f702b91ec564d21758375950a735d8dcc45aebec1d600ac4b5e51675f8fb8"
         ],
         "revision": "e1d71b06208efbb6b61fc6ac37e24eff932b7cb2",
         "paths": [
