@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ACCT-009 (#937) rows of contract r4 §4 against the shipped OriginalApplicationService.
-// Expected amounts are the §2 rule over the frozen inputs (head Main 80000, debt 0,
-// score 90, count 3, cap 100000): credit = min(request, cap - Main after elapsed),
-// cap-limited = request - credit. E2, E6 and E7 are review checks without a test.
-//
-// Intended red against the stub AwardPorts (access = ApplicationAccessUnknown -> denied):
-// - A1, A2, A3, E1b, E1c, E1d, both E1e, E3c, E3d, E4, E4b, E5, E8: their first
-//   submission is `denied` where another result is expected;
-// - E1a, E3b: the `denied` step passes; the positive control is `denied`, not `applied`;
-// - E3a: the stub's `denied` still commits, so the lost ack gives the expected
-//   outcome_unknown; the readback after reopen then finds no A3 bundle.
+// ACCT-009 (#937): contract r4 §4 rows against the shipped OriginalApplicationService.
+// Amounts: §2 rule over head Main 80000, debt 0, score 90, count 3, cap 100000; credit =
+// min(request, cap - Main after elapsed), cap-limited = the rest. E2/E6/E7: review only.
+// Intended red (stub access ApplicationAccessUnknown -> denied): A1-A3, E1b, E1c, E1d,
+// both E1e, E3c, E3d, E4, E4b, E5, E8 get `denied` first; E1a and E3b pass `denied`, then
+// their positive control is `denied`; E3a's `denied` commits, the lost ack gives
+// outcome_unknown, and the readback after reopen finds no A3 bundle.
 #include "award_fixture.hpp"
 
 using namespace acct_009_fixture;
@@ -25,8 +21,7 @@ template <class Body> void check(Body body) {
     }
 }
 
-// E1e: the exact command again on the unchanged head after a first refusal that spent
-// the sample (E1d's policy mismatch or E8's missing rate).
+// E1e: exact command again on the unchanged head after a refusal that spent the sample.
 void same_head_retry(const std::string &id, std::int64_t planned, bool missing_rate, D first) {
     Store s;
     AwardPorts ports;
@@ -122,8 +117,7 @@ class Acct009AwardTests final : public QObject {
         });
     }
 
-    // E1b: A1 armed on H_seed; A3 on separate ports moves the head; A1 is then refused
-    // by the service's own binding check and leaves A3's after-state in place.
+    // E1b: A3 on separate ports moves the head; A1, armed on H_seed, is then refused.
     void e1bStaleHeadRollsBack() {
         check([] {
             Store s;
@@ -137,8 +131,9 @@ class Acct009AwardTests final : public QObject {
             s.recorded(mover, "E1b.A3", a3, 20000, 100000, 100000, 120000);
             const auto moved = s.app_rows();
             refused_binding(s.submit(first, Store::command("E1b", a1)));
-            require(s.app_rows() == moved && first.evidence().refusals_served == 0,
-                    "Policy echo refuses before the clock; no A1 rows, head stays A3's");
+            require(s.app_rows() == moved && first.evidence().samples_served == 0 &&
+                        first.evidence().refusals_served == 0,
+                    "Policy echo refuses before the clock; head stays A3's");
         });
     }
 
@@ -187,8 +182,7 @@ class Acct009AwardTests final : public QObject {
         check([] { same_head_retry("E1e.E8", 120000, true, D::ineligible); });
     }
 
-    // E3a: COMMIT ack lost on A3's unit; after reopen the bundle exists exactly once
-    // and the restored seal replays it as existing_operation.
+    // E3a: COMMIT ack lost on A3's unit; after reopen only the restored seal replays.
     void e3aLostCommitAckReadsBackAfterReopen() {
         check([] {
             Store s;
@@ -211,6 +205,9 @@ class Acct009AwardTests final : public QObject {
             AwardPorts restored;
             restored.arm(s.award("E3a", item, 120000), all_grants, std::nullopt);
             restored.restore_seal(*ports.evidence().sealed_command);
+            auto changed = cmd; // valid, same key, one metadata field changed
+            changed.reason = "acct009.changed";
+            normal(s.submit(restored, changed), D::denied);
             normal(s.submit(restored, cmd), D::existing_operation);
             require(s.claims() == 1, "Resubmission adds no second claim");
         });
@@ -244,14 +241,19 @@ class Acct009AwardTests final : public QObject {
             const auto cause = s.db.rows("SELECT missing_policy_reason FROM subathon_hold_causes");
             require(cause.size() == 1 && cause[0][0].toByteArray().toStdString() == r_noclk,
                     "The one hold cause retains R_noclk");
+            // Clock hold (.cpp:1465): R_pol set, clock fields absent (.cpp:1359-1375).
+            const auto at = s.db.rows("SELECT policy_revision_ref,observed_utc_ms IS NULL AND "
+                                      "elapsed_ms IS NULL FROM subathon_hold_cause_observations");
+            require(at.size() == 1 && at[0][0].toByteArray().toStdString() == r_pol &&
+                        at[0][1].toInt() == 1,
+                    "Cause observation has R_pol and no clock fields");
             require(s.claims() == 0 && s.db.rows("SELECT unit FROM subathon_app_effects").isEmpty(),
                     "No claim or effect");
             s.head(80000);
         });
     }
 
-    // E3d: the committed after-state decodes (decode_reference_state, J01/937.2) to the
-    // award's own sample. Exact §2 literals exclude O_seed, S0 and intake-side values.
+    // E3d: decoded after-state (J01/937.2) carries exactly the award's own §2 sample.
     void e3dAfterStateCarriesTheAwardSample() {
         check([] {
             each_award([](Store &s, const std::string &id, const OriginalApplicationCommand &c) {
@@ -282,8 +284,7 @@ class Acct009AwardTests final : public QObject {
         });
     }
 
-    // E4b (937.OQ-1): the shipped Review applies a pending 60000 request on the head A1
-    // wrote. If it cannot, work stops and goes to the advisor.
+    // E4b (937.OQ-1): Review applies a pending 60000 on A1's head; if not, stop.
     void e4bReviewAppliesOnServiceHead() {
         check([] {
             Store s;

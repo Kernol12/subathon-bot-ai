@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// ACCT-009 suite store (contract r4 §3 "Suite store"): the shipped v19 catalog, the
-// §2 head H_seed in the service's SAS1 format (937.OQ-1) and real receipt,
-// contribution and plan producers. Populated and every #288 file stay untouched.
+// ACCT-009 suite store (r4 §3): shipped v19 catalog, H_seed in the service's SAS1 format
+// (937.OQ-1), real receipt/contribution/plan producers; Populated and #288 untouched.
 #include "../support/acct_004_award_ports.hpp"
 #include "../support/contribution_review_fixture.hpp"
 
