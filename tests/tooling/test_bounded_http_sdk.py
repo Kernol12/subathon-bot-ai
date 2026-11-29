@@ -17,7 +17,7 @@ import native_websocket_ci as recipe
 class BoundedHttpSdkTests(unittest.TestCase):
     def test_host_rpath_accepts_only_pinned_qt_origin(self):
         with tempfile.TemporaryDirectory() as folder:
-            qt_lib = Path(folder)
+            qt_lib = Path(folder).resolve()
             owner = qt_lib / "libicuuc.so"
             needed = qt_lib / "libicudata.so"
             needed.touch()

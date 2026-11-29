@@ -655,7 +655,10 @@ def check_qt_rpath(closure: dict, qt_lib: Path, resolve_needed) -> list[str]:
         for name in metadata["needed"]:
             selected = resolve_needed(name)
             candidate = qt_lib / name
-            if candidate.exists() or candidate.is_symlink():
+            present = candidate.exists() or candidate.is_symlink()
+            if str(selected) in accepted:
+                require(present, f"Qt RPATH object lacks a pinned NEEDED entry: {name}")
+            if present:
                 require(candidate.resolve(strict=True) == selected and selected.parent == qt_lib,
                         f"Qt RPATH changes dependency resolution: {name}")
     return accepted
