@@ -310,20 +310,30 @@ class V23Rebuild final {
         const auto begun = connection_.transaction(V23OwnerConnection::Transaction::begin);
         if (begun.error != StorageError::none)
             return refuse(storage_reason(begun.error, MigrationReason::sql_failure));
+        // After BEGIN, an exception that escapes to the writer retires the
+        // connection with this outcome unless a later phase replaces it.
+        uncertain();
         try {
             rebuild();
         } catch (const MigrationFailure &failure) {
             return roll_back(failure.reason());
+        } catch (...) {
+            // Unclassified: work_exception maps to sql_failure on a proved
+            // rollback, as in the v22 runner. Quarantine without restoration.
+            const auto rolled = connection_.transaction(V23OwnerConnection::Transaction::rollback);
+            if (rolled.acknowledged && rolled.error == StorageError::none)
+                finish(TransactionOutcome::rolled_back, MigrationReason::sql_failure);
+            return V23OwnerState::retire;
         }
         const auto committed = connection_.transaction(V23OwnerConnection::Transaction::commit);
         if (!committed.acknowledged)
             return uncertain();
         if (committed.error != StorageError::none)
             return roll_back(storage_reason(committed.error, MigrationReason::sql_failure));
-        if (!restore()) {
-            finish(TransactionOutcome::committed, MigrationReason::committed_restore_failed);
+        // Set before restoration so an exception there still reports it.
+        finish(TransactionOutcome::committed, MigrationReason::committed_restore_failed);
+        if (!restore())
             return V23OwnerState::retire;
-        }
         const auto version = compiled_version();
         const MigrationReport report{CatalogState::current, version, version, 1};
         result_.work = {TransactionOutcome::committed, WorkError::none,
