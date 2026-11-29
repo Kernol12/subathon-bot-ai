@@ -11,6 +11,10 @@
 // other cell passes on main. E1 dense is a non-reversal original, so its lookup
 // never reaches X8 (grouped_time). No cell expects X1 to refuse a second header
 // row (C867-2).
+//
+// Correction 867.5: §4 (PR #948 body l.191) 'its lifecycle is ready' reads as
+// 'its lifecycle is admitted by W1 (Ready or Finished)'; populated P stores
+// reach that state through the shipped owner (867.5).
 #include "../rate_override_removal/fixture.hpp"
 #include "../storage_003/protected_predecessor_fixture.hpp"
 #include "../storage_027/command_fixture.hpp"
@@ -24,6 +28,7 @@
 #include <QFileInfo>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QTextStream>
 #include <QUuid>
 #include <map>
 #include <subathon/server/delivery_jobs.hpp>
@@ -45,7 +50,7 @@ enum Id { P, S22, S23, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count }
 constexpr const char *store_names[]{"P",    "S22",  "S23", "Fa22", "Fa23", "Fb22", "Fb23",
                                     "Fc22", "Fc23", "H21", "D",    "U",    "I"};
 // The populated v21 stores: A (STORAGE-027 producer), E (bundle, modifier and
-// rate owners) and the live financial store with a held (F1) or closed (F2) refund.
+// rate owners) and two live financial stores: a held (F1) or closed (F2) refund.
 enum Base { base_a, base_e, base_f1, base_f2, base_count };
 using Stores = std::map<int, Owned>;
 
@@ -87,8 +92,17 @@ Owned snapshot(const QString &live_path) {
 }
 
 // Shipped W1 advance of a stopped populated v21 store (#834).
-void advance_v22(const s3::DisposableFile &file) {
+// Setup failures, collected so that every P store reports its W1 probe (867.5).
+QStringList setup_failures;
+
+void advance_v22(const s3::DisposableFile &file, const char *label) {
     const auto probe = s3::probe_stopped(file, s3::setup_profile);
+    constexpr const char *dispositions[]{"unavailable", "active_refused", "candidate"};
+    QTextStream(stdout) << "W1 probe " << label
+                        << ": disposition=" << dispositions[int(probe.disposition)]
+                        << " reason=" << int(probe.reason)
+                        << " predecessor=" << (probe.witness ? int(probe.witness->predecessor) : -1)
+                        << Qt::endl;
     require(probe.disposition == sd::ClockPreOpenResult::Disposition::candidate && probe.witness,
             "W1 pre-open admits the populated v21 store");
     SqliteWriter writer;
@@ -120,10 +134,15 @@ constexpr auto forged_step1 =
 constexpr auto foreign_header = "UPDATE subathon_catalog SET store_identity='foreign.store'";
 
 // All stores of one family, from the stopped populated v21 store P (§4).
-Stores derive(Owned p) {
+Stores derive(Owned p, const char *label) {
     Stores out;
     out[st::S22] = copy_of(*p);
-    advance_v22(*out[st::S22]);
+    try {
+        advance_v22(*out[st::S22], label);
+    } catch (const std::exception &failure) {
+        setup_failures.append(QString("%1: %2").arg(label, failure.what()));
+        return out;
+    }
     out[st::S23] = copy_of(*out[st::S22]);
     advance_v23(*out[st::S23]);
     for (const auto top : {st::S22, st::S23}) {
@@ -256,7 +275,7 @@ class Storage036ReaderRoutingTests final : public QObject {
 
     std::unique_ptr<Populated> a;
     std::unique_ptr<predecessor::Populated> e;
-    std::unique_ptr<live::Fixture> fin;
+    std::array<std::unique_ptr<live::Fixture>, 2> fins;
     std::array<Stores, base_count> stores;
     std::vector<ReaderEntry> entries;
 
@@ -273,7 +292,7 @@ class Storage036ReaderRoutingTests final : public QObject {
         const auto replacing = replace(*a);
         const auto bound = bind_replace(a->db, owner, replacing);
         (void)commit(a->db, owner, replacing, Disposition::committed, bound.get());
-        stores[base_a] = derive(snapshot(a->db.path()));
+        stores[base_a] = derive(snapshot(a->db.path()), "A");
 
         auto &facts = a->facts;
         using Preview = ContributionReview::PreviewResult;
@@ -388,7 +407,7 @@ class Storage036ReaderRoutingTests final : public QObject {
             "AND operation_ref=? AND request_ordinal=1",
             {QByteArray::fromStdString(contradictory.operation_scope),
              QByteArray::fromStdString(contradictory.operation_ref)});
-        stores[base_e] = derive(snapshot(e->db.path()));
+        stores[base_e] = derive(snapshot(e->db.path()), "E");
 
         entries.push_back(reader("E1 dense", base_e, [dense](const auto &s) {
             require(SqliteApplicationBundleStore(s).lookup(dense).has_value(),
@@ -461,9 +480,14 @@ class Storage036ReaderRoutingTests final : public QObject {
 
     // F1: a held live refund beside an ordinary hold. F2: the same store after
     // the linked ordinary resolution and the credit-backed closure (STORAGE-027).
-    void build_financial() {
+    // F1: a held live refund beside an ordinary hold. F2: the linked ordinary
+    // resolution and the credit-backed closure (STORAGE-027). W1 refuses an
+    // Active head and no shipped writer returns to Ready, so a fixture
+    // application through the bundle stage finishes the timer first (867.5).
+    void build_financial(bool closed) {
         const live::OriginalCredit credited{
             .amount = "10", .requested = 10, .main = 10, .cap_tail = 0, .score = 100, .count = 8};
+        auto &fin = fins[closed];
         fin = std::make_unique<live::Fixture>(credited);
         auto &file = fin->file;
         report(migrate(*file.writer,
@@ -493,7 +517,26 @@ class Storage036ReaderRoutingTests final : public QObject {
             finance::document(),
             file.ordinary_link(false, ordinary)};
         advance_financial(file);
-        stores[base_f1] = derive(snapshot(file.path));
+        const auto finish = [&] {
+            fin->move("finish-for-w1",
+                      {core::TimerLifecycle::Finished, core::CountdownPhase::Main, 0, 0, false});
+        };
+        if (!closed) {
+            finish();
+            stores[base_f1] = derive(snapshot(file.path), "F1");
+            const auto cid = file.cid;
+            entries.push_back(reader("E5 active", base_f1, [cid, hold](const auto &s) {
+                const auto held = SqliteFinancialRefundStore(s).active({cid});
+                require(held.size() == 1 && finance::same(held[0].locator, hold.locator),
+                        "The pending refund keeps its one active hold");
+            }));
+            entries.push_back(reader("E8 holds", base_f1, [batch](const auto &s) {
+                require(SqliteApplicationHoldStore(s).stage_resolution(batch).disposition ==
+                            SqliteHoldMutationDisposition::stale_active_set,
+                        "An unproven financial closure keeps the active set stale");
+            }));
+            return;
+        }
         require(file.run_reply([&](const auto &s) {
                         return stage_financial_aware_linked_resolution(s, batch);
                     }).disposition == finance::D::ordinary_resolved,
@@ -502,8 +545,8 @@ class Storage036ReaderRoutingTests final : public QObject {
         const auto closure = file.continuation("financial-exact", hold, {hold.locator});
         const auto saved = live::resolved(fin->resolve(closure), closure,
                                           RefundTimerOutcome{finance::TD::applied, {4}});
-        stores[base_f2] = derive(snapshot(file.path));
-
+        finish();
+        stores[base_f2] = derive(snapshot(file.path), "F2");
         entries.push_back(reader("E5 lookup", base_f2, [original, first](const auto &s) {
             const auto r = SqliteFinancialRefundStore(s).lookup(original.operation);
             require(r && r->timer == first.timer && r->payment_position == first.payment_position,
@@ -515,17 +558,6 @@ class Storage036ReaderRoutingTests final : public QObject {
                         finance::same(r->held.locator, hold.locator),
                     "The closure keeps its after-state and held locator");
         }));
-        const auto cid = file.cid;
-        entries.push_back(reader("E5 active", base_f1, [cid, hold](const auto &s) {
-            const auto held = SqliteFinancialRefundStore(s).active({cid});
-            require(held.size() == 1 && finance::same(held[0].locator, hold.locator),
-                    "The pending refund keeps its one active hold");
-        }));
-        entries.push_back(reader("E8 holds", base_f1, [batch](const auto &s) {
-            require(SqliteApplicationHoldStore(s).stage_resolution(batch).disposition ==
-                        SqliteHoldMutationDisposition::stale_active_set,
-                    "An unproven financial closure keeps the active set stale");
-        }));
     }
 
   private slots:
@@ -533,10 +565,13 @@ class Storage036ReaderRoutingTests final : public QObject {
         try {
             build_a();
             build_e();
-            build_financial();
+            build_financial(false);
+            build_financial(true);
         } catch (const std::exception &failure) {
             QFAIL(failure.what());
         }
+        if (!setup_failures.isEmpty())
+            QFAIL(qPrintable(setup_failures.join('\n')));
     }
 
     void init() { qt_test_support::fail_on_sql_warnings(); }
