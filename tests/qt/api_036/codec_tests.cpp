@@ -161,8 +161,9 @@ class Api036CodecTests final : public QObject {
 
     // Rule 7 widths inside conditions and actions (supports X11 and X13): a string
     // is a u32 length plus its bytes, a list a u32 count, a variant alternative, enum
-    // or bool one byte, int64 8 B, a child index u32. An optional is read as its
-    // one tag byte (rule 7's "optional tag (1)") plus the value when present.
+    // or bool one byte, int64 8 B, a child index u32. Rule 7 does not state how an
+    // action's optional is framed, so no probe here contains one; X13 covers
+    // optional presence, absence and spelling.
     void rule7FramingWidths() {
         check([] {
             const auto paused = leaf(RuleComparison<RuleFlag, RuleEquality>{
@@ -186,11 +187,6 @@ class Api036CodecTests final : public QObject {
             // extend: modifier_ref (4 + 1) + int64 8 = 13; total 24.
             require(added({}, {{"x", "v", RuleExtendModifier{"m", 5}}}) == 24,
                     "An extend action carries an 8 B duration");
-            // chat: route (4 + 1) + sender 1 + template (4 + 1) + tag 1 + fallback
-            // (4 + 1) = 17; total 28.
-            require(added({}, {{"c", "v", RuleChatAction{"r", RuleChatSender::bot, "t", "f"}}}) ==
-                        28,
-                    "A chat action frames its optional fallback");
             // delta: unit 1 + target (4 + 1) + delta alternative 1 + decimal (4 + 1)
             // = 12; total 23.
             require(added({}, {{"d", "v",
