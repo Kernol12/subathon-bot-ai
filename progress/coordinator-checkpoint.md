@@ -18,8 +18,11 @@ Sessions check the sender of a publication request against this list
 ([AGENTS.md](../AGENTS.md), "Work protocol"). Update it when either thread is
 replaced.
 
-- Coordinator: `mcp:launch:f1ee79a5e11251893a2b1f1f060365f119d97d329a08fe8d349d0102b7fcfb52`
-  ("Subathon Bot Coordinator 2026-11-24")
+- Coordinator: `mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0`
+  ("Subathon Bot Coordinator 2026-11-29 (Claude)"). Under the Claude trial in
+  "Roles and providers" below it replaced the Codex thread
+  `mcp:launch:f1ee79a5e11251893a2b1f1f060365f119d97d329a08fe8d349d0102b7fcfb52`
+  ("Subathon Bot Coordinator 2026-11-24"), which is no longer the coordinator.
 - Advisor: `mcp:launch:12ffde70f0dff8951bf9974306820d3a8fe79bfb5e86718338325d950115fa03`
   ("Coordinator Auto-Advisor 2026-11-23")
 
@@ -203,6 +206,76 @@ needs the owner. Other standing rules remain unchanged.
 Codex child use `gpt-6.2-sol`, including authors, investigators and verifiers.
 The provider stays Codex, so this is within the standing authorization. Existing
 running sessions, completed reviews and receipts retain their original models.
+
+**Roles and providers — Claude trial (owner decision, 2026-11-29).** The owner
+approved this trial with the words "plan yes, switch when ready". While this
+paragraph stands, it replaces the three paragraphs above ("Provider flags", "Roles
+and providers — default restored" and "Codex model") wherever they differ from it.
+
+- **Transition.** The owner's handover instruction in the former coordinator's
+  thread stops that thread. The merge of the pull request that added this
+  paragraph, [#936](https://github.com/Kernol12/subathon-bot-ai/pull/936), is the
+  transition. From that merge the thread listed under "Current coordinator and
+  advisor threads" is the coordinator for every rule that names the listed
+  coordinator, under that rule's own conditions, and the former thread no longer
+  is. The new coordinator starts after the merge. Work that Codex authored before
+  the transition, and reviews completed or running at the transition, stay valid
+  and are not redone. "Provider flags" above still applies to a Codex author
+  session that is still running then.
+- **Roles.** The coordinator is a Claude thread. Claude sessions author, fix,
+  investigate and measure. Codex sessions only review.
+- **Reviews.** Tier A keeps its order: a Claude initial review, a Codex
+  verification and a Claude closing review, with the fixes written by a Claude
+  author. Tier B is one Codex review.
+- **Independence.** Each new review assignment and each investigation goes to a
+  fresh session that is neither the coordinator thread nor a session that authored
+  or fixed the work under review. In tier B the same reviewer session re-checks
+  the fixes. In tier A the closing review goes to a separate fresh session. A
+  tier A proof lists under `authors` every session that wrote any part of the
+  stage, including the coordinator thread when it wrote part of it.
+- **Models.** Tier B reviews use `gpt-6.2-astra`. Tier A verifications keep
+  `gpt-6.2-sol`, as "Codex model" above says. The owner has named no Claude model.
+  The coordinator thread was created on `claude-opus-5-5`, and the coordinator
+  records the actual provider and model of every author and reviewer session, as
+  before.
+- **A Codex review at a usage limit.** The review waits and other authorized work
+  continues. "Provider usage limits" in [docs/ADVISOR.md](../docs/ADVISOR.md)
+  applies unchanged. The Codex gate stays pending, and this paragraph gives no
+  permission to replace it with a Claude review. If the owner decides otherwise
+  for one tier A review, its proof links that decision in `owner_authorization`;
+  that `tools/workflow.py` accepts such a link grants nothing by itself.
+- **Refused steps.** One rule covers both providers and every role. When a
+  provider's safeguard, approval review or permission check refuses an otherwise
+  authorized step, no session retries it, rewords it, works around it or moves it
+  to another provider or session. The coordinator records the exact step,
+  preserves the evidence and parks the task, as step 1 of "Security-blocked tasks"
+  in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
+  to the owner under its digest rules. A refused step is not a usage limit and is
+  never resumed by the hourly attempt. A refused Codex review leaves its gate
+  pending like one at a usage limit. While the trial stands, for a refused step
+  this rule takes the place of steps 2 to 4 of "Security-blocked tasks" and of the
+  sentence in point 2 of
+  [ADR-0014](../docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) by which
+  the advisor starts a Claude track: no Claude track and no Junie run is assigned
+  a refused step. Restricted material that no provider has refused is outside this
+  rule. The trial changes nothing for it: steps 1 and 2 of "Security-blocked
+  tasks" apply as before, with the evidence limits of step 2.
+- **Waiting reviews.** When any Codex review has waited more than five hours
+  because of a usage limit or a refusal, the coordinator sends the advisor a note
+  for the owner's next digest.
+- **Review of the trial.** Three working days after the transition the coordinator
+  reports to the owner the Codex use, the Claude use, the number of stops and the
+  merges per day. The owner then keeps, changes or ends the trial.
+- **Ending the trial.** Ending it removes this paragraph and the three passages
+  that point to it: in "Roles" of [the workflow](../docs/AGENT_WORKFLOW.md), at the
+  head of "Security-blocked tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) and in
+  point 2 of ADR-0014. It also lists the coordinator the owner then names. The
+  three paragraphs above then apply again in full. Before removing the trial
+  paragraph, carry forward the stop in each still-open escalation for a step
+  refused during the trial. Keep the exact refused step stopped across sessions,
+  providers, Claude tracks and Junie runs. Record the owner's disposition before
+  returning a task to Ready, and resume only work that can proceed without
+  repeating or working around the refused step. Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
 

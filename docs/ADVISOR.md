@@ -139,6 +139,18 @@ point 2 gives the reason.
 
 ## Security-blocked tasks
 
+While the Claude trial under "Roles and providers" in
+[the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused
+steps" rule governs a refused step. Step 1 applies to a refusal by either
+provider. For a refused step that rule supersedes steps 2 to 4 below: escalate
+the refusal to the owner under the digest rules, and assign the refused step to
+no Claude track and to no Junie run. This holds for every refusal, not only one
+that a Claude track declined (item 14 above). For restricted material that no
+provider has refused, follow steps 1 and 2, including the evidence limits in
+step 2. If the advisor determines that the step cannot proceed within the Claude
+track's safeguards, keep the task parked under step 1 and escalate it as a gap
+under item 1 of "Escalated to the owner".
+
 1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
    an otherwise authorized step, or the next step requires restricted material,
    the coordinator parks the task (or holds it In progress when the Parked limit is

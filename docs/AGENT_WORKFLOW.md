@@ -84,8 +84,12 @@ implementation and gaps.
   conflict for the owner still applies.
 - An author never approves their own work. A reviewer who writes a fix cannot approve
   that fix.
-- The default split is Codex authors and Claude reviewers. The coordinator chooses the
-  model for each review and records the actual provider/model in the review comment.
+- The default split is Codex authors and Claude reviewers. While the Claude trial
+  under "Roles and providers" in
+  [the checkpoint](../progress/coordinator-checkpoint.md) stands, Claude authors and
+  Codex reviews as that paragraph says. The coordinator chooses the model for each
+  review within these rules and records the actual provider/model in the review
+  comment.
 - Use a fresh implementation session per task and separate worktrees for concurrent
   writers. Never assume an old assignment is a live session.
 - If no authorized model is available for a required review, leave the gate pending
@@ -98,7 +102,7 @@ The coordinator states the tier in the PR description when the task is claimed.
 
 | Tier | Applies to | Review |
 | --- | --- | --- |
-| A — full cycle | Exact accounting, rounding and reversal; authentication, sessions, credentials and permissions; SQL migrations and the single writer; thread ownership, host lifecycle and shutdown; contracts that define any of these | Claude initial review → Codex fixes with a separate Codex verification → fresh Claude closing review |
+| A — full cycle | Exact accounting, rounding and reversal; authentication, sessions, credentials and permissions; SQL migrations and the single writer; thread ownership, host lifecycle and shutdown; contracts that define any of these | Claude initial review → the author's fixes with a separate Codex verification → fresh Claude closing review |
 | B — single review | All other product code, tests, contracts, build and CI changes | One independent review; the same reviewer re-checks the fixes |
 | C — checks only | Documentation, briefs, checkpoint and comments that change no requirement, test, build or evidence claim | Required CI |
 
