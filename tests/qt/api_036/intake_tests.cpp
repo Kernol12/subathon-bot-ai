@@ -247,7 +247,7 @@ Resolution resolve(File &f, core::ReceiptId id) {
         [&](auto context) -> QVariant {
             const auto session = context.begin();
             try {
-                out.value = resolve_arrival_rule_configuration(session, id);
+                out.value.emplace(resolve_arrival_rule_configuration(session, id));
             } catch (...) {
                 out.thrown = std::current_exception();
             }
