@@ -597,8 +597,7 @@ class ReviewGrant final : public ContributionReviewFacts {
     int policy_calls = 0;
 };
 
-void review_refusal(SqliteWriter &writer) {
-    ReviewGrant grant;
+ContributionReview::PreviewResult review_preview(SqliteWriter &writer, ReviewGrant &grant) {
     ContributionReview review(writer, grant);
     const auto result = std::make_shared<std::optional<ContributionReview::PreviewResult>>();
     ReviewEntryIntent entry;
@@ -607,7 +606,67 @@ void review_refusal(SqliteWriter &writer) {
                    [result](auto outcome) { *result = std::move(outcome); });
     require(QTest::qWaitFor([result] { return result->has_value(); }, 10000),
             "Review preview delivers a completion");
-    const auto *reason = std::get_if<ReviewRefusal>(&**result);
+    return std::move(result->value());
+}
+
+#ifdef SUBATHON_STORAGE_036_ROUTED_READERS
+// STORAGE-036 §4a revised baseline (867.3 = A, contract r4). Authentic v23 takes
+// each reader's v21 branch over the same seed. Typed refusals of forged, unknown
+// and drifted heads live in the storage_036 suite. Until #867's implementation
+// merges, the CI runner keeps the frozen 609.14 refusals below (#else).
+//
+// T2 derivation (R867-10). scope() asks {session, batch_key}. project() then
+// reads one row: execute_row and disclose_row are allowed. The seed anchors
+// contribution 0 to receipt 7, and plan P has a head, so policy() runs once and
+// returns nullopt. calculate() then refuses without effects, and the final
+// execute_row/disclose_row checks disclose the row.
+void review_routed(SqliteWriter &writer) {
+    using U = ReviewAuthorityUse;
+    ReviewGrant grant;
+    const auto result = review_preview(writer, grant);
+    const auto *rows = std::get_if<std::vector<ReviewPreviewRow>>(&result);
+    const auto *facts = rows && rows->size() == 1 ? &rows->front().facts : nullptr;
+    require(facts && rows->front().ordinal == 1 && *facts &&
+                (*facts)->selector == ReviewSelector{{0}, {7}} && !(*facts)->basis.isEmpty() &&
+                !(*facts)->may_apply && (*facts)->prospective_effects.empty() &&
+                (*facts)->occurrences.empty() && !(*facts)->reached_deficit &&
+                grant.checks == std::vector{U::session, U::batch_key, U::execute_row,
+                                            U::disclose_row, U::execute_row, U::disclose_row} &&
+                grant.policy_calls == 1,
+            "T2: routed Review discloses the v21 row and calls policy() once");
+}
+
+void reader_refusals(auto run) {
+    const auto read = [&](const char *name, auto body) {
+        run(name, [body](auto &w) { committed_work(w, body); });
+    };
+    read("terminal partition", [](const auto &s) { // T1: interruption class
+        require(terminal_partition::selected(s), "T1: v23 selects the interruption partition");
+    });
+    run("Contribution Review", review_routed); // T2
+    read("milestone", [](const auto &s) {      // T3: the seed has no groups
+        require(SqliteMilestoneGroupStore(s).pending().empty(), "T3: no pending groups");
+    });
+    read("refund", [](const auto &s) { // T4: the seed has no refunds
+        require(!SqliteFinancialRefundStore(s).lookup({"scope", "refund"}), "T4: absent refund");
+    });
+    read("modifier", [](const auto &s) { // T5: the seed has no modifiers
+        require(!SqliteModifierActivationStore(s).current_definition("modifier"),
+                "T5: absent modifier definition");
+    });
+    read("rates", [](const auto &s) { // T6: the v17 step seeds the empty root E
+        const auto head = SqliteRateOverrideUnit(s).head();
+        const auto *root = std::get_if<core::EffectiveRateSnapshot>(&head);
+        require(root && root->data().snapshot_ref == "E" && !root->data().parent_snapshot_ref &&
+                    root->data().overrides.empty(),
+                "T6: rate head is the migration's root revision E");
+    });
+}
+#else
+void review_refusal(SqliteWriter &writer) {
+    ReviewGrant grant;
+    const auto outcome = review_preview(writer, grant);
+    const auto *reason = std::get_if<ReviewRefusal>(&outcome);
     require(reason && *reason == ReviewRefusal::unavailable &&
                 grant.checks == std::vector{ReviewAuthorityUse::session, ReviewAuthorityUse::batch_key} &&
                 grant.policy_calls == 0,
@@ -641,6 +700,7 @@ void reader_refusals(auto run) {
         });
     });
 }
+#endif
 
 void owning_port_controls(Fixture &f) {
     seed_owning_ports(f);
