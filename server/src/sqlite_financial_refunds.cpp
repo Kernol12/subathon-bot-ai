@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "financial_refund_live_p.hpp"
-#include "sqlite_application_bundle_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_financial_catalog.hpp"
 #include "sqlite_financial_hold_access.hpp"
 #include "sqlite_financial_values.hpp"

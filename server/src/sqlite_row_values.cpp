@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "sqlite_row_values.hpp"
+#include "sqlite_row_values_p.hpp"
 #include <subathon/server/sqlite_retained_context.hpp>
 
 namespace subathon::server::sqlite_row_values {

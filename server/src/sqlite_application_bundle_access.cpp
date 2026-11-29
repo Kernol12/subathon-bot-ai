@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "sqlite_application_bundle_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 #include "contribution_review_writer_access.hpp"
 #include "sqlite_application_bundle_values.hpp"
 #include "sqlite_financial_catalog.hpp"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "contribution_review_bundle_history.hpp"
-#include "sqlite_application_bundle_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_clock_checkpoint.hpp"
 #include <QtEndian>
 namespace subathon::server {
@@ -319,7 +319,7 @@ review_detail::BundleHistory review_detail::bundle_history(const SqliteWorkSessi
 }
 } // namespace subathon::server
 
-#include "sqlite_selected_metadata.hpp"
+#include "sqlite_selected_metadata_p.hpp"
 namespace subathon::server::selected_record_read {
 ApplicationResult read_application(const SqliteWorkSession &session,
                                    const ApplicationOperationKey &operation,

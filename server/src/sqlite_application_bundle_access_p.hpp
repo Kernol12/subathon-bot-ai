@@ -3,10 +3,10 @@
 // Private same-session strict decoders shared by bundle and hold persistence.
 #include "contribution_review_writer_access.hpp"
 #include "sqlite_application_bundle_values.hpp"
-#include "sqlite_contribution_reader.hpp"
+#include "sqlite_contribution_reader_p.hpp"
 #include "sqlite_financial_catalog.hpp"
 #include "sqlite_migration_inspection.hpp"
-#include "sqlite_plan_reader.hpp"
+#include "sqlite_plan_reader_p.hpp"
 #include "sqlite_selected_record_read.hpp"
 #include <algorithm>
 #include <array>

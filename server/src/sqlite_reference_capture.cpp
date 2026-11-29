@@ -2,7 +2,7 @@
 #include <subathon/server/sqlite_reference_capture.hpp>
 
 #include "reference_capture_codec_p.hpp"
-#include "sqlite_reference_capture_read.hpp"
+#include "sqlite_reference_capture_read_p.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>

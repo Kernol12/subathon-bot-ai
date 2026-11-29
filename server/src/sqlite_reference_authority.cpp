@@ -5,7 +5,7 @@
 #include "reference_capture_codec_p.hpp"
 #include "sqlite_application_hold_values.hpp"
 #include "sqlite_selected_record_read.hpp"
-#include "sqlite_reference_capture_read.hpp"
+#include "sqlite_reference_capture_read_p.hpp"
 #include <QCryptographicHash>
 #include <array>
 #include <charconv>

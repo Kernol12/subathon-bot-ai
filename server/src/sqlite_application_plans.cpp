@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "sqlite_plan_reader.hpp"
+#include "sqlite_plan_reader_p.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include <algorithm>
 #include <array>
@@ -226,10 +226,14 @@ void preflight(const std::string &ref, SqlitePlanLimits l) {
 void validate_receipt(const ContributionReceipt &receipt, SqlitePlanLimits limits) {
     if (!valid_receipt_fields(receipt, limits.reference_bytes, limits.value_bytes))
         invalid(Input::invalid_event);
-}void validate_conditions(const core::ContributionConditions &c, SqlitePlanLimits limits) {
+}
+
+void validate_conditions(const core::ContributionConditions &c, SqlitePlanLimits limits) {
     if (!valid_conditions(c, limits.reference_bytes, limits.value_bytes))
         invalid(Input::invalid_contribution_state);
-}void validate_state(const core::ContributionState &state, SqlitePlanLimits limits) {
+}
+
+void validate_state(const core::ContributionState &state, SqlitePlanLimits limits) {
     if (!enum_in(state.payment_evidence, 3))
         invalid(Input::invalid_contribution_state);
     validate_conditions(state.conditions, limits);

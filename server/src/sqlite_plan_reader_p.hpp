@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "sqlite_row_values.hpp"
+#include "sqlite_row_values_p.hpp"
 #include <subathon/server/sqlite_application_plans.hpp>
 
 namespace subathon::server::sqlite_row_values {

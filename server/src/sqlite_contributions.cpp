@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "sqlite_contribution_reader.hpp"
+#include "sqlite_contribution_reader_p.hpp"
 #include <QStringList>
 #include <QThread>
 #include <algorithm>
@@ -113,13 +113,17 @@ void validate_receipt(const ContributionReceipt &receipt, SqliteContributionLimi
     validate_receipt_id(receipt.id);
     if (!valid_receipt_fields(receipt, limits.reference_bytes, limits.value_bytes))
         invalid(SqliteContributionInputError::invalid_receipt);
-}template <class Enum> bool enum_in(Enum value, int maximum) {
+}
+
+template <class Enum> bool enum_in(Enum value, int maximum) {
     return int(value) >= 0 && int(value) <= maximum;
 }
 void validate_conditions(const core::ContributionConditions &c, SqliteContributionLimits limits) {
     if (!valid_conditions(c, limits.reference_bytes, limits.value_bytes))
         invalid(SqliteContributionInputError::invalid_state);
-}void validate_state(const core::ContributionState &state, SqliteContributionLimits limits) {
+}
+
+void validate_state(const core::ContributionState &state, SqliteContributionLimits limits) {
     if (!enum_in(state.payment_evidence, 3))
         invalid(SqliteContributionInputError::invalid_state);
     validate_conditions(state.conditions, limits);

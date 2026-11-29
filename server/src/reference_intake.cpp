@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "reference_intake_internal.hpp"
+#include "reference_intake_p.hpp"
 namespace subathon::server {
 using namespace reference_intake_detail;
 namespace {

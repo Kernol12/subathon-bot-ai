@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modifier_capture_codec.hpp"
 #include "modifier_stacking_internal.hpp"
-#include "sqlite_application_bundle_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 
 namespace subathon::server {
 using namespace bundle_access;
