@@ -374,7 +374,7 @@ if(SUBATHON_BUILD_STORAGE_003_STAGE1)
     add_subdirectory(storage_003)
 endif()
 
-option(SUBATHON_BUILD_ACCT_009_STAGE1 "Build the ACCT-009 award-port intentional-red suite" OFF)
+option(SUBATHON_BUILD_ACCT_009_STAGE1 "Build the ACCT-009 award-port acceptance suite" OFF)
 if(SUBATHON_BUILD_ACCT_009_STAGE1)
     add_subdirectory(acct_009)
 endif()

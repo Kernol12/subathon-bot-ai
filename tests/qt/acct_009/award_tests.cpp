@@ -2,10 +2,8 @@
 // ACCT-009 (#937): contract r4 §4 rows against the shipped OriginalApplicationService.
 // Amounts: §2 rule over head Main 80000, debt 0, score 90, count 3, cap 100000; credit =
 // min(request, cap - Main after elapsed), cap-limited = the rest. E2/E6/E7: review only.
-// Intended red (stub access ApplicationAccessUnknown -> denied): A1-A3, E1b, E1c, E1d,
-// both E1e, E3c, E3d, E4, E4b, E5, E8 get `denied` first; E1a and E3b pass `denied`, then
-// their positive control is `denied`; E3a's `denied` commits, the lost ack gives
-// outcome_unknown, and the readback after reopen finds no A3 bundle.
+// The suite drives the shipped service through the implemented AwardPorts and runs in
+// the qt CI job. Intended red was observed against the stub ports on 9c9d0ded.
 #include "award_fixture.hpp"
 
 using namespace acct_009_fixture;
