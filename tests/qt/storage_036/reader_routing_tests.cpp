@@ -610,10 +610,17 @@ class Storage036ReaderRoutingTests final : public QObject {
                         "Removal preview for the active occurrence");
                 rm::expect_basis(p->basis, expected.basis);
                 rm::expect_proposal(p->proposal, expected.proposal);
-                const auto saved = unit.save_removal(source, trust, p->edit, *p, p->basis,
-                                                     [] { return std::optional<std::int64_t>{}; });
+                // As expect_saved (fixture.hpp:270-272): the save authorizes once with its
+                // own authority and samples once for the new acceptance (T867P2-1).
+                rate_fixture::Authority saver(rm::permitted());
+                int samples = 0;
+                const auto saved = unit.save_removal(saver, trust, p->edit, *p, p->basis, [&] {
+                    ++samples;
+                    return std::optional<std::int64_t>{};
+                });
                 const auto *receipt = std::get_if<RateRemovalReceiptSelection>(&saved);
-                require(receipt != nullptr, "The removal stages its receipt");
+                require(receipt != nullptr && saver.reads == 1 && samples == 1,
+                        "The removal stages its receipt, authorized and sampled once");
                 rm::expect_receipt(*receipt, RateReceiptOrigin::newly_staged, expected);
             });
             in_unit(w, [&](const auto &s) {
