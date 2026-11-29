@@ -7,57 +7,7 @@ with S61. Upstream sources: the frozen #210 r3 ([freeze](https://github.com/Kern
 with corrections 153B, 154A and 155A and owner decision 130A; the successor extension point proposed by #872 in PR #941 at `f0446bfa`.
 Contract only: no SQL, tests or code.
 
-## Corrections
-
-1. [776.1] The step is "next free after the current head", bound at the migration slot. #872 takes v24, so this is vN ≥ v25.
-2. [776.12] vN enters only via `sqlite_successor_catalog()` (one guarded entry); production gated by 609.16 and #855; §2 marks where observed.
-3. [776.2, 776.19c] #867 routes the R7 readers at v22+; R4 and R5 belong to #834 and #318. #776 adds only its own vN identity to each.
-4. [776.3] RULES-007 delivers the §6 selector and startup sequence; API-009 #294 composes them; host v10 is out of scope.
-5. [776.4] Children and release-only units get internal receipts with a reserved origin (§3.3). The reader audit's one failing row is resolved by [16].
-6. [776.5] Compiled maxima 64/1024; a configuration above them is refused, typed, with no mutation.
-7. [776.6] RULES-007 defines and reads a durable restore marker; the restore owner writes it. Its effect is narrowed by [29].
-8. [776.7] A conflict is audited, and automatic attempts stop until restart or operator action.
-9. [776.8] Groups from target edits or manual completion are not chain children; #240 owns their roots.
-10. [776.9] The proof fails (§5); an additive `prepare_unit` keeps r3 unchanged.
-11. [776.10] Captures were placed in the retained-context store; superseded by [23].
-12. [776.11] Rollback needs a positive witness; absence is uncertain and held. Attempt rows added (§5).
-13. [776.13] Durable order is the committed unit sequence; restart order, group-state mapping and startup scope in §6.
-14. [R776-10] `MilestoneOccurrence.source` is the source event_pass unit ref, the ordinal its queue_order rank (§3.1); C9 uses U1 for G5's P.
-15. [R776-11] Chain tables are authoritative for ancestry; plan-header and hold-cause strings are checked against them in the same transaction.
-16. [776.14] An internal receipt carries the configuration and modifier context captured at the child's admission, retained and immutable like any receipt's (spec l.243, l.140, l.257, l.260); C23.
-17. [Q3] A child capture never takes its own rate snapshot; a child valuing the root's money uses the root contribution's recorded valuation (l.140).
-18. [776.15a] Released-group automation runs before pending children. This order is the rule that 776.15a accepted (C9).
-19. [776.15b, 776.16 = A] Chains held in Review or Defer do not count in `active_roots` (RULE-03: the affected chain, not the server). A notice-only ceiling applies (§4); C22.
-20. [776.15c] An open attempt after a crash holds the chain.
-21. [Q2] For a chain with a committed first unit, the operator chooses Resume or End chain, both permissioned and audited; there is no automatic choice (l.243; sibling rule l.508).
-22. [Q4, 776.22] Re-earning skips an occurrence only when an earlier occurrence for the same milestone_ref performed at least one action and no authorized replay is recorded (MILE-07, l.648); §6.
-23. [R776-2, 776.10 fallback] A valid configuration can exceed the retained-context limit of 262144 bytes, so captures go to owned tables `_configurations` and `_captures` (§3.2).
-24. [776.17] A root's first attempt is keyed to its intake receipt, and startup also selects open attempts by receipt. Its operator choices are Resume or leaving it held (amended by [43]); End chain is not offered (C24).
-25. [R776-15] The internal receipt ID includes root_ref. Every installation-wide key is audited (§3).
-26. [R776-16] C20 now states what an OPS-02 rollback means for chains.
-27. [776.18] The closure-row ceiling is notice-only and bounded by automatic attempts. The rollback transaction after `prepare_unit` is defined, and the same staged pass is required (§5).
-28. [776.19a] Open attempts and restore markers are holds.
-29. [776.19b] Under a restore marker, intake and each root's own credit continue. Only chain generation and outbound actions are held, until Recovery review clears the marker (l.556); §6, C19.
-30. [776.19d] C23 uses "subsequent events".
-31. [R776-19] C22 states the order and the `capacity_hold` retry.
-32. [R776-20] Row 1 of the group-state table excludes a stop cancellation committed before admission.
-33. [R776-20] "Already performed" correlates by milestone_ref (§6).
-34. [R776-21] Restored: the cutoff notice key, the cutoff and unit FKs, depth = parent + 1, and in-process `outcome_unknown` handling.
-35. [R776-22] At most 299 lines; edge detail lives in the example rows.
-36. [776.20 = A] Recovery review lists the held chains and their pending work. After clearance the held child passes run once, in committed unit order (776.13); nothing runs silently (§6, C25).
-37. [R776-23, 776.21] Internal receipts reference retained configuration and context records written at child admission (≤262144 bytes); larger is refused, audited, and stops the chain (§3.3).
-38. [R776-23] A pre-vN pending intake builds its root capture at its first unit from its receipt's existing retained refs (C27).
-39. [R776-24, 776.21] No existing operator-reachable "recorded without credit" intake state was found; resolved by [43].
-40. [R776-26, 776.21] Recovery review ends held chains individually or in batches (§6); held jobs follow [44] (§2).
-41. [R776-15] UNIQUE(installation_ref, normalized_occurrence_ref), UNIQUE(installation_ref, admission_ref) and UNIQUE(installation_ref, occurrence_ref) are spelled out (§3).
-42. [776.22] Reset cancels admitted, unpassed occurrences; re-earning follows [22]; a partly performed occurrence is skipped unless replay is authorized (§6).
-43. [776.23 = A] A first-unit attempt is resumed exactly once under the duplicate guard, or stays held and visible in Recovery review; nothing on this path decides credit. Closure kind 3 is removed (C24, C28).
-44. [776.24] Limitation: a held delivery job cannot be ended alone (`DeliveryJobState` has no ended state); it stays held until clearance, then runs in order. Ending the chain [40] stops its automation. Ending one job is the delivery-owner follow-up [#942](https://github.com/Kernol12/subathon-bot-ai/issues/942) (l.556), not built here [49].
-45. [R776-27, 776.25] An `_ends` kind 1 row is terminal only once every admitted event has its pass unit or a cancellation; kind 0 is immediate. Admitted children credit the same with or without a restart (C26, C33).
-46. [R776-27] An over-limit release refuses before `begin_occurrences` and writes `_ends` kind 1 in its own transaction; no occurrence row (C34).
-47. [R776-28] Translating pre-vN reference-path codecs (SRA1/SRC1) into a `RuleConfiguration` is unknown (§2). Unresolved: the intake stays held in Recovery review and decides no credit (C27).
-48. [R776-29] The class audit is completed and the child records' formats and readers are named (§3.3).
-49. [R776-30] [44] cites the filed follow-up #942.
+Numbered corrections: see the PR #938 description.
 
 ## 1. State owners today
 
@@ -110,7 +60,7 @@ DEFERRABLE INITIALLY DEFERRED. `_x` is `subathon_rule_chain_x`, and `…` is (in
 | `_cutoffs` | …, last_event_ref, reason (0 depth, 1 count, 2 both), unit_ref | PK(…); FK last event and unit [34] |
 | `_configurations` | installation_ref, configuration_ref, document | PK; the same ref holds the same bytes (else conflict) |
 | `_captures` | …, capture_ref, configuration_ref, document | PK(…, capture_ref); FK configuration |
-| `_ends` | …, kind (0 operator, 1 capture_limit), decision_ref, unit_ref | PK(…). Kind 0 needs an audited decision; one decision may cover a batch [40] |
+| `_ends` | …, kind (0 operator, 1 capture_limit), decision_ref, unit_ref | PK(…, kind), append-only [51]. Kind 0 needs an audited decision; one decision may cover a batch [40] |
 | `_cancellations`, `_replays` | …, event_ref, decision_ref; installation_ref, occurrence_ref, decision_ref | Written by the reset owner with audited decisions [42] |
 | `subathon_restore_markers` and `_clearances` | marker_ref; marker_ref, decision_ref | PK marker_ref; clearance FK to marker |
 
@@ -131,6 +81,7 @@ configuration may hold 262144 string bytes plus 4096 list entries (`rule_definit
 `RuleConfiguration` once; `_captures` holds the `RuleCapturedInput` facts, authors, valuations and snapshot ref. Each document is bounded
 by S + F·E (S = 262144, E = 4096, `rule_definition.hpp:269-270`; F, the codec's per-entry framing, fixed by the tests stage); larger is
 `resource_limit` (C16). Missing rows give `history_unavailable`. A child capture has no snapshot [17].
+A root's capture is the arrival-time RuleConfiguration resolvable for its receipt (prerequisite #944); if none resolves, the root is held as in C27 and no credit is decided on this path. [50] ([#944](https://github.com/Kernol12/subathon-bot-ai/issues/944))
 
 ### 3.3 Internal receipts [776.4]
 
@@ -245,6 +196,7 @@ after its source unit's acknowledgement (154A); then pending event passes, by or
 
 A new root is `VerifiedNew` only when its intake is pending and its normalized occurrence has no roots row, no
 operation and no open attempt. An operation without a roots row gives `Unavailable`, so no new budget is granted.
+A root's capture is the arrival-time RuleConfiguration resolvable for its receipt (prerequisite #944); if none resolves, the root is held as in C27 and no credit is decided on this path. [50] ([#944](https://github.com/Kernol12/subathon-bot-ai/issues/944))
 
 No blind replay: a committed pass gives `duplicate_event`. A rolled-back unit performed nothing, because its jobs never committed.
 Work starts only after its attempt is acknowledged. A store copied in by hand, outside the restore owner, is unsupported.
@@ -289,6 +241,7 @@ r3 G1–G10 names are reused; D/N is the limit and d/n the observed value. Each 
 | C32 · Fully cancelled | Reset cancels O1 unstarted (skipped, no child); M1 re-earned | The new occurrence is admitted and runs once |
 | C33 · Stop, then restart | C26 with E2 admitted but not passed; one run continues, a second restarts first | Both runs pass E2 once with equal credit; the chain is terminal only after E2's pass [45] |
 | C34 · Over-limit release | O1 released; X1's admission context would exceed 262144 bytes | No release unit begins; `_ends` kind 1 in its own transaction with an audit; no occurrence row [46] |
+| C35 · Two ends | C26's chain with an `_ends` kind 1 row, not yet terminal; then operator End chain | Two `_ends` rows (kinds 1 and 0), both kept in the audit; the chain is terminal [51] |
 
 ## 8. Boundary and questions
 
