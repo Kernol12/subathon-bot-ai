@@ -10,9 +10,14 @@ void expect_same(const Publication &a, const Publication &b) {
     EXPECT_EQ(a.identity, b.identity);
     EXPECT_EQ(a.children, b.children);
     EXPECT_EQ(a.cutoff.has_value(), b.cutoff.has_value());
+    // A successful two-action event pass has no occurrences, suppressions or stop (V776T-12).
+    EXPECT_TRUE(a.occurrences.empty() && b.occurrences.empty());
+    EXPECT_TRUE(a.named_suppressions.empty() && b.named_suppressions.empty());
     ASSERT_TRUE(a.pass && b.pass);
     ASSERT_EQ(a.pass->rules.size(), b.pass->rules.size());
     for (std::size_t i = 0; i < a.pass->rules.size(); ++i) {
+        EXPECT_FALSE(a.pass->rules[i].stop);
+        EXPECT_FALSE(b.pass->rules[i].stop);
         EXPECT_EQ(a.pass->rules[i].captured_index, b.pass->rules[i].captured_index);
         ASSERT_EQ(a.pass->rules[i].accepted.size(), b.pass->rules[i].accepted.size());
         for (std::size_t j = 0; j < a.pass->rules[i].accepted.size(); ++j) {

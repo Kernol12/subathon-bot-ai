@@ -31,6 +31,19 @@ void stage(Scenario &s, const std::string &source, std::vector<std::string> mile
     for (const auto &m : milestones_)
         s.milestones.plan[source].push_back({"O" + m.substr(1) + "-" + source, m, order++});
 }
+// X1 is the event admitted for O1-R; its own committed pass accepted 1 of its 2 actions
+// (C30, C30b; V776T-11).
+bool x1_partly_performed(const ChainRows &r) {
+    const auto o = std::ranges::find_if(r.occurrences,
+                                        [](auto &x) { return x.occurrence.occurrence == "O1-R"; });
+    if (o == r.occurrences.end() || o->disposition != OccurrenceDisposition::admitted || !o->event)
+        return false;
+    const auto u = std::ranges::find_if(r.units, [&](auto &x) {
+        return x.anchor == *o->event && x.purpose == chain::UnitPurpose::event_pass;
+    });
+    return u != r.units.end() && u->pass && u->pass->rules.size() == 1 &&
+           u->pass->rules.at(0).accepted.size() == 1;
+}
 bool has(const std::vector<Audit> &a, AuditKind k) {
     return std::ranges::any_of(a, [&](const auto &x) { return x.kind == k; });
 }
@@ -361,7 +374,7 @@ class RulesChainState : public QObject {
         QVERIFY(migrate(*s.writer, MigrationMode::advance, changed).reason ==
                 MigrationReason::invalid_manifest);
         QVERIFY(!before.isEmpty() && bytes() == before);
-        // R3-R7 and vN's placement after the shipped successors are tests PR 2 (776.46):
+        // R3-R7 and vN's placement after the shipped successors are tests PR 2 (776.49):
         // #943's contract fixes vN's real position.
         CHAIN_OK(s.restart());
     }
@@ -576,11 +589,19 @@ class RulesChainState : public QObject {
         s.actions.oversized_context = true;
         QVERIFY(s.step().outcome == TurnOutcome::committed); // A's emit of E1 is refused
         s.actions.oversized_context = false;
-        QVERIFY(!s.rows("R").terminal);        // terminal only after every admitted pass [45]
+        const auto ended = s.rows("R"); // the end is pinned before O1 is released (V776T-10)
+        QVERIFY(!ended.terminal && ended.ends.size() == 1 &&
+                ended.ends.at(0).kind == EndKind::capture_limit); // terminal later [45]
         s.group("O1-R", GroupState::released); // eligible after the end: no release unit
         s.run();
         const auto r = s.rows("R");
         QVERIFY(r.terminal && !disposition(r, "O1-R"));
+        // Only the remaining event pass (E2) ran after the end: one attempt, one unit, no closure.
+        QCOMPARE(r.attempts.size(), ended.attempts.size() + 1);
+        QCOMPARE(r.closures.size(), ended.closures.size());
+        QVERIFY(r.units.size() == ended.units.size() + 1 &&
+                r.units.back().anchor == s.event("R", 2) &&
+                r.units.back().purpose == UnitPurpose::event_pass);
         QCOMPARE(r.events.size(), std::size_t{3});
         QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::capture_limit);
         QVERIFY(has(s.host->audits(), AuditKind::capture_limit));
@@ -656,9 +677,7 @@ class RulesChainState : public QObject {
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         s.group("O1-R", GroupState::released);
         s.run();
-        const auto x1 = s.rows("R").units;
-        QVERIFY(!x1.empty() && x1.back().pass && !x1.back().pass->rules.empty());
-        QCOMPARE(x1.back().pass->rules.at(0).accepted.size(), std::size_t{1});
+        QVERIFY(x1_partly_performed(s.rows("R")));
         CHAIN_OK(s.reset({"M1"}, "r1", true));
         s.arrive("R2", milestones());
         stage(s, "R2", {"M1"});
@@ -678,9 +697,7 @@ class RulesChainState : public QObject {
             QVERIFY(s.step().outcome == TurnOutcome::committed);
             s.group("O1-R", GroupState::released);
             s.run();
-            const auto x1 = s.rows("R").units;
-            QVERIFY(!x1.empty() && x1.back().pass && !x1.back().pass->rules.empty());
-            QCOMPARE(x1.back().pass->rules.at(0).accepted.size(), std::size_t{1});
+            QVERIFY(x1_partly_performed(s.rows("R")));
             CHAIN_OK(s.reset({"M1"}, "r1"));
             s.arrive("R2", milestones());
             stage(s, "R2", {"M1"});
@@ -941,8 +958,9 @@ class RulesChainState : public QObject {
         QVERIFY(s.host->resume(held.at(0).attempt_unit, operator_decision) ==
                 ChainRefusal::not_offered);
         // The decision writes the closure, the cancellation unit's attempt, the unit and
-        // _cancellations in one transaction (§6 reset transaction; review T776-14). Its
-        // first writing COMMIT's ack is lost, so a split decision leaves rows missing (T776-15).
+        // _cancellations in one transaction (§6 reset transaction; review T776-14). The ack of
+        // the first COMMIT that writes any of those rows is lost (an audit-only transaction is
+        // not targeted), so a split decision leaves rows missing (T776-15, V776T-1).
         CHAIN_OK(s.lose_decision_commit_ack());
         const auto applied = s.host->apply_reset_cancellation(s.key("R"), x1, operator_decision);
         QVERIFY(applied != ChainRefusal::none && applied != ChainRefusal::not_implemented);
