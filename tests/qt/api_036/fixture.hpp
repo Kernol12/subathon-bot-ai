@@ -173,9 +173,18 @@ inline qsizetype first_difference(const QByteArray &a, const QByteArray &b) {
 
 // X7 and X16 documents, each starting with RCF1 except wrong_magic, and each
 // refused by a strict decoder. X7 names the first three.
-enum class Invalid { trailing_byte, no_trigger, over_limit, bool_two, truncated, wrong_magic };
-inline const char *const invalid_names[]{"trailing-byte", "no-trigger", "over-limit",
-                                         "bool-two",      "truncated",  "magic-RCF2"};
+enum class Invalid {
+    trailing_byte,
+    no_trigger,
+    over_limit,
+    bool_two,
+    truncated,
+    wrong_magic,
+    unknown_trigger_kind
+};
+inline const char *const invalid_names[]{
+    "trailing-byte", "no-trigger", "over-limit",          "bool-two",
+    "truncated",     "magic-RCF2", "unknown-trigger-kind"};
 inline QByteArray invalid(Invalid kind, const std::string &ref) {
     auto bytes = rcf1(configuration(ref));
     switch (kind) {
@@ -191,7 +200,8 @@ inline QByteArray invalid(Invalid kind, const std::string &ref) {
         auto disabled = rule("T");
         disabled.enabled = false;
         const auto at = first_difference(bytes, rcf1(configuration(ref, {disabled})));
-        require(bytes[at] == '\1', "The enabled byte is 1 for an enabled rule");
+        require(at < bytes.size() && bytes[at] == '\1',
+                "The enabled byte is 1 for an enabled rule");
         bytes[at] = '\2';
         return bytes;
     }
@@ -206,6 +216,16 @@ inline QByteArray invalid(Invalid kind, const std::string &ref) {
                 "A big-endian count of 1 is followed by the 5 B bare trigger");
         bytes[at] = '\0';
         return bytes.remove(at + 1, 5);
+    }
+    case Invalid::unknown_trigger_kind: {
+        // RuleTriggerKind declares 0 (subscription) to 14 (named_event); write 15.
+        auto named = rule("T");
+        named.triggers.front().kind = core::RuleTriggerKind::named_event;
+        const auto at = first_difference(bytes, rcf1(configuration(ref, {named})));
+        require(at < bytes.size() && bytes[at] == '\0',
+                "The trigger kind byte is 0 for subscription");
+        bytes[at] = '\x0f';
+        return bytes;
     }
     case Invalid::over_limit:
         break;
