@@ -163,7 +163,7 @@ probe results.
 | `rebind-correction-01.md` | `e704f3bef34112c17c7098966f4fe64a089bc71e040a482a9234e4abfb6c75ff` |
 | `sql-contract.md` (r2, source of this contract) | `bcb57c9a5ce76821135aef73852ca18d507db2efac324e3d7c18ed7390753a29` |
 | `publication-occurrence.sql` | `3b80b74c3bc798d0450bdfb0fc7210e41fb85e34882493f334e689d0e393a121` |
-| `inputs/contract.md` (reviewed logical contract) | `2b34d7869b5b8f4dfb1f4de71cd634e7fee142d1f0ece9bae53621ca8a77eeb1` |
+| [`docs/contracts/rate-sync-publication-logic-v1.md`](rate-sync-publication-logic-v1.md) (reviewed logical contract, tracked) | `2b34d7869b5b8f4dfb1f4de71cd634e7fee142d1f0ece9bae53621ca8a77eeb1` |
 | `probe/recognition-budget-output.txt` | `29cdda80c6c02d74723d99e821e88d8cfe562ee854937b5b68a41415c5dbe3a2` |
 | `probe/digest-output.txt` | `afc19a3e828e438cb04ad2ca9826d3d1c446f0d79c665694c60e891a1e50f016` |
 | `probe/probe-output.txt` | `b7548348b9f848642628d73115d76c51cb457bc89f4ac19f86fdbd6a3f239594` |
