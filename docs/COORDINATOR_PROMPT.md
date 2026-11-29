@@ -57,9 +57,10 @@ checks are not completion: name the remaining work or the concrete blocker.
   required CI for a credited pass, one plain local run for intended red. Set no
   merge hold and create no pin for a test run. Add a suite to its existing CI job
   in the implementation PR without asking.
-- When a provider's safeguard, approval review or permission check refuses a
-  step, follow "Security-blocked tasks" in [the advisor page](ADVISOR.md). A Codex
-  coordinator also keeps security-flagged material out of its context.
+- Keep security-flagged material out of a Codex coordinator's context. When the
+  next step requires restricted material, or a provider's safeguard, approval
+  review or permission check refuses a step, follow "Security-blocked tasks" in
+  [the advisor page](ADVISOR.md).
 - After a restart, verify the checkout, branch and PR head before running anything.
 
 ## Starting prompt

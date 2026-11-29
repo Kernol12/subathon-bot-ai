@@ -141,9 +141,12 @@ point 2 gives the reason.
 
 While the Claude trial under "Roles and providers" in
 [the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused
-steps" rule governs this section. Step 1 applies to a refusal by either provider.
-Step 2 starts no Claude track. The advisor escalates every refused step to the
-owner, not only one that a Claude track declined (item 14 above).
+steps" rule governs a refused step. Step 1 applies to a refusal by either
+provider. For a refused step that rule supersedes steps 2 to 4 below: escalate
+the refusal to the owner under the digest rules, and assign the refused step to
+no Claude track and to no Junie run. This holds for every refusal, not only one
+that a Claude track declined (item 14 above). Restricted material that no
+provider has refused is handled as before, under steps 1 and 2.
 
 1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
    an otherwise authorized step, or the next step requires restricted material,

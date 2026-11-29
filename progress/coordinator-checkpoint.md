@@ -243,9 +243,7 @@ and providers — default restored" and "Codex model") wherever they differ from
   applies unchanged. The Codex gate stays pending, and this paragraph gives no
   permission to replace it with a Claude review. If the owner decides otherwise
   for one tier A review, its proof links that decision in `owner_authorization`;
-  that `tools/workflow.py` accepts such a link grants nothing by itself. The
-  coordinator sends the advisor a note for every Codex review that has waited more
-  than five hours, and the note reaches the owner in the advisor's next digest.
+  that `tools/workflow.py` accepts such a link grants nothing by itself.
 - **Refused steps.** One rule covers both providers and every role. When a
   provider's safeguard, approval review or permission check refuses an otherwise
   authorized step, no session retries it, rewords it, works around it or moves it
@@ -254,16 +252,21 @@ and providers — default restored" and "Codex model") wherever they differ from
   in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
   to the owner under its digest rules. A refused step is not a usage limit and is
   never resumed by the hourly attempt. A refused Codex review leaves its gate
-  pending like one at a usage limit. While the trial stands, this rule takes the
-  place of step 2 of "Security-blocked tasks" and of the sentence in point 2 of
+  pending like one at a usage limit. While the trial stands, for a refused step
+  this rule takes the place of steps 2 to 4 of "Security-blocked tasks" and of the
+  sentence in point 2 of
   [ADR-0014](../docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) by which
-  the advisor starts a Claude track. Those tracks existed to move work from Codex
-  to Claude. Under the trial that work is ordinary Claude work within Claude's
-  safeguards, and no track is started for it.
+  the advisor starts a Claude track: no Claude track and no Junie run is assigned
+  a refused step. Restricted material that no provider has refused is outside this
+  rule. The trial changes nothing for it: steps 1 and 2 of "Security-blocked
+  tasks" apply as before, with the evidence limits of step 2.
+- **Waiting reviews.** When any Codex review has waited more than five hours
+  because of a usage limit or a refusal, the coordinator sends the advisor a note
+  for the owner's next digest.
 - **Review of the trial.** Three working days after the transition the coordinator
   reports to the owner the Codex use, the Claude use, the number of stops and the
   merges per day. The owner then keeps, changes or ends the trial.
-- **Ending the trial.** Ending it removes this paragraph and the three sentences
+- **Ending the trial.** Ending it removes this paragraph and the three passages
   that point to it: in "Roles" of [the workflow](../docs/AGENT_WORKFLOW.md), at the
   head of "Security-blocked tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) and in
   point 2 of ADR-0014. It also lists the coordinator the owner then names. The
