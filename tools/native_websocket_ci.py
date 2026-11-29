@@ -145,21 +145,36 @@ def profile() -> dict:
     return manifest
 
 
-def elf(path: Path, receipts: Path) -> dict:
+def qt_origin_rpath(path: Path, rpaths: list[str], runpaths: list[str],
+                    qt_lib: Path | None) -> None:
+    if rpaths:
+        require(qt_lib is not None and path.parent == qt_lib and
+                rpaths == ["$ORIGIN"] and not runpaths,
+                f"Unsupported ELF loading policy: {path}")
+
+
+def elf(path: Path, receipts: Path, *, qt_lib: Path | None = None) -> dict:
     """readelf only: never ldd, a loader invocation, dlopen or an executable probe."""
     text = run("readelf", "--wide", "--file-header", "--program-headers", "--dynamic",
                "--notes", "--version-info", "--dyn-syms", path, env=clean_env(), echo=False)
     require(re.search(r"Class:\s+ELF64\b", text) is not None and
             re.search(r"Machine:\s+Advanced Micro Devices X86-64\b", text) is not None,
             f"Non-x86-64 ELF: {path}")
-    # A general loader emulator is out of scope. Refuse nonselected search mechanisms.
-    require(not re.search(r"\((?:RPATH|AUDIT|DEPAUDIT|FILTER|AUXILIARY)\)", text) and
+    # Host admission permits only the pinned Qt lib directory as a legacy
+    # search prefix. All other legacy search mechanisms remain unsupported.
+    require(not re.search(r"\((?:AUDIT|DEPAUDIT|FILTER|AUXILIARY)\)", text) and
             "NODEFLIB" not in text, f"Unsupported ELF loading policy: {path}")
+    rpaths = re.findall(r"\(RPATH\).*?\[([^\]]*)\]", text)
+    runpaths = re.findall(r"\(RUNPATH\).*?\[([^\]]*)\]", text)
+    require(text.count("(RPATH)") == len(rpaths) and text.count("(RUNPATH)") == len(runpaths),
+            f"Unreadable ELF search paths: {path}")
+    qt_origin_rpath(path, rpaths, runpaths, qt_lib)
     metadata = {
         **file_identity(path),
         "needed": re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", text),
         "soname": re.findall(r"\(SONAME\).*?\[([^\]]+)\]", text),
-        "runpath": re.findall(r"\(RUNPATH\).*?\[([^\]]*)\]", text),
+        "runpath": runpaths,
+        "rpath": rpaths,
         "interpreter": re.findall(r"Requesting program interpreter:\s*([^\]]+)\]", text),
         **elf_symbols_and_versions(text),
     }
@@ -625,8 +640,30 @@ def closure_inputs(sdk: Path, qt_lib: Path | None = None):
     return allowed_dirs, resolve_needed
 
 
+def check_qt_rpath(closure: dict, qt_lib: Path, resolve_needed) -> list[str]:
+    accepted = sorted(path for path, metadata in closure.items() if metadata["rpath"])
+    if not accepted:
+        return accepted
+    hwcaps = qt_lib / "glibc-hwcaps"
+    require(not hwcaps.exists() and not hwcaps.is_symlink(),
+            "Qt RPATH does not admit hardware-capability alternatives")
+    # Every accepted RPATH expands to this same directory. Model it before the
+    # normal search on every edge, even where glibc would suppress inheritance.
+    # Requiring identical results in both orders covers either loader choice
+    # without assigning a particular first-loading parent to a shared object.
+    for metadata in closure.values():
+        for name in metadata["needed"]:
+            selected = resolve_needed(name)
+            candidate = qt_lib / name
+            if candidate.exists() or candidate.is_symlink():
+                require(candidate.resolve(strict=True) == selected and selected.parent == qt_lib,
+                        f"Qt RPATH changes dependency resolution: {name}")
+    return accepted
+
+
 def passive_closure(probe: Path, receipts: Path, allowed_dirs: set[Path], resolve_needed,
-                    *, previous: dict | None = None, plugin: Path | None = None) -> dict:
+                    *, previous: dict | None = None, plugin: Path | None = None,
+                    qt_lib: Path | None = None) -> dict:
     closure = dict(previous or {})
     pending = [plugin] if plugin else [probe]
     while pending:
@@ -634,7 +671,7 @@ def passive_closure(probe: Path, receipts: Path, allowed_dirs: set[Path], resolv
         if str(path) in closure:
             continue
         require(path.is_file(), f"Missing ELF file: {path}")
-        metadata = elf(path, receipts / "elf")
+        metadata = elf(path, receipts / "elf", qt_lib=qt_lib)
         for runpath in metadata["runpath"]:
             for entry in runpath.split(":"):
                 expanded = entry.replace("${ORIGIN}", str(path.parent)).replace("$ORIGIN", str(path.parent))
@@ -794,9 +831,10 @@ def host_gate(root: Path, qt_prefix: Path) -> None:
     environment["LD_LIBRARY_PATH"] += os.pathsep + str(qt_lib)
     environment["QT_PLUGIN_PATH"] = str(plugins)
     allowed_dirs, resolve_needed = closure_inputs(sdk, qt_lib)
-    initial = passive_closure(probe, receipts, allowed_dirs, resolve_needed)
+    initial = passive_closure(probe, receipts, allowed_dirs, resolve_needed, qt_lib=qt_lib)
     runtime = passive_closure(probe, receipts, allowed_dirs, resolve_needed,
-                              previous=initial, plugin=plugin)
+                              previous=initial, plugin=plugin, qt_lib=qt_lib)
+    accepted_rpaths = check_qt_rpath(runtime, qt_lib, resolve_needed)
     check_sdk_libraries(initial, sdk)
     require_successor_marker(initial, sdk)
     initial_objects, runtime_objects = identities(initial), identities(runtime)
@@ -817,7 +855,8 @@ def host_gate(root: Path, qt_prefix: Path) -> None:
             all(file_identity(Path(path)) == item for path, item in runtime_objects.items()),
             "Host inputs changed during identity")
     write_json(receipts / "checked-identity.json", {"actual": actual, "expected": initial_objects,
-                                                    "sdk_seal": seal, "environment": environment})
+                                                    "sdk_seal": seal, "environment": environment,
+                                                    "accepted_rpath_objects": accepted_rpaths})
     # The existing driver independently checks each of these maps. The only
     # late-load root admitted in this lane is the selected QSQLITE plugin.
     write_json(destination, {"format": 1, "consumer": initial_objects[str(probe)],
