@@ -28,7 +28,6 @@
 #include <QFileInfo>
 #include <QSqlDatabase>
 #include <QSqlQuery>
-#include <QTextStream>
 #include <QUuid>
 #include <map>
 #include <subathon/server/delivery_jobs.hpp>
@@ -91,18 +90,12 @@ Owned snapshot(const QString &live_path) {
     return copy;
 }
 
-// Shipped W1 advance of a stopped populated v21 store (#834).
-// Setup failures, collected so that every P store reports its W1 probe (867.5).
+// Setup failures, collected so that every P store reports its own (867.5).
 QStringList setup_failures;
 
-void advance_v22(const s3::DisposableFile &file, const char *label) {
+// Shipped W1 advance of a stopped populated v21 store (#834).
+void advance_v22(const s3::DisposableFile &file) {
     const auto probe = s3::probe_stopped(file, s3::setup_profile);
-    constexpr const char *dispositions[]{"unavailable", "active_refused", "candidate"};
-    QTextStream(stdout) << "W1 probe " << label
-                        << ": disposition=" << dispositions[int(probe.disposition)]
-                        << " reason=" << int(probe.reason)
-                        << " predecessor=" << (probe.witness ? int(probe.witness->predecessor) : -1)
-                        << Qt::endl;
     require(probe.disposition == sd::ClockPreOpenResult::Disposition::candidate && probe.witness,
             "W1 pre-open admits the populated v21 store");
     SqliteWriter writer;
@@ -138,7 +131,7 @@ Stores derive(Owned p, const char *label) {
     Stores out;
     out[st::S22] = copy_of(*p);
     try {
-        advance_v22(*out[st::S22], label);
+        advance_v22(*out[st::S22]);
     } catch (const std::exception &failure) {
         setup_failures.append(QString("%1: %2").arg(label, failure.what()));
         return out;
@@ -282,16 +275,21 @@ class Storage036ReaderRoutingTests final : public QObject {
     // A: Review SAR2 origin, pending groups and edit job, then at v21 a Stop of
     // the application occurrence and a committed edit-slot replacement.
     void build_a() {
-        a = std::make_unique<Populated>();
+        a = std::make_unique<Populated>(ProducerOptions{.hold_edit = true});
+        (void)a->add_third_occurrence();
         const auto eligible = a->seed("eligible", Case::positive());
         advance_fixture(a->db);
+        const auto released = finance::completed<MilestoneReleaseCompletion>([&](auto done) {
+            return release_milestone_head(a->db.writer(), Populated::app_occurrence,
+                                          std::move(done));
+        });
+        require(released.disposition == MilestoneReleaseDisposition::released,
+                "The application head is released");
         Authority owner;
-        (void)commit(a->db, owner,
-                     stop("stop-application", application(*a), QueueChoice::continue_queue),
-                     Disposition::committed);
         const auto replacing = replace(*a);
         const auto bound = bind_replace(a->db, owner, replacing);
-        (void)commit(a->db, owner, replacing, Disposition::committed, bound.get());
+        const auto replaced = commit(a->db, owner, replacing, Disposition::committed, bound.get());
+        (void)commit(a->db, owner, stop("stop-held-edit", edited(*a)), Disposition::committed);
         stores[base_a] = derive(snapshot(a->db.path()), "A");
 
         auto &facts = a->facts;
@@ -330,11 +328,15 @@ class Storage036ReaderRoutingTests final : public QObject {
                                        "Lookup selects the committed journal and its SAR2 bundle");
                            },
                            review_refused<Result>(facts, lookup), true});
+        // pending() drops released groups (milestone_detail.hpp:259-262) and a
+        // stopped group unless it is independently held (sqlite_milestone_groups.cpp:
+        // 292-303), in queue order (:601-689): the released application group
+        // drops out, the held and stopped edit B stays, then the pending edit C.
         entries.push_back(reader("E3 pending", base_a, [](const auto &s) {
             const auto pending = SqliteMilestoneGroupStore(s).pending();
-            require(pending.size() == 1 &&
-                        pending.front().group.occurrence == Populated::edit_occurrence,
-                    "The stopped application group leaves only the edit group pending");
+            require(pending.size() == 2 && pending[0].group.occurrence == edit::b &&
+                        pending[1].group.occurrence == edit::c,
+                    "Held, stopped B then pending C; the released group is gone");
         }));
         entries.push_back(reader("E3 stranded", base_a, [](const auto &s) {
             const auto page = SqliteDeliveryJobStore(s).stranded({}, 8);
@@ -350,15 +352,18 @@ class Storage036ReaderRoutingTests final : public QObject {
             const auto *saved = std::get_if<Disposition>(&preview);
             require(saved && *saved == Disposition::replay, "Preview replays the saved replace");
         }));
-        entries.push_back(reader("E4 read", base_a, [replacing](const auto &s) {
+        entries.push_back(reader("E4 read", base_a, [replacing, replaced](const auto &s) {
             Authority authority;
-            require(read_command(s, authority, replacing).disposition == Disposition::replay,
-                    "Read replays the committed replacement decision");
+            auto read = read_command(s, authority, replacing);
+            require(read.disposition == Disposition::replay, "Read replays the replacement");
+            read.disposition = Disposition::committed;
+            require(read == replaced, "Replay returns the committed members");
         }));
     }
 
-    // E: dense SAR1 and two SAR2 originals, modifiers and rates; at v21 one
-    // SAR2 record loses its terminal ordinal 1, so its mask contradicts its rows.
+    // E: a dense SAR1 original written at v20 (lookup takes it as dense by its
+    // format), two SAR2 originals, modifiers and rates; at v21 one SAR2 record
+    // loses its terminal ordinal 1, so its mask contradicts its rows.
     void build_e() {
         e = std::make_unique<predecessor::Populated>();
         install_protected(*e);
@@ -484,8 +489,6 @@ class Storage036ReaderRoutingTests final : public QObject {
                            false, true});
     }
 
-    // F1: a held live refund beside an ordinary hold. F2: the same store after
-    // the linked ordinary resolution and the credit-backed closure (STORAGE-027).
     // F1: a held live refund beside an ordinary hold. F2: the linked ordinary
     // resolution and the credit-backed closure (STORAGE-027). W1 refuses an
     // Active head and no shipped writer returns to Ready, so a fixture

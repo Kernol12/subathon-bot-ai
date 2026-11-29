@@ -618,8 +618,9 @@ ContributionReview::PreviewResult review_preview(SqliteWriter &writer, ReviewGra
 // T2 derivation (R867-10). scope() asks {session, batch_key}. project() then
 // reads one row: execute_row and disclose_row are allowed. The seed anchors
 // contribution 0 to receipt 7, and plan P has a head, so policy() runs once and
-// returns nullopt. calculate() then refuses without effects, and the final
-// execute_row/disclose_row checks disclose the row.
+// returns nullopt. Without a policy plan_row cannot apply: it returns at the
+// blockers or the closures of the seed's active holds, or calculate() refuses.
+// The final execute_row/disclose_row checks then disclose the row.
 void review_routed(SqliteWriter &writer) {
     using U = ReviewAuthorityUse;
     ReviewGrant grant;
@@ -641,7 +642,9 @@ void reader_refusals(auto run) {
         run(name, [body](auto &w) { committed_work(w, body); });
     };
     read("terminal partition", [](const auto &s) { // T1: interruption class
-        require(terminal_partition::selected(s), "T1: v23 selects the interruption partition");
+        require(terminal_partition::selected(s) &&
+                    terminal_partition::catalog(s) == terminal_partition::Catalog::interruption,
+                "T1: v23 selects the interruption partition");
     });
     run("Contribution Review", review_routed); // T2
     read("milestone", [](const auto &s) {      // T3: the seed has no groups
