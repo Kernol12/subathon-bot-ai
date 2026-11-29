@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// Private same-session strict decoders shared by bundle and hold persistence.
+#include "contribution_review_writer_access.hpp"
+#include "sqlite_application_bundle_values.hpp"
+#include "sqlite_contribution_reader_p.hpp"
+#include "sqlite_financial_catalog.hpp"
+#include "sqlite_migration_inspection.hpp"
+#include "sqlite_plan_reader_p.hpp"
+#include "sqlite_selected_record_read.hpp"
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <map>
+#include <set>
+#include <subathon/server/sqlite_contributions.hpp>
+#include <subathon/server/sqlite_retained_context.hpp>
+#include <tuple>
+#include <utility>
+namespace subathon::server {
+namespace bundle_access {
+using namespace sqlite_row_values;
+using namespace core;
+using Reason = SqliteBundleStorageReason;
+using SD = SqliteBundleStageDisposition;
+using CK = ApplicationComponentKind;
+using AR = ApplicationArithmeticRole;
+extern const QStringList app_head_columns;
+extern const QStringList app_audit_columns;
+extern const QStringList app_balances_columns;
+extern const QStringList app_claims_columns;
+extern const QStringList app_components_columns;
+extern const QStringList app_contributions_columns;
+extern const QStringList app_effects_columns;
+extern const QStringList app_jobs_columns;
+extern const QStringList app_operations_columns;
+extern const QStringList app_results_columns;
+extern const QStringList app_reversal_heads_columns;
+extern const QStringList app_reversals_columns;
+extern const QStringList app_states_columns;
+extern const QStringList app_transitions_columns;
+[[noreturn]] void map_work_failure(const SqliteWorkFailure &e);
+
+// One ephemeral decoder borrows the active caller unit. It never commits/adopts
+// or provides destructor cleanup. Legacy failures roll back; selected reads leave
+// local failure and transaction fate with the caller.
+class Access : public sqlite_row_values::PlanReader<Access, Reason>,
+               public sqlite_row_values::ContributionReader<Access, Reason> {
+  public:
+    SqliteWorkSession session_;
+    SqliteBundleLimits limits_;
+    bool wrote_{false};
+    enum class ReadPolicy { legacy, selected };
+    ReadPolicy policy_;
+    bool owning_plan_read_{false};
+    bool review_history_{false};
+    // Only enabled for composed reads without writes between consumers.
+    bool immutable_reads_{false};
+    std::optional<bool> terminal_catalog_;
+    std::optional<ContributionReceipt> checked_receipt_;
+    std::optional<std::pair<std::string, std::string>> checked_arrival_;
+    std::optional<ApplicationStateSnapshot> preceding_review_state_;
+    std::optional<std::string> checked_configuration_;
+
+    Access(SqliteWorkSession s, SqliteBundleLimits l, ReadPolicy policy = ReadPolicy::legacy);
+    bool selected() const;
+    template <class F> auto guarded(F &&f) -> decltype(f()) {
+        try {
+            return f();
+        } catch (const SqliteBundleStorageFailure &) {
+            throw;
+        } catch (const SqliteWorkFailure &) {
+            throw;
+        } catch (...) {
+            if (wrote_)
+                session_.rollback();
+            throw;
+        }
+    }
+    SqlRows execute(const SqlStatement &s);
+    [[noreturn]] void fail(Reason reason);
+    static std::uint64_t decode_id(const QByteArray &encoded) {
+        return decode_plan_revision_uint64(encoded);
+    }
+    void resolve(const core::ReceiptArrival &arrival);
+    static bool pending_anchor(core::ContributionId) { return false; }
+    qsizetype plan_child_limit() const { return limits_.plan_items_per_vector; }
+    static QByteArray receipt_key(core::ReceiptId receipt) {
+        return encode_plan_revision_uint64(receipt.value);
+    }
+    std::optional<ContributionReceipt> original(core::ReceiptId receipt);
+    std::optional<CapturedPlanRevision> selected_scalar(const std::string &ref,
+                                                        std::uint64_t revision, const Header &h);
+    // Bounded keyset pages audit old structural metadata only. They do not load
+    // or certify historical child strings/ordinals/rationals, nor impose read caps.
+    std::optional<CapturedPlanRevision> audit(const std::string &ref, const Header &h,
+                                              std::uint64_t wanted, bool owning_read);
+    using Values = QList<QVariant>;
+    std::optional<SqlRow> one(const QString &table, const QStringList &cols, const QString &where,
+                              Values values, bool required = false);
+    static Values operation_values(const ApplicationOperationKey &k);
+    static QString operation_where();
+    void operation_key(const SqlRow &row, const ApplicationOperationKey &key_);
+    // Selected reads use the same strict scalar decoder with caller-owned failure
+    // policy instead of entering the rollback-owning public retained facade.
+    std::optional<RetainedDocument> selected_retained(const RetainedKey &k);
+    void config(const std::string &ref);
+    void result_size(size_t items, size_t total_bytes);
+    template <class F> void result_bytes(size_t items, F f) {
+        if (items > size_t(limits_.result_items))
+            fail(Reason::result_limit);
+        try {
+            bundle_detail::ByteCount n(size_t(limits_.owned_bytes));
+            f(n);
+        } catch (const SqliteBundleInputFailure &) {
+            fail(Reason::result_limit);
+        }
+    }
+    size_t add_result_items(size_t a, size_t b);
+    size_t plan_items(const CapturedPlanRevision &p);
+    // The original complete-record field walk is shared without changing any
+    // old charge/order; a claim match adds its own one-byte discriminator later.
+    static void record_bytes(bundle_detail::ByteCount &count, const RecordedApplicationBundle &v);
+    struct Plan {
+        CapturedPlanRevision selected;
+        std::uint64_t head;
+    };
+    std::optional<Plan> plan(const ApplicationPlanKey &key_, bool current_only = false,
+                             bool owning_read = false);
+    ApplicationEnvelope envelope(const SqlRow &r, qsizetype pos);
+    ApplicationStateSnapshot state(const std::string &token, bool metadata = false);
+    std::optional<ApplicationStateSnapshot> current();
+    void write(std::vector<SqlStatement> prepared);
+    void prepare_state(std::vector<SqlStatement> &out, const ApplicationStateSnapshot &s);
+    SqliteBundleInitialDisposition initial(const ApplicationStateSnapshot &s);
+    ApplicationBundleInputResult inputs(const ApplicationPlanKey &key_,
+                                        ApplicationSubjectKind subject,
+                                        const ApplicationStateSnapshot *preview_head = nullptr,
+                                        detail::ReviewReadCost *review_plan_cost = nullptr);
+    struct Fixed {
+        RecordedApplicationBundle record;
+        Plan source;
+        std::array<qint64, 5> counts{};
+    };
+    std::optional<Fixed> fixed(const ApplicationOperationKey &k, bool metadata);
+    terminal_partition::Mask partition(const Fixed &f);
+    template <class F>
+    qint64 ordinal_rows(const QString &table, const QStringList &columns,
+                        const ApplicationOperationKey &k, F fn, bool sparse = false);
+    ApplicationEffect effect(const SqlRow &r, const ApplicationPlanKey &p);
+    std::vector<ApplicationComponent> components(const ApplicationOperationKey &k,
+                                                 ApplicationEffect &e,
+                                                 const ApplicationStateSnapshot &before, bool full,
+                                                 bool complete_state);
+    void children(Fixed &f, std::optional<qint64> selected = {});
+    static Values basis_values(const ApplicationOriginalComponent &o);
+    static QString basis_where();
+    ApplicationReversalOccurrence occurrence(const SqlRow &r, const ApplicationOperationKey &k);
+    void reversal_algebra(const ApplicationReversalOccurrence &o, std::int64_t actual);
+    // The private selected closure validates the current head and its direct
+    // terminal occurrence. Public basis/history reads retain their lifetime audit.
+    ApplicationReversalProgress selected_progress(const ApplicationOriginalComponent &o,
+                                                  std::int64_t actual);
+    void selected_reversal_parent(const ApplicationReversalOccurrence &o, std::int64_t actual,
+                                  const ApplicationReversalProgress &head);
+    ApplicationReversalProgress progress(const ApplicationOriginalComponent &o,
+                                         std::int64_t actual);
+    ApplicationReversalBasisResult basis(const ApplicationOriginalComponent &o,
+                                         bool account = true);
+    ApplicationReversalBasisResult basis_from(const Fixed &f, const ApplicationOriginalComponent &o,
+                                              bool account);
+    std::optional<bundle_detail::GroupedTimeEffect> grouped_time(const ApplicationOperationKey &k);
+    bool financial_basis(const ApplicationOriginalComponent &original);
+    void validate_stored_bundle(const PreparedApplicationBundle &prepared,
+                                std::optional<bundle_detail::GroupedTimeEffect> grouped = {});
+    std::optional<RecordedApplicationBundle> lookup(const ApplicationOperationKey &k);
+    // Complete the owning read, optionally using a fully decoded original from
+    // this read unit. Credit eligibility and lifetime progress are still read
+    // and checked for the exact requested component.
+    void complete_record(Fixed &f, const Fixed *checked_original = nullptr);
+    std::optional<ApplicationOriginalClaimMatch>
+    original_claim(const ApplicationOriginalClaimSelector &selector);
+    bool head_relation(const ApplicationStateSnapshot &head, const ApplicationStateSnapshot &before,
+                       const std::string &explanation);
+    ApplicationBundleStageResult stage(const PreparedApplicationBundle &b, bool financial = false);
+};
+} // namespace bundle_access
+} // namespace subathon::server

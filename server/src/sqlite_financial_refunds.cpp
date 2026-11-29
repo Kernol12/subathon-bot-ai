@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "financial_refund_live_p.hpp"
-#include "sqlite_application_bundle_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_financial_catalog.hpp"
 #include "sqlite_financial_hold_access.hpp"
 #include "sqlite_financial_values.hpp"
@@ -12,6 +12,7 @@
 #include <subathon/server/sqlite_modifier_activations.hpp>
 
 namespace subathon::server {
+using namespace bundle_access;
 MigrationManifest financial_refunds_repository_manifest() {
     auto manifest = modifier_activations_repository_manifest();
     MigrationStep step{15, "financial-refunds-v1", {}, manifest.steps.back().expected_schema};

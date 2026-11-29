@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "contribution_review_hold_history.hpp"
-#include "sqlite_application_bundle_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_application_hold_values.hpp"
 #include "sqlite_financial_hold_access.hpp"
-#include "sqlite_selected_metadata.hpp"
+#include "sqlite_selected_metadata_p.hpp"
 #include <subathon/server/sqlite_application_holds.hpp>
 
 namespace subathon::server {
+using namespace bundle_access;
 namespace {
 using HR = SqliteHoldStorageReason;
 using HD = SqliteHoldMutationDisposition;

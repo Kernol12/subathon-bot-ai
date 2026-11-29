@@ -3,7 +3,7 @@
 #include "application_result_wire.hpp"
 #include "application_service_command_internal.hpp"
 #include "application_state_codec_internal.hpp"
-#include "sqlite_application_bundle_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_application_hold_values.hpp"
 #include <QThread>
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include <tuple>
 
 namespace subathon::server {
+using namespace bundle_access;
 namespace {
 using D = ApplicationServiceDisposition;
 using S = ApplicationServiceFailureSource;
