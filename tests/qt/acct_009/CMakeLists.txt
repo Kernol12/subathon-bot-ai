@@ -6,4 +6,4 @@ subathon_add_qt_suite(server_acct_009_stage1
     LIBRARIES subathon_contribution_review subathon_reference_intake
         subathon_sqlite_milestone_target_edits subathon_sqlite_modifier_activations
         subathon_refund_entitlement subathon_sqlite_account_sessions
-    LABELS "acct-009;acceptance;qt;server;intentional-red" TIMEOUT 240)
+    LABELS "acct-009;acceptance;qt;server" TIMEOUT 240)
