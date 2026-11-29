@@ -410,9 +410,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_sqlite_permission_grap
     subathon_target_options(subathon_diagnostics)
 endif()
 
+if(TARGET Qt6::Core AND TARGET subathon_bounded_http_development)
+    add_library(subathon_session_host STATIC src/session_host.cpp)
+    target_link_libraries(subathon_session_host PRIVATE Qt6::Core
+        subathon_bounded_http_development subathon_session_resolution)
+    subathon_target_options(subathon_session_host)
+endif()
+
 if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
     add_library(subathon_api_host_drogon STATIC src/api_host_drogon.cpp)
-    target_link_libraries(subathon_api_host_drogon PUBLIC subathon_api_host PRIVATE Drogon::Drogon subathon_bounded_http_development)
+    target_link_libraries(subathon_api_host_drogon PUBLIC subathon_api_host PRIVATE Drogon::Drogon subathon_bounded_http_development subathon_session_host)
     target_compile_definitions(subathon_api_host_drogon PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_api_host_drogon)
 endif()

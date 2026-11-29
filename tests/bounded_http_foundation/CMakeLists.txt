@@ -150,4 +150,19 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
             endforeach()
         endif()
     endif()
+
+    if(SUBATHON_BUILD_SESSION_HOST_S4_TESTS)
+        add_executable(session_010_host_composition
+            "${PROJECT_SOURCE_DIR}/tests/session_010/session_010_host_composition.cpp")
+        target_include_directories(session_010_host_composition PRIVATE "${sbt_account_private}"
+            "${PROJECT_SOURCE_DIR}/server/src")
+        target_link_libraries(session_010_host_composition PRIVATE ${sbt_bounded_http_producer}
+            subathon_session_host subathon_session_resolution subathon_native_websocket_profile Sodium::Sodium
+            Drogon::Drogon Threads::Threads GTest::gtest_main Qt6::Core)
+        target_link_options(session_010_host_composition PRIVATE "LINKER:--wrap=crypto_generichash")
+        subathon_target_options(session_010_host_composition)
+        set_target_properties(session_010_host_composition PROPERTIES BUILD_RPATH "${sbt_drogon_root}/lib")
+        subathon_discover_gtests(session_010_host_composition
+            LABELS "session-010-s4;acceptance;server;loopback" TIMEOUT 40)
+    endif()
 endif()
