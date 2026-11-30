@@ -408,6 +408,19 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
     const auto admission = classify(*lane, item, request.slot_evidence);
     if (const auto *status = std::get_if<Status>(&admission))
         return refused(session, *status);
+    // C-13 (288.19): live disjoint support without verified activity is admitted only for
+    // the overlap set's current registered primary source under the installation's current
+    // policy; non-empty proof bytes are not yet validated by the provider profile (#1002).
+    if (!item.activity && !request.slot &&
+        std::get<IntakeAdmission>(admission) ==
+            IntakeAdmission::creation_eligible_verified_support) {
+        const auto policies = session.execute(
+            {"SELECT max(revision) FROM main.subathon_intake_policies WHERE installation=?",
+             {scope.installation}});
+        if (policies.size() != 1 ||
+            policies.front().front().toLongLong() != head->fence.policy_revision)
+            return refused(session, Status::held);
+    }
     auto support = request.captured ? *request.captured : inputs.capture(item);
     if (std::get<IntakeAdmission>(admission) ==
         IntakeAdmission::creation_eligible_verified_support) {

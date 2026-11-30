@@ -7,8 +7,8 @@ none relaxes a frozen expectation. C-1, C-3, C-6, C-7 and C-9 change setup only.
 C-10 and C-11 are approved revised baselines for genuine defects: an exact seed-derived
 ContributionId, the #780 import order basis, and Review's separate decision and
 application eligibility. C-4 and C-5 change call shape only, C-8 corrects 175 A's
-gap-upper source against shipped code, and C-12 records how #780-delegated routes
-report an uncertain COMMIT.
+gap-upper source against shipped code, C-12 records how #780-delegated routes report an
+uncertain COMMIT, and C-13 bounds the live disjoint-partition reading.
 
 ## Corrections
 
@@ -91,6 +91,14 @@ report an uncertain COMMIT.
   the owner treats such `unavailable` as uncertain per 175 A L55-57; completion exposure is
   follow-up #1001. Handoff and adoption carry their real completion through
   `HandoffOutcome::work`. No row changes.
+- **C-13 (288.19), bounded reading of a proved disjoint partition (r3 L72-73).** Live
+  disjoint support without verified activity is admitted only for an item from the declared
+  overlap set's current registered primary source under its current authority policy, with
+  non-empty proof bytes, and only from this fixture's profile (today the only producer).
+  Non-empty bytes are not a proof under the contract; validation by the provider profile is
+  follow-up #1002, and no production connector may emit a live `disjointness_proof` before
+  it. No row changes.
+
 ## 175 A composition (288.5, F1-F9)
 
 `Fixture` composes the shipped owners that the 175 A entry (`connector_intake.hpp`)
