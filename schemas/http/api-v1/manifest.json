@@ -81,6 +81,56 @@
       "path": "examples/failure-outcome-unknown.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/CommandUnavailableFailure"
+    },
+    {
+      "path": "examples/timer-command-delta.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-negative-delta.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-cap-reduce.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-cap-remove.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-deadline-disable.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-start-check.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-result-accepted-credit.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialResult"
+    },
+    {
+      "path": "examples/timer-result-cap-choice-required.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialResult"
+    },
+    {
+      "path": "examples/timer-result-reduce.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialResult"
+    },
+    {
+      "path": "examples/timer-result-start-blocked.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialResult"
     }
   ]
 }

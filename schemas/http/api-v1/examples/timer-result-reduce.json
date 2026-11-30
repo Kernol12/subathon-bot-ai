@@ -1,0 +1,18 @@
+{
+  "disposition": "accepted",
+  "prerequisite": "none",
+  "adjustment": {
+    "requested_ms": "-40",
+    "main_adjustment_ms": "-40",
+    "debt_repaid_ms": "0",
+    "debt_added_ms": "0",
+    "cap_limited_ms": "0",
+    "unapplied_ms": "0"
+  },
+  "warning": {
+    "main_remaining_ms": "100",
+    "old_cap_ms": null,
+    "proposed_cap_ms": "60",
+    "reduction_ms": "40"
+  }
+}
