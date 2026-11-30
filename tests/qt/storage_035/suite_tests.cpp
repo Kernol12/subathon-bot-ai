@@ -10,6 +10,7 @@
 #include "successor_support.hpp"
 
 #include "contribution_review_writer_access.hpp"
+#include "sqlite_migration_inspection.hpp"
 
 #include <QSet>
 #include <thread>
@@ -156,6 +157,27 @@ class Storage035SuiteTests final : public QObject {
                     static_cast<qsizetype>(o.type.size() + o.name.size() + o.table_name.size() +
                                            o.sql.value_or(std::string_view{}).size());
             require(bytes == 163'665, "v23 adds 163,665 preflight bytes (2,073,591 at merge)");
+        });
+    }
+
+    // 943.9: the real runner preflight on the full v1-v23 manifest, through the private
+    // preflight header, at the §4 merge limits: 2,073,591 manifest bytes are accepted and
+    // 2,073,590 are refused (invalid_manifest).
+    void e01_real_preflight_v1_v23() {
+        row([] {
+            const auto preflight = [](qsizetype bytes) {
+                MigrationRequest request{
+                    MigrationMode::inspect, manifest_v23(), {23, 55, 294, bytes}, {}};
+                try {
+                    return sd::migration_preflight(request).size() == 23;
+                } catch (const MigrationFailure &failure) {
+                    require(failure.reason() == MigrationReason::invalid_manifest,
+                            "Preflight refuses with invalid_manifest");
+                    return false;
+                }
+            };
+            require(preflight(2'073'591), "Real preflight accepts 2,073,591 bytes for v1-v23");
+            require(!preflight(2'073'590), "Real preflight refuses 2,073,590 bytes for v1-v23");
         });
     }
 
