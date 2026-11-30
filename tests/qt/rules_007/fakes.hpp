@@ -119,7 +119,17 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
         // Accepted: the copy is at the list head, so the run is verify-only; wait for it.
         require(QTest::qWaitFor([result] { return result->has_value(); }, 60000),
                 "The verify-only successor run completes");
-        return (*result)->reason;
+        const auto &r = **result;
+        if (r.reason != MigrationReason::none)
+            return r.reason;
+        // `none` only with the committed verify-only report at the copy's head (V776FR-2).
+        require(r.work.transaction == TransactionOutcome::committed &&
+                    r.work.error == WorkError::none && r.report &&
+                    r.report->state == CatalogState::current &&
+                    r.report->version == changed.version &&
+                    r.report->target_version == changed.version && r.report->applied == 0,
+                "The accepted successor run commits a verify-only current report");
+        return MigrationReason::none;
     }
 };
 
