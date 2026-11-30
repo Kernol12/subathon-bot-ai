@@ -609,11 +609,10 @@ ContributionReview::PreviewResult review_preview(SqliteWriter &writer, ReviewGra
     return std::move(result->value());
 }
 
-#ifdef SUBATHON_STORAGE_036_ROUTED_READERS
 // STORAGE-036 §4a revised baseline (867.3 = A, contract r4). Authentic v23 takes
 // each reader's v21 branch over the same seed. Typed refusals of forged, unknown
-// and drifted heads live in the storage_036 suite. Until #867's implementation
-// merges, the CI runner keeps the frozen 609.14 refusals below (#else).
+// and drifted heads live in the storage_036 suite. These replace the frozen
+// 609.14 reader refusals (867.14).
 //
 // T2 derivation (R867-10). scope() asks {session, batch_key}. project() then
 // reads one row: execute_row and disclose_row are allowed. The seed anchors
@@ -665,45 +664,6 @@ void reader_refusals(auto run) {
                 "T6: rate head is the migration's root revision E");
     });
 }
-#else
-void review_refusal(SqliteWriter &writer) {
-    ReviewGrant grant;
-    const auto outcome = review_preview(writer, grant);
-    const auto *reason = std::get_if<ReviewRefusal>(&outcome);
-    require(reason && *reason == ReviewRefusal::unavailable &&
-                grant.checks == std::vector{ReviewAuthorityUse::session, ReviewAuthorityUse::batch_key} &&
-                grant.policy_calls == 0,
-            "Authorized Contribution Review reaches catalog refusal before policy projection");
-}
-
-void reader_refusals(auto run) {
-    using BF = SqliteBundleStorageFailure;
-    constexpr auto invalid_data = SqliteBundleStorageReason::invalid_stored_data;
-    run("terminal partition", [&](auto &w) {
-        refused_work<BF>(w, invalid_data, [](const auto &s) { (void)terminal_partition::selected(s); });
-    });
-    run("Contribution Review", review_refusal);
-    run("milestone", [&](auto &w) {
-        refused_work<BF>(w, invalid_data, [](const auto &s) { (void)SqliteMilestoneGroupStore(s).pending(); });
-    });
-    run("refund", [&](auto &w) {
-        refused_work<BF>(w, invalid_data, [](const auto &s) {
-            (void)SqliteFinancialRefundStore(s).lookup({"scope", "refund"});
-        });
-    });
-    run("modifier", [](auto &w) {
-        refused_work<SqliteModifierStorageFailure>(w, SqliteModifierStorageReason::invalid_stored_data,
-            [](const auto &s) { (void)SqliteModifierActivationStore(s).current_definition("modifier"); });
-    });
-    run("rates", [](auto &w) {
-        committed_work(w, [](const auto &s) {
-            const auto result = SqliteRateOverrideUnit(s).head();
-            const auto *reason = std::get_if<RateStoreRefusal>(&result);
-            require(reason && *reason == RateStoreRefusal::unavailable, "Rate head refuses with the exact variant");
-        });
-    });
-}
-#endif
 
 void owning_port_controls(Fixture &f) {
     seed_owning_ports(f);
