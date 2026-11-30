@@ -406,6 +406,25 @@ inline ApplicationStateSnapshot service_head(const ApplicationStateSnapshot &fro
                                    acct_004_award::policy_revision});
 }
 
+// C-9 (288.14): a Review-mode policy-1 document written by shipped #811 register_first
+// (connector_intake_start.cpp:240-246) on the reviewed api_031 fixture's own store, at
+// cfg-1 like this fixture's configuration. Computed once per runner.
+inline const QByteArray &shipped_review_policy() {
+    static const QByteArray document = [] {
+        api_031_fixture::Fixture registered;
+        const auto outcome = registered.submit(registered.register_request());
+        require(outcome.admission == StorageError::none && outcome.work && outcome.result &&
+                    outcome.result->status == intake::IntakeStatus::committed,
+                "Shipped #811 registers a Review policy 1 for C-9");
+        storage::finance::normal(*outcome.work);
+        const auto rows =
+            registered.store.rows("SELECT document FROM main.subathon_intake_policies");
+        require(rows.size() == 1, "Exactly one shipped policy document");
+        return rows.front().front().toByteArray();
+    }();
+    return document;
+}
+
 struct Fixture {
     storage::Populated store{80000, 0, 90, 3, service_head};
     History history;
@@ -562,6 +581,7 @@ struct Fixture {
             storage::mutate(store.db,
                             "UPDATE main.subathon_intake_gaps SET start_frontier=X'3131'");
             seed_gap_upper(); // C-7 (288.13)
+            seed_policy();    // C-9 (288.14)
             if (bind_page) {
                 seed_catch_up(1, 1); // C-6 (288.8)
                 storage::anchor_page(
@@ -633,6 +653,18 @@ struct Fixture {
     // upper position, which shipped #780 compares raw (connector_history_profile.cpp:307-313,
     // :804-812); only that column changes, on exactly one row.
     void seed_gap_upper();
+    // C-9 (288.14): seeded catch-up policy encoded with the shipped #811 encoder; an
+    // undecodable retained policy fails closed in the owner. Only policy 1's document changes.
+    void seed_policy() {
+        const auto &document = shipped_review_policy();
+        store.db.write([&](const auto &s) {
+            (void)s.execute({"UPDATE main.subathon_intake_policies SET document=? "
+                             "WHERE installation=? AND revision=?",
+                             {document, source.scope.installation, source.fence.policy_revision}});
+            require(s.execute({"SELECT changes()", {}}).front().front().toInt() == 1,
+                    "C-9 sets the document of exactly one seeded policy");
+        });
+    }
 
     // The registered #780 profile for the scope's current binding.
     const intake::HistoryProfile *profile(const intake::Scope &scope) {
