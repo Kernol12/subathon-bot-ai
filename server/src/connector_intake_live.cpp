@@ -939,6 +939,23 @@ void run_item(const ChainPtr &chain, Item item) {
                 return;
             }
             const auto &lane = *facts->lane;
+            // Bind the request's selection to the registered profile as #780 does: scope,
+            // profile revision, cursor contract, generation and the current registry entry
+            // (connector_history_profile.cpp:120, 175 A L37). It runs before the bound-key
+            // branch, so a new key, a replay and a resumption all refuse `stale` on a
+            // mismatch (V288I-3, V288I-20).
+            const auto *profile =
+                chain->owner.history ? chain->owner.history(selection.scope) : nullptr;
+            const auto snapshot = profile ? profile->snapshot : nullptr;
+            if (!snapshot || snapshot->scope != selection.scope ||
+                snapshot->profile_revision != selection.profile ||
+                snapshot->cursor_contract != facts->cursor ||
+                snapshot->generation != selection.fence.generation ||
+                profile->registry.select(selection.scope, selection.profile, facts->cursor) !=
+                    snapshot) {
+                chain->finish({Status::stale}, std::move(work));
+                return;
+            }
             // A bound key compares with its stored input before any lane, aggregate, proof
             // or cut classification (288.27). Identified against quarantined input, or the
             // reverse, is a changed field: an acknowledged read-only conflict (V288I-17).
@@ -961,21 +978,6 @@ void run_item(const ChainPtr &chain, Item item) {
             if (lane.aggregate != (item.award_class == "aggregate") ||
                 (lane.aggregate && (!item.aggregate_metric || !item.facts.money))) {
                 chain->finish({Status::held}, std::move(work));
-                return;
-            }
-            // Bind the request to the registered profile as #780 does before any live
-            // qualification: scope, profile revision, cursor contract, generation and the
-            // current registry entry (connector_history_profile.cpp:120, V288I-3).
-            const auto *profile =
-                chain->owner.history ? chain->owner.history(selection.scope) : nullptr;
-            const auto snapshot = profile ? profile->snapshot : nullptr;
-            if (!snapshot || snapshot->scope != selection.scope ||
-                snapshot->profile_revision != selection.profile ||
-                snapshot->cursor_contract != facts->cursor ||
-                snapshot->generation != selection.fence.generation ||
-                profile->registry.select(selection.scope, selection.profile, facts->cursor) !=
-                    snapshot) {
-                chain->finish({Status::stale}, std::move(work));
                 return;
             }
             if (!item.identifier) {
