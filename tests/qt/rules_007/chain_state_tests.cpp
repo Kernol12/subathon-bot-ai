@@ -1001,7 +1001,7 @@ class RulesChainState : public QObject {
 };
 } // namespace
 
-// B3 witness (K17, V776F-1). It is defined here, after every frozen case, so no frozen line
+// B3 witness (K18, V776F-1). It is defined here, after every frozen case, so no frozen line
 // moves. This executable links the real leaf under SUBATHON_SUCCESSOR_FIXTURE_CATALOG, so the
 // selected list is the rules_007 fixture list: one entry, fixture vN at v23 + 1. The empty
 // production list fails it.

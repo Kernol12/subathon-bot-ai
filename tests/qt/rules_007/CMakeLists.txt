@@ -13,7 +13,7 @@ subathon_add_qt_suite(server_rules_007_stage1
     LABELS "rules-007;acceptance;qt;server;intentional-red" TIMEOUT 300)
 
 # The rules_007 fixture successor list (advisor 776.60; contract r5 §8 B2-B3 as corrected by
-# K17). Only the rules_007 targets define the macro for this list. Each compiles the real leaf
+# K18). Only the rules_007 targets define the macro for this list. Each compiles the real leaf
 # itself, ahead of the archives, so the production leaf member is never linked (B3).
 subathon_add_qt_suite(server_rules_007_successor_fixture
     NAME rules-007-successor-fixture
