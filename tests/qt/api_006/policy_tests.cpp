@@ -961,7 +961,8 @@ class Api006PolicyTests final : public QObject {
             auto post_cut = item("new", "11");
             post_cut.activity->identity.opaque_id = "new-only";
             const auto post = f.submit(post_cut, live_source(f));
-            // C-2 (937.6): the legacy original took the store's first ContributionId 0,
+            // C-2 (937.6): the legacy original took the store's first ContributionId 0 and
+            // the adoption baselines admit no item (consistent with all.size() == 3 below),
             // so the next allocation (last + 1) is 1. ID 0 is valid; never test nonzero.
             require(post.status == S::applied && post.contribution &&
                         *post.contribution == core::ContributionId{1},

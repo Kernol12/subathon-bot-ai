@@ -3,7 +3,8 @@
 Tier A tests for [#288](https://github.com/Kernol12/subathon-bot-ai/issues/288).
 Frozen r3 and owner correction 175 A (`contract-correction-175-fix1.md`, SHA-256
 `fac33e5f…cf4`) supply the expectations. The corrections below are numbered
-revised baselines; each changes setup or a predicate only, never an expected value.
+revised baselines; none relaxes or moves a frozen expected value. C-1 changes setup
+only; C-2 tightens a predicate to an exact seed-derived value.
 
 ## Corrections
 
