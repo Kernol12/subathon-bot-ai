@@ -8,6 +8,7 @@
 
 #include <QtEndian>
 #include <algorithm>
+#include <subathon/server/arrival_rule_configuration.hpp>
 
 namespace subathon::server::connector_intake {
 namespace {
@@ -187,8 +188,9 @@ bool role_mismatch(const QByteArray &stored, RetainedKind role) {
     if (stored.startsWith("SRX1") || stored.startsWith("SRI1") || stored.startsWith("ARC1") ||
         stored.startsWith("ARD1"))
         return true;
-    return role == RetainedKind::configuration ? stored.startsWith("SRA1")
-                                               : stored.startsWith("SRC1");
+    return role == RetainedKind::configuration
+               ? stored.startsWith("SRA1")
+               : stored.startsWith("SRC1") || stored.startsWith("RCF1");
 }
 
 std::optional<Status> context_failure(const SqliteWorkSession &session,
@@ -210,17 +212,37 @@ std::optional<Status> context_failure(const SqliteWorkSession &session,
     return {};
 }
 
-bool stage_retained(const SqliteWorkSession &session,
-                    const std::optional<RetainedDocument> &document, RetainedKind role,
-                    const std::string &reference) {
-    if (!document)
-        return true;
-    if (document->key.kind != role || document->key.reference != reference ||
-        role_mismatch(document->document, role))
+// API-036 r5 rule 2: an offered document that starts with RCF1 is an arrival rule
+// configuration. It is valid only as the configuration document of its own
+// arrival: strictly decoded, validated and bound to the same configuration_ref.
+bool valid_offered_rcf1(const RetainedDocument &document, RetainedKind role,
+                        const std::string &reference) {
+    if (role != RetainedKind::configuration)
         return false;
+    try {
+        return decode_rule_configuration(document.document).data().configuration_ref == reference;
+    } catch (const RuleConfigurationCodecFailure &) {
+        return false; // std::bad_alloc propagates.
+    }
+}
+
+// Key shape first, then the RCF1 classification (wrong_document_role), then the
+// existing role check and the idempotent retain (conflict).
+std::optional<Status> stage_retained(const SqliteWorkSession &session,
+                                     const std::optional<RetainedDocument> &document,
+                                     RetainedKind role, const std::string &reference) {
+    if (!document)
+        return {};
+    if (document->key.kind != role || document->key.reference != reference)
+        return Status::conflict;
+    if (document->document.startsWith("RCF1") && !valid_offered_rcf1(*document, role, reference))
+        return Status::wrong_document_role;
+    if (role_mismatch(document->document, role))
+        return Status::conflict;
     const auto selected = SqliteRetainedContextStore(session).retain(*document);
-    return selected == RetainDisposition::inserted ||
-           selected == RetainDisposition::already_present;
+    if (selected != RetainDisposition::inserted && selected != RetainDisposition::already_present)
+        return Status::conflict;
+    return {};
 }
 
 QList<QVariant> activity_key(const Scope &scope, const VerifiedActivityLink &activity) {
@@ -622,11 +644,13 @@ static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const 
             }
         }
         const auto &arrival = input.receipt.arrival;
-        if (!stage_retained(owner, input.configuration, RetainedKind::configuration,
-                            arrival.configuration_ref) ||
-            !stage_retained(owner, input.context, RetainedKind::arrival_context,
-                            arrival.modifier_context_ref)) {
-            stopped = Status::conflict;
+        auto refusal = stage_retained(owner, input.configuration, RetainedKind::configuration,
+                                      arrival.configuration_ref);
+        if (!refusal)
+            refusal = stage_retained(owner, input.context, RetainedKind::arrival_context,
+                                     arrival.modifier_context_ref);
+        if (refusal) {
+            stopped = *refusal;
             return false;
         }
         if (const auto failure = context_failure(owner, arrival, true)) {
@@ -646,6 +670,11 @@ static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const 
     const auto stage = [&](const SqliteWorkSession &owner, core::ReceiptId receipt, qint64 ordinal,
                            core::ReceiptDisposition disposition) {
         stage_entry(owner, input, *current, receipt, ordinal, disposition, prepared_basis);
+        // API-036 r5 rule 3: never admit what inspect(exact) would refuse at startup.
+        if (!detail::exact_closure_fits(owner, input.scope, input.intake_ref)) {
+            stopped = Status::intake_limit;
+            return false;
+        }
         return !before_commit || before_commit();
     };
     const auto written = write_managed_receipt(session, input.receipt, prepare, stage);
