@@ -8,8 +8,7 @@ typed sync decision and occurrence codecs, their budgets, the `read_decision` an
 dispatch and the collision-probe interaction. The publication semantics stay in that contract and in
 [rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md); nothing here restates them.
 The one logic change, how expired refs are recorded, is that file's correction 01. Advisor decision
-[872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7); review fixes follow
-872.29–872.33. Proof ID RATES-016, [#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
+[872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7); review fixes follow 872.29–872.33. Proof ID RATES-016, [#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
 
 ## 1. Scope
 
@@ -265,7 +264,7 @@ staging path calls the others in this stage. The tests stage adds one row per X1
 `encode(X-row inputs)` to equal its literal bytes, which proves the fixture bytes reachable through
 the shipped encoders.
 
-**Fixture sources ([872.29](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290348196), [872.30](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290470856), [872.31](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290545140)).**
+**Fixture sources ([872.29](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290348196), [872.30](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290470856), [872.31](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290545140), [872.32](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290634792)).**
 Each row comes from the first source that can make it:
 1. **The shipped writer path.** Manual decision rows (X12p, X15, X16 and store B's base) come from the
    shipped manual `preview`/`save`, never SQL.
