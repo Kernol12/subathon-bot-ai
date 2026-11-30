@@ -1271,10 +1271,11 @@ class Api006PolicyTests final : public QObject {
         for (const auto *field : {"next", "coverage.meaning", "coverage.lower", "coverage.upper",
                                   "coverage.proof", "coverage.loss_reason"})
             QTest::newRow(field) << QByteArray(field);
-        // V288I-15 (288.28, 288.29): the page request fields of the bound page. Precedence
-        // after authorization, r3 L251-253: invalid shape or invalid supplied proof ->
-        // InvalidInput, stale basis -> Stale, valid changed bound intent/accepted-page bytes
-        // -> Conflict. Each row's class is set in mutationPage below.
+        // V288I-15 (288.28-288.30): the page request fields of the bound page. Page-route
+        // order after authorization (288.30): shape -> InvalidInput, then comparison with the
+        // retained bound intent and page bytes -> Conflict or exact replay, then environment
+        // basis -> Stale, then freshly supplied proofs -> InvalidInput. Each row's class is
+        // set in mutationPage below.
         for (const auto *field :
              {"request.continuation", "request.frontier", "request.interval.start",
               "request.interval.end", "request.interval.membership_basis",
@@ -1309,8 +1310,6 @@ class Api006PolicyTests final : public QObject {
                 mutation::change_request(changed.request, field);
             else
                 changed.items[0] = mutation::changed(changed.items[0], field);
-            // r3 L178: the exact UTC start belongs to import ("where used"), so on this
-            // catch-up page it is a foreign field: invalid shape, r3 L251.
             // r3 L251 "invalid shape ... returns `InvalidInput`": catch-up endpoint kinds are
             // fixed (exclusive start, inclusive end) and the exact UTC start is import-only
             // (r3 L178). Every other row, the whole request.upper included, changes the
