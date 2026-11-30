@@ -1,4 +1,4 @@
-# Rate sync codecs and reader dispatch — codec stage draft r1
+# Rate sync codecs and reader dispatch — codec stage draft r2
 
 RATES-015 [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), codec stage, Tier A. Specification
 v0.45 §9 / FX-06. Bound to main `e2f34120` (the RATES-015 implementation merge, v24 head with
@@ -6,8 +6,9 @@ v0.45 §9 / FX-06. Bound to main `e2f34120` (the RATES-015 implementation merge,
 [rate-sync-publication-v1.md](rate-sync-publication-v1.md) leaves to the codec stage [02.5]: the exact
 typed sync decision and occurrence codecs, their budgets, the `read_decision` and operation-lookup
 dispatch and the collision-probe interaction. The publication semantics stay in that contract and in
-[rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md); nothing here restates or
-changes them. Open questions for the advisor are listed at the end and marked **[Qn]** where they apply.
+[rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md); nothing here restates them.
+The one logic change, how expired refs are recorded, is that file's correction 01. Advisor decision
+[872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7); r2 records them.
 
 ## 1. Scope
 
@@ -21,8 +22,9 @@ changes them. Open questions for the advisor are listed at the end and marked **
 | Collision probes | Manual probes see sync ids through common relations | Manual probes unchanged; sync-side probe (§5) |
 
 Out of scope: any publication writer or entry point (the trusted owner seam arrives with #402's
-composition; gate G872-1 stays there), WorkRef minting, the #402 Work receipt and its clocks, the API
-host's v24 admission (G872-2, #294), and production use (609.16, #855). No DDL or catalog change.
+composition; G872-1 and the writer-reachability gate of §8 stay there), WorkRef minting, the #402
+Work receipt and its clocks, the API host's v24 admission (G872-2, #294), and production use
+(609.16, #855). No DDL or catalog change.
 
 ## 2. Format IDs
 
@@ -63,11 +65,11 @@ RSD1 B(installation) B(operation_key) B(decision) B(base) B(successor)
   row; it need not appear in `Basis` (publication contract, physical identity). `attempt_evidence` is
   #402's opaque latest-attempt evidence ref. `accepted_at_utc_ms` is the original qualified receipt UTC,
   absent if unqualified, and appears only in RSD1, as acceptance time does in RDC1.
-- **Expired list.** Each entry is a zero-based index into the base revision's RSV1 override vector.
-  Indices are strictly ascending, each names a temporary override of the base, and the list equals
-  exactly the base overrides that are temporary and absent from the successor. Decoding resolves each
-  index to its exact `override_ref` in the immutable base; the list therefore records exact refs.
-  The count is at most 1,024 (the RSV1 override limit).
+- **Expired list** (logic correction 01, 872.27 Q3). The exact expired override refs are recorded as
+  strictly ascending zero-based indices into the immutable base revision's RSV1 override vector,
+  resolved and verified at read. Each index names a temporary override of the base, and the list
+  equals exactly the base overrides that are temporary and absent from the successor. The count is
+  at most 1,024 (the RSV1 override limit).
 
 | Envelope | Minimum | Maximum, including magic | Derivation of the maximum |
 | --- | --- | --- | --- |
@@ -115,7 +117,8 @@ RSK1. Any failure inside the caps is `invalid_retained_data`.
    embedded in the successor re-encodes byte-identically to its ROB1 row; the accepted observation
    and each basis observation decode as ROB1.
 5. `propose_rate_update(base, accepted, indexed basis edges, successor)` re-encodes byte-identically to
-   the successor RSV1, and the expired list equals the recomputed one.
+   the successor RSV1. Each expired index resolves to its `override_ref` in the base, and the
+   resolved list equals the recomputed one (logic correction 01).
 
 Steps 1–5 refuse `invalid_retained_data` without repair; selected-row and writer preflights stay.
 
@@ -168,21 +171,39 @@ Refs are single ASCII bytes or pairs. Hex is grouped by field; the derivation is
 | X17 | X2 whose observation `O9` names another existing ROB1 row | `invalid_retained_data` (publication oracle row 8) |
 
 Rows X12–X17 need a closure built from these bytes plus RSV1/ROB1 documents derived under the bridge
-grammar; the tests stage derives those documents independently and states the derivation.
+grammar; the tests stage derives those documents independently and states the derivation (§8).
 
-## 7. Open questions (advisor)
+## 7. Decided (872.27)
 
-- **Q1** WorkRef has no contracted bound in #402. Proposal: 1–248 bytes so RSK1 fits the 256-byte key
-  column; #402 adopts it.
-- **Q2** What does the sync decision keep as authority evidence? Proposal: one opaque
-  `attempt_evidence` ref (≤ 256); owner identity, clocks and qualification stay in #402's Work receipt.
-- **Q3** Expired overrides as base indices, not inline refs. Reason: inline refs (up to 1,024 × 260)
-  can exceed both document caps, and the decision table is sealed at v17. Indices resolve to exact
-  refs in the immutable base. Alternative: inline refs with a count cap, which could refuse a valid sync.
-- **Q4** Below the relation witness, keep sync IDs unknown (`unsupported_retained_data`), so outcomes on
-  v17–v23 stores do not change. Alternative: `invalid_retained_data` because the format is now known.
-- **Q5** The codec stage exposes no writer. Proposal: its tests seed sync rows on a v24 store through a
-  test-only SQL fixture with the literal bytes of §6, since 872.20's no-hand-SQL term concerns the
-  publication path (G872-1), which stays with #402.
-- **Q6** The relation predicate lives in `sqlite_successor_readers.hpp` beside `routed_successor`.
-- **Q7** Only the receipt UTC is retained in RSD1; elapsed tick and epoch stay in #402's Work receipt.
+- **Q1** `work_ref` is 1–248 bytes, so RSK1 fits the 256-byte key column. Over the cap, encoding and
+  `sync_key_lookup` refuse `resource_limit` before any SQL. #402 adopts the bound.
+- **Q2** RSD1 keeps one opaque `attempt_evidence` ref of at most 256 bytes. Owner identity, clocks and
+  qualification stay in #402's Work receipt.
+- **Q3** Expired overrides are base indices, under logic correction 01 (§3, §4 step 5, X12). Inline
+  refs (up to 1,024 × 260 bytes) could exceed both document caps of the decision table sealed at v17.
+- **Q4** Below the relation witness the sync IDs stay unknown: `unsupported_retained_data`, so
+  outcomes on v17–v23 stores do not change (X14).
+- **Q5** No writer is exposed. Tests seed sync rows under the fixture conditions of §8.
+- **Q6** `rate_sync_relation` lives in `sqlite_successor_readers.hpp`, beside `routed_successor`.
+- **Q7** RSD1 keeps only the receipt UTC; elapsed tick and epoch stay in #402's Work receipt.
+
+## 8. Encoders, fixtures and gates
+
+**Encoders.** The codec stage ships private encoders and decoders for RSK1, RSO1, RSI1 and RSD1,
+built from one field grammar each, as the manual codecs are. `sync_key_lookup` needs the RSK1
+encoder. No writer or staging path calls the others in this stage. The tests stage adds one row per
+X1–X5 requiring `encode(X-row inputs)` to equal that row's literal bytes, so the fixture bytes are
+proven reachable through the shipped encoders.
+
+**Fixture conditions (872.27 Q5).** A tests-stage fixture that seeds sync rows:
+- writes only §6's literal bytes, and the independently derived RSV1/ROB1 documents of X12–X17, into
+  the existing columns of the shipped v24 schema;
+- runs no DDL and disables no constraint, foreign key or `CHECK`;
+- keeps every row within its column caps;
+- names its X row and states its derivation; the X12–X17 closures state theirs.
+
+**Gates carried by this stage.**
+- **Writer reachability (#402, 872.27 Q5c; proposed ID G872-3).** When #402 ships the publication
+  writer, its tests show that the writer's output for the X-row inputs is byte-equal to the fixture bytes, or they replace the
+  fixture rows with writer-made rows.
+- G872-1 (#402), G872-2 (#294), 609.16 and #855 are unchanged.
