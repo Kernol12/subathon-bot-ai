@@ -7,6 +7,7 @@
 
 #include "sqlite_receipt_read.hpp"
 
+#include <QDataStream>
 #include <QtEndian>
 #include <limits>
 #include <subathon/core/exact_decimal.hpp>
@@ -702,6 +703,8 @@ struct LiveFacts {
     QByteArray cursor;
     // An admitted key's retained capture: a replay never samples arrival again.
     std::optional<CapturedSupport> retained;
+    // A bound key: whether its stored input is an identified receipt or a quarantine slot.
+    std::optional<bool> bound_identified;
 };
 
 } // namespace
@@ -801,6 +804,44 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
     });
 }
 
+// The stored quarantine input of an unidentified live item: its reason and every typed
+// Item field besides the key and the normalized bytes (kept in their own columns), so the
+// shipped quarantine owner compares the complete input on a replay (r3 L131, V288I-11).
+QByteArray quarantine_input(const Item &item) {
+    const auto text = [](const std::optional<std::string> &value) {
+        return value ? QByteArray::fromStdString(*value) : QByteArray{};
+    };
+    const auto link = [](const std::optional<core::ReceiptLinkReference> &value) {
+        return value ? QByteArray::fromStdString(value->identifier_namespace + '\0' +
+                                                 value->opaque_id)
+                     : QByteArray{};
+    };
+    const auto &facts = item.facts;
+    QByteArray bytes("unidentified\n");
+    QDataStream out(&bytes, QIODevice::Append);
+    out << item.role << item.identifier_namespace << QByteArray::fromStdString(facts.event_type)
+        << quint32(facts.schema_version) << facts.source_timestamp_utc_ms.has_value()
+        << qint64(facts.source_timestamp_utc_ms.value_or(0)) << facts.actor_id.has_value()
+        << text(facts.actor_id) << facts.actor_display_name.has_value()
+        << text(facts.actor_display_name) << facts.money.has_value()
+        << (facts.money ? QByteArray::fromStdString(facts.money->original_decimal + '\0' +
+                                                    facts.money->currency)
+                        : QByteArray{})
+        << facts.payment_reference.has_value() << link(facts.payment_reference)
+        << facts.activity_reference.has_value() << link(facts.activity_reference) << item.position
+        << item.membership_proof << item.disjointness_proof << item.activity.has_value()
+        << (item.activity
+                ? QByteArray::fromStdString(item.activity->identity.origin.provider + '\0' +
+                                            item.activity->identity.origin.source_account + '\0' +
+                                            item.activity->identity.identifier_namespace + '\0' +
+                                            item.activity->identity.opaque_id + '\0' +
+                                            item.activity->verification_ref)
+                : QByteArray{})
+        << int(item.source_time) << int(item.evidence) << int(item.kind) << item.award_class
+        << item.aggregate_metric.has_value() << item.aggregate_metric.value_or(QByteArray{});
+    return bytes;
+}
+
 // An unidentified live item takes a bounded quarantine slot under its local intake key
 // (r3 L131); a resumed key keeps its retained arrival (V288I-5).
 void quarantine_live(const ChainPtr &chain, const Item &item) {
@@ -819,7 +860,7 @@ void quarantine_live(const ChainPtr &chain, const Item &item) {
                      key});
                 switch (stage_quarantine(
                     session,
-                    {scope, item.key, item.normalized, "unidentified",
+                    {scope, item.key, item.normalized, quarantine_input(item),
                      retained.size() == 1
                          ? retained.front().front().toLongLong()
                          : chain->owner.inputs.capture(item).arrival.server_timestamp_utc_ms,
@@ -878,11 +919,13 @@ void run_item(const ChainPtr &chain, Item item) {
                 auto key = scope_values(scope);
                 key.append(item.key);
                 const auto rows = session.execute(
-                    {"SELECT provenance FROM main.subathon_intake_entries WHERE installation=? "
-                     "AND provider=? AND account=? AND stream=? AND intake_ref=? AND "
-                     "receipt_id IS NOT NULL",
+                    {"SELECT provenance,receipt_id IS NOT NULL FROM main.subathon_intake_entries "
+                     "WHERE installation=? AND provider=? AND account=? AND stream=? AND "
+                     "intake_ref=?",
                      key});
                 if (rows.size() == 1)
+                    facts->bound_identified = rows.front()[1].toBool();
+                if (rows.size() == 1 && rows.front()[1].toBool())
                     if (const auto capture = decode_capture(rows.front().front().toByteArray()))
                         facts->retained = capture->support;
             }
@@ -895,6 +938,24 @@ void run_item(const ChainPtr &chain, Item item) {
                 return;
             }
             const auto &lane = *facts->lane;
+            // A bound key compares with its stored input before any lane, aggregate, proof
+            // or cut classification (288.27). Identified against quarantined input, or the
+            // reverse, is a changed field: an acknowledged read-only conflict (V288I-17).
+            if (facts->bound_identified) {
+                if (*facts->bound_identified != item.identifier.has_value()) {
+                    chain->finish({Status::conflict}, std::move(work));
+                } else if (!item.identifier) {
+                    quarantine_live(chain, item);
+                } else {
+                    PhaseInput receipt{selection, item.key};
+                    receipt.captured = facts->retained;
+                    run_item_units(chain, item, std::move(receipt), lane.aggregate,
+                                   [chain](IntakeResult result, IntakeTerminal terminal) {
+                                       chain->finish(std::move(result), std::move(terminal));
+                                   });
+                }
+                return;
+            }
             // An aggregate total needs the lane's own aggregate grant (r3 L20, S5).
             if (lane.aggregate != (item.award_class == "aggregate") ||
                 (lane.aggregate && (!item.aggregate_metric || !item.facts.money))) {
