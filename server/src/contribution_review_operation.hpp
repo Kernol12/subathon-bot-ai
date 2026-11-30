@@ -365,7 +365,7 @@ inline RecordedApplicationBundle stage_application(const SqliteWorkSession &s,
     require(committed && same(committed->intent.operation, key) &&
             committed->after.token == row.after.token &&
             committed->result.document == bundle.result.document);
-    // r5 correction 03 (advisor 834.36): on v22/v23 the new root's and the slot
+    // r5 correction 03 (advisor 834.36): on the routed heads the new root's and the slot
     // document's installation equal the Review principal's typed installation;
     // a mismatch fails the unit as sql_failure with whole-unit rollback.
     bundle_access::clock_closure_fence(s, SqliteBundleLimits{}, *committed,

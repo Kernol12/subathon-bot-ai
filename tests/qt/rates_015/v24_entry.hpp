@@ -4,8 +4,8 @@
 // RATES-015 (#872) tests stage: the v24 successor entry of docs/contracts/
 // rate-sync-publication-v1.md r2 ("The v24 step entry") as independent test literals. The
 // digest and prefix are re-derived by the author's script over the shipped v23 literals and
-// the contract DDL (PR body), never read from a build. Shared by the RATES-015 stage
-// executables (SUBATHON_RATES_015_V24).
+// the contract DDL (PR body), never read from a build. Shared by the RATES-015 controls
+// (SUBATHON_RATES_015_V24), storage-035 and storage-036-readers.
 #include "../storage_035/successor_support.hpp"
 
 namespace rates_015 {

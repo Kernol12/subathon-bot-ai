@@ -183,10 +183,10 @@ class Access : public sqlite_row_values::PlanReader<Access, Reason>,
     original_claim(const ApplicationOriginalClaimSelector &selector);
     bool head_relation(const ApplicationStateSnapshot &head, const ApplicationStateSnapshot &before,
                        const std::string &explanation);
-    // On the routed v22/v23 heads the governed stage also follows the checkpoint slot
-    // (sqlite_clock_follow_p.hpp). A non-null `caller_follow` stops after the
-    // head CAS and hands the checked transition to the caller, which completes
-    // it in the same unit; only the acceptance-only owner variant does that.
+    // On the routed heads (routed_successor: 22, 23 and v24) the governed stage also
+    // follows the checkpoint slot (sqlite_clock_follow_p.hpp). A non-null `caller_follow` stops
+    // after the head CAS and hands the checked transition to the caller, which completes it in the
+    // same unit; only the acceptance-only owner variant does that.
     ApplicationBundleStageResult stage(const PreparedApplicationBundle &b, bool financial = false,
                                        std::optional<ClockFollow> *caller_follow = nullptr);
 };

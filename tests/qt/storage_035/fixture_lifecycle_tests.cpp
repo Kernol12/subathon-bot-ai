@@ -8,6 +8,7 @@
 #include "contribution_review_writer_access.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "sqlite_clock_checkpoint.hpp"
+#include "sqlite_successor_readers.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 
@@ -288,6 +289,23 @@ class Storage035FixtureLifecycleTests final : public QObject {
             s3::expect_current(advance(s->writer), 25, 1);
             s3::expect_rows(dump(s->path()).at("subathon_migration_history"), history_to(25),
                             "One history row, v25");
+        });
+    }
+
+    // RATES-015 (#872), advisor 872.24: E13's fixture v24 store is governing at head 24, but
+    // its entry is fixture-successor-a-v1, not the sealed rates v24 identity, so the v24
+    // witness and the reader routing it feeds stay false (872.23).
+    void rates_015_fixture_v24_is_not_routed() {
+        row([this] {
+            const auto s = store(24);
+            require(head(s->writer) == 24, "The fixture v24 store is governing at head 24");
+            bool witness = true, routed = true;
+            in_session(s->writer, [&](const auto &session) {
+                witness = sd::CatalogWriterAccess::verified_v24(session);
+                routed = sd::routed_successor(session);
+            });
+            require(!witness, "verified_v24 is false for the fixture identity at 24");
+            require(!routed, "routed_successor is false for the fixture identity at 24");
         });
     }
 
