@@ -1109,10 +1109,6 @@ void gap_route(const ChainPtr &chain, OpenGap gap) {
 // BeginGapCatchUp: O binds the open G, the source's contiguous frontier and a qualified
 // inclusive upper, with an authoritative absent initial token (175 A F2).
 void catch_up_route(const ChainPtr &chain, BeginHistory begin) {
-    if (!begin.gap) {
-        chain->refuse(Status::invalid_input);
-        return;
-    }
     with_source(
         chain, Action::catch_up,
         [chain, begin](const SourceRow &source, const std::optional<RetainedIntent> &retained) {
@@ -1182,7 +1178,17 @@ void catch_up_route(const ChainPtr &chain, BeginHistory begin) {
 } // namespace
 
 void run_history(const ChainPtr &chain, BeginHistory begin) {
-    if (begin.purpose == HistoryPurpose::import) {
+    // A field foreign to the purpose is an invalid shape, refused before any read on first
+    // requests and retries alike (r3 L178, L251; V288I-12): the gap ref is catch-up only,
+    // the local date and zone are import only.
+    const bool importing = begin.purpose == HistoryPurpose::import;
+    if (importing ? begin.gap.has_value()
+                  : (!begin.gap || begin.local_date || !begin.zone_id.isEmpty() ||
+                     !begin.zone_basis.isEmpty())) {
+        chain->refuse(Status::invalid_input);
+        return;
+    }
+    if (importing) {
         run_import(chain, std::move(begin));
         return;
     }
