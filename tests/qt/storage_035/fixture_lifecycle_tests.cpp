@@ -82,14 +82,15 @@ class Raw final {
     // bytes because a close checkpoints the WAL into the main file: every table's rows, every
     // schema definition, the schema cookie and the persistent settings (sqlite.org/pragma.html,
     // fileformat2.html#the_database_header). In: user_version, application_id, journal_mode (WAL
-    // persists), page_size, auto_vacuum, encoding. Out: the header counters (change counter,
-    // size, freelist, version-valid-for, library version) and data_version, which move on any
-    // checkpoint or write; default_cache_size (deprecated, may be compiled out); and settings
-    // that are connection-local, not stored in the file (foreign_keys, synchronous, ...).
+    // persists), page_size, auto_vacuum (FULL<->INCREMENTAL persists without VACUUM), encoding,
+    // and default_cache_size where the build provides it (an unknown pragma returns no row).
+    // Out: the header counters (change counter, size, freelist, version-valid-for, library
+    // version), which can vary on any checkpoint or write, and connection-local settings, not
+    // stored in the file (data_version, foreign_keys, synchronous, ...).
     std::map<QString, SqlRows> dump() {
         SqlRows settings;
         for (const char *pragma : {"user_version", "application_id", "journal_mode", "page_size",
-                                   "auto_vacuum", "encoding"})
+                                   "auto_vacuum", "encoding", "default_cache_size"})
             settings += run(QString("PRAGMA main.") + pragma);
         std::map<QString, SqlRows> tables{
             {"settings", settings},
@@ -232,7 +233,12 @@ class Storage035FixtureLifecycleTests final : public QObject {
 
   private slots:
     void initTestCase() {
-        row([this] { build_populated_v23(v23_); });
+        row([this] {
+            build_populated_v23(v23_);
+            const bool cache = !Raw(v23_.path()).run("PRAGMA main.default_cache_size").isEmpty();
+            qInfo().noquote() << "default_cache_size:"
+                              << (cache ? "available" : "unavailable (pragma returns no row)");
+        });
     }
 
     void e10_forged_v24_row() {
