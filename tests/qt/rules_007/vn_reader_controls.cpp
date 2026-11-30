@@ -111,12 +111,27 @@ const RateOverrideEdit manual_save = rm::pin("K7", "T", "V7", "Q7", "J7", "CAD",
 struct ManualSave {
     RateEditPreview preview;
     RateReceiptSelection receipt;
+    std::vector<SqlRows> image; // The committed rate rows after the save (C776P2b-2).
 };
-// Previews and saves `manual_save` on a copy of `stored`, sampling acceptance time 0.
+// The committed rate rows (rate_fixture::rate_image's queries) of a stopped store.
+std::vector<SqlRows> rate_rows(const s3::DisposableFile &file) {
+    std::vector<SqlRows> image;
+    for (const auto *sql :
+         {rate_fixture::revision_rows, rate_fixture::observation_rows, rate_fixture::decision_rows,
+          rate_fixture::occurrence_rows, rate_fixture::head_rows})
+        image.push_back(s3::read_stopped(file, sql, 256));
+    return image;
+}
+// Previews and saves `manual_save` on `file` itself, sampling acceptance time 0.
+ManualSave save_manual_on(const s3::DisposableFile &file, const char *step);
+// The same on a copy of `stored`.
 ManualSave save_manual(const s3::DisposableFile &stored, const char *step) {
     const auto file = copy_of(stored);
+    return save_manual_on(*file, step);
+}
+ManualSave save_manual_on(const s3::DisposableFile &file, const char *step) {
     SqliteWriter writer;
-    require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+    require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
             "Open the manual-save store");
     std::optional<ManualSave> out;
     std::optional<std::string> failure;
@@ -133,13 +148,14 @@ ManualSave save_manual(const s3::DisposableFile &stored, const char *step) {
                                          [] { return std::optional<std::int64_t>{0}; });
             const auto *r = std::get_if<RateReceiptSelection>(&saved);
             require(r != nullptr, "The manual introduction saves");
-            out = ManualSave{*p, *r};
+            out = ManualSave{*p, *r, {}};
         });
     } catch (const std::exception &e) {
         failure = e.what();
     }
     s3::shutdown_writer(writer);
     require(!failure, QString("%1: %2").arg(step, QString::fromStdString(failure.value_or(""))));
+    out->image = rate_rows(file);
     return *out;
 }
 // Full equality: every edit and receipt field, the candidate as its shipped snapshot encoding,
@@ -167,6 +183,52 @@ void expect_same(const ManualSave &a, const ManualSave &b) {
     rate_fixture::expect_changes(pb.proposal.affected_rates, pa.proposal.affected_rates);
     rate_fixture::expect_changes(b.receipt.receipt.changes, a.receipt.receipt.changes);
 }
+
+// C776P2b-1 (776.78): base E's S23 copy with `manual_save` committed through the shipped save,
+// and that copy advanced to fixture vN. The saved preview and receipt are kept for the replay.
+struct ManualReplayStores {
+    Owned s23, vn;
+    ManualSave saved;
+};
+const ManualReplayStores &manual_replay_stores() {
+    static const ManualReplayStores stores = [] {
+        ManualReplayStores out{copy_of(*vn_stores().stores[base_e].at(st::S23)), nullptr, {}};
+        out.saved = save_manual_on(*out.s23, "SETUP: the shipped manual save commits at S23");
+        out.vn = copy_of(*out.s23);
+        advance_to_vn(*out.vn);
+        return out;
+    }();
+    return stores;
+}
+// Replays the committed manual save on a copy of `stored` through the shipped recover (retry
+// path, sqlite_rate_overrides.cpp:1210-1230): a retained receipt equal to the saved one.
+void expect_manual_replay(const s3::DisposableFile &stored, const ManualSave &saved,
+                          const char *step) {
+    const auto file = copy_of(stored);
+    SqliteWriter writer;
+    require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+            "Open the manual replay store");
+    std::optional<std::string> failure;
+    try {
+        in_unit(writer, [&](const auto &s) {
+            rate_fixture::Authority source(rm::permitted());
+            const auto result = SqliteRateOverrideUnit(s).recover(
+                source, rate_fixture::literal_rate_trust(), manual_save, saved.preview);
+            const auto *r = std::get_if<RateReceiptSelection>(&result);
+            require(r != nullptr, "Recovery verifies the committed manual save");
+            const auto &a = r->receipt, &b = saved.receipt.receipt;
+            require(r->origin == RateReceiptOrigin::retained && a.decision == b.decision &&
+                        a.base == b.base && a.successor == b.successor &&
+                        a.introduced == b.introduced && a.replaced == b.replaced,
+                    "The replay retains the saved receipt");
+            rate_fixture::expect_changes(a.changes, b.changes);
+        });
+    } catch (const std::exception &e) {
+        failure = e.what();
+    }
+    s3::shutdown_writer(writer);
+    require(!failure, QString("%1: %2").arg(step, QString::fromStdString(failure.value_or(""))));
+}
 } // namespace
 
 namespace rules_007 {
@@ -176,6 +238,8 @@ std::vector<std::string> vn_reader_rows() {
         rows.push_back(std::string(reader) + ": " + entry);
     rows.emplace_back("R7: removal receipt replay");
     rows.emplace_back("R7: manual save");
+    rows.emplace_back("R7: manual receipt replay");
+    rows.emplace_back("R7: manual save committed rows");
     return rows;
 }
 
@@ -196,6 +260,21 @@ void run_vn_reader_row(std::size_t index) {
                 "S23 anchor: newly staged, with the chosen decision, base, successor and override");
         // Differential (#941 R7): the same inputs on a fresh vN copy give the v23 result in full.
         expect_same(v23, save_manual(*f.vn[base_e], "vN"));
+        return;
+    }
+    if (index == std::size(routed_rows) + 2) {
+        // C776P2b-1: the S23 anchor is a control; the vN replay is the red step.
+        const auto &m = manual_replay_stores();
+        expect_manual_replay(*m.s23, m.saved, "S23 anchor");
+        expect_manual_replay(*m.vn, m.saved, "vN");
+        return;
+    }
+    if (index == std::size(routed_rows) + 3) {
+        // C776P2b-2 (#941 R7 "byte-for-byte"): the committed rate rows after the same manual
+        // save on fresh S23 and vN copies are equal.
+        const auto v23 = save_manual(*f.stores[base_e].at(st::S23), "S23 anchor");
+        const auto vn = save_manual(*f.vn[base_e], "vN");
+        require(vn.image == v23.image, "vN committed rate rows equal the S23 routed result");
         return;
     }
     const auto &[reader, name] = routed_rows[index];
