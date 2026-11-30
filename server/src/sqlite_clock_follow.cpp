@@ -414,13 +414,14 @@ void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLim
     if (own.size() > 1)
         refuse_unit(session);
     if (own.isEmpty()) {
-        // Only a record staged before the initial checkpoint has no root. Once
-        // any root is based at the record's persisted head, its own root is
-        // required, so a missing, relabelled or deleted root refuses.
-        const auto based = session.execute(
-            {"SELECT 1 FROM main.subathon_clock_evidence WHERE kind=0 AND base_token=? LIMIT 1",
-             {before}});
-        if (!based.isEmpty())
+        // On a slotted store the initial checkpoint needs a blank basis, so every
+        // #312 record has its own root. Once a slot or any kind-0 root exists, a
+        // missing own root is contradiction, not pre-checkpoint history.
+        const auto slotted = session.execute(
+            {"SELECT 1 WHERE EXISTS(SELECT 1 FROM main.subathon_clock_checkpoint) OR "
+             "EXISTS(SELECT 1 FROM main.subathon_clock_evidence WHERE kind=0)",
+             {}});
+        if (!slotted.isEmpty())
             refuse_unit(session);
         return;
     }

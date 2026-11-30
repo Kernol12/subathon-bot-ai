@@ -71,8 +71,8 @@ ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
 
 // Retained-result fence (brief P1/P2), after a successful lookup and before
 // disclosure: on v22/v23 the record's own root, selected by key, must
-// exactly echo it. A record needs no root only when no root is based at its
-// persisted head. Contradiction fails the unit as {rolled_back, sql_failure}.
+// exactly echo it. A record needs no root only on a store with no slot and no
+// kind-0 root. Contradiction fails the unit as {rolled_back, sql_failure}.
 void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
                          const RecordedApplicationBundle &record);
 
