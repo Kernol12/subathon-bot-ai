@@ -222,14 +222,17 @@ subdirectory per session.
     `build/TASK-ID/<session>/` itself or a directory beneath it. Before cleaning
     it, check its contents and preserve all session records, including logs, test
     results, checksums, notes and raw evidence, under the evidence rules above.
-    If any remaining file cannot be regenerated from the reviewed commit, leave
-    the tree in place.
   - Clean with the build tool's own clean command (owner decision, 2026-11-30,
-    "build clean"), for example `ninja -C <exact build tree> -t clean` for a
-    tree that holds a `build.ninja`. That command removes only the files the
-    build produced and leaves the tree's configuration and test logs in place.
-    Do not delete the directory or files in it with `rm` or a similar command.
-    When a tree has no such clean command, leave it in place and report it.
+    "build clean"). For a Ninja tree, set `build_tree` to the exact path and run
+    `ninja -C "$build_tree" -t clean`. Do not delete the directory or files in
+    it with `rm` or a similar command. When a tree has no such clean command,
+    leave it in place and report it.
+  - Before running the clean command, verify that every path it would remove is
+    a regenerable build product inside the exact build tree and that the command
+    preserves the tree's configuration and all required session records. For a
+    Ninja tree, the dry run `ninja -C "$build_tree" -n -t clean` lists those
+    paths and removes nothing. If you cannot verify this, leave the tree in
+    place and report it.
   - Keep the review session's build trees while its latest posted verdict or a
     pending review stage requires that same session to re-check. Clean up once
     its review is posted and neither requires another re-check from that session.
@@ -238,11 +241,13 @@ subdirectory per session.
   - It cleans nothing that the checkpoint, the advisor page or an open
     escalation requires to be kept, nothing of a task that is parked as
     security-blocked, and nothing of an author session.
-  - If a safeguard refuses a clean command, leave the tree in place and follow
-    "Refused steps" in [the checkpoint](../progress/coordinator-checkpoint.md). If
-    "Plain second attempt" applies and the task can continue without the
-    cleaning, continue and report the refusal under that item. No session
-    retries or takes over the refused command.
+  - Run each clean command through the same permission check. If it is refused,
+    leave the tree in place, stop and follow "Refused steps" in
+    [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
+    owner. A clean command deletes files and is excluded from "Plain second
+    attempt". This stops the cleaning, not the reviewed task, which does not
+    need the cleaning and continues. No session retries or takes over the
+    refused command.
 
   Treat this as the owner's request for each such cleaning. It applies only to
   the thread listed as coordinator under "Current coordinator and advisor
