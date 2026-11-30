@@ -92,12 +92,13 @@ never read as a missing slot: the affected roles stay `uncertain`, and the load 
 - The thread pre-check (`AuthorityPort::current`, same binding) only avoids needless I/O.
 - The binding is internal: it is never logged, returned or sent to Twitch.
 
-**Writer outcomes** (writer outcome matrix; 333.23 as clarified by 333.24):
+**Writer outcomes** (writer outcome matrix; 333.23 as clarified by 333.24 and refined by 333.26):
 
 | Writer completion | Result | Effect |
 | --- | --- | --- |
 | committed / none, with the unit's logical result | `committed`, `stale` or `denied` (loads: the records) | as returned |
-| not_started / any (busy, writer_unavailable, work_exception before BEGIN, missing_transaction): the unit never began | `not_started` (loads: `load_failed`) | recoverable: nothing landed; retried later under the normal rules |
+| not_started / writer_unavailable (queued behind fail-closed work; the unit never began) | `not_started` (loads: `load_failed`) | recoverable for the unit: nothing landed, no audit fact; the service enters store-unavailable until restart (333.24 as refined by 333.26) |
+| not_started / busy, work_exception before BEGIN or missing_transaction (the unit never began) | `not_started` (loads: `load_failed`) | recoverable: nothing landed; the service stays admitted; retried later under the normal rules |
 | rolled_back / a clean known rollback with no work exception (not_committed, uncommitted, a statement, constraint or budget error, or a commit error) | `rolled_back` (loads: `load_failed`) | recoverable: nothing landed |
 | committed / work_exception; rolled_back / work_exception; any protocol-error completion; outcome_unknown; a `shutting_down` admission refusal (no completion) | `writer_terminal` | store-unavailable (WT09) |
 
@@ -127,10 +128,9 @@ that ended on entry stay ended.
 
 A new token from the dropped candidate is cleaned up only under the rule below.
 
-**Store-unavailable** follows any `writer_terminal`, whether from a stage or a load, and including at `start()`.
-Every leasable role gets `ended(g)` and is `uncertain`. Callbacks and management calls refuse `store_failed`, and
-leases refuse `grant_unavailable`. No provider request is sent. Held tokens are erased without a revoke, and
-attempts and held units are dropped. No loaded credential is released, and no audit fact is emitted for the unit.
+**Store-unavailable** follows any `writer_terminal` or `not_started/writer_unavailable` (333.26), whether from a stage or a load, and including at `start()`.
+Every leasable role gets `ended(g)` and is `uncertain`; no further lease is granted. Callbacks and management calls refuse `store_failed`, and leases refuse
+`grant_unavailable`. No provider request is sent. Held tokens are erased without a revoke, and attempts and held units are dropped. No loaded credential is released, and no audit fact is emitted for the unit.
 
 Recovery is only by restarting the process (the host lifecycle). The restart re-derives state from storage under
 §5: a COMMIT that landed is read back, never replayed or invented.
