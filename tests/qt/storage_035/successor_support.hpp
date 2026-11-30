@@ -140,7 +140,8 @@ template <class Body> void in_session(SqliteWriter &writer, Body body) {
 
 // The writer's recognized head: 22 and 23 by their witnesses. L5 adds no witness for an entry
 // head, so above 23 it is the authenticated history's last version (L6) on a writer that admits
-// work and is governing: a DDL batch is refused before any SQL.
+// work and is governing: a DDL batch is refused before any SQL. A wrong internal head (A3) is
+// covered by E13 and E14, so head() is not the only check of the writer's head.
 inline qint32 head(SqliteWriter &writer) {
     qint32 head = -1;
     in_session(writer, [&head](const auto &s) {

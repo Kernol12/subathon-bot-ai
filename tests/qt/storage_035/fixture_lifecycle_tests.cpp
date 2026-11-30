@@ -406,9 +406,12 @@ class Storage035FixtureLifecycleTests final : public QObject {
             const auto calls = std::make_shared<int>(0);
             applied(*s, {{}, [&](const auto &) {
                              s->open();
+                             const auto before = file_state(s->path());
                              expect_admission(
                                  Fixture::enqueue(s->writer, {}, [calls](auto) { ++*calls; }),
                                  busy);
+                             require(file_state(s->path()) == before,
+                                     "No SQL: the main file and WAL are unchanged");
                          }});
             QCoreApplication::processEvents();
             require(*calls == 0 && head(s->writer) == 25,
@@ -557,17 +560,25 @@ class Storage035FixtureLifecycleTests final : public QObject {
         row([this] {
             const auto s = store();
             const auto stopped = std::make_shared<bool>(false);
-            applied(*s, {{}, [&](const auto &) {
-                             s->open();
-                             require(s->writer.shutdown([stopped] { *stopped = true; }) ==
-                                         StorageError::none,
-                                     "shutdown() inside the completion");
-                             require(!sd::ContributionReviewWriterAccess::acquire(s->writer) &&
-                                         s->writer.enqueue(probe_batch, [](auto) {}) ==
-                                             StorageError::busy,
-                                     "Review acquire false; enqueue busy");
-                             expect_admission(Fixture::enqueue(s->writer, {}, [](auto) {}), busy);
-                         }});
+            const auto calls = std::make_shared<int>(0);
+            applied(
+                *s,
+                {{}, [&](const auto &) {
+                     s->open();
+                     require(s->writer.shutdown([stopped] { *stopped = true; }) ==
+                                 StorageError::none,
+                             "shutdown() inside the completion");
+                     // shutdown() only marks the writer; it closes after delivery.
+                     const auto before = file_state(s->path());
+                     require(!sd::ContributionReviewWriterAccess::acquire(s->writer) &&
+                                 s->writer.enqueue(probe_batch, [](auto) {}) == StorageError::busy,
+                             "Review acquire false; enqueue busy");
+                     expect_admission(Fixture::enqueue(s->writer, {}, [calls](auto) { ++*calls; }),
+                                      busy);
+                     require(file_state(s->path()) == before,
+                             "No SQL: the main file and WAL are unchanged");
+                 }});
+            require(*calls == 0, "The refused request calls no completion");
             require(s->writer.enqueue(probe_batch, [](auto) {}) == StorageError::shutting_down,
                     "After the completion, enqueue gets shutting_down");
             require(QTest::qWaitFor([stopped] { return *stopped; }, 10000),
