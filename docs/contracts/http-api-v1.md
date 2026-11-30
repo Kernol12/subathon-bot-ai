@@ -173,15 +173,15 @@ schema test file holds the valid and invalid cases for every component.
 | A05 | Offer `["example.v9"]` only | 409/incompatible_version before any capability check |
 | A06 | Trusted preference list empty (api.v1 disabled), offer `["api.v1"]` | 409/incompatible_version; no partial support claim |
 | A07 | Response capabilities `["example.future.v1"]` received by a client | Valid shape; the client ignores the unknown entry |
-| A08 | Any request to `/api/v1/unknown` | 404/invalid_primitive, closed envelope |
+| A08 | Request to `/api/v1/unknown` that passes the admission phases before routing (reference §4 phases 1–2) | 404/invalid_primitive, closed envelope |
 | A09 | GET `/api/v1/negotiate` | 405/invalid_primitive, `Allow: POST` |
 | A10 | Body with a duplicate decoded key | 400/invalid_json; no map overwrite |
 | A11 | An extra or missing member, or a JSON-number identifier | 400/invalid_primitive |
 | A12 | Body over 4096 bytes, or an array of 17 entries | 413/resource_limit at the first excess (reference §4 phase 4), never a fitting prefix |
 | A13 | Present `X-Subathon-CSRF: 2` on public POST | 403/not_authorized |
 | A14 | Reference callers: POST `/api/reference/v1/negotiate`, GET `/api/reference/v1/timer` | Unchanged reference behaviour and package |
-| A15 | Command with a stale `expected_revision` (owning family defines the command) | 409/conflict; no current state disclosed |
-| A16 | Command whose commit outcome is unknown | 503/outcome_unknown; the client retries with the same `operation_id` |
+| A15 | Command with a stale `expected_revision` that the owning family answers with the closed CommonFailure | 409/conflict; that body discloses no current state. A stored-result retry or reviewed typed conflict detail follows the family contract (§5) |
+| A16 | Command whose commit outcome is unknown | 503/outcome_unknown; the client reports no confirmed failure, and any retry keeps the same `operation_id` |
 | A17 | Valid correlation `0a1b` on a failing request | Failure body `correlation_id` is `"0a1b"` |
 
 ## 8. Endpoint-family map
@@ -232,6 +232,7 @@ Required surfaces that are not api.v1 HTTP families:
 
 | Surface | Spec | Owner | Why not in api.v1 |
 | --- | --- | --- | --- |
+| Console issuance of the initial-owner setup code and of the owner-recovery reset | §10 | Server console (`issue_setup`, `issue_console_reset` in [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md)); network redemption is #974 and #975 | Host-only console issuer scope, never an HTTP route |
 | Backup restoration | §16 | Server console, while the server is stopped (#989 records it) | No running HTTP server |
 | Inbound provider webhooks | §2, §14 | Each integration task | Provider-defined bodies; outside the client OpenAPI document |
 | Live state and resynchronization | §2 | CONTRACT-007 [#159](https://github.com/Kernol12/subathon-bot-ai/issues/159) | Separately versioned WebSocket schemas |
