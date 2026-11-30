@@ -117,8 +117,9 @@ struct RetainedIntent {
     HistoryInterval interval;
     QByteArray local_date, zone_id, zone_basis;
     qint64 start{};
-    std::optional<QByteArray> continuation;
+    std::optional<QByteArray> continuation, gap;
     QualifiedCut upper;
+    Endpoint boundary{Endpoint::inclusive};
 };
 
 std::optional<RetainedIntent> decode_intent(QByteArrayView bytes) {
@@ -167,13 +168,13 @@ std::optional<RetainedIntent> decode_intent(QByteArrayView bytes) {
             intent.zone_basis = field();
             intent.start = qFromBigEndian<qint64>(take(8).data());
         } else {
-            (void)field(); // Gap.
+            intent.gap = field();
         }
         intent.continuation = optional();
         bytes = field();
         if (take(4) != QByteArrayView("CUT1"))
             return {};
-        (void)tag(endpoints);
+        intent.boundary = Endpoint(tag(endpoints));
         intent.upper.format = field();
         intent.upper.position_namespace = field();
         intent.upper.position = optional();
@@ -243,6 +244,15 @@ Status readback_authority(const ChainPtr &chain, Action action, const Scope &sco
         break;
     }
     return Status::unavailable;
+}
+
+// One candidate observation from the registered adapter; #780 qualifies its own.
+std::variant<CutObservation, Status> observe(const HistoryProfile &profile,
+                                             const CutRequest &request) {
+    auto observed = profile.snapshot->history.observe_cut(request);
+    if (const auto *failure = std::get_if<HistoryFailure>(&observed))
+        return cut_failure(*failure);
+    return std::get<CutObservation>(std::move(observed));
 }
 
 // --- Explicit import (r3 L48, 175 A F1). -------------------------------------------------
@@ -326,17 +336,22 @@ void run_import(const ChainPtr &chain, BeginHistory begin) {
                 }
                 const Selection current{selection.scope, source.fence, selection.profile};
                 const CutRequest selected{current, CutPurpose::import_upper, source.frontier};
-                // The adapter's own observation is the candidate echo; #780 observes again and
-                // qualifies its own invocation.
-                // Route authority is reacquired right before the candidate observation.
+                // The candidate echo is the retained cut on an exact retry, never a fresh
+                // reading (288.20); otherwise the adapter's own observation, which #780
+                // observes again and qualifies. Route authority is reacquired right before
+                // the candidate observation.
                 if (const auto access = readback_authority(chain, Action::import, selection.scope);
                     access != Status::committed) {
                     chain->refuse(access);
                     return;
                 }
-                const auto observed = profile->snapshot->history.observe_cut(selected);
-                if (const auto *failure = std::get_if<HistoryFailure>(&observed)) {
-                    chain->refuse(cut_failure(*failure));
+                std::variant<CutObservation, Status> observed =
+                    facts->retained
+                        ? std::variant<CutObservation, Status>{CutObservation{
+                              selected, facts->retained->upper, facts->retained->boundary}}
+                        : observe(*profile, selected);
+                if (const auto *status = std::get_if<Status>(&observed)) {
+                    chain->refuse(*status);
                     return;
                 }
                 const auto &echo = std::get<CutObservation>(observed);
@@ -466,6 +481,7 @@ struct PageFacts {
     std::optional<QByteArray> retained_page;
     // The current ordinal's page is already bound and not yet finalized.
     bool bound{};
+    QByteArray bound_page;
 };
 
 struct PageRun {
@@ -634,12 +650,14 @@ void page_route(const ChainPtr &chain, Page page) {
                     auto key = scope_values(scope);
                     key.append({page.request.operation, facts->next_ordinal});
                     const auto current = session.execute(
-                        {"SELECT p.outcome FROM main.subathon_intake_pages p JOIN "
+                        {"SELECT p.outcome,p.page FROM main.subathon_intake_pages p JOIN "
                          "main.subathon_intake_operations o USING(installation,operation_ref) "
                          "WHERE o.installation=? AND o.provider=? AND o.account=? AND o.stream=? "
                          "AND o.operation_ref=? AND p.ordinal=?",
                          key});
                     facts->bound = current.size() == 1 && current.front().front().toInt() == 0;
+                    if (facts->bound)
+                        facts->bound_page = current.front()[1].toByteArray();
                 }
                 if (page.request.ordinal < facts->next_ordinal) {
                     auto key = scope_values(scope);
@@ -728,6 +746,30 @@ void page_route(const ChainPtr &chain, Page page) {
                     chain->finish({replay.status == Status::committed ? Status::exact_replay
                                                                       : replay.status});
                     return;
+                }
+                if (facts->bound) {
+                    // A page bound in an earlier run resumes only with the same complete typed
+                    // submission as its retained qualification, under current Inspect
+                    // authority (288.20 exact repeat).
+                    if (const auto access =
+                            readback_authority(chain, Action::inspect, selection.scope);
+                        access != Status::committed) {
+                        chain->refuse(access);
+                        return;
+                    }
+                    const auto recovered =
+                        profile->reconstruct
+                            ? profile->reconstruct({binding, binding, facts->bound_page, {}})
+                            : std::nullopt;
+                    if (!within_page_bounds(page)) {
+                        chain->refuse(Status::limit_exceeded);
+                        return;
+                    }
+                    if (!recovered || !same_page(recovered->page, page) ||
+                        page_document(page, intent) != facts->bound_page) {
+                        chain->refuse(!recovered ? Status::unproved : Status::conflict);
+                        return;
+                    }
                 }
                 auto run = std::make_shared<PageRun>(PageRun{page, binding, {}, 0});
                 run->qualified =
@@ -967,20 +1009,42 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
 // --- Connection gap and its catch-up (r3 L49, 175 A L175-190, README C-8). --------------
 
 // Reads the selected source in a read-only turn, then continues on the owner thread.
+// With `key`, the same turn also reads that installation-wide operation: a same-scope
+// operation is disclosed only under current Inspect authority, and any other one is a
+// conflict.
 void with_source(const ChainPtr &chain, Action action,
-                 std::function<void(const SourceRow &)> next) {
+                 std::function<void(const SourceRow &, const std::optional<RetainedIntent> &)> next,
+                 std::optional<QByteArray> key = {}) {
     auto source = std::make_shared<std::optional<SourceRow>>();
     auto access = std::make_shared<Status>(Status::committed);
+    auto retained = std::make_shared<std::optional<RetainedIntent>>();
     chain->turn(
-        [chain, source, access, action](SqliteWorkContext context) -> QVariant {
+        [chain, source, access, action, key, retained](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
-            *access = readback_authority(chain, action, chain->selection.scope);
+            const auto &scope = chain->selection.scope;
+            *access = readback_authority(chain, action, scope);
             if (*access == Status::committed)
-                *source = read_source(session, chain->selection.scope);
+                *source = read_source(session, scope);
+            if (*access == Status::committed && key) {
+                const auto rows = session.execute(
+                    {"SELECT provider,account,stream,intent FROM main.subathon_intake_operations "
+                     "WHERE installation=? AND operation_ref=?",
+                     {scope.installation, *key}});
+                if (!rows.isEmpty()) {
+                    const auto &r = rows.front();
+                    if (r[0].toByteArray() != scope.provider ||
+                        r[1].toByteArray() != scope.account || r[2].toByteArray() != scope.stream)
+                        *access = Status::conflict;
+                    else if ((*access = readback_authority(chain, Action::inspect, scope)) ==
+                                 Status::committed &&
+                             !(*retained = decode_intent(r[3].toByteArray())))
+                        *access = Status::conflict;
+                }
+            }
             session.commit();
             return true;
         },
-        [chain, source, access, next = std::move(next)](SqliteWorkResult work) {
+        [chain, source, access, retained, next = std::move(next)](SqliteWorkResult work) {
             if (*access != Status::committed) {
                 chain->finish({*access}, std::move(work));
                 return;
@@ -989,23 +1053,14 @@ void with_source(const ChainPtr &chain, Action action,
                 chain->finish({Status::stale}, std::move(work));
                 return;
             }
-            chain->later([source, next] { next(**source); });
+            chain->later([source, retained, next] { next(**source, *retained); });
         });
-}
-
-// One candidate observation from the registered adapter; #780 qualifies its own.
-std::variant<CutObservation, Status> observe(const HistoryProfile &profile,
-                                             const CutRequest &request) {
-    auto observed = profile.snapshot->history.observe_cut(request);
-    if (const auto *failure = std::get_if<HistoryFailure>(&observed))
-        return cut_failure(*failure);
-    return std::get<CutObservation>(std::move(observed));
 }
 
 // OpenGap: G opens at the last contiguous live frontier. The owner selects G's upper with
 // its own gap-upper observation at the fence G produces (README C-8, #780 :753, :804-812).
 void gap_route(const ChainPtr &chain, OpenGap gap) {
-    with_source(chain, Action::gap, [chain, gap](const SourceRow &source) {
+    with_source(chain, Action::gap, [chain, gap](const SourceRow &source, const auto &) {
         const auto &scope = chain->selection.scope;
         const auto *profile = current_profile(chain, scope, source.fence.generation);
         const auto successor =
@@ -1058,58 +1113,71 @@ void catch_up_route(const ChainPtr &chain, BeginHistory begin) {
         chain->refuse(Status::invalid_input);
         return;
     }
-    with_source(chain, Action::catch_up, [chain, begin](const SourceRow &source) {
-        const auto &scope = chain->selection.scope;
-        const auto *profile = current_profile(chain, scope, source.fence.generation);
-        if (!profile) {
-            chain->refuse(Status::stale);
-            return;
-        }
-        const Selection current{scope, source.fence, chain->selection.profile};
-        const CutRequest selected{current, CutPurpose::gap_upper, source.frontier};
-        if (const auto access = readback_authority(chain, Action::catch_up, scope);
-            access != Status::committed) {
-            chain->refuse(access);
-            return;
-        }
-        const auto observed = observe(*profile, selected);
-        if (const auto *status = std::get_if<Status>(&observed)) {
-            chain->refuse(*status);
-            return;
-        }
-        const auto &echo = std::get<CutObservation>(observed);
-        const OperationIntent intent{scope,
-                                     begin.key,
-                                     source.fence.epoch,
-                                     source.fence.policy_revision,
-                                     source.fence.generation,
-                                     std::nullopt,
-                                     {},
-                                     {},
-                                     {},
-                                     0,
-                                     catch_up_interval,
-                                     echo.cut,
-                                     chain->selection.profile,
-                                     retained_authority,
-                                     retained_authority,
-                                     HistoryPurpose::catch_up,
-                                     begin.gap,
-                                     source.fence.revision};
-        if (const auto checked = detail::checked_operation_document(intent);
-            std::holds_alternative<HistoryStatus>(checked)) {
-            chain->refuse(history_status(std::get<HistoryStatus>(checked)));
-            return;
-        }
-        // G's retained before-fence is not stored (the gap row has no source revision), so
-        // the predecessor is revision - 1, the same identity #780 checks
-        // (source.fence.revision - 1 == predecessor.revision); no schema change here.
-        const Fence predecessor{source.fence.epoch, source.fence.revision - 1,
-                                source.fence.policy_revision, source.fence.generation};
-        chain->finish({begin_history_catch_up(chain->owner.writer, chain->owner.inputs, *profile,
-                                              {selected, intent, source.cursor, predecessor}, echo,
-                                              chain->owner.cut)});
-    });
+    with_source(
+        chain, Action::catch_up,
+        [chain, begin](const SourceRow &source, const std::optional<RetainedIntent> &retained) {
+            const auto &scope = chain->selection.scope;
+            const auto *profile = current_profile(chain, scope, source.fence.generation);
+            if (!profile) {
+                chain->refuse(Status::stale);
+                return;
+            }
+            const Selection current{scope, source.fence, chain->selection.profile};
+            const CutRequest selected{current, CutPurpose::gap_upper, source.frontier};
+            if (const auto access = readback_authority(chain, Action::catch_up, scope);
+                access != Status::committed) {
+                chain->refuse(access);
+                return;
+            }
+            // An exact retry compares its command with the retained intent and uses the
+            // retained cut as its echo, never a fresh reading (288.20); #780 then takes its
+            // retained path without a cut call.
+            if (retained &&
+                (retained->purpose != HistoryPurpose::catch_up || retained->gap != begin.gap)) {
+                chain->refuse(Status::conflict);
+                return;
+            }
+            const auto observed = retained ? std::variant<CutObservation, Status>{CutObservation{
+                                                 selected, retained->upper, retained->boundary}}
+                                           : observe(*profile, selected);
+            if (const auto *status = std::get_if<Status>(&observed)) {
+                chain->refuse(*status);
+                return;
+            }
+            const auto &echo = std::get<CutObservation>(observed);
+            const OperationIntent intent{scope,
+                                         begin.key,
+                                         source.fence.epoch,
+                                         source.fence.policy_revision,
+                                         source.fence.generation,
+                                         std::nullopt,
+                                         {},
+                                         {},
+                                         {},
+                                         0,
+                                         catch_up_interval,
+                                         echo.cut,
+                                         chain->selection.profile,
+                                         retained_authority,
+                                         retained_authority,
+                                         HistoryPurpose::catch_up,
+                                         begin.gap,
+                                         source.fence.revision};
+            if (const auto checked = detail::checked_operation_document(intent);
+                std::holds_alternative<HistoryStatus>(checked)) {
+                chain->refuse(history_status(std::get<HistoryStatus>(checked)));
+                return;
+            }
+            // G's retained before-fence is not stored (the gap row has no source revision), so
+            // the predecessor is revision - 1, the same identity #780 checks
+            // (source.fence.revision - 1 == predecessor.revision); no schema change here.
+            const Fence predecessor{source.fence.epoch, source.fence.revision - 1,
+                                    source.fence.policy_revision, source.fence.generation};
+            chain->finish({begin_history_catch_up(
+                chain->owner.writer, chain->owner.inputs, *profile,
+                {selected, intent, source.cursor, predecessor}, echo, chain->owner.cut)});
+        },
+        begin.key);
 }
 } // namespace
 
