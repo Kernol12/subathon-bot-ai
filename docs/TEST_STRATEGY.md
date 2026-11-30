@@ -121,9 +121,10 @@ separate reviewer.
 
 ## Repository-schema validation
 
-The [current contract](contracts/schema-validation-tool-v1.md) requires the actual
-OpenAPI 3.1.1 document, all 17 component targets with independent valid/invalid cases,
-all 23 existing manifest-bound positive examples, six Draft 2020-12 Scene and
+The [current contract](contracts/schema-validation-tool-v1.md) requires, for each
+registered HTTP package, the actual OpenAPI 3.1.1 document, every component target
+with independent valid/invalid cases and every manifest-bound positive example
+(reference: 17 targets, 23 examples; api.v1: 14 targets, 15 examples), six Draft 2020-12 Scene and
 common resources with 159 independent structural cases, and canonical proof/policy schemas. The `schema-validation-debug` Python suite runs real selected standards validators;
 its local passing checks do not replace selected-host CI or source review. The retired generic API/process harness remains historical
 evidence. No runtime authority, raw ingress or provider/platform support follows
