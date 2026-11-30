@@ -1,26 +1,24 @@
 # Twitch authorization state and flows, revision 1 draft
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, contract stage,
-[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r8; split under 333.19, slice
-under 333.21, credential changes under 333.22).
+[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r9; split under 333.19, slice
+under 333.21, credential changes under 333.22, writer outcomes under 333.23).
 
-- **Scope.** The state machine and flows for application setup and credential changes, and for the broadcaster and
-  bot grants.
-- **Not here.** The app-token lifecycle and optional sign-in are #965 (TWITCH-001b).
-- **Consumers.** TWITCH-002, TWITCH-003 and TWITCH-004 depend on §2.
-- **Related texts.** The PR body owns the public header, refusals and their mappings, authorize URL, projection,
-  budget, examples and gates. The persisted bytes are in [twitch-authorization-records-v1.md](twitch-authorization-records-v1.md).
-- **Evidence.** Every Twitch fact is *documented, not observed*. D1–D5 are cited as in the PR body §0.
+**Scope:** the state machine and flows for application setup, credential changes and the broadcaster and bot
+grants; the app-token lifecycle and optional sign-in are #965 (TWITCH-001b). **Consumers:** TWITCH-002, TWITCH-003
+and TWITCH-004 depend on §2. **Related texts:** the PR body owns the public header, refusals and their mappings,
+authorize URL, projection, budget, examples and gates; the persisted bytes are in
+[twitch-authorization-records-v1.md](twitch-authorization-records-v1.md). **Evidence:** every Twitch fact is
+*documented, not observed*; D1–D5 are cited as in the PR body §0.
 
 ## 1. Validation classifier
 
 The admission rule for a user access token, whether stored, exchanged or refreshed (D3 GET `/oauth2/validate`).
 The `expires_in` and `scope` fields of token responses are ignored.
 
-**Expectation:**
-- `client_id`: the application's.
-- `user_id`: either *stored* (equal to the grant's) or *any* (a String of 1–256 bytes, for a link).
-- `scopes`: an exact set (sorted, unique, each 1–128 bytes, at most 64).
+**Expectation:** `client_id` is the application's; `user_id` is either *stored* (equal to the grant's) or *any* (a
+String of 1–256 bytes, for a link); `scopes` is an exact set (sorted, unique, each 1–128 bytes, at most 64).
+Response fields not named in this contract are ignored and never mapped to a value.
 
 **Evaluation**, in this order; the first failure decides:
 
@@ -52,21 +50,18 @@ The `expires_in` and `scope` fields of token responses are ignored.
 - **`ended(role, g)`** fires on every exit from leasable and is final. The highest ended generation is kept for the
   process lifetime; a record at or below it is never leasable after any reload or validation, and at most it is
   `uncertain`.
-- **Recovery after `ended`.** Leasing resumes only at a newer generation from a confirmed refresh or link. If the
-  stored record is an unchanged `02`, `maintain` refreshes for g + 1 (§6). Any other record follows the load
-  rules of §5 and does not refresh.
+- **Recovery after `ended`.** Leasing resumes only at a newer generation from a confirmed refresh or link. The next
+  step follows the stored postimage (§3 reconciliation): only an ended `02` whose refresh token this process has
+  not sent (or proved `not_sent`) refreshes for g + 1.
 - **Expiry cutoff.** When the known current UTC reaches the confirmed expiry, or the current UTC becomes unknown,
   emit `ended(g)`. The role becomes `uncertain`, and once the clock is known the recovery above applies.
 - **Consumers** (TWITCH-002, TWITCH-003, TWITCH-004) end each session using g on `ended` or on a false
   `lease_current` (D3 "end all sessions that use the token").
 - **Waiting.** While a role's flow is in flight, acquisitions wait. They then receive the new generation if one
   committed, otherwise g if g is still leasable, otherwise `grant_unavailable`.
-- **`rejected`** (reason `01`) means one of three things:
-  - a documented refresh 401;
-  - an `invalid` validation without a successful refresh;
-  - a 200 validation that does not match the stored grant.
-
-  Operator text: "Twitch did not confirm this authorization".
+- **`rejected`** (reason `01`) means a documented refresh 401, an `invalid` validation without a successful
+  refresh, or a 200 validation that does not match the stored grant. Operator text: "Twitch did not confirm this
+  authorization".
 
 ## 3. Store units, writer outcomes, authority, cleanup and audit
 
@@ -77,62 +72,76 @@ The `expires_in` and `scope` fields of token responses are ignored.
 3. if a guard differs or the authority check fails, commit with no writes and return `stale` or `denied`;
 4. otherwise `stage_put` every write and commit.
 
-A committed unit's written slots hold its writes, and its guard-only slots still equal their guards, because the
-unit is atomic. No readback is needed. `GrantStore::load(slots)` is a read-only unit and maps its outcomes the
-same way.
+A clean committed unit's written slots hold its writes, and its guard-only slots still equal their guards, because
+the unit is atomic. No readback is needed.
 
-**Session-bound authority** (l.348; `session-resolution-v1.md`). Every management request carries the initiating
-session's `SessionBinding`: the installation reference and the session lookup digest from the authenticated
-request, plus its `session_ref`. A grant attempt records the binding of `begin_authorization`. In the unit:
-1. `resolve_current_account_session` resolves exactly that session, with `require_fresh` for configure (l.347,
-   l.353);
-2. its `session_ref` and account must equal the recorded ones;
-3. the §10 resolver must allow the operation and role for that account.
+**Loads.** `GrantStore::load(slots)` is a read-only unit. It returns the decoded records (a missing slot is
+#270 `CredentialMissing` in a clean committed unit), `load_failed`, or `writer_terminal`, mapped as below. A loaded
+credential is released only after clean committed completion (#270 `finish_credential_load`). `load_failed` is
+never read as a missing slot: the affected roles stay `uncertain`, and the load is retried by `maintain`.
 
-Any failure is `denied`. Another active session of the same account never substitutes. The thread pre-check
-(`AuthorityPort::current`, same binding) only avoids needless I/O. The binding is internal: it is never logged,
-returned or sent to Twitch.
+**Session-bound authority** (l.348; `session-resolution-v1.md`):
+- The host resolves each authenticated management request with `resolve_current_account_session`. It passes a
+  `SessionBinding` built from that trusted resolution: installation reference, lookup digest, `session_ref` and
+  the resolved `account_ref` (G-2).
+- A grant attempt records the binding of its `begin_authorization`.
+- In the unit, `resolve_current_account_session` resolves exactly that digest (with `require_fresh` for configure,
+  l.347, l.353). Its `session_ref` and account must equal the binding's, and the §10 resolver must allow the
+  operation and role for that account.
+- Any failure is `denied`. Another active session of the same account never substitutes, even when that session is
+  authorized.
+- The thread pre-check (`AuthorityPort::current`, same binding) only avoids needless I/O.
+- The binding is internal: it is never logged, returned or sent to Twitch.
 
-**Mapping of the shipped writer outcomes** to `StageResult`:
+**Writer outcomes** (writer outcome matrix; 333.23):
 
-| Writer outcome / work error | `StageResult` | Effect |
+| Writer completion | Result | Effect |
 | --- | --- | --- |
-| committed / none | the unit's logical result: `committed`, `stale` or `denied` | as returned |
-| committed / work_exception (after a confirmed COMMIT) | `committed` | the writes are durable; no replay |
-| not_started / busy, work_exception or missing_transaction | `not_started` | nothing ran; the writer is healthy |
-| rolled_back / any | `rolled_back` | nothing became durable; the writer is healthy |
-| not_started / writer_unavailable (queued behind terminal work) | `writer_unavailable` | store-unavailable; the unit never ran |
-| outcome_unknown / uncertain_outcome | `writer_terminal` | store-unavailable; the unit's effect is unknown |
+| committed / none, with the unit's logical result | `committed`, `stale` or `denied` (loads: the records) | as returned |
+| not_started / busy | `not_started` (loads: `load_failed`) | nothing ran; the writer is healthy |
+| rolled_back with a known rollback (not_committed, uncommitted, statement, constraint, budget or commit error) | `rolled_back` (loads: `load_failed`) | nothing became durable; the writer is healthy |
+| any other completion: committed/work_exception; not_started/work_exception, missing_transaction or writer_unavailable; any protocol-error completion; outcome_unknown; and a `shutting_down` admission refusal (no completion) | `writer_terminal` | store-unavailable (below) |
 
-**Management units** (setup, credential change, link, disconnect):
-- `stale`, `denied`, `not_started` and `rolled_back` refuse the request (`store_failed`, or `denied`) with nothing
-  written. They are never held or retried, and they release the single-flow admission at once.
-- Roles that ended on entry stay ended, and recovery follows §2.
+These rules apply equally to write, read-only and no-write units.
+
+**Management units** (setup, credential change, link, disconnect): `stale`, `denied`, `not_started` and
+`rolled_back` refuse the request (`store_failed`, or `denied`) with nothing written. They are never held or
+retried and release the single-flow admission at once; `stale` then reconciles the guarded slots (below); roles
+that ended on entry stay ended.
 
 **Service units** (a refresh result, a marker clear, `03` writes, the `04` rewrite):
-- `not_started` or `rolled_back` → held in memory, then re-staged with the same guards on each `maintain` turn while
+- `not_started` or `rolled_back` → held in memory and re-staged with the same guards on each `maintain` turn while
   the store is available. The affected role is `uncertain`, with `ended(g)` if it was leasable.
-- `stale` (first staging or re-stage) → drop the held candidate. Reload the role's slot and apply §5 to it, without
-  re-leasing an ended generation. The new token is cleaned up only under the rule below. Admission is released
-  once nothing is held.
+- `stale` (first staging or re-stage) → drop the held candidate, reconcile, and release admission once nothing is
+  held.
 
-**Store-unavailable** follows `writer_unavailable`, `writer_terminal`, or either one at `start()` or any load (the
-writer outcome matrix and WT09):
-- every leasable role gets `ended(g)` and is `uncertain`;
-- management and callback calls refuse `store_failed`, and leases refuse `grant_unavailable`;
-- no provider request is sent, held tokens are erased without a revoke, and attempts and held units are dropped.
+**Reconciliation by postimage.** After `stale`, reload the affected slots; a `load_failed` leaves the role
+`uncertain` and retries. Then classify each actual postimage:
 
-Recovery is only by restarting the process (the host lifecycle), after which §5 applies to whatever committed.
+| Postimage | Result and next step |
+| --- | --- |
+| missing or `01` | `absent` |
+| `03` | `reauthorization_required` with its stored reason |
+| `04` | as a loaded `04`: never sent; stage V11's `03`{refresh_uncertain} at g + 1 |
+| `02` above the ended watermark | validate as at `start()` (§5) |
+| `02` at or below it | `uncertain`, never leased. If this process sent a refresh for that generation that did not end `not_sent` → `03`{refresh_uncertain} at g + 1; otherwise refresh for g + 1 |
 
-**Token cleanup.** A token obtained but not installed is revoked best-effort only after a fresh `load` returns
-`committed` and shows that no stored grant record holds it. It is never revoked while store-unavailable, or when a
-slot is `credential_unreadable`.
+A new token from the dropped candidate is cleaned up only under the rule below.
 
-**Audit** (l.349; PR body §2):
-- `AuditFact{commit: confirmed}` after a management unit returns `committed`;
-- `AuditFact{commit: unknown}` after a management unit returns `writer_terminal`;
-- nothing for `stale`, `denied`, `not_started`, `rolled_back` or `writer_unavailable` (that unit never ran), or for
-  refused work.
+**Store-unavailable** follows any `writer_terminal`, whether from a stage or a load, and including at `start()`.
+Every leasable role gets `ended(g)` and is `uncertain`. Callbacks and management calls refuse `store_failed`, and
+leases refuse `grant_unavailable`. No provider request is sent. Held tokens are erased without a revoke, and
+attempts and held units are dropped. No loaded credential is released, and no audit fact is emitted for the unit.
+
+Recovery is only by restarting the process (the host lifecycle). The restart re-derives state from storage under
+§5: a COMMIT that landed is read back, never replayed or invented.
+
+**Token cleanup.** A token obtained but not installed is revoked best-effort only after a clean `load` shows that
+no stored grant record holds it. It is never revoked after `load_failed`, while store-unavailable, or when a slot
+is `credential_unreadable`.
+
+**Audit** (l.349; PR body §2): one `AuditFact` only after a management unit returns a clean `committed`. There is
+none for `stale`, `denied`, `not_started`, `rolled_back` or `writer_terminal` (333.23), or for refused work.
 
 ## 4. Setup and credential changes (333.22)
 
@@ -140,18 +149,15 @@ slot is `credential_unreadable`.
   `submit_application` and `begin_authorization` refuse `callback_unconfigured`. D1 states no redirect-URL rules,
   so none are checked.
 - **Single-flow admission.** A management flow refuses `store_failed` before any I/O while another flow is in
-  flight, while a service unit is held, or while store-unavailable. Callbacks are admitted the same way (§7).
+  flight, while a service unit is held, or while store-unavailable. Callbacks are admitted by §7 steps 3 and 5.
 
 **Probe.** Every submission first runs one probe of the submitted pair (spec l.486):
 1. **Client credentials** with the submitted pair (D2). A 200 must have a JSON object body with `access_token` a
    String of 1–4096 bytes; other fields are ignored. A missing, empty, mistyped or oversized token, or a non-object
    body, → `provider_unclassified` with no validate request.
-2. **Validate that token** with §1's order and the setup expectation:
-   - `client_id` equals the submitted one;
-   - `user_id` and `login` are null;
-   - `scopes` must be present and of type String[] (each element a String). Element bounds, duplicates and
-     contents are not checked;
-   - `expires_in` and the clock rules apply.
+2. **Validate that token** with §1's order and the setup expectation: `client_id` equals the submitted one;
+   `user_id` and `login` are null; `scopes` is present and of type String[] (each element a String), with no element
+   bound, duplicate or content check; `expires_in` and the clock rules apply.
 3. **Discard the token.** It is erased, never stored or leased, and not revoked. Keeping an app token is #965.
 
 **Probe failures** write nothing and refuse as mapped in PR body §4 (probe mapping).
@@ -161,7 +167,7 @@ authority checked using fresh authentication. Once `committed`: `validated`, and
 
 **Credential change** (333.22, replacing 333.6 and 333.20). This covers a new client ID, or a new secret for the
 same client ID.
-1. After the probe, emit `ended(g)` for each leasable grant; those roles are `uncertain`.
+1. After the probe and before the write, emit `ended(g)` for each leasable grant; those roles are `uncertain`.
 2. One unit, guarded by the application slot and both grant slots at their exact bytes, writes:
    - the new application record;
    - every grant in `02` or `03` → `03`{application_changed} at g + 1.
@@ -177,7 +183,8 @@ nothing. As a defence on load, a grant whose `client_id` differs from the stored
 ## 5. Load and validation
 
 At `start()`:
-- a load that returns `writer_unavailable` or `writer_terminal` means store-unavailable (§3);
+- a load that returns `writer_terminal` means store-unavailable (§3);
+- a `load_failed` leaves every role `uncertain` and is retried, and is never read as a missing slot;
 - otherwise every loaded grant is `uncertain` (no lease) until it is classified.
 
 | Stored | Rule |
@@ -187,8 +194,9 @@ At `start()`:
 | `04` | `uncertain`; stage `03`{refresh_uncertain} at g + 1 (V11). Once committed, `reauthorization_required{refresh_uncertain}` |
 | `02` | validate. `valid` → `healthy`; `invalid` → refresh (401 trigger); `mismatch` → `03`{rejected} at g + 1; `unavailable` → stays `uncertain`, retried by `maintain` |
 
-Validation also runs hourly for each leasable grant (D3), and at once on `report_rejected(role, g)` for the
-current g (a stale g is ignored):
+Validation also runs hourly for each leasable grant (D3), and at once on `report_rejected(role, g)`. A report
+counts only when g is the current, leasable generation of a stored `02` with no unit held for that role. Every
+other report is ignored: a stale g, a loaded `04`, a pending `04` rewrite or a held unit.
 
 | Result | Hourly | After `report_rejected` (a consumer saw a 401) |
 | --- | --- | --- |
@@ -207,8 +215,8 @@ Every refresh in this revision is an ordinary refresh; 333.22 removed the rotati
 
 1. **Marker.** Stage `04` at g, guarded by the exact current `02` bytes.
    - `not_started` or `rolled_back` write nothing: g is unchanged and stays leasable, and `maintain` retries.
-   - `stale` → reload and apply §5.
-   - `writer_unavailable` or `writer_terminal` → §3. On disk the slot is then `02`@g if the marker did not commit
+   - `stale` → reconcile (§3).
+   - `writer_terminal` → §3. On disk the slot is then `02`@g if the marker did not commit
      (validated normally after a restart) or `04`@g if it did (never sent, V11).
 2. **Send** the URL-encoded refresh token once (D4), only after the marker committed. A `04` found on load is never
    sent (records file).
@@ -228,48 +236,48 @@ Every refresh in this revision is an ordinary refresh; 333.22 removed the rotati
 
 ## 7. Attempts and callbacks
 
-**Attempts.**
-- They live in memory, at most one per role; a new `begin_authorization` supersedes the old one.
-- TTL is 600000 ms elapsed (333.8); an unknown elapsed time expires the attempt.
-- State is 32 random bytes, base64url, single-use.
-- Each attempt records the `SessionBinding`, operation, role, `AuthorizationIntent`, the requested `ScopeSet`, the
-  exact `redirect_uri` it sent, and the application's `client_id` at begin.
-- Grant attempts are not bound to a browser, because the desktop's system browser holds no application session
-  (l.484). Remaining risk: a leaked authorize URL can link an attacker's account while the role is absent or under
-  `replace_account`. The linked login is shown, and the identity and session checks apply.
+**Attempts** live in memory, at most one per role (a new `begin_authorization` supersedes the old one), with a TTL
+of 600000 ms elapsed (333.8; an unknown elapsed time expires the attempt). State is 32 random bytes, base64url,
+single-use. Each attempt records the `SessionBinding`, operation, role, `AuthorizationIntent`, the requested
+`ScopeSet`, the exact `redirect_uri` it sent, and the application's `client_id` at begin. Grant attempts are not
+bound to a browser, because the desktop's system browser holds no application session (l.484). Remaining risk: a
+leaked authorize URL can link an attacker's account while the role is absent or under `replace_account`; the
+linked login is shown, and the identity and session checks apply.
 
 **`complete_callback` order:**
 1. bounds;
 2. parse (`code`, `scope`, `state`, `error`, `error_description`);
-3. a missing `state`, or one matching no pending attempt → `unknown_state`: nothing consumed, no exchange (D2);
-4. admission: while another flow is in flight, a service unit is held, or store-unavailable → `store_failed`. The
-   attempt is not consumed and stays usable until its TTL; no exchange request and no write;
-5. consume the attempt;
-6. TTL (`attempt_expired`);
-7. `error` or a missing `code` → `authorization_not_completed` (uninterpreted, no I/O);
-8. the application's current `client_id` must equal the recorded one, else `stale_application` (no exchange);
-9. `AuthorityPort::current` pre-check with the recorded binding, else `denied` (no exchange);
-10. exchange with the recorded `redirect_uri` (D2);
-11. admit the pair: a 200 must carry an access token and a refresh token, each 1–4096 bytes, else
+3. store-unavailable → `store_failed` for every callback, whatever its state (attempts were already dropped); no
+   exchange and no write;
+4. a missing `state`, or one matching no pending attempt → `unknown_state`: nothing consumed, no exchange (D2);
+5. busy admission: while another flow is in flight or a service unit is held → `store_failed`. The attempt is not
+   consumed and stays usable until its TTL; no exchange request and no write;
+6. consume the attempt;
+7. TTL (`attempt_expired`);
+8. `error` or a missing `code` → `authorization_not_completed` (uninterpreted, no I/O);
+9. the application's current `client_id` must equal the recorded one, else `stale_application` (no exchange);
+10. `AuthorityPort::current` pre-check with the recorded binding, else `denied` (no exchange);
+11. exchange with the recorded `redirect_uri` (D2);
+12. admit the pair: a 200 must carry an access token and a refresh token, each 1–4096 bytes, else
     `provider_unclassified` (non-200 statuses map as below). An access token from an incomplete pair is cleaned up;
-12. validate (*any* `user_id`, the recorded `ScopeSet`);
-13. for the recorded intent `link`, an existing grant's `user_id` must be unchanged (`account_changed`);
-14. the `user_id` must differ from the other role's stored `user_id` in `02`, `03` or `04` (`bot_is_broadcaster`,
+13. validate (*any* `user_id`, the recorded `ScopeSet`);
+14. for the recorded intent `link`, an existing grant's `user_id` must be unchanged (`account_changed`);
+15. the `user_id` must differ from the other role's stored `user_id` in `02`, `03` or `04` (`bot_is_broadcaster`,
     l.381, 333.4);
-15. stage one management unit:
+16. stage one management unit:
     - guards: the target slot, the other role's slot and the application slot, each at the exact bytes read in
-      steps 8 and 14;
+      steps 9 and 15;
     - write: `02` at g + 1;
     - authority resolved from the recorded binding (§3);
-16. once committed: `healthy` g + 1 with the linked `login`, and audit.
+17. once committed: `healthy` g + 1 with the linked `login`, and audit.
 
 **Validation and exchange results** refuse as mapped in PR body §4 (callback mapping).
 
 **Unit results after the exchange:**
-- `stale`, `not_started` and `rolled_back` refuse `store_failed`; `denied` refuses `denied`. All four clean up the
-  new token.
-- `writer_unavailable` refuses `store_failed` with no audit and no revoke.
-- `writer_terminal` refuses `store_failed`, emits an `unknown` audit and sends no revoke.
+- `stale`, `not_started` and `rolled_back` refuse `store_failed`, and `denied` refuses `denied`. All four clean up
+  the new token under the rule in §3; `stale` also reconciles.
+- `writer_terminal` refuses `store_failed`, emits no audit and sends no revoke. A restart reads back whatever
+  committed.
 
 ## 8. Disconnect
 
@@ -282,9 +290,10 @@ Every refresh in this revision is an ordinary refresh; 333.22 removed the rotati
 5. The refresh-token effect is always `unconfirmed`: neither D3 nor D5 states one. The UI tells the streamer to
    remove the app's access on Twitch.
 
-- **`stale`, `denied`, `not_started` or `rolled_back`.** Nothing is written and nothing revoked, and g stays ended.
-  An unchanged `02` refreshes for g + 1. Under `stale`, the slot is reloaded and §5 applies.
-- **`writer_unavailable` or `writer_terminal`.** No revoke is sent; only `writer_terminal` emits an `unknown`
-  audit. After a restart the role is `absent` if the unit committed, otherwise as loaded.
+- **`denied`, `not_started` or `rolled_back`.** Nothing is written and nothing revoked, and g stays ended. The
+  unchanged `02` refreshes for g + 1, under the §3 reconciliation rule for an ended `02`.
+- **`stale`.** Nothing is revoked, and the slot is reconciled by its actual postimage (§3).
+- **`writer_terminal`.** No revoke and no audit. After a restart the role is `absent` if the unit committed,
+  otherwise as loaded.
 - **Stop after the commit, before the revoke.** This installation sent no revoke request; whether Twitch still
   accepts the token is unknown. D3 says a token "can" become invalid.
