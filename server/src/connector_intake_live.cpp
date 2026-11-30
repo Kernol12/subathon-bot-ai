@@ -852,12 +852,13 @@ void run_inspect(const ChainPtr &chain, Inspect inspect) {
                             return {};
                         const auto credited = [&](ApplicationComponentKind kind) {
                             const auto sum = session.execute(
-                                {"SELECT total(c.units) FROM main.subathon_app_components c "
+                                {"SELECT coalesce(sum(c.units),0) FROM "
+                                 "main.subathon_app_components c "
                                  "JOIN main.subathon_app_operations o "
                                  "USING(operation_scope,operation_ref) WHERE o.receipt_id=? AND "
                                  "c.component_kind=?",
                                  {rows.front()[0], int(kind)}});
-                            return qint64(sum.front().front().toDouble());
+                            return sum.front().front().toLongLong();
                         };
                         const auto evidence = core::PaymentEvidence(rows.front()[1].toInt());
                         return IntakeProjection{*entry->contribution,
