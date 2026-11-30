@@ -1,6 +1,6 @@
-# Guarded SQLite successor catalog — revision 1 (r2)
+# Guarded SQLite successor catalog — revision 1 (r3)
 
-STORAGE-035 [#943](https://github.com/Kernol12/subathon-bot-ai/issues/943), Tier A (migrations, the single writer, writer lifecycle). Origin: advisor decisions 872.4, 872.13 and 872.14 on [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), and 943.1–943.2 on #943. This contract reuses the reviewed Correction 02 text of PR [#941](https://github.com/Kernol12/subathon-bot-ai/pull/941) at `d0757603` (02.1, 02.7, 02.9; file SHA-256 `0e93a86d…a7d0`). It resolves the Codex verification blockers V872-1 and V872-2 and nit R872-10. Every change to the reused text is numbered under Corrections (§11), and every change since r1 under §14. Line references are to main `d1155019`; they equal the lines #941 cited at `26dc092e`.
+STORAGE-035 [#943](https://github.com/Kernol12/subathon-bot-ai/issues/943), Tier A (migrations, the single writer, writer lifecycle). Origin: advisor decisions 872.4, 872.13 and 872.14 on [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), and 943.1–943.3 on #943. This contract reuses the reviewed Correction 02 text of PR [#941](https://github.com/Kernol12/subathon-bot-ai/pull/941) at `d0757603` (02.1, 02.7, 02.9; file SHA-256 `0e93a86d…a7d0`). It resolves the Codex verification blockers V872-1 and V872-2 and nit R872-10. Every change to the reused text is numbered under Corrections (§11), and every change since r1 under §14. Line references are to main `d1155019`; they equal the lines #941 cited at `26dc092e`.
 
 ## 1. Scope and ownership
 
@@ -22,7 +22,7 @@ struct SealedSuccessorLimits { MigrationLimits migration; SuccessorAllowance all
 struct SuccessorCatalog { std::span<const SuccessorEntry> entries; SealedSuccessorLimits sealed; };
 // Sealed literals only (sqlite_successor_entries.cpp). A step appends one entry and re-seals `sealed`.
 [[nodiscard]] const SuccessorCatalog &sqlite_successor_catalog() noexcept;
-// Cheap literal checks for recognition (L4): versions, IDs and the prefix chain over literal digests.
+// Defined in sqlite_successor_entries.cpp next to the literals (L4); compile runs it first.
 [[nodiscard]] bool check_successor_literals(const SuccessorCatalog &) noexcept;
 
 struct CompiledSuccessorCatalog {
@@ -40,8 +40,8 @@ compile_successor_catalog(const SuccessorCatalog &);
 // Production entry: {invalid_options, resource_limit} before any other check, fence or SQL.
 [[nodiscard]] MigrationAdmission enqueue_successor_advance(SqliteWriter &, V23Cancellation,
                                                            SqliteMigrationRunner::Completion);
-// Remaining session counters, read like IntakeRecoveryWriterAccess::remaining.
-struct SuccessorMeterReading { qsizetype statements, bindings, rows, values; };
+// Remaining session counters, read like IntakeRecoveryWriterAccess::remaining, plus the session width.
+struct SuccessorMeterReading { qsizetype statements, bindings, rows, values, statement_utf8_bytes; };
 namespace testing { class SuccessorAdvanceFixture; }
 class SuccessorAdvanceAccess final {   // the only real admission; reached from tests only
     static MigrationAdmission enqueue(SqliteWriter &, V23Cancellation, SqliteMigrationRunner::Completion,
@@ -57,10 +57,10 @@ The completion receives the runner's ordinary `MigrationResult` (`sqlite_migrati
 
 ## 3. The list and its compilation [872.4; 02.4]
 
-- **L1 — shape and order.** Entries are additive. Versions are consecutive from 24. Each projection is the full catalog projection. Each prefix is SHA-256 of all earlier raw step digests (v1–v23, then earlier entries) followed by the entry's own digest. No `kind` field.
+- **L1 — shape and order.** Entries are additive. Versions are consecutive from 24. Each projection is the full catalog projection. Each prefix is SHA-256 of all earlier raw step digests (v1–v23, then earlier entries) followed by the entry's own digest. No `kind` field. The ID prefix `fixture-` is reserved for the test fixture list, and no real entry may use it (943.2 (3) as refined by 943.3).
 - **L2 — placement.** A step binds "next free after the current head" when it gets the migration slot (872.3, 776.1). Its entry version is the highest version in the list on `main` plus one, appended last. There are no reserved versions or gaps. A test fake (#776 `FakeSuccessorCatalog`) places its entry by the same rule, and any difference goes to the advisor (776.42, 776.46).
-- **L3 — recompute and compare.** `compile_successor_catalog` starts from `compile_v23()`'s v1–v23 result (`sqlite_v23_rebuild.cpp:43–84`). For each entry it recomputes the digest with `migration_content_sha256` and compares it with the literal digest, and it compares the running prefix with the literal prefix. Then it computes the four `MigrationLimits` (§4) and the allowance (§5) and compares each with `sealed`. Finally it runs runner preflight (`sqlite_migrations.cpp:61–118`, exposed privately) on the compiled manifest with those limits.
-- **L4 — refusal.** The whole list refuses with `invalid_manifest` on any mismatch, a failed preflight, an allowance above a cap or a v1–v23 failure. These are runtime typed refusals at first use; no compile-time refusal is claimed. A refused compilation refuses the advance at admission. Writer recognition does not compile. It uses `check_successor_literals` (L6): consecutive versions from 24, valid IDs unique against v1–v23, and the prefix chain over the literal digests. If that check fails, recognition refuses `invalid_manifest`, but only where it would use the expected chain, after the `LIMIT 22` count (`sqlite_writer.cpp:529–535`). Stores that recognition leaves earlier are unchanged.
+- **L3 — recompute and compare.** `compile_successor_catalog` first runs `check_successor_literals`, then starts from `compile_v23()`'s v1–v23 result (`sqlite_v23_rebuild.cpp:43–84`). For each entry it recomputes the digest with `migration_content_sha256` and compares it with the literal digest, and it compares the running prefix with the literal prefix. Then it computes the four `MigrationLimits` (§4) and the allowance (§5) and compares each with `sealed`. Finally it runs runner preflight (`sqlite_migrations.cpp:61–118`, exposed privately) on the compiled manifest with those limits.
+- **L4 — refusal.** The whole list refuses with `invalid_manifest` on any mismatch, a failed preflight, an allowance above a cap or a v1–v23 failure. These are runtime typed refusals at first use; no compile-time refusal is claimed. A refused compilation refuses the advance at admission. Writer recognition does not compile. It uses `check_successor_literals` (L6), which is defined in the leaf `sqlite_successor_entries.cpp`. The check covers consecutive versions from 24; IDs valid under preflight's own predicate (`valid_id(id, 128)`, `sqlite_catalog_inspection.cpp:94–101`) and unique against v1–v23 and each other; the prefix chain over the literal digests; and the reserved prefix. Built without `SUBATHON_SUCCESSOR_FIXTURE_CATALOG`, it refuses any `fixture-` ID. Built with the macro (only in the fixture executable, B2), it requires the `fixture-` prefix. The check is a strict subset of compilation, so the two cannot disagree in the accepting direction. If that check fails, recognition refuses `invalid_manifest`, but only where it would use the expected chain, after the `LIMIT 22` count (`sqlite_writer.cpp:529–535`). Stores that recognition leaves earlier are unchanged.
 - **L5 — exact capability sets [C4].** Recognized heads are exactly {22, 23} plus each entry version. Admitted advance heads are exactly {23} plus each entry version. Consumers keep exact literal sets next to themselves, never ranges or `>=`. `verified_v22`/`verified_v23` and #867's `routed_successor` stay unchanged. This task adds no witness for an entry head. Each entry adds its own exact witness and its #867 routing term in its own change (#867 EP2; EP4 is not triggered).
 - **L6 — recognition.** `inspect_writer_catalog`'s expected chain (`sqlite_writer.cpp:540–567`) appends each entry's literal ID, literal digest and projection. Recognition keeps its literal-digest path, which skips recompute and preflight. Its only new dependency is the literals leaf, and the literal check runs once per process: about 24 × 32 bytes of hashing at merge. When the check passes, open behaviour at merge is unchanged. `open()` keeps its consumed recognition charge for `recognition_charge`, which only the testing friend reads. The caps stay 12/187/1322 and 634/7334/693858. An entry whose recognition charge would exceed a cap raises it in its own reviewed change (#941 M8 precedent).
 
@@ -90,7 +90,7 @@ A successful inspection at head h costs 6 statements and `P_h + h + 3` rows: the
 
 From h to h+1 the charge falls by `P_h − 1` rows, by `|statements_{h+1}| + 2` statements, and by the bytes of the `P_h` schema rows less one history row. Each of these is positive for any real catalog, so every maximum is at h = 23. As a cross-check, #872 alone gives 941 rows (730.3), within the 1,024-row default, and 1,052,097 B, above the 1,048,576 B default. Only the bytes need the allowance there.
 
-**At merge (verify-only at v23):** statements 12, width 183 (the history query), rows 640 = 2 × 320, and value bytes 700,312 = 2 × 350,156. These were derived independently from the sealed v23 projection and the v1–v23 IDs. The 350,156 B per inspection equals #941 M8's reviewed v24 pass (352,983 − 104 pre-query bytes − 2,723 for v24).
+**At merge (verify-only at v23):** statements 12, width 187 (the schema query, `sqlite_catalog_inspection.cpp:244–246`; the history query is 183 and the header query 166), rows 640 = 2 × 320, and value bytes 700,312 = 2 × 350,156. These were derived independently from the sealed v23 projection and the v1–v23 IDs. The 350,156 B per inspection equals #941 M8's reviewed v24 pass (352,983 − 104 pre-query bytes − 2,723 for v24).
 
 **Caps (943.1).** Statements 256, width 65,536, rows 4,096 and value bytes 4,194,304. These are four times the default `StorageLimits` counts and value bytes, and the default width (`sqlite_writer.hpp:42–49`). They are stated against the writer's own validated maxima. `valid_limits` (`sqlite_writer.cpp:346–350`) only requires each field to be greater than 0. The only lower writer cap, `min(statement_utf8_bytes, 65536)` (`:708`), applies to Review sessions and equals the width cap. So no writer maximum is lower, and the writer does not change. A computed allowance above a cap refuses the list (L4). At about 1,118 B per charged row, the caps hold about nine #872-sized entries above v23. A composition-constraint line is on #294.
 
@@ -98,10 +98,10 @@ From h to h+1 the charge falls by `P_h − 1` rows, by `|statements_{h+1}| + 2` 
 
 - **A1 — path [02.1].** The advance runs in the existing runner body (`sqlite_migrations.cpp:238–299`) under a **successor guard** that is separate from the clock guard (`RequestState::guard`, `:146–155`). The compiled manifest replaces any supplied manifest; a caller supplies none. Statements run through the compiled-SQL path (`:356–362`, `sqlite_writer.cpp:897–906`). Caller manifests above v22 stay refused before validation or SQL (`sqlite_migrations.cpp:509–517`, R4).
 - **A2 — no clock-only steps [02.7].** The successor guard skips the clock predecessor inspection and its ledger (`:307–333`) and the empty-checkpoint check (`post_empty`, `:23–25`, `:274–275`). It never calls `verified_advance` (`:277–278`), so `execute_work` never sets the literal `{22, none}` (`sqlite_writer.cpp:1210–1217`). Populated stores keep every row byte for byte, clock rows included.
-- **A3 — one head comparison, before any statement or bootstrap.** The first act after `begin()` is `inspect_store` with the compiled manifest, which gives the in-transaction head. It must equal the head recognized at admission (§7). Otherwise the advance refuses before any statement, schema read, append or `bootstrap()` (`:252–253`): `unsupported_version` when the in-transaction head is below 23 (0 included), and `catalog_mismatch` otherwise. The guard sets its **drift flag** and the session rolls back (§8). When the heads are equal, the advance applies every entry above the head in version order, and applies nothing at N.
-- **A4 — history append (V872-1).** After each entry's statements and schema check, a private, metered append writes the history row. The key-restricted function `append_successor_history(CompiledMigrationSqlKey, ticket, ordinal)` reads the version, ID and sealed digest from the compiled list itself, so it takes no caller-chosen values. Ordinals within one session must be strictly increasing from the admitted head + 1, or it fails with `protocol_error`. It composes the literal statement as `sqlite_v23_rebuild.cpp:589–593` does: `INSERT INTO main.subathon_migration_history(version,migration_id,content_sha256) VALUES (<v>,'<id>',X'<hex>')`, with no bindings. It is charged through `execute_metered` to the session allowance. It is accepted only on a session that the writer created for a successor pending entry. Under that guard, the runner's ordinary insert at `:264–267` is not used. Ordinary policy is unchanged: `allowed_writer_sql`, `allowed_governing_sql` (`sqlite_writer.cpp:294–343`), `SqliteWorkState::execute` (`:683–689`) and `valid_batch` (`:352–366`). The same text submitted as ordinary work or as a batch still refuses. Each applied entry appends exactly one row, in version order.
+- **A3 — one head comparison, before any statement or bootstrap.** The first act after `begin()` is `inspect_store` with the compiled manifest, which gives the in-transaction head. It must equal the head recognized at admission (§7). Otherwise the advance refuses before any statement, schema read, append or `bootstrap()` (`:252–253`): `unsupported_version` when the in-transaction head is below 23 (0 included), and `catalog_mismatch` otherwise. The guard sets its **drift flag** and the session rolls back (§8). The drift flag is also set when this first inspection throws a catalog-content refusal: `foreign_store`, `catalog_mismatch`, `unsupported_catalog_format`, `unsupported_version`, `unsupported_encoding`, `schema_mismatch` or `integrity_failed`. It is not set for a work error (`busy`, `resource_limit`, `uncertain_outcome`, `writer_unavailable`, `inspection_failed`, `sql_failure`), because a work error is no evidence that the file changed. When the heads are equal, the advance applies every entry above the head in version order, and applies nothing at N.
+- **A4 — history append (V872-1).** After each entry's statements and schema check, a private, metered append writes the history row. The key-restricted function `append_successor_history(CompiledMigrationSqlKey, ticket, ordinal)` reads the version, ID and sealed digest from the compiled list itself, so it takes no caller-chosen values. The ordinal must be the version of the entry whose statements and schema check have just completed (h + 1, h + 2, … ≤ N), and each version is appended once. Anything else fails with `protocol_error`. It composes the literal statement as `sqlite_v23_rebuild.cpp:589–593` does: `INSERT INTO main.subathon_migration_history(version,migration_id,content_sha256) VALUES (<v>,'<id>',X'<hex>')`, with no bindings. It is charged through `execute_metered` to the session allowance. It is accepted only on a session that the writer created for a successor pending entry. Under that guard, the runner's ordinary insert at `:264–267` is not used. Ordinary policy is unchanged: `allowed_writer_sql`, `allowed_governing_sql` (`sqlite_writer.cpp:294–343`), `SqliteWorkState::execute` (`:683–689`) and `valid_batch` (`:352–366`). The same text submitted as ordinary work or as a batch still refuses. Each applied entry appends exactly one row, in version order.
 - **A5 — final check.** The final `inspect_store` must equal N (`:272–273`), or the advance refuses `catalog_mismatch` and rolls back. If at least one entry was applied, the guard then sets its **applied flag** before `commit()`.
-- **A6 — cancellation and meter reading.** The caller's `V23Cancellation` probe runs at the runner's existing checkpoints (`:240`, `:257`, `:262`, `:276`), and cancellation rolls back. Only through the testing friend, `at_before_commit` receives the session's remaining counters at `before_commit`. Commit charges nothing (`run_control`), so that reading is final.
+- **A6 — cancellation and meter reading.** The caller's `V23Cancellation` probe runs at the runner's existing checkpoints (`:240`, `:257`, `:262`, `:276`), and cancellation rolls back. Only through the testing friend, `at_before_commit` receives the session's remaining counters and its `statement_utf8_bytes` limit at `before_commit`. Commit charges nothing (`run_control`), so that reading is final.
 
 ## 7. Admission and the successor fence [02.9; V872-2]
 
@@ -132,7 +132,7 @@ The disposition runs in `dispatch` after `execute_work` returns and before the c
 | Committed, no error, value present, applied flag unset (verify-only at N) | Stays open; `catalog_` unchanged; no reopen is needed [R872-10] |
 | Committed with an error or without a value (either flag state) | `stopping_ = true` and `close()`, as at `:1213–1215` |
 | Outcome unknown | The existing `make_unknown` → `fail_close_` stop-and-close (`:842–851`, `:1196–1199`) |
-| Rolled back with the drift flag set (A3 mismatch) | `close()` without `stopping_`, so the owner's reopen re-authenticates the changed file and no session sees the stale head |
+| Rolled back with the drift flag set (A3) | `close()` without `stopping_`, so the owner's reopen re-authenticates the changed file and no session sees the stale head |
 | Other rollback, or not started | Stays open at its authenticated pre-advance head |
 
 The writer never holds a head that open-time recognition did not produce. The advance changes `catalog_` only through `close()` (`catalog_ = {}`, `:1126`) and the reopen.
@@ -144,8 +144,13 @@ The writer never holds a head that open-time recognition did not produce. The ad
 **Build and fixture list [943.2].**
 - **B1.** The production literals live in a leaf target, `subathon_sqlite_successor_entries` (`src/sqlite_successor_entries.cpp`), which `subathon_sqlite_writer` links privately, as it links `subathon_sqlite_v23_step` (`server/CMakeLists.txt:109–124`). The compiler and the entry points live in `subathon_sqlite_successor_advance` (EXCLUDE_FROM_ALL, `src/sqlite_successor_catalog.cpp`), which links the v23 rebuild and migration targets.
 - **B2.** The fixture list is `tests/qt/storage_035/successor_fixture_entries.inc`. It holds two synthetic additive entries (fixture tables, IDs `fixture-successor-a-v1` and `fixture-successor-b-v1`). When `SUBATHON_SUCCESSOR_FIXTURE_CATALOG` is defined, `sqlite_successor_entries.cpp` includes the fixture list in place of its production literals, following `sqlite_v23_rebuild.cpp:12–14`. No production or library target defines the macro or puts the fixture directory on its include path.
-- **B3.** Only the test executable `server_storage_035_fixture` defines the macro. It compiles its own copies of `sqlite_successor_entries.cpp` and of every source whose library would otherwise bring in the production entries object, starting with `sqlite_writer.cpp`, as `server_storage_021_stage1_negative` compiles `sqlite_v23_rebuild.cpp` (`tests/qt/CMakeLists.txt:439–447`). Its `tools/binary_closures/` entry shows that its closure contains neither `subathon_sqlite_writer` nor `subathon_sqlite_successor_entries`. If that closure cannot be built, the work stops and goes to the advisor.
-- **B4.** The executable `server_storage_035_suite` links the production targets. E00 asserts that the production list is empty, and the production-list rows run here. Variant lists for E02–E05 are copies of the fixture list, each with one field changed, passed to the pure `compile_successor_catalog` and `check_successor_literals` inside `server_storage_035_fixture`. No variant needs its own build.
+- **B3 — link selection.** Only the test executable `server_storage_035_fixture` defines the macro. It compiles one production source itself, `sqlite_successor_entries.cpp`, as `server_storage_021_stage1_negative` compiles `sqlite_v23_rebuild.cpp` (`tests/qt/CMakeLists.txt:439–447`). It links the ordinary targets, so no other source is copied.
+  - The leaf TU defines exactly two symbols, `sqlite_successor_catalog()` and `check_successor_literals()`, and the fixture build defines the same two.
+  - An archive member is pulled only for an undefined symbol, so the production leaf member is never linked into the fixture executable. If it were, the link would fail on duplicate symbols.
+  - No target links the leaf as whole-archive or as an object library.
+  - The proof is behavioural, in both executables: E32 in the fixture executable sees exactly the two `fixture-` entries, and E00 in the suite sees an empty list. `tools/binary_closure.py` checks only shared libraries, so it cannot prove this.
+  - If the toolchain pulls the production member anyway, the work stops and goes to the advisor.
+- **B4.** The executable `server_storage_035_suite` links the production targets. E00 asserts that the production list is empty, and the production-list rows run here. Two rows come from 943.3, and both run here. E33: a production-built variant list holding a `fixture-` ID is refused. E34: the fixture digests are not equal to any v1–v23 digest or any production entry digest. E34 reads them from a data-only header, `tests/qt/storage_035/successor_fixture_digests.hpp`, which the `.inc` also includes; the list itself is not compiled into the suite. Variant lists for E02–E05 are copies of the fixture list, each with one field changed, passed to the pure `compile_successor_catalog` and `check_successor_literals` inside `server_storage_035_fixture`. No variant needs its own build.
 - **B5.** The test author derives every fixture digest, prefix, limit and allowance independently of the implementation.
 
 ## 9. Migration-catalog delta [C2]
@@ -156,12 +161,12 @@ The writer never holds a head that open-time recognition did not produce. The ad
 
 ## 10. Examples
 
-"Fixture" rows run in `server_storage_035_fixture` (N = 25). All other rows run in `server_storage_035_suite` and use the production list through the testing friend. Every refusal row also checks that the main file digest and the WAL are unchanged and that no completion ran.
+"Fixture" rows run in `server_storage_035_fixture` (N = 25). All other rows run in `server_storage_035_suite` and use the production list through the testing friend. Every row whose result is an admission refusal also checks that the main file digest and the WAL are unchanged and that no completion ran. In-transaction refusals (E18, E28, E29, E31) deliver their completion, and their file equals the state before the advance.
 
 | # | Input | Expected result | Source |
 | --- | --- | --- | --- |
 | E00 | Production list | `entries` is empty | 943.2 (2) |
-| E01 | `compile_successor_catalog(production list)` | Compiles; N = 23; limits {23, 55, 294, 2,073,591}; allowance {12, 183, 640, 700,312}; recognized {22, 23}; admitted {23} | §3 L3, §4, §5 |
+| E01 | `compile_successor_catalog(production list)` | Compiles; N = 23; limits {23, 55, 294, 2,073,591}; allowance {12, 187, 640, 700,312}; recognized {22, 23}; admitted {23} | §3 L3, §4, §5 |
 | E02 | Fixture variant with one entry's digest literal changed by one bit | `compile` gives `invalid_manifest`, and `check_successor_literals` is false (the prefix chain breaks) | 02.4; L4 |
 | E03 | Fixture variants: a wrong prefix literal; versions 24 and 26; one statement changed with the literals kept | `invalid_manifest` for all three. The literal check is false for the first two and true for the third, so recognition does not recompute | L1, L3, L4 |
 | E04 | Fixture variant with one sealed `MigrationLimits` value or allowance field ±1 from the computed value | `invalid_manifest` | 730.3 criterion 2; L3 |
@@ -174,10 +179,10 @@ The writer never holds a head that open-time recognition did not produce. The ad
 | E11 | Fixture store at v26 (one past the list) | Admission `{invalid_options, unsupported_version}` | 872.11; §7.6 |
 | E12 | Fixture: populated v23 store with clock checkpoint and evidence rows, advanced | Committed; report `{current, 25, 25, 2}`; history gains (24, id, digest) and then (25, id, digest), one row each; every earlier row byte-equal; writer closed with `stopping_` unset | 02.7 control (1); 730.3 criterion 1; A2, A4 |
 | E13 | Fixture: v24 store, advanced | Applies only v25; `applied` 1; one history row | A3 |
-| E14 | Verify-only at N: the production list at v23 through the testing friend, and fixture v25 | Committed; `applied` 0; writer open with `catalog_` unchanged; a `WriteBatch` sent after the completion returns is admitted | R872-10; §8 |
+| E14 | Verify-only at N: the production list at v23 through the testing friend, and fixture v25 | Committed; `applied` 0; the reading's `statement_utf8_bytes` equals the sealed width; writer open with `catalog_` unchanged; a `WriteBatch` sent after the completion returns is admitted | R872-10; §8; A6 |
 | E15 | After E12, the same process reopens the same `SqliteWriter` | `open()` returns `none`; head 25, governing; `verified_v22` and `verified_v23` false; clock initial staging (`sqlite_application_bundle.cpp:124`) returns `invalid_statement` and writes no rows; a governed batch commits | 02.7 control (2); L5, L6 |
 | E16 | On v23 and on reopened fixture v25: the A4 insert text as ordinary work and as a batch | `invalid_statement` and `invalid_batch`, as on main | V872-1; A4 |
-| E17 | E12, and E13, with `at_before_commit` | Consumed (allowance − remaining) equals the independently derived schedule for the admitted head. Remaining statements, rows and value bytes are 0 at h = 23, and at h = 24 equal the §5 differences. Bindings remaining 0 | §5; A6 |
+| E17 | E12, and E13, with `at_before_commit` | Consumed (allowance − remaining) equals the independently derived schedule for the admitted head. Remaining statements, rows and value bytes are 0 at h = 23, and at h = 24 equal the §5 differences. Bindings remaining 0; `statement_utf8_bytes` equals the sealed width | §5; A6 |
 | E18 | Fixture advance cancelled at `before_commit` | Rolled back, `cancelled`; schema and rows unchanged; writer open at v23; a clean retry applies each entry once | A6; #941 precommit oracle |
 | E19 | Fixture advance with `lose_next_commit_ack` | `outcome_unknown` / `uncertain_outcome`; writer stopping and closed; later `open()` gets `shutting_down` | §8; `:842–851` |
 | E20 | `shutdown()` after admission and before dispatch | Skipped; `{not_started, writer_unavailable}`, reason `writer_unavailable` | F3 |
@@ -187,12 +192,16 @@ The writer never holds a head that open-time recognition did not produce. The ad
 | E24 | The owner reopens after the completion has returned | Ordinary admission; queued work runs against v25 | F2 |
 | E25 | During the gap, a second `SqliteWriter` in the process opens the path | The owner's reopen gets `writer_already_open` | Lease gap |
 | E26 | `SqliteMigrationRunner::enqueue` with a caller v1–v23 manifest | `{invalid_options, invalid_manifest}`; no SQL | R4; `sqlite_migrations.cpp:513–515` |
-| E27 | Production `open()` of a v23 store, then `recognition_charge` | Head 23; charge {10, 986, 324, 3,704, 350,260}, within 12/187/1322 and 634/7334/693858 | L6; M8 |
-| E28 | Fixture writer opened at v23; before admission, a raw connection applies fixture v24 (DDL and history row) | `catalog_mismatch`; rolled back; no entry statement, entry schema read or append ran (no meter reading; the file digest equals the raw v24 file); writer closed without `stopping_`; reopen gives head 24 | R943-1; A3; §8 |
-| E29 | Fixture writer opened at v23; before admission, a raw connection drops every object | `unsupported_version`; no `bootstrap()`; `sqlite_schema` still empty; writer closed without `stopping_` | R943-1; A3; §8 |
+| E27 | Production `open()` of a v23 store, then `recognition_charge` | Head 23; charge {10, 1,009, 324, 3,704, 350,260}, within 12/187/1322 and 634/7334/693858 | L6; M8 |
+| E28 | Fixture writer opened at v23; before admission, a raw connection applies fixture v24 (DDL and history row) | `catalog_mismatch`; rolled back; the caller probe's checkpoint log is exactly `{before_begin}` (no `before_statement`, `before_history` or `before_commit`); writer closed without `stopping_`; reopen gives head 24 | R943-1, R943-14; A3; §8 |
+| E29 | Fixture writer opened at v23; before admission, a raw connection drops every object | `unsupported_version`; the probe log is exactly `{before_begin}`; `sqlite_schema` still empty; writer closed without `stopping_`. That bootstrap does not run before the comparison is covered by this reason code and by review | R943-1, R943-14; A3; §8 |
 | E30 | Placement (review-only, not a test) | A list whose highest entry is vK gains vK+1, last. Tested by E03 (non-consecutive refuses) and #776's fake | L2; 776.42, 776.46 |
+| E31 | Fixture writer opened at v23; before admission, a raw connection inserts a forged v24 row (fixture ID, wrong digest) | `catalog_mismatch`; probe log `{before_begin}`; writer closed without `stopping_`; reopen gives recognition refusal `catalog_mismatch` | R943-13; A3; §8 |
+| E32 | Fixture executable: `sqlite_successor_catalog()` and `check_successor_literals` | Exactly two entries, v24 and v25, both IDs `fixture-`; the check accepts them | B3 |
+| E33 | Suite: a variant list holding one entry with ID `fixture-successor-a-v1` | `check_successor_literals` false; `compile_successor_catalog` gives `invalid_manifest` | 943.2 (3) as refined by 943.3; L1, L4 |
+| E34 | Suite: the fixture digests from `successor_fixture_digests.hpp` | None equals a v1–v23 digest or a production entry digest (vacuous for entries at merge; meaningful once each entry lands) | 943.3; B4 |
 
-E27's sums, derived from the shipped query literals: 4 pre-queries (79 + 89 + 103 + 77 bytes; 4 rows, 6 cells, 104 B), then one inspection (638 bytes; 320 rows, 3,698 cells, 350,156 B). #941 M8 recorded the sql-byte charge at v24 as 187/1009, which differs from these literals by 4/23 bytes. The tests stage measures this, and no cap is affected.
+E27's sums, derived from the shipped query literals: 4 pre-queries (79 + 89 + 103 + 77 = 348 bytes; 4 rows, 6 cells, 104 B). Then one inspection: 31 + 187 + 166 + 183 + 46 + 48 = 661 bytes; 320 rows; 3,698 cells; and 13 + 346,492 + 116 + 3,525 + 10 = 350,156 B. The SQL is the same at every head, so the width 187 and the total 348 + 661 = 1,009 confirm #941 M8's reviewed 187/1009. Recognition's width cap `size > 187` (`sqlite_writer.cpp:500`) equals the schema query exactly.
 
 ## 11. Corrections to #941's reviewed 02.1 / 02.7 / 02.9 text
 
@@ -209,21 +218,24 @@ E27's sums, derived from the shipped query literals: 4 pre-queries (79 + 89 + 10
 - **K11 (02.7)** Control (1) runs on the two-entry fixture list and crosses both entries (E12).
 - **K12 (02.9)** The pending entry runs the runner body through `execute_work` under the allowance. It is pushed directly onto the empty queue, as `submit` does (`:1343`).
 - **K13 (new)** New items: the placement rule L2, the production-gate pair, the build and fixture plan B1–B5 (943.2), and the census note that each entry's task owns its R1–R14 reader inventory.
+- **K14 (943.2 (3) as refined by 943.3)** The reserved ID prefix `fixture-` is added to L1. The production `check_successor_literals` refuses it, and the fixture build requires it. E33 and E34 are the two tests.
 
 ## 12. Gates
 
 - **G1** #943's implementation merges only after #966 (#867's implementation, head `2573c446`). Two reasons: #966's `routed_successor` builds on the `verified_v22`/`verified_v23` semantics that this writer change must preserve, and #966 rewrites `tests/qt/storage_021/control_tests.cpp` and edits `tests/qt/CMakeLists.txt`. This contract builds only on #867's merged contract (PR #948). Tests do not edit `control_tests.cpp` before #966 merges.
 - **G2** This contract: Claude initial review → Codex verification → Claude closing review.
-- **G3** The tests stage has its own PR: one test per E row except the review-only E30, reviewed, then an observed intended red. OQ-1 is answered first.
+- **G3** The tests stage has its own PR: one test per E row except the review-only E30, reviewed, then an observed intended red.
 - **G4** Production use stays gated by 609.16 and #855.
 - **G5** #872, #730, #221, #816, #240 and #776 bind entries only after this contract merges. Their schema binding or implementation merge waits for #943's implementation (872.14). #776's tests PR 2 review starts when this contract merges (776.49).
-- **Follow-up proposal (owner decision, not a requirement).** A `tools/check_project.py` rule that refuses `SUBATHON_SUCCESSOR_FIXTURE_CATALOG` in any non-test CMake target.
+- **Follow-up proposal (owner decision, not a requirement).** A `tools/check_project.py` rule that refuses `SUBATHON_SUCCESSOR_FIXTURE_CATALOG` in any non-test CMake target, and refuses a whole-archive or object-library link of `subathon_sqlite_successor_entries`.
 
 ## 13. Open questions
 
-- **OQ-1** 943.2 (3) asks that fixture entries carry "no shipped migration ID, digest or version number a real entry could reuse". The version numbers conflict with L1 and preflight: entries must be consecutive from 24, so the two fixture entries are necessarily v24 and v25, which real entries will reuse. Proposal: the fixture identity is its ID and digest. Fixture IDs use the prefix `fixture-`, and no real entry may use it. If accepted, that rule is added to L1 and to `check_successor_literals` in the production build. The digests differ because the fixture statements differ. `inspect_store` authenticates a version only together with its ID and digest (`sqlite_catalog_inspection.cpp:194–198`), so a fixture row can never authenticate under a real list.
+- None. r2's OQ-1 is decided by 943.3 (K14).
 
-## 14. Changes r1 → r2
+## 14. Changes
+
+**r1 → r2**
 
 - R943-1: A3 is one comparison before any statement or bootstrap, with a drift flag; new E28 and E29.
 - R943-2: `at_before_commit` and `recognition_charge` seams; E17 asserts consumed equals the schedule and remaining equals zero; E27 gives exact charges.
@@ -242,3 +254,18 @@ E27's sums, derived from the shipped query literals: 4 pre-queries (79 + 89 + 10
 8. Taken: E15 keeps the R2 clock-staging refusal (K10).
 9. Fixed: K06 names the four 02.9 refinements.
 10. Taken: strictly increasing ordinals, E14's wording, E30 marked review-only, and the #948 invariant in §1.
+
+**r2 → r3**
+- R943-11: the width is 187 (the schema query), one inspection is 661 bytes, and E27 = {10, 1,009, …}. #941 M8 is confirmed, and the discrepancy sentence is gone.
+- 943.3: the `fixture-` prefix is added to L1 and to `check_successor_literals`, whose behaviour depends on the macro. New E33 and E34, correction K14. OQ-1 is removed.
+- R943-12 to R943-17: B3 becomes link selection with a behavioural proof (E32); the drift flag covers catalog-content refusals (E31); E28 and E29 assert the probe log; the reading carries the session width; ordinals are exact; the literal check's location, order and ID predicate are stated.
+
+**Review replies, round 2 (R943-n).**
+11. Fixed. I recomputed from the literals: 31 + 187 + 166 + 183 + 46 + 48 = 661, and 348 + 661 = 1,009. My r2 script had joined only two of the schema query's three literals.
+12. Taken as link selection. The fixture executable compiles only the entries leaf and links the ordinary targets, so there is no copy set. The production member is never pulled, and a duplicate would fail loudly. E32 and E00 are the behavioural proof, the advisor stop line is kept, and the tools guard is only proposed (G5 follow-up).
+13. Taken. The drift flag is set for every catalog-content refusal from the first inspection, but not for work errors; E31 is added.
+14. Taken. E28, E29 and E31 assert that the probe log is exactly `{before_begin}`, and bootstrap-before-comparison is covered by the reason code and by review.
+15. Taken. `SuccessorMeterReading` carries `statement_utf8_bytes`, and E14 and E17 assert that it equals the sealed width.
+16. Taken. The ordinal is the version of the entry just applied, and each version is appended once.
+17. Taken. The check is defined in `sqlite_successor_entries.cpp`, compile runs it first, and "valid" is `valid_id(id, 128)`; the macro-dependent `fixture-` rule is stated in L4.
+18. Left to the coordinator (the PR body).
