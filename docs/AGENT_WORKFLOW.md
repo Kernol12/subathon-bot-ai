@@ -215,31 +215,36 @@ subdirectory per session.
   storage outside the task directory, and the comment says where it is.
 - **Build output of a review session (owner decision, 2026-11-30, "build rule
   yes").** When a review session has posted its review and owes no re-check, the
-  coordinator deletes the build-system output directories that the session left,
+  coordinator cleans the build-system output directories that the session left,
   for example a CMake build tree. It does not wait for the merge.
-  - Delete only a build-system output directory in the worktree assigned to that
+  - Clean only a build-system output directory in the worktree assigned to that
     reviewer for the same task. The output directory may be
-    `build/TASK-ID/<session>/` itself or a directory beneath it. In either case,
-    apply the preservation checks below before deleting it. Before deleting it,
-    check its contents and preserve all session records, including logs, test
+    `build/TASK-ID/<session>/` itself or a directory beneath it. Before cleaning
+    it, check its contents and preserve all session records, including logs, test
     results, checksums, notes and raw evidence, under the evidence rules above.
     If any remaining file cannot be regenerated from the reviewed commit, leave
     the tree in place.
+  - Clean with the build tool's own clean command (owner decision, 2026-11-30,
+    "build clean"), for example `ninja -C <exact build tree> -t clean` for a
+    tree that holds a `build.ninja`. That command removes only the files the
+    build produced and leaves the tree's configuration and test logs in place.
+    Do not delete the directory or files in it with `rm` or a similar command.
+    When a tree has no such clean command, leave it in place and report it.
   - Keep the review session's build trees while its latest posted verdict or a
     pending review stage requires that same session to re-check. Clean up once
     its review is posted and neither requires another re-check from that session.
-  - The coordinator deletes one exact path per command, with no glob and no
+  - The coordinator cleans one exact build tree per command, with no glob and no
     force option.
-  - It deletes nothing that the checkpoint, the advisor page or an open
+  - It cleans nothing that the checkpoint, the advisor page or an open
     escalation requires to be kept, nothing of a task that is parked as
     security-blocked, and nothing of an author session.
-  - If a safeguard refuses a deletion, leave the tree in place and follow
+  - If a safeguard refuses a clean command, leave the tree in place and follow
     "Refused steps" in [the checkpoint](../progress/coordinator-checkpoint.md). If
     "Plain second attempt" applies and the task can continue without the
-    deletion, continue and report the refusal under that item. No session
-    retries or takes over the refused deletion.
+    cleaning, continue and report the refusal under that item. No session
+    retries or takes over the refused command.
 
-  Treat this as the owner's request for each such deletion. It applies only to
+  Treat this as the owner's request for each such cleaning. It applies only to
   the thread listed as coordinator under "Current coordinator and advisor
   threads" in the checkpoint on `main`, and it grants no other deletion.
 - After the merge read-back the coordinator deletes the task directory and removes the
