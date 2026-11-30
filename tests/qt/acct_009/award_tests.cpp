@@ -2,10 +2,8 @@
 // ACCT-009 (#937): contract r4 §4 rows against the shipped OriginalApplicationService.
 // Amounts: §2 rule over head Main 80000, debt 0, score 90, count 3, cap 100000; credit =
 // min(request, cap - Main after elapsed), cap-limited = the rest. E2/E6/E7: review only.
-// Intended red (stub access ApplicationAccessUnknown -> denied): A1-A3, E1b, E1c, E1d,
-// both E1e, E3c, E3d, E4, E4b, E5, E8 get `denied` first; E1a and E3b pass `denied`, then
-// their positive control is `denied`; E3a's `denied` commits, the lost ack gives
-// outcome_unknown, and the readback after reopen finds no A3 bundle.
+// The suite drives the shipped service through the implemented AwardPorts and runs in
+// the qt CI job. Intended red was observed against the stub ports on 9c9d0ded.
 #include "award_fixture.hpp"
 
 using namespace acct_009_fixture;
@@ -81,9 +79,11 @@ class Acct009AwardTests final : public QObject {
             ports.arm(s.award("A2", item, 60000), all_grants, sample("A2"));
             const auto r = normal(s.submit(ports, Store::command("A2", item)), D::applied);
             const auto *record = std::get_if<RecordedApplicationBundle>(&r.payload);
+            // 937.6: ContributionId0 is valid (sqlite-contributions-v1.md:140-150); the
+            // allocator gives a fresh store's first contribution 0 (absent ? 0 : last + 1).
             require(record && record->intent.contribution_id &&
-                        record->intent.contribution_id->value != 0,
-                    "Applied bundle names a non-zero contribution");
+                        record->intent.contribution_id->value == 0,
+                    "Applied bundle names contribution 0, the store's first allocation");
             s.recorded(ports, "A2", item, 20000, 40000, 100000);
         });
     }
