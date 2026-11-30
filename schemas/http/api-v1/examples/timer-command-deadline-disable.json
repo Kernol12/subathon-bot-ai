@@ -1,0 +1,8 @@
+{
+  "operation_id": "6f05",
+  "expected_revision": "72",
+  "payload": {
+    "kind": "deadline_replacement",
+    "hard_end_utc_ms": null
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "profile": "subathon.schema-package.v1",
+  "documents": [
+    {
+      "path": "api.json",
+      "kind": "openapi31"
+    }
+  ],
+  "examples": [
+    {
+      "path": "examples/negotiate-minimum.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/NegotiateRequest"
+    },
+    {
+      "path": "examples/negotiate-preference.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/NegotiateRequest"
+    },
+    {
+      "path": "examples/negotiate-unknown-version.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/NegotiateRequest"
+    },
+    {
+      "path": "examples/negotiate-unknown-capability.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/NegotiateRequest"
+    },
+    {
+      "path": "examples/negotiated-empty.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/NegotiateResponse"
+    },
+    {
+      "path": "examples/negotiated-unknown-capability.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/NegotiateResponse"
+    },
+    {
+      "path": "examples/failure-invalid-json.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/InvalidRequestFailure"
+    },
+    {
+      "path": "examples/failure-not-found.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/InvalidPrimitiveFailure"
+    },
+    {
+      "path": "examples/failure-resource-limit.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ResourceLimitFailure"
+    },
+    {
+      "path": "examples/failure-not-authorized.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/NotAuthorizedFailure"
+    },
+    {
+      "path": "examples/failure-incompatible-version.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/IncompatibleVersionFailure"
+    },
+    {
+      "path": "examples/failure-unsupported-capability.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/UnsupportedCapabilityFailure"
+    },
+    {
+      "path": "examples/failure-unavailable.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/UnavailableFailure"
+    },
+    {
+      "path": "examples/failure-conflict.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ConflictFailure"
+    },
+    {
+      "path": "examples/failure-outcome-unknown.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/CommandUnavailableFailure"
+    },
+    {
+      "path": "examples/timer-command-delta.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-negative-delta.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-cap-reduce.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-cap-remove.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-deadline-disable.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-command-start-check.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialCommandRequest"
+    },
+    {
+      "path": "examples/timer-result-accepted-credit.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialResult"
+    },
+    {
+      "path": "examples/timer-result-cap-choice-required.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialResult"
+    },
+    {
+      "path": "examples/timer-result-reduce.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialResult"
+    },
+    {
+      "path": "examples/timer-result-start-blocked.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerEditorialResult"
+    }
+  ]
+}

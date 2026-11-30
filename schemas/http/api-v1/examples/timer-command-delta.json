@@ -1,0 +1,8 @@
+{
+  "operation_id": "6f",
+  "expected_revision": "72",
+  "payload": {
+    "kind": "signed_delta",
+    "requested_ms": "8"
+  }
+}

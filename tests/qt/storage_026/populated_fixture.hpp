@@ -4,17 +4,23 @@
 #include "catalog_fixture.hpp"
 #include <subathon/server/sqlite_account_sessions.hpp>
 
+#include <functional>
+
 namespace storage_026_fixture {
 
 // Same synthetic authority and real producer dependencies as the pinned Review
 // specimen, with the shipped compiled v19 catalog used for the upgrade origin.
+// `encode` may re-encode the seeded head's envelope before it is retained; without
+// it the head keeps the `test.fixture` envelope.
 struct Populated {
+    using HeadEncoding = std::function<ApplicationStateSnapshot(const ApplicationStateSnapshot &)>;
+
     CatalogFile db;
     Facts facts;
     Trace trace;
 
     Populated(std::int64_t main = 95, std::int64_t debt = 0, std::int64_t score = 90,
-              std::int64_t count = 3) {
+              std::int64_t count = 3, const HeadEncoding &encode = {}) {
         const auto shipped = contribution_review_repository_manifest();
         report(migrate(db.writer(), request(MigrationMode::advance, shipped)),
                CatalogState::current, 19, 19, 1);
@@ -38,8 +44,8 @@ struct Populated {
                 debt,
                 {{ApplicationBalanceKind::score, "score", score},
                  {ApplicationBalanceKind::whole_count, "count", count}}};
-            require(SqliteApplicationBundleStore(session).retain_initial_state(start) ==
-                        SqliteBundleInitialDisposition::inserted,
+            require(SqliteApplicationBundleStore(session).retain_initial_state(
+                        encode ? encode(start) : start) == SqliteBundleInitialDisposition::inserted,
                     "Shipped bundle store retains the real application head");
         });
     }

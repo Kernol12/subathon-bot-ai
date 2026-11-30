@@ -12,8 +12,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = ROOT / "schemas"
-PACKAGE = SCHEMAS / "http/reference-v1"
-API_URI = "https://schemas.subathon.invalid/reference-v1/api.json"
+# Every registered OpenAPI package: (directory, document URI, case file, case variable).
+# Each gets the same checks; the inventory test refuses any unregistered schema file.
+HTTP_PACKAGES = (
+    (SCHEMAS / "http/reference-v1", "https://schemas.subathon.invalid/reference-v1/api.json",
+     "schema_cases.py", "OPENAPI_CASES"),
+    (SCHEMAS / "http/api-v1", "https://schemas.subathon.invalid/api-v1/api.json",
+     "api_v1_cases.py", "API_V1_CASES"),
+)
 DRAFT_URI = "https://json-schema.org/draft/2020-12/schema"
 SCENE_FILES = {
     "common": "common/v1/wire-primitives.schema.json",
@@ -152,6 +158,30 @@ def openapi_nodes(value, role="Document"):
         yield from openapi_nodes(child, child_role)
 
 
+class HttpPackage:
+    """One registered OpenAPI package with its own registry, examples and cases."""
+
+    def __init__(self, directory, uri, cases_file, cases_name, official, resource_spec):
+        self.directory = directory
+        self.uri = uri
+        self.api = read_json(directory / "api.json")
+        self.manifest = read_json(directory / "manifest.json")
+        self.component_pointers = {"/components/schemas/" + name
+                                   for name in self.api["components"]["schemas"]}
+        self.registry = official.with_resources((
+            (uri, resource_spec.create_resource(self.api)),
+        ))
+        self.schemas = [value for kind, value in openapi_nodes(self.api) if kind == "schema"]
+        self.examples = []
+        for binding in self.manifest["examples"]:
+            path = (directory / binding["path"]).resolve()
+            if not path.is_relative_to(directory.resolve()):
+                raise ValueError("Repository example path leaves the schema package")
+            self.examples.append((path, binding))
+        fixtures = runpy.run_path(str(Path(__file__).with_name(cases_file)))
+        self.openapi_cases = fixtures[cases_name]
+
+
 class RepositorySchemas(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -186,28 +216,13 @@ class RepositorySchemas(unittest.TestCase):
         cls.resource_spec = DRAFT202012
         cls.official = Registry(retrieve=deny).with_resources(
             (uri, official[uri]) for uri in official)
-        cls.api = read_json(PACKAGE / "api.json")
-        cls.manifest = read_json(PACKAGE / "manifest.json")
-        cls.component_pointers = {"/components/schemas/" + name
-                                  for name in cls.api["components"]["schemas"]}
-        cls.registry = cls.official.with_resources((
-            (API_URI, DRAFT202012.create_resource(cls.api)),
-        ))
-        cls.schemas = [value for kind, value in openapi_nodes(cls.api) if kind == "schema"]
+        cls.packages = [HttpPackage(*entry, cls.official, DRAFT202012) for entry in HTTP_PACKAGES]
         cls.scene = {name: read_json(SCHEMAS / path) for name, path in SCENE_FILES.items()}
         cls.scene_registry = Registry(retrieve=deny).with_resources(
             (SCENE_IDS[name], DRAFT202012.create_resource(document))
             for name, document in cls.scene.items()
         )
         cls.NoSuchResource = NoSuchResource
-        cls.examples = []
-        for binding in cls.manifest["examples"]:
-            path = (PACKAGE / binding["path"]).resolve()
-            if not path.is_relative_to(PACKAGE.resolve()):
-                raise ValueError("Repository example path leaves the schema package")
-            cls.examples.append((path, binding))
-        fixtures = runpy.run_path(str(Path(__file__).with_name("schema_cases.py")))
-        cls.openapi_cases = fixtures["OPENAPI_CASES"]
 
         # Reuse the admitted real bundled metaschema instead of the SDK's lazy URL
         # wrapper. The semantic validator and all assertion evaluation stay genuine.
@@ -222,16 +237,17 @@ class RepositorySchemas(unittest.TestCase):
 
         cls.OpenAPI = OfflineOpenAPI
 
-    def specification(self, document):
-        registry = self.official.with_resource(API_URI, self.resource_spec.create_resource(document))
-        accessor = self.SchemaAccessor(document, registry.resolver(base_uri=API_URI),
+    def specification(self, package, document):
+        registry = self.official.with_resource(package.uri,
+                                               self.resource_spec.create_resource(document))
+        accessor = self.SchemaAccessor(document, registry.resolver(base_uri=package.uri),
                                        resolved_cache_maxsize=0)
         return self.OpenAPI(self.SchemaPath(accessor))
 
-    def instance_validator(self, pointer):
-        self.assertIn(pointer, self.component_pointers,
+    def instance_validator(self, package, pointer):
+        self.assertIn(pointer, package.component_pointers,
                       "Example target must be an admitted actual component schema")
-        return self.OAS({"$ref": API_URI + "#" + pointer}, registry=self.registry)
+        return self.OAS({"$ref": package.uri + "#" + pointer}, registry=package.registry)
 
     def schema_nodes(self, schema):
         yield schema
@@ -244,52 +260,68 @@ class RepositorySchemas(unittest.TestCase):
                 yield node["$ref"]
 
     def test_inventory_includes_every_actual_schema_target_and_example(self):
-        self.assertEqual(self.manifest["documents"], [{"path": "api.json", "kind": "openapi31"}])
         schema_files = {path.resolve() for path in SCHEMAS.rglob("*.json")}
-        example_files = {path.resolve() for path in (PACKAGE / "examples").glob("*.json")}
-        declared_examples = [path for path, _binding in self.examples]
-        self.assertEqual(set(declared_examples), example_files)
-        bindings = [(path, binding["schema_document"], binding["schema_pointer"])
-                    for path, binding in self.examples]
-        self.assertEqual(len(bindings), len(set(bindings)))
-        has_inline_examples = any(kind == "inline_example" for kind, _value in openapi_nodes(self.api))
-        has_inline_examples = has_inline_examples or any(
-            "example" in node or "examples" in node
-            for schema in self.schemas for node in self.schema_nodes(schema)
-            if isinstance(node, dict))
-        self.assertFalse(has_inline_examples,
-                         "Add explicit bindings/cases for newly introduced inline examples")
+        package_files = set()
+        self.assertEqual(len({p.uri for p in self.packages}), len(self.packages))
+        for package in self.packages:
+            with self.subTest(package=package.directory.name):
+                self.assertEqual(package.manifest["documents"],
+                                 [{"path": "api.json", "kind": "openapi31"}])
+                example_files = {path.resolve()
+                                 for path in (package.directory / "examples").glob("*.json")}
+                declared_examples = [path for path, _binding in package.examples]
+                self.assertEqual(set(declared_examples), example_files)
+                bindings = [(path, binding["schema_document"], binding["schema_pointer"])
+                            for path, binding in package.examples]
+                self.assertEqual(len(bindings), len(set(bindings)))
+                has_inline_examples = any(kind == "inline_example"
+                                          for kind, _value in openapi_nodes(package.api))
+                has_inline_examples = has_inline_examples or any(
+                    "example" in node or "examples" in node
+                    for schema in package.schemas for node in self.schema_nodes(schema)
+                    if isinstance(node, dict))
+                self.assertFalse(has_inline_examples,
+                                 "Add explicit bindings/cases for newly introduced inline examples")
+                components = set(package.api["components"]["schemas"])
+                for validity in (True, False):
+                    self.assertEqual({target for _name, target, _value, valid
+                                      in package.openapi_cases if valid is validity}, components)
+                names = [name for name, _target, _value, _valid in package.openapi_cases]
+                self.assertEqual(len(names), len(set(names)))
+                package_files |= example_files | {
+                    (package.directory / "api.json").resolve(),
+                    (package.directory / "manifest.json").resolve()}
         scene_files = {(SCHEMAS / path).resolve() for path in SCENE_FILES.values()}
-        self.assertEqual(schema_files, example_files | scene_files | {
-            (PACKAGE / "api.json").resolve(), (PACKAGE / "manifest.json").resolve()})
-        components = set(self.api["components"]["schemas"])
-        for validity in (True, False):
-            self.assertEqual({target for _name, target, _value, valid in self.openapi_cases
-                              if valid is validity}, components)
-        names = [name for name, _target, _value, _valid in self.openapi_cases]
-        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(schema_files, package_files | scene_files)
 
     def test_whole_openapi_and_each_schema_definition(self):
-        self.specification(self.api).validate()
-        for schema in self.schemas:
-            with self.subTest(schema=schema):
-                self.OAS.check_schema(schema)
+        for package in self.packages:
+            with self.subTest(package=package.directory.name):
+                self.specification(package, package.api).validate()
+            for schema in package.schemas:
+                with self.subTest(package=package.directory.name, schema=schema):
+                    self.OAS.check_schema(schema)
 
     def test_invalid_openapi_document_is_rejected(self):
-        invalid = copy.deepcopy(self.api)
-        del invalid["info"]["version"]  # OpenAPI requires info.version.
-        with self.assertRaises(self.ValidationError):
-            self.specification(invalid).validate()
+        for package in self.packages:
+            with self.subTest(package=package.directory.name):
+                invalid = copy.deepcopy(package.api)
+                del invalid["info"]["version"]  # OpenAPI requires info.version.
+                with self.assertRaises(self.ValidationError):
+                    self.specification(package, invalid).validate()
 
     def test_all_current_references_resolve_without_retrieval(self):
-        references = [value for kind, value in openapi_nodes(self.api) if kind == "reference"]
-        for schema in self.schemas:
-            references.extend(self.schema_references(schema))
-        for reference in references:
-            with self.subTest(reference=reference):
-                self.assertIsInstance(reference, str)
-                self.assertTrue(reference.startswith("#"), "Review a new external-resource policy")
-                self.registry.resolver(base_uri=API_URI).lookup(reference)
+        for package in self.packages:
+            references = [value for kind, value in openapi_nodes(package.api)
+                          if kind == "reference"]
+            for schema in package.schemas:
+                references.extend(self.schema_references(schema))
+            for reference in references:
+                with self.subTest(package=package.directory.name, reference=reference):
+                    self.assertIsInstance(reference, str)
+                    self.assertTrue(reference.startswith("#"),
+                                    "Review a new external-resource policy")
+                    package.registry.resolver(base_uri=package.uri).lookup(reference)
     def test_scene_metaschemas_and_all_references(self):
         for name, document in self.scene.items():
             with self.subTest(resource=name):
@@ -339,20 +371,24 @@ class RepositorySchemas(unittest.TestCase):
             self.assertEqual(resources, set(SCENE_FILES))
 
     def test_all_declared_positive_examples(self):
-        for path, binding in self.examples:
-            with self.subTest(example=path.name):
-                self.assertEqual(binding["schema_document"], "api.json")
-                self.instance_validator(binding["schema_pointer"]).validate(read_json(path))
+        for package in self.packages:
+            for path, binding in package.examples:
+                with self.subTest(package=package.directory.name, example=path.name):
+                    self.assertEqual(binding["schema_document"], "api.json")
+                    self.instance_validator(package, binding["schema_pointer"]).validate(
+                        read_json(path))
 
     def test_independent_component_examples(self):
-        for name, target, value, valid in self.openapi_cases:
-            with self.subTest(case=name, expected_valid=valid):
-                validator = self.instance_validator("/components/schemas/" + target)
-                if valid:
-                    validator.validate(value)
-                else:
-                    with self.assertRaises(self.ValidationError):
+        for package in self.packages:
+            for name, target, value, valid in package.openapi_cases:
+                with self.subTest(package=package.directory.name, case=name,
+                                  expected_valid=valid):
+                    validator = self.instance_validator(package, "/components/schemas/" + target)
+                    if valid:
                         validator.validate(value)
+                    else:
+                        with self.assertRaises(self.ValidationError):
+                            validator.validate(value)
 
 
 if __name__ == "__main__":

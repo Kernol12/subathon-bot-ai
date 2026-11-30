@@ -5,18 +5,28 @@ namespace subathon::server::connector_intake {
 namespace {
 
 using Status = SelectionStatus;
+using detail::entry_frame_bytes;
+using detail::response_frame_bytes;
+using detail::SelectedMetadata;
 constexpr qsizetype selected_limit = 16;
-constexpr qint64 entry_frame_bytes = 9;
-constexpr qint64 response_frame_bytes = 5;
 
-struct SelectedMetadata {
-    QByteArray reference;
-    qint64 document_bytes;
-    qint64 closure_bytes;
-    bool link_matches;
-};
+QByteArray input_document(const SqliteWorkSession &session, const Scope &scope,
+                          const SelectedMetadata &selected) {
+    auto args = detail::scope_bindings(scope);
+    args.append(selected.reference);
+    const auto rows = session.execute(
+        {"SELECT input FROM main.subathon_intake_entries WHERE installation=? AND provider=? "
+         "AND account=? AND stream=? AND intake_ref=?",
+         args});
+    if (rows.size() != 1 || rows.front().front().toByteArray().size() != selected.document_bytes)
+        throw SqliteWorkFailure(WorkError::sql_failure);
+    return rows.front().front().toByteArray();
+}
 
-QList<SelectedMetadata> metadata(const SqliteWorkSession &session, const SelectedKey &key) {
+} // namespace
+
+QList<SelectedMetadata> detail::selected_metadata(const SqliteWorkSession &session,
+                                                  const SelectedKey &key) {
     auto args = detail::scope_bindings(key.scope);
     args.append(key.after);
     const QString prefix = "SELECT e.intake_ref,length(e.input),length(e.provenance),";
@@ -91,20 +101,11 @@ QList<SelectedMetadata> metadata(const SqliteWorkSession &session, const Selecte
     return result;
 }
 
-QByteArray input_document(const SqliteWorkSession &session, const Scope &scope,
-                          const SelectedMetadata &selected) {
-    auto args = detail::scope_bindings(scope);
-    args.append(selected.reference);
-    const auto rows = session.execute(
-        {"SELECT input FROM main.subathon_intake_entries WHERE installation=? AND provider=? "
-         "AND account=? AND stream=? AND intake_ref=?",
-         args});
-    if (rows.size() != 1 || rows.front().front().toByteArray().size() != selected.document_bytes)
-        throw SqliteWorkFailure(WorkError::sql_failure);
-    return rows.front().front().toByteArray();
+bool detail::exact_closure_fits(const SqliteWorkSession &session, const Scope &scope,
+                                const QByteArray &intake_ref) {
+    const auto rows = selected_metadata(session, {scope, intake_ref, false, true});
+    return rows.size() == 1 && fits_page(response_frame_bytes, rows.front(), true);
 }
-
-} // namespace
 
 SelectedPage inspect(const SqliteWorkSession &session, const SelectedKey &key) {
     if (!detail::valid_scope(key.scope) ||
@@ -116,7 +117,7 @@ SelectedPage inspect(const SqliteWorkSession &session, const SelectedKey &key) {
     auto cursor = key;
     if (cursor.after.isNull())
         cursor.after = QByteArray("", 0);
-    const auto selected = metadata(session, cursor);
+    const auto selected = detail::selected_metadata(session, cursor);
     if (key.exact && selected.isEmpty())
         return {Status::stale};
 
@@ -130,10 +131,7 @@ SelectedPage inspect(const SqliteWorkSession &session, const SelectedKey &key) {
             row.closure_bytes < 1)
             return {Status::inconsistent};
 
-        const auto available = detail::page_limit - used - entry_frame_bytes - row.reference.size();
-        if (available < 0 || ((key.include_documents || key.exact) &&
-                              (row.document_bytes > available ||
-                               row.closure_bytes > available - row.document_bytes))) {
+        if (!detail::fits_page(used, row, key.include_documents || key.exact)) {
             if (count == 0)
                 return {Status::intake_limit};
             break;
