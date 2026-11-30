@@ -245,9 +245,8 @@ subdirectory per session.
     leave the tree in place, stop and follow "Refused steps" in
     [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
     owner. A clean command deletes files and is excluded from "Plain second
-    attempt". This stops the cleaning, not the reviewed task, which does not
-    need the cleaning and continues. No session retries or takes over the
-    refused command.
+    attempt". The checkpoint's review-session build-clean provision governs the
+    scope of this stop. No session retries or takes over the refused command.
 
   Treat this as the owner's request for each such cleaning. It applies only to
   the thread listed as coordinator under "Current coordinator and advisor
