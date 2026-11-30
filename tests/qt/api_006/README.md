@@ -89,8 +89,7 @@ gap-upper source against shipped code.
 
 `Fixture` composes the shipped owners that the 175 A entry (`connector_intake.hpp`)
 borrows. The owner is rebuilt for every call, so a reopen never keeps one bound to a
-retired writer (F7). Until the implementation stage, `intake_owner_stub.cpp` completes
-every submission with `not_implemented`.
+retired writer (F7). The product entry is `server/src/connector_intake_owner.cpp`.
 
 - #811: account, session and permission-graph bootstrap copied from
   `tests/qt/api_031/fixture.hpp`, the real startup authority, Register then Activate with

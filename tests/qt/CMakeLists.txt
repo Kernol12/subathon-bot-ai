@@ -392,6 +392,10 @@ if(SUBATHON_BUILD_API_034_TESTS)
     add_subdirectory(api_034)
 endif()
 
+if(SUBATHON_BUILD_API_006_TESTS)
+    add_subdirectory(api_006)
+endif()
+
 if(SUBATHON_BUILD_STORAGE_027_STAGE1)
     add_subdirectory(storage_027)
 endif()
