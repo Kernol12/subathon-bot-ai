@@ -187,25 +187,15 @@ struct OwnerInputs {
     std::function<std::optional<ZoneBasis>(const QByteArray &, const QByteArray &, QDate)> zone;
 };
 
-// Stage 1 seams. The owner queue supplies current producers and selects each
-// separate writer unit. Results from an active unit are tentative until normal
-// writer completion. No phase publishes, recovers authority, or advances a
-// suffix following an uncertain or abnormal completion.
-[[nodiscard]] inline IntakeResult submit(SqliteWriter &, const OwnerInputs &, const Selection &,
-                                         const Command &) {
-    return {};
-}
-// A fixture may veto the owning transaction immediately before COMMIT.
-[[nodiscard]] inline IntakeResult run_phase(const SqliteWorkContext &context, const OwnerInputs &,
-                                            const PhaseRequest &,
-                                            const std::function<bool()> & = {}) {
-    context.begin().rollback();
-    return {};
-}
+// One selected intake phase inside the caller's writer unit. It begins and ends its own
+// transaction; its result is tentative until normal writer completion, and no phase
+// publishes, recovers authority, or advances a suffix after an uncertain or abnormal
+// completion. A fixture may veto the owning transaction immediately before COMMIT.
+[[nodiscard]] IntakeResult run_phase(const SqliteWorkContext &, const OwnerInputs &,
+                                     const PhaseRequest &, const std::function<bool()> & = {});
 
-// Owner decision 175 A amended owner entry. Declarations only: the implementation stage
-// supplies the definitions. #811 owns StartupOwner and ActivateRequest, #780 the profile
-// and witness types.
+// Owner decision 175 A amended owner entry (connector_intake_owner.cpp). #811 owns
+// StartupOwner and ActivateRequest, #780 the profile and witness types.
 class StartupOwner;
 struct ActivateRequest;
 struct HistoryProfile;

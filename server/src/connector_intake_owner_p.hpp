@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// Private composition of the 175 A owner entry (#288). connector_intake_owner.cpp owns the
+// accepted chain and its single completion; the live and history units supply the routes.
+#include <subathon/server/connector_history_profile.hpp>
+
+#include <functional>
+#include <memory>
+
+namespace subathon::server::connector_intake::owner {
+
+// Writer acknowledgement of a normal turn: committed, no work error, a value.
+[[nodiscard]] bool acknowledged(const SqliteWorkResult &);
+
+// One accepted submission. It keeps the borrowed owner composition and the owned request
+// snapshot until it completes exactly once on the owner thread. Routes advance it only
+// through `turn` (one writer unit) and `later` (an owner-thread step with the queue idle),
+// and end it with one of the finishing calls. Intermediate results stay private.
+class Chain final : public std::enable_shared_from_this<Chain> {
+  public:
+    Chain(IntakeOwner composition, Selection selected, IntakeCompletion completion)
+        : owner(composition), selection(std::move(selected)), complete(std::move(completion)) {}
+
+    const IntakeOwner owner;
+    const Selection selection;
+
+    // Enqueues one writer unit. A normally acknowledged turn continues with `then`; every
+    // other outcome (rollback or veto, COMMIT ack loss, post-COMMIT throw) ends the chain
+    // with its actual completion and no result. An enqueue rejection ends it with that
+    // admission error.
+    void turn(SqliteWriter::Work body, std::function<void(SqliteWorkResult)> then);
+    // Runs `step` on the owner thread from the event loop, never inside a writer callback.
+    void later(std::function<void()> step);
+    // Hands the chain to the original application service. A completion with acknowledged
+    // COMMIT, no work error and no service failure continues with `then`; anything else
+    // ends the chain with that completion and no result.
+    void apply(const OriginalApplicationCommand &,
+               std::function<void(ApplicationServiceCompletion)> then);
+
+    // Publishes the selected result with the terminal unit that produced it.
+    void finish(IntakeResult, std::optional<IntakeTerminal> terminal = {});
+    // A typed refusal between turns: admission none, no terminal completion.
+    void refuse(IntakeStatus);
+    // An abnormal or unacknowledged terminal: no normal result.
+    void stop(IntakeTerminal);
+    void reject(StorageError admission);
+
+    [[nodiscard]] bool done() const { return !complete; }
+
+  private:
+    void deliver(IntakeOutcome);
+    IntakeCompletion complete;
+};
+using ChainPtr = std::shared_ptr<Chain>;
+
+// Routes of the selected overload. Each runs after the owner has checked current
+// authority for the command's action on the selected scope, and ends the chain.
+void run_item(const ChainPtr &, Item);            // connector_intake_live.cpp
+void run_inspect(const ChainPtr &, Inspect);      // connector_intake_live.cpp
+void run_page(const ChainPtr &, Page);            // connector_intake_history.cpp
+void run_history(const ChainPtr &, BeginHistory); // connector_intake_history.cpp
+void run_gap(const ChainPtr &, OpenGap);          // connector_intake_history.cpp
+void run_transition(const ChainPtr &, Baseline);  // connector_intake_history.cpp
+
+} // namespace subathon::server::connector_intake::owner
