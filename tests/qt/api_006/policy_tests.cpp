@@ -863,12 +863,13 @@ class Api006PolicyTests final : public QObject {
             auto review = f.store.service();
             const auto preview = f.store.preview(review, entries);
             using B = core::ContributionBlocker;
-            require(
-                preview.size() == 1 && preview.front().facts &&
-                    std::set(preview.front().facts->blockers.begin(),
-                             preview.front().facts->blockers.end()) ==
-                        std::set{B::payment_evidence_required, B::missing_rate, B::review_pending},
-                "Real ordinary Review sees all three independently derived blockers");
+            require(preview.size() == 1 && preview.front().facts &&
+                        preview.front().facts->may_decide &&
+                        std::set(preview.front().facts->blockers.begin(),
+                                 preview.front().facts->blockers.end()) ==
+                            std::set{B::payment_evidence_required, B::missing_rate},
+                    "Real ordinary Review may decide the pending review, and its application sees "
+                    "the two independently derived blockers");
             const auto command = f.store.bind("accept-held", entries, preview);
             const auto accepted = f.store.execute(review, command);
             const auto &reply = f.store.reply(accepted);
