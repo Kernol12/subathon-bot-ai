@@ -42,12 +42,12 @@ subathon_add_qt_suite(server_rules_007_successor_fixture
 foreach(target server_rules_007_stage1 server_rules_007_successor_fixture)
     target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     target_include_directories(${target} PRIVATE
-        "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}/successor")
+        "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}/successor"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../storage_021")
 endforeach()
-# Tests PR 2b (776.68, 776.72): vn_reader_controls.cpp and vn_owning_ports.cpp include the shared
-# STORAGE-036 reader stores and STORAGE-021 owning-port fixture, which reach the storage_021
-# helpers by name; R3 reads the donor that storage-021.donor-setup assembles.
-target_include_directories(server_rules_007_stage1 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../storage_021")
+# Tests PR 2b (776.68, 776.72): the shared STORAGE-036 reader stores, STORAGE-021 owning-port
+# fixture and STORAGE-035 successor support (the testing friend, via fakes.hpp) reach the
+# storage_021 helpers by name; R3 reads the donor that storage-021.donor-setup assembles.
 target_compile_definitions(server_rules_007_stage1 PRIVATE
     STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json")
 set_tests_properties(rules-007.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
