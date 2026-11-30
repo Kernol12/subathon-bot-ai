@@ -74,6 +74,25 @@ class CatalogWriterAccess final {
     [[nodiscard]] static bool verified_v22(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v23(const SqliteWorkSession &);
 
+    // #834 governed checkpoint owner. `metered` runs one statement on the normal
+    // work path and adds its writer-metered charges to `ledger`. `refuse_closure`
+    // fails the active unit through the writer's own SQL-failure path.
+    [[nodiscard]] static SqlRows metered(const SqliteWorkSession &, const SqlStatement &,
+                                         ClockStatementLedger &ledger);
+    [[noreturn]] static void refuse_closure(const SqliteWorkSession &);
+    // Read only by the acceptance-only checkpoint owner variant: the storage
+    // error of the unit's failed statement or control and whether its rollback
+    // was acknowledged, the connection a session or writer owns, and whether an
+    // open writer on its owner thread has no active or queued work.
+    struct Settlement {
+        StorageError failure;
+        bool rolled_back;
+    };
+    [[nodiscard]] static Settlement settlement(const SqliteWorkSession &);
+    [[nodiscard]] static const void *identity(const SqliteWorkSession &);
+    [[nodiscard]] static const void *identity(const SqliteWriter &);
+    [[nodiscard]] static bool idle(const SqliteWriter &);
+
   private:
     friend class MigrationExecution;
     static MigrationAdmission enqueue(SqliteWriter &, MigrationMode, bool governing_allowed,

@@ -4,6 +4,10 @@
 #include "sqlite_connection.hpp"
 #include "sqlite_v22_catalog.hpp"
 #include "sqlite_v23_rebuild.hpp"
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+#include "sqlite_clock_checkpoint_fixture.hpp"
+#include "sqlite_clock_follow_p.hpp"
+#endif
 
 #include <QCryptographicHash>
 #include <QFileInfo>
@@ -364,6 +368,110 @@ ClockPreOpenResult probe_clock_checkpoint_predecessor(const QString &owned_path,
 #ifdef SUBATHON_STORAGE_003_CONSTRAINT_TEST_ACCESS
 std::optional<ClockFixtureWriterTrace> clock_checkpoint_fixture_trace(const SqliteWriter &) {
     return std::nullopt;
+}
+#endif
+
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+namespace {
+// The one closed arm of this acceptance process. It is installed on one idle
+// writer and consumed by the next governed stage of its operation on that
+// writer; its receipt is detached once after the work.
+struct ClockArmState {
+    const void *writer;
+    ClockFixtureArm arm;
+    ApplicationOperationKey operation;
+    bool consumed{false};
+    ClockFixtureArmReceipt receipt;
+};
+std::optional<ClockArmState> &clock_arm() {
+    static std::optional<ClockArmState> state;
+    return state;
+}
+
+ClockFixtureWitness fixture_witness(bundle_access::ClockWitness witness) {
+    return {std::move(witness.rows), witness.value_bytes};
+}
+
+// Copies the writer's own record of the failed statement or COMMIT control and
+// whether its rollback was acknowledged.
+void settle(ClockFixtureArmReceipt &receipt, ClockFixtureFailureSite site,
+            const SqliteWorkSession &session) {
+    const auto settled = CatalogWriterAccess::settlement(session);
+    receipt.failure_site = site;
+    receipt.failure = settled.failure;
+    receipt.rollback_acknowledged = settled.rolled_back;
+}
+} // namespace
+
+StorageError arm_clock_checkpoint_fixture(SqliteWriter &writer, ClockFixtureArm arm,
+                                          const ApplicationOperationKey &operation) {
+    if (clock_arm() || !CatalogWriterAccess::idle(writer) ||
+        (arm != ClockFixtureArm::omit_slot_follow && arm != ClockFixtureArm::repeat_root_append) ||
+        operation.operation_scope.empty() || operation.operation_ref.empty())
+        return StorageError::invalid_options;
+    clock_arm() = ClockArmState{CatalogWriterAccess::identity(writer), arm, operation};
+    return StorageError::none;
+}
+
+std::optional<ClockFixtureArmReceipt> take_clock_checkpoint_fixture_receipt(SqliteWriter &writer) {
+    auto &state = clock_arm();
+    if (!state || !state->consumed || state->writer != CatalogWriterAccess::identity(writer))
+        return std::nullopt;
+    auto receipt = std::move(state->receipt);
+    state.reset();
+    return receipt;
+}
+
+ApplicationBundleStageResult clock_fixture_stage(const SqliteWorkSession &session,
+                                                 const SqliteBundleLimits &limits,
+                                                 const PreparedApplicationBundle &bundle) {
+    auto &state = clock_arm();
+    if (!state || state->consumed || state->writer != CatalogWriterAccess::identity(session) ||
+        !bundle_detail::same_key(state->operation, bundle.intent.operation))
+        return SqliteApplicationBundleStore(session, limits).stage(bundle);
+    bundle_detail::validate_bundle(bundle, limits);
+    state->consumed = true;
+    auto &receipt = state->receipt;
+    receipt.consumed = state->arm;
+    receipt.operation = state->operation;
+
+    bundle_access::Access access(session, limits);
+    std::optional<bundle_access::ClockFollow> follow;
+    auto staged = access.guarded([&] { return access.stage(bundle, false, &follow); });
+    if (!follow)
+        return staged;
+    if (state->arm == ClockFixtureArm::omit_slot_follow) {
+        // W2: the real head CAS and root append, no slot follow, then the
+        // deliberate B-head over A-slot read. The caller's COMMIT fails.
+        receipt.head_changes = fixture_witness(bundle_access::clock_changes(session));
+        bundle_access::clock_append_root(session, *follow);
+        receipt.root_changes = fixture_witness(bundle_access::clock_changes(session));
+        receipt.joined = fixture_witness(bundle_access::clock_joined(session));
+        return staged;
+    }
+    // W3 late abort: the owner's complete follow, including its readback, then
+    // the identical root INSERT again before COMMIT.
+    auto done = bundle_access::clock_follow(access, *follow, bundle);
+    receipt.head_changes = fixture_witness(std::move(done.head_changes));
+    receipt.root_changes = fixture_witness(std::move(done.root_changes));
+    receipt.slot_changes = fixture_witness(std::move(done.slot_changes));
+    receipt.readback = ClockFixtureArmReceipt::Readback{
+        fixture_witness(std::move(done.readback.joined)), std::move(done.readback.closure)};
+    try {
+        bundle_access::clock_append_root(session, *follow);
+    } catch (const SqliteWorkFailure &) {
+        settle(receipt, ClockFixtureFailureSite::repeated_root, session);
+        throw;
+    }
+    // A repeated root that the store accepted leaves no checked closure.
+    CatalogWriterAccess::refuse_closure(session);
+}
+
+void clock_fixture_commit_failed(const SqliteWorkSession &session) {
+    auto &state = clock_arm();
+    if (state && state->consumed && state->arm == ClockFixtureArm::omit_slot_follow &&
+        state->writer == CatalogWriterAccess::identity(session))
+        settle(state->receipt, ClockFixtureFailureSite::commit, session);
 }
 #endif
 

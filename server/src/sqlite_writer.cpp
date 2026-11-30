@@ -653,6 +653,22 @@ class SqliteWorkState final {
     }
     qint32 verified_catalog_head() { require_active(); return verified_catalog_head_; }
     void verified_advance() { require_active(); verified_advance_ = true; }
+    // Contradictory governed data: the writer's own SQL-failure path, so known
+    // rollback settles {rolled_back, sql_failure} with no owner detail.
+    [[noreturn]] void refuse_closure() {
+        require_active();
+        fail(WorkError::sql_failure);
+    }
+    // The storage error of the unit's failed statement or control, and whether
+    // its rollback was acknowledged. Read by the private checkpoint owner only.
+    std::pair<StorageError, bool> settlement() const {
+        require_live();
+        return {failed_storage_, phase_ == WorkPhase::rolled_back};
+    }
+    const void *connection_identity() const {
+        require_live();
+        return connection_;
+    }
     bool advanced() const { return verified_advance_ && phase_ == WorkPhase::committed; }
 
     // Successor sessions only (contract r5 §6): the admitted head, the drift and applied
@@ -787,8 +803,10 @@ class SqliteWorkState final {
                       : std::nullopt;
             auto result = statement_result(*connection_, snapshot.front(), rows_left_, values_left_,
                                            review_ ? &*review_ : nullptr, authority, observation);
-            if (result.error != StorageError::none)
+            if (result.error != StorageError::none) {
+                failed_storage_ = result.error;
                 fail(work_error(result.error));
+            }
             return std::move(result.rows);
         } catch (const SqliteWorkFailure &) {
             throw;
@@ -807,8 +825,10 @@ class SqliteWorkState final {
             make_unknown();
             throw SqliteWorkFailure(WorkError::uncertain_outcome);
         }
-        if (reply.error != StorageError::none)
+        if (reply.error != StorageError::none) {
+            failed_storage_ = reply.error;
             fail(work_error(reply.error));
+        }
         phase_ = WorkPhase::committed;
     }
     void rollback() {
@@ -867,6 +887,7 @@ class SqliteWorkState final {
     bool successor_drift_{};
     WorkPhase phase_{WorkPhase::not_started};
     WorkError first_error_{WorkError::none};
+    StorageError failed_storage_{StorageError::none};
     bool valid_{true};
     bool begin_attempted_{false};
 
@@ -1431,6 +1452,36 @@ bool detail::CatalogWriterAccess::verified_v22(const SqliteWorkSession &session)
 
 bool detail::CatalogWriterAccess::verified_v23(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() == 23;
+}
+
+SqlRows detail::CatalogWriterAccess::metered(const SqliteWorkSession &session,
+                                             const SqlStatement &statement,
+                                             ClockStatementLedger &ledger) {
+    return session.execute_clock_preflight(statement, ledger);
+}
+
+void detail::CatalogWriterAccess::refuse_closure(const SqliteWorkSession &session) {
+    live_work_state(session.state_)->refuse_closure();
+}
+
+detail::CatalogWriterAccess::Settlement
+detail::CatalogWriterAccess::settlement(const SqliteWorkSession &session) {
+    const auto [failure, rolled_back] = live_work_state(session.state_)->settlement();
+    return {failure, rolled_back};
+}
+
+const void *detail::CatalogWriterAccess::identity(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->connection_identity();
+}
+
+const void *detail::CatalogWriterAccess::identity(const SqliteWriter &writer) {
+    return &writer.impl_->connection_;
+}
+
+bool detail::CatalogWriterAccess::idle(const SqliteWriter &writer) {
+    const auto &impl = *writer.impl_;
+    return impl.on_owner() && impl.connection_.is_open() && !impl.stopping_ && !impl.active_ &&
+           impl.queue_.empty();
 }
 
 MigrationAdmission detail::CatalogWriterAccess::successor_precheck(SqliteWriter &writer) {

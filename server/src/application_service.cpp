@@ -5,6 +5,7 @@
 #include "application_state_codec_internal.hpp"
 #include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_application_hold_values.hpp"
+#include "sqlite_clock_follow_p.hpp"
 #include <QThread>
 #include <algorithm>
 #include <atomic>
@@ -1603,7 +1604,12 @@ class Execute {
         bundle.transitions = std::move(proposal->transitions);
         bundle.result = std::move(result_envelope);
         bundle.audit = {c_.actor_ref, c_.decision_ref, c_.reason, std::move(audit_envelope)};
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+        // Acceptance-only owner variant: an installed one-shot arm is consumed here.
+        auto staged = detail::clock_fixture_stage(session_, l_.bundles, bundle);
+#else
         auto staged = bundles_.stage(bundle);
+#endif
         using B = SqliteBundleStageDisposition;
         switch (staged.disposition) {
         case B::staged: {
@@ -1745,7 +1751,16 @@ OriginalApplicationService::make_work(const OriginalApplicationCommand &command,
                 r = unavailable("unsupported_retained_format", limits_);
             }
             final_bounds(r, limits_);
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+            try {
+                session.commit();
+            } catch (const SqliteWorkFailure &) {
+                detail::clock_fixture_commit_failed(session);
+                throw;
+            }
+#else
             session.commit();
+#endif
             return QVariant::fromValue(std::move(r));
         } catch (const LocalFailure &e) {
             attempt->failure = ApplicationServiceFailure{e.source, e.reason};
