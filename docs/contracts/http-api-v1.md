@@ -126,8 +126,11 @@ host. This schema implies no idempotency, durability or authority.
   response reuses the same `operation_id`; a new correlation is allowed.
 - A command on a revision-checked resource carries `expected_revision`, the
   resource's own revision type (RevisionReference or RevisionCounter, pinned by the
-  family). A mismatch is reported as 409/conflict and discloses no current state.
-  The owning family defines the check, its order and any typed conflict result.
+  family). A mismatch is reported as 409/conflict, unless the owning family returns
+  a stored result for a retry of the same operation (wire §4). The closed
+  CommonFailure body discloses no current state; any typed conflict detail is the
+  family's, subject to current disclosure permission (wire §6). The owning family
+  defines the check and its order.
 - 503/unavailable and 503/outcome_unknown on a command never prove rollback or
   success. The client keeps the operation's `operation_id` and does not report a
   confirmed failure; whether a retry returns the stored result is the family's rule.
@@ -149,7 +152,8 @@ after that family's implementation is accepted and while it is enabled.
 Supported combinations:
 
 - Browser management, viewer and overlay assets are served by the server release
-  they belong to and negotiate the same api.v1 that this release serves.
+  they belong to and are built against the api.v1 that release serves. Browser
+  management negotiates before its first other api.v1 request.
 - A desktop client negotiates before its first other api.v1 request. On 409 or 422
   it shows the localized explanation and upgrade guidance and sends no operation.
 - The release documentation lists each desktop release with the protocol versions
@@ -183,8 +187,9 @@ schema test file holds the valid and invalid cases for every component.
 ## 8. Endpoint-family map
 
 Every HTTP family that the specification requires, with its owning issue and the
-merged domain contracts it will describe. "None merged" means the family has no
-merged domain contract yet; it adds no route until it has. Each split issue is a
+merged domain contracts it will describe, followed by the required surfaces that
+are not api.v1 HTTP families. "None merged" means the family has no merged domain
+contract yet; it adds no route until it has. "Partly" names the part still open. Each split issue is a
 sub-issue of [#153](https://github.com/Kernol12/subathon-bot-ai/issues/153)
 CONTRACT-003 and imports §§1–6 unchanged. A family's routes enter api.v1 only
 through a reviewed revision of this package.
@@ -196,13 +201,16 @@ through a reviewed revision of this package.
 | Timer editorial commands (K4) | §4, §10 | #158, revision 3 | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
 | Reference negotiation and timer snapshot | §2, §17 | #555 (merged), #560 runtime | [reference-http](reference-http-v1.md); separate package `reference.v1` | mvp |
 | Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md) | mvp |
-| Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md) | mvp |
-| Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md) | mvp |
+| Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: invitations depend on open #245 | mvp |
+| Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: ownership transfer depends on open #255 | mvp |
 | Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
 | Twitch authorization flows | §10, §14 | [#977](https://github.com/Kernol12/subathon-bot-ai/issues/977) | None merged | mvp |
-| Twitch and StreamElements setup, credentials, health | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978) | [credential-removal-logic](credential-removal-logic-v1.md), [server-credential-storage](server-credential-storage-v1.md) | mvp |
+| Twitch and StreamElements setup, credentials, health | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978) | [credential-removal-logic](credential-removal-logic-v1.md), [server-credential-storage](server-credential-storage-v1.md); partly: StreamElements health depends on open #371/#374 | mvp |
 | Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |
-| Review, reversals, rules, modifiers, milestones | §3, §5–§8 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md) | mvp |
+| Review, reversals, rules, modifiers, milestones | §3, §5–§8 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: the integrated path depends on open #294 | mvp |
+| Timer lifecycle and configuration | §4 | [#988](https://github.com/Kernol12/subathon-bot-ai/issues/988) | [timer-lifecycle](timer-lifecycle-v1.md), [pause-policy](pause-policy-v1.md), [time-debt](time-debt-v1.md); partly: recovery review depends on open #318/#835 | mvp |
+| Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989) | None merged | mvp |
+| Guided setup and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | mvp |
 | Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982) | Scene schemas below; [scene-document](scene-document-v1.md) | mvp |
 | Scene drafts, assets, publishing | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below; [scene-assets-packages](scene-assets-packages-v1.md) | after-mvp |
@@ -220,13 +228,14 @@ resources by their `$id`. Revision 1 has no `$ref` to them:
 - `https://schemas.subathon.invalid/scene/v1/bindings.schema.json`
 - `https://schemas.subathon.invalid/common/v1/wire-primitives.schema.json`
 
-Outside this document:
+Required surfaces that are not api.v1 HTTP families:
 
-- Inbound provider webhooks keep provider-defined bodies and belong to each
-  integration task, not to the client OpenAPI document.
-- Live state and resynchronization are WebSocket, CONTRACT-007
-  ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)).
-- Static web asset delivery is a server release artifact (§6), not a JSON route.
+| Surface | Spec | Owner | Why not in api.v1 |
+| --- | --- | --- | --- |
+| Backup restoration | §16 | Server console, while the server is stopped (#989 records it) | No running HTTP server |
+| Inbound provider webhooks | §2, §14 | Each integration task | Provider-defined bodies; outside the client OpenAPI document |
+| Live state and resynchronization | §2 | CONTRACT-007 [#159](https://github.com/Kernol12/subathon-bot-ai/issues/159) | Separately versioned WebSocket schemas |
+| Static web asset delivery | §2 | Server release artifact (§6) | Not a JSON route |
 
 Gap C1 is recorded on #982 and #984: the specification does not say how overlay
 and viewer link credentials travel, and AUTH-12 keeps only account session tokens

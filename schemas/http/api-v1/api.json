@@ -38,7 +38,7 @@
         },
         "responses": {
           "200": {
-            "description": "Selected api.v1 and the enabled registered capabilities requested or offered; no authority or existence grant.",
+            "description": "Selected api.v1 and the registered, implemented and enabled api.v1 capabilities (http-api-v1 §3/§6); no authority or existence grant.",
             "headers": {
               "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
               "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
