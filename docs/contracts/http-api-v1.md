@@ -36,7 +36,7 @@ without an api.v1 handler returns 404/invalid_primitive with the closed envelope
 `Allow` header naming its methods. HEAD and OPTIONS are not implicit handlers, and
 no CORS permission or redirect is produced.
 
-Endpoint families add their routes in their own revisions of this package (§7).
+Endpoint families add their routes in their own revisions of this package (§8).
 A route is part of api.v1 only when a reviewed revision of this document lists it
 in the table above or in the family's own table.
 
@@ -180,7 +180,59 @@ schema test file holds the valid and invalid cases for every component.
 | A16 | Command whose commit outcome is unknown | 503/outcome_unknown; the client retries with the same `operation_id` |
 | A17 | Valid correlation `0a1b` on a failing request | Failure body `correlation_id` is `"0a1b"` |
 
-## 8. What this revision does not establish
+## 8. Endpoint-family map
+
+Every HTTP family that the specification requires, with its owning issue and the
+merged domain contracts it will describe. "None merged" means the family has no
+merged domain contract yet; it adds no route until it has. Each split issue is a
+sub-issue of [#153](https://github.com/Kernol12/subathon-bot-ai/issues/153)
+CONTRACT-003 and imports §§1–6 unchanged. A family's routes enter api.v1 only
+through a reviewed revision of this package.
+
+| Family | Spec | Owner | Domain contracts | Label |
+| --- | --- | --- | --- | --- |
+| Envelope, negotiation, command conventions (K1) | §2, API-01/02/03 | #158, this revision | [wire-primitives](wire-primitives-v1.md), [reference-http](reference-http-v1.md) | mvp |
+| Account credential transport, authorization results (K2) | §10, AUTH-05/12 | #158, revision 2 | [session-transport](session-transport-v1.md), [session-resolution](session-resolution-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
+| Timer editorial commands (K4) | §4, §10 | #158, revision 3 | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
+| Reference negotiation and timer snapshot | §2, §17 | #555 (merged), #560 runtime | [reference-http](reference-http-v1.md); separate package `reference.v1` | mvp |
+| Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md) | mvp |
+| Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md) | mvp |
+| Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md) | mvp |
+| Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
+| Twitch authorization flows | §10, §14 | [#977](https://github.com/Kernol12/subathon-bot-ai/issues/977) | None merged | mvp |
+| Twitch and StreamElements setup, credentials, health | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978) | [credential-removal-logic](credential-removal-logic-v1.md), [server-credential-storage](server-credential-storage-v1.md) | mvp |
+| Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |
+| Review, reversals, rules, modifiers, milestones | §3, §5–§8 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md) | mvp |
+| Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | mvp |
+| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982) | Scene schemas below; [scene-document](scene-document-v1.md) | mvp |
+| Scene drafts, assets, publishing | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below; [scene-assets-packages](scene-assets-packages-v1.md) | after-mvp |
+| Viewer pages, links, statistics, exports | §13 | [#984](https://github.com/Kernol12/subathon-bot-ai/issues/984) | None merged | after-mvp |
+| Chat commands and delivery review | §10 | [#985](https://github.com/Kernol12/subathon-bot-ai/issues/985) | None merged | mvp |
+| User interface preferences | §12 | [#986](https://github.com/Kernol12/subathon-bot-ai/issues/986) | None merged | after-mvp |
+
+The scene families (#982, #983) will reference these CONTRACT-008 schema
+resources by their `$id`. Revision 1 has no `$ref` to them:
+
+- `https://schemas.subathon.invalid/scene/v1/document.schema.json`
+- `https://schemas.subathon.invalid/scene/v1/revision.schema.json`
+- `https://schemas.subathon.invalid/scene/v1/package.schema.json`
+- `https://schemas.subathon.invalid/scene/v1/assets.schema.json`
+- `https://schemas.subathon.invalid/scene/v1/bindings.schema.json`
+- `https://schemas.subathon.invalid/common/v1/wire-primitives.schema.json`
+
+Outside this document:
+
+- Inbound provider webhooks keep provider-defined bodies and belong to each
+  integration task, not to the client OpenAPI document.
+- Live state and resynchronization are WebSocket, CONTRACT-007
+  ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)).
+- Static web asset delivery is a server release artifact (§6), not a JSON route.
+
+Gap C1 is recorded on #982 and #984: the specification does not say how overlay
+and viewer link credentials travel, and AUTH-12 keeps only account session tokens
+out of URLs. It is decided when those tasks start.
+
+## 9. What this revision does not establish
 
 No running route, server support, client conformance, provider support or platform
 result follows from this document or a passing schema check. Account credential
