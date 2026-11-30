@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #834 governed checkpoint follow of the #312 application stage on verified v22.
+// #834 governed checkpoint follow of the #312 application stage on the routed
+// successor heads 22 and 23; any other governing head refuses.
 // Access::stage checks the selected slot before its writes; after its head CAS
 // the owner appends the kind-0 root, moves the slot by CAS and reads the full
 // closure back in the same session, before the caller's COMMIT.
@@ -47,7 +48,7 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
                                qint64 next_generation, qint64 next_revision);
 
 // Selects and checks the slot against the current head before any write.
-// Absent when the session is not at verified v22 or the store has no slot (the
+// Absent on a legacy store or when the store has no slot (the
 // slotless head keeps its trigger refusal). Drift fails the unit as
 // sql_failure before any write; counter exhaustion fails resource_limit.
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
@@ -68,7 +69,7 @@ ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
                                 const PreparedApplicationBundle &bundle);
 
 // Retained-result fence (brief P1/P2), after a successful lookup and before
-// disclosure: on verified v22 the record's own root, selected by key, must
+// disclosure: on v22/v23 the record's own root, selected by key, must
 // exactly echo it. A record needs no root only when no root is based at its
 // persisted head. Contradiction fails the unit as {rolled_back, sql_failure}.
 void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,

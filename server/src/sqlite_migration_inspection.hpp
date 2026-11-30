@@ -73,6 +73,8 @@ class CatalogWriterAccess final {
     using DequeueCheck = std::function<bool(qint32 governing_head)>;
     [[nodiscard]] static bool verified_v22(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v23(const SqliteWorkSession &);
+    // Any recognized protected head (22, 23 or a successor entry) on this session.
+    [[nodiscard]] static bool governing(const SqliteWorkSession &);
 
     // #834 governed checkpoint owner. `metered` runs one statement on the normal
     // work path and adds its writer-metered charges to `ledger`. `refuse_closure`

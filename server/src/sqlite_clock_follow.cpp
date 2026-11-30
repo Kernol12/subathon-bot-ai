@@ -202,6 +202,17 @@ bool same_record(const RecordedApplicationBundle &r, const PreparedApplicationBu
            bundle_detail::same_envelope(r.audit.envelope, b.audit.envelope);
 }
 
+// The checkpoint closure applies on the routed successor heads, exactly 22 and
+// 23. Any other governing head refuses rather than skipping it; legacy stores
+// have no checkpoint and keep the shipped path.
+bool governed_checkpoint(const SqliteWorkSession &session) {
+    if (detail::routed_successor(session))
+        return true;
+    if (detail::CatalogWriterAccess::governing(session))
+        refuse_unit(session);
+    return false;
+}
+
 ClockWitness metered(const SqliteWorkSession &session, const SqlStatement &statement) {
     detail::ClockStatementLedger ledger{};
     auto rows = detail::CatalogWriterAccess::metered(session, statement, ledger);
@@ -231,7 +242,7 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
 
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const PreparedApplicationBundle &bundle) {
-    if (!detail::CatalogWriterAccess::verified_v22(access.session_))
+    if (!governed_checkpoint(access.session_))
         return std::nullopt;
     const auto selected = metered(access.session_, {read_join, {}}).rows;
     if (selected.isEmpty())
@@ -378,7 +389,7 @@ ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
 
 void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
                          const RecordedApplicationBundle &record) {
-    if (!detail::CatalogWriterAccess::verified_v22(session))
+    if (!governed_checkpoint(session))
         return;
     const auto &operation = record.intent.operation;
     const auto scope = bytes(operation.operation_scope);
