@@ -1,8 +1,7 @@
 # Twitch authorization state and flows, revision 1 draft
 
-[TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, contract stage,
-[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r9; split under 333.19, slice
-under 333.21, credential changes under 333.22, writer outcomes under 333.23).
+[TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, contract stage, [draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960)
+(contract r10 draft; decisions 333.19 split, 333.21 slice, 333.22 credentials, 333.23–333.25 writer and authority).
 
 **Scope:** the state machine and flows for application setup, credential changes and the broadcaster and bot
 grants; the app-token lifecycle and optional sign-in are #965 (TWITCH-001b). **Consumers:** TWITCH-002, TWITCH-003
@@ -93,16 +92,16 @@ never read as a missing slot: the affected roles stay `uncertain`, and the load 
 - The thread pre-check (`AuthorityPort::current`, same binding) only avoids needless I/O.
 - The binding is internal: it is never logged, returned or sent to Twitch.
 
-**Writer outcomes** (writer outcome matrix; 333.23):
+**Writer outcomes** (writer outcome matrix; 333.23 as clarified by 333.24):
 
 | Writer completion | Result | Effect |
 | --- | --- | --- |
 | committed / none, with the unit's logical result | `committed`, `stale` or `denied` (loads: the records) | as returned |
-| not_started / busy | `not_started` (loads: `load_failed`) | nothing ran; the writer is healthy |
-| rolled_back with a known rollback (not_committed, uncommitted, statement, constraint, budget or commit error) | `rolled_back` (loads: `load_failed`) | nothing became durable; the writer is healthy |
-| any other completion: committed/work_exception; not_started/work_exception, missing_transaction or writer_unavailable; any protocol-error completion; outcome_unknown; and a `shutting_down` admission refusal (no completion) | `writer_terminal` | store-unavailable (below) |
+| not_started / any (busy, writer_unavailable, work_exception before BEGIN, missing_transaction): the unit never began | `not_started` (loads: `load_failed`) | recoverable: nothing landed; retried later under the normal rules |
+| rolled_back / a clean known rollback with no work exception (not_committed, uncommitted, a statement, constraint or budget error, or a commit error) | `rolled_back` (loads: `load_failed`) | recoverable: nothing landed |
+| committed / work_exception; rolled_back / work_exception; any protocol-error completion; outcome_unknown; a `shutting_down` admission refusal (no completion) | `writer_terminal` | store-unavailable (WT09) |
 
-These rules apply equally to write, read-only and no-write units.
+Each writer completion has exactly one row (`rolled_back / work_exception` is terminal); the rows apply equally to write, read-only and no-write units.
 
 **Management units** (setup, credential change, link, disconnect): `stale`, `denied`, `not_started` and
 `rolled_back` refuse the request (`store_failed`, or `denied`) with nothing written. They are never held or
@@ -275,7 +274,8 @@ linked login is shown, and the identity and session checks apply.
 
 **Unit results after the exchange:**
 - `stale`, `not_started` and `rolled_back` refuse `store_failed`, and `denied` refuses `denied`. All four clean up
-  the new token under the rule in §3; `stale` also reconciles.
+  the new token under the rule in §3; `stale` also reconciles. A revocation seen at step 10 means zero exchange; one
+  first seen by the unit means zero credential writes and cleanup of the exchanged token (333.25).
 - `writer_terminal` refuses `store_failed`, emits no audit and sends no revoke. A restart reads back whatever
   committed.
 
