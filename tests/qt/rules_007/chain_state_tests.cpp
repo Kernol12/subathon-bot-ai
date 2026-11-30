@@ -376,7 +376,8 @@ class RulesChainState : public QObject {
         s.copy_store(s.path(), s.path() + ".changed");
         QVERIFY(FakeSuccessorCatalog::recognize(s.path() + ".changed", changed.steps.back()) ==
                 MigrationReason::catalog_mismatch);
-        // R2: one step above vN, past the successor head (v23 + 1).
+        // R2: one step above vN. The runner refuses any manifest longer than 22 steps before SQL
+        // (sqlite_migrations.cpp:622-625), so `changed` (24 steps) is refused already.
         auto above = changed.steps.back();
         above.version += 1;
         above.id = "above-vn";
