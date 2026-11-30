@@ -361,6 +361,15 @@ and providers — default restored" and "Codex model") wherever they differ from
   reviews still assigned to Codex, apply the replacement rule first. When its
   conditions are met, it takes precedence over the restored stop and
   no-substitution rules and over the numbered steps in "Security-blocked tasks".
+  When carrying the rule forward, replace its sentence about a Claude refusal
+  with "If a safeguard also refuses the Claude session, stop without retrying,
+  rewording or switching sessions or providers. Preserve the evidence, park or
+  hold the task under Step 1, and escalate directly to the owner under Step 3 of
+  'Security-blocked tasks'." Put this pointer immediately before Step 1 in the
+  advisor page: "When OpenAI's content filter refuses a Codex review, apply the
+  standing rule 'Claude review after a filter-refused Codex review' in the
+  checkpoint if its conditions are met. Otherwise follow the numbered steps
+  below."
   Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
