@@ -141,7 +141,7 @@ cases it compares the main-file digest and WAL before and after.
 | R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Literal-digest recognition of v22, v23 and each list entry (#943 L6) | Head 24, governing; a governed batch commits. A forged v24 row (correct ID, wrong digest) refuses `catalog_mismatch`. A head one past the list refuses `unsupported_version` [02.2 / 872.11]. Charge as in the entry table |
 | R2 | Clock checkpoint initial staging (`sqlite_application_bundle.cpp:124`) | `verified_v22()` exact | `invalid_statement`, no rows written |
 | R3 | Plan full find and targeted read, bundle audit, hold, reference-capture ports | `verified_v23()` exact | Gate {23, 24} [C4]. Legacy and exact revisions return values byte-equal to the v23 read |
-| R4 | `SqliteMigrationRunner::enqueue` (inspect, advance) | Caller manifests above v22 refused (#943 A1, E26) | A caller v1–v23 or v1–v24 manifest gets `{invalid_options, invalid_manifest}` before SQL; canonical v22 advance gets `unsupported_version` |
+| R4 | `SqliteMigrationRunner::enqueue` (inspect, advance) | Caller manifests above v22 refused (#943 A1, E26) | A caller v1–v23 or v1–v24 manifest gets `{invalid_options, invalid_manifest}` before SQL. [03.10 / V872-6] Canonical v22 `inspect` reaches the shared inspector (`sqlite_migrations.cpp:314`) and completes with `unsupported_version` (`sqlite_catalog_inspection.cpp:195–196`). Canonical v22 advance takes the dequeue refusal `unsupported_version` (`sqlite_migrations.cpp:253–255`) and runs no SQL. Neither mutates |
 | R5 | Clock pre-open probe; guarded clock advance [V872-3] | Probe: v21 manifest, `clock_predecessor_version` 21 (`sqlite_clock_checkpoint.cpp:165–172`). Guarded advance: compiled v22 manifest | Probe: `unsupported_version`. Guarded advance: `unsupported_version` from `inspect_store` (`sqlite_catalog_inspection.cpp:195–196`, reached at `sqlite_migrations.cpp:399`) before `inspect_guarded_predecessor` can set `changed_basis` (`:403`). Both refuse without mutation |
 | R6 | `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` and its fixture | Exact v22 or v23 compiled manifests | `unsupported_version`; production `inspect_v23_pre_open` keeps `resource_limit`. No rebuild admitted |
 | R7 | `SqliteRateOverrideUnit` head, preview, save, remove, receipt lookup (`RateRows`) | `routed_successor` skips the v21 marker (`sqlite_rate_overrides.cpp:638`) | [C3 / 872.5] With `verified_v24` in `routed_successor`: the head verifies, and manual save, removal and receipt replay match #727 and the v23 routed result byte-for-byte |
@@ -208,10 +208,11 @@ These items answer the Tier A initial review on PR #941, findings R872-1 to R872
 
 - **02.1 / R872-1** — The advance uses the runner and preflight path with the full compiled v1–v24 manifest, following `compile_v23` and the clock advance. The 470,880 figure in M7 measured the writer-recognition shape, which skips preflight, so it is not a manifest limit. All four `MigrationLimits` are re-derived: versions 24, id_bytes 55, schema_objects 297 (the default of 256 refuses), and manifest_utf8_bytes 2,232,302. See Catalog advance and extension point.
 - **02.2 / R872-2, advisor [872.11](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7259923415)** — This is a tests-stage obligation; no test file changes in this stage.
-  - The STORAGE-021 `V23Drift::future` specimen version becomes "one past the highest authenticated successor version", computed from `sqlite_successor_catalog()`. If no production seam allows that, it uses a far-future literal that is shown to reach the same refusal path.
+  - [03.9 / V872-5, advisor [872.17](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7277911404)] The normal-reopen STORAGE-021 `V23Drift::future` specimen first builds a contiguous authenticated history prefix through the highest known entry N. For v24 it writes the real sealed ID and digest, either through the shipped writer path (`SuccessorAdvanceAccess`) or from the same seal (`sqlite_successor_catalog()`), never handwritten. It then appends exactly one unknown row at N + 1 (v25 today), keeping the specimen's existing ID and digest. Reason: the inspector checks `version == head + 1` before `version > manifest` (`sqlite_catalog_inspection.cpp:189–196`), so a gap would give `catalog_mismatch`. Precedent: #943 E11. The private-inspection specimen is unchanged.
   - Its expected `unsupported_version` stays frozen byte-for-byte.
   - A new case seeds a forged v24 row (correct ID, wrong digest) and expects `catalog_mismatch`.
-  - An independent test review confirms two things: the assertion text is unchanged except for its version source, and "private inspection: unknown head" is untouched. A fresh intended red follows.
+  - An independent test review confirms two things: the assertion text is unchanged except for its specimen setup, and "private inspection: unknown head" is untouched. A fresh intended red follows.
+  - [03.9] The `control_tests.cpp` edit lands in #872's tests stage as a revised baseline for a genuine specimen defect, approved by 872.17.
   - C4 is corrected to name this one member.
 - **02.3 / R872-3** — The reader inventory and upgrade controls (R1–R14), the extension-point invariants and typed refusals, and the migration-catalog delta are now normative sections of this contract. R1 states both refusal reasons from 02.2.
 - **02.4 / R872-4** — The `compile_v23` recompute-and-compare rule is stated for every entry. Refusal happens at runtime, at list compilation, with no compile-time claim. `kind` is removed until a rebuild step needs it.
@@ -234,7 +235,9 @@ also carries the non-blocking Codex verification items V872-3 and V872-4
 - **03.5 / V872-3** — R5 now expects `unsupported_version` for the guarded clock advance, not `changed_basis`, and distinguishes the v21 probe manifest from the compiled v22 advance manifest.
 - **03.6 / V872-4** — The 1,929-byte increment is split into 812 statement bytes and 1,117 projection bytes.
 - **03.7** — The R1–R14 checks cite main `6b4472e5`. R7–R13 are routed by #867 at v22 and v23, so their v24 controls mirror the routed result (872.8). The census adds #943's files.
-- **03.8** — 02.2 is unchanged. `V23Drift::future` still seeds v24 on main (`tests/qt/storage_021/control_tests.cpp:243–260`, run at `:1246`), and its revision belongs to this first entry (#943 §1).
+- **03.8** — 02.2 is unchanged by the rebind (revised by 03.9). `V23Drift::future` still seeds v24 on main (`tests/qt/storage_021/control_tests.cpp:243–260`, run at `:1246`), and its revision belongs to this first entry (#943 §1).
+- **03.9 / V872-5, advisor [872.17](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7277911404)** — 02.2's specimen builds a contiguous authenticated prefix through the highest entry from the real seal, then appends one unknown row at N + 1, as #943 E11 does. The frozen `unsupported_version` assertion and the private-inspection specimen are unchanged. The test edit is an approved revised baseline in the tests stage.
+- **03.10 / V872-6** — R4 restores the canonical v22 `inspect` control on the upgraded store, next to the canonical v22 advance's dequeue refusal.
 
 ## Review packet
 
@@ -253,7 +256,7 @@ probe results.
 | `probe/digest-output.txt` | `afc19a3e828e438cb04ad2ca9826d3d1c446f0d79c665694c60e891a1e50f016` |
 | `rebind-correction-02.md` | `b229f306eb93aa47badc80b3dd1c3fdefccf8a718d092e4ea0b7f84f8b0a014a` |
 | `probe/advance-limits-output.txt` | `3d42b576a4349a6d85d0bb8c56b837a44496e991e9a07395ca9daa98e4273b80` |
-| `rebind-correction-03.md` | `306ef50f6988b041195d28f0f2a0c8441171f7fdf53f2729cfab01312c2e9804` |
+| `rebind-correction-03.md` | `02e7197b043be25e19d86be16f305550f7a30f3e06657e6eb5a9225c7ecfee81` |
 | `probe/v24-allowance-output.txt` | `72c6aaa2af3f8e4aad742ed82c7d1ac074015010b2e6a8fc323cc6a2bc6a85dd` |
 | `probe/probe-output.txt` | `b7548348b9f848642628d73115d76c51cb457bc89f4ac19f86fdbd6a3f239594` |
 
