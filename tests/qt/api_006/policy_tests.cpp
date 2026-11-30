@@ -165,6 +165,10 @@ void change_request(intake::HistoryRequest &request, const QByteArray &field) {
         request.continuation = QByteArray("T-other");
     else if (field == "request.frontier")
         request.frontier = QByteArray("12");
+    else if (field == "request.interval.start")
+        request.interval.start = intake::Endpoint::inclusive;
+    else if (field == "request.interval.end")
+        request.interval.end = intake::Endpoint::exclusive;
     else if (field == "request.interval.membership_basis")
         request.interval.membership_basis = "other-membership";
     else if (field == "request.interval.order_basis")
@@ -1267,11 +1271,13 @@ class Api006PolicyTests final : public QObject {
         for (const auto *field : {"next", "coverage.meaning", "coverage.lower", "coverage.upper",
                                   "coverage.proof", "coverage.loss_reason"})
             QTest::newRow(field) << QByteArray(field);
-        // V288I-15 (288.28): the page request fields of the bound page, r3 L252-253 unless
-        // the row says otherwise. interval.start/end are not listed: whether their change is
-        // an invalid catch-up shape (r3 L251) or changed bound intent (r3 L252) is unclear.
+        // V288I-15 (288.28, 288.29): the page request fields of the bound page. Precedence
+        // after authorization, r3 L251-253: invalid shape or invalid supplied proof ->
+        // InvalidInput, stale basis -> Stale, valid changed bound intent/accepted-page bytes
+        // -> Conflict. Each row's class is set in mutationPage below.
         for (const auto *field :
-             {"request.continuation", "request.frontier", "request.interval.membership_basis",
+             {"request.continuation", "request.frontier", "request.interval.start",
+              "request.interval.end", "request.interval.membership_basis",
               "request.interval.order_basis", "request.upper.format", "request.upper.namespace",
               "request.upper.position", "request.upper.qualified_generation", "request.upper.proof",
               "request.resolved_start_ms", "request.source.profile"})
@@ -1305,8 +1311,18 @@ class Api006PolicyTests final : public QObject {
                 changed.items[0] = mutation::changed(changed.items[0], field);
             // r3 L178: the exact UTC start belongs to import ("where used"), so on this
             // catch-up page it is a foreign field: invalid shape, r3 L251.
+            // r3 L251 "invalid shape or an invalid supplied proof returns `InvalidInput`":
+            // catch-up endpoint kinds are fixed (exclusive start, inclusive end), the exact UTC
+            // start is import-only (r3 L178), and a changed upper proof is not one the profile
+            // qualified. Every other row keeps a valid shape and basis but changes the bound
+            // request: r3 L252-253 "changed bound intent/accepted-page bytes return
+            // `Conflict`". upper.format/namespace/position/qualified_generation and
+            // source.profile stay at Conflict pending the advisor (288.29 list).
             const auto expected =
-                field == "request.resolved_start_ms" ? S::invalid_input : S::conflict;
+                field == "request.interval.start" || field == "request.interval.end" ||
+                        field == "request.resolved_start_ms" || field == "request.upper.proof"
+                    ? S::invalid_input
+                    : S::conflict;
             expect(f.submit(changed, live_source(f)), expected,
                    mutation::named("Changed accepted page field refuses", field).c_str());
         });
