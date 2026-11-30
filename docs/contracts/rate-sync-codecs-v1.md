@@ -1,14 +1,11 @@
-# Rate sync codecs and reader dispatch — codec stage draft r6
+# Rate sync codecs and reader dispatch — codec stage draft r7
 
-RATES-015 [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), codec stage, Tier A. Specification
-v0.45 §9 / FX-06. Bound to main `e2f34120` (the RATES-015 implementation merge, v24 head with
-`subathon_rate_sync_publication_occurrences` empty). This file binds what
-[rate-sync-publication-v1.md](rate-sync-publication-v1.md) leaves to the codec stage [02.5]: the exact
-typed sync decision and occurrence codecs, their budgets, the `read_decision` and operation-lookup
-dispatch and the collision-probe interaction. The publication semantics stay in that contract and in
-[rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md); nothing here restates them.
-The one logic change, how expired refs are recorded, is that file's correction 01. Advisor decision
-[872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7); review fixes follow 872.29–872.33. Proof ID RATES-016, [#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
+RATES-015 [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), codec stage, Tier A; proof ID RATES-016, [#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
+Specification v0.45 §9 / FX-06. Bound to main `e2f34120` (v24 head, `subathon_rate_sync_publication_occurrences`
+empty). This file binds what [rate-sync-publication-v1.md](rate-sync-publication-v1.md) leaves to the codec
+stage [02.5] (§1). Publication semantics stay there and in [rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md),
+whose correction 01 is the one logic change. Advisor decision [872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834)
+settled Q1–Q7 (§7); review fixes follow 872.29–872.34.
 
 ## 1. Scope
 
@@ -21,10 +18,9 @@ The one logic change, how expired refs are recorded, is that file's correction 0
 | Reader dispatch | "Dispatch by retained operation kind" | Format-pair matrix, relation witness, refusal classes (§4) |
 | Collision probes | Manual probes see sync ids through common relations | Manual probes unchanged; sync-side probe (§5) |
 
-Out of scope: any publication writer or entry point (the trusted owner seam arrives with #402's
-composition; G872-1, G872-3 and G872-4 stay there), WorkRef minting, the #402
-Work receipt and its clocks, the API host's v24 admission (G872-2, #294), and production use
-(609.16, #855). No DDL or catalog change.
+Out of scope: any publication writer or entry point (the trusted owner seam arrives with #402's composition;
+G872-1, G872-3 and G872-4 stay there), WorkRef minting, the #402 Work receipt and its clocks, the API host's
+v24 admission (G872-2, #294), and production use (609.16, #855). No DDL or catalog change.
 
 ## 2. Format IDs
 
@@ -94,8 +90,6 @@ content (magic, tags, truncation, trailing bytes, order, links) is `invalid_reta
 - The occurrence select: `CASE WHEN format = <RSO1 ID> THEN 784 ELSE 32768 END`. An unknown occurrence
   format within the column cap therefore stays `unsupported_retained_data`.
 
-Encoders run the existing no-growth scan before writing.
-
 ## 4. Reader dispatch
 
 **Relation witness.** A private predicate `detail::rate_sync_relation(session)` in
@@ -135,10 +129,15 @@ RSK1. Classes as in §3.
    successor with another construction time is refused. Each expired index resolves to its
    `override_ref` in the base, and the resolved list equals the recomputed one (correction 01).
 
-Steps 1–5 refuse `invalid_retained_data` without repair; selected-row and writer preflights stay.
+A failed structural or consistency check in steps 1–5 refuses `invalid_retained_data` without repair [V872C-2]. Typed
+preflight, codec and revision or observation read refusals propagate unchanged: `unsupported_retained_data`
+(X10), `resource_limit` (X9, X18). Selected-row and writer preflights stay.
 
 **Manual verifiers** (introduction and removal) add, only when the relation is witnessed, the check
-that no sync occurrence row has their `decision_ref` or their successor as `revision_ref`.
+that no sync occurrence row has their `decision_ref` or their successor as `revision_ref`. **Decisionless
+revisions [V872C-1].** Under the same witness, `verified_revision` accepts a revision that no decision names as
+`successor_ref`, root `E` included, only if no sync occurrence row has it as `revision_ref`; otherwise it refuses
+`invalid_retained_data`. Without such a row the shipped decisionless outcome is unchanged (C5).
 
 **Operation lookup.** `operation(rows, edit)` is unchanged except for the third alternative. A manual
 save, removal or recovery whose key finds a sync record verifies it, then returns `identity_conflict`
@@ -236,8 +235,9 @@ Mutations (source 3b) state offset, old and new bytes. An omitted row is not ins
 | X25 | A: `sync_key_lookup(I, W1)` | `sync` |
 | X26 | A: `sync_key_lookup(I, W9)` | `absent` |
 | X27 | B after X15: `sync_key_lookup(I, W1)`, whose key equals X15's manual key | `other_kind` |
+| X28 | B with decision row `D2` and occurrence row X5o not inserted, so `S2` (parent `B2`) is decisionless; + added sync occurrence row: `decision_ref` `M2`, `revision_ref` `S2`, `observation_ref` `O2`, `format` the RSO1 ID, `body` `52534f31 00000002 4d32 00000002 5332 00000002 4f32` (4+3×6 = 22), read by `revision("S2")` and `head()`; and, separately, B + added sync occurrence row: `decision_ref` `M2`, `revision_ref` `E`, `observation_ref` `O2`, `format` the RSO1 ID, `body` `52534f31 00000002 4d32 00000001 45 00000002 4f32` (4+6+5+6 = 21), read by `revision("E")` (root) | `invalid_retained_data` (each in its own copy of B) |
 
-**Oracle mapping [I872C-7].** Publication oracle rows 6, 7, 8 and 9 are X22, X23, X17 and X24. No
+**Oracle mapping [I872C-7].** Publication oracle rows 6, 7, 8 and 9 are X22, X23, X17, and X24 with X28. No
 override-only lookup entry point ships; the override-only reader row maps to X16. Rows 3–5 stay with
 #402; rows 1, 2 and 10 were the catalog stage's.
 
@@ -262,7 +262,7 @@ override-only lookup entry point ships; the override-only reader row maps to X16
 field grammar each, as for the manual codecs; `sync_key_lookup` uses the RSK1 encoder. No writer or
 staging path calls the others in this stage. The tests stage adds one row per X1–X5o requiring
 `encode(X-row inputs)` to equal its literal bytes, which proves the fixture bytes reachable through
-the shipped encoders.
+the shipped encoders. Encoders run the existing no-growth scan before writing.
 
 **Fixture sources ([872.29](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290348196), [872.30](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290470856), [872.31](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290545140), [872.32](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290634792)).**
 Each row comes from the first source that can make it:
@@ -280,7 +280,7 @@ Each row comes from the first source that can make it:
    - (b) refusal-only mutations, omissions and added rows.
 
 Conditions:
-- A mutation or added row serves only an expected refusal (X6, X8–X14, X17–X24). It starts
+- A mutation or added row serves only an expected refusal (X6, X8–X14, X17–X24, X28). It starts
   from a named valid row (§6, or one made by source 1 or 2) and states the exact change: field or
   byte offset, old value, new value. No mutation serves an accepting row.
 - A hand-derived RSV1 or ROB1 without a codec cross-check is used only for a refusal mutation or when
