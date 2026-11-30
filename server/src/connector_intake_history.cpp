@@ -691,6 +691,15 @@ void page_route(const ChainPtr &chain, Page page) {
                 }
                 const auto &intent = *facts->intent;
                 const bool importing = intent.purpose == HistoryPurpose::import;
+                // Page-route order (288.30): shape first. The endpoint kinds are fixed by the
+                // purpose and the exact UTC start belongs to import only (r3 L178, L251).
+                const auto &interval = page.request.interval;
+                if (interval.start != (importing ? Endpoint::inclusive : Endpoint::exclusive) ||
+                    interval.end != (importing ? Endpoint::exclusive : Endpoint::inclusive) ||
+                    page.request.resolved_start_ms.has_value() != importing) {
+                    chain->refuse(Status::invalid_input);
+                    return;
+                }
                 // Rebind from the authorized source and operation; the command is an echo.
                 AdmittedHistoryRequest binding{
                     {{selection.scope, source.fence, selection.profile},
@@ -732,11 +741,9 @@ void page_route(const ChainPtr &chain, Page page) {
                         original, current, *facts->retained_page, {}};
                     const auto recovered =
                         profile->reconstruct ? profile->reconstruct(retained) : std::nullopt;
-                    if (!recovered) {
-                        chain->refuse(Status::unproved);
-                        return;
-                    }
-                    if (!same_page(recovered->page, page) ||
+                    // The page key is bound: a request with no retained qualification is
+                    // changed bound intent, never a missing cut (288.30 step 3).
+                    if (!recovered || !same_page(recovered->page, page) ||
                         page_document(page, intent) != *facts->retained_page) {
                         chain->refuse(Status::conflict);
                         return;
@@ -767,7 +774,7 @@ void page_route(const ChainPtr &chain, Page page) {
                     }
                     if (!recovered || !same_page(recovered->page, page) ||
                         page_document(page, intent) != facts->bound_page) {
-                        chain->refuse(!recovered ? Status::unproved : Status::conflict);
+                        chain->refuse(Status::conflict);
                         return;
                     }
                 }
