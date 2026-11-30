@@ -20,6 +20,7 @@
 #include "../support/sqlite_modifier_activations_fixture.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "owner_checks.hpp"
+#include "sqlite_successor_catalog.hpp"
 #include "sqlite_terminal_partition.hpp"
 #include "sqlite_v23_rebuild.hpp"
 
@@ -117,6 +118,23 @@ void advance_v23(const s3::DisposableFile &file) {
     s3::expect_v23_inspection(file, MigrationReason::none);
 }
 
+// U (C872-3, by the 03.9 pattern of #872): the history gains every sealed successor entry,
+// then one unknown row past the highest, so U stays an unsupported head as entries land.
+void append_past_list(const s3::DisposableFile &file) {
+    int version = 23;
+    for (const auto &entry : sd::sqlite_successor_catalog().entries) {
+        require(entry.version == ++version, "Sealed successor entries are consecutive");
+        alter(file, QString("INSERT INTO subathon_migration_history VALUES(%1,'%2',X'%3')")
+                        .arg(version)
+                        .arg(QString::fromUtf8(entry.id.data(), qsizetype(entry.id.size())))
+                        .arg(QString::fromLatin1(entry.step_sha256_hex.data(),
+                                                 qsizetype(entry.step_sha256_hex.size()))));
+    }
+    alter(file, QString("INSERT INTO subathon_migration_history VALUES(%1,'unknown-future-head',"
+                        "zeroblob(32))")
+                    .arg(version + 1));
+}
+
 constexpr auto forged_step1 =
     "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) WHERE version=1";
 constexpr auto foreign_header = "UPDATE subathon_catalog SET store_identity='foreign.store'";
@@ -144,8 +162,7 @@ Stores derive(Owned p) {
     alter(*out[st::D], "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
                        "WHERE version=22");
     out[st::U] = copy_of(*out[st::S23]); // unsupported_version
-    alter(*out[st::U], "INSERT INTO subathon_migration_history VALUES(24,'unknown-future-head',"
-                       "zeroblob(32))");
+    append_past_list(*out[st::U]);
     out[st::I] = copy_of(*out[st::S22]); // schema_mismatch: one family table's DDL
     alter(*out[st::I], "ALTER TABLE subathon_milestone_groups ADD COLUMN drift INTEGER", false);
     out[st::P] = std::move(p);
