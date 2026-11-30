@@ -104,6 +104,69 @@ void expect_replay(const s3::DisposableFile &stored, const char *step) {
     s3::shutdown_writer(writer);
     require(!failure, QString("%1: %2").arg(step, QString::fromStdString(failure.value_or(""))));
 }
+
+// R7 manual save (776.76): one new pinned introduction on head T, with fresh refs and a pair that
+// the reviewed removal grants permit (CAD/JPY, removal_test::permitted()). Test-chosen inputs.
+const RateOverrideEdit manual_save = rm::pin("K7", "T", "V7", "Q7", "J7", "CAD", "JPY", "110");
+struct ManualSave {
+    RateEditPreview preview;
+    RateReceiptSelection receipt;
+};
+// Previews and saves `manual_save` on a copy of `stored`, sampling acceptance time 0.
+ManualSave save_manual(const s3::DisposableFile &stored, const char *step) {
+    const auto file = copy_of(stored);
+    SqliteWriter writer;
+    require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+            "Open the manual-save store");
+    std::optional<ManualSave> out;
+    std::optional<std::string> failure;
+    try {
+        in_unit(writer, [&](const auto &s) {
+            const SqliteRateOverrideUnit unit(s);
+            rate_fixture::Authority source(rm::permitted()), saver(rm::permitted());
+            const auto trust = rate_fixture::literal_rate_trust();
+            const auto previewed =
+                unit.preview(source, trust, manual_save, rate_fixture::empty_basis);
+            const auto *p = std::get_if<RateEditPreview>(&previewed);
+            require(p != nullptr, "The manual introduction previews on head T");
+            const auto saved = unit.save(saver, trust, p->edit, *p, p->basis,
+                                         [] { return std::optional<std::int64_t>{0}; });
+            const auto *r = std::get_if<RateReceiptSelection>(&saved);
+            require(r != nullptr, "The manual introduction saves");
+            out = ManualSave{*p, *r};
+        });
+    } catch (const std::exception &e) {
+        failure = e.what();
+    }
+    s3::shutdown_writer(writer);
+    require(!failure, QString("%1: %2").arg(step, QString::fromStdString(failure.value_or(""))));
+    return *out;
+}
+// Full equality: every edit and receipt field, the candidate as its shipped snapshot encoding,
+// and the ordered exact changes (rate_fixture::expect_changes).
+void expect_same(const ManualSave &a, const ManualSave &b) {
+    const auto edit = [](const RateOverrideEdit &e) {
+        const auto &o = e.override_input;
+        return std::tie(e.installation, e.operation, e.base, e.successor, e.replacement,
+                        o.override_ref, o.kind, o.from_currency, o.to_currency, o.original_decimal,
+                        o.decision_ref, o.actor_ref, o.reason, o.recorded_at_utc_ms);
+    };
+    const auto receipt = [](const RateReceiptSelection &r) {
+        return std::tie(r.origin, r.receipt.decision, r.receipt.base, r.receipt.successor,
+                        r.receipt.introduced, r.receipt.replaced);
+    };
+    const auto &pa = a.preview, &pb = b.preview;
+    require(edit(pa.edit) == edit(pb.edit) && pa.basis.policy_ref == pb.basis.policy_ref &&
+                pa.basis.observations.empty() && pb.basis.observations.empty() &&
+                pa.basis.edges.empty() && pb.basis.edges.empty() &&
+                rate_fixture::snapshot_bytes(pa.proposal.candidate) ==
+                    rate_fixture::snapshot_bytes(pb.proposal.candidate) &&
+                pa.proposal.replaced_override_ref == pb.proposal.replaced_override_ref &&
+                receipt(a.receipt) == receipt(b.receipt),
+            "vN preview and receipt equal the S23 routed result");
+    rate_fixture::expect_changes(pb.proposal.affected_rates, pa.proposal.affected_rates);
+    rate_fixture::expect_changes(b.receipt.receipt.changes, a.receipt.receipt.changes);
+}
 } // namespace
 
 namespace rules_007 {
@@ -112,6 +175,7 @@ std::vector<std::string> vn_reader_rows() {
     for (const auto &[reader, entry] : routed_rows)
         rows.push_back(std::string(reader) + ": " + entry);
     rows.emplace_back("R7: removal receipt replay");
+    rows.emplace_back("R7: manual save");
     return rows;
 }
 
@@ -120,6 +184,18 @@ void run_vn_reader_row(std::size_t index) {
     if (index == std::size(routed_rows)) {
         expect_replay(*replay_stores().s23, "S23 anchor"); // control: the routed v23 result
         expect_replay(*replay_stores().vn, "vN");
+        return;
+    }
+    if (index == std::size(routed_rows) + 1) {
+        // Anchor (control): the S23 routed result, origin and identity from the inputs.
+        const auto v23 = save_manual(*f.stores[base_e].at(st::S23), "S23 anchor");
+        const auto &r = v23.receipt;
+        require(r.origin == RateReceiptOrigin::newly_staged && r.receipt.decision == "J7" &&
+                    r.receipt.base == "T" && r.receipt.successor == "V7" &&
+                    r.receipt.introduced == "Q7" && !r.receipt.replaced,
+                "S23 anchor: newly staged, with the chosen decision, base, successor and override");
+        // Differential (#941 R7): the same inputs on a fresh vN copy give the v23 result in full.
+        expect_same(v23, save_manual(*f.vn[base_e], "vN"));
         return;
     }
     const auto &[reader, name] = routed_rows[index];
