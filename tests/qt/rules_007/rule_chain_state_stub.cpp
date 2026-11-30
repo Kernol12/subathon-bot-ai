@@ -2,15 +2,10 @@
 // Tests-stage placeholder compiled only into the RULES-007 test runner. Every
 // entry answers its typed not_implemented. The implementation stage replaces
 // this file with server/src definitions and removes it from the test target.
+// rule_configuration_document_limit() is API-036's (#944) server/src definition.
 #include "fakes.hpp"
 
 #include <subathon/server/testing/rule_chain_state_access.hpp>
-
-namespace subathon::server {
-qsizetype rule_configuration_document_limit() noexcept {
-    return qsizetype(rules_007::FakeArrivals::activation_limit);
-}
-} // namespace subathon::server
 
 namespace subathon::server::rule_chain_state {
 struct RuleChainHost::State {};

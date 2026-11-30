@@ -46,8 +46,10 @@ struct ArrivalRuleConfiguration {
 };
 // Read-only in the caller's session; uses the receipt's original arrival. Stored RCF1
 // that is invalid, over the limit or bound to another ref, a missing retained row, or a
-// wrongly typed row: RetentionFailure(invalid_stored_data) after a known rollback.
-// SqliteWorkFailure, SqliteReceiptStorageFailure and std::bad_alloc pass through.
+// wrongly typed retained row: RetentionFailure(invalid_stored_data) after a known
+// rollback. A malformed receipt row: SqliteReceiptStorageFailure(invalid_stored_data)
+// after a known rollback (944.17). SqliteWorkFailure, SqliteReceiptStorageFailure and
+// std::bad_alloc pass through.
 [[nodiscard]] ArrivalRuleConfiguration resolve_arrival_rule_configuration(const SqliteWorkSession &,
                                                                           core::ReceiptId);
 } // namespace subathon::server

@@ -3,8 +3,10 @@
 #include "modifier_capture_codec.hpp"
 
 #include <QtEndian>
+#include <algorithm>
 #include <array>
 #include <subathon/core/contribution.hpp>
+#include <subathon/server/arrival_rule_configuration.hpp>
 #include <subathon/server/reference_capture_values.hpp>
 
 namespace subathon::server::connector_intake::recovery::detail {
@@ -53,6 +55,30 @@ class Reader {
   private:
     QByteArrayView input_;
 };
+
+// The ARD1 rule binding (API-036 r5 rule 1). The configuration document's magic
+// chooses the decoder: RCF1 binds when one of its rules carries both the rule ref
+// and the revision; any other document keeps the reference-path SRC1 decode and
+// its single-rule check. Identity only, in both cases.
+bool rule_bound(const QByteArray &document, const std::string &configuration_ref,
+                const std::string &rule, const std::string &revision) {
+    if (document.startsWith("RCF1")) {
+        try {
+            const auto decoded = decode_rule_configuration(document);
+            const auto &rules = decoded.data().rules;
+            return decoded.data().configuration_ref == configuration_ref &&
+                   std::ranges::any_of(rules, [&](const core::RuleDefinition &candidate) {
+                       return candidate.rule_ref == rule && candidate.version_ref == revision;
+                   });
+        } catch (const RuleConfigurationCodecFailure &) {
+            return false; // std::bad_alloc propagates.
+        }
+    }
+    const auto decoded =
+        decode_reference_configuration({"subathon.reference.configuration.v1", document});
+    return decoded.configuration_ref == configuration_ref && decoded.rule.rule_ref == rule &&
+           decoded.rule.rule_version_ref == revision;
+}
 
 } // namespace
 
@@ -153,10 +179,8 @@ bool matches_detail(const Closure &closure, std::optional<HistoryPurpose> purpos
                 return false;
             const auto rule = reader.field().toStdString();
             const auto revision = reader.field().toStdString();
-            const auto decoded = decode_reference_configuration(
-                {"subathon.reference.configuration.v1", closure.configuration.document});
-            if (decoded.configuration_ref != arrival.configuration_ref ||
-                decoded.rule.rule_ref != rule || decoded.rule.rule_version_ref != revision)
+            if (!rule_bound(closure.configuration.document, arrival.configuration_ref, rule,
+                            revision))
                 return false;
         }
 

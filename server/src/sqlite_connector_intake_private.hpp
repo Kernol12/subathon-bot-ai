@@ -11,6 +11,9 @@ inline constexpr qsizetype reference_limit = 4096;
 inline constexpr qsizetype document_limit = 16384;
 inline constexpr qsizetype item_limit = 32768;
 inline constexpr qsizetype page_limit = 262144;
+// Page framing: one response frame per page plus one frame per selected entry.
+inline constexpr qint64 entry_frame_bytes = 9;
+inline constexpr qint64 response_frame_bytes = 5;
 
 inline bool bounded(const QByteArray &value, qsizetype limit) {
     return !value.isEmpty() && value.size() <= limit;
@@ -49,6 +52,32 @@ checked_operation_document(const OperationIntent &);
                                                               const Reconnect &,
                                                               const QByteArray &operation_ref,
                                                               const QByteArray &source_history);
+
+// Size metadata of selected entries, summed in SQL before any payload fetch. An
+// exact key selects only key.after and adds its indivisible retained closure.
+struct SelectedMetadata {
+    QByteArray reference;
+    qint64 document_bytes;
+    qint64 closure_bytes;
+    bool link_matches;
+};
+[[nodiscard]] QList<SelectedMetadata> selected_metadata(const SqliteWorkSession &,
+                                                        const SelectedKey &);
+
+// The page fit test shared by inspect and the arrival closure check (API-036 r5
+// rule 3): after `used` bytes, the entry frame and reference fit, and with
+// `payload` its document and closure fit as well.
+[[nodiscard]] inline bool fits_page(qint64 used, const SelectedMetadata &row, bool payload) {
+    const auto available = page_limit - used - entry_frame_bytes - row.reference.size();
+    return available >= 0 && (!payload || (row.document_bytes <= available &&
+                                            row.closure_bytes <= available - row.document_bytes));
+}
+
+// Whether the committed-to-be entry's exact closure fits one inspect(exact) page,
+// with the same SQL sum, frames and fit test. Both admission entry points check
+// it before commit, so startup never refuses an admitted arrival on this budget.
+[[nodiscard]] bool exact_closure_fits(const SqliteWorkSession &, const Scope &,
+                                      const QByteArray &intake_ref);
 
 [[nodiscard]] bool qualified_page_slot(const SqliteWorkSession &, const ManagedInput &,
                                        const Fence &current);

@@ -129,6 +129,8 @@
     "build/sqlite-reference-capture-debug/tests/qt/api_030/server_api_030_stage1": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_031/server_api_031_stage1": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_034/server_api_034_stage1": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_036/server_api_036_codec": "qt-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_036/server_api_036_intake": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006/server_milestone_006_stage1_store": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006/server_milestone_006_stage1_timing": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006_slice2/server_milestone_006_slice2_commands": "qt-sql-test",

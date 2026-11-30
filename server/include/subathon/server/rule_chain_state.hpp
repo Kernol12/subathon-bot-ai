@@ -12,7 +12,7 @@
 
 namespace subathon::server {
 // Gate #944 (API-036 r5 rule 6): the RCF1 configuration document limit, derived in
-// code and never a literal. The tests-stage stub supplies it until #944 merges.
+// code and never a literal. Defined by API-036 in arrival_rule_configuration.cpp.
 [[nodiscard]] qsizetype rule_configuration_document_limit() noexcept; // As #944 r5.
 } // namespace subathon::server
 

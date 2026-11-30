@@ -279,7 +279,11 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
             subathon_sqlite_modifier_activations)
     subathon_target_options(subathon_sqlite_milestone_target_edits)
 
+    # API-036 (#944): the RCF1 arrival rule configuration codec and resolver live
+    # with the intake entry points that record and check it.
     add_library(subathon_contribution_review STATIC EXCLUDE_FROM_ALL
+        src/arrival_rule_configuration.cpp
+        src/arrival_rule_configuration_resolve.cpp
         src/connector_intake_start.cpp
         src/connector_history_profile.cpp
         src/contribution_review.cpp
@@ -293,6 +297,7 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         src/sqlite_connector_intake_recovery.cpp
         src/intake_recovery_codec.cpp)
     target_link_libraries(subathon_contribution_review PUBLIC subathon_sqlite_milestone_target_edits
+        subathon_rule_definition
         PRIVATE subathon_reference_capture_values subathon_modifier_capture)
     subathon_target_options(subathon_contribution_review)
 

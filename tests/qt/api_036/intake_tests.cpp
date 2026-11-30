@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // API-036 (#944) intake, recovery and resolver rows of contract r5, with K01.
 //
-// Intended red (T944-3). Every row except X8b and X19 stops at a tests-stage
-// stub: the RCF1 encoder (rows that build an RCF1 document) or the resolver
-// (X4, X5, X14, X15, K01) throws Api036NotImplemented. X8b and X19 pass on main.
+// Intended red (T944-3) was observed on ae1893c4 (PR #958): every row except the
+// X8b and X19 controls stopped at the tests-stage encoder or resolver stub. The
+// suite now runs against the server/src codec and resolver in the qt CI job.
 //
 // K01 (T944-1): the shipped receipt read (read_receipt_observation) surfaces
 // SqliteReceiptStorageFailure(invalid_stored_data); #944 adds no translation
