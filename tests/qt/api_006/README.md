@@ -17,3 +17,9 @@ revised baselines; each changes setup or a predicate only, never an expected val
   (#937), observation `api006.obs.seed` at UTC 1795300000000 ms, and checked head and
   configuration equal to the snapshot's. `priorReadersRetainOriginalAcrossV20` keeps
   STORAGE-026's own default head; it executes no award.
+- **C-2 (937.6), revised baseline of a frozen predicate.**
+  `legacyAdoptionKeepsUnprovedHistoryAtIntake` asserted a nonzero ContributionId for
+  the post-cut item, which `docs/contracts/sqlite-contributions-v1.md:140-150`
+  forbids. It now asserts the exact ID from the seed: `Fixture` creates no
+  contribution, the legacy original is asserted as ContributionId 0, the adoption
+  submissions admit no item, and the shipped allocator returns `last + 1` (here 1).
