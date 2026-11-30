@@ -85,16 +85,17 @@ struct PhaseInput {
     std::optional<CapturedSupport> captured{};
     // The qualified #780 evidence of a history slot.
     std::optional<SlotEvidence> slot_evidence{};
+    // An aggregate receipt reads its lane's prior total in the same turn.
+    std::optional<core::ReceiptMoney> *prior{};
 };
 [[nodiscard]] IntakeResult run_unit(const SqliteWorkContext &, const OwnerInputs &, Phase,
                                     const PhaseInput &); // connector_intake_live.cpp
 
 // Runs one item's units in order (receipt, evidence, capture, application) and reports
 // the last unit's result with its terminal completion. An aggregate lane reports its
-// baseline or the exact increase over `prior`.
+// baseline or the exact increase over the prior total its receipt turn read.
 using ItemDone = std::function<void(IntakeResult, IntakeTerminal)>;
-void run_item_units(const ChainPtr &, Item, PhaseInput receipt,
-                    std::optional<core::ReceiptMoney> prior, bool aggregate, ItemDone);
+void run_item_units(const ChainPtr &, Item, PhaseInput receipt, bool aggregate, ItemDone);
 
 // Routes of the selected overload. Each runs after the owner has checked current
 // authority for the command's action on the selected scope, and ends the chain.

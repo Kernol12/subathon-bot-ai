@@ -8,6 +8,7 @@
 #include "sqlite_receipt_read.hpp"
 
 #include <QtEndian>
+#include <limits>
 #include <subathon/core/exact_decimal.hpp>
 #include <subathon/server/contribution_evidence.hpp>
 #include <subathon/server/sqlite_application_plans.hpp>
@@ -364,6 +365,34 @@ IntakeResult aborted(const SqliteWorkSession &session, Status status) {
     return {status};
 }
 
+// The newest earlier total this aggregate lane retained for the same metric, read inside
+// the receipt turn that admits the next one (bounded pages, newest first).
+std::optional<core::ReceiptMoney> prior_total(const SqliteWorkSession &session, const Scope &scope,
+                                              const Item &item) {
+    QByteArray before = encode_receipt_uint64(std::numeric_limits<std::uint64_t>::max());
+    for (;;) {
+        auto args = scope_values(scope);
+        args.append({item.key, before});
+        const auto rows = session.execute(
+            {"SELECT receipt_id,provenance FROM main.subathon_intake_entries WHERE installation=? "
+             "AND provider=? AND account=? AND stream=? AND intake_ref<>? AND receipt_id<? "
+             "ORDER BY receipt_id DESC LIMIT 64",
+             args});
+        for (const auto &row : rows) {
+            const auto capture = decode_capture(row[1].toByteArray());
+            if (!capture || capture->item.award_class != "aggregate" ||
+                capture->item.aggregate_metric != item.aggregate_metric)
+                continue;
+            const auto receipt =
+                read_receipt(session, core::ReceiptId{decode_receipt_uint64(row[0].toByteArray())});
+            return receipt ? receipt->original_facts.money : std::nullopt;
+        }
+        if (rows.size() < 64)
+            return {};
+        before = rows.back().front().toByteArray();
+    }
+}
+
 IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &inputs,
                           const PhaseInput &request) {
     const auto &scope = request.selection.scope;
@@ -417,6 +446,8 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                           admitted.front()[1].toLongLong()});
         return refused(session, managed_status(replay.status));
     }
+    if (request.prior && lane->aggregate && item.award_class == "aggregate")
+        *request.prior = prior_total(session, scope, item);
     const auto managed = admit_managed(session, input, request.before_commit);
     return {managed_status(managed.status), managed.attempt};
 }
@@ -642,43 +673,22 @@ struct LiveFacts {
     Status refusal{Status::committed};
     std::optional<Lane> lane;
     std::optional<QByteArray> cut;
-    std::optional<core::ReceiptMoney> prior_total;
 };
-
-// The newest earlier total this aggregate lane retained for the same metric.
-std::optional<core::ReceiptMoney> prior_total(const SqliteWorkSession &session, const Scope &scope,
-                                              const Item &item) {
-    auto args = scope_values(scope);
-    args.append(item.key);
-    const auto rows = session.execute(
-        {"SELECT receipt_id,provenance FROM main.subathon_intake_entries WHERE installation=? "
-         "AND provider=? AND account=? AND stream=? AND intake_ref<>? AND receipt_id IS NOT NULL "
-         "ORDER BY receipt_id DESC LIMIT 256",
-         args});
-    for (const auto &row : rows) {
-        const auto capture = decode_capture(row[1].toByteArray());
-        if (!capture || capture->item.award_class != "aggregate" ||
-            capture->item.aggregate_metric != item.aggregate_metric)
-            continue;
-        const auto receipt =
-            read_receipt(session, core::ReceiptId{decode_receipt_uint64(row[0].toByteArray())});
-        return receipt ? receipt->original_facts.money : std::nullopt;
-    }
-    return {};
-}
 
 } // namespace
 
-void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt,
-                    std::optional<core::ReceiptMoney> prior, bool aggregate, ItemDone done) {
+void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool aggregate,
+                    ItemDone done) {
     struct State {
         IntakeResult result;
         std::optional<OriginalApplicationCommand> command;
+        std::optional<core::ReceiptMoney> prior;
     };
     auto state = std::make_shared<State>();
     const auto unit = [chain, state](Phase phase, PhaseInput request) {
         request.command = &state->command;
         request.principal = &chain->owner.execution;
+        request.prior = &state->prior;
         return [chain, state, phase, request](SqliteWorkContext context) -> QVariant {
             state->result = run_unit(context, chain->owner.inputs, phase, request);
             return true;
@@ -699,8 +709,8 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt,
             if (aggregate && result.status == Status::held) {
                 // An aggregate lane's first comparable total is its baseline (r3 L20).
                 result = {Status::baseline_only, attempt};
-                if (prior) {
-                    result.aggregate_delta = increase(*prior, *item.facts.money);
+                if (state->prior) {
+                    result.aggregate_delta = increase(*state->prior, *item.facts.money);
                     result.status = result.aggregate_delta ? Status::committed : Status::unproved;
                 }
             }
@@ -754,8 +764,6 @@ void run_item(const ChainPtr &chain, Item item) {
                 facts->refusal = Status::stale;
             else if (!(facts->lane = read_lane(session, scope, head->fence.policy_revision)))
                 facts->refusal = Status::stale;
-            else if (facts->lane->aggregate && item.award_class == "aggregate")
-                facts->prior_total = prior_total(session, scope, item);
             if (head)
                 facts->cut = head->cut;
             session.commit();
@@ -810,7 +818,7 @@ void run_item(const ChainPtr &chain, Item item) {
             }
             PhaseInput receipt{selection, item.key};
             receipt.captured = std::move(support);
-            run_item_units(chain, item, std::move(receipt), facts->prior_total, lane.aggregate,
+            run_item_units(chain, item, std::move(receipt), lane.aggregate,
                            [chain](IntakeResult result, IntakeTerminal terminal) {
                                chain->finish(std::move(result), std::move(terminal));
                            });

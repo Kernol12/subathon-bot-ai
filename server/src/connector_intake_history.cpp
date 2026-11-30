@@ -446,7 +446,7 @@ void next_slot(const ChainPtr &chain, std::shared_ptr<PageRun> run) {
     PhaseInput receipt{request.source, item.key};
     receipt.slot = slot;
     receipt.slot_evidence = run->qualified.slot_evidence.value(index);
-    run_item_units(chain, item, std::move(receipt), std::nullopt, false,
+    run_item_units(chain, item, std::move(receipt), false,
                    [chain, run, accepted](IntakeResult result, IntakeTerminal terminal) {
                        if (!accepted(result.status)) {
                            chain->finish(result, std::move(terminal));
