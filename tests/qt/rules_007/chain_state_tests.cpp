@@ -1043,6 +1043,7 @@ void RulesChainState::b3SelectsTheRules007FixtureList() {
 #include "sqlite_receipt_read.hpp"
 
 #include <QCryptographicHash>
+#include <set>
 #include <subathon/server/streamelements_astro.hpp>
 
 namespace {
@@ -1387,7 +1388,10 @@ void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
 // each internal receipt is (subathon.internal, installation I, namespace, 776.50 digest), the
 // chain row keeps the full occurrence ref, RULES-007's own child event refs are non-empty and at
 // most 4096 bytes, the identity round-trips through the receipt reader, and a digest already
-// bound to another tuple is a typed conflict.
+// bound to another tuple is a typed conflict. Child operation refs and the cutoff notice
+// (§3.3, [52], §5 step 3) are asserted only as far as the contract fixes them (776.71 (b)):
+// 64 lowercase hex, pairwise distinct, stable across a restart, and one notice per cutoff.
+// Their derivation tuples are gate G776-2.
 void RulesChainState::c36BoundedInternalReceiptIdentity() {
     Scenario s;
     CHAIN_OK(s.vn());
@@ -1411,6 +1415,33 @@ void RulesChainState::c36BoundedInternalReceiptIdentity() {
     QVERIFY(release != q.units.end());
     QVERIFY(stored_identity(s, release->receipt) ==
             internal("rule-chain.release", released, release->unit));
+    const auto hex64 = [](const std::string &ref) {
+        return ref.size() == 64 && std::ranges::all_of(ref, [](char c) {
+                   return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+               });
+    };
+    std::set<std::string> operations;
+    for (std::size_t i = 0; i < q.units.size(); ++i) {
+        QVERIFY(i == 0 || hex64(q.units[i].operation_ref)); // children only; the first unit
+        operations.insert(q.units[i].operation_ref);        // is the root's own operation
+    }
+    QCOMPARE(operations.size(), q.units.size());
+    CHAIN_OK(s.restart());
+    std::set<std::string> reread;
+    for (const auto &u : s.rows(released).units)
+        reread.insert(u.operation_ref);
+    QVERIFY(reread == operations);
+    const std::string cut(4096, 'c'); // C12's G7 depth shape at the 4096-byte root.
+    s.arrive(cut,
+             configure({2, 256}, {rule("S", Kind::cheer, {}, {spawn("a", "a"), spawn("b", "b")}),
+                                  rule("A", Kind::named_event, "a", {spawn("a2", "a2")}),
+                                  rule("B", Kind::named_event, "b", {spawn("b2", "b2")})}));
+    s.run();
+    const auto notices = s.host->notices();
+    QCOMPARE(count(notices, [&](auto &n) { return n.chain == s.key(cut); }), std::size_t{1});
+    QVERIFY(std::ranges::any_of(notices, [&](auto &n) {
+        return n.chain == s.key(cut) && n.kind == NoticeKind::cutoff && n.ordinal == 3;
+    }));
 
     const std::string root(4096, 'r');
     s.arrive(root, milestones({add("r", 1), spawn("to-a", "a")}));
