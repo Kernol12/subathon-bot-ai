@@ -1,4 +1,4 @@
-# Rate sync codecs and reader dispatch — codec stage draft r5
+# Rate sync codecs and reader dispatch — codec stage draft r6
 
 RATES-015 [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), codec stage, Tier A. Specification
 v0.45 §9 / FX-06. Bound to main `e2f34120` (the RATES-015 implementation merge, v24 head with
@@ -8,10 +8,8 @@ typed sync decision and occurrence codecs, their budgets, the `read_decision` an
 dispatch and the collision-probe interaction. The publication semantics stay in that contract and in
 [rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md); nothing here restates them.
 The one logic change, how expired refs are recorded, is that file's correction 01. Advisor decision
-[872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7). r3 is fix
-round 1 of the initial review (I872C-1 to -9) with advisor 872.29; r4 adds I872C-10 to -13 with
-872.30 and 872.31, r5 I872C-14 to -17 (872.32). Proof ID RATES-016, tracked in
-[#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
+[872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7); review fixes follow
+872.29–872.33. Proof ID RATES-016, [#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
 
 ## 1. Scope
 
@@ -179,6 +177,9 @@ canonical component potentials [I872C-13], not from `propose_rate_update`. No sh
 these rows without adding a manual decision. Nothing expires: `E` has no overrides. X25 and X26
 read store A as built; every other A row uses its own copy of A [I872C-14].
 
+**Store A23** (v23) [I872C-19]: store A's revision, observation and decision rows and head move,
+built as in store A; it has no occurrence row, since v23 has no occurrence table.
+
 **Store B** (v24, separate, refs distinct from store A) [I872C-4]:
 - Manual rows (source 1): one save from `E` with operation key `K2`, decision `M2`, successor `B2`,
   override `V2` temporary EUR→USD `1.25`, Basis policy `P` with no observations or edges. It writes
@@ -222,13 +223,13 @@ Mutations (source 3b) state offset, old and new bytes. An omitted row is not ins
 | X12 | B: X5 offsets 53–60 `00000001 00000000` → `00000002 00000001 00000000` ([1, 0]); → `00000002 00000000 00000000` ([0, 0]); → `00000001 00000001` ([1], index ≥ count 1) | `invalid_retained_data` |
 | X12p | B′: store B with `V2` saved pinned (source 1); successor document `S2′` (ref `S2`) carries `V2` unchanged and its pinned EUR/USD 5/4 (source 2); X5 bytes | `invalid_retained_data`: index 0 names a pinned override |
 | X13 | A: X4 offset 56 `00` → `02` | `invalid_retained_data` |
-| X14 | Store A's decision, revision and ROB1 rows on a v23 store; manual retry under key X1 | `unsupported_retained_data` (unchanged) |
+| X14 | A23; manual retry under key X1 | `unsupported_retained_data` (unchanged) |
 | X15 | B after its sync closure: manual save (source 1) from head `S2`, installation `I`, `operation_key` = X1's bytes, decision `M3`, successor `B3`, override `V3` pinned EUR→USD `1.25`, basis policy `P` with no observations or edges, as store B's base, so no observation row is added (store B has no key X1) [I872C-16] | Read as a manual introduction; no sync check |
 | X16 | A: manual retry (source 1) under key X1 | `identity_conflict` after sync verification; no receipt |
 | X17 | A + added observation row `O9`, ROB1 ID, ROB1 `O9` (quote EUR/USD `1.30`, source 2); occurrence: X2 offset 21 `31` → `39`, `observation_ref` → `O9` | `invalid_retained_data` (oracle row 8) |
 | X18 | A: X2 offsets 4–9 → `0000012c` + 300 × `44` (field limit; body 320 bytes) | `resource_limit` |
 | X19 | A: X4 offsets 52–55 `00000000` → `00000401`, then 4,100 × `00` before offset 56 (count limit; 4,157 bytes) | `resource_limit` |
-| X20 | A on v24: X4 + 9,717 × `00` (9,774 bytes); and the same row in X14's v23 store; both read by a manual retry under key X1 | v24 `resource_limit`; v23 `unsupported_retained_data` |
+| X20 | A on v24: X4 + 9,717 × `00` (9,774 bytes); and the same change in A23; both read by a manual retry under key X1 | v24 `resource_limit`; v23 `unsupported_retained_data` |
 | X21 | B: revision row `S2`, column `document`: old = the shipped encoding of store B's `S2` input with construction time 1,764,547,200,000; new = the shipped encoding of the same input with construction time absent (source 2) | `invalid_retained_data` |
 | X22 | A with the occurrence row not inserted (oracle row 6); `head()` | `invalid_retained_data` |
 | X23 | B + added manual occurrence row: `override_ref` `V9`, `decision_ref` `D2`, `revision_ref` `S2`, `body` = the bytes of `V2`'s stored body, read from store B (oracle row 7); `head()` | `invalid_retained_data` |
@@ -259,9 +260,10 @@ override-only lookup entry point ships; the override-only reader row maps to X16
 ## 8. Encoders, fixtures and gates
 
 **Encoders.** The codec stage ships private encoders and decoders for RSK1, RSO1, RSI1 and RSD1, one
-field grammar each, as for the manual codecs; `sync_key_lookup` uses the RSK1 encoder and no writer
-calls the others. The tests stage adds one row per X1–X5o requiring `encode(X-row inputs)` to equal
-its literal bytes, which proves the fixture bytes reachable through the shipped encoders.
+field grammar each, as for the manual codecs; `sync_key_lookup` uses the RSK1 encoder. No writer or
+staging path calls the others in this stage. The tests stage adds one row per X1–X5o requiring
+`encode(X-row inputs)` to equal its literal bytes, which proves the fixture bytes reachable through
+the shipped encoders.
 
 **Fixture sources ([872.29](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290348196), [872.30](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290470856), [872.31](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290545140)).**
 Each row comes from the first source that can make it:
