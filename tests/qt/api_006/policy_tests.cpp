@@ -43,10 +43,10 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
         expect(f.submit(already_applied, live_source(f)), S::applied,
                "Old authoritative scope has a committed award before the gap");
         f.store.head(85000, 0, 90);
+        f.checkpoint({already_applied}); // F5: #811 closes (10,11], which holds item 11
+    } else {
+        f.checkpoint(); // F5: #811 closes the empty (11,11]
     }
-    // F5: #811 closes the live prefix through 11 (item 11 inside it after the prior award),
-    // then the independent gap producer supplies the server observation at 7000.
-    f.checkpoint(with_prior_award ? QList<QByteArray>{"11"} : QList<QByteArray>{});
     f.gap_observed = 7000;
     expect(f.submit(intake::OpenGap{"G", 7000}, live_source(f)), S::committed,
            "Gap commits at last contiguous live point");

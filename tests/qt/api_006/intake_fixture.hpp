@@ -137,10 +137,16 @@ inline bool same_page(const intake::Page &a, const intake::Page &b) {
            range(a.coverage, b.coverage) && std::ranges::equal(a.items, b.items, item);
 }
 
-// 175 A L93-99: an immutable request-keyed transcript. Every cut and page this adapter
-// returns is recorded, and validators accept only those exact observations.
+// 175 A L93-99: a request-keyed transcript. The fixture keys each expected cut from readback
+// before the owner runs (V288S2-1); only those are answered, issued and later validated.
 class History final : public intake::ConnectorHistoryAdapter {
   public:
+    struct Expected {
+        intake::CutRequest request;
+        intake::Fence before;
+    };
+    QList<Expected> expected;
+    QList<intake::Fence> issued_before;
     bool available{true};
     QByteArray upper{"10"};
     QByteArray proof{"ordered-profile-proof"};
@@ -153,11 +159,18 @@ class History final : public intake::ConnectorHistoryAdapter {
         ++cuts;
         if (!available)
             return intake::HistoryFailure::unknown_capability;
-        issued.append(intake::CutObservation{
-            request,
-            {"key-v1", "S/history", upper, request.source.fence.generation, proof},
-            request.purpose == intake::CutPurpose::import_upper ? intake::Endpoint::exclusive
-                                                                : intake::Endpoint::inclusive});
+        const auto key = std::ranges::find_if(expected, [&](const auto &e) {
+            return api_031_fixture::same_cut_request(request, e.request);
+        });
+        if (key == expected.end())
+            return intake::HistoryFailure::unproved;
+        const auto &want = key->request;
+        issued.append({want,
+                       {"key-v1", "S/history", upper, want.source.fence.generation, proof},
+                       want.purpose == intake::CutPurpose::import_upper
+                           ? intake::Endpoint::exclusive
+                           : intake::Endpoint::inclusive});
+        issued_before.append(key->before);
         return issued.last();
     }
 
@@ -170,18 +183,15 @@ class History final : public intake::ConnectorHistoryAdapter {
         return *current_page;
     }
 
-    // The last invocation returned exactly this qualified cut for this request.
-    bool validates(const intake::CutRequest &request, const intake::CutObservation &result) const {
-        return !issued.isEmpty() && same_cut(issued.last(), result) &&
-               api_031_fixture::same_cut_request(request, result.request) &&
-               !result.cut.proof.isEmpty() &&
-               result.cut.qualified_generation == request.source.fence.generation;
-    }
-    // Replay: the decoded retained cut is one this transcript issued.
-    bool attests(const intake::CutRequest &request, const intake::CutObservation &result) const {
-        return api_031_fixture::same_cut_request(request, result.request) &&
-               !result.cut.proof.isEmpty() &&
-               std::ranges::any_of(issued, [&](const auto &cut) { return same_cut(cut, result); });
+    // The cut issued for the expected request and before-fence, last (live) or any (replay).
+    bool validates(const intake::Fence &before, const intake::CutRequest &request,
+                   const intake::CutObservation &result, bool replay = false) const {
+        for (auto i = replay ? 0 : std::max<qsizetype>(issued.size() - 1, 0); i < issued.size();
+             ++i)
+            if (issued_before[i] == before && same_cut(issued[i], result) &&
+                api_031_fixture::same_cut_request(request, issued[i].request))
+                return !result.cut.proof.isEmpty();
+        return false;
     }
     // Pre-cut relation of a live envelope to a retained CUT1 this transcript issued.
     intake::StartupPreCutRelation relation(const QByteArray &retained,
@@ -251,15 +261,12 @@ class Live final : public intake::ConnectorLiveProgressPort {
     }
     std::optional<intake::LiveProgressObservation>
     resolve(const intake::LiveProgressRequest &request, const QByteArray &proof) const {
-        std::optional<intake::LiveProgressObservation> match;
-        for (const auto &fact : retained) {
-            if (fact.request != request || fact.proof != proof)
-                continue;
-            if (match)
-                return {};
-            match = fact;
-        }
-        return match;
+        const auto match = [&](const auto &fact) {
+            return fact.request == request && fact.proof == proof;
+        };
+        if (std::ranges::count_if(retained, match) != 1)
+            return {};
+        return *std::ranges::find_if(retained, match);
     }
 
   private:
@@ -295,27 +302,27 @@ class Registry final : public intake::StartupProfileRegistry {
         auto &binding = bindings[key(scope)];
         if (!adapter)
             adapter = binding ? &binding->history : &history;
-        binding = std::make_shared<const intake::StartupProfile>(
-            intake::StartupProfile{scope, "api006.registry." + generation, source.profile, cursor,
-                                   generation, *adapter, live,
-                                   [this](const auto &, const auto &request, const auto &observed) {
-                                       return history.validates(request, observed);
-                                   },
-                                   [this](const auto &request, const auto &observed) {
-                                       return live.validates(request, observed);
-                                   },
-                                   [this](const auto &, const auto &request, const auto &retained) {
-                                       return history.attests(request, retained);
-                                   },
-                                   [this](const auto &request, const auto &retained) {
-                                       return live.attests(request, retained);
-                                   },
-                                   [this](const auto &retained, const auto &item) {
-                                       return history.relation(retained, item);
-                                   },
-                                   [this](const auto &request, const auto &proof) {
-                                       return live.resolve(request, proof);
-                                   }});
+        binding = std::make_shared<const intake::StartupProfile>(intake::StartupProfile{
+            scope, "api006.registry." + generation, source.profile, cursor, generation, *adapter,
+            live,
+            [this](const auto &before, const auto &request, const auto &observed) {
+                return history.validates(before, request, observed);
+            },
+            [this](const auto &request, const auto &observed) {
+                return live.validates(request, observed);
+            },
+            [this](const auto &before, const auto &request, const auto &retained) {
+                return history.validates(before, request, retained, true);
+            },
+            [this](const auto &request, const auto &retained) {
+                return live.attests(request, retained);
+            },
+            [this](const auto &retained, const auto &item) {
+                return history.relation(retained, item);
+            },
+            [this](const auto &request, const auto &proof) {
+                return live.resolve(request, proof);
+            }});
     }
 
     std::shared_ptr<const intake::StartupProfile> select(const intake::Scope &scope,
@@ -481,24 +488,23 @@ struct Fixture {
     quint64 handoff_attempts{};
     intake::HandoffValidators handoff{
         [this](const intake::ObservedCut &observed) -> std::optional<intake::OldEnvelope> {
-            if (!handoff_from || !fresh(observed) || !observed.observation.cut.position ||
+            const auto &cut = observed.observation;
+            if (!handoff_from || !fresh(observed) || !cut.cut.position ||
                 observed.adapter != &history)
                 return {};
-            const auto upper = *observed.observation.cut.position;
-            return intake::OldEnvelope{observed,
-                                       upper,
-                                       *handoff_from,
-                                       true,
-                                       ++handoff_attempts,
-                                       observed.observation.request.purpose ==
-                                               intake::CutPurpose::legacy_adoption
-                                           ? std::optional{next_marker(upper)}
-                                           : std::nullopt};
+            const auto upper = *cut.cut.position;
+            const bool legacy = cut.request.purpose == intake::CutPurpose::legacy_adoption;
+            return intake::OldEnvelope{
+                observed,           upper,
+                *handoff_from,      beyond(cut.request.source.scope, upper, true),
+                ++handoff_attempts, legacy ? std::optional{next_marker(upper)} : std::nullopt};
         },
         [this](const intake::ObservedCut &observed) -> std::optional<intake::NewSide> {
             if (!fresh(observed) || !observed.observation.cut.position || observed.adapter != &peer)
                 return {};
             const auto lower = *observed.observation.cut.position;
+            if (!beyond(observed.observation.request.source.scope, lower, false))
+                return {};
             return intake::NewSide{observed, lower, next_marker(lower), handoff_attempts};
         },
         [this](const intake::OldEnvelope &old,
@@ -636,19 +642,53 @@ struct Fixture {
                    return same_cut(cut, observed.observation);
                });
     }
+    // 175 A L229-235 envelope facts from the test's own inputs: the furthest marker a scope's
+    // path could admit (its submitted items and uppers, or the frozen legacy envelope).
+    std::map<QByteArray, double> envelope;
+    void widen(const intake::Scope &scope, const QByteArray &position) {
+        auto &bound = envelope[Registry::key(scope)];
+        bound = std::max(bound, marker(position).value_or(bound));
+    }
+    // An old side's cut covers its envelope; a new side's starts beyond its own.
+    bool beyond(const intake::Scope &scope, const QByteArray &position, bool old_side) {
+        const auto value = marker(position);
+        const double bound = envelope[Registry::key(scope)];
+        return value && (old_side ? *value >= bound : *value > bound);
+    }
     static QByteArray next_marker(const QByteArray &position) {
         return QByteArray::number(qlonglong(marker(position).value_or(0)) + 1);
     }
 
+    // Authorized readback of the source head: epoch, revision, policy, generation, frontier.
+    SqlRow head(const intake::Scope &scope) {
+        const auto rows =
+            store.db.rows("SELECT epoch,revision,policy_revision,generation,"
+                          "frontier FROM main.subathon_intake_sources WHERE "
+                          "installation=? AND provider=? AND account=? AND stream=?",
+                          {scope.installation, scope.provider, scope.account, scope.stream});
+        require(rows.size() == 1 && rows.front().size() == 5, "Read the exact source head");
+        return rows.front();
+    }
     intake::Fence fence(const intake::Scope &scope) {
-        const auto rows = store.db.rows(
-            "SELECT epoch,revision,policy_revision,generation FROM main.subathon_intake_sources "
-            "WHERE installation=? AND provider=? AND account=? AND stream=?",
-            {scope.installation, scope.provider, scope.account, scope.stream});
-        require(rows.size() == 1 && rows.front().size() == 4, "Read the exact source fence");
-        const auto &row = rows.front();
+        const auto row = head(scope);
         return {row[0].toLongLong(), row[1].toLongLong(), row[2].toLongLong(),
                 row[3].toByteArray()};
+    }
+    qint64 policy_head() {
+        return store.db.rows("SELECT max(revision) FROM main.subathon_intake_policies")[0][0]
+            .toLongLong();
+    }
+    // V288S2-1: the owner must ask for this cut: the read-back head (or, with a successor,
+    // its next fence at the next installation policy) and the retained frontier.
+    void expect_cut(const intake::Scope &scope, intake::CutPurpose purpose,
+                    const std::optional<QByteArray> &successor = {}) {
+        const auto row = head(scope);
+        const auto before = fence(scope);
+        auto selected = before;
+        if (successor)
+            selected = {before.epoch + 1, before.revision + 1, policy_head() + 1, *successor};
+        const auto frontier = row[4].isNull() ? std::nullopt : std::optional{row[4].toByteArray()};
+        history.expected.append({{{scope, selected, source.profile}, purpose, frontier}, before});
     }
 
     // 175 A L59-65: drive an owner entry from the outer harness and wait for its single
@@ -725,8 +765,15 @@ struct Fixture {
     // intake (items, pages, gap and catch-up) runs on the configured execution account.
     intake::IntakeResult submit(const intake::Command &command,
                                 const intake::Selection &selection = source) {
-        if (const auto *page = std::get_if<intake::Page>(&command))
+        history.expected.clear();
+        if (const auto *item = std::get_if<intake::Item>(&command))
+            widen(selection.scope, item->position);
+        if (const auto *page = std::get_if<intake::Page>(&command)) {
             history.current_page = *page; // A3: the adapter returns the page the test sends
+            for (const auto &item : page->items)
+                widen(selection.scope, item.position);
+            widen(selection.scope, page->request.upper.position.value_or(QByteArray{}));
+        }
         const auto *transition = std::get_if<intake::Baseline>(&command);
         if (transition && transition->purpose != intake::CutPurpose::first_connect) {
             // As in activate(), approve the mode; the registry offers each side's successor.
@@ -735,10 +782,16 @@ struct Fixture {
                 fence(transition->previous ? transition->previous->scope : selection.scope);
             for (const auto &member : transition->members)
                 if (const auto next = successors.value(fence(member.scope).generation);
-                    !next.isEmpty())
+                    !next.isEmpty()) {
                     registry.bind(member.scope, next);
+                    expect_cut(member.scope, transition->purpose, next);
+                }
         }
         const auto *history_start = std::get_if<intake::BeginHistory>(&command);
+        if (history_start)
+            expect_cut(selection.scope, history_start->purpose == intake::HistoryPurpose::import
+                                            ? intake::CutPurpose::import_upper
+                                            : intake::CutPurpose::gap_upper);
         const bool settings =
             transition || std::holds_alternative<intake::Inspect>(command) ||
             (history_start && history_start->purpose == intake::HistoryPurpose::import);
@@ -762,13 +815,14 @@ struct Fixture {
         if (configuration.lanes.isEmpty())
             register_cohort(baseline, planned);
         configuration.mode = baseline.mode;
+        history.expected.clear();
         intake::ActivateRequest request{1, configuration.revision, baseline.mode, {}};
-        for (const auto &lane : configuration.lanes)
-            request.sources.append({lane.member.scope,
-                                    fence(lane.member.scope),
-                                    lane.planned_generation,
-                                    activation_ref(lane.member.scope),
-                                    {}});
+        for (const auto &lane : configuration.lanes) {
+            const auto &scope = lane.member.scope;
+            expect_cut(scope, intake::CutPurpose::first_connect, lane.planned_generation);
+            request.sources.append(
+                {scope, fence(scope), lane.planned_generation, activation_ref(scope), {}});
+        }
         return complete(api_031_fixture::session_lookup, [&](auto &owner, auto done) {
             return intake::submit(owner, request, std::move(done));
         });
@@ -778,6 +832,7 @@ struct Fixture {
     intake::IntakeResult adopt(const intake::Baseline &adoption) {
         if (configuration.lanes.isEmpty())
             register_cohort(adoption, "gLegacy");
+        widen(source.scope, "10"); // the frozen legacy award envelope, inclusive 10 (L222-225)
         return submit(adoption, {source.scope, fence(source.scope), source.profile});
     }
 
@@ -809,8 +864,9 @@ struct Fixture {
     }
 
     // F5 (175 A L138-190): #811 CheckpointFirst closes (first cut, 11] before OpenGap;
-    // `claimed` names the committed live items in it, read back from their owners.
-    void checkpoint(const QList<QByteArray> &claimed = {});
+    // `claimed` are the test-authored live items in it; only their committed disposition
+    // and attempt locator come from owning readback (V288S2-2).
+    void checkpoint(const QList<intake::Item> &claimed = {});
 
     // F4 (175 A L229-237, 180 B): #815 enrolls B after policy 1 as a non-awarding lane on
     // its own adapter, at the planned generation of the handoff. Returns B's read-back head.
@@ -1064,12 +1120,13 @@ inline intake::Page Fixture::catch_up_page() {
 
 inline void Fixture::rebind_import(intake::HistoryRequest &request) {
     const auto selected = retained(request.operation);
+    require(head(request.source.scope)[4].isNull(), "The import source frontier is SQL NULL");
     request.frontier.reset();
     request.continuation.reset();
     request.upper = selected.upper;
 }
 
-inline void Fixture::checkpoint(const QList<QByteArray> &claimed) {
+inline void Fixture::checkpoint(const QList<intake::Item> &claimed) {
     const auto head = fence(source.scope);
     const auto operations = store.db.rows(
         "SELECT purpose,epoch,policy_revision,generation,revision,outcome,intent,prior_cut,"
@@ -1110,20 +1167,20 @@ inline void Fixture::checkpoint(const QList<QByteArray> &claimed) {
         {},
         {},
         claimed.isEmpty() ? "live-closed-through-11" : "live-closed-through-11-with-items"};
-    for (const auto &key : claimed) {
+    for (const auto &item : claimed) {
         const auto rows = store.db.rows(
             "SELECT generation,input,provenance,arrival_ms,phase,disposition,quarantine_bytes,"
             "receipt_id,attempt_ordinal FROM main.subathon_intake_entries WHERE intake_ref=?",
-            {key});
+            {item.key});
         require(rows.size() == 1 && !rows.front()[7].isNull(),
                 "Owning readback has the committed live disposition and its attempt");
         const auto &row = rows.front();
-        fact.ordered_inputs.append(row[1].toByteArray());
+        fact.ordered_inputs.append(item.normalized);
         fact.dispositions.append(
             {source.scope,
              row[0].toByteArray(),
-             key,
-             row[1].toByteArray(),
+             item.key,
+             item.normalized,
              row[2].toByteArray(),
              row[3].toLongLong(),
              {},
@@ -1157,14 +1214,11 @@ inline intake::Selection Fixture::enroll(const intake::Scope &scope) {
                            frame(lane.profile_revision) + frame(lane.cursor_contract);
     configuration.revision = "cfg-2";
     configuration.lanes.append(lane);
-    const auto policy = store.db.rows("SELECT max(revision) FROM main.subathon_intake_policies "
-                                      "WHERE installation=X'696e7374616c6c'");
-    require(policy.size() == 1, "Read back the current installation policy head");
     committed(startup(api_031_fixture::session_lookup, enrollment_authority,
                       [&](auto &owner, auto done) {
                           return intake::enroll_source(owner,
                                                        {source.scope, fence(source.scope),
-                                                        policy.front().front().toLongLong(), lane,
+                                                        policy_head(), lane,
                                                         configuration.revision},
                                                        std::move(done));
                       }),
