@@ -359,7 +359,9 @@ class Api006PolicyTests final : public QObject {
         check([] {
             Fixture f;
             auto policy = baseline();
-            policy.members.append({source.scope, "aggregate", "progression", "aggregate-disjoint",
+            auto aggregate = source.scope; // C-5 (288.7): the aggregate lane has its own scope
+            aggregate.account = "B";
+            policy.members.append({aggregate, "aggregate", "progression", "aggregate-disjoint",
                                    true, "aggregate-only"});
             expect(f.activate(policy), S::committed, // C-4 (288.6)
                    "Explicitly disjoint aggregate lane owns its own progression path");
@@ -368,14 +370,14 @@ class Api006PolicyTests final : public QObject {
             total.facts.money = core::ReceiptMoney{"100.00", "CHF"};
             total.award_class = "aggregate";
             total.aggregate_metric = "qualified-cumulative-support";
-            const auto start = f.submit(total, live_source(f));
+            const auto start = f.submit(total, live_source(f, aggregate));
             require(start.status == S::baseline_only && !start.aggregate_delta,
                     "First qualified comparable total establishes an aggregate baseline");
             total.key = "total-112";
             total.identifier = total.key;
             total.position = "12";
             total.facts.money = core::ReceiptMoney{"112.34", "CHF"};
-            const auto advanced = f.submit(total, live_source(f));
+            const auto advanced = f.submit(total, live_source(f, aggregate));
             require(advanced.status == S::committed &&
                         advanced.aggregate_delta == core::ReceiptMoney{"12.34", "CHF"} &&
                         !advanced.contribution && disclosed(f).isEmpty(),
@@ -387,7 +389,7 @@ class Api006PolicyTests final : public QObject {
                     "A separately authorized aggregate delta writes no individual operation "
                     "or claim");
             const auto before = storage::protected_data(f.store.db);
-            expect(f.submit(total, live_source(f)), S::exact_replay,
+            expect(f.submit(total, live_source(f, aggregate)), S::exact_replay,
                    "Stable aggregate observation identity deduplicates the delta");
             require(storage::protected_data(f.store.db) == before,
                     "Exact aggregate replay creates no second accounting operation");
