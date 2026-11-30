@@ -443,7 +443,9 @@ class Access final : public PlanReader<Access, Reason> {
         summary(ref, *h);
         if (h->head > std::uint64_t(limits_.revisions_per_full_find))
             fail(Reason::result_limit);
-        const bool v23 = detail::CatalogWriterAccess::verified_v23(session_);
+        // The v23 plan schema, at exactly the authenticated heads {23, 24} (C4, 872.6).
+        const bool v23 = detail::CatalogWriterAccess::verified_v23(session_) ||
+                         detail::CatalogWriterAccess::verified_v24(session_);
         ApplicationPlan result{ref, {}};
         result.revisions.reserve(size_t(h->head));
         std::uintmax_t total = 0;
@@ -470,7 +472,9 @@ class Access final : public PlanReader<Access, Reason> {
         if (!h)
             return std::nullopt;
         selected_max(ref, *h);
-        const bool v23 = detail::CatalogWriterAccess::verified_v23(session_);
+        // The v23 plan schema, at exactly the authenticated heads {23, 24} (C4, 872.6).
+        const bool v23 = detail::CatalogWriterAccess::verified_v23(session_) ||
+                         detail::CatalogWriterAccess::verified_v24(session_);
         const auto initial = selected_scalar(ref, 1, *h, v23, revision != 1);
         if (!initial)
             fail(Reason::invalid_stored_data);

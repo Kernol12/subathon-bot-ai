@@ -217,9 +217,10 @@ bool root_identity_matches(const SqliteWorkSession &session, qint64 revision,
            rows.front()[1].toByteArray() == timer && rows.front()[2].toByteArray() == lineage;
 }
 
-// The checkpoint closure applies on the routed successor heads, exactly 22 and
-// 23. Any other governing head refuses rather than skipping it; legacy stores
-// have no checkpoint and keep the shipped path.
+// The checkpoint closure applies on every routed successor head, the exact heads
+// that routed_successor names (22, 23 and RATES-015's v24). Any other governing
+// head refuses rather than skipping it; legacy stores have no checkpoint and
+// keep the shipped path.
 bool governed_checkpoint(const SqliteWorkSession &session) {
     if (detail::routed_successor(session))
         return true;

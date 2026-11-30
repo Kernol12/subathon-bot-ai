@@ -12,7 +12,8 @@ namespace subathon::server::detail {
 // check of that branch still runs. A step appends only its own exact head
 // here, in its own change. Never a range. It costs no SQL.
 [[nodiscard]] inline bool routed_successor(const SqliteWorkSession &session) {
-    return CatalogWriterAccess::verified_v22(session) || CatalogWriterAccess::verified_v23(session);
+    return CatalogWriterAccess::verified_v22(session) ||
+           CatalogWriterAccess::verified_v23(session) || CatalogWriterAccess::verified_v24(session);
 }
 
 } // namespace subathon::server::detail

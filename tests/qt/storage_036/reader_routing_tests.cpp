@@ -135,11 +135,9 @@ class Storage036ReaderRoutingTests final : public QObject, ReaderStores {
             s3::shutdown_writer(writer);
             if (failure)
                 std::rethrow_exception(failure);
-#ifdef SUBATHON_RATES_015_V24
             if (store == st::S24)
                 s3::expect_rows(s3::read_stopped(*file, s3::select_history, 25),
                                 rates_015::history24(), "S24 holds the v24 history row");
-#endif
             require((store <= st::routed && e.writes) ||
                         (file->seal() == before && !QFileInfo::exists(file->path() + "-journal")),
                     "The stopped file is unchanged");

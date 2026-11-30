@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #834 governed checkpoint follow of the #312 application stage on the routed
-// successor heads 22 and 23; any other governing head refuses.
+// successor heads (routed_successor: 22, 23 and v24); any other governing head
+// refuses.
 // Access::stage checks the selected slot before its writes; after its head CAS
 // the owner appends the kind-0 root, moves the slot by CAS and reads the full
 // closure back in the same session, before the caller's COMMIT.
@@ -72,7 +73,7 @@ ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
                                 const PreparedApplicationBundle &bundle);
 
 // Retained-result fence (brief P1/P2), after a successful lookup and before
-// disclosure: on v22/v23 the record's own root, selected by key, must
+// disclosure: on the routed heads the record's own root, selected by key, must
 // exactly echo it. A record needs no root only on a store with no slot and no
 // kind-0 root. Contradiction fails the unit as {rolled_back, sql_failure}.
 // The own root's installation, timer and lineage must equal the slot
