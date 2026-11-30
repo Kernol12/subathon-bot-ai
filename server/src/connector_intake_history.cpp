@@ -379,6 +379,54 @@ void run_import(const ChainPtr &chain, BeginHistory begin) {
         });
 }
 
+// The #780 page bounds, enforced before a submission is framed or compared.
+bool within_page_bounds(const Page &page) {
+    if (page.items.size() > 16 || (page.next && page.next->size() > detail::reference_limit))
+        return false;
+    qsizetype bytes = 5;
+    for (const auto &item : page.items) {
+        if (!detail::bounded(item.normalized, detail::item_limit))
+            return false;
+        bytes += item.normalized.size() + 4;
+    }
+    return bytes <= detail::page_limit;
+}
+
+// Field-for-field equality of a complete typed page submission.
+bool same_page(const Page &a, const Page &b) {
+    const auto cut = [](const QualifiedCut &x, const QualifiedCut &y) {
+        return x.format == y.format && x.position_namespace == y.position_namespace &&
+               x.position == y.position && x.qualified_generation == y.qualified_generation &&
+               x.proof == y.proof;
+    };
+    const auto &p = a.request, &q = b.request;
+    const bool request = p.source.scope == q.source.scope && p.source.fence == q.source.fence &&
+                         p.source.profile == q.source.profile && p.operation == q.operation &&
+                         p.ordinal == q.ordinal && p.continuation == q.continuation &&
+                         p.frontier == q.frontier && p.interval.start == q.interval.start &&
+                         p.interval.end == q.interval.end &&
+                         p.interval.membership_basis == q.interval.membership_basis &&
+                         p.interval.order_basis == q.interval.order_basis &&
+                         cut(p.upper, q.upper) && p.resolved_start_ms == q.resolved_start_ms;
+    const auto item = [](const Item &x, const Item &y) {
+        return x.key == y.key && x.role == y.role &&
+               x.identifier_namespace == y.identifier_namespace && x.identifier == y.identifier &&
+               x.facts == y.facts && x.position == y.position &&
+               x.membership_proof == y.membership_proof &&
+               x.disjointness_proof == y.disjointness_proof && x.activity == y.activity &&
+               x.source_time == y.source_time && x.evidence == y.evidence && x.kind == y.kind &&
+               x.award_class == y.award_class && x.aggregate_metric == y.aggregate_metric &&
+               x.normalized == y.normalized;
+    };
+    const auto range = [](const std::optional<RangeProof> &x, const std::optional<RangeProof> &y) {
+        return x.has_value() == y.has_value() &&
+               (!x || (x->meaning == y->meaning && x->lower == y->lower && x->upper == y->upper &&
+                       x->proof == y->proof && x->loss_reason == y->loss_reason));
+    };
+    return request && std::ranges::equal(a.items, b.items, item) && a.next == b.next &&
+           range(a.coverage, b.coverage);
+}
+
 // The protected P frame of a page (#780 project, connector_history_profile.cpp): item
 // count, each normalized item, the next token and the coverage trailer (CV1 for catch-up,
 // the range proof for import).
@@ -630,18 +678,18 @@ void page_route(const ChainPtr &chain, Page page) {
                     facts->gap_revision,
                     profile->snapshot->registry_revision};
                 if (facts->retained_page) {
-                    // An earlier page replays only with its complete immutable input: the
-                    // submitted items, next token and coverage must frame to the stored page
-                    // (V288I-1), under current Inspect authority, and then against its
-                    // retained qualification.
+                    // An earlier page replays only with its complete immutable input, under
+                    // current Inspect authority: within the page bounds, field for field equal
+                    // to the authorized reconstruction of its retained qualification, and
+                    // framing to the stored page (V288I-1, V288I-7).
                     if (const auto access =
                             readback_authority(chain, Action::inspect, selection.scope);
                         access != Status::committed) {
                         chain->refuse(access);
                         return;
                     }
-                    if (page_document(page, intent) != *facts->retained_page) {
-                        chain->refuse(Status::conflict);
+                    if (!within_page_bounds(page)) {
+                        chain->refuse(Status::limit_exceeded);
                         return;
                     }
                     auto original = binding;
@@ -649,9 +697,21 @@ void page_route(const ChainPtr &chain, Page page) {
                     original.operation_revision -= facts->next_ordinal - page.request.ordinal;
                     auto current = original;
                     current.request.source.fence = source.fence;
-                    const auto replay =
-                        reconstruct_history_page(chain->owner.writer, chain->owner.inputs, *profile,
-                                                 {original, current, *facts->retained_page, {}});
+                    const RetainedPageRequest retained{
+                        original, current, *facts->retained_page, {}};
+                    const auto recovered =
+                        profile->reconstruct ? profile->reconstruct(retained) : std::nullopt;
+                    if (!recovered) {
+                        chain->refuse(Status::unproved);
+                        return;
+                    }
+                    if (!same_page(recovered->page, page) ||
+                        page_document(page, intent) != *facts->retained_page) {
+                        chain->refuse(Status::conflict);
+                        return;
+                    }
+                    const auto replay = reconstruct_history_page(
+                        chain->owner.writer, chain->owner.inputs, *profile, retained);
                     chain->finish({replay.status == Status::committed ? Status::exact_replay
                                                                       : replay.status});
                     return;
