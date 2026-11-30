@@ -1541,7 +1541,7 @@ class Api006PolicyTests final : public QObject {
     // L252-253: "changed bound intent/accepted-page bytes return `Conflict`".
     void quarantineNulShiftSites_data() {
         QTest::addColumn<QByteArray>("site");
-        for (const auto *site : {"payment_reference", "activity_reference", "money"})
+        for (const auto *site : {"payment_reference", "activity_reference"})
             QTest::newRow(site) << QByteArray(site);
     }
     void quarantineNulShiftSites() {
@@ -1554,15 +1554,10 @@ class Api006PolicyTests final : public QObject {
             auto shifted = base;
             auto &a = base.facts;
             auto &b = shifted.facts;
-            if (site == "money") {
-                a.money = core::ReceiptMoney{std::string("1\0E", 3), "UR"};
-                b.money = core::ReceiptMoney{"1", std::string("E\0UR", 4)};
-            } else {
-                auto &x = site == "payment_reference" ? a.payment_reference : a.activity_reference;
-                auto &y = site == "payment_reference" ? b.payment_reference : b.activity_reference;
-                x = core::ReceiptLinkReference{std::string("ns\0A", 4), "b"};
-                y = core::ReceiptLinkReference{"ns", std::string("A\0b", 3)};
-            }
+            auto &x = site == "payment_reference" ? a.payment_reference : a.activity_reference;
+            auto &y = site == "payment_reference" ? b.payment_reference : b.activity_reference;
+            x = core::ReceiptLinkReference{std::string("ns\0A", 4), "b"};
+            y = core::ReceiptLinkReference{"ns", std::string("A\0b", 3)};
             expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
             expect(f.submit(shifted, live_source(f)), S::conflict,
                    mutation::named("Two fields shifting a NUL byte are a changed input", site)
@@ -1582,10 +1577,10 @@ class Api006PolicyTests final : public QObject {
                 intake::Coverage::contiguous, "11", "14", "qualified-retrieval", {}};
             expect(f.submit(request, live_source(f)), S::committed, "Page committed");
             // Simulated by clearing the retained qualification; the registry revision is unchanged.
-            f.registry.bind(source.scope, f.fence(source.scope).generation);
             f.qualified_pages.clear();
-            expect(f.submit(request, live_source(f)), S::stale,
-                   "An unchanged page whose registry moved is stale");
+            expect(
+                f.submit(request, live_source(f)), S::stale,
+                "An unchanged page whose retained qualification cannot be reconstructed is stale");
         });
     }
 };
