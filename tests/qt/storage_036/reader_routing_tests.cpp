@@ -149,17 +149,24 @@ void advance_v24(const s3::DisposableFile &file) {
 // then one unknown row past the highest, so U stays an unsupported head as entries land.
 void append_past_list(const s3::DisposableFile &file) {
     int version = 23;
-    for (const auto &entry : sd::sqlite_successor_catalog().entries) {
-        require(entry.version == ++version, "Sealed successor entries are consecutive");
-        alter(file, QString("INSERT INTO subathon_migration_history VALUES(%1,'%2',X'%3')")
-                        .arg(version)
-                        .arg(QString::fromUtf8(entry.id.data(), qsizetype(entry.id.size())))
-                        .arg(QString::fromLatin1(entry.step_sha256_hex.data(),
-                                                 qsizetype(entry.step_sha256_hex.size()))));
-    }
-    alter(file, QString("INSERT INTO subathon_migration_history VALUES(%1,'unknown-future-head',"
-                        "zeroblob(32))")
-                    .arg(version + 1));
+    detached(file.path(), [&](QSqlQuery &q) {
+        const auto insert = [&](const QString &id, const QByteArray &digest) {
+            require(q.prepare("INSERT INTO subathon_migration_history VALUES(?,?,?)"),
+                    "Prepare one appended history row");
+            q.addBindValue(version);
+            q.addBindValue(id);
+            q.addBindValue(digest);
+            require(q.exec() && q.numRowsAffected() == 1, "Append one history row");
+        };
+        for (const auto &entry : sd::sqlite_successor_catalog().entries) {
+            require(entry.version == ++version, "Sealed successor entries are consecutive");
+            insert(QString::fromUtf8(entry.id.data(), qsizetype(entry.id.size())),
+                   QByteArray::fromHex(QByteArray(entry.step_sha256_hex.data(),
+                                                  qsizetype(entry.step_sha256_hex.size()))));
+        }
+        ++version;
+        insert(QStringLiteral("unknown-future-head"), QByteArray(32, '\0'));
+    });
 }
 
 constexpr auto forged_step1 =

@@ -279,7 +279,9 @@ MigrationReason prepare_v23_drift(const DisposableFile &file, V23Drift drift) {
                 history.append(
                     SqlRow{integer(24), QStringLiteral("unknown-future-head"), blob(digest)});
             }
-            require(query.exec() && query.numRowsAffected() == 1, "Change exactly one history row");
+            require(query.exec() && query.numRowsAffected() == 1,
+                    drift == V23Drift::past_list ? "Write the unknown row past the sealed entries"
+                                                 : "Change exactly one history row");
         }
     }
     expect_rows(read_stopped(file, select_history, std::max<qsizetype>(25, history.size())),
@@ -784,9 +786,17 @@ std::map<QString, SqlRows> dump(const DisposableFile &file) {
          read_stopped(file, "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
                       512)}};
     for (const auto &row :
-         read_stopped(file, "SELECT name FROM sqlite_schema WHERE type='table'", 512))
-        out[row[0].toString()] =
-            read_stopped(file, "SELECT * FROM \"" + row[0].toString() + "\"", 4096);
+         read_stopped(file,
+                      "SELECT name,(SELECT count(*) FROM pragma_table_info(name)) "
+                      "FROM sqlite_schema WHERE type='table'",
+                      512)) {
+        QStringList columns; // ORDER BY every column: a stable order without a rowid
+        for (int i = 1; i <= row[1].toInt(); ++i)
+            columns.append(QString::number(i));
+        out[row[0].toString()] = read_stopped(
+            file, "SELECT * FROM \"" + row[0].toString() + "\" ORDER BY " + columns.join(','),
+            4096);
+    }
     return out;
 }
 
