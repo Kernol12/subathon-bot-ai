@@ -503,8 +503,8 @@ struct Fixture {
         },
         [this](const intake::OldEnvelope &old,
                const std::optional<intake::NewSide> &next) -> std::optional<QByteArray> {
-            const bool paired = next && next->attempt == old.attempt &&
-                                next->exclusive_lower == old.eligible_upper;
+            const bool paired =
+                next && next->attempt == old.attempt && next->exclusive_lower == old.eligible_upper;
             if (history.proof.isEmpty() || (old.legacy_eligible_first ? next.has_value() : !paired))
                 return {};
             return history.proof;
