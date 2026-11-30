@@ -1,8 +1,8 @@
 # Twitch authorization records (TWA1), revision 1 draft
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, contract stage,
-[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r7, advisor decisions 333.15 and
-333.21).
+[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r8, advisor decisions 333.15, 333.21
+and 333.22).
 
 - **Scope.** This file freezes the persisted bytes of the Twitch application and grant records.
 - **Storage.** The records are values of the [provider credential repository](server-credential-storage-v1.md)
@@ -37,8 +37,8 @@ Each value starts with ASCII `TWA` and the version byte `01`, then the kind byte
 **Tags.**
 - Application state: `01` validated. Other values are refused in this revision; #965 may add one.
 - Grant role: `01` broadcaster, `02` bot.
-- Grant state: `01` absent, `02` active, `03` reauthorization required, `04` refresh in flight, `05` active,
-  rotation unconfirmed.
+- Grant state: `01` absent, `02` active, `03` reauthorization required, `04` refresh in flight. Other values,
+  including `05` (removed by 333.22), are refused.
 - Reason: `00` none, `01` rejected, `02` application changed, `03` refresh uncertain. `01` rejected means one of:
   - a documented refresh 401 from any trigger;
   - an `invalid` validation with no successful refresh;
@@ -54,33 +54,30 @@ Both maxima are below #270's 65536-byte value bound.
 | `02` active | `00` | non-empty | non-empty | sorted, unique | any (0 = unknown) |
 | `03` reauthorization required | `01`–`03` | non-empty | empty | 0 | 0 |
 | `04` refresh in flight | `00` | non-empty | non-empty | sorted, unique | any (0 = unknown) |
-| `05` rotation unconfirmed | `00` | non-empty | non-empty | sorted, unique | any (0 = unknown) |
 
 - **Scopes** are sorted by unsigned bytewise comparison, and duplicates are not allowed.
-- **State `04`** is the write-ahead marker of a refresh. It carries the generation and tokens of the `02` or `05`
-  record it replaces.
+- **State `04`** is the write-ahead marker of a refresh. It carries the generation and tokens of the `02` record it
+  replaces. Every refresh in this revision is an ordinary refresh.
   - **This process's own marker.** Its refresh token is sent at most once, only after the marker's commit. After
-    a proven `not_sent`, the marker is cleared back to its prior state with the same tokens (state contract §6).
+    a proven `not_sent` in an ordinary refresh, the marker is cleared back to `02` with the same tokens and
+    generation (state contract §6).
   - **A `04` found on load** is never leased or sent to any Twitch endpoint (no refresh, validation or
     revocation). The role is `uncertain`, and the service rewrites the record to `03`, reason `03`, at
     generation + 1, which erases the tokens at rest (V11). Once that commits, the role is
     `reauthorization_required{refresh_uncertain}`.
   - A disconnect of a `03` or `04` record sends no revocation.
-- **State `05`** persists the obligation of a same-ID secret rotation (state contract §4). It is never refreshed
-  for margin, and it clears to `02` with unchanged tokens only after a `valid` validation.
 - **Next refresh token.** A confirmed replacement's refresh token may be sent by the next refresh, even when its
   bytes equal the previous one.
 - **Guards.** Every write compares the exact stored plaintext of each guarded slot with its guard before writing,
-  in one writer unit (state contract §3). A generation alone does not distinguish `02`, `04` and `05` at g.
-- **Unknown expiry.** In state `02` or `05`, `expires_utc_ms` 0 means unknown, which requires a validation before
+  in one writer unit (state contract §3). A generation alone does not distinguish `02` from `04` at g.
+- **Unknown expiry.** In state `02`, `expires_utc_ms` 0 means unknown, which requires a validation before
   any lease.
 
 ## Generation rules
 
 - A missing record (#270 `CredentialMissing`) counts as generation 0.
-- Every committed grant write sets generation to stored + 1, except a write that only changes the state among
-  `02`, `04` and `05` with unchanged tokens (marker set or clear, rotation mark set or clear). Those keep the
-  generation.
+- Every committed grant write sets generation to stored + 1, except a write that only changes the state between
+  `02` and `04` with unchanged tokens (marker set or clear). Those keep the generation.
 - So disconnect, reauthorization-required, application-changed, refresh-result and relink writes all increment.
   The value never decreases across disconnect and relink, and a stale `report_rejected(g)` cannot reach a later
   grant.
@@ -106,14 +103,14 @@ application refuses until #730 provides removal or reset. Encoding is canonical:
 ## Vectors
 
 The values are synthetic. Each vector is the complete plaintext value before #270 encryption, in hex. V2 (the
-app-token vector) moved to #965 with kind `02`; the numbers of the other vectors are unchanged.
+app-token vector) moved to #965 with kind `02`. V12 (state `05`) was removed by 333.22; no vector V1–V11 ever
+used state `05`. The numbers and bytes of V1 and V3–V11 are unchanged.
 
 | # | Record | Bytes | Length |
 | --- | --- | --- | --- |
 | V1 | application, validated, `cid-A`, `sec-1` | `54574101 01 01 0005 6369642d41 0005 7365632d31` | 20 |
 | V3 | bot grant, absent, generation 3 | `54574101 03 02 01 00 0000000000000003 0000 0000 0000 0000 0000 0000000000000000 0000` | 36 |
 | V4 | broadcaster grant, active, generation 1, `cid-A`, `u-100`, `caster`, `at-1`, `rt-1`, expires 1795300000000, scopes `chat:read` | `54574101 03 01 02 00 0000000000000001 0005 6369642d41 0005 752d313030 0006 636173746572 0004 61742d31 0004 72742d31 000001a200380100 0001 0009 636861743a72656164` | 71 |
-| V12 | V4 with state `05` (rotation unconfirmed) | `54574101 03 01 05 00 0000000000000001 0005 6369642d41 0005 752d313030 0006 636173746572 0004 61742d31 0004 72742d31 000001a200380100 0001 0009 636861743a72656164` | 71 |
 
 Refusal and state vectors, each derived from one vector by a single change:
 
@@ -127,5 +124,5 @@ Refusal and state vectors, each derived from one vector by a single change:
 | V10 | V4 with state `04` | accepted; the role is `uncertain` until V11 is confirmed, then `reauthorization_required{refresh_uncertain}` |
 | V11 | the canonical rewrite of V10: state `03`, reason `03`, generation 2, identities kept, tokens and scopes empty, expiry 0 (52 bytes): `54574101 03 01 03 03 0000000000000002 0005 6369642d41 0005 752d313030 0006 636173746572 0000 0000 0000000000000000 0000` | accepted |
 
-The codec test asserts V1, V3, V4 and V12 byte for byte in both directions, V5–V9 as refusals, and V10 and V11
+The codec test asserts V1, V3 and V4 byte for byte in both directions, V5–V9 as refusals, and V10 and V11
 as accepted (V11 byte for byte).
