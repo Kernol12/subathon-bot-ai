@@ -1,9 +1,9 @@
 # Repository schema checks
 
 The [current contract](contracts/schema-validation-tool-v1.md) requires real
-standards validation of the source-controlled OpenAPI document, every declared
-example, independent valid/invalid cases for all 17 current component schemas,
-and canonical proof/policy schemas. The Scene suite adds six Draft 2020-12
+standards validation of each registered source-controlled OpenAPI document, every
+declared example, independent valid/invalid cases for every component schema
+(reference: 17, api.v1: 29), and canonical proof/policy schemas. The Scene suite adds six Draft 2020-12
 resources and structural checks for 159 independent cases. WebSocket schemas
 remain planned.
 These checks establish artifact shape, references and examples. Actual test/source
@@ -62,7 +62,8 @@ Expected invalid instances must be rejected by the real standards libraries. Do 
 call those expected rejections an unimplemented-feature red or regenerate their
 expected outcomes from validator output.
 
-The suite preserves all 23 existing positive HTTP examples. Unknown offered version/
+The suite preserves all 23 existing positive reference HTTP examples and checks the
+25 api.v1 examples. Unknown offered version/
 capability identifiers are valid shapes; negotiation support is a later runtime decision.
 A literal matrix supplies valid/invalid examples for every actual component target.
 Inventory checks reject missing/unclassified schemas, targets and example files.

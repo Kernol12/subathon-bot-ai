@@ -112,6 +112,7 @@ struct ClockStatementLedger;
 class ContributionReviewWriterAccess;
 class V23RebuildAccess;
 class IntakeRecoveryWriterAccess;
+class SuccessorAdvanceAccess;
 } // namespace detail
 namespace testing {
 class SqliteWriterWorkAccess;
@@ -193,6 +194,7 @@ class SqliteWriter final : public QObject {
     friend class detail::CatalogWriterAccess;
     friend class detail::ContributionReviewWriterAccess;
     friend class detail::IntakeRecoveryWriterAccess;
+    friend class detail::SuccessorAdvanceAccess;
 };
 
 // A distinct connection opened with SQLite's real read-only flag as well as

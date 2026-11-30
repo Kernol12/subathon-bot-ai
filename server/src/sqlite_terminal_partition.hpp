@@ -2,6 +2,7 @@
 #pragma once
 
 #include "application_result_wire.hpp"
+#include "sqlite_successor_readers.hpp"
 
 #include <QByteArrayView>
 #include <QtEndian>
@@ -15,7 +16,14 @@ inline constexpr auto result_format = "subathon.internal.application-result.v2";
 
 enum class Catalog { legacy, review, connector_intake, invalid, interruption };
 
+// X1 of STORAGE-036: an authenticated v22/v23 head takes the v21 class without
+// reading the history; any other head is classified by its top history row.
+// An empty marker (no qualifying catalog header, or an empty history) is
+// invalid, never legacy (RR2a, 867.4); a legacy store has a qualifying header
+// and a top row below 19.
 inline Catalog catalog(const SqliteWorkSession &session) {
+    if (detail::routed_successor(session))
+        return Catalog::interruption;
     const auto marker = session.execute(
         {"SELECT CASE WHEN typeof(version)<>'integer' THEN 3 "
          "WHEN version=19 AND migration_id COLLATE BINARY='contribution-review-v1' THEN 1 "
@@ -29,7 +37,7 @@ inline Catalog catalog(const SqliteWorkSession &session) {
          "AND store_identity='subathon.sqlite-store') ORDER BY version DESC LIMIT 1",
          {}});
     if (marker.empty())
-        return Catalog::legacy;
+        return Catalog::invalid;
     return static_cast<Catalog>(marker.front().front().toInt());
 }
 

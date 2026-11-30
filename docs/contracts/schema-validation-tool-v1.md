@@ -1,6 +1,6 @@
-# Repository schema validation — v1, revision 3
+# Repository schema validation — v1, revision 6
 
-TESTCLEAN-001 and CONTRACT-012. Authority: specification v0.45 §§17–18, API-01/02/03, TEST-04,
+TESTCLEAN-001, CONTRACT-012 and CONTRACT-006 (corrections 158.C1–158.C3). Authority: specification v0.45 §§17–18, API-01/02/03, TEST-04,
 [ADR-0008](../decisions/0008-schema-validation-foundation.md) and
 [ADR-0012](../decisions/0012-test-suite-simplification.md). This is the current
 project-check contract. Actual test/oracle review, execution, source review and CI
@@ -9,8 +9,10 @@ remain separate gates; a document does not establish passing implementation.
 ## Scope and superseded surface
 
 Validate source-controlled repository schemas and independently authored examples
-with the selected real standards libraries. The HTTP package keeps its OpenAPI
-3.1.1 document, 17 component schemas, and all 23 positive example bindings.
+with the selected real standards libraries. Each registered HTTP package gets every
+check below. The reference package keeps its OpenAPI 3.1.1 document, 17 component
+schemas and all 23 positive example bindings unchanged. The api.v1 package has its
+OpenAPI 3.1.1 document, 29 component schemas and 25 positive example bindings.
 The [Scene package](../../schemas/scene/README.md) adds five Draft 2020-12 roots
 and one common wire resource. WebSocket schemas remain planned. Also check the separate
 Draft 2020-12 editor schema `progress/state.schema.json`, with actual progress data
@@ -118,3 +120,25 @@ hash lock in an isolated venv and runs all new checks unconditionally, plus ordi
 infrastructure. CTest uses `--no-tests=error`; unavailable SDK or unexpected validator
 failure is failure/error, not successful validation. CI timeouts are infrastructure
 containment, not a replacement worker deadline guarantee.
+
+## Corrections
+
+**158.C1 (revision 4, CONTRACT-006 #158, advisor 158.2).** The single HTTP package
+becomes a list of registered packages: reference-v1 and api-v1. Each package keeps
+its own in-memory registry with retrieval denied, local-fragment references only,
+no inline examples, an exact example inventory and a valid and an invalid case for
+every component. The exact `schemas/` inventory equality now equals the union of
+the registered packages and the Scene resources; it is not loosened. The reference
+package's 17 components, 23 bindings and its case file are unchanged. No validator
+library, dependency, CMake, CI or `tools/schema_validation` change.
+
+**158.C2 (revision 5, CONTRACT-006 #158, PR 2).** The api.v1 package's component
+count grows from 14 to 16 (BearerChallengeValue, ReauthenticateValue), with their
+independent valid and invalid cases. Its bindings stay at 15. The checks, the
+reference package and the inventory rule are unchanged.
+
+**158.C3 (revision 6, CONTRACT-006 #158, PR 3).** The api.v1 package grows from
+16 to 29 component schemas: the timer editorial family's 13. It also grows from
+15 to 25 positive example bindings: ten synthetic timer commands and results.
+Each new component has independent valid and invalid cases. The checks, the
+reference package and the inventory rule are unchanged.

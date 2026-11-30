@@ -2,6 +2,7 @@
 #pragma once
 
 #include <subathon/core/application_plan.hpp>
+#include <subathon/server/application_service.hpp>
 #include <subathon/server/sqlite_connector_intake.hpp>
 
 #include <QDate>
@@ -201,5 +202,53 @@ struct OwnerInputs {
     context.begin().rollback();
     return {};
 }
+
+// Owner decision 175 A amended owner entry. Declarations only: the implementation stage
+// supplies the definitions. #811 owns StartupOwner and ActivateRequest, #780 the profile
+// and witness types.
+class StartupOwner;
+struct ActivateRequest;
+struct HistoryProfile;
+struct GapInvocation;
+struct GapEvidence;
+struct HandoffValidators;
+
+// Owner composition for one admitted writer. It borrows the #811 startup owner (registry,
+// configuration, startup authority and binding), the scoped intake producers, the selected
+// #780 profiles and witnesses, and the original application service ports with the
+// configured execution principal. Requests carry no authority, clock or witness handle.
+// Rebuild it against the newly admitted writer after every reopen.
+struct IntakeOwner {
+    SqliteWriter &writer;
+    StartupOwner &startup;
+    const OwnerInputs &inputs;
+    // The registered #780 profile for the scope's current binding, or null.
+    std::function<const HistoryProfile *(const Scope &)> history;
+    // The approved successor generation for a transition from this source fence, if any.
+    std::function<std::optional<QByteArray>(const Scope &, const Fence &)> successor;
+    std::function<std::optional<GapEvidence>(const GapInvocation &)> gap;
+    std::function<bool(quint64, const CutObservation &)> cut;
+    const HandoffValidators &handoff;
+    ApplicationServicePorts &application;
+    ApplicationPrincipalBinding execution;
+};
+
+// The terminal unit of an accepted chain: a writer turn or the application service.
+using IntakeTerminal = std::variant<SqliteWorkResult, ApplicationServiceCompletion>;
+struct IntakeOutcome {
+    StorageError admission{StorageError::none};
+    std::optional<IntakeTerminal> completion{};
+    std::optional<IntakeResult> result{};
+};
+// Called exactly once on the owner thread for an accepted submission.
+using IntakeCompletion = std::function<void(IntakeOutcome)>;
+
+// First-connect activation through #811. Registration and checkpoint stay separate #811
+// calls; the observable baseline result comes from Activate.
+[[nodiscard]] StorageError submit(IntakeOwner &, ActivateRequest, IntakeCompletion);
+// Every other command, including handoff and adoption. Selection and command are echoes:
+// the owner revalidates scope, authority, the full fence and the retained intent. A
+// first-connect Baseline here is invalid input.
+[[nodiscard]] StorageError submit(IntakeOwner &, Selection, Command, IntakeCompletion);
 
 } // namespace subathon::server::connector_intake

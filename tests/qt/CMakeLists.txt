@@ -374,6 +374,15 @@ if(SUBATHON_BUILD_STORAGE_003_STAGE1)
     add_subdirectory(storage_003)
 endif()
 
+option(SUBATHON_BUILD_ACCT_009_STAGE1 "Build the ACCT-009 award-port acceptance suite" OFF)
+if(SUBATHON_BUILD_ACCT_009_STAGE1)
+    add_subdirectory(acct_009)
+endif()
+
+if(SUBATHON_BUILD_RULES_007_STAGE1)
+    add_subdirectory(rules_007)
+endif()
+
 option(SUBATHON_BUILD_API_031_STAGE1 "Build the API-031 startup acceptance baseline" OFF)
 if(SUBATHON_BUILD_API_031_TESTS OR SUBATHON_BUILD_API_031_STAGE1)
     add_subdirectory(api_031)
@@ -472,6 +481,67 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
         PROPERTIES FIXTURES_REQUIRED storage_021_donor LABELS "storage-021" TIMEOUT 180)
 endif()
 
+# STORAGE-036 (#867), run by the required qt CI job: the routed reader suite
+# (E1-E8, E1b, AC1). The §4a revised reader baseline (T1-T6) runs in
+# storage-021.controls (867.14).
+option(SUBATHON_BUILD_STORAGE_036_STAGE1 "Build the STORAGE-036 reader routing suites" OFF)
+if(SUBATHON_BUILD_STORAGE_036_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1 OR NOT SUBATHON_BUILD_STORAGE_027_STAGE1)
+        message(FATAL_ERROR "STORAGE-036 requires the STORAGE-021 and STORAGE-027 stage options")
+    endif()
+    subathon_add_qt_suite(server_storage_036_readers
+        NAME storage-036-readers
+        SOURCES storage_036/reader_routing_tests.cpp storage_021/fake_ops02_update_hold.cpp
+            storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_v23_rebuild subathon_contribution_review
+            subathon_sqlite_reference_authority subathon_sqlite_milestone_target_edits
+            subathon_sqlite_modifier_activations subathon_sqlite_rate_overrides
+            subathon_refund_entitlement subathon_sqlite_account_sessions
+            subathon_reference_intake subathon_credential_storage
+        LABELS "storage-036;acceptance;qt;server" TIMEOUT 900)
+    target_include_directories(server_storage_036_readers PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+endif()
+
+# STORAGE-035 (#943), run by the required qt CI job: the production-list rows of
+# contract r5 §10 (E01 is the L7 shipped-list gate) and the fixture-list rows.
+option(SUBATHON_BUILD_STORAGE_035_STAGE1 "Build the STORAGE-035 successor catalog suites" OFF)
+if(SUBATHON_BUILD_STORAGE_035_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
+        message(FATAL_ERROR "STORAGE-035 requires the STORAGE-021 stage option (v22 donor)")
+    endif()
+    subathon_add_qt_suite(server_storage_035_suite
+        NAME storage-035
+        SOURCES storage_035/suite_tests.cpp
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_include_directories(server_storage_035_suite PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    set_tests_properties(storage-035.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+    # The fixture list (N = 25). Only this executable defines the macro (943.2). It compiles
+    # the real leaf itself, ahead of the archives, so the production leaf member is never
+    # linked (B3, the 943.5 real-leaf link check): no stub, whole-archive or allow-multiple.
+    subathon_add_qt_suite(server_storage_035_fixture
+        NAME storage-035-fixture
+        SOURCES storage_035/fixture_main.cpp storage_035/fixture_list_tests.cpp
+            storage_035/fixture_lifecycle_tests.cpp
+            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_fixture PRIVATE
+        SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(server_storage_035_fixture PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
+    # The writer-lifecycle rows build their populated v23 store from the donor.
+    set_tests_properties(storage-035-fixture.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+endif()
+
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
     add_subdirectory(milestone_006)
 endif()
@@ -493,4 +563,8 @@ endif()
 
 if(SUBATHON_BUILD_API_030_TESTS OR SUBATHON_BUILD_API_030_STAGE1)
     add_subdirectory(api_030)
+endif()
+
+if(SUBATHON_BUILD_API_036_STAGE1)
+    add_subdirectory(api_036)
 endif()

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sqlite_milestone_interruption_detail.hpp"
+#include "sqlite_successor_readers.hpp"
 
 #include <QUuid>
 #include <QtEndian>
@@ -102,13 +103,8 @@ bool same(const Occurrence &a, const Occurrence &b) {
     return std::get<MilestoneEditKey>(a.origin) == std::get<MilestoneEditKey>(b.origin);
 }
 
-void require_catalog(const SqliteWorkSession &s) {
-    const auto store = s.execute({"SELECT singleton,catalog_format FROM subathon_catalog "
-                                  "WHERE singleton=1 AND store_identity=? LIMIT 2",
-                                  {QString("subathon.sqlite-store")}});
-    const auto *row = unique(store);
-    if (!row || integer((*row)[0]) != 1 || integer((*row)[1]) != 1)
-        corrupt();
+// The top history row is exactly v21.
+void require_v21_marker(const SqliteWorkSession &s) {
     const auto marker =
         s.execute({"SELECT CASE WHEN typeof(version)='integer' AND typeof(migration_id)='text' "
                    "AND version=? AND migration_id=? COLLATE BINARY THEN 1 ELSE 0 END "
@@ -116,6 +112,19 @@ void require_catalog(const SqliteWorkSession &s) {
                    {21, QString("milestone-slot-interruption-storage-v1")}});
     if (marker.size() != 1 || integer(marker[0][0]) != 1)
         corrupt();
+}
+
+// X4 of STORAGE-036: the header check and the schema probe run at every head;
+// an authenticated v22/v23 head skips only the v21 top-row marker.
+void require_catalog(const SqliteWorkSession &s) {
+    const auto store = s.execute({"SELECT singleton,catalog_format FROM subathon_catalog "
+                                  "WHERE singleton=1 AND store_identity=? LIMIT 2",
+                                  {QString("subathon.sqlite-store")}});
+    const auto *row = unique(store);
+    if (!row || integer((*row)[0]) != 1 || integer((*row)[1]) != 1)
+        corrupt();
+    if (!server::detail::routed_successor(s))
+        require_v21_marker(s);
     (void)s.execute({milestone_interruption_schema::probe, {}});
 }
 

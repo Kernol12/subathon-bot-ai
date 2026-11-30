@@ -271,4 +271,15 @@ using UnitReadback = std::variant<ModeledHistory, UnitIdentity, Unavailable>;
                                      RuleCompletion);
 [[nodiscard]] UnitResult reconcile_unit(Chain &, const std::string &unit, const UnitReadback &);
 
+// RULES-007 (#776) §5, additive: mutates nothing and returns what
+// finish_unit(committed) would return for the same unit and staged pass, while
+// no other chain operation runs and other_usage is unchanged.
+[[nodiscard]] UnitResult prepare_unit(const Unit &, const std::optional<RuleStagedPass> &);
+
+class RuleChainNotImplemented final : public std::logic_error {
+  public:
+    RuleChainNotImplemented()
+        : std::logic_error("RULES-007 behavior is intentionally unimplemented") {}
+};
+
 } // namespace subathon::core::rule_chain

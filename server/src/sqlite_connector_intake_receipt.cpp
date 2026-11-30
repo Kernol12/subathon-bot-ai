@@ -8,6 +8,7 @@
 
 #include <QtEndian>
 #include <algorithm>
+#include <subathon/server/arrival_rule_configuration.hpp>
 
 namespace subathon::server::connector_intake {
 namespace {
@@ -187,8 +188,9 @@ bool role_mismatch(const QByteArray &stored, RetainedKind role) {
     if (stored.startsWith("SRX1") || stored.startsWith("SRI1") || stored.startsWith("ARC1") ||
         stored.startsWith("ARD1"))
         return true;
-    return role == RetainedKind::configuration ? stored.startsWith("SRA1")
-                                               : stored.startsWith("SRC1");
+    return role == RetainedKind::configuration
+               ? stored.startsWith("SRA1")
+               : stored.startsWith("SRC1") || stored.startsWith("RCF1");
 }
 
 std::optional<Status> context_failure(const SqliteWorkSession &session,
@@ -210,17 +212,37 @@ std::optional<Status> context_failure(const SqliteWorkSession &session,
     return {};
 }
 
-bool stage_retained(const SqliteWorkSession &session,
-                    const std::optional<RetainedDocument> &document, RetainedKind role,
-                    const std::string &reference) {
-    if (!document)
-        return true;
-    if (document->key.kind != role || document->key.reference != reference ||
-        role_mismatch(document->document, role))
+// API-036 r5 rule 2: an offered document that starts with RCF1 is an arrival rule
+// configuration. It is valid only as the configuration document of its own
+// arrival: strictly decoded, validated and bound to the same configuration_ref.
+bool valid_offered_rcf1(const RetainedDocument &document, RetainedKind role,
+                        const std::string &reference) {
+    if (role != RetainedKind::configuration)
         return false;
+    try {
+        return decode_rule_configuration(document.document).data().configuration_ref == reference;
+    } catch (const RuleConfigurationCodecFailure &) {
+        return false; // std::bad_alloc propagates.
+    }
+}
+
+// Key shape first, then the RCF1 classification (wrong_document_role), then the
+// existing role check and the idempotent retain (conflict).
+std::optional<Status> stage_retained(const SqliteWorkSession &session,
+                                     const std::optional<RetainedDocument> &document,
+                                     RetainedKind role, const std::string &reference) {
+    if (!document)
+        return {};
+    if (document->key.kind != role || document->key.reference != reference)
+        return Status::conflict;
+    if (document->document.startsWith("RCF1") && !valid_offered_rcf1(*document, role, reference))
+        return Status::wrong_document_role;
+    if (role_mismatch(document->document, role))
+        return Status::conflict;
     const auto selected = SqliteRetainedContextStore(session).retain(*document);
-    return selected == RetainDisposition::inserted ||
-           selected == RetainDisposition::already_present;
+    if (selected != RetainDisposition::inserted && selected != RetainDisposition::already_present)
+        return Status::conflict;
+    return {};
 }
 
 QList<QVariant> activity_key(const Scope &scope, const VerifiedActivityLink &activity) {
@@ -256,6 +278,26 @@ std::optional<ExactOriginal> original(const SqliteWorkSession &session, const Sc
     return ExactOriginal{{decode_receipt_uint64(r[0].toByteArray())},
                          {decode_receipt_uint64(r[1].toByteArray())},
                          r[2].toLongLong() == 1};
+}
+
+// The ACCT-002 original of unkeyed support is bound to its exact receipt: the
+// receipt's own support observation and the contribution anchored on it. A
+// different unkeyed original never qualifies.
+std::optional<ExactOriginal> unkeyed_original(const SqliteWorkSession &session,
+                                              core::ReceiptId receipt) {
+    const auto rows = session.execute(
+        {"SELECT o.contribution_id,"
+         "o.kind=0 AND o.activity_provider IS NULL AND c.activity_provider IS NULL "
+         "AND c.original_receipt_id=o.receipt_id "
+         "FROM main.subathon_contribution_observations o LEFT JOIN main.subathon_contributions c "
+         "ON c.contribution_id=o.contribution_id WHERE o.receipt_id=?",
+         {encode_receipt_uint64(receipt.value)}});
+    if (rows.isEmpty())
+        return {};
+    const auto &r = rows.front();
+    if (r[1].toLongLong() != 1)
+        return ExactOriginal{{}, receipt, false};
+    return ExactOriginal{{decode_receipt_uint64(r[0].toByteArray())}, receipt, true};
 }
 
 struct Basis {
@@ -622,11 +664,13 @@ static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const 
             }
         }
         const auto &arrival = input.receipt.arrival;
-        if (!stage_retained(owner, input.configuration, RetainedKind::configuration,
-                            arrival.configuration_ref) ||
-            !stage_retained(owner, input.context, RetainedKind::arrival_context,
-                            arrival.modifier_context_ref)) {
-            stopped = Status::conflict;
+        auto refusal = stage_retained(owner, input.configuration, RetainedKind::configuration,
+                                      arrival.configuration_ref);
+        if (!refusal)
+            refusal = stage_retained(owner, input.context, RetainedKind::arrival_context,
+                                     arrival.modifier_context_ref);
+        if (refusal) {
+            stopped = *refusal;
             return false;
         }
         if (const auto failure = context_failure(owner, arrival, true)) {
@@ -646,6 +690,11 @@ static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const 
     const auto stage = [&](const SqliteWorkSession &owner, core::ReceiptId receipt, qint64 ordinal,
                            core::ReceiptDisposition disposition) {
         stage_entry(owner, input, *current, receipt, ordinal, disposition, prepared_basis);
+        // API-036 r5 rule 3: never admit what inspect(exact) would refuse at startup.
+        if (!detail::exact_closure_fits(owner, input.scope, input.intake_ref)) {
+            stopped = Status::intake_limit;
+            return false;
+        }
         return !before_commit || before_commit();
     };
     const auto written = write_managed_receipt(session, input.receipt, prepare, stage);
@@ -692,8 +741,7 @@ ManagedResult recovery::admit(const SqliteWorkSession &session, const ManagedInp
 
 EvidenceSelection select_evidence(const SqliteWorkSession &session, const ManagedInput &input) {
     using Evidence = EvidenceStatus;
-    if (!local_scope(session, input) || !input.activity ||
-        !bounded(input.intake_ref, reference_limit) ||
+    if (!local_scope(session, input) || !bounded(input.intake_ref, reference_limit) ||
         !valid_activity(input.receipt.identity.origin, input.activity))
         return {Evidence::inconsistent_original};
     const auto applied = entry(session, input.scope, input.intake_ref);
@@ -706,6 +754,17 @@ EvidenceSelection select_evidence(const SqliteWorkSession &session, const Manage
         selected.selected->disposition != core::ReceiptDisposition::created)
         return {Evidence::inconsistent_original};
 
+    if (!input.activity) {
+        // A proved disjoint partition uses its own receipt identity (API-006
+        // l.72-73): the entry is its own basis and binds no activity key.
+        const auto own = unkeyed_original(session, applied->attempt->receipt);
+        if (own ? !own->valid || (applied->contribution && applied->contribution != own->cid)
+                : applied->contribution.has_value())
+            return {Evidence::inconsistent_original};
+        if (own)
+            return {Evidence::may_link, applied->attempt, own->cid, applied->capture};
+        return {Evidence::may_create, applied->attempt, {}, applied->capture};
+    }
     const auto verified = original(session, input.scope, *input.activity);
     const auto bound = basis(session, input.scope, *input.activity);
     if (verified && (!verified->valid || (bound && verified->receipt != bound->attempt.receipt) ||
@@ -776,9 +835,23 @@ HistoryStatus stage_intake_disposition(const SqliteWorkSession &session, const M
             return H::conflict;
         break;
     case IntakeDisposition::evidence_committed: {
-        if (!input.activity || *admission == IntakeAdmission::audit_only ||
+        if (*admission == IntakeAdmission::audit_only ||
             selected.selected->disposition != core::ReceiptDisposition::created)
             return H::conflict;
+        if (!input.activity) {
+            // Confirmation stays bound to a verified activity (API-006 l.134).
+            if (*admission != IntakeAdmission::creation_eligible_verified_support)
+                return H::conflict;
+            const auto own = unkeyed_original(session, locator.receipt);
+            if (!own)
+                return H::stale;
+            const auto gate = select_evidence(session, input);
+            if (!own->valid || gate.status != EvidenceStatus::may_link || gate.basis != locator ||
+                gate.original != own->cid)
+                return H::conflict;
+            recorded_contribution = own->cid;
+            break;
+        }
         const auto &activity = *input.activity;
         const auto expected_kind = *admission == IntakeAdmission::confirmation_only ? 1 : 0;
         auto args = activity_key(input.scope, activity);

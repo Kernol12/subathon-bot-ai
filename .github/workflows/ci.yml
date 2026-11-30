@@ -451,10 +451,14 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_033_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_026_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_027_STAGE1=ON
+          -DSUBATHON_BUILD_STORAGE_036_STAGE1=ON
+          -DSUBATHON_BUILD_STORAGE_035_STAGE1=ON
+          -DSUBATHON_BUILD_ACCT_009_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_SLICE2=ON
           -DSUBATHON_BUILD_MILESTONE_006_SLICE3=ON
           -DSUBATHON_BUILD_RATE_CATALOG_ENROLLMENT_STAGE1=ON
+          -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
@@ -563,8 +567,14 @@ jobs:
           PYTHON
       - name: Run STORAGE-021 fixture acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-021(-hosted)?$' --output-on-failure --no-tests=error
+      - name: Run catalog reader routing acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
+      - name: Run guarded successor catalog acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
+      - name: Run command-bound award port acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^acct-009$' --output-on-failure --no-tests=error
       - name: Run connector intake startup and first checkpoint acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-031$' --output-on-failure --no-tests=error
       - name: Run trusted connector history profile acceptance
@@ -573,6 +583,8 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^api-030$' --output-on-failure --no-tests=error
       - name: Run later connector enrollment acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-034$' --output-on-failure --no-tests=error
+      - name: Run arrival-time rule configuration acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^api-036$' --output-on-failure --no-tests=error
       - name: Run all reviewed milestone interruption storage suites
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-027$' \

@@ -2,6 +2,7 @@
 #pragma once
 #include "sqlite_terminal_partition.hpp"
 #include "sqlite_milestone_interruption_schema.hpp"
+#include "sqlite_successor_readers.hpp"
 
 #include <QMetaType>
 #include <string_view>
@@ -115,7 +116,8 @@ inline void require_edit_schema(const SqliteWorkSession &session) {
          {}});
 }
 
-inline Catalog catalog(const SqliteWorkSession &session, bool *interruptions = nullptr) {
+// The class code of the top history row: 0-3 below v21, 4 at v21.
+inline qint64 history_code(const SqliteWorkSession &session) {
     const auto rows = session.execute(
         {"SELECT CASE "
          "WHEN typeof(version)!='integer' THEN NULL "
@@ -139,7 +141,13 @@ inline Catalog catalog(const SqliteWorkSession &session, bool *interruptions = n
          {}});
     if (rows.size() != 1)
         corrupt();
-    const auto code = integer(rows.front().front());
+    return integer(rows.front().front());
+}
+
+// X3 of STORAGE-036: an authenticated v22/v23 head takes the v21 code 4 without
+// reading the history; every probe of that branch still runs.
+inline Catalog catalog(const SqliteWorkSession &session, bool *interruptions = nullptr) {
+    const auto code = detail::routed_successor(session) ? 4 : history_code(session);
     if (interruptions)
         *interruptions = code == 4;
     if (code == 4)

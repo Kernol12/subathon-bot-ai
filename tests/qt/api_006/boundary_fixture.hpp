@@ -25,6 +25,7 @@ inline void seed_mirror_policy(Fixture &f) {
                          {QByteArray("primary"), QByteArray("install"), QByteArray("P"),
                           QByteArray("A"), QByteArray("S")}});
     });
+    f.registry.bind({"install", "P", "primary", "S"}, "g3"); // T288S2-5: seeded scope
 }
 
 inline void seed_additional_mirror(Fixture &f, const intake::Scope &scope) {
@@ -38,6 +39,7 @@ inline void seed_additional_mirror(Fixture &f, const intake::Scope &scope) {
              "?,?,?,?,1,X'6733',9,1,1,X'637574',X'3131',X'637572736f722d636f6e7472616374')",
              {scope.installation, scope.provider, scope.account, scope.stream}});
     });
+    f.registry.bind(scope, "g3"); // T288S2-5: seeded scope
 }
 
 // Protected v20 durable P grammar: a tag and BE32 item count, one BE32 length
