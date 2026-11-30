@@ -930,6 +930,18 @@ void run_item(const ChainPtr &chain, Item item) {
         });
 }
 
+namespace {
+// Authoritative verified record-only (r3 L228-231): the effective record-only policy with
+// confirmed evidence, or proved nonpayment support with legitimately not-applicable
+// evidence; unknown or unconfirmed evidence never qualifies.
+bool verified_record_only(core::PaymentEvidence evidence, int policy, bool monetary) {
+    return policy == int(core::EvidencePolicy::record_only) &&
+           (evidence == core::PaymentEvidence::confirmed ||
+            (evidence == core::PaymentEvidence::not_applicable && !monetary));
+}
+
+} // namespace
+
 void run_inspect(const ChainPtr &chain, Inspect inspect) {
     auto result = std::make_shared<IntakeResult>(IntakeResult{Status::committed});
     chain->turn(
@@ -950,7 +962,8 @@ void run_inspect(const ChainPtr &chain, Inspect inspect) {
                     result->projection = [&]() -> std::optional<IntakeProjection> {
                         const auto cid = encode_contribution_id(*entry->contribution);
                         const auto rows = session.execute(
-                            {"SELECT original_receipt_id,payment_evidence,evidence_policy FROM "
+                            {"SELECT original_receipt_id,payment_evidence,evidence_policy,monetary "
+                             "FROM "
                              "main.subathon_contributions WHERE contribution_id=?",
                              {cid}});
                         if (rows.size() != 1)
@@ -988,9 +1001,9 @@ void run_inspect(const ChainPtr &chain, Inspect inspect) {
                                                 credited(ApplicationComponentKind::main_delta),
                                                 credited(ApplicationComponentKind::score),
                                                 credited(ApplicationComponentKind::whole_count),
-                                                evidence == core::PaymentEvidence::confirmed &&
-                                                    rows.front()[2].toInt() ==
-                                                        int(core::EvidencePolicy::record_only)};
+                                                verified_record_only(evidence,
+                                                                     rows.front()[2].toInt(),
+                                                                     rows.front()[3].toInt() != 0)};
                     }();
                 if (entry) {
                     result->attempt = entry->attempt;
