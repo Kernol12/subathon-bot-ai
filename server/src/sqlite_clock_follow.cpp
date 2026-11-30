@@ -385,33 +385,34 @@ void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLim
     const auto ref = bytes(operation.operation_ref);
     const auto before = bytes(record.persisted_head.token);
     const auto after = bytes(record.after.token);
-    const auto rows = session.execute(
+    // The record's own root, by key, ordered and bounded: a second row is
+    // a truncated or duplicated selection and refuses.
+    const auto own = session.execute(
         {"SELECT revision,ordinal,kind,installation_ref,timer_ref,lineage_ref,base_token,"
          "configuration_ref,ledger_revision,operation_scope,operation_ref,episode_ref,"
          "schedule_id,nominal_ms,fold_run,member_count,link_revision,link_ordinal,page_no,"
          "format_version,document FROM main.subathon_clock_evidence WHERE kind=0 AND "
-         "((operation_scope=? AND operation_ref=?) OR base_token=?) LIMIT 3",
-         {scope, ref, after}});
-    std::vector<const SqlRow *> own;
-    for (const auto &row : rows) {
-        if (row.size() != 21 || !is_blob(row[20]))
-            refuse_unit(session);
-        const auto body = decode_root(row[20].toByteArray());
-        if (!body)
-            refuse_unit(session);
-        if (row[9] == scope && row[10] == ref)
-            own.push_back(&row);
-        // Another root may not claim this record's transition.
-        else if (body->before == before && body->after == after)
-            refuse_unit(session);
-    }
-    // A record staged before the initial checkpoint has no root.
-    if (own.empty())
-        return;
-    if (own.size() != 1)
+         "operation_scope=? AND operation_ref=? ORDER BY revision,ordinal LIMIT 2",
+         {scope, ref}});
+    if (own.size() > 1)
         refuse_unit(session);
-    const auto &row = *own.front();
-    const auto body = decode_root(row[20].toByteArray());
+    if (own.isEmpty()) {
+        // Only a record staged before the initial checkpoint has no root. Once
+        // any root is based at the record's persisted head, its own root is
+        // required, so a missing, relabelled or deleted root refuses.
+        const auto based = session.execute(
+            {"SELECT 1 FROM main.subathon_clock_evidence WHERE kind=0 AND base_token=? LIMIT 1",
+             {before}});
+        if (!based.isEmpty())
+            refuse_unit(session);
+        return;
+    }
+    if (own.front().size() != 21 || !is_blob(own.front()[20]))
+        refuse_unit(session);
+    const auto body = decode_root(own.front()[20].toByteArray());
+    if (!body)
+        refuse_unit(session);
+    const auto &row = own.front();
     const auto revision = body->counters[3];
     const auto null = null_integer();
     const auto bounded = [&](int column) {
