@@ -84,7 +84,9 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
         require(QTest::qWaitFor([state] { return state->has_value(); }, 60000),
                 "Successor advance completes");
         const auto &r = **state;
-        if (reopen) // Contract r5 §8: the writer closes after the completion; its owner reopens.
+        // Contract r5 §8 row 1: only an applied commit (>= 1 entry) closes the writer, and its
+        // owner reopens. A verify-only run (applied 0) leaves it open, so nothing reopens.
+        if (reopen && r.reason == MigrationReason::none && r.report && r.report->applied > 0)
             reopen();
         return r.reason == MigrationReason::none && r.report ? ChainRefusal::none
                                                              : ChainRefusal::conflict;
