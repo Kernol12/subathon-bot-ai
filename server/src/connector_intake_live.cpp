@@ -56,18 +56,21 @@ Status authorized(const OwnerInputs &inputs, Action action, const Scope &scope) 
 struct Head {
     Fence fence;
     std::optional<QByteArray> cut;
+    QByteArray cursor;
 };
 
 std::optional<Head> read_head(const SqliteWorkSession &session, const Scope &scope) {
-    const auto rows = session.execute(
-        {"SELECT epoch,revision,policy_revision,generation,cut FROM main.subathon_intake_sources "
-         "WHERE installation=? AND provider=? AND account=? AND stream=?",
-         scope_values(scope)});
+    const auto rows =
+        session.execute({"SELECT epoch,revision,policy_revision,generation,cut,document FROM "
+                         "main.subathon_intake_sources "
+                         "WHERE installation=? AND provider=? AND account=? AND stream=?",
+                         scope_values(scope)});
     if (rows.size() != 1)
         return {};
     const auto &r = rows.front();
     return Head{{r[0].toLongLong(), r[1].toLongLong(), r[2].toLongLong(), r[3].toByteArray()},
-                r[4].isNull() ? std::nullopt : std::optional{r[4].toByteArray()}};
+                r[4].isNull() ? std::nullopt : std::optional{r[4].toByteArray()},
+                r[5].toByteArray()};
 }
 
 // The scope's member of the source's own policy revision.
@@ -694,6 +697,7 @@ struct LiveFacts {
     Status refusal{Status::committed};
     std::optional<Lane> lane;
     std::optional<QByteArray> cut;
+    QByteArray cursor;
 };
 
 } // namespace
@@ -800,8 +804,10 @@ void run_item(const ChainPtr &chain, Item item) {
             else if (facts->refusal == Status::committed &&
                      !(facts->lane = read_lane(session, scope, head->fence.policy_revision)))
                 facts->refusal = Status::stale;
-            if (head)
+            if (head) {
                 facts->cut = head->cut;
+                facts->cursor = head->cursor;
+            }
             session.commit();
             return true;
         },
@@ -817,18 +823,29 @@ void run_item(const ChainPtr &chain, Item item) {
                 chain->finish({Status::held}, std::move(work));
                 return;
             }
+            // Bind the request to the registered profile as #780 does before any live
+            // qualification: scope, profile revision, cursor contract, generation and the
+            // current registry entry (connector_history_profile.cpp:120, V288I-3).
+            const auto *profile =
+                chain->owner.history ? chain->owner.history(selection.scope) : nullptr;
+            const auto snapshot = profile ? profile->snapshot : nullptr;
+            if (!snapshot || snapshot->scope != selection.scope ||
+                snapshot->profile_revision != selection.profile ||
+                snapshot->cursor_contract != facts->cursor ||
+                snapshot->generation != selection.fence.generation ||
+                profile->registry.select(selection.scope, selection.profile, facts->cursor) !=
+                    snapshot) {
+                chain->finish({Status::stale}, std::move(work));
+                return;
+            }
+            auto support = chain->owner.inputs.capture(item);
             if (!item.identifier) {
                 chain->finish({Status::invalid_input}, std::move(work));
                 return;
             }
-            auto support = chain->owner.inputs.capture(item);
             // Only a primary or aggregate lane's own cut separates baseline-only input.
             if (lane.primary || lane.aggregate) {
-                const auto *profile = chain->owner.history(selection.scope);
-                const auto snapshot = profile ? profile->snapshot : nullptr;
-                if (!snapshot || snapshot->scope != selection.scope ||
-                    snapshot->generation != selection.fence.generation ||
-                    !snapshot->qualify_live_item) {
+                if (!snapshot->qualify_live_item) {
                     chain->finish({Status::stale}, std::move(work));
                     return;
                 }
