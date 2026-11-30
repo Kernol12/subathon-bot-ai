@@ -1,7 +1,7 @@
 # Twitch authorization records (TWA1), revision 1 draft
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, contract stage,
-[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r8, advisor decisions 333.15, 333.21
+[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r9, advisor decisions 333.15, 333.21
 and 333.22).
 
 - **Scope.** This file freezes the persisted bytes of the Twitch application and grant records.
@@ -38,7 +38,7 @@ Each value starts with ASCII `TWA` and the version byte `01`, then the kind byte
 - Application state: `01` validated. Other values are refused in this revision; #965 may add one.
 - Grant role: `01` broadcaster, `02` bot.
 - Grant state: `01` absent, `02` active, `03` reauthorization required, `04` refresh in flight. Other values,
-  including `05` (removed by 333.22), are refused.
+  including `05` (removed by 333.22; V13), are refused.
 - Reason: `00` none, `01` rejected, `02` application changed, `03` refresh uncertain. `01` rejected means one of:
   - a documented refresh 401 from any trigger;
   - an `invalid` validation with no successful refresh;
@@ -123,6 +123,7 @@ Refusal and state vectors, each derived from one vector by a single change:
 | V9 | V4 with version byte `02`; V4 with state `06`; V1 with application state `02`; any value with kind `02` | each refused |
 | V10 | V4 with state `04` | accepted; the role is `uncertain` until V11 is confirmed, then `reauthorization_required{refresh_uncertain}` |
 | V11 | the canonical rewrite of V10: state `03`, reason `03`, generation 2, identities kept, tokens and scopes empty, expiry 0 (52 bytes): `54574101 03 01 03 03 0000000000000002 0005 6369642d41 0005 752d313030 0006 636173746572 0000 0000 0000000000000000 0000` | accepted |
+| V13 | V4 with state `05` (the removed rotation state; V9 unchanged) | refused |
 
-The codec test asserts V1, V3 and V4 byte for byte in both directions, V5–V9 as refusals, and V10 and V11
+The codec test asserts V1, V3 and V4 byte for byte in both directions, V5–V9 and V13 as refusals, and V10 and V11
 as accepted (V11 byte for byte).
