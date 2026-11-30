@@ -65,9 +65,11 @@ every submission with `not_implemented`.
   comes only from facts the test sets on each item, the gap observation producer and cut
   witness. `gap()` and the imports rebind their pages from the retained IOP1 (F1, F2).
   Seeded heads use the same registry (F8).
-- Cut invocations are keyed by the fixture from authorized readback and the approved
-  successor before the owner runs, and the checkpoint witness binds the test-authored item
-  11 (V288S2-1, V288S2-2).
+- Cut invocations and their cut facts (upper and per-scope proof) are keyed by the fixture
+  from authorized readback and the approved successor before the owner runs (V288S2-1,
+  V288S2-4). The checkpoint witness binds the test-authored item 11 and the fixture's
+  captured arrival; its generation, provenance, disposition and attempt come from owning
+  readback (V288S2-2, V288S2-5).
 - Legacy adoption with the old-side and relation validators, whose envelope facts come
   from the test's own inputs (F4). The ACCT-009 award ports are lent to the owner.
 - Setup step 3 (288.10): arming the award ports for the three intake-path awards (F6), and

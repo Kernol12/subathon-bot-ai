@@ -144,6 +144,7 @@ class History final : public intake::ConnectorHistoryAdapter {
     struct Expected {
         intake::CutRequest request;
         intake::Fence before;
+        QByteArray upper, proof; // this invocation's own cut facts (V288S2-4)
     };
     QList<Expected> expected;
     QList<intake::Fence> issued_before;
@@ -165,11 +166,11 @@ class History final : public intake::ConnectorHistoryAdapter {
         if (key == expected.end())
             return intake::HistoryFailure::unproved;
         const auto &want = key->request;
-        issued.append({want,
-                       {"key-v1", "S/history", upper, want.source.fence.generation, proof},
-                       want.purpose == intake::CutPurpose::import_upper
-                           ? intake::Endpoint::exclusive
-                           : intake::Endpoint::inclusive});
+        issued.append(
+            {want,
+             {"key-v1", "S/history", key->upper, want.source.fence.generation, key->proof},
+             want.purpose == intake::CutPurpose::import_upper ? intake::Endpoint::exclusive
+                                                              : intake::Endpoint::inclusive});
         issued_before.append(key->before);
         return issued.last();
     }
@@ -649,7 +650,12 @@ struct Fixture {
         if (successor)
             selected = {before.epoch + 1, before.revision + 1, policy_head() + 1, *successor};
         const auto frontier = row[4].isNull() ? std::nullopt : std::optional{row[4].toByteArray()};
-        history.expected.append({{{scope, selected, source.profile}, purpose, frontier}, before});
+        // Each scope other than A gets its own proof bytes, as api_031/fixture.hpp:210 does.
+        const auto proof = history.proof.isEmpty() || scope == source.scope
+                               ? history.proof
+                               : history.proof + "/" + scope.account + "/" + scope.stream;
+        history.expected.append(
+            {{{scope, selected, source.profile}, purpose, frontier}, before, history.upper, proof});
     }
 
     // 175 A L59-65: drive an owner entry from the outer harness and wait for its single
@@ -825,8 +831,8 @@ struct Fixture {
     }
 
     // F5 (175 A L138-190): #811 CheckpointFirst closes (first cut, 11] before OpenGap;
-    // `claimed` are the test-authored live items in it; only their committed disposition
-    // and attempt locator come from owning readback (V288S2-2).
+    // `claimed` are the test-authored live items in it, with the fixture's captured arrival;
+    // generation, provenance, disposition and attempt come from owning readback (V288S2-5).
     void checkpoint(const QList<intake::Item> &claimed = {});
 
     // F2 (175 A L191-206): a catch-up page is rebound from the authorized source and O
@@ -1107,10 +1113,10 @@ inline void Fixture::checkpoint(const QList<intake::Item> &claimed) {
         claimed.isEmpty() ? "live-closed-through-11" : "live-closed-through-11-with-items"};
     for (const auto &item : claimed) {
         const auto rows = store.db.rows(
-            "SELECT generation,input,provenance,arrival_ms,phase,disposition,quarantine_bytes,"
-            "receipt_id,attempt_ordinal FROM main.subathon_intake_entries WHERE intake_ref=?",
+            "SELECT generation,input,provenance,phase,disposition,quarantine_bytes,receipt_id,"
+            "attempt_ordinal FROM main.subathon_intake_entries WHERE intake_ref=?",
             {item.key});
-        require(rows.size() == 1 && !rows.front()[7].isNull(),
+        require(rows.size() == 1 && !rows.front()[6].isNull(),
                 "Owning readback has the committed live disposition and its attempt");
         const auto &row = rows.front();
         fact.ordered_inputs.append(item.normalized);
@@ -1120,13 +1126,13 @@ inline void Fixture::checkpoint(const QList<intake::Item> &claimed) {
              item.key,
              item.normalized,
              row[2].toByteArray(),
-             row[3].toLongLong(),
+             arrival,
              {},
+             row[3].toInt(),
              row[4].toInt(),
-             row[5].toInt(),
-             row[6].isNull() ? std::optional<qint64>{} : std::optional{row[6].toLongLong()},
-             intake::AttemptLocator{{qFromBigEndian<quint64>(row[7].toByteArray().constData())},
-                                    row[8].toLongLong()}});
+             row[5].isNull() ? std::optional<qint64>{} : std::optional{row[5].toLongLong()},
+             intake::AttemptLocator{{qFromBigEndian<quint64>(row[6].toByteArray().constData())},
+                                    row[7].toLongLong()}});
     }
     live.offer(fact);
     committed(startup(execution_account, startup_authority,
