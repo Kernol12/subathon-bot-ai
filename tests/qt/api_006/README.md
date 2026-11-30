@@ -65,5 +65,11 @@ every submission with `not_implemented`.
   comes only from facts the test sets on each item, the gap observation producer and cut
   witness. `gap()` and the imports rebind their pages from the retained IOP1 (F1, F2).
   Seeded heads use the same registry (F8).
-- ACCT-009 award ports lent to the owner and armed for the three intake-path awards (F6),
-  handoff and adoption validators, and #815 enrollment of S10's B (F4, 180 B).
+- Cut invocations are keyed by the fixture from authorized readback and the approved
+  successor before the owner runs, and the checkpoint witness binds the test-authored item
+  11 (V288S2-1, V288S2-2).
+- Legacy adoption with the old-side and relation validators, whose envelope facts come
+  from the test's own inputs (F4). The ACCT-009 award ports are lent to the owner.
+- Setup step 3 (288.10): arming the award ports for the three intake-path awards (F6), and
+  S10's #815 enrollment of B with its peer adapter and new-side validator (F4, 180 B).
+  Until then those rows stop at their stubs before reaching that setup.
