@@ -14,6 +14,8 @@ struct Step {
     const char *stage;
     Store store;
     std::function<void(SqliteWriter &)> body;
+    // A step that opens its own writers on the copy (the V872T-1 budget check).
+    std::function<void(const DisposableFile &)> on_file = {};
 };
 template <class Read> auto reads(Read read, std::uint64_t rev, bool chain = false) {
     return [read, rev, chain](SqliteWriter &w) {
@@ -29,6 +31,9 @@ auto refuses(std::size_t port, Port read, std::uint64_t rev, bool chain = false)
 const std::pair<const char *, std::vector<Step>> rows[] = {
     {"R3 plan",
      {{"legacy", legacy, reads(plan_port, 3)},
+      // I776P2b-1 (776.74): the {23, vN} gate at sqlite_application_plans.cpp:446, through
+      // V872T-1's reviewed budget: the full find of plan P takes exactly 7,444 bytes.
+      {"full-find budget", legacy, {}, [](const DisposableFile &f) { full_find_at(f, "vN"); }},
       {"mixed", e010, reads(plan_port, 3)},
       {"exact-dependent complete history", e010, refuses(0, plan_port, 2, true)},
       {"legacy with exact anchor", e100, reads(plan_port, 2)}}},
@@ -96,6 +101,14 @@ void run_vn_owning_port_row(std::size_t index) {
     for (const auto &step : rows[index].second) {
         DisposableFile file;
         seeded().files[step.store].copy_to(file);
+        if (step.on_file) {
+            try {
+                step.on_file(file);
+            } catch (const std::exception &e) {
+                require(false, QString("%1: %2").arg(step.stage, e.what()));
+            }
+            continue;
+        }
         const FileState before{main_digest(file.path()), wal_bytes(file.path())};
         SqliteWriter writer;
         require(writer.open(file.path(), setup_profile) == StorageError::none, "Normal vN reopen");
