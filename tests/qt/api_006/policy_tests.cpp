@@ -1583,6 +1583,28 @@ class Api006PolicyTests final : public QObject {
                 "An unchanged page whose retained qualification cannot be reconstructed is stale");
         });
     }
+
+    // V288I-30 (288.37): a null and an empty byte field are the same Item value (QByteArray
+    // == treats them as equal, as the identified AIC1 path does), so a quarantined key
+    // resubmitted with only that swap is an exact repeat: r3 L248 "An exact replay of a
+    // durable intake key consumes no extra quota".
+    void quarantineNullEqualsEmpty() {
+        check([] {
+            Fixture f;
+            configure(f);
+            auto base = item("null-empty", "11");
+            base.identifier.reset();
+            base.disjointness_proof = QByteArray{};
+            expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
+            auto same = base;
+            same.disjointness_proof = QByteArray("");
+            require(same.disjointness_proof.isEmpty() && !same.disjointness_proof.isNull() &&
+                        base.disjointness_proof.isNull(),
+                    "The resubmission differs only in null versus empty bytes");
+            expect(f.submit(same, live_source(f)), S::exact_replay,
+                   "Null and empty byte fields are the same quarantined input");
+        });
+    }
 };
 
 QTEST_GUILESS_MAIN(Api006PolicyTests)
