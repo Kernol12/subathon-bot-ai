@@ -564,8 +564,10 @@ if(SUBATHON_BUILD_RATES_015_STAGE1)
     subathon_target_options(server_rates_015_controls)
     add_test(NAME rates-015.controls COMMAND server_rates_015_controls
         "${storage_021_donors}/v22-1024.sqlite")
+    # A plain main() with the donor as its argument, registered like storage-021.controls:
+    # not a QtTest runner, so it carries no `qt` label (the qt job's Qt-suite guard).
     set_tests_properties(rates-015.controls PROPERTIES FIXTURES_REQUIRED storage_021_donor
-        LABELS "rates-015;acceptance;qt;server" TIMEOUT 300)
+        LABELS "rates-015;acceptance;server" TIMEOUT 300)
 endif()
 
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
