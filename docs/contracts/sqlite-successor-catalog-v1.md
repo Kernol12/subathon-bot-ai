@@ -1,4 +1,4 @@
-# Guarded SQLite successor catalog — revision 1 (r5)
+# Guarded SQLite successor catalog — revision 1 (r5, with correction K17)
 
 STORAGE-035 [#943](https://github.com/Kernol12/subathon-bot-ai/issues/943), Tier A (migrations, the single writer, writer lifecycle). Origin: advisor decisions 872.4, 872.13 and 872.14 on [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), and 943.1–943.3 on #943. This contract reuses the reviewed Correction 02 text of PR [#941](https://github.com/Kernol12/subathon-bot-ai/pull/941) at `d0757603` (02.1, 02.7, 02.9; file SHA-256 `0e93a86d…a7d0`). It resolves the Codex verification blockers V872-1 and V872-2 and nit R872-10. Every change to the reused text is numbered under Corrections (§11), and every change since r1 under §14. Line references are to main `d1155019`; they equal the lines #941 cited at `26dc092e`.
 
@@ -148,8 +148,8 @@ The writer never holds a head that open-time recognition did not produce. The ad
 
 **Build and fixture list [943.2].**
 - **B1.** The production literals live in a leaf target, `subathon_sqlite_successor_entries` (`src/sqlite_successor_entries.cpp`), which `subathon_sqlite_writer` links privately, as it links `subathon_sqlite_v23_step` (`server/CMakeLists.txt:109–124`). The leaf links, in this order after itself, `subathon_sqlite_v22_catalog`, `subathon_sqlite_v23_step`, `subathon_sqlite_catalog_inspection` (for `valid_id`) and `Qt6::Core`. The compiler and the entry points live in `subathon_sqlite_successor_advance` (EXCLUDE_FROM_ALL, `src/sqlite_successor_catalog.cpp`), which links the v23 rebuild and migration targets.
-- **B2.** The fixture list is `tests/qt/storage_035/successor_fixture_entries.inc`. It holds two synthetic additive entries (fixture tables, IDs `fixture-successor-a-v1` and `fixture-successor-b'quoted'%3-v1`. The second exercises A4's escaping and the no-rescan rule. Its v25 append is 197 bytes rendered and would be 195 counted with the raw ID, so it is uniquely the widest statement: every fixture DDL statement is at most 187 bytes, the schema-query floor). When `SUBATHON_SUCCESSOR_FIXTURE_CATALOG` is defined, `sqlite_successor_entries.cpp` includes the fixture list in place of its production literals, following `sqlite_v23_rebuild.cpp:12–14`. No production or library target defines the macro or puts the fixture directory on its include path.
-- **B3 — link selection.** Only the test executable `server_storage_035_fixture` defines the macro. It compiles one production source itself, `sqlite_successor_entries.cpp`, as `server_storage_021_stage1_negative` compiles `sqlite_v23_rebuild.cpp` (`tests/qt/CMakeLists.txt:439–447`). It links the ordinary targets and the leaf's dependencies (B1), so no other source is copied.
+- **B2.** The fixture list is `tests/qt/storage_035/successor_fixture_entries.inc`. It holds two synthetic additive entries (fixture tables, IDs `fixture-successor-a-v1` and `fixture-successor-b'quoted'%3-v1`. The second exercises A4's escaping and the no-rescan rule. Its v25 append is 197 bytes rendered and would be 195 counted with the raw ID, so it is uniquely the widest statement: every fixture DDL statement is at most 187 bytes, the schema-query floor). When `SUBATHON_SUCCESSOR_FIXTURE_CATALOG` is defined, `sqlite_successor_entries.cpp` includes the fixture list in place of its production literals, following `sqlite_v23_rebuild.cpp:12–14`. No production or library target defines the macro or puts the fixture directory on its include path. Under K17, a named test executable may compile its own `fixture-` list under the same gate (§11).
+- **B3 — link selection.** Only the test executable `server_storage_035_fixture` defines the macro for this list; K17 names the other test executables that define it for their own list. It compiles one production source itself, `sqlite_successor_entries.cpp`, as `server_storage_021_stage1_negative` compiles `sqlite_v23_rebuild.cpp` (`tests/qt/CMakeLists.txt:439–447`). It links the ordinary targets and the leaf's dependencies (B1), so no other source is copied.
   - The leaf TU has exactly two strong external definitions, `sqlite_successor_catalog()` and `check_successor_literals()`, and the fixture build has the same two.
   - An archive member is pulled only for an undefined symbol, so the production leaf member is never linked into the fixture executable. If it were, the link would fail on duplicate symbols.
   - Preconditions (R943-19):
@@ -236,6 +236,7 @@ E27's sums, derived from the shipped query literals: 4 pre-queries (79 + 89 + 10
 - **K14 (943.2 (3) as refined by 943.3)** The reserved ID prefix `fixture-` is added to L1. The production `check_successor_literals` refuses it, and the fixture build requires it. The tests are E33 (with its re-sealed control), E34 and the inverse E36.
 - **K15 (02.9, V943-2)** 02.9's "`shutdown()` also clears it" is reversed. Only the pending entry's destruction, after delivery returns, releases the fence (F2, E40).
 - **K16 (C2, 02.4, V943-3)** K05's literal-only recognition depends on the shipped-list gate L7 (E01, E37).
+- **K17 (776.60, compatible growth of 943.2's scope and the §8 shared files)** A named test executable may compile its own `fixture-` list under the same gate, with no production effect. Its target compiles the real leaf `sqlite_successor_entries.cpp` itself and sets `SUBATHON_SUCCESSOR_FIXTURE_CATALOG`. Its own `successor_fixture_entries.inc` is reached through that target's include path. The list uses only `fixture-` IDs, consecutive from 24 (L1, L2). Every seal is derived in code from shipped data, never handwritten, and checked against the shipped `compile_successor_catalog`. The B3 link rules and preconditions apply unchanged. The production list, every production and library target, and E00, E33, E34 and E36 are unchanged. Named executables: `server_rules_007_stage1` and `server_rules_007_successor_fixture` (`tests/qt/rules_007/`), whose list is RULES-007's fixture vN (#776).
 
 ## 12. Gates
 
@@ -289,3 +290,6 @@ Replies R943-11…18 are recorded in r3 (`91571486`).
 - V943-9. Fixed by the coordinator in the PR body; no contract change.
 
 Replies V943-1…5 and R943-19…23 are recorded in r4 (`44edb35f`).
+
+**After r5 (776.60)**
+- K17: a named test executable may compile its own `fixture-` list under the same gate (B2, B3, §11), with no production effect.
