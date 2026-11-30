@@ -2,20 +2,19 @@
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
 contract stage. Revision 1 (PR #987) is K1 and K3; revision 2 (PR 2 of 3) adds K2
-(§4.1). Advisor decisions 158.1–158.3. Identity
-`subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
-The package is [manifest.json](../../schemas/http/api-v1/manifest.json) with one
+(§4.1). Advisor decisions 158.1–158.3. Identity `subathon.http-api.v1`. Authority:
+specification v0.45 §2, §10, §11, API-01/02/03. The package is
+[manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
-This is an authored contract. It supplies no implementation, running endpoint,
-supported server version or capability.
+This authored contract supplies no implementation, running endpoint, supported
+server version or capability.
 
 Imports, all unchanged:
 
-- [Common wire v1](wire-primitives-v1.md): primitives, CommonFailure, the
-  correlation, operation and revision rules (§4) and the version and capability
-  vocabulary (§5).
+- [Common wire v1](wire-primitives-v1.md): primitives, CommonFailure, correlation,
+  operation and revision rules (§4), version and capability vocabulary (§5).
 - [Reference HTTP v1 R2](reference-http-v1.md): its package, both routes and every
-  rule. This contract reuses its POST negotiation envelope by reference (§3).
+  rule; this contract reuses its POST negotiation envelope by reference (§3).
 - [Account transport v1 R2](session-transport-v1.md): the public request guard that
   reference §4 phase 4 applies to public POST, and (§4.1) the credential forms,
   browser binding, priority and status table.
@@ -23,8 +22,8 @@ Imports, all unchanged:
   [effective permissions API v1](effective-permissions-api-v1.md) (§4.1).
 
 Package-local primitive schemas are bounded field profiles of the common
-definitions, exactly as in the reference package. No scene, WebSocket, provider or
-account-credential schema is imported or referenced by `$ref`.
+definitions, as in the reference package. No scene, WebSocket, provider or account
+credential schema is imported or referenced by `$ref`.
 
 ## 1. Package, routes and path rules
 
@@ -121,40 +120,41 @@ and representation follows reference §4 phases 1–3 on every api.v1 route.
 A protected api.v1 route lists both security schemes as alternatives:
 `DesktopAccountSession` (one `Authorization: Bearer` field) and
 `BrowserAccountSession` (the `__Host-subathon_session` cookie). Credential syntax,
-multiplicity, mixed-form refusal, the browser marker `X-Subathon-CSRF: 1`, the
-Origin rules and the closed CORS policy are session-transport §2, unchanged.
-OpenAPI security alternatives alone do not express the marker, Origin or
-mixed-form rules; the transport contract governs. Public routes (`security: []`)
-never resolve an account, and negotiation never authenticates.
+multiplicity, mixed-form refusal, the marker `X-Subathon-CSRF: 1`, Origin and the
+closed CORS policy are session-transport §2, unchanged; the OpenAPI alternatives
+alone do not express them. Public routes (`security: []`) never resolve an account.
 
-Statuses are session-transport §4's table, unchanged:
+All seven rows of session-transport §4, restated exactly:
 
-| Observation | Status, code and fixed header | Response component |
+| Transport observation | Status, code, fixed header | Component |
 | --- | --- | --- |
-| Credential missing, malformed, duplicate or mixed; supplier missing, revoked, expired or invalid_input | 401/not_authorized, `WWW-Authenticate: Bearer realm="subathon"` | NotAuthenticated |
-| Origin or CSRF marker refused | 403/not_authorized | AccountForbidden |
-| Valid current session, required freshness absent | 403/not_authorized, `X-Subathon-Reauthenticate: 1` | ReauthenticationRequired |
-| Valid current session, permission outcome deny | 403/not_authorized | AccountForbidden |
-| Ingress, crypto or supplier unavailable; invalid stored data; changed policy revision | 503/unavailable | Unavailable, or CommandUnavailable on a command |
+| Resource limit in transport pre-scan/projection | 431/resource_limit | HeaderTooLarge |
+| Invalid request/header/cookie syntax | 400/invalid_primitive | BadRequest |
+| Missing, malformed, duplicate or mixed account credential; supplier missing/revoked/expired/invalid_input | 401/not_authorized, `WWW-Authenticate: Bearer realm="subathon"` | NotAuthenticated |
+| Origin/CSRF rejection | 403/not_authorized | AccountForbidden |
+| Actual valid session, required freshness absent | 403/not_authorized, `X-Subathon-Reauthenticate: 1` | ReauthenticationRequired |
+| Valid session/current permission denies | 403/not_authorized | AccountForbidden |
+| Invalid trusted limits, ingress/crypto unavailable, supplier unavailable/invalid_stored_data/resource_limit, changed ingress-policy revision | 503/unavailable | Unavailable; CommandUnavailable on a command |
 
-- Order: K1's phases before routing and representation, then session-transport
-  §3 steps 4–6, then the current session (session-resolution), then the current
-  permission (effective-permissions-api), then the family's own checks. The family
-  pins where its body checks fall; no protected state is read and no effect
-  happens before authorization succeeds.
-- Execution time: every protected request, including each retry of a command,
-  resolves the current session and current permission when it executes. An
-  unknown permission fact never permits. A negotiated capability, open page,
-  earlier preview, stored operation or client claim grants nothing.
-- Freshness: a family revision names each route that requires fresh
-  authentication. The reauthenticate header appears only after actual current
-  valid-session resolution, never from a caller claim.
-- Disclosure: no credential appears in a URL, query, body, response or failure
-  body, and no api.v1 route in this revision sets a cookie. Sign-in, issuance and
-  rotation are #973. The 401 and 403 bodies do not distinguish expired, revoked,
-  unknown or denied.
-- Viewer and overlay link credentials are not account credentials (gap C1, #982
-  and #984).
+Supplier resource_limit in the 503 row means current stored-fact or result
+inability; a token-lexeme length failure is 401 (transport §4).
+
+- Order: K1's phases before routing and representation; the bounded body scan
+  (reference §4 phase 4) may come next, before credentials. Then transport §3
+  steps 4–6, the same current ingress-policy revision (otherwise 503), the current
+  session, the current permission, then the family's own checks. The family states
+  where closed schema validation falls; nothing reads protected state or has an
+  effect before authorization succeeds.
+- Execution time: every protected request and every command retry resolves the
+  current session and permission when it executes. An unknown permission fact
+  never permits. A negotiated capability, open page, preview, stored operation or
+  client claim grants nothing.
+- Freshness: a family revision names its fresh-authentication routes; the
+  reauthenticate header follows only actual current valid-session resolution.
+- Disclosure: no credential in a URL, query, body or response; no route in this
+  revision sets a cookie (sign-in, issuance and rotation are #973). 401 and 403
+  bodies do not distinguish expired, revoked, unknown or denied. Viewer and overlay
+  link credentials are not account credentials (gap C1, #982 and #984).
 
 ## 5. Command conventions
 
@@ -293,7 +293,6 @@ out of URLs. It is decided when those tasks start.
 
 ## 9. What this revision does not establish
 
-No running route, server support, client conformance, provider support or platform
-result follows from this document or a passing schema check. Revision 2 adds no
-protected route; timer editorial commands (K4) follow in revision 3. All seven
-integrations, all three exchange-rate providers and the full release scope remain.
+No running route, server support, client conformance, provider or platform result
+follows from this document or a passing schema check. Revision 2 adds no protected
+route; K4 follows in revision 3. The full release scope remains required.
