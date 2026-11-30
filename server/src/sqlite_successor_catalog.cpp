@@ -52,19 +52,41 @@ qsizetype append_width(const MigrationStep &step) {
 }
 
 // The widest inspection query, measured from the shipped query texts: a recorded inspection
-// of an empty store runs the encoding, schema, integrity and foreign-key queries. The header
-// (166) and history (183) queries are narrower than the schema query (§5); E01 pins 187.
+// of a minimal valid head-1 store (step 1's projection, the header row and one history row)
+// runs all six queries of a successful inspection: encoding, schema, header, history,
+// integrity and foreign keys (§5). The schema query is the widest; E01 pins 187.
 qsizetype inspection_width(const MigrationManifest &manifest, const QList<QByteArray> &hashes) {
+    const auto blob = [](const QString &value) { return QVariant(value.toUtf8()); };
+    const auto &first = manifest.steps.front();
     qsizetype width = 0;
-    const auto record = [&width](ClockProbeQuery kind, const QString &sql) -> SqlRows {
+    const auto record = [&](ClockProbeQuery kind, const QString &sql) -> SqlRows {
         width = std::max(width, utf8_size(sql));
-        if (kind == ClockProbeQuery::encoding)
+        switch (kind) {
+        case ClockProbeQuery::encoding:
             return {{QString("UTF-8")}};
-        if (kind == ClockProbeQuery::integrity)
+        case ClockProbeQuery::schema: {
+            SqlRows rows;
+            for (const auto &o : first.expected_schema)
+                rows.append({o.type, o.name, o.table_name, o.sql ? QVariant(*o.sql) : QVariant(),
+                             QString("text"), QString("text"), QString("text"),
+                             QString(o.sql ? "text" : "null"), blob(o.type), blob(o.name),
+                             blob(o.table_name), o.sql ? blob(*o.sql) : QVariant()});
+            return rows;
+        }
+        case ClockProbeQuery::header:
+            return {{qlonglong{1}, qlonglong{1}, store_identity, QString("integer"),
+                     QString("integer"), QString("text"), blob(store_identity)}};
+        case ClockProbeQuery::history:
+            return {{qlonglong{first.version}, first.id, hashes.front(), QString("integer"),
+                     QString("text"), QString("blob"), blob(first.id)}};
+        case ClockProbeQuery::integrity:
             return {{QString("ok")}};
-        return {};
+        default:
+            return {};
+        }
     };
-    (void)inspect_store(manifest, hashes, record);
+    if (inspect_store(manifest, hashes, record) != first.version)
+        invalid_manifest();
     return width;
 }
 
