@@ -1219,7 +1219,8 @@ void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
     QVERIFY(store_bytes(s.path()) == before);
 }
 // #941 R5: the clock pre-open probe (v21 manifest, sqlite_clock_checkpoint.cpp:165-172) and the
-// guarded clock advance (compiled v22 manifest) both refuse unsupported_version, unmutated.
+// guarded clock advance (compiled v22 manifest) both refuse unsupported_version, unmutated; the
+// advance refuses before changed_basis (storage_021/control_tests.cpp:1033-1043 precedent).
 void RulesChainState::c15UpgradeR5ClockPredecessorReadersRefuse() {
     Scenario s;
     CHAIN_OK(s.vn());
@@ -1228,17 +1229,19 @@ void RulesChainState::c15UpgradeR5ClockPredecessorReadersRefuse() {
     const auto stopped = store_bytes(copy);
     const auto probe = sqlite_detail::probe_clock_checkpoint_predecessor(copy, s3::setup_profile);
     QVERIFY(probe.disposition == sqlite_detail::ClockPreOpenResult::Disposition::unavailable &&
-            probe.reason == MigrationReason::unsupported_version);
+            probe.reason == MigrationReason::unsupported_version && !probe.witness);
     QVERIFY(store_bytes(copy) == stopped);
     const auto before = store_bytes(s.path());
     auto result = std::make_shared<std::optional<sqlite_detail::ClockAdvanceResult>>();
     const auto admitted = sqlite_detail::enqueue_clock_checkpoint_advance(
         *s.writer, s3::request(MigrationMode::advance, s3::compiled_successor()),
-        {0, sqlite_detail::ClockPredecessor::blank, {}, {}},
+        {sqlite_detail::clock_predecessor_version, sqlite_detail::ClockPredecessor::ready, "A",
+         "K"},
         [result](sqlite_detail::ClockAdvanceResult r) { *result = std::move(r); });
     QVERIFY(admitted.error == StorageError::none && admitted.reason == MigrationReason::none);
     QVERIFY(QTest::qWaitFor([result] { return result->has_value(); }, 10000));
-    QVERIFY((*result)->migration.reason == MigrationReason::unsupported_version);
+    QVERIFY((*result)->migration.reason == MigrationReason::unsupported_version &&
+            (*result)->refusal == sqlite_detail::ClockAdvanceRefusal::none);
     QVERIFY(store_bytes(s.path()) == before);
 }
 // #941 R6: inspect_v22_pre_open and the v23 inspection fixture refuse unsupported_version; the
