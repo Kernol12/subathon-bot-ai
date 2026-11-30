@@ -368,8 +368,9 @@ and providers — default restored" and "Codex model") wherever they differ from
   'Security-blocked tasks'." Put this pointer immediately before Step 1 in the
   advisor page: "When OpenAI's content filter refuses a Codex review, apply the
   standing rule 'Claude review after a filter-refused Codex review' in the
-  checkpoint if its conditions are met. Otherwise follow the numbered steps
-  below."
+  checkpoint if its conditions are met. Otherwise apply the checkpoint's standing
+  rules and any stop carried forward from the trial. Follow the numbered steps
+  below where those rules permit."
   Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
