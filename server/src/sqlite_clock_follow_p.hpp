@@ -27,7 +27,8 @@ struct ClockFollow {
 };
 
 // Whole-closure readback in the adopted session: the joined row and the typed
-// #312 record of the staged operation, both checked before return.
+// #312 record of the staged operation, both checked before return. A mismatch
+// fails the unit as sql_failure.
 struct ClockReadback {
     ClockWitness joined;
     RecordedApplicationBundle closure;
@@ -47,8 +48,8 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
 
 // Selects and checks the slot against the current head before any write.
 // Absent when the session is not at verified v22 or the store has no slot (the
-// slotless head keeps its trigger refusal). Drift fails invalid_stored_data;
-// counter exhaustion fails resource_limit.
+// slotless head keeps its trigger refusal). Drift fails the unit as
+// sql_failure before any write; counter exhaustion fails resource_limit.
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const PreparedApplicationBundle &bundle);
 

@@ -123,7 +123,8 @@ std::optional<RootBody> decode_root(const QByteArray &root) {
     return body;
 }
 
-[[noreturn]] void refuse(Access &access) { access.fail(Reason::invalid_stored_data); }
+// Contradictory selected stored data fails closed as WorkError::sql_failure
+// with whole-unit rollback (r5), through the writer's own failure path.
 [[noreturn]] void refuse_unit(const SqliteWorkSession &session) {
     detail::CatalogWriterAccess::refuse_closure(session);
 }
@@ -239,16 +240,16 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
     const auto configuration = bytes(head.configuration_ref);
     const auto &row = selected.front();
     if (selected.size() != 1 || row.size() != joined_columns)
-        refuse(access);
+        refuse_unit(access.session_);
     for (const int column :
          {slot_format, slot_generation, slot_revision, slot_root_ordinal, slot_main, slot_grace,
           slot_cadence, slot_ledger, root_kind, root_members})
         if (!is_integer(row[column]))
-            refuse(access);
+            refuse_unit(access.session_);
     for (const int column : {head_token, slot_base, slot_configuration, slot_document, root_scope,
                              root_operation, root_base, root_configuration, root_document})
         if (!is_blob(row[column]))
-            refuse(access);
+            refuse_unit(access.session_);
     const auto generation = row[slot_generation].toLongLong();
     const auto revision = row[slot_revision].toLongLong();
     QByteArray installation, timer, lineage;
@@ -267,7 +268,7 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
         root->scope != row[root_scope].toByteArray() ||
         root->operation != row[root_operation].toByteArray() || root->after != token ||
         root->counters[3] != revision)
-        refuse(access);
+        refuse_unit(access.session_);
     if (generation == std::numeric_limits<qint64>::max() ||
         revision == std::numeric_limits<qint64>::max())
         access.fail(Reason::resource_limit);
@@ -354,12 +355,12 @@ ClockReadback clock_readback(Access &access, const ClockFollow &follow,
                              const PreparedApplicationBundle &bundle) {
     auto joined = clock_joined(access.session_);
     if (joined.rows.size() != 1 || !same_row(joined.rows.front(), follow.after))
-        refuse(access);
+        refuse_unit(access.session_);
     auto record = access.lookup(bundle.intent.operation);
     if (!record)
-        refuse(access);
+        refuse_unit(access.session_);
     if (!same_record(*record, bundle, follow.head))
-        refuse(access);
+        refuse_unit(access.session_);
     return {std::move(joined), std::move(*record)};
 }
 
