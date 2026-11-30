@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Self-check of the revised RULES-007 fakes (776.56, 776.64, 776.65; I776FR-1). It passes at
-// stage 1 and is test infrastructure, not part of the red: the stub never reaches these paths.
+// Self-check of the revised RULES-007 fakes (776.56, 776.64, 776.65; I776FR-1). It is test
+// infrastructure, not part of the red, and must pass both at stage 1 (where the stub's vn()
+// stops at not_implemented before advancing) and at implementation (where vn() advances).
 #include "fixture.hpp"
 
 namespace {
@@ -14,22 +15,34 @@ MigrationStep fixture_vn() {
     return std::get<sd::CompiledSuccessorCatalog>(compiled).manifest.steps.back();
 }
 
+qint64 head(Scenario &s) { return s.scalar("SELECT max(version) FROM subathon_migration_history"); }
+
+// Brings `s` to fixture vN at either stage (I776FR-6): vn() wires the reopen hook and, once
+// implemented, advances itself; the fake's advance runs only while the store is still at v23,
+// so no second (verify-only) advance ever runs.
+void at_vn(Scenario &s) {
+    (void)s.vn();
+    if (head(s) == 23)
+        require(s.successor.advance(*s.writer, {}) == ChainRefusal::none,
+                "The fake's L2 advance from v23 succeeds");
+    require(head(s) == 24, "The store is at fixture vN (head 24) with the writer reopened");
+}
+
 class Rules007FakeSelfCheck : public QObject {
     Q_OBJECT
   private slots:
     // L2 advance from the v23 base, and the owner's reopen through the hook vn() wires.
     void advanceReachesV24AndReopens() {
         Scenario s;
-        (void)s.vn(); // Stage 1: the stub answers not_implemented; make() wires the hook.
-        QCOMPARE(int(s.successor.advance(*s.writer, {})), int(ChainRefusal::none));
-        QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(24));
+        QCOMPARE(head(s), qint64(23));
+        at_vn(s);
+        QCOMPARE(head(s), qint64(24));
     }
     // 776.64: staged groups get complete seed rows that satisfy every FK, and reset() by
     // milestone marks only that milestone's group.
     void seedGroupsSatisfyForeignKeysAndReset() {
         Scenario s;
-        (void)s.vn();
-        QCOMPARE(int(s.successor.advance(*s.writer, {})), int(ChainRefusal::none));
+        at_vn(s);
         s.milestones.plan["src"] = {{"O1-src", "M1", 1}, {"O2-src", "M2", 2}};
         const auto staged = qt_test_support::run_work(
             *s.writer,
@@ -56,8 +69,7 @@ class Rules007FakeSelfCheck : public QObject {
     // changed statement under the fixture ID (#943 E10 shape).
     void recognizeSeparatesUnchangedFromChanged() {
         Scenario s;
-        (void)s.vn();
-        QCOMPARE(int(s.successor.advance(*s.writer, {})), int(ChainRefusal::none));
+        at_vn(s);
         const auto vn = fixture_vn();
         QCOMPARE(vn.version, 24);
         const auto copy = [&](const char *suffix) {
