@@ -78,14 +78,22 @@ class Raw final {
         append(version, a ? fixture_a_id : fixture_b_id,
                QByteArray::fromHex(a ? fixture_a_digest : fixture_b_digest));
     }
-    // The logical store: the durable header fields (user_version, application_id, schema
-    // cookie), every schema object's definition and every table's rows. Bytes are not compared,
-    // because closing a connection checkpoints the WAL into the main file; connection-local
-    // settings are not part of the store.
+    // The file's state before the advance (contract l.173), read through SQLite rather than as
+    // bytes because a close checkpoints the WAL into the main file: every table's rows, every
+    // schema definition, the schema cookie and the persistent settings (sqlite.org/pragma.html,
+    // fileformat2.html#the_database_header). In: user_version, application_id, journal_mode (WAL
+    // persists), page_size, auto_vacuum, encoding. Out: the header counters (change counter,
+    // size, freelist, version-valid-for, library version) and data_version, which move on any
+    // checkpoint or write; default_cache_size (deprecated, may be compiled out); and settings
+    // that are connection-local, not stored in the file (foreign_keys, synchronous, ...).
     std::map<QString, SqlRows> dump() {
+        SqlRows settings;
+        for (const char *pragma : {"user_version", "application_id", "journal_mode", "page_size",
+                                   "auto_vacuum", "encoding"})
+            settings += run(QString("PRAGMA main.") + pragma);
         std::map<QString, SqlRows> tables{
-            {"header", run("PRAGMA main.user_version") + run("PRAGMA main.application_id") +
-                           run("PRAGMA main.schema_version")},
+            {"settings", settings},
+            {"schema_cookie", run("PRAGMA main.schema_version")},
             {"sqlite_schema", run("SELECT type,name,tbl_name,sql FROM main.sqlite_schema "
                                   "ORDER BY type,name")}};
         for (const auto &r : run("SELECT name FROM main.sqlite_schema WHERE type='table'"))
@@ -259,13 +267,11 @@ class Storage035FixtureLifecycleTests final : public QObject {
             after.erase("fixture_successor_a");
             after.erase("fixture_successor_b");
             after.erase("sqlite_schema");
-            require(after.at("header").mid(0, 2) == before.at("header").mid(0, 2),
-                    "user_version and application_id are unchanged");
-            after.erase("header"); // the schema cookie moves with the new entries
+            after.erase("schema_cookie"); // the cookie moves with the new entries
             auto earlier = before;
             earlier.erase("subathon_migration_history");
             earlier.erase("sqlite_schema");
-            earlier.erase("header");
+            earlier.erase("schema_cookie");
             require(after == earlier, "Every earlier row, clock rows included, is byte-equal");
         });
     }
