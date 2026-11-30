@@ -10,6 +10,9 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <algorithm>
+#include <functional>
+#include <memory>
+#include <span>
 #include <tuple>
 #include <vector>
 
@@ -19,9 +22,10 @@ class SuccessorAdvanceFixture final {
   public:
     static MigrationAdmission enqueue(SqliteWriter &writer, V23Cancellation cancel,
                                       SqliteMigrationRunner::Completion completion,
-                                      std::function<void(SuccessorMeterReading)> reading = {}) {
+                                      std::function<void(SuccessorMeterReading)> reading = {},
+                                      std::function<void()> after_commit = {}) {
         return SuccessorAdvanceAccess::enqueue(writer, std::move(cancel), std::move(completion),
-                                               std::move(reading));
+                                               std::move(reading), std::move(after_commit));
     }
     static std::array<qsizetype, 5> recognition_charge(const SqliteWriter &writer) {
         return SuccessorAdvanceAccess::recognition_charge(writer);
@@ -90,15 +94,34 @@ template <class Admit> void refuse(const QString &path, MigrationAdmission expec
 }
 
 // Admits a successor advance through the testing friend and waits for delivery.
+// `inside` runs inside the completion, while the fence lives (F2); its failure is rethrown
+// after delivery, because a completion must not throw into the writer.
+struct AdvanceHooks {
+    sd::V23Cancellation cancel{};
+    std::function<void(const MigrationResult &)> inside{};
+    std::function<void()> after_commit{};
+};
 inline MigrationResult advance(SqliteWriter &writer,
-                               std::function<void(sd::SuccessorMeterReading)> reading = {}) {
+                               std::function<void(sd::SuccessorMeterReading)> reading = {},
+                               AdvanceHooks hooks = {}) {
     const auto result = std::make_shared<std::optional<MigrationResult>>();
-    expect_admission(
-        Fixture::enqueue(
-            writer, {}, [result](auto value) { *result = std::move(value); }, std::move(reading)),
-        {});
+    const auto failure = std::make_shared<std::exception_ptr>();
+    const auto done = [result, failure, inside = std::move(hooks.inside)](MigrationResult value) {
+        try {
+            if (inside)
+                inside(value);
+        } catch (...) {
+            *failure = std::current_exception();
+        }
+        *result = std::move(value);
+    };
+    expect_admission(Fixture::enqueue(writer, std::move(hooks.cancel), done, std::move(reading),
+                                      std::move(hooks.after_commit)),
+                     {});
     require(QTest::qWaitFor([result] { return result->has_value(); }, 10000),
             "The successor advance delivers its completion");
+    if (*failure)
+        std::rethrow_exception(*failure);
     return std::move(result->value());
 }
 
@@ -115,14 +138,29 @@ template <class Body> void in_session(SqliteWriter &writer, Body body) {
         10000));
 }
 
-// The writer's recognized head as its governing sessions report it.
+// The writer's recognized head: 22 and 23 by their witnesses. L5 adds no witness for an entry
+// head, so above 23 it is the authenticated history's last version (L6) on a writer that admits
+// work and is governing: a DDL batch is refused before any SQL.
 inline qint32 head(SqliteWriter &writer) {
     qint32 head = -1;
     in_session(writer, [&head](const auto &s) {
         head = sd::CatalogWriterAccess::verified_v23(s)   ? 23
                : sd::CatalogWriterAccess::verified_v22(s) ? 22
                                                           : 0;
+        if (head == 0 && !s.execute({"SELECT 1 FROM main.sqlite_schema WHERE "
+                                     "name='subathon_migration_history'",
+                                     {}})
+                              .isEmpty()) {
+            const auto last =
+                s.execute({"SELECT max(version) FROM main.subathon_migration_history", {}});
+            if (last.front().front().toLongLong() > 23)
+                head = static_cast<qint32>(last.front().front().toLongLong());
+        }
     });
+    if (head > 23)
+        require(writer.enqueue({{"CREATE TABLE fixture_governing_probe(v INTEGER)", {}}},
+                               [](auto) {}) == StorageError::invalid_batch,
+                "An entry head is governing: the writer refuses DDL before any SQL");
     return head;
 }
 
