@@ -192,7 +192,9 @@ Access::selected_scalar(const std::string &ref, std::uint64_t revision, const He
 std::optional<CapturedPlanRevision> Access::audit(const std::string &ref, const Header &h,
                                                   std::uint64_t wanted, bool owning_read) {
     summary(ref, h);
-    const bool v23 = owning_read && detail::CatalogWriterAccess::verified_v23(session_);
+    // The v23 plan schema, at exactly the authenticated heads {23, 24} (C4, 872.6).
+    const bool v23 = owning_read && (detail::CatalogWriterAccess::verified_v23(session_) ||
+                                     detail::CatalogWriterAccess::verified_v24(session_));
     auto columns = revision_columns;
     if (v23)
         columns.append("valuation_format");

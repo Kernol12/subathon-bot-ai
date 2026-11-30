@@ -14,15 +14,41 @@
 
 #include <QCryptographicHash>
 #include <QSet>
+#include <algorithm>
+#include <array>
 #include <tuple>
 
 namespace subathon::server::detail {
 namespace {
 
 #ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
-// The production list is empty: the compiled head is v23 and the advance is verify-only.
-// A step appends one entry (L2: highest version plus one, last) and re-seals `sealed`.
-const SuccessorCatalog production_catalog{{}, {{23, 55, 294, 2'073'591}, {12, 187, 640, 700'312}}};
+// v24, RATES-015 (#872): docs/contracts/rate-sync-publication-v1.md "DDL" and "The v24 step
+// entry". The statement is the reviewed DDL without its terminal ";\n" (812 UTF-8 bytes).
+// clang-format off
+constexpr std::string_view v24_statements[]{
+    R"sql(CREATE TABLE subathon_rate_sync_publication_occurrences(
+    decision_ref BLOB PRIMARY KEY NOT NULL
+        REFERENCES subathon_rate_decisions(decision_ref)
+        CHECK(typeof(decision_ref)='blob' AND length(decision_ref) BETWEEN 1 AND 256),
+    revision_ref BLOB NOT NULL UNIQUE
+        REFERENCES subathon_rate_revisions(snapshot_ref)
+        CHECK(typeof(revision_ref)='blob' AND length(revision_ref) BETWEEN 1 AND 256),
+    observation_ref BLOB NOT NULL
+        REFERENCES subathon_rate_observations(observation_ref)
+        CHECK(typeof(observation_ref)='blob' AND length(observation_ref) BETWEEN 1 AND 256),
+    format BLOB NOT NULL
+        CHECK(typeof(format)='blob' AND length(format) BETWEEN 1 AND 128),
+    body BLOB NOT NULL
+        CHECK(typeof(body)='blob' AND length(body) BETWEEN 4 AND 32768)
+))sql"};
+// clang-format on
+constexpr std::string_view v24_table = "subathon_rate_sync_publication_occurrences";
+constexpr V23SchemaObject v24_objects[]{
+    {"table", v24_table, v24_table, v24_statements[0]},
+    {"index", "sqlite_autoindex_subathon_rate_sync_publication_occurrences_1", v24_table,
+     std::nullopt},
+    {"index", "sqlite_autoindex_subathon_rate_sync_publication_occurrences_2", v24_table,
+     std::nullopt}};
 #endif
 
 constexpr std::string_view reserved_prefix = "fixture-";
@@ -94,12 +120,41 @@ bool check(const SuccessorCatalog &list) {
     return true;
 }
 
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+// L1: the full catalog projection, the sealed v23 projection plus v24_objects in canonical
+// order (L4). A v23 projection of another size leaves the array short, and the list then
+// refuses at its recomputed digest (L3).
+std::array<V23SchemaObject, 297> v24_projection() {
+    const auto v23 = sqlite_v23_step_data().projection;
+    std::array<V23SchemaObject, 297> projection{};
+    if (v23.size() + std::size(v24_objects) != projection.size())
+        return projection;
+    const auto rest = std::ranges::copy(v23, projection.begin()).out;
+    std::ranges::copy(v24_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
+// The production list: v24 only (L2). Its `sealed` limits and allowance are the contract's
+// re-sealed values (#943 §4, §5).
+const SuccessorCatalog &production_catalog() noexcept {
+    static const auto p24 = v24_projection();
+    static const SuccessorEntry entries[]{
+        {24, "rate-sync-publications-v1", v24_statements, p24,
+         "add365e2e34bca62754db656035a1f0599365809f292bb8fea4a8ea9a5bb8f3a",
+         "de2ac39f12d110fc9d2f1cb8ac61ea23b812c735118e41aef3491573d259dbc7"}};
+    static const SuccessorCatalog catalog{entries,
+                                          {{24, 55, 297, 2'232'302}, {15, 812, 941, 1'052'097}}};
+    return catalog;
+}
+#endif
+
 } // namespace
 
 #ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
 const SuccessorCatalog &sqlite_successor_catalog() noexcept { return fixture_successor_catalog(); }
 #else
-const SuccessorCatalog &sqlite_successor_catalog() noexcept { return production_catalog; }
+const SuccessorCatalog &sqlite_successor_catalog() noexcept { return production_catalog(); }
 #endif
 
 // L4: consecutive versions from 24, IDs valid and unique against v1-v23 and each other, the

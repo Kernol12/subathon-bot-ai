@@ -1463,6 +1463,10 @@ bool detail::CatalogWriterAccess::verified_v23(const SqliteWorkSession &session)
     return live_work_state(session.state_)->verified_catalog_head() == 23;
 }
 
+bool detail::CatalogWriterAccess::verified_v24(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->verified_catalog_head() == 24;
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

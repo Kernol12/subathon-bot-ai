@@ -73,6 +73,8 @@ class CatalogWriterAccess final {
     using DequeueCheck = std::function<bool(qint32 governing_head)>;
     [[nodiscard]] static bool verified_v22(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v23(const SqliteWorkSession &);
+    // RATES-015's exact v24 witness (#943 L5): the head of the sealed v24 entry.
+    [[nodiscard]] static bool verified_v24(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
 
