@@ -46,7 +46,10 @@ All maxima are below #270's 65536-byte value bound.
 - Scopes are sorted by unsigned bytewise comparison, and duplicates are not allowed.
 - State `04` is the write-ahead marker of a refresh. It carries the generation and tokens of the `02` record it
   replaces. A loaded `04` record is reported as `reauthorization_required{refresh_uncertain}`, and its tokens
-  are never leased or sent again.
+  are never leased or sent to any Twitch endpoint again (no refresh, validation or revocation). On load the
+  service rewrites it to state `03`, reason `03`, at generation + 1, which erases the tokens at rest. Until
+  that write is confirmed, the role stays `uncertain` and the write is retried. A disconnect of a `04` or
+  `03` record sends no revocation.
 - In state `02`, `expires_utc_ms` 0 means unknown, which requires a validation before any lease.
 
 ## Generation rules
