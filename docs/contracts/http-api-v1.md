@@ -38,9 +38,8 @@ without an api.v1 handler returns 404/invalid_primitive with the closed envelope
 `Allow` header naming its methods. HEAD and OPTIONS are not implicit handlers, and
 no CORS permission or redirect is produced.
 
-Endpoint families add their routes in their own revisions of this package (§8).
-A route is part of api.v1 only when a reviewed revision of this document lists it
-in the table above or in the family's own table.
+Endpoint families add routes in their own revisions (§8). A route is part of api.v1
+only when a reviewed revision lists it here or in the family's own table.
 
 ## 2. Version identity and reference.v1 coexistence
 
@@ -53,18 +52,17 @@ route, and every api.v1 route is bound to it by its path prefix.
 - A client that offers both identifiers to one negotiate route gets that route's
   own version or 409/incompatible_version (examples A02, A03). Unknown valid
   offered identifiers are skipped.
-- Negotiation is stateless and grants no lease, principal or permission. The server
-  does not remember that a client negotiated. A request to an api.v1 path is read
-  only as api.v1; an unknown or incompatible client gets the closed failures of §4,
-  never best-effort decoding.
+- Negotiation is stateless and grants no lease, principal or permission; the server
+  does not remember it. An api.v1 path is read only as api.v1; an unknown or
+  incompatible client gets the closed failures of §4, never best-effort decoding.
 
 ## 3. Negotiation
 
-The api.v1 negotiate route uses, unchanged, the reference POST negotiation rules:
+The api.v1 negotiate route uses the reference POST negotiation rules unchanged:
 reference §1 (envelope, headers, content types, correlation), §2 (closed
-representations and selection order) and §4 (limit rows for the edge, the
-application semantic request, imported transport, JSON scan and scratch, response
-publication, and failure phases 1–4). Only these substitutions apply:
+representations, selection order) and §4 (limit rows for the edge, application
+semantic request, imported transport, JSON scan and scratch, response publication;
+failure phases 1–4). Only these substitutions apply:
 
 | Reference text | api.v1 negotiate |
 | --- | --- |
@@ -76,15 +74,14 @@ publication, and failure phases 1–4). Only these substitutions apply:
 
 The selection order is unchanged: first mutual version in the server's preference
 order, then 409/incompatible_version before any capability check, then
-422/unsupported_capability if any required capability is unknown or not enabled.
-Both failures carry `X-Subathon-Upgrade: compatible-client-or-server`. The client
-localizes the code and tells the user to use a mutually supported client and
-server release; no version range, URL or upgrade success is returned.
+422/unsupported_capability if a required capability is unknown or not enabled.
+Both carry `X-Subathon-Upgrade: compatible-client-or-server`; the client localizes
+the code and tells the user to use a mutually supported client and server release.
+No version range, URL or upgrade success is returned.
 
 Clients ignore response capability identifiers they do not understand and hide
-features whose capability is absent (wire §5). A capability listed in a response
-makes nothing implemented or permitted; each later request still checks its own
-current authority.
+features whose capability is absent (wire §5). A listed capability makes nothing
+implemented or permitted; each later request checks its own current authority.
 
 ## 4. Shared envelope
 
@@ -95,8 +92,7 @@ Set-Cookie, credential-bearing Location, access-control allow header, ETag or
 Last-Modified unless a later revision states one for a named route.
 `X-Subathon-Correlation-Id` follows reference §1 on every api.v1 route.
 
-Failures use the closed CommonFailure body (at most 1024 UTF-8 bytes), restricted
-per status:
+Failures use the closed CommonFailure body (≤1024 UTF-8 bytes), restricted per status:
 
 | Status | Component | Codes | Used for |
 | --- | --- | --- | --- |
@@ -124,9 +120,11 @@ multiplicity, mixed-form refusal, the marker `X-Subathon-CSRF: 1`, Origin and th
 closed CORS policy are session-transport §2, unchanged; the OpenAPI alternatives
 alone do not express them. Public routes (`security: []`) never resolve an account.
 
-All seven rows of session-transport §4, restated exactly:
+All seven rows of session-transport §4, restated exactly, then the
+effective-permissions-api-v1 results, mapped as reference-http-v1 phase 6
+(l.284–289) maps them; a citation, not a new value (158.7):
 
-| Transport observation | Status, code, fixed header | Component |
+| Observation | Status, code, fixed header | Component |
 | --- | --- | --- |
 | Resource limit in transport pre-scan/projection | 431/resource_limit | HeaderTooLarge |
 | Invalid request/header/cookie syntax | 400/invalid_primitive | BadRequest |
@@ -135,21 +133,25 @@ All seven rows of session-transport §4, restated exactly:
 | Actual valid session, required freshness absent | 403/not_authorized, `X-Subathon-Reauthenticate: 1` | ReauthenticationRequired |
 | Valid session/current permission denies | 403/not_authorized | AccountForbidden |
 | Invalid trusted limits, ingress/crypto unavailable, supplier unavailable/invalid_stored_data/resource_limit, changed ingress-policy revision | 503/unavailable | Unavailable; CommandUnavailable on a command |
+| Permission outcome deny, or error `facts_unavailable` (phase 6: "denied or unknown permission") | 403/not_authorized | AccountForbidden |
+| Permission error `invalid_limits`, `invalid_reference`, `invalid_catalog`, `invalid_facts`, `invalid_request`, `invalid_policy`, `invalid_number`, `contradictory_individual` (phase 6: "Invalid stored facts") | 503/unavailable | Unavailable; CommandUnavailable on a command |
+| Permission error `input_limit`, `result_limit`, `allocation_failure` (phase 6: "queue/read/result inability") | 503/unavailable | Unavailable; CommandUnavailable on a command |
 
 Supplier resource_limit in the 503 row means current stored-fact or result
-inability; a token-lexeme length failure is 401 (transport §4).
+inability; a token-lexeme length failure is 401 (transport §4). If a family's merged
+domain contract already turns unknown access into its own unavailable outcome before
+HTTP (e.g. contribution-review), that family's split maps that outcome; the
+permission rows cover the raw permission results only.
 
 - Order: K1's phases before routing and representation; the bounded body scan
   (reference §4 phase 4) may come next, before credentials. Then transport §3
   steps 4–6, the same current ingress-policy revision (otherwise 503), the current
-  session, the current permission, then the family's own checks. The family states
-  where closed schema validation falls; nothing reads protected state or has an
-  effect before authorization succeeds.
-- Execution time: every protected request and every command retry resolves the
-  current session and permission when it executes. An unknown permission fact
-  never permits. A negotiated capability, open page, preview, stored operation or
-  client claim grants nothing.
-- Freshness: a family revision names its fresh-authentication routes; the
+  session and permission, then the family's checks. The family states where closed
+  schema validation falls; nothing touches protected state before authorization.
+- Execution time: every protected request and command retry resolves the current
+  session and permission when it executes. An unknown permission fact never
+  permits; a negotiated capability, open page, preview, stored operation or client
+  claim grants nothing. A family names its fresh-authentication routes; the
   reauthenticate header follows only actual current valid-session resolution.
 - Disclosure: no credential in a URL, query, body or response; no route in this
   revision sets a cookie (sign-in, issuance and rotation are #973). 401 and 403
@@ -177,10 +179,10 @@ host. This schema implies no idempotency, durability or authority.
 - 503/unavailable and 503/outcome_unknown on a command never prove rollback or
   success. The client keeps the operation's `operation_id` and does not report a
   confirmed failure; whether a retry returns the stored result is the family's rule.
-- Current execution-time authorization applies to every command and to every retry,
-  including retries of a stored operation (wire §4, WP25; specification §10).
-- A command never accepts a client preview, a revision from another resource or a
-  negotiation response as current server state.
+- Current execution-time authorization applies to every command and every retry,
+  including stored-operation retries (wire §4, WP25; specification §10). A command
+  never accepts a client preview, another resource's revision or a negotiation
+  response as current server state.
 
 ## 6. Capability registry and supported combinations
 
