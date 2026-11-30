@@ -814,16 +814,21 @@ QByteArray quarantine_input(const Item &item) {
     out.setVersion(QDataStream::Qt_6_0); // Stored, compared bytes never follow the build.
     // Each sub-field is its own length-framed element, optional ones behind a presence
     // flag, so no two inputs share an encoding (V288I-21).
-    const auto text = [&out](const std::optional<std::string> &value) {
-        out << value.has_value() << QByteArray::fromStdString(value.value_or(std::string{}));
+    // Null and empty bytes are the same Item value, so both are written as empty (V288I-30).
+    const auto field = [](const QByteArray &value) {
+        return value.isNull() ? QByteArray("", 0) : value;
+    };
+    const auto text = [&](const std::optional<std::string> &value) {
+        out << value.has_value() << field(QByteArray::fromStdString(value.value_or(std::string{})));
     };
     const auto link = [&](const std::optional<core::ReceiptLinkReference> &value) {
         text(value ? std::optional{value->identifier_namespace} : std::nullopt);
         text(value ? std::optional{value->opaque_id} : std::nullopt);
     };
     const auto &facts = item.facts;
-    out << item.role << item.identifier_namespace << QByteArray::fromStdString(facts.event_type)
-        << quint32(facts.schema_version) << facts.source_timestamp_utc_ms.has_value()
+    out << field(item.role) << field(item.identifier_namespace)
+        << field(QByteArray::fromStdString(facts.event_type)) << quint32(facts.schema_version)
+        << facts.source_timestamp_utc_ms.has_value()
         << qint64(facts.source_timestamp_utc_ms.value_or(0));
     text(facts.actor_id);
     text(facts.actor_display_name);
@@ -831,15 +836,15 @@ QByteArray quarantine_input(const Item &item) {
     text(facts.money ? std::optional{facts.money->currency} : std::nullopt);
     link(facts.payment_reference);
     link(facts.activity_reference);
-    out << item.position << item.membership_proof << item.disjointness_proof;
+    out << field(item.position) << field(item.membership_proof) << field(item.disjointness_proof);
     const auto &activity = item.activity;
     text(activity ? std::optional{activity->identity.origin.provider} : std::nullopt);
     text(activity ? std::optional{activity->identity.origin.source_account} : std::nullopt);
     text(activity ? std::optional{activity->identity.identifier_namespace} : std::nullopt);
     text(activity ? std::optional{activity->identity.opaque_id} : std::nullopt);
     text(activity ? std::optional{activity->verification_ref} : std::nullopt);
-    out << int(item.source_time) << int(item.evidence) << int(item.kind) << item.award_class
-        << item.aggregate_metric.has_value() << item.aggregate_metric.value_or(QByteArray{});
+    out << int(item.source_time) << int(item.evidence) << int(item.kind) << field(item.award_class)
+        << item.aggregate_metric.has_value() << field(item.aggregate_metric.value_or(QByteArray{}));
     return bytes;
 }
 
