@@ -441,7 +441,7 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
     if (input.admission == IntakeAdmission::audit_only ||
         entry.disposition != core::ReceiptDisposition::created) {
         if (!stage(IntakeDisposition::observed_only))
-            return refused(session, Status::conflict);
+            return aborted(session, Status::conflict);
         const auto status =
             entry.disposition == core::ReceiptDisposition::conflict ? Status::conflict
             : entry.disposition == core::ReceiptDisposition::retry  ? Status::exact_replay
@@ -459,7 +459,7 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
             return refused(session, Status::conflict);
         if (selected.status == EvidenceStatus::pending_original) {
             if (!stage(IntakeDisposition::waiting_original))
-                return refused(session, Status::conflict);
+                return aborted(session, Status::conflict);
             return finish({Status::pending_original, entry.attempt});
         }
     }
@@ -546,7 +546,7 @@ IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
                                                  capture->support.modifiers,
                                                  {}};
         if (plans.retain_initial(ref, initial) != SqlitePlanInitialDisposition::inserted)
-            return refused(session, Status::conflict);
+            return aborted(session, Status::conflict);
     }
     if (request.command && request.principal &&
         core::assess_contribution_eligibility(record->state).blockers.empty()) {

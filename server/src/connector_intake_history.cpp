@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QTimeZone>
 #include <QtEndian>
+#include <algorithm>
 #include <limits>
 
 namespace subathon::server::connector_intake {
@@ -140,13 +141,22 @@ std::optional<RetainedIntent> decode_intent(QByteArrayView bytes) {
         if (take(4) != QByteArrayView("IOP1"))
             return {};
         RetainedIntent intent;
-        intent.purpose = HistoryPurpose(take(1).front());
+        // Only the known purpose and endpoint tags decode.
+        const auto tag = [&](std::initializer_list<char> known) {
+            const auto value = take(1).front();
+            if (std::find(known.begin(), known.end(), value) == known.end())
+                throw Invalid{};
+            return value;
+        };
+        intent.purpose =
+            HistoryPurpose(tag({char(HistoryPurpose::catch_up), char(HistoryPurpose::import)}));
         for (int part = 0; part < 4; ++part)
             (void)field(); // Scope.
         (void)take(16);    // Epoch and policy revision.
-        const auto tags = take(2);
-        intent.interval.start = Endpoint(tags[0]);
-        intent.interval.end = Endpoint(tags[1]);
+        const std::initializer_list<char> endpoints{char(Endpoint::inclusive),
+                                                    char(Endpoint::exclusive)};
+        intent.interval.start = Endpoint(tag(endpoints));
+        intent.interval.end = Endpoint(tag(endpoints));
         intent.interval.membership_basis = field();
         intent.interval.order_basis = field();
         (void)field(); // Capability.
@@ -163,7 +173,7 @@ std::optional<RetainedIntent> decode_intent(QByteArrayView bytes) {
         bytes = field();
         if (take(4) != QByteArrayView("CUT1"))
             return {};
-        (void)take(1);
+        (void)tag(endpoints);
         intent.upper.format = field();
         intent.upper.position_namespace = field();
         intent.upper.position = optional();
