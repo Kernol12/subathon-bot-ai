@@ -987,6 +987,11 @@ class Storage026ReceiptTests final : public QObject {
                                                    "ON o.contribution_id=c.contribution_id"),
                                          SqlRows{{blob8(1), QVariant{}}}),
                     "One contribution anchors on the receipt with an unkeyed observation");
+            const auto after =
+                read_missing(f.db, [&](const auto &s) { return select_evidence(s, input); });
+            require(after.stop != Stop::may_create,
+                    "An existing original cannot be recaptured or create another candidate "
+                    "(API-006 l.74)");
 
             const auto committed = IntakeDisposition::evidence_committed;
             if (path == 3) {
