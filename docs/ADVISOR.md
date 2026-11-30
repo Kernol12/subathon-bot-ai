@@ -139,6 +139,12 @@ point 2 gives the reason.
 
 ## Security-blocked tasks
 
+For a refused review-session build clean under "Temporary files" in
+[the workflow](AGENT_WORKFLOW.md), apply the checkpoint's review-session
+build-clean provision in place of the procedure below. Stop the cleanup and
+escalate the refusal under the digest rules. The reviewed task may continue if
+it is otherwise authorized to proceed.
+
 While the Claude trial under "Roles and providers" in
 [the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused
 steps" rule governs a refused step. When a Claude runner refuses a command,
