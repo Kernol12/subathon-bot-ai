@@ -1,4 +1,4 @@
-# Rate sync codecs and reader dispatch — codec stage draft r2
+# Rate sync codecs and reader dispatch — codec stage draft r3
 
 RATES-015 [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), codec stage, Tier A. Specification
 v0.45 §9 / FX-06. Bound to main `e2f34120` (the RATES-015 implementation merge, v24 head with
@@ -8,7 +8,9 @@ typed sync decision and occurrence codecs, their budgets, the `read_decision` an
 dispatch and the collision-probe interaction. The publication semantics stay in that contract and in
 [rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md); nothing here restates them.
 The one logic change, how expired refs are recorded, is that file's correction 01. Advisor decision
-[872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7); r2 records them.
+[872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7). r3 is fix
+round 1 of the initial review (I872C-1 to -9) with advisor 872.29. Proof ID RATES-016, tracked in
+[#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
 
 ## 1. Scope
 
@@ -22,7 +24,7 @@ The one logic change, how expired refs are recorded, is that file's correction 0
 | Collision probes | Manual probes see sync ids through common relations | Manual probes unchanged; sync-side probe (§5) |
 
 Out of scope: any publication writer or entry point (the trusted owner seam arrives with #402's
-composition; G872-1 and the writer-reachability gate of §8 stay there), WorkRef minting, the #402
+composition; G872-1, G872-3 and G872-4 stay there), WorkRef minting, the #402
 Work receipt and its clocks, the API host's v24 admission (G872-2, #294), and production use
 (609.16, #855). No DDL or catalog change.
 
@@ -65,23 +67,36 @@ RSD1 B(installation) B(operation_key) B(decision) B(base) B(successor)
   row; it need not appear in `Basis` (publication contract, physical identity). `attempt_evidence` is
   #402's opaque latest-attempt evidence ref. `accepted_at_utc_ms` is the original qualified receipt UTC,
   absent if unqualified, and appears only in RSD1, as acceptance time does in RDC1.
-- **Expired list** (logic correction 01, 872.27 Q3). The exact expired override refs are recorded as
-  strictly ascending zero-based indices into the immutable base revision's RSV1 override vector,
-  resolved and verified at read. Each index names a temporary override of the base, and the list
-  equals exactly the base overrides that are temporary and absent from the successor. The count is
-  at most 1,024 (the RSV1 override limit).
+- **Expired list** (`rate-sync-publication-logic-v1.md` correction 01, 872.27 Q3). The exact expired
+  override refs are recorded as strictly ascending zero-based indices into the immutable base
+  revision's RSV1 override vector, resolved and verified at read. Each index names a temporary
+  override of the base, and the list equals exactly the base overrides that are temporary and absent
+  from the successor. The count is at most 1,024 (the RSV1 override limit).
 
-| Envelope | Minimum | Maximum, including magic | Derivation of the maximum |
+| Envelope | Minimum | Envelope cap, including magic | Derivation of the cap |
 | --- | --- | --- | --- |
 | RSK1 | 9 | 256 | `4 + 4 + 248`; equals the `operation_key` column cap |
 | RSO1 | 19 | 784 | `4 + 3 × (4 + 256)` |
 | RSI1 | 55 | 206,440 | `4 + (4 + 4,096) + 5 × 260 + Basis`, Basis = `260 + (4 + 16 × 260) + (4 + 16,384 × 12)` = 201,036 |
 | RSD1 | 52 | 9,773 | `4 + 4,100 + 6 × 260 + (4 + 1,024 × 4) + (1 + 8)` |
 
-RSI1 fits the 229,376 intent column and RSD1 the 32,768 decision column; RSO1 fits the 32,768 body
-column. The selected-row preflight in `RateRows::decision` gains these two tighter limits beside the
-removal ones, and the occurrence select uses 784, so an over-cap retained length is a resource
-refusal before the BLOB is fetched. Encoders run the existing no-growth scan before writing.
+**Limits and refusal classes [I872C-5].** "Envelope cap" is the table's maximum. "Field limit" is a
+`B` length limit (4,096, 256 or 248 bytes) and "count limit" a `V` limit (16, 16,384 or 1,024), as in
+the shipped `WireReader`: a declared length or count is checked against its limit before its bytes
+are taken. An envelope over its cap, a field over its field limit and a list over its count limit are
+each `resource_limit`, on encode and on read. Within all three, any malformed or inconsistent
+content (magic, tags, truncation, trailing bytes, order, links) is `invalid_retained_data`.
+
+**Retained-row preflight [I872C-1, I872C-2].** All three caps fit their columns (229,376, 32,768,
+32,768). The selected-row length checks gain per-format limits, applied before a BLOB is fetched:
+- `RateRows::decision`: only when `rate_sync_relation` holds, `intent` uses 206,440 when
+  `intent_format` is the RSI1 ID and `decision` uses 9,773 when `decision_format` is the RSD1 ID,
+  beside the shipped removal cases. Without the witness the sync IDs are unknown and keep the column
+  caps, so v17–v23 outcomes do not change.
+- The occurrence select: `CASE WHEN format = <RSO1 ID> THEN 784 ELSE 32768 END`. An unknown occurrence
+  format within the column cap therefore stays `unsupported_retained_data`.
+
+Encoders run the existing no-growth scan before writing.
 
 ## 4. Reader dispatch
 
@@ -105,7 +120,7 @@ columns, never the key bytes.
 
 **Decode checks (sync record).** Both envelopes decode with no trailing bytes; shared fields agree with
 each other and with columns 0–4; `base != successor`; `successor != "E"`; `operation_key` decodes as
-RSK1. Any failure inside the caps is `invalid_retained_data`.
+RSK1. Classes as in §3.
 
 **Sync verifier** (used by head, revision, operation-lookup and recovery readers):
 
@@ -116,9 +131,11 @@ RSK1. Any failure inside the caps is `invalid_retained_data`.
 4. Manual occurrences of base and successor verify through the existing closure; every RSV1 source
    embedded in the successor re-encodes byte-identically to its ROB1 row; the accepted observation
    and each basis observation decode as ROB1.
-5. `propose_rate_update(base, accepted, indexed basis edges, successor)` re-encodes byte-identically to
-   the successor RSV1. Each expired index resolves to its `override_ref` in the base, and the
-   resolved list equals the recomputed one (logic correction 01).
+5. `propose_rate_update(base, accepted, indexed basis edges, successor)` gives the candidate. Before
+   encoding, the verifier sets its `constructed_at_utc_ms` to RSD1 `accepted_at_utc_ms`, absent when
+   that is absent [I872C-3]. The encoded candidate equals the successor RSV1 byte-for-byte, so a
+   successor with another construction time is refused. Each expired index resolves to its
+   `override_ref` in the base, and the resolved list equals the recomputed one (correction 01).
 
 Steps 1–5 refuse `invalid_retained_data` without repair; selected-row and writer preflights stay.
 
@@ -143,47 +160,77 @@ without disclosing the receipt (the #727 "other operation kind" row). A denied c
 
 ## 6. Examples
 
-Refs are single ASCII bytes or pairs. Hex is grouped by field; the derivation is the field sum shown.
+Refs are ASCII. Hex is grouped by field; each length is the field sum shown (`B(x)` = 4 + |x|).
+Offsets are zero-based. 1,764,547,200,000 ms = 20,423 days × 86,400,000 = 2025-12-01T00:00:00Z =
+`0x19AD7358400`. Source labels refer to §8.
+
+**Store A** (v24, head moved E → `S1`): X1 key, X3/X4 decision row `D1` (base `E`, successor `S1`),
+X2 occurrence. ROB1 `O1` (quote EUR/USD `1.30`) and RSV1 `S1` (parent `E`, construction time absent,
+the `O1` source and EUR/USD 13/10) come from the shipped encoders. Nothing expires: `E` has no overrides.
+
+**Store B** (v24, separate, refs distinct from store A) [I872C-4]:
+- Manual rows (source 1): one save from `E` with operation key `K2`, decision `M2`, successor `B2`,
+  override `V2` temporary EUR→USD `1.25`, Basis policy `P` with no observations or edges. It writes
+  RSV1 `B2`, the RIN1/RDC1 row `M2`, occurrence `V2` and head `B2`.
+- ROB1 `O2` (quote EUR/USD `1.30`) and RSV1 `S2` (parent `B2`, construction time 1,764,547,200,000,
+  the `O2` source and EUR/USD 13/10, no overrides) come from the shipped encoders, `S2` from a
+  hand-written snapshot input, not from `propose_rate_update`.
+- Sync rows (source 3a): key X5k, decision row `D2` (X5i, X5), occurrence X5o; head moved `B2` → `S2`.
+  `O2` connects EUR/USD, so `V2` (base index 0) expires: expired = [0].
 
 | ID | Input | Expected bytes (hex) | Length |
 | --- | --- | --- | --- |
 | X1 | RSK1, work_ref `W1` | `52534b31 00000002 5731` | 4+6 = 10 |
-| X2 | RSO1, decision `D1`, successor `S1`, observation `O1` | `52534f31 00000002 4431 00000002 5331 00000002 4f31` | 4+3×6 = 22 |
-| X3 | RSI1, installation `I`, key X1, decision `D1`, base `E`, successor `S1`, accepted `O1`, Basis policy `P`, observations [`O1`], edges [(0, 1)] | `52534931 00000001 49 0000000a 52534b3100000002 5731 00000002 4431 00000001 45 00000002 5331 00000002 4f31` + Basis `00000001 50 00000001 00000002 4f31 00000001 00000000 0000000000000001` | 4+5+14+6+5+6+6 + (5+10+16) = 77 |
+| X2 | RSO1, `D1`, `S1`, `O1` | `52534f31 00000002 4431 00000002 5331 00000002 4f31` | 4+3×6 = 22 |
+| X3 | RSI1, installation `I`, key X1, `D1`, base `E`, `S1`, accepted `O1`, Basis `P`, [`O1`], [(0, 1)] | `52534931 00000001 49 0000000a 52534b3100000002 5731 00000002 4431 00000001 45 00000002 5331 00000002 4f31` + Basis `00000001 50 00000001 00000002 4f31 00000001 00000000 0000000000000001` | 4+5+14+6+5+6+6 + (5+10+16) = 77 |
 | X4 | RSD1, as X3, evidence `A1`, expired [], time absent | `52534431 00000001 49 0000000a 52534b3100000002 5731 00000002 4431 00000001 45 00000002 5331 00000002 4f31 00000002 4131 00000000 00` | 4+5+14+6+5+6+6+6+4+1 = 57 |
-| X5 | RSD1, installation `I`, key RSK1(`W2`), decision `D2`, base `S1`, successor `S2`, accepted `O2`, evidence `A2`, expired [0], time 2025-12-01T00:00:00Z = 1,764,547,200,000 ms | `52534431 00000001 49 0000000a 52534b3100000002 5732 00000002 4432 00000002 5331 00000002 5332 00000002 4f32 00000002 4132 00000001 00000000 01 0000019ad7358400` | 4+5+14+6+6+6+6+6+8+9 = 70 |
+| X5k | RSK1, work_ref `W2` | `52534b31 00000002 5732` | 4+6 = 10 |
+| X5i | RSI1, `I`, key X5k, `D2`, base `B2`, `S2`, accepted `O2`, Basis `P`, [`O2`], [(0, 1)] | `52534931 00000001 49 0000000a 52534b3100000002 5732 00000002 4432 00000002 4232 00000002 5332 00000002 4f32` + Basis `00000001 50 00000001 00000002 4f32 00000001 00000000 0000000000000001` | 4+5+14+6+6+6+6 + (5+10+16) = 78 |
+| X5 | RSD1, as X5i, evidence `A2`, expired [0], time 1,764,547,200,000 | `52534431 00000001 49 0000000a 52534b3100000002 5732 00000002 4432 00000002 4232 00000002 5332 00000002 4f32 00000002 4132 00000001 00000000 01 0000019ad7358400` | 4+5+14+6+6+6+6+6+8+9 = 70 |
+| X5o | RSO1, `D2`, `S2`, `O2` | `52534f31 00000002 4432 00000002 5332 00000002 4f32` | 4+3×6 = 22 |
 
-1,764,547,200,000 = 20,423 days × 86,400,000 ms since 1970-01-01; its hex is `0x19AD7358400`.
+Stores A and B read back through `head`, `revision` and the operation lookup as valid sync records.
+Refusal rows; mutations (source 3b) state offset, old and new bytes:
 
-| ID | Case | Expected |
+| ID | Store and change | Expected |
 | --- | --- | --- |
-| X6 | `operation_key` `52534b31 00000000` (empty work_ref) on a sync row | `invalid_retained_data` |
-| X7 | RSK1 encode of a 249-byte work_ref | `resource_limit`, before SQL |
-| X8 | X2 with one trailing byte `00`; or magic `52534f32` | `invalid_retained_data` |
-| X9 | Occurrence row of length 785 | `resource_limit` before the BLOB is fetched |
-| X10 | Occurrence format `subathon.internal.rate-sync-occurrence.v2` | `unsupported_retained_data` |
-| X11 | Decision pair (RSI1 ID, RDC1 ID) at v24 | `invalid_retained_data` |
-| X12 | X5 with expired `[1, 0]`, `[0, 0]`, an index ≥ the base override count, or an index naming a pinned override | `invalid_retained_data` |
-| X13 | X4 with the time tag `02` | `invalid_retained_data` |
-| X14 | RSI1 pair on a verified v23 store | `unsupported_retained_data` (unchanged) |
-| X15 | Manual decision whose `operation_key` is X1's bytes | Read as a manual introduction; no sync check |
-| X16 | Manual retry under a key holding a valid sync record | `identity_conflict` after sync verification; no receipt |
-| X17 | X2 whose observation `O9` names another existing ROB1 row | `invalid_retained_data` (publication oracle row 8) |
+| X6 | A: key column X1 → `52534b31 00000000`; in X3 and X4, offset 9 `0000000a` → `00000008` and offsets 13–22 → the same 8 bytes | `invalid_retained_data` |
+| X7 | RSK1 encode of a 249-byte work_ref (I872C-5: field limit) | `resource_limit`, before SQL |
+| X8 | A: X2 + `00` at offset 22; or X2 offsets 0–3 `52534f31` → `52534f32` | `invalid_retained_data` |
+| X9 | A: RSO1-ID occurrence body X2 + 763 × `00` (785 bytes) | `resource_limit`, before the BLOB is fetched |
+| X10 | A: occurrence format → `subathon.internal.rate-sync-occurrence.v2`, body X2; and with X9's 785-byte body | `unsupported_retained_data` (both) |
+| X11 | A: `decision_format` → the RDC1 ID | `invalid_retained_data` |
+| X12 | B: X5 offsets 53–60 `00000001 00000000` → `00000002 00000001 00000000` ([1, 0]); → `00000002 00000000 00000000` ([0, 0]); → `00000001 00000001` ([1], index ≥ count 1) | `invalid_retained_data` |
+| X12p | B′: store B with `V2` saved pinned (source 1) and `S2` carrying `V2` unchanged and its pinned EUR/USD 5/4 (source 2); X5 bytes | `invalid_retained_data`: index 0 names a pinned override |
+| X13 | A: X4 offset 56 `00` → `02` | `invalid_retained_data` |
+| X14 | Store A's decision, revision and ROB1 rows on a v23 store; manual retry under key X1 | `unsupported_retained_data` (unchanged) |
+| X15 | Manual save (source 1) with `operation_key` = X1's bytes | Read as a manual introduction; no sync check |
+| X16 | A: manual retry (source 1) under key X1 | `identity_conflict` after sync verification; no receipt |
+| X17 | A + ROB1 `O9` (source 2): X2 offset 21 `31` → `39` and `observation_ref` → `O9` | `invalid_retained_data` (oracle row 8) |
+| X18 | A: X2 offsets 4–9 → `0000012c` + 300 × `44` (field limit; body 320 bytes) | `resource_limit` |
+| X19 | A: X4 offsets 52–55 `00000000` → `00000401`, then 4,100 × `00` before offset 56 (count limit; 4,157 bytes) | `resource_limit` |
+| X20 | A on v24: X4 + 9,717 × `00` (9,774 bytes); and the same row in X14's v23 store | v24 `resource_limit`; v23 `unsupported_retained_data` |
+| X21 | B with `S2` encoded with construction time absent (source 2) | `invalid_retained_data` |
+| X22 | A without the X2 row (oracle row 6) | `invalid_retained_data` |
+| X23 | B + manual occurrence `V9`, decision `D2`, revision `S2`, body = `V2`'s stored body (oracle row 7) | `invalid_retained_data` |
+| X24 | B + RSO1 row `M2`, `B2`, `O2`, body `RSO1 B(M2) B(B2) B(O2)`, read via `revision("B2")` (oracle row 9, manual decision); and X5o's `revision_ref` → `B2` (wrong successor) | `invalid_retained_data` (each in its own copy of B) |
 
-Rows X12–X17 need a closure built from these bytes plus RSV1/ROB1 documents derived under the bridge
-grammar; the tests stage derives those documents independently and states the derivation (§8).
+**Oracle mapping [I872C-7].** Publication oracle rows 6, 7, 8 and 9 are X22, X23, X17 and X24. No
+override-only lookup entry point ships; the override-only reader row maps to X16. Rows 3–5 stay with
+#402; rows 1, 2 and 10 were the catalog stage's.
 
 ## 7. Decided (872.27)
 
 - **Q1** `work_ref` is 1–248 bytes, so RSK1 fits the 256-byte key column. Over the cap, encoding and
-  `sync_key_lookup` refuse `resource_limit` before any SQL. #402 adopts the bound.
+  `sync_key_lookup` refuse `resource_limit` before any SQL. #402 adopts the bound (G872-4).
 - **Q2** RSD1 keeps one opaque `attempt_evidence` ref of at most 256 bytes. Owner identity, clocks and
   qualification stay in #402's Work receipt.
-- **Q3** Expired overrides are base indices, under logic correction 01 (§3, §4 step 5, X12). Inline
-  refs (up to 1,024 × 260 bytes) could exceed both document caps of the decision table sealed at v17.
+- **Q3** Expired overrides are base indices, under `rate-sync-publication-logic-v1.md` correction 01
+  (§3, §4 step 5, X12). Inline refs (up to 1,024 × 260 bytes) could exceed the 32,768-byte decision
+  column sealed at v17.
 - **Q4** Below the relation witness the sync IDs stay unknown: `unsupported_retained_data`, so
-  outcomes on v17–v23 stores do not change (X14).
-- **Q5** No writer is exposed. Tests seed sync rows under the fixture conditions of §8.
+  outcomes on v17–v23 stores do not change (X14, X20).
+- **Q5** No writer is exposed. Tests seed sync rows under §8.
 - **Q6** `rate_sync_relation` lives in `sqlite_successor_readers.hpp`, beside `routed_successor`.
 - **Q7** RSD1 keeps only the receipt UTC; elapsed tick and epoch stay in #402's Work receipt.
 
@@ -192,18 +239,31 @@ grammar; the tests stage derives those documents independently and states the de
 **Encoders.** The codec stage ships private encoders and decoders for RSK1, RSO1, RSI1 and RSD1,
 built from one field grammar each, as the manual codecs are. `sync_key_lookup` needs the RSK1
 encoder. No writer or staging path calls the others in this stage. The tests stage adds one row per
-X1–X5 requiring `encode(X-row inputs)` to equal that row's literal bytes, so the fixture bytes are
+X1–X5o requiring `encode(X-row inputs)` to equal that row's literal bytes, so the fixture bytes are
 proven reachable through the shipped encoders.
 
-**Fixture conditions (872.27 Q5).** A tests-stage fixture that seeds sync rows:
-- writes only §6's literal bytes, and the independently derived RSV1/ROB1 documents of X12–X17, into
-  the existing columns of the shipped v24 schema;
-- runs no DDL and disables no constraint, foreign key or `CHECK`;
-- keeps every row within its column caps;
-- names its X row and states its derivation; the X12–X17 closures state theirs.
+**Fixture sources ([872.29](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290348196)).**
+Each row comes from the first source that can make it:
+1. **The shipped writer path.** Manual decision rows (X12p, X15, X16 and store B's base) come from the
+   shipped manual `preview`/`save`, never SQL.
+2. **Shipped encoders.** RSV1 and ROB1 documents that the shipped core codecs can produce are produced
+   by them. A test that also derives one by hand as the independent expectation asserts that the
+   codec output equals the hand bytes.
+3. **Literal bytes by fixture SQL**, only for (a) sync rows (RSI1, RSD1, RSO1, RSK1), which have no
+   writer yet (G872-3), and the head move to their successor; (b) refusal-only mutations and added rows.
+
+Conditions:
+- A mutation or added row serves only an expected refusal (X6, X8–X13, X17–X20, X22–X24). It starts
+  from a named valid row (§6, or one made by source 1 or 2) and states the exact change: field or
+  byte offset, old value, new value. No mutation serves an accepting row.
+- A hand-derived RSV1 or ROB1 without a codec cross-check is used only for a refusal mutation or when
+  no shipped codec can produce it, and that row says why.
+- From 872.27: no DDL; every constraint, foreign key and `CHECK` stays on; every row is within its
+  column caps; each fixture names its X row and states its derivation.
 
 **Gates carried by this stage.**
-- **Writer reachability (#402, 872.27 Q5c; proposed ID G872-3).** When #402 ships the publication
-  writer, its tests show that the writer's output for the X-row inputs is byte-equal to the fixture bytes, or they replace the
-  fixture rows with writer-made rows.
+- **G872-3 (#402), writer reachability (872.27 Q5c).** When #402 ships the publication writer, its
+  tests show that the writer's output for the X-row inputs is byte-equal to the fixture bytes, or
+  they replace the fixture rows with writer-made rows.
+- **G872-4 (#402)**, the WorkRef bound of Q1.
 - G872-1 (#402), G872-2 (#294), 609.16 and #855 are unchanged.
