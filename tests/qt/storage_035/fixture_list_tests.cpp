@@ -3,8 +3,9 @@
 // SUBATHON_SUCCESSOR_FIXTURE_CATALOG (N = 25). B1 holds the fixture data and the pure list rows:
 // E02-E05, E32, E36, E37, 943.8's swapped pair and 943.6's built-projection check. The writer
 // lifecycle rows are B2 (943.4). This executable's link is B3's member-selection check (943.5).
-// Intended red: each row fails at the compile or literal-check stub; the 943.6 check passes on
-// main. Seals come from the author's script (derive_b.py) over shipped literals, never a run.
+// The rows run against the real compiler and the real leaf, compiled into this executable
+// with the macro. Seals come from the author's script (derive_b.py) over shipped literals,
+// never a run.
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 

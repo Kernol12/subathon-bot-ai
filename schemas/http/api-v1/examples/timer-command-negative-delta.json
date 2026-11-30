@@ -1,0 +1,10 @@
+{
+  "operation_id": "6f02",
+  "expected_revision": "72",
+  "reason": "6578616d706c65",
+  "payload": {
+    "kind": "signed_delta",
+    "requested_ms": "-40",
+    "negative_policy": "carry_time_debt"
+  }
+}

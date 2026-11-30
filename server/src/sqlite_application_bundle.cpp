@@ -2,6 +2,7 @@
 #include "contribution_review_bundle_history.hpp"
 #include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_clock_checkpoint.hpp"
+#include "sqlite_clock_follow_p.hpp"
 #include <QtEndian>
 namespace subathon::server {
 using namespace bundle_access;
@@ -47,29 +48,10 @@ bool valid_initial_slot(const detail::ClockInitialCheckpoint &checkpoint) {
     return document == QByteArrayView(suffix);
 }
 
-template <typename Integer> void append_big_endian(QByteArray &out, Integer value) {
-    char encoded[sizeof(Integer)];
-    qToBigEndian(value, encoded);
-    out.append(encoded, sizeof(encoded));
-}
-
+// The seed root echoes the initial token as before and after, counters 0/0 to 1/1.
 QByteArray initial_root(const detail::ClockInitialCheckpoint &checkpoint,
                         const QByteArray &token) {
-    const auto scope = bytes(checkpoint.operation.operation_scope);
-    const auto operation = bytes(checkpoint.operation.operation_ref);
-    QByteArray body(1, '\1');
-    for (const QByteArrayView ref : {QByteArrayView(scope),
-                                    QByteArrayView(operation),
-                                    QByteArrayView(token), QByteArrayView(token)}) {
-        append_big_endian(body, static_cast<quint32>(ref.size()));
-        body.append(ref.data(), ref.size());
-    }
-    for (qint64 counter : {0, 0, 1, 1})
-        append_big_endian(body, counter);
-    QByteArray root(1, '\0');
-    append_big_endian(root, static_cast<quint32>(body.size()));
-    root.append(body);
-    return root;
+    return clock_root_document(checkpoint.operation, token, token, 0, 0, 1, 1);
 }
 
 bool same_checkpoint_row(const SqlRows &selected, const SqlRow &expected) {

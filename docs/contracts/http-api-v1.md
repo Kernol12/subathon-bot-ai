@@ -1,10 +1,10 @@
-# HTTP API — v1, revision 2
+# HTTP API — v1, revision 3
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
-contract stage. Revision 1 (PR #987) is K1 and K3; revision 2 (PR 2 of 3) adds K2
-(§4.1). Advisor decisions 158.1–158.3. Identity `subathon.http-api.v1`. Authority:
-specification v0.45 §2, §10, §11, API-01/02/03. The package is
-[manifest.json](../../schemas/http/api-v1/manifest.json) with one
+contract stage. Revision 1 (#987): K1, K3. Revision 2 (#995): K2 (§4.1). Revision 3
+(#999): the K4 rows in §6 and §8 only. Decisions 158.1–158.3. Identity
+`subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
+Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
 This authored contract supplies no implementation, running endpoint, supported
 server version or capability.
@@ -192,7 +192,7 @@ after that family's implementation is accepted and while it is enabled.
 
 | Capability | Family | Status |
 | --- | --- | --- |
-| (none) | — | Revision 1 registers no capability |
+| `api.timer-editorial.v1` | Timer editorial commands, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | Registered; advertised only once implemented and enabled |
 
 Supported combinations:
 
@@ -249,7 +249,7 @@ through a reviewed revision of this package.
 | --- | --- | --- | --- | --- |
 | Envelope, negotiation, command conventions (K1) | §2, API-01/02/03 | #158, this revision | [wire-primitives](wire-primitives-v1.md), [reference-http](reference-http-v1.md) | mvp |
 | Account credential transport, authorization results (K2) | §10, AUTH-05/12 | #158, revision 2 | [session-transport](session-transport-v1.md), [session-resolution](session-resolution-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
-| Timer editorial commands (K4) | §4, §10 | #158, revision 3 | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
+| Timer editorial commands (K4) | §4, §10 | #158, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
 | Reference negotiation and timer snapshot | §2, §17 | #555 (merged), #560 runtime | [reference-http](reference-http-v1.md); separate package `reference.v1` | mvp |
 | Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md) | mvp |
 | Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: invitations depend on open #245 | mvp |

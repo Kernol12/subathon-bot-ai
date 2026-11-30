@@ -276,7 +276,7 @@ struct Fresh {
 Fresh fresh(const DisposableFile &file, std::optional<ClockFixtureArm> arm = {},
             std::optional<WorkControlFault> fault = {}, Tail tail = Tail::normal) {
     SqliteWriter writer;
-    require(writer.open(file.path(), unit_writer_limits) == StorageError::none,
+    require(writer.open(file.path(), service_writer_limits) == StorageError::none,
             "Service writer opens the authentic v22 store");
     Ports facts;
     auto ports = facts.ports();
@@ -296,7 +296,7 @@ Fresh fresh(const DisposableFile &file, std::optional<ClockFixtureArm> arm = {},
 std::pair<std::shared_ptr<Attempt>, Ports::Trace>
 retry(const DisposableFile &file, const OriginalApplicationCommand &input, bool disclose = true) {
     SqliteWriter writer;
-    require(writer.open(file.path(), unit_writer_limits) == StorageError::none,
+    require(writer.open(file.path(), service_writer_limits) == StorageError::none,
             "A new writer opens the reopened store");
     Ports facts(disclose);
     auto ports = facts.ports();
@@ -558,6 +558,30 @@ class Storage003W2W4Tests final : public QObject {
                 expect_failure(*refused, Transaction::rolled_back, WorkError::sql_failure);
                 Observer(copy).expect(cut);
             }
+        });
+    }
+
+    // V834-3b (correction 03.3b, K834-2): before COMMIT the owner reads back the
+    // full closure in the same session: the B head over the B/2/2 slot and the
+    // S/Q root, and the exact typed #312 record. The repeat arm runs after that
+    // readback, so its receipt carries what the owner read; the unit then rolls
+    // back as in w3LateRootAbort.
+    void w3SameSessionReadback() {
+        check([] {
+            DisposableFile file;
+            seed(file);
+            const auto late = fresh(file, ClockFixtureArm::repeat_root_append);
+            require(late.trace == fresh_path, "Readback case reached the real fresh path");
+            require(late.receipt && late.receipt->readback,
+                    "The owner read the closure back before COMMIT");
+            const auto &readback = *late.receipt->readback;
+            expect_rows(readback.joined.rows, {applied_join},
+                        "Same-session B head over the B/2/2 slot and the S/Q root");
+            require(readback.joined.value_bytes == joined_bytes,
+                    "The joined readback charges 298 value bytes");
+            expect_recorded(readback.closure);
+            expect_failure(*late.attempt, Transaction::rolled_back, WorkError::sql_failure);
+            Observer(file).expect(Cut::old);
         });
     }
 };

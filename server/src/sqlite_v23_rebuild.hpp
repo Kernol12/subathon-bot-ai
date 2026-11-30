@@ -43,6 +43,15 @@ class V23InspectionAccess final {
     friend class testing::V23InspectionFixture;
 };
 
+// The compiled v1-v23 manifest (canonical projections) and its recomputed
+// step digests, each equal to its sealed literal. Computed once at first use;
+// the successor compilation (STORAGE-035) starts from it.
+struct CompiledV23 {
+    MigrationManifest manifest;
+    QList<QByteArray> hashes;
+};
+[[nodiscard]] const std::variant<CompiledV23, MigrationReason> &compiled_v23();
+
 // One bounds type for the private entry and the fixture calculator. A caller
 // value can only lower the compiled fixture ceiling.
 using V23RebuildBudget = V23FixtureBudget;

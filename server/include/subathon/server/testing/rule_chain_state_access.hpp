@@ -18,6 +18,7 @@ enum class Corruption {
     hide_unit,               // C41: the anchor's committed unit is absent at the reset
     reveal_unit,             // C41: the hidden unit row is present again
     closure_rolled_back,     // C42: closure kind 0 for the anchor's open attempt
+    foreign_digest,          // C36: binds the anchor's next child receipt digest to another tuple
 };
 class ChainStoreAccess final {
   public:

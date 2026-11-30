@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sqlite_migration_inspection.hpp"
+#include "sqlite_successor_catalog.hpp"
 #include "sqlite_v22_catalog.hpp"
 
 #include <QCryptographicHash>
@@ -143,8 +144,16 @@ struct GuardedAdvance {
     detail::ClockStatementLedger ledger{};
 };
 
+// Contract r5 §6: the successor guard, separate from the clock guard. Its hooks are reached
+// only through the testing friend (A6).
+struct SuccessorGuard {
+    std::function<void(detail::SuccessorMeterReading)> at_before_commit;
+    std::function<void()> after_commit;
+};
+
 struct RequestState {
     std::optional<GuardedAdvance> guard;
+    std::optional<SuccessorGuard> successor;
     MigrationReason reason{MigrationReason::none};
     bool inspect_current_only{false};
     std::optional<MigrationReport> report;
@@ -172,9 +181,29 @@ MigrationReason work_reason(WorkError error, MigrationReason sql_reason) {
     }
 }
 
+// The runner's ordinary MigrationResult from the work outcome and the recorded reason.
+SqliteWriter::WorkCompletion migration_completion(std::shared_ptr<RequestState> state,
+                                                  SqliteMigrationRunner::Completion completion) {
+    return [state = std::move(state), completion = std::move(completion)](SqliteWorkResult work) {
+        auto reason = state->reason;
+        if (work.transaction == TransactionOutcome::outcome_unknown ||
+            work.error == WorkError::uncertain_outcome)
+            reason = MigrationReason::uncertain_outcome;
+        else if (reason == MigrationReason::none && work.error != WorkError::none)
+            reason = work_reason(work.error, MigrationReason::sql_failure);
+        std::optional<MigrationReport> report;
+        if (reason == MigrationReason::none && work.transaction == TransactionOutcome::committed &&
+            work.error == WorkError::none && work.value)
+            report = state->report;
+        completion({std::move(work), reason, std::move(report)});
+    };
+}
+
 } // namespace
 
 namespace detail {
+QList<QByteArray> migration_preflight(MigrationRequest &request) { return preflight(request); }
+
 // Only the migration executor can construct the key required by the writer bridge.
 class CompiledMigrationSqlKey final {
     friend class MigrationExecution;
@@ -189,6 +218,8 @@ class CompiledMigrationSqlKey final {
 SqlRows execute_compiled_migration_sql(const CompiledMigrationSqlKey &,
                                        const std::weak_ptr<SqliteWorkState> &ticket,
                                        const QString &sql, const QString &compiled);
+SqlRows append_successor_history(const CompiledMigrationSqlKey &,
+                                 const std::weak_ptr<SqliteWorkState> &ticket, qint32 ordinal);
 
 // This executor owns no connection. Every observation and change is charged to
 // the existing session, including raw/type verification and repeated final checks.
@@ -231,6 +262,44 @@ class MigrationExecution final {
                                             std::move(completion), std::move(check));
     }
 
+    // Contract r5 §7: steps 1-4 (writer precheck), 5 (the list compiles), then 6-8 and the
+    // fenced push in the writer, all in this one owner-thread call.
+    static MigrationAdmission enqueue_successor(SqliteWriter &writer,
+                                                const CompiledSuccessorCatalog *(*compile)(),
+                                                std::shared_ptr<RequestState> state,
+                                                V23Cancellation cancel,
+                                                SqliteMigrationRunner::Completion completion) {
+        if (const auto refused = CatalogWriterAccess::successor_precheck(writer);
+            refused.error != StorageError::none)
+            return refused;
+        const auto *compiled = compile();
+        if (!compiled)
+            return {StorageError::invalid_options, MigrationReason::invalid_manifest};
+        const auto input = std::make_shared<const Input>(
+            Input{{MigrationMode::advance, compiled->manifest, compiled->limits, std::move(cancel)},
+                  compiled->hashes});
+        // §5: the sealed allowance replaces the open() StorageLimits; no bound values.
+        const auto &a = compiled->allowance;
+        const StorageLimits session{.pending_batches = 1,
+                                    .statements_per_batch = a.statements,
+                                    .statement_utf8_bytes = a.statement_utf8_bytes,
+                                    .bound_value_bytes = 0,
+                                    .result_rows = a.result_rows,
+                                    .result_value_bytes = a.result_value_bytes};
+        return CatalogWriterAccess::enqueue_successor(
+            writer, session,
+            [input, state](SqliteWorkContext context) {
+                return MigrationExecution(input->request, input->hashes, *state).run(context);
+            },
+            completion ? migration_completion(state, std::move(completion))
+                       : SqliteWriter::WorkCompletion{});
+    }
+
+    struct Input {
+        MigrationRequest request;
+        QList<QByteArray> hashes;
+    };
+
     MigrationExecution(const MigrationRequest &request, const QList<QByteArray> &hashes,
                        RequestState &state)
         : request_(request), hashes_(hashes), state_(state) {}
@@ -240,15 +309,18 @@ class MigrationExecution final {
             probe(MigrationCheckpoint::before_begin, 0, 0);
             session_ = context.begin();
             const auto old_version =
-                state_.guard ? inspect_guarded_predecessor(*state_.guard)
-                             : inspect_store(request_.manifest, hashes_, catalog_query());
+                state_.successor ? inspect_successor_head()
+                : state_.guard   ? inspect_guarded_predecessor(*state_.guard)
+                                 : inspect_store(request_.manifest, hashes_, catalog_query());
             const auto target = static_cast<qint32>(request_.manifest.steps.size());
             if (state_.inspect_current_only && old_version != target)
                 throw MigrationFailure(MigrationReason::catalog_mismatch);
             qint32 final_version = old_version;
             qsizetype applied = 0;
             if (request_.mode == MigrationMode::advance && !state_.inspect_current_only) {
-                const auto *compiled = state_.guard ? &state_.guard->compiled_manifest : nullptr;
+                const auto *compiled = state_.guard       ? &state_.guard->compiled_manifest
+                                       : state_.successor ? &request_.manifest
+                                                          : nullptr;
                 if (old_version == 0)
                     bootstrap();
                 for (qsizetype i = old_version; i < request_.manifest.steps.size(); ++i) {
@@ -261,10 +333,13 @@ class MigrationExecution final {
                     }
                     probe(MigrationCheckpoint::before_history, step.version, step.sql.size());
                     verify_catalog_schema(read_catalog_schema(catalog_query()), step.expected_schema);
-                    (void)execute("INSERT INTO main.subathon_migration_history"
-                                  "(version,migration_id,content_sha256) VALUES (?,?,?)",
-                                  {step.version, step.id, hashes_[i]},
-                                  MigrationReason::sql_failure);
+                    if (state_.successor)
+                        append_successor(step.version);
+                    else
+                        (void)execute("INSERT INTO main.subathon_migration_history"
+                                      "(version,migration_id,content_sha256) VALUES (?,?,?)",
+                                      {step.version, step.id, hashes_[i]},
+                                      MigrationReason::sql_failure);
                     ++applied;
                 }
                 final_version = static_cast<qint32>(request_.manifest.steps.size());
@@ -273,10 +348,17 @@ class MigrationExecution final {
                 throw MigrationFailure(MigrationReason::catalog_mismatch);
             if (state_.guard && applied != 0)
                 verify_empty_checkpoint();
+            if (state_.successor && applied != 0)
+                CatalogWriterAccess::successor_applied(session_); // A5
             probe(MigrationCheckpoint::before_commit, final_version, 0);
             if (state_.guard && applied != 0)
                 CatalogWriterAccess::verified_advance(session_);
+            if (state_.successor && state_.successor->at_before_commit)
+                state_.successor->at_before_commit(
+                    CatalogWriterAccess::successor_reading(session_));
             session_.commit();
+            if (state_.successor && state_.successor->after_commit)
+                state_.successor->after_commit(); // a throw ends committed with work_exception
             MigrationReport report{final_version == 0       ? CatalogState::fresh
                                    : final_version < target ? CatalogState::upgrade_required
                                                             : CatalogState::current,
@@ -332,6 +414,46 @@ class MigrationExecution final {
         return version;
     }
 
+    // A3: one head comparison, the first act after begin() and before any statement, schema
+    // read, append or bootstrap. A different head, or a catalog-content refusal of this first
+    // inspection, sets the drift flag; a work error does not.
+    qint32 inspect_successor_head() {
+        const auto admitted = CatalogWriterAccess::successor_head(session_);
+        qint32 head = 0;
+        try {
+            head = inspect_store(request_.manifest, hashes_, catalog_query());
+        } catch (const MigrationFailure &failure) {
+            switch (failure.reason()) {
+            case MigrationReason::foreign_store:
+            case MigrationReason::catalog_mismatch:
+            case MigrationReason::unsupported_catalog_format:
+            case MigrationReason::unsupported_version:
+            case MigrationReason::unsupported_encoding:
+            case MigrationReason::schema_mismatch:
+            case MigrationReason::integrity_failed:
+                CatalogWriterAccess::successor_drift(session_);
+                break;
+            default:
+                break;
+            }
+            throw;
+        }
+        if (head != admitted) {
+            CatalogWriterAccess::successor_drift(session_);
+            const auto v23 = static_cast<qint32>(detail::sqlite_v22_catalog().steps.size()) + 1;
+            throw MigrationFailure(head < v23 ? MigrationReason::unsupported_version
+                                              : MigrationReason::catalog_mismatch);
+        }
+        return head;
+    }
+    void append_successor(qint32 version) {
+        try {
+            (void)append_successor_history(CompiledMigrationSqlKey{}, session_.state_, version);
+        } catch (const SqliteWorkFailure &error) {
+            state_.remember(work_reason(error.error(), MigrationReason::sql_failure));
+            throw;
+        }
+    }
     void probe(MigrationCheckpoint checkpoint, qint32 version, qsizetype statement) {
         if (!request_.cancel)
             return;
@@ -354,7 +476,7 @@ class MigrationExecution final {
         }
     }
     void execute_migration_sql(const QString &sql, const QString &compiled) {
-        if (state_.guard)
+        if (state_.guard || state_.successor)
             (void)execute_compiled_migration_sql(CompiledMigrationSqlKey{}, session_.state_, sql,
                                                  compiled);
         else
@@ -489,27 +611,15 @@ MigrationAdmission enqueue_migration(SqliteWriter &writer, MigrationRequest requ
         [input, state](SqliteWorkContext context) {
             return detail::MigrationExecution(input->request, input->hashes, *state).run(context);
         },
-        [state, completion = std::move(completion)](SqliteWorkResult work) {
-            auto reason = state->reason;
-            if (work.transaction == TransactionOutcome::outcome_unknown ||
-                work.error == WorkError::uncertain_outcome)
-                reason = MigrationReason::uncertain_outcome;
-            else if (reason == MigrationReason::none && work.error != WorkError::none)
-                reason = work_reason(work.error, MigrationReason::sql_failure);
-            std::optional<MigrationReport> report;
-            if (reason == MigrationReason::none &&
-                work.transaction == TransactionOutcome::committed &&
-                work.error == WorkError::none && work.value)
-                report = state->report;
-            completion({std::move(work), reason, std::move(report)});
-        });
+        migration_completion(state, std::move(completion)));
 }
 } // namespace
 
 MigrationAdmission SqliteMigrationRunner::enqueue(SqliteWriter &writer, MigrationRequest request,
                                                   Completion completion) {
     // Versions beyond the protected v22 prefix are reserved for the private
-    // compiled v23 owner. Refuse caller manifests before validation or SQL.
+    // compiled owners, the v23 rebuild and the successor list. Refuse caller
+    // manifests before validation or SQL.
     if (request.manifest.steps.size() >
         static_cast<qsizetype>(detail::sqlite_v22_catalog().steps.size()))
         return {StorageError::invalid_options, MigrationReason::invalid_manifest};
@@ -532,6 +642,18 @@ MigrationAdmission detail::ClockAdvanceExecution::enqueue(SqliteWriter &writer,
                     guard.terminal ? std::optional{guard.ledger} : std::nullopt});
     };
     return enqueue_migration(writer, std::move(request), std::move(finish), std::move(state));
+}
+
+MigrationAdmission detail::SuccessorAdvanceExecution::enqueue(
+    SqliteWriter &writer, const CompiledSuccessorCatalog *(*compiled)(),
+    std::function<bool(const MigrationProgress &)> cancel,
+    std::function<void(MigrationResult)> completion,
+    std::function<void(SuccessorMeterReading)> at_before_commit,
+    std::function<void()> after_commit) {
+    auto state = std::make_shared<RequestState>();
+    state->successor.emplace(SuccessorGuard{std::move(at_before_commit), std::move(after_commit)});
+    return MigrationExecution::enqueue_successor(writer, compiled, std::move(state),
+                                                 std::move(cancel), std::move(completion));
 }
 
 } // namespace subathon::server

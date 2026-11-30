@@ -1,0 +1,16 @@
+{
+  "operation_id": "6f03",
+  "expected_revision": "72",
+  "reason": "",
+  "payload": {
+    "kind": "cap_replacement",
+    "maximum_remaining_ms": "60",
+    "choice": "reduce",
+    "warning_preview": {
+      "revision": "72",
+      "main_remaining_ms": "100",
+      "old_cap_ms": null,
+      "proposed_cap_ms": "60"
+    }
+  }
+}

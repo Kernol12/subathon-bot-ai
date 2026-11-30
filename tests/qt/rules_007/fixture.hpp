@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// RULES-007 scenario fixture: a disposable real SQLite store at the shipped v21
-// predecessor, advanced to vN by the test body through RULES-007's own entry.
+// RULES-007 scenario fixture: a disposable real SQLite store at the shipped v23 base,
+// advanced to fixture vN (v23 + 1, 776.56) by the test body through RULES-007's own entry.
 // Restart closes the host and the writer and reopens both on the same file.
+#include "../storage_021/fake_ops02_update_hold.hpp"
+#include "../storage_021/owner_checks.hpp"
 #include "fakes.hpp"
 
 #include <QFile>
@@ -15,6 +17,43 @@
 
 namespace rules_007 {
 using subathon::server::rule_chain_state::testing::Corruption;
+
+// The stopped v23 base, built once per process from a blank file by the shipped W1 v22 advance
+// and the private v23 rebuild, as storage_036's advance_v22/advance_v23 do. Scenarios copy it.
+inline const QString &v23_base() {
+    namespace s3 = storage_003_fixture;
+    static const s3::DisposableFile file;
+    static const bool built = [] {
+        file.create_blank();
+        {
+            const auto witness =
+                s3::candidate(file, {0, sqlite_detail::ClockPredecessor::blank, {}, {}});
+            SqliteWriter writer;
+            require(writer.open(file.path(), s3::profile(s3::blank_advance)) == StorageError::none,
+                    "Open the blank base");
+            s3::expect_guarded_v22_advance(writer, s3::compiled_successor(), witness);
+            s3::shutdown_writer(writer);
+        }
+        auto inspected = sqlite_detail::inspect_v22_pre_open(file.path(), s3::setup_profile);
+        require(std::holds_alternative<sqlite_detail::V22PreOpenWitness>(inspected),
+                "Authentic v22 base");
+        SqliteWriter writer;
+        require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open v22");
+        s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
+                               return sqlite_detail::enqueue_v23_rebuild(
+                                   std::get<sqlite_detail::V22PreOpenWitness>(inspected),
+                                   sqlite_detail::testing::FakeOps02UpdateHoldIssuer::issue(),
+                                   sqlite_detail::V23RebuildAccess::acquire(writer), {}, {},
+                                   std::move(done));
+                           }),
+                           23, 1);
+        s3::shutdown_writer(writer);
+        return true;
+    }();
+    static_cast<void>(built);
+    static const QString path = file.path();
+    return path;
+}
 namespace faults = subathon::server::testing;
 using Kind = core::RuleTriggerKind;
 using Actions = std::vector<core::RuleActionDefinition>;
@@ -97,13 +136,8 @@ class Scenario {
 
     explicit Scenario(ChainStoreLimits l = {}) : limits(l) {
         require(dir_.isValid(), "Disposable store directory");
+        require(QFile::copy(v23_base(), path()), "Copy the stopped v23 base");
         open();
-        const auto r =
-            migrate(*writer, MigrationMode::advance, FakeSuccessorCatalog::predecessor());
-        require(r.reason == MigrationReason::none && r.report,
-                QString("Shipped v21 predecessor store: reason %1, work error %2")
-                    .arg(int(r.reason))
-                    .arg(int(r.work.error)));
         // Receipts need retained documents (FKs, sqlite_receipts.cpp:41-44). RCF1 and a
         // receipt-bound MCA1 do not exist before #944, so arrivals reference one opaque,
         // not-recorded pair under refs no configuration uses; FakeArrivals resolves
@@ -113,14 +147,34 @@ class Scenario {
             [](SqliteWorkContext ctx) {
                 const auto session = ctx.begin();
                 SqliteRetainedContextStore retained(session);
-                require(retained.retain(
-                            {{RetainedKind::configuration, "arrival-cfg"}, "configuration", {}}) ==
-                                RetainDisposition::inserted &&
+                require(retained.retain({{RetainedKind::configuration, arrival_configuration},
+                                         "configuration",
+                                         {}}) == RetainDisposition::inserted &&
                             retained.retain({{RetainedKind::arrival_context, "ctx"},
                                              "arrival",
-                                             ConfigurationReference{"arrival-cfg"}}) ==
+                                             ConfigurationReference{arrival_configuration}}) ==
                                 RetainDisposition::inserted,
                         "Retained arrival documents");
+                session.commit();
+                return QVariant(1);
+            },
+            10000));
+        // 776.64 seed rows: the origin's receipt through its owner, then its FK parents and the
+        // origin operation in one session (fakes.hpp, seed).
+        normal(qt_test_support::run_work(
+            *writer,
+            [](SqliteWorkContext ctx) {
+                SqliteReceiptRepository repository(ctx);
+                (void)ReceiptIntake(repository)
+                    .ingest(receipt(seed::receipt_root, seed::receipt_provider));
+                return QVariant(1);
+            },
+            10000));
+        normal(qt_test_support::run_work(
+            *writer,
+            [](SqliteWorkContext ctx) {
+                const auto session = ctx.begin();
+                seed::origin(session);
                 session.commit();
                 return QVariant(1);
             },
@@ -177,7 +231,7 @@ class Scenario {
     static core::ReceiptInput receipt(const std::string &root, const std::string &provider) {
         return {{{provider, "account"}, "event", "id-" + root.substr(0, 64)},
                 {"cheer", 1, {}, {}, {}, {}, {}, {}},
-                {1000, "connection", "arrival-cfg", "ctx"}};
+                {1000, "connection", arrival_configuration, "ctx"}};
     }
     Turn step() { return host->step(); }
     std::vector<Turn> run() {
@@ -255,7 +309,9 @@ class Scenario {
                        bool replay = false) {
         for (const auto &m : milestones_)
             (void)scalar(
-                "UPDATE rules007_groups SET state=? WHERE milestone=? AND state<>? RETURNING 1",
+                "UPDATE rules007_groups SET state=? WHERE occurrence IN (SELECT "
+                "occurrence_ref FROM main.subathon_milestone_groups WHERE milestone_ref=?) "
+                "AND state<>? RETURNING 1",
                 {int(GroupState::reset), QByteArray::fromStdString(m), int(GroupState::released)});
         return FakeResetOwner::reset(
             *host, {std::move(milestones_), ref, {"reset-" + ref, "operator"}, replay});
@@ -265,6 +321,10 @@ class Scenario {
     QTemporaryDir dir_;
     void open() {
         writer = std::make_unique<SqliteWriter>();
+        reopen();
+    }
+    // Opens the existing writer object on the store; the host keeps its reference.
+    void reopen() {
         StorageLimits budget;
         budget.statements_per_batch = 16384;
         budget.statement_utf8_bytes = 4 * 1024 * 1024;
@@ -274,6 +334,7 @@ class Scenario {
         require(writer->open(path(), budget) == StorageError::none, "Writer opens the store");
     }
     void make() {
+        successor.reopen = [this] { reopen(); };
         host = std::make_unique<RuleChainHost>(*writer, "I",
                                                HostPorts{arrivals, actions, milestones}, limits);
     }

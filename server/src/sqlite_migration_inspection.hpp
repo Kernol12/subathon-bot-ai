@@ -56,15 +56,48 @@ class ClockAdvanceExecution final {
         SqliteWriter &, MigrationRequest, const ClockPreOpenWitness &, ClockAdvanceCompletion);
 };
 
+struct SuccessorMeterReading;
+struct CompiledSuccessorCatalog;
+class SuccessorAdvanceAccess;
+
+// Runner preflight, exposed privately for the successor compilation (contract r5 §3 L3) and
+// its direct row (943.9). Throws invalid_manifest; canonicalizes each projection in place.
+[[nodiscard]] QList<QByteArray> migration_preflight(MigrationRequest &request);
+
 class CatalogWriterAccess final {
   public:
     // Private queue policy runs before the migration body, with the live
-    // recognized protected head (22 or 23), or 0 outside governing mode.
+    // recognized protected head (22, 23 or a successor entry), or 0 outside governing mode.
     // False skips the body and delivers the default not-started work result.
     // The migration completion adapter supplies the request's refusal reason.
     using DequeueCheck = std::function<bool(qint32 governing_head)>;
     [[nodiscard]] static bool verified_v22(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v23(const SqliteWorkSession &);
+    // Any recognized protected head (22, 23 or a successor entry) on this session.
+    [[nodiscard]] static bool governing(const SqliteWorkSession &);
+
+    // #834 governed checkpoint owner. `metered` runs one statement on the normal
+    // work path and adds its writer-metered charges to `ledger`. `refuse_closure`
+    // fails the active unit through the writer's own SQL-failure path.
+    [[nodiscard]] static SqlRows metered(const SqliteWorkSession &, const SqlStatement &,
+                                         ClockStatementLedger &ledger);
+    [[noreturn]] static void refuse_closure(const SqliteWorkSession &);
+    // Fails the active unit through the writer's own resource_limit path.
+    [[noreturn]] static void refuse_limit(const SqliteWorkSession &);
+    // Declared for every TU so the class stays one definition, but defined only
+    // in the acceptance-only W2–W4 writer variant (SUBATHON_STORAGE_003_W2_W5_
+    // TEST_ACCESS); the ordinary writer object has no such symbol. They give
+    // the storage error of the unit's failed statement or control and whether
+    // its rollback was acknowledged, the connection a session or writer owns,
+    // and whether an open writer on its owner thread has no active or queued work.
+    struct Settlement {
+        StorageError failure;
+        bool rolled_back;
+    };
+    [[nodiscard]] static Settlement settlement(const SqliteWorkSession &);
+    [[nodiscard]] static const void *identity(const SqliteWorkSession &);
+    [[nodiscard]] static const void *identity(const SqliteWriter &);
+    [[nodiscard]] static bool idle(const SqliteWriter &);
 
   private:
     friend class MigrationExecution;
@@ -72,6 +105,30 @@ class CatalogWriterAccess final {
                                       SqliteWriter::Work, SqliteWriter::WorkCompletion,
                                       DequeueCheck);
     static void verified_advance(const SqliteWorkSession &);
+
+    // Successor advance (contract r5 §6-§8). The precheck is §7 steps 1-4; the caller runs the
+    // compile check (step 5) in the same owner-thread call, then enqueue_successor runs steps
+    // 6-8 and pushes one fenced pending entry whose session uses `session` as its allowance.
+    static MigrationAdmission successor_precheck(SqliteWriter &);
+    static MigrationAdmission enqueue_successor(SqliteWriter &, StorageLimits session,
+                                                SqliteWriter::Work, SqliteWriter::WorkCompletion);
+    // Only on a session the writer created for a successor pending entry; else protocol_error.
+    static qint32 successor_head(const SqliteWorkSession &);
+    static void successor_drift(const SqliteWorkSession &);
+    static void successor_applied(const SqliteWorkSession &);
+    static SuccessorMeterReading successor_reading(const SqliteWorkSession &);
+};
+
+// Only the testing friend's admission may queue the successor run (§2, §7).
+class SuccessorAdvanceExecution final {
+    // `compiled` is called once, after §7 steps 1-4; null means the list does not compile.
+    static MigrationAdmission enqueue(SqliteWriter &writer,
+                                      const CompiledSuccessorCatalog *(*compiled)(),
+                                      std::function<bool(const MigrationProgress &)> cancel,
+                                      std::function<void(MigrationResult)> completion,
+                                      std::function<void(SuccessorMeterReading)> at_before_commit,
+                                      std::function<void()> after_commit);
+    friend class SuccessorAdvanceAccess;
 };
 
 inline constexpr qint32 clock_predecessor_version = 21;
