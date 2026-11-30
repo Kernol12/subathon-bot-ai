@@ -983,6 +983,51 @@ void clock_and_private(Fixture &f) {
     require_v24(f.file, advanced);
 }
 
+// I872T-1, R3: the owning_port_controls reads whose result depends on the {23, 24} plan gate,
+// on the v24 store. "100" (reference_exact): plan revision 2 reads only if the exact revision 1
+// anchor is recognized (sqlite_application_plans.cpp:473); the capture's exact initial
+// revision refuses. "011": the bundle refuses its exact current revision. The capture's
+// legacy read runs before any exact row.
+void exact_ports(Fixture &f) {
+    seed_owning_ports(f);
+    const auto advanced = to_v24(f);
+    release(f.writer);
+    const auto tags = [](const DisposableFile &file, const char *expected) {
+        expect_rows(read_stopped(file,
+                                 "SELECT group_concat(valuation_format,'') FROM (SELECT "
+                                 "valuation_format FROM subathon_plan_revisions WHERE "
+                                 "plan_ref=X'50' ORDER BY revision)",
+                                 1),
+                    {{QString::fromLatin1(expected)}}, "Exact legacy/exact revision order");
+    };
+    const auto read = [](const DisposableFile &file, auto body) {
+        SqliteWriter writer;
+        require(writer.open(file.path(), setup_profile) == StorageError::none, "Normal reopen");
+        std::exception_ptr failure;
+        try {
+            body(writer);
+        } catch (...) {
+            failure = std::current_exception();
+        }
+        shutdown_writer(writer);
+        if (failure)
+            std::rethrow_exception(failure);
+    };
+    read(f.file, [](auto &w) { committed_work(w, [](auto s) { capture_port(s, 1, false); }); });
+    DisposableFile reference_exact;
+    f.file.copy_to(reference_exact);
+    install_exact(reference_exact, 1, true);
+    install_exact(f.file, 2, true);
+    install_exact(f.file, 3, false);
+    tags(f.file, "011");
+    tags(reference_exact, "100");
+    read(f.file, [](auto &w) { owning_ports[1].refuse(w, bundle_port, 3, false); });
+    read(reference_exact,
+         [](auto &w) { committed_work(w, [](auto s) { plan_port(s, 2, false); }); });
+    read(reference_exact, [](auto &w) { owning_ports[3].refuse(w, capture_port, 1, false); });
+    require_v24(f.file, advanced);
+}
+
 void v24_controls(auto run) {
     run("v24 populated advance", populated_advance);
     run("v24 same-writer reopen", same_writer_reopen);
@@ -990,6 +1035,7 @@ void v24_controls(auto run) {
     run("v24 forged head", forged_head);
     run("v24 runner and successor entries", runner_entries);
     run("v24 clock and private inspections", clock_and_private);
+    run("v24 exact-dependent ports", exact_ports);
 }
 #endif
 
