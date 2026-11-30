@@ -727,6 +727,7 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
     auto selected = receipt;
     selected.received.reset();
     selected.captured.reset();
+    const auto selected_action = receipt.slot ? Action::page : Action::live;
     receipt.received = item;
     chain->turn(unit(Phase::receipt, receipt), [=](SqliteWorkResult receipt_work) {
         // An exact receipt replay continues from the retained receipt and capture, so an
@@ -764,6 +765,15 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
                 const auto captured = state->result;
                 if (!state->command) {
                     done_item(captured, std::move(capture_work));
+                    return;
+                }
+                // The application service reads the protected subject: current route
+                // authority is reacquired right before it (288.20).
+                if (const auto access =
+                        authorized(chain->owner.inputs, selected_action, chain->selection.scope);
+                    access != Status::committed) {
+                    done_item({access, captured.attempt, captured.contribution},
+                              std::move(capture_work));
                     return;
                 }
                 chain->apply(*state->command, [=](ApplicationServiceCompletion completion) {
