@@ -82,6 +82,8 @@ class CatalogWriterAccess final {
     [[nodiscard]] static SqlRows metered(const SqliteWorkSession &, const SqlStatement &,
                                          ClockStatementLedger &ledger);
     [[noreturn]] static void refuse_closure(const SqliteWorkSession &);
+    // Fails the active unit through the writer's own resource_limit path.
+    [[noreturn]] static void refuse_limit(const SqliteWorkSession &);
     // Declared for every TU so the class stays one definition, but defined only
     // in the acceptance-only W2–W4 writer variant (SUBATHON_STORAGE_003_W2_W5_
     // TEST_ACCESS); the ordinary writer object has no such symbol. They give

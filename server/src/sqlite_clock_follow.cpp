@@ -288,7 +288,7 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
         refuse_unit(access.session_);
     if (generation == std::numeric_limits<qint64>::max() ||
         revision == std::numeric_limits<qint64>::max())
-        access.fail(Reason::resource_limit);
+        detail::CatalogWriterAccess::refuse_limit(access.session_);
 
     const auto &operation = bundle.intent.operation;
     const auto after = bytes(bundle.after.token);

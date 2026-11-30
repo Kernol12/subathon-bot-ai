@@ -50,7 +50,8 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
 // Selects and checks the slot against the current head before any write.
 // Absent on a legacy store or when the store has no slot (the slotless head
 // keeps its trigger refusal); a slot without its root refuses. Drift fails the
-// unit as sql_failure before any write; counter exhaustion fails resource_limit.
+// unit as sql_failure before any write; counter exhaustion fails it as the
+// writer's own resource_limit, also before any write.
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const PreparedApplicationBundle &bundle);
 

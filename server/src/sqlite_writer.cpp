@@ -659,6 +659,12 @@ class SqliteWorkState final {
         require_active();
         fail(WorkError::sql_failure);
     }
+    // Governed counter exhaustion: the writer's own resource_limit path, known
+    // rollback before any owner write.
+    [[noreturn]] void refuse_limit() {
+        require_active();
+        fail(WorkError::resource_limit);
+    }
 #ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
     // Acceptance-only W2–W4 writer variant: the storage error of the unit's
     // failed statement or control, whether its rollback was acknowledged, and
@@ -1469,6 +1475,10 @@ SqlRows detail::CatalogWriterAccess::metered(const SqliteWorkSession &session,
 
 void detail::CatalogWriterAccess::refuse_closure(const SqliteWorkSession &session) {
     live_work_state(session.state_)->refuse_closure();
+}
+
+void detail::CatalogWriterAccess::refuse_limit(const SqliteWorkSession &session) {
+    live_work_state(session.state_)->refuse_limit();
 }
 
 #ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
