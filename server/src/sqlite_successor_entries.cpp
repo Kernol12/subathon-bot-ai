@@ -140,8 +140,8 @@ std::array<V23SchemaObject, 297> v24_projection() {
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const SuccessorEntry entries[]{
-        {24, "rate-sync-publications-v1", v24_statements, p24,
-         "add365e2e34bca62754db656035a1f0599365809f292bb8fea4a8ea9a5bb8f3a",
+        {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
+         rates_v24_identity.step_sha256_hex,
          "de2ac39f12d110fc9d2f1cb8ac61ea23b812c735118e41aef3491573d259dbc7"}};
     static const SuccessorCatalog catalog{entries,
                                           {{24, 55, 297, 2'232'302}, {15, 812, 941, 1'052'097}}};

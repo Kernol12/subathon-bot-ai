@@ -28,6 +28,20 @@ struct SuccessorCatalog {
     std::span<const SuccessorEntry> entries;
     SealedSuccessorLimits sealed;
 };
+// The identity a per-head witness binds (L5, 872.23): an entry's version, literal ID and step
+// digest. Each production entry's task adds its constant below; the leaf builds the entry
+// from it and the writer's witness compares the authenticated list's entry with it, so a
+// fixture or forged identity at the same version is not that head.
+struct SuccessorIdentity {
+    int version;
+    std::string_view id;
+    std::string_view step_sha256_hex;
+};
+// RATES-015 (#872): docs/contracts/rate-sync-publication-v1.md "The v24 step entry".
+inline constexpr SuccessorIdentity rates_v24_identity{
+    24, "rate-sync-publications-v1",
+    "add365e2e34bca62754db656035a1f0599365809f292bb8fea4a8ea9a5bb8f3a"};
+
 // Sealed literals only (sqlite_successor_entries.cpp). A step appends one entry and re-seals
 // `sealed`.
 [[nodiscard]] const SuccessorCatalog &sqlite_successor_catalog() noexcept;
