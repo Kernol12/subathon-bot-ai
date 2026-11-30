@@ -307,7 +307,11 @@ and providers — default restored" and "Codex model") wherever they differ from
   follows the existing escalation rules for any step that remains blocked.
 - **Claude review after a filter-refused Codex review (owner decision,
   2026-11-30, "codex claude").** This item applies only when OpenAI's content
-  filter refuses a Codex review on or after 2026-11-30. The review can be a tier B
+  filter refuses an otherwise authorized Codex review after the owner gave this
+  decision (2026-11-30, 16:03 CET). It also applies to the refused tier A
+  verification of #834 (PR #1003), the case that the owner decided on with these
+  words. Every other earlier refusal stays under the existing escalation rules.
+  The review can be a tier B
   review, a tier A verification or a re-check of either. The item never applies
   to a usage limit, to a refusal by the Codex approval review, a sandbox or a
   permission check, or to any step that is not a review. One Claude review then
@@ -325,16 +329,16 @@ and providers — default restored" and "Codex model") wherever they differ from
     Codex attempt is made for those re-checks.
   - In tier A the closing review stays. It goes to a separate fresh Claude
     session, as "Independence" says.
-  - A tier A proof records the review under the phase `verification` with the
-    provider `claude`, and its `owner_authorization` links the issue comment
-    named above.
+  - The replacement review's receipt on the pull request links the issue comment
+    named above. In tier A, the proof records the replacement review and each of
+    its re-checks under the phase `verification` with the provider `claude` and
+    the URL of that issue comment in `owner_authorization`.
 
   The task is not parked as security-blocked because of the refused Codex review.
   If a safeguard also refuses the Claude session, "Refused steps" applies to that
   refusal and the step goes to the owner. The coordinator reports each case to
   the advisor, who lists it in the owner's next digest with the task, the
-  refused review and the outcome of the Claude review. A task that was parked
-  for a refused step before 2026-11-30 stays with the owner.
+  refused review and the outcome of the Claude review.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
@@ -350,7 +354,10 @@ and providers — default restored" and "Codex model") wherever they differ from
   refused during the trial. Keep the exact refused step stopped across sessions,
   providers, Claude tracks and Junie runs. Record the owner's disposition before
   returning a task to Ready, and resume only work that can proceed without
-  repeating or working around the refused step. Keep the other edits of #936.
+  repeating or working around the refused step. Also before removing the trial
+  paragraph, carry forward "Claude review after a filter-refused Codex review"
+  and its advisor cross-reference for reviews still assigned to Codex, unless
+  the owner ends that rule explicitly. Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
 
