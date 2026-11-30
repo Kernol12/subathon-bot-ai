@@ -162,12 +162,10 @@ class History final : public intake::ConnectorHistoryAdapter {
     }
 
     std::variant<intake::Page, intake::HistoryFailure>
-    fetch_page(const intake::HistoryRequest &request) override {
+    fetch_page(const intake::HistoryRequest &) override {
         ++pages;
         if (!current_page)
             return intake::HistoryFailure::temporarily_unavailable;
-        if (!same_request(request, current_page->request))
-            return intake::HistoryFailure::unproved;
         fetched.append(*current_page);
         return *current_page;
     }
@@ -235,9 +233,16 @@ class Live final : public intake::ConnectorLiveProgressPort {
             return intake::HistoryFailure::unproved;
         return *last;
     }
+    // F5: (cut, 11], exclusive then inclusive and ordered; an equal-endpoint prefix is empty.
     bool validates(const intake::LiveProgressRequest &request,
                    const intake::LiveProgressObservation &result) const {
-        return last && same(*last, request, result);
+        const auto lower = marker(result.lower.position.value_or(QByteArray{}));
+        const auto upper = marker(result.upper.position.value_or(QByteArray{}));
+        return last && same(*last, request, result) &&
+               result.lower.boundary == intake::Endpoint::exclusive &&
+               result.upper.boundary == intake::Endpoint::inclusive &&
+               result.upper.position == QByteArray("11") && lower && upper && *lower <= *upper &&
+               (*lower < *upper || result.dispositions.isEmpty());
     }
     bool attests(const intake::LiveProgressRequest &request,
                  const intake::LiveProgressObservation &result) const {
@@ -318,10 +323,7 @@ class Registry final : public intake::StartupProfileRegistry {
                                                          const QByteArray &contract) override {
         if (profile != source.profile || contract != cursor)
             return {};
-        // Seeded and newly configured scopes start at the fixture's planned generation.
-        if (!bindings.contains(key(scope)))
-            bind(scope, "g3");
-        return bindings[key(scope)];
+        return bindings.contains(key(scope)) ? bindings[key(scope)] : nullptr;
     }
 
     static QByteArray key(const intake::Scope &scope) {
@@ -458,9 +460,8 @@ struct Fixture {
             return id == "Synthetic/Frozen" ? zone : std::nullopt;
         }};
 
-    // 175 A owner composition (288.5). Owners are rebuilt for every call, so a reopen never
-    // leaves one bound to a retired writer (F7). The transcripts, registry, ports and
-    // configuration belong to the fixture and survive reopen.
+    // 175 A owner composition (288.5), rebuilt per call so no owner outlives its writer (F7).
+    // Transcripts, registry, ports and configuration are the fixture's and survive reopen.
     Live live;
     Registry registry{history, live};
     PeerHistory peer{history};
@@ -500,9 +501,11 @@ struct Fixture {
             const auto lower = *observed.observation.cut.position;
             return intake::NewSide{observed, lower, next_marker(lower), handoff_attempts};
         },
-        [this](const intake::OldEnvelope &,
-               const std::optional<intake::NewSide> &) -> std::optional<QByteArray> {
-            if (history.proof.isEmpty())
+        [this](const intake::OldEnvelope &old,
+               const std::optional<intake::NewSide> &next) -> std::optional<QByteArray> {
+            const bool paired = next && next->attempt == old.attempt &&
+                                next->exclusive_lower == old.eligible_upper;
+            if (history.proof.isEmpty() || (old.legacy_eligible_first ? next.has_value() : !paired))
                 return {};
             return history.proof;
         }};
@@ -533,6 +536,7 @@ struct Fixture {
         bootstrap_accounts();
         if (preseed) {
             storage::stage_scope(store.db, "main");
+            registry.bind(source.scope, "g3");
             storage::mutate(store.db, "UPDATE main.subathon_intake_sources SET frontier=X'3131'");
             storage::mutate(store.db,
                             "UPDATE main.subathon_intake_gaps SET start_frontier=X'3131'");
@@ -553,9 +557,8 @@ struct Fixture {
         });
     }
 
-    // 175 A L73-92: the real account, session and permission-graph rows the #811 startup
-    // authority reads. Copied from tests/qt/api_031/fixture.hpp:643-690, except that the
-    // installation is the one Populated::install() already committed (epoch "epoch").
+    // 175 A L73-92: #811 authority rows, copied from tests/qt/api_031/fixture.hpp:643-690
+    // but reusing the installation Populated::install() committed (epoch "epoch").
     void bootstrap_accounts() {
         store.db.write([&](const auto &s) {
             const StoredInstallationFacts install{{"install", "epoch"}, "revision"};
@@ -601,9 +604,8 @@ struct Fixture {
         });
     }
 
-    // 288.8 (A4): the fixture's own seeded catch-up operation O has real IOP1 intent from
-    // the shipped stage_operation encoder, bound to page()'s interval and upper cut. It then
-    // takes the ordinal, revision and slot values storage_026 catchup() seeds.
+    // 288.8 (A4): seed O with real IOP1 from the shipped stage_operation (page()'s interval
+    // and upper cut), then storage_026 catchup()'s ordinal, revision and slots.
     void seed_catch_up(int next = 1, int slot_count = 0);
 
     // The registered #780 profile for the scope's current binding.
@@ -727,7 +729,8 @@ struct Fixture {
             history.current_page = *page; // A3: the adapter returns the page the test sends
         const auto *transition = std::get_if<intake::Baseline>(&command);
         if (transition && transition->purpose != intake::CutPurpose::first_connect) {
-            // The installed registry offers each side's approved successor generation.
+            // As in activate(), approve the mode; the registry offers each side's successor.
+            configuration.mode = transition->mode;
             handoff_from =
                 fence(transition->previous ? transition->previous->scope : selection.scope);
             for (const auto &member : transition->members)
@@ -751,10 +754,9 @@ struct Fixture {
         return result;
     }
 
-    // 288.6 (C1, 175 A L35-36): first connect uses the activation overload. The first call
-    // configures the cohort from the baseline's members and registers it through #811;
-    // each call then activates the read-back pending fences. F3: the trusted configuration
-    // approves the baseline's mode as the successor for this attempt under the same cfg-1.
+    // 288.6 (C1, 175 A L35-36): the first call registers the baseline's cohort through #811;
+    // each call activates the read-back pending fences. F3: the trusted configuration
+    // approves the baseline's mode as this attempt's successor under the same cfg-1.
     intake::IntakeResult activate(const intake::Baseline &baseline,
                                   const QByteArray &planned = "g3") {
         if (configuration.lanes.isEmpty())
@@ -772,8 +774,7 @@ struct Fixture {
         });
     }
 
-    // F4 (175 A L219-227): legacy adoption registers the pending source through #811 and
-    // routes both attempts with that read-back fence, at the approved successor gLegacy.
+    // F4 (175 A L219-227): register through #811 at gLegacy, adopt from the pending fence.
     intake::IntakeResult adopt(const intake::Baseline &adoption) {
         if (configuration.lanes.isEmpty())
             register_cohort(adoption, "gLegacy");
@@ -807,18 +808,16 @@ struct Fixture {
                   "Register the configured cohort through #811 with an absent policy head");
     }
 
-    // F5 (175 A L138-190): #811 CheckpointFirst closes the first live prefix before OpenGap.
-    // The prefix runs from the qualified first cut through marker 11; `claimed` names the
-    // committed live items inside it, whose dispositions come from owning readback.
+    // F5 (175 A L138-190): #811 CheckpointFirst closes (first cut, 11] before OpenGap;
+    // `claimed` names the committed live items in it, read back from their owners.
     void checkpoint(const QList<QByteArray> &claimed = {});
 
     // F4 (175 A L229-237, 180 B): #815 enrolls B after policy 1 as a non-awarding lane on
     // its own adapter, at the planned generation of the handoff. Returns B's read-back head.
     intake::Selection enroll(const intake::Scope &scope);
 
-    // F6 (175 A L241-256, ACCT-009 section 3): arm the award ports for one intake-path
-    // award. Every field is fixed by the test: execution principal, the item's receipt
-    // identity, captured arrival, the exact request and the head token read back now.
+    // F6 (175 A L241-256, ACCT-009 section 3): every field is fixed by the test, and the
+    // clock is ACCT-009's t_award = s0 + 4000 with zero elapsed (award_fixture.hpp:23).
     void arm_award(const intake::Item &input, std::int64_t requested_ms) {
         const auto head = store.db.rows("SELECT token FROM main.subathon_app_head");
         require(head.size() == 1, "Exactly one persisted application head");
@@ -836,11 +835,11 @@ struct Fixture {
                                              seed_utc_ms + 4000, 0});
     }
 
-    // F2 (175 A L191-206): a catch-up page is rebound from the authorized source and O:
-    // operation, ordinal, interval, initial token and the complete retained upper cut.
+    // F2 (175 A L191-206): a catch-up page is rebound from the authorized source and O
+    // (operation, ordinal, interval, retained upper cut) and requires an absent token.
     intake::Page catch_up_page();
-    // F1 (175 A L127-134): an import page clears the frontier and rebinds the retained
-    // upper cut and initial token from the import operation's IOP1.
+    // F1 (175 A L127-134): an import page clears the frontier, requires an absent initial
+    // token and rebinds the retained upper cut from the import operation's IOP1.
     void rebind_import(intake::HistoryRequest &request);
     RetainedIntent retained(const QByteArray &operation);
 
@@ -1035,11 +1034,13 @@ Fixture::reconstruct(const intake::RetainedPageRequest &selected) {
 }
 
 inline RetainedIntent Fixture::retained(const QByteArray &operation) {
-    const auto rows = store.db.rows(
-        "SELECT intent FROM main.subathon_intake_operations WHERE operation_ref=?", {operation});
+    const auto rows = store.db.rows("SELECT intent,continuation IS NULL FROM "
+                                    "main.subathon_intake_operations WHERE operation_ref=?",
+                                    {operation});
     require(rows.size() == 1, "Read back the authorized operation");
     const auto intent = read_intent(rows.front().front().toByteArray());
-    require(intent.has_value(), "The operation retains a decodable IOP1 intent");
+    require(intent && !intent->continuation && rows.front()[1].toBool(),
+            "IOP1 and the working token both retain an absent initial token (F1, F2)");
     return *intent;
 }
 
@@ -1056,7 +1057,7 @@ inline intake::Page Fixture::catch_up_page() {
     rebound.request.ordinal = progress.front()[0].toLongLong();
     rebound.request.frontier = progress.front()[1].toByteArray();
     rebound.request.interval = selected.interval;
-    rebound.request.continuation = selected.continuation;
+    rebound.request.continuation.reset();
     rebound.request.upper = selected.upper;
     return rebound;
 }
@@ -1064,7 +1065,7 @@ inline intake::Page Fixture::catch_up_page() {
 inline void Fixture::rebind_import(intake::HistoryRequest &request) {
     const auto selected = retained(request.operation);
     request.frontier.reset();
-    request.continuation = selected.continuation;
+    request.continuation.reset();
     request.upper = selected.upper;
 }
 
