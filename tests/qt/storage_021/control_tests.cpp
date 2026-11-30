@@ -8,6 +8,7 @@
 #include "sqlite_successor_catalog.hpp"
 #include "sqlite_terminal_partition.hpp"
 #ifdef SUBATHON_RATES_015_V24
+#include "../rate_override_removal/fixture.hpp"
 #include "../rates_015/v24_entry.hpp"
 #include "sqlite_clock_checkpoint.hpp"
 #include <QSqlQuery>
@@ -807,7 +808,39 @@ void insert_history(const DisposableFile &file, qint64 version, const QString &i
     require(query.exec() && query.numRowsAffected() == 1, "Write one detached history row");
 }
 
-// Control (1) and R3: W1 clock rows, the v17 rate root, legacy plans 1 and 3, exact plan 2,
+// I872T-2, populated-upgrade oracle row 1: the reviewed RATES-013 temporary example
+// (rate_override_removal/oracle.hpp) through the shipped owner at v22. Introduction O makes
+// S, introduction Q replaces the head with T, and the removal of O makes U.
+void seed_rates(SqliteWriter &writer) {
+    namespace rm = removal_test;
+    const auto example = rm::example(rm::Start::temporary);
+    const auto trust = rate_fixture::literal_rate_trust();
+    for (const auto &input : example.introductions)
+        committed_work(writer, [&](const auto &s) {
+            const SqliteRateOverrideUnit unit(s);
+            rate_fixture::Authority source(rm::permitted());
+            const auto preview = unit.preview(source, trust, input, example.basis);
+            const auto *p = std::get_if<RateEditPreview>(&preview);
+            require(p && std::holds_alternative<RateReceiptSelection>(
+                             unit.save(source, trust, p->edit, *p, p->basis,
+                                       [] { return std::optional<std::int64_t>{0}; })),
+                    "The rate owner saves each introduction");
+        });
+    const auto expected = example.expected_preview();
+    committed_work(writer, [&](const auto &s) {
+        const SqliteRateOverrideUnit unit(s);
+        rate_fixture::Authority source(rm::permitted()), saver(rm::permitted());
+        const auto preview = unit.preview_removal(source, trust, expected.edit, expected.basis);
+        const auto *p = std::get_if<RateRemovalPreview>(&preview);
+        require(p && std::holds_alternative<RateRemovalReceiptSelection>(
+                         unit.save_removal(saver, trust, p->edit, *p, p->basis,
+                                           [] { return std::optional<std::int64_t>{}; })),
+                "The rate owner saves the removal");
+        rm::expect_snapshot(unit.head(), example.after);
+    });
+}
+
+// Control (1) and R3: W1 clock rows, the rate rows above, legacy plans 1 and 3, exact plan 2,
 // holds and a reference capture advance; every earlier row stays byte-equal, the step adds
 // one empty table and its two autoindexes, and the owning ports read as at v23.
 void populated_advance(Fixture &f) {
@@ -818,6 +851,7 @@ void populated_advance(Fixture &f) {
                     "3b80b74c3bc798d0450bdfb0fc7210e41fb85e34882493f334e689d0e393a121",
             "The DDL literal is the contract block");
     seed_owning_ports(f);
+    seed_rates(f.writer);
     commit_v23(f);
     shutdown_writer(f.writer);
     install_exact(f.file, 2, true);

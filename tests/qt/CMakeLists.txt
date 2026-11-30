@@ -559,7 +559,7 @@ if(SUBATHON_BUILD_RATES_015_STAGE1)
         STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json")
     target_link_libraries(server_rates_015_controls PRIVATE subathon_sqlite_successor_advance
         subathon_sqlite_v23_rebuild subathon_contribution_review subathon_sqlite_rate_overrides
-        subathon_sqlite_reference_authority Qt6::Sql Qt6::Test)
+        subathon_sqlite_reference_authority subathon_test_fixtures Qt6::Sql Qt6::Test)
     subathon_target_options(server_rates_015_controls)
     add_test(NAME rates-015.controls COMMAND server_rates_015_controls
         "${storage_021_donors}/v22-1024.sqlite")
