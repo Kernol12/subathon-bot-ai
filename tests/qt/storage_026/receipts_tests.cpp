@@ -6,6 +6,60 @@
 
 using namespace storage_026_fixture;
 
+namespace {
+using HistoryStatus = connector_intake::HistoryStatus;
+using IntakeDisposition = connector_intake::IntakeDisposition;
+
+const StorageLimits activityless_limits{64, 256, 65536, 2097152, 1536, 4194304};
+
+// One bound catch-up item; unproved coverage keeps the frontier at F.
+PageBinding activityless_page() {
+    auto page = page_admission(1, {normalized_item(18)}).binding;
+    page.coverage = PageBinding::Coverage::unproved;
+    page.frontier_after = page.frontier_before;
+    return page;
+}
+
+void arm_lost_ack(CatalogFile &db) {
+    require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                db.writer(), WorkControlFault::lose_next_commit_ack) == StorageError::none,
+            "The idle writer arms the exact next owning COMMIT");
+}
+
+// Stages one disposition in its own writer unit; only a staged result commits.
+std::pair<HistoryStatus, SqliteWorkResult> dispose(CatalogFile &db, const ManagedInput &input,
+                                                   AttemptLocator locator,
+                                                   IntakeDisposition disposition) {
+    std::optional<HistoryStatus> status;
+    const auto work = qt_test_support::run_work(
+        db.writer(),
+        [&](auto ctx) -> QVariant {
+            const auto s = ctx.begin();
+            status = connector_intake::stage_intake_disposition(s, managed_input(input), locator,
+                                                                disposition);
+            if (*status == HistoryStatus::staged)
+                s.commit();
+            else
+                s.rollback();
+            return 1;
+        },
+        10000);
+    require(status.has_value(), "Disposition seam entered inside a real writer unit");
+    return {*status, work};
+}
+
+SqlRows entry_result(CatalogFile &db, const ManagedInput &input) {
+    auto rows = db.rows("SELECT phase,contribution_id FROM main.subathon_intake_entries "
+                        "WHERE intake_ref=?",
+                        {input.intake_ref});
+    for (auto &row : rows)
+        for (auto &cell : row)
+            if (cell.isNull())
+                cell = QVariant{};
+    return rows;
+}
+} // namespace
+
 class Storage026ReceiptTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -867,6 +921,181 @@ class Storage026ReceiptTests final : public QObject {
                         f.db.rows("SELECT count(*) FROM main.subathon_contributions") ==
                             SqlRows{{1}},
                     "Owning producer links the peer's own observation without a second original");
+            }
+        });
+    }
+
+    // Activity-less support stands for an item the API-006 classifier admitted
+    // as creation-eligible on a proved disjoint partition (API-006 l.71-73). It
+    // binds no verified-activity basis (l.200) and is its own creation basis.
+    void activitylessSupportCreates_data() {
+        QTest::addColumn<int>("path");
+        QTest::newRow("live") << 0;
+        QTest::newRow("catch-up-page-finalizes") << 1;
+        QTest::newRow("lost-evidence-ack") << 2;
+        QTest::newRow("lost-disposition-ack") << 3;
+    }
+
+    void activitylessSupportCreates() {
+        QFETCH(int, path);
+        check([&] {
+            Populated f;
+            intake_origin(f, "main");
+            f.db.reopen(activityless_limits);
+            auto input = managed("solo", 8000, "60s/VL");
+            input.activity.reset();
+            auto page = activityless_page();
+            if (path == 1) {
+                catchup(f.db, 1, 1);
+                anchor_page(f.db, page);
+                input.history = ManagedInput::PageSlot{"O", 1, 1};
+            }
+            const AttemptLocator locator{core::ReceiptId{1}, 1};
+            const auto [admitted, work] = manage(f.db, input);
+            finance::normal(work);
+            require(admitted.stop == Stop::committed && admitted.attempt == locator &&
+                        f.db.rows("SELECT count(*) FROM main.subathon_intake_basis") ==
+                            SqlRows{{0}},
+                    "Disjoint activity-less support commits its own attempt and binds no basis");
+            const auto gate =
+                read_missing(f.db, [&](const auto &s) { return select_evidence(s, input); });
+            require(gate.stop == Stop::may_create && gate.selected_basis == locator &&
+                        gate.capture == input.capture && !gate.original,
+                    "Its own receipt attempt and retained capture may create via ACCT-002");
+
+            std::optional<core::ContributionId> cid;
+            if (path == 2) {
+                arm_lost_ack(f.db);
+                const auto [staged, lost] = evidence_work(f.db, input, locator.receipt);
+                require(!staged && lost.transaction == TransactionOutcome::outcome_unknown,
+                        "Lost evidence acknowledgment publishes no typed reply");
+                f.db.reopen(activityless_limits);
+                const auto replay = evidence(f.db, input, locator.receipt);
+                require(replay.disposition == ContributionLinkDisposition::duplicate,
+                        "ACCT-002 replay selects the durable original after the lost ACK");
+                cid = replay.contribution_id;
+            } else {
+                const auto created = evidence(f.db, input, locator.receipt);
+                require(created.disposition == ContributionLinkDisposition::created,
+                        "First support with no verified activity creates one contribution");
+                cid = created.contribution_id;
+            }
+            require(cid &&
+                        matches_sql_rows(f.db.rows("SELECT c.original_receipt_id,o.activity_id "
+                                                   "FROM main.subathon_contributions c "
+                                                   "JOIN main.subathon_contribution_observations o "
+                                                   "ON o.contribution_id=c.contribution_id"),
+                                         SqlRows{{blob8(1), QVariant{}}}),
+                    "One contribution anchors on the receipt with an unkeyed observation");
+
+            const auto committed = IntakeDisposition::evidence_committed;
+            if (path == 3) {
+                arm_lost_ack(f.db);
+                const auto [stopped, lost] = dispose(f.db, input, locator, committed);
+                require(stopped == HistoryStatus::staged &&
+                            lost.transaction == TransactionOutcome::outcome_unknown,
+                        "The disposition COMMIT acknowledgment is lost after staging");
+                f.db.reopen(activityless_limits);
+                const auto [retried, work] = dispose(f.db, input, locator, committed);
+                require(retried == HistoryStatus::exact_replay,
+                        "Recovered disposition selects its durable phase 3 once");
+            } else {
+                const auto [staged, work] = dispose(f.db, input, locator, committed);
+                require(staged == HistoryStatus::staged, "Committed evidence stages phase 3");
+                finance::normal(work);
+            }
+            require(entry_result(f.db, input) == SqlRows{{3, blob8(cid->value)}},
+                    "The entry reaches phase 3 and records the ACCT-002 contribution ID");
+            const auto [again, replay] = dispose(f.db, input, locator, committed);
+            require(again == HistoryStatus::exact_replay &&
+                        entry_result(f.db, input) == SqlRows{{3, blob8(cid->value)}},
+                    "An exact disposition repeat returns the same contribution");
+            if (path == 1)
+                require(
+                    f.db.rows("SELECT committed_prefix FROM main.subathon_intake_pages") ==
+                            SqlRows{{1}} &&
+                        transition(f.db, [&](const auto &s) { return finalize_page(s, page); }) ==
+                            Stop::committed,
+                    "The phase 3 item completes the prefix and its page finalizes");
+        });
+    }
+
+    // Each row keeps a refusal. Without a disjointness proof the API-006
+    // classifier must hold the item or admit it audit-only; this layer cannot
+    // see the proof, so the no-proof row is that audit-only output. The actual
+    // no-proof refusal stays in the API-006 baselines (S8, policy_tests).
+    void activitylessRefusals_data() {
+        QTest::addColumn<int>("kind");
+        QTest::newRow("no-proof-audit-only") << 0;
+        QTest::newRow("audit-only-with-activity") << 1;
+        QTest::newRow("before-evidence") << 2;
+        QTest::newRow("activity-on-unkeyed-entry") << 3;
+        QTest::newRow("unkeyed-on-keyed-entry") << 4;
+        QTest::newRow("different-activity") << 5;
+    }
+
+    void activitylessRefusals() {
+        QFETCH(int, kind);
+        check([&] {
+            Populated f;
+            intake_origin(f, "main");
+            f.db.reopen(activityless_limits);
+            auto admitted = managed("solo", 8000, "60s/VL");
+            if (kind == 0 || kind == 2 || kind == 3)
+                admitted.activity.reset();
+            if (kind <= 1)
+                admitted.admission = ManagedInput::Admission::audit_only;
+            const auto page = activityless_page();
+            if (kind == 0) {
+                catchup(f.db, 1, 1);
+                anchor_page(f.db, page);
+                admitted.history = ManagedInput::PageSlot{"O", 1, 1};
+            }
+            const AttemptLocator locator{core::ReceiptId{1}, 1};
+            const auto [result, work] = manage(f.db, admitted);
+            finance::normal(work);
+            require(result.stop == Stop::committed && result.attempt == locator,
+                    "The refused input still commits its own auditable attempt");
+            if (kind >= 3) {
+                const auto created = evidence(f.db, admitted, locator.receipt);
+                require(created.disposition == ContributionLinkDisposition::created,
+                        "ACCT-002 owns the entry's own original");
+            }
+            auto presented = admitted;
+            if (kind == 3)
+                presented.activity = VerifiedActivityLink{{{"P", "A"}, "S/link", "K"}, "verify"};
+            else if (kind == 4)
+                presented.activity.reset();
+            else if (kind == 5)
+                presented.activity = VerifiedActivityLink{{{"P", "A"}, "S/link", "K2"}, "verify"};
+
+            const auto before = protected_data(f.db);
+            const auto entry = entry_result(f.db, admitted);
+            const auto basis = f.db.rows("SELECT * FROM main.subathon_intake_basis");
+            const auto gate =
+                read_missing(f.db, [&](const auto &s) { return select_evidence(s, presented); });
+            require(kind == 2 || (gate.stop == Stop::inconsistent_original && !gate.original),
+                    "Audit-only or mismatched linkage cannot select creation evidence");
+            const auto [refused, refusal] =
+                dispose(f.db, presented, locator, IntakeDisposition::evidence_committed);
+            require(refused != HistoryStatus::staged && refused != HistoryStatus::exact_replay &&
+                        refusal.transaction == TransactionOutcome::rolled_back &&
+                        protected_data(f.db) == before && entry_result(f.db, admitted) == entry,
+                    "Committed evidence is refused and the entry keeps its phase and CID");
+            require(f.db.rows("SELECT count(*) FROM main.subathon_contributions") ==
+                            SqlRows{{kind >= 3 ? 1 : 0}} &&
+                        f.db.rows("SELECT * FROM main.subathon_intake_basis") == basis &&
+                        basis.size() == (kind >= 4 ? 1 : 0),
+                    "Only keyed creation-eligible support holds a basis; refusal adds nothing");
+            if (kind == 0) {
+                const auto [held, work] =
+                    dispose(f.db, admitted, locator, IntakeDisposition::observed_only);
+                finance::normal(work);
+                require(
+                    held == HistoryStatus::staged &&
+                        transition(f.db, [&](const auto &s) { return finalize_page(s, page); }) ==
+                            Stop::committed,
+                    "The effect-free audit hold still lets its page finalize");
             }
         });
     }

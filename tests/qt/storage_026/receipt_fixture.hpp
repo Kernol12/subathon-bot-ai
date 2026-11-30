@@ -41,7 +41,7 @@ inline ManagedInput managed(std::string ref, qint64 arrival, QByteArray capture)
             {{{"P", "A"}, ns, ref},
              {"support", 1, 45, {}, {}, core::ReceiptMoney{"20.00", "EUR"}, {}, {}},
              {arrival, "connection", "cfg", "ctx"}},
-            {{{"P", "A"}, "S/link", "K"}, "verify"},
+            VerifiedActivityLink{{{"P", "A"}, "S/link", "K"}, "verify"},
             std::move(capture)};
 }
 

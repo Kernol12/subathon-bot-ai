@@ -47,7 +47,9 @@ inline std::variant<ManifestMissing, MigrationManifest> compiled_connector_manif
 struct ManagedInput {
     QByteArray intake_ref;
     core::ReceiptInput receipt;
-    VerifiedActivityLink activity;
+    // Absent only for support the classifier admitted on a proved disjoint
+    // partition, which uses its own receipt identity (API-006 l.71-73).
+    std::optional<VerifiedActivityLink> activity;
     QByteArray capture;
     QByteArray installation{"install"};
     QByteArray stream{"S"};
