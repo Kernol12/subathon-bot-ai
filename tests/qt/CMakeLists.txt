@@ -518,6 +518,26 @@ if(SUBATHON_BUILD_STORAGE_036_STAGE1)
         "${PROJECT_SOURCE_DIR}/server/src" storage_021)
 endif()
 
+# STORAGE-035 (#943) tests PR A, default OFF and intentional red until the
+# implementation enrols the suite in the required qt job: the production-list
+# rows of contract r5 §10 against the tests-stage seam stubs.
+option(SUBATHON_BUILD_STORAGE_035_STAGE1 "Build the STORAGE-035 intentional-red successor suite" OFF)
+if(SUBATHON_BUILD_STORAGE_035_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
+        message(FATAL_ERROR "STORAGE-035 requires the STORAGE-021 stage option (v22 donor)")
+    endif()
+    subathon_add_qt_suite(server_storage_035_suite
+        NAME storage-035
+        SOURCES storage_035/suite_tests.cpp storage_035/successor_stub.cpp
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server;intentional-red" TIMEOUT 300)
+    target_include_directories(server_storage_035_suite PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    set_tests_properties(storage-035.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+endif()
+
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
     add_subdirectory(milestone_006)
 endif()
