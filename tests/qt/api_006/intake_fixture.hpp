@@ -872,25 +872,6 @@ struct Fixture {
     // its own adapter, at the planned generation of the handoff. Returns B's read-back head.
     intake::Selection enroll(const intake::Scope &scope);
 
-    // F6 (175 A L241-256, ACCT-009 section 3): every field is fixed by the test, and the
-    // clock is ACCT-009's t_award = s0 + 4000 with zero elapsed (award_fixture.hpp:23).
-    void arm_award(const intake::Item &input, std::int64_t requested_ms) {
-        const auto head = store.db.rows("SELECT token FROM main.subathon_app_head");
-        require(head.size() == 1, "Exactly one persisted application head");
-        award.arm(
-            {input.key.toStdString(),
-             execution,
-             {{"P", "A"},
-              (frame("S") + frame(input.role) + frame(input.identifier_namespace)).toStdString(),
-              input.identifier.value_or(QByteArray{}).toStdString()},
-             arrival,
-             {storage::finance::request(core::RequestedUnit::milliseconds, requested_ms, "main")},
-             head.front().front().toByteArray().toStdString()},
-            {true, true, true},
-            acct_004_award::AwardClockSample{"api006.obs." + input.key.toStdString(),
-                                             seed_utc_ms + 4000, 0});
-    }
-
     // F2 (175 A L191-206): a catch-up page is rebound from the authorized source and O
     // (operation, ordinal, interval, retained upper cut) and requires an absent token.
     intake::Page catch_up_page();

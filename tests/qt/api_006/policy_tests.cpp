@@ -39,7 +39,6 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
         f.requested_ms = 5000;
         auto already_applied = item("11", "11");
         already_applied.activity->identity.opaque_id = "already-applied";
-        f.arm_award(already_applied, 5000); // F6: the original service applies item 11
         expect(f.submit(already_applied, live_source(f)), S::applied,
                "Old authoritative scope has a committed award before the gap");
         f.store.head(85000, 0, 90);
@@ -211,8 +210,6 @@ class Api006PolicyTests final : public QObject {
                                  ? core::PaymentEvidence::unconfirmed
                                  : core::PaymentEvidence::confirmed;
             first.items = {input};
-            if (mode == int(M::automatic) && !missingRate)
-                f.arm_award(input, 120000); // F6: the original service applies item H
             expect(f.submit(first, live_source(f)), S::committed,
                    "Recovered support uses retained policy basis and original capture");
             const auto saved = disclosed(f);
@@ -972,7 +969,6 @@ class Api006PolicyTests final : public QObject {
                    "Qualified legacy baseline commits");
             auto post_cut = item("new", "11");
             post_cut.activity->identity.opaque_id = "new-only";
-            f.arm_award(post_cut, 60000); // F6: the original service applies item 11
             const auto post = f.submit(post_cut, live_source(f));
             // C-2 (937.6): the legacy original took the store's first ContributionId 0 and
             // the adoption baselines admit no item (consistent with all.size() == 3 below),
