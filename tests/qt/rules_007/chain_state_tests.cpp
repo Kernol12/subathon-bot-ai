@@ -1203,7 +1203,8 @@ void RulesChainState::c15UpgradeR2ClockStagingRefused() {
             std::get<WorkError>(*staged) == WorkError::invalid_statement);
     QCOMPARE(rows(), before);
 }
-// #941 R4: caller v1-v23 and v1-vN manifests are refused before SQL with invalid_manifest. The
+// #941 R4: caller v1-v23 and v1-vN manifests are refused at admission with
+// {invalid_options, invalid_manifest} and no completion, in both modes. The
 // canonical v22 inspect completes unsupported_version; the canonical v22 advance takes the
 // dequeue refusal unsupported_version (sqlite_migrations.cpp:253-255). Nothing mutates.
 void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
@@ -1218,9 +1219,17 @@ void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
     auto to_v23 = to_vn;
     to_v23.steps.removeLast();
     to_v23.supported_starting_versions.removeLast();
+    const auto completions = std::make_shared<int>(0);
     for (const auto mode : {MigrationMode::inspect, MigrationMode::advance}) {
-        QVERIFY(migrate(*s.writer, mode, to_vn).reason == MigrationReason::invalid_manifest);
-        QVERIFY(migrate(*s.writer, mode, to_v23).reason == MigrationReason::invalid_manifest);
+        for (const auto &manifest : {to_vn, to_v23}) {
+            const auto admitted =
+                SqliteMigrationRunner::enqueue(*s.writer, s3::request(mode, manifest),
+                                               [completions](MigrationResult) { ++*completions; });
+            QVERIFY(admitted.error == StorageError::invalid_options &&
+                    admitted.reason == MigrationReason::invalid_manifest);
+        }
+        QCoreApplication::processEvents();
+        QCOMPARE(*completions, 0);
         QVERIFY(migrate(*s.writer, mode, s3::compiled_successor()).reason ==
                 MigrationReason::unsupported_version);
     }
