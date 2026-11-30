@@ -451,6 +451,7 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_033_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_026_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_027_STAGE1=ON
+          -DSUBATHON_BUILD_STORAGE_036_STAGE1=ON
           -DSUBATHON_BUILD_ACCT_009_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_SLICE2=ON
@@ -564,6 +565,8 @@ jobs:
           PYTHON
       - name: Run STORAGE-021 fixture acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-021(-hosted)?$' --output-on-failure --no-tests=error
+      - name: Run catalog reader routing acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance

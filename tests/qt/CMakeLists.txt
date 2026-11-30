@@ -481,10 +481,10 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
         PROPERTIES FIXTURES_REQUIRED storage_021_donor LABELS "storage-021" TIMEOUT 180)
 endif()
 
-# STORAGE-036 (#867) tests stage, default OFF and intentional red until the
-# implementation enrols both runners in CI: the routed reader suite (E1-E8,
-# AC1) and the STORAGE-021 controls with the §4a revised reader baseline.
-option(SUBATHON_BUILD_STORAGE_036_STAGE1 "Build the STORAGE-036 intentional-red reader suites" OFF)
+# STORAGE-036 (#867), run by the required qt CI job: the routed reader suite
+# (E1-E8, E1b, AC1) and the STORAGE-021 controls with the §4a revised reader
+# baseline (T1-T6).
+option(SUBATHON_BUILD_STORAGE_036_STAGE1 "Build the STORAGE-036 reader routing suites" OFF)
 if(SUBATHON_BUILD_STORAGE_036_STAGE1)
     if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1 OR NOT SUBATHON_BUILD_STORAGE_027_STAGE1)
         message(FATAL_ERROR "STORAGE-036 requires the STORAGE-021 and STORAGE-027 stage options")
@@ -502,7 +502,7 @@ if(SUBATHON_BUILD_STORAGE_036_STAGE1)
     add_test(NAME storage-036.controls COMMAND server_storage_036_controls
         "${storage_021_donors}/v22-1024.sqlite")
     set_tests_properties(storage-036.controls PROPERTIES FIXTURES_REQUIRED storage_021_donor
-        LABELS "storage-036;acceptance;qt;server;intentional-red" TIMEOUT 180)
+        LABELS "storage-036;acceptance;qt;server" TIMEOUT 180)
 
     subathon_add_qt_suite(server_storage_036_readers
         NAME storage-036-readers
@@ -513,7 +513,7 @@ if(SUBATHON_BUILD_STORAGE_036_STAGE1)
             subathon_sqlite_modifier_activations subathon_sqlite_rate_overrides
             subathon_refund_entitlement subathon_sqlite_account_sessions
             subathon_reference_intake subathon_credential_storage
-        LABELS "storage-036;acceptance;qt;server;intentional-red" TIMEOUT 900)
+        LABELS "storage-036;acceptance;qt;server" TIMEOUT 900)
     target_include_directories(server_storage_036_readers PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021)
 endif()
