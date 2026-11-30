@@ -588,7 +588,10 @@ struct TransitionFacts {
 
 void transition_route(const ChainPtr &chain, Baseline transition) {
     const bool legacy = transition.purpose == CutPurpose::legacy_adoption;
-    if (!legacy && (transition.purpose != CutPurpose::new_only_handoff || !transition.previous)) {
+    // Baseline.mode is an echo of the trusted configuration's approved successor mode
+    // (175 A L93-94), refused as #811 does (connector_intake_start.cpp:1279, :1340).
+    if ((!legacy && (transition.purpose != CutPurpose::new_only_handoff || !transition.previous)) ||
+        transition.mode != chain->owner.startup.configuration.mode) {
         chain->refuse(Status::invalid_input);
         return;
     }
@@ -672,8 +675,8 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
                     return;
                 }
                 const auto &configuration = chain->owner.startup.configuration;
-                const auto mode = transition.mode == CatchUpMode::review ? "review"
-                                  : transition.mode == CatchUpMode::automatic
+                const auto mode = configuration.mode == CatchUpMode::review ? "review"
+                                  : configuration.mode == CatchUpMode::automatic
                                       ? "automatic"
                                       : "record_without_credit";
                 const auto frame = [](const QByteArray &bytes) {
