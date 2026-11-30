@@ -170,10 +170,16 @@ Status effective_conditions(const SqliteWorkSession &session, const Scope &scope
 }
 
 // Admission of an identified item against its lane and proofs.
-std::variant<IntakeAdmission, Status> classify(const Lane &lane, const Item &item) {
+std::variant<IntakeAdmission, Status> classify(const Lane &lane, const Item &item,
+                                               const std::optional<SlotEvidence> &history) {
     if (item.kind == ContributionObservationKind::confirmation)
         return item.activity ? IntakeAdmission::confirmation_only : IntakeAdmission::audit_only;
     if (lane.aggregate || !lane.primary || item.award_class != "individual")
+        return IntakeAdmission::audit_only;
+    // A history slot is admitted only on its qualified membership and overlap evidence.
+    if (history &&
+        (history->membership != Membership::member || history->overlap == Overlap::unresolved ||
+         (history->overlap == Overlap::verified_activity && history->activity != item.activity)))
         return IntakeAdmission::audit_only;
     if (!item.activity) {
         if (item.disjointness_proof.isEmpty())
@@ -365,7 +371,7 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
     const auto lane = read_lane(session, scope, head->fence.policy_revision);
     if (!lane)
         return refused(session, Status::stale);
-    const auto admission = classify(*lane, item);
+    const auto admission = classify(*lane, item, request.slot_evidence);
     if (const auto *status = std::get_if<Status>(&admission))
         return refused(session, *status);
     auto support = request.captured ? *request.captured : inputs.capture(item);
@@ -632,8 +638,10 @@ std::optional<core::ReceiptMoney> prior_total(const SqliteWorkSession &session, 
     return {};
 }
 
-// The unit sequence of one live item after its route checks.
-void admit_live(const ChainPtr &chain, Item item, CapturedSupport support, LiveFacts facts) {
+} // namespace
+
+void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt,
+                    std::optional<core::ReceiptMoney> prior, bool aggregate, ItemDone done) {
     struct State {
         IntakeResult result;
         std::optional<OriginalApplicationCommand> command;
@@ -647,14 +655,13 @@ void admit_live(const ChainPtr &chain, Item item, CapturedSupport support, LiveF
             return true;
         };
     };
-    const PhaseInput selected{chain->selection, item.key};
-    auto receipt = selected;
+    auto selected = receipt;
+    selected.received.reset();
+    selected.captured.reset();
     receipt.received = item;
-    receipt.captured = std::move(support);
-    const bool aggregate = facts.lane->aggregate;
     chain->turn(unit(Phase::receipt, receipt), [=](SqliteWorkResult receipt_work) {
         if (state->result.status != Status::committed) {
-            chain->finish(state->result, std::move(receipt_work));
+            done(state->result, std::move(receipt_work));
             return;
         }
         const auto attempt = state->result.attempt;
@@ -663,8 +670,8 @@ void admit_live(const ChainPtr &chain, Item item, CapturedSupport support, LiveF
             if (aggregate && result.status == Status::held) {
                 // An aggregate lane's first comparable total is its baseline (r3 L20).
                 result = {Status::baseline_only, attempt};
-                if (facts.prior_total) {
-                    result.aggregate_delta = increase(*facts.prior_total, *item.facts.money);
+                if (prior) {
+                    result.aggregate_delta = increase(*prior, *item.facts.money);
                     result.status = result.aggregate_delta ? Status::committed : Status::unproved;
                 }
             }
@@ -672,13 +679,13 @@ void admit_live(const ChainPtr &chain, Item item, CapturedSupport support, LiveF
                                                          result.status == Status::pending_review ||
                                                          result.status == Status::record_only);
             if (!created) {
-                chain->finish(result, std::move(evidence_work));
+                done(result, std::move(evidence_work));
                 return;
             }
             chain->turn(unit(Phase::capture, selected), [=](SqliteWorkResult capture_work) {
                 const auto captured = state->result;
                 if (!state->command) {
-                    chain->finish(captured, std::move(capture_work));
+                    done(captured, std::move(capture_work));
                     return;
                 }
                 chain->apply(*state->command, [=](ApplicationServiceCompletion completion) {
@@ -699,13 +706,12 @@ void admit_live(const ChainPtr &chain, Item item, CapturedSupport support, LiveF
                     default:
                         break; // The intake stays committed without an award.
                     }
-                    chain->finish(applied, std::move(completion));
+                    done(applied, std::move(completion));
                 });
             });
         });
     });
 }
-} // namespace
 
 void run_item(const ChainPtr &chain, Item item) {
     auto facts = std::make_shared<LiveFacts>();
@@ -773,7 +779,12 @@ void run_item(const ChainPtr &chain, Item item) {
                     return;
                 }
             }
-            admit_live(chain, item, std::move(support), *facts);
+            PhaseInput receipt{selection, item.key};
+            receipt.captured = std::move(support);
+            run_item_units(chain, item, std::move(receipt), facts->prior_total, lane.aggregate,
+                           [chain](IntakeResult result, IntakeTerminal terminal) {
+                               chain->finish(std::move(result), std::move(terminal));
+                           });
         });
 }
 

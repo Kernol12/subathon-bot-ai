@@ -287,6 +287,7 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         src/connector_intake_start.cpp
         src/connector_history_profile.cpp
         src/connector_intake_capture.cpp
+        src/connector_intake_history.cpp
         src/connector_intake_live.cpp
         src/connector_intake_owner.cpp
         src/contribution_review.cpp

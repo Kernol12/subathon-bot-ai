@@ -1,0 +1,749 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// History routes of the 175 A owner (#288): explicit import, history pages, and source
+// handoff or legacy adoption. Each route rebinds its request from authorized durable state
+// (175 A F1/F2) and qualifies through the shipped #780 owner entries, which run on the
+// idle owner queue from an owner-thread step.
+#include "connector_intake_owner_p.hpp"
+
+#include "sqlite_connector_intake_private.hpp"
+
+#include <QDateTime>
+#include <QTimeZone>
+#include <QtEndian>
+#include <limits>
+
+namespace subathon::server::connector_intake {
+namespace owner {
+namespace {
+
+using Status = IntakeStatus;
+
+// Interval tags of the history-v1 profile (#780 contract-fix2.md). Import: "inclusive/
+// exclusive date-membership/position-order" (:210, owner decision 288.16). Catch-up:
+// "ordered-membership/ordered-key, history-v1 as the IOP1 capability, actor/decision for
+// retained/current authority" (:205).
+const HistoryInterval import_interval{Endpoint::inclusive, Endpoint::exclusive, "date-membership",
+                                      "position-order"};
+const QByteArray retained_authority{"actor/decision"};
+
+QList<QVariant> scope_values(const Scope &scope) {
+    return {scope.installation, scope.provider, scope.account, scope.stream};
+}
+
+Status history_status(HistoryStatus status) {
+    switch (status) {
+    case HistoryStatus::staged:
+        return Status::committed;
+    case HistoryStatus::exact_replay:
+        return Status::exact_replay;
+    case HistoryStatus::invalid_authority:
+        return Status::denied;
+    case HistoryStatus::intake_limit:
+        return Status::limit_exceeded;
+    case HistoryStatus::stale:
+        return Status::stale;
+    case HistoryStatus::busy:
+        return Status::busy;
+    case HistoryStatus::incomplete_prefix:
+    case HistoryStatus::unproved_range:
+        return Status::unproved;
+    case HistoryStatus::quarantine_full:
+        return Status::quarantine_full;
+    case HistoryStatus::wrong_scope:
+    case HistoryStatus::conflict:
+        break;
+    }
+    return Status::conflict;
+}
+
+Status cut_failure(HistoryFailure failure) {
+    switch (failure) {
+    case HistoryFailure::unsupported:
+        return Status::unsupported;
+    case HistoryFailure::temporarily_unavailable:
+        return Status::unavailable;
+    case HistoryFailure::unknown_capability:
+    case HistoryFailure::unproved:
+        break;
+    }
+    return Status::unproved;
+}
+
+QByteArray cut_document(const CutObservation &observed) {
+    const auto frame = [](const QByteArray &bytes) {
+        const auto size = qToBigEndian(quint32(bytes.size()));
+        return QByteArray(reinterpret_cast<const char *>(&size), sizeof(size)) + bytes;
+    };
+    const auto &cut = observed.cut;
+    return QByteArray("CUT1") + char(observed.boundary) + frame(cut.format) +
+           frame(cut.position_namespace) +
+           (cut.position ? QByteArray(1, '\1') + frame(*cut.position) : QByteArray(1, '\0')) +
+           frame(cut.qualified_generation) + frame(cut.proof);
+}
+
+struct SourceRow {
+    Fence fence;
+    QByteArray cursor;
+    std::optional<QByteArray> frontier, cut;
+};
+
+std::optional<SourceRow> read_source(const SqliteWorkSession &session, const Scope &scope) {
+    const auto rows =
+        session.execute({"SELECT epoch,revision,policy_revision,generation,document,frontier,cut "
+                         "FROM main.subathon_intake_sources "
+                         "WHERE installation=? AND provider=? AND account=? AND stream=?",
+                         scope_values(scope)});
+    if (rows.size() != 1)
+        return {};
+    const auto &r = rows.front();
+    const auto optional = [](const QVariant &value) {
+        return value.isNull() ? std::optional<QByteArray>{}
+                              : std::optional{value.toByteArray().isNull() ? QByteArray("", 0)
+                                                                           : value.toByteArray()};
+    };
+    return SourceRow{{r[0].toLongLong(), r[1].toLongLong(), r[2].toLongLong(), r[3].toByteArray()},
+                     r[4].toByteArray(),
+                     optional(r[5]),
+                     optional(r[6])};
+}
+
+// The retained parts of an IOP1 operation intent (sqlite_connector_intake_history.cpp
+// operation_document) that rebind a page request or an exact import retry.
+struct RetainedIntent {
+    HistoryPurpose purpose;
+    HistoryInterval interval;
+    QByteArray local_date, zone_id, zone_basis;
+    qint64 start{};
+    std::optional<QByteArray> continuation;
+    QualifiedCut upper;
+};
+
+std::optional<RetainedIntent> decode_intent(QByteArrayView bytes) {
+    struct Invalid {};
+    const auto take = [&](qsizetype size) {
+        if (size < 0 || size > bytes.size())
+            throw Invalid{};
+        const auto part = bytes.first(size);
+        bytes = bytes.sliced(size);
+        return part;
+    };
+    const auto field = [&] { return take(qFromBigEndian<quint32>(take(4).data())).toByteArray(); };
+    const auto optional = [&]() -> std::optional<QByteArray> {
+        const auto tag = take(1).front();
+        if (tag != '\0' && tag != '\1')
+            throw Invalid{};
+        return tag == '\1' ? std::optional{field()} : std::nullopt;
+    };
+    try {
+        if (take(4) != QByteArrayView("IOP1"))
+            return {};
+        RetainedIntent intent;
+        intent.purpose = HistoryPurpose(take(1).front());
+        for (int part = 0; part < 4; ++part)
+            (void)field(); // Scope.
+        (void)take(16);    // Epoch and policy revision.
+        const auto tags = take(2);
+        intent.interval.start = Endpoint(tags[0]);
+        intent.interval.end = Endpoint(tags[1]);
+        intent.interval.membership_basis = field();
+        intent.interval.order_basis = field();
+        (void)field(); // Capability.
+        (void)field(); // Retained authority.
+        if (intent.purpose == HistoryPurpose::import) {
+            intent.local_date = field();
+            intent.zone_id = field();
+            intent.zone_basis = field();
+            intent.start = qFromBigEndian<qint64>(take(8).data());
+        } else {
+            (void)field(); // Gap.
+        }
+        intent.continuation = optional();
+        bytes = field();
+        if (take(4) != QByteArrayView("CUT1"))
+            return {};
+        (void)take(1);
+        intent.upper.format = field();
+        intent.upper.position_namespace = field();
+        intent.upper.position = optional();
+        intent.upper.qualified_generation = field();
+        intent.upper.proof = field();
+        if (!bytes.isEmpty())
+            return {};
+        return intent;
+    } catch (const Invalid &) {
+        return {};
+    }
+}
+
+// The first real instant of a civil date under the selected zone basis, exactly as #780
+// resolves it (connector_history_profile.cpp local_start), so the admitted intent matches.
+std::optional<qint64> resolve_start(const OwnerInputs &inputs, QDate date, const QByteArray &zone,
+                                    const QByteArray &basis) {
+    if (!date.isValid() || !inputs.zone)
+        return {};
+    const auto rules = inputs.zone(zone, basis, date);
+    if (!rules || rules->transitions.size() > 1024)
+        return {};
+    const auto day = QDateTime(date, QTime(0, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+    constexpr qint64 day_length = 86400000;
+    constexpr int offset_limit = 86400;
+    auto offset = rules->initial_offset_seconds;
+    qint64 lower = std::numeric_limits<qint64>::min();
+    std::optional<qint64> first;
+    const auto consider = [&](qint64 upper) {
+        if (offset < -offset_limit || offset > offset_limit)
+            return false;
+        const auto candidate = std::max(lower, day - qint64(offset) * 1000);
+        if (candidate < upper && candidate < day + day_length - qint64(offset) * 1000 &&
+            (!first || candidate < *first))
+            first = candidate;
+        return true;
+    };
+    for (const auto &transition : rules->transitions) {
+        if (transition.utc_ms <= lower || !consider(transition.utc_ms))
+            return {};
+        lower = transition.utc_ms;
+        offset = transition.offset_after_seconds;
+    }
+    return consider(std::numeric_limits<qint64>::max()) ? first : std::nullopt;
+}
+
+// The authorized registered profile of a scope at its current generation.
+const HistoryProfile *current_profile(const ChainPtr &chain, const Scope &scope,
+                                      const QByteArray &generation) {
+    const auto *profile = chain->owner.history ? chain->owner.history(scope) : nullptr;
+    return profile && profile->snapshot && profile->snapshot->scope == scope &&
+                   profile->snapshot->generation == generation
+               ? profile
+               : nullptr;
+}
+
+// --- Explicit import (r3 L48, 175 A F1). -------------------------------------------------
+
+struct ImportFacts {
+    Status refusal{Status::committed};
+    std::optional<SourceRow> source;
+    std::optional<RetainedIntent> retained;
+};
+
+void run_import(const ChainPtr &chain, BeginHistory begin) {
+    auto facts = std::make_shared<ImportFacts>();
+    chain->turn(
+        [chain, begin, facts](SqliteWorkContext context) -> QVariant {
+            const auto session = context.begin();
+            const auto &scope = chain->selection.scope;
+            facts->source = read_source(session, scope);
+            if (!facts->source || facts->source->fence != chain->selection.fence) {
+                facts->refusal = Status::stale;
+            } else {
+                // One installation-wide operation key (r3 S7).
+                const auto rows = session.execute(
+                    {"SELECT provider,account,stream,purpose,intent FROM "
+                     "main.subathon_intake_operations WHERE installation=? AND operation_ref=?",
+                     {scope.installation, begin.key}});
+                if (!rows.isEmpty()) {
+                    const auto &r = rows.front();
+                    facts->retained = decode_intent(r[4].toByteArray());
+                    if (r[0].toByteArray() != scope.provider ||
+                        r[1].toByteArray() != scope.account || r[2].toByteArray() != scope.stream ||
+                        r[3].toInt() != int(HistoryPurpose::import) || !facts->retained)
+                        facts->refusal = Status::conflict;
+                }
+            }
+            session.commit();
+            return true;
+        },
+        [chain, begin, facts](SqliteWorkResult work) {
+            if (facts->refusal != Status::committed) {
+                chain->finish({facts->refusal}, std::move(work));
+                return;
+            }
+            chain->later([chain, begin, facts] {
+                const auto &selection = chain->selection;
+                const auto &source = *facts->source;
+                const QByteArray date = begin.local_date
+                                            ? begin.local_date->toString(Qt::ISODate).toUtf8()
+                                            : QByteArray{};
+                std::optional<qint64> start;
+                if (const auto &retained = facts->retained) {
+                    // An exact retry reuses the retained date, zone and UTC bound; a different
+                    // one conflicts on the same key (r3 S7, #780 E5).
+                    if (retained->local_date != date || retained->zone_id != begin.zone_id ||
+                        retained->zone_basis != begin.zone_basis) {
+                        chain->refuse(Status::conflict);
+                        return;
+                    }
+                    start = retained->start;
+                } else if (!(start = resolve_start(chain->owner.inputs,
+                                                   begin.local_date.value_or(QDate{}),
+                                                   begin.zone_id, begin.zone_basis))) {
+                    chain->refuse(Status::invalid_import_date);
+                    return;
+                }
+                const auto *profile =
+                    current_profile(chain, selection.scope, source.fence.generation);
+                if (!profile) {
+                    chain->refuse(Status::stale);
+                    return;
+                }
+                const Selection current{selection.scope, source.fence, selection.profile};
+                const CutRequest selected{current, CutPurpose::import_upper, source.frontier};
+                // The adapter's own observation is the candidate echo; #780 observes again and
+                // qualifies its own invocation.
+                const auto observed = profile->snapshot->history.observe_cut(selected);
+                if (const auto *failure = std::get_if<HistoryFailure>(&observed)) {
+                    chain->refuse(cut_failure(*failure));
+                    return;
+                }
+                const auto &echo = std::get<CutObservation>(observed);
+                const OperationIntent intent{selection.scope,
+                                             begin.key,
+                                             source.fence.epoch,
+                                             source.fence.policy_revision,
+                                             source.fence.generation,
+                                             std::nullopt,
+                                             date,
+                                             begin.zone_id,
+                                             begin.zone_basis,
+                                             *start,
+                                             import_interval,
+                                             echo.cut,
+                                             selection.profile,
+                                             retained_authority,
+                                             retained_authority,
+                                             HistoryPurpose::import,
+                                             std::nullopt,
+                                             source.fence.revision};
+                // Refuse an over-limit intent before #780 makes a second cut call (#288 S9).
+                const auto checked = detail::checked_operation_document(intent);
+                if (const auto *error = std::get_if<HistoryStatus>(&checked)) {
+                    chain->refuse(history_status(*error));
+                    return;
+                }
+                const HistoryRequest candidate{current,      begin.key,       1,
+                                               std::nullopt, source.frontier, import_interval,
+                                               echo.cut,     *start};
+                const auto status =
+                    open_history_import(chain->owner.writer, chain->owner.inputs, *profile,
+                                        {selected, intent, source.cursor, source.fence}, candidate,
+                                        echo, chain->owner.cut);
+                IntakeResult result{status};
+                if (status == Status::committed || status == Status::exact_replay)
+                    result.resolved_utc_start = *start;
+                chain->finish(result);
+            });
+        });
+}
+
+// --- History pages (#780 page owner, 175 A F1/F2). --------------------------------------
+
+struct PageFacts {
+    Status refusal{Status::committed};
+    std::optional<SourceRow> source;
+    std::optional<RetainedIntent> intent;
+    QByteArray intent_bytes;
+    std::optional<QByteArray> gap, continuation;
+    qint64 operation_revision{}, next_ordinal{}, gap_revision{};
+    std::optional<QByteArray> retained_page;
+};
+
+struct PageRun {
+    Page page;
+    AdmittedHistoryRequest binding;
+    PageQualification qualified;
+    qint64 next{};
+};
+
+void finish_page(const ChainPtr &chain, std::shared_ptr<PageRun> run) {
+    chain->later([chain, run] {
+        const auto outcome = finalize_history_page(chain->owner.writer, chain->owner.inputs,
+                                                   *run->qualified.qualified);
+        chain->finish(
+            {outcome.status == Status::exact_replay ? Status::committed : outcome.status});
+    });
+}
+
+// Each slot after the durable prefix runs its own item units; unidentified input takes
+// its bounded quarantine slot (r3 L50).
+void next_slot(const ChainPtr &chain, std::shared_ptr<PageRun> run) {
+    if (run->next >= run->page.items.size()) {
+        finish_page(chain, run);
+        return;
+    }
+    const auto index = run->next++;
+    const auto &item = run->page.items[index];
+    const auto &request = run->binding.request;
+    const PageSlot slot{request.operation, request.ordinal, index + 1};
+    const auto accepted = [](Status status) {
+        switch (status) {
+        case Status::committed:
+        case Status::exact_replay:
+        case Status::held:
+        case Status::linked:
+        case Status::pending_original:
+        case Status::pending_review:
+        case Status::record_only:
+        case Status::applied:
+            return true;
+        default:
+            return false;
+        }
+    };
+    if (!item.identifier) {
+        auto status = std::make_shared<QuarantineStatus>(QuarantineStatus::stale);
+        auto arrival = chain->owner.inputs.capture(item).arrival.server_timestamp_utc_ms;
+        chain->turn(
+            [chain, run, slot, item, status, arrival](SqliteWorkContext context) -> QVariant {
+                const auto session = context.begin();
+                const auto &binding = run->binding;
+                auto args = scope_values(binding.request.source.scope);
+                args.append({binding.request.operation, binding.request.ordinal});
+                const auto rows = session.execute(
+                    {"SELECT page FROM main.subathon_intake_pages p JOIN "
+                     "main.subathon_intake_operations o USING(installation,operation_ref) "
+                     "WHERE o.installation=? AND o.provider=? AND o.account=? AND o.stream=? "
+                     "AND o.operation_ref=? AND p.ordinal=?",
+                     args});
+                if (rows.size() == 1)
+                    *status = stage_quarantine(
+                        session,
+                        {binding.request.source.scope, item.key, item.normalized, "unidentified",
+                         arrival, binding.request.source.fence,
+                         QuarantinePageSlot{slot, binding.operation_revision, binding.gap_revision,
+                                            binding.request.continuation.value_or(QByteArray{}),
+                                            rows.front().front().toByteArray()}});
+                if (*status == QuarantineStatus::staged)
+                    session.commit();
+                else
+                    session.rollback();
+                return true;
+            },
+            [chain, run, status](SqliteWorkResult work) {
+                if (*status != QuarantineStatus::staged &&
+                    *status != QuarantineStatus::exact_replay) {
+                    chain->finish({*status == QuarantineStatus::quarantine_full
+                                       ? Status::quarantine_full
+                                       : Status::conflict},
+                                  std::move(work));
+                    return;
+                }
+                next_slot(chain, run);
+            });
+        return;
+    }
+    PhaseInput receipt{request.source, item.key};
+    receipt.slot = slot;
+    receipt.slot_evidence = run->qualified.slot_evidence.value(index);
+    run_item_units(chain, item, std::move(receipt), std::nullopt, false,
+                   [chain, run, accepted](IntakeResult result, IntakeTerminal terminal) {
+                       if (!accepted(result.status)) {
+                           chain->finish(result, std::move(terminal));
+                           return;
+                       }
+                       next_slot(chain, run);
+                   });
+}
+
+void page_route(const ChainPtr &chain, Page page) {
+    auto facts = std::make_shared<PageFacts>();
+    chain->turn(
+        [chain, page, facts](SqliteWorkContext context) -> QVariant {
+            const auto session = context.begin();
+            const auto &scope = chain->selection.scope;
+            facts->source = read_source(session, scope);
+            auto args = scope_values(scope);
+            args.append(page.request.operation);
+            const auto rows = session.execute(
+                {"SELECT revision,intent,gap_ref,next_ordinal,continuation,epoch,policy_revision "
+                 "FROM main.subathon_intake_operations WHERE installation=? AND provider=? AND "
+                 "account=? AND stream=? AND operation_ref=?",
+                 args});
+            if (!facts->source || facts->source->fence != chain->selection.fence ||
+                rows.size() != 1) {
+                facts->refusal = Status::stale;
+            } else {
+                const auto &r = rows.front();
+                facts->operation_revision = r[0].toLongLong();
+                facts->intent_bytes = r[1].toByteArray();
+                facts->intent = decode_intent(facts->intent_bytes);
+                if (!r[2].isNull())
+                    facts->gap = r[2].toByteArray();
+                facts->next_ordinal = r[3].toLongLong();
+                if (!r[4].isNull())
+                    facts->continuation =
+                        r[4].toByteArray().isNull() ? QByteArray("", 0) : r[4].toByteArray();
+                if (!facts->intent)
+                    facts->refusal = Status::unproved;
+                if (facts->gap) {
+                    auto gap = scope_values(scope);
+                    gap.append({r[5], *facts->gap, r[6]});
+                    const auto revision = session.execute(
+                        {"SELECT revision FROM main.subathon_intake_gaps WHERE installation=? AND "
+                         "provider=? AND account=? AND stream=? AND epoch=? AND gap_ref=? AND "
+                         "policy_revision=?",
+                         gap});
+                    if (revision.size() == 1)
+                        facts->gap_revision = revision.front().front().toLongLong();
+                }
+                if (page.request.ordinal < facts->next_ordinal) {
+                    auto key = scope_values(scope);
+                    key.append({page.request.operation, page.request.ordinal});
+                    const auto retained = session.execute(
+                        {"SELECT p.page FROM main.subathon_intake_pages p JOIN "
+                         "main.subathon_intake_operations o USING(installation,operation_ref) "
+                         "WHERE o.installation=? AND o.provider=? AND o.account=? AND o.stream=? "
+                         "AND o.operation_ref=? AND p.ordinal=?",
+                         key});
+                    if (retained.size() == 1)
+                        facts->retained_page = retained.front().front().toByteArray();
+                }
+            }
+            session.commit();
+            return true;
+        },
+        [chain, page, facts](SqliteWorkResult work) {
+            if (facts->refusal != Status::committed) {
+                chain->finish({facts->refusal}, std::move(work));
+                return;
+            }
+            chain->later([chain, page, facts] {
+                const auto &selection = chain->selection;
+                const auto &source = *facts->source;
+                const auto *profile =
+                    current_profile(chain, selection.scope, source.fence.generation);
+                if (!profile) {
+                    chain->refuse(Status::stale);
+                    return;
+                }
+                const auto &intent = *facts->intent;
+                const bool importing = intent.purpose == HistoryPurpose::import;
+                // Rebind from the authorized source and operation; the command is an echo.
+                AdmittedHistoryRequest binding{
+                    {{selection.scope, source.fence, selection.profile},
+                     page.request.operation,
+                     facts->next_ordinal,
+                     facts->continuation,
+                     importing ? std::nullopt : source.frontier,
+                     intent.interval,
+                     intent.upper,
+                     importing ? std::optional{intent.start} : std::nullopt},
+                    intent.purpose,
+                    source.cursor,
+                    facts->intent_bytes,
+                    facts->gap,
+                    facts->operation_revision,
+                    facts->gap_revision,
+                    profile->snapshot->registry_revision};
+                if (facts->retained_page) {
+                    // An earlier page replays only against its retained qualification.
+                    auto original = binding;
+                    original.request = page.request;
+                    original.operation_revision -= facts->next_ordinal - page.request.ordinal;
+                    auto current = original;
+                    current.request.source.fence = source.fence;
+                    const auto replay =
+                        reconstruct_history_page(chain->owner.writer, chain->owner.inputs, *profile,
+                                                 {original, current, *facts->retained_page, {}});
+                    chain->finish({replay.status == Status::committed ? Status::exact_replay
+                                                                      : replay.status});
+                    return;
+                }
+                auto run = std::make_shared<PageRun>(PageRun{page, binding, {}, 0});
+                run->qualified =
+                    qualify_history_page(chain->owner.writer, chain->owner.inputs, *profile,
+                                         binding, {page, intent.purpose, facts->gap});
+                if (run->qualified.status != Status::committed || !run->qualified.qualified) {
+                    chain->refuse(run->qualified.status);
+                    return;
+                }
+                const auto bound = bind_history_page(chain->owner.writer, chain->owner.inputs,
+                                                     *run->qualified.qualified);
+                if (bound.status != Status::committed && bound.status != Status::exact_replay) {
+                    chain->refuse(bound.status);
+                    return;
+                }
+                run->next = bound.prefix.value_or(0);
+                next_slot(chain, run);
+            });
+        });
+}
+
+// --- Handoff and legacy adoption (#780 commit_history_handoff, 175 A F4). ---------------
+
+struct Side {
+    Scope scope;
+    SourceRow source;
+    QByteArray successor;
+    const HistoryProfile *profile{};
+    CutRequest request;
+};
+
+struct TransitionFacts {
+    Status refusal{Status::committed};
+    QList<std::optional<SourceRow>> sources;
+    qint64 policy_head{};
+};
+
+void transition_route(const ChainPtr &chain, Baseline transition) {
+    const bool legacy = transition.purpose == CutPurpose::legacy_adoption;
+    if (!legacy && (transition.purpose != CutPurpose::new_only_handoff || !transition.previous)) {
+        chain->refuse(Status::invalid_input);
+        return;
+    }
+    // Side 0 is the old (or adopted) source, side 1 the handoff target.
+    QList<Scope> scopes{legacy ? chain->selection.scope : transition.previous->scope};
+    if (!legacy)
+        scopes.append(chain->selection.scope);
+    auto facts = std::make_shared<TransitionFacts>();
+    chain->turn(
+        [chain, scopes, facts](SqliteWorkContext context) -> QVariant {
+            const auto session = context.begin();
+            for (const auto &scope : scopes)
+                facts->sources.append(read_source(session, scope));
+            const auto rows = session.execute(
+                {"SELECT max(revision) FROM main.subathon_intake_policies WHERE installation=?",
+                 {chain->selection.scope.installation}});
+            facts->policy_head = rows.isEmpty() ? 0 : rows.front().front().toLongLong();
+            session.commit();
+            return true;
+        },
+        [chain, transition, scopes, facts, legacy](SqliteWorkResult work) {
+            // Each selection echo must match its side's actual retained head.
+            const auto &target = facts->sources.back();
+            if (!target || target->fence != chain->selection.fence ||
+                (!legacy && (!facts->sources.front() ||
+                             facts->sources.front()->fence != transition.previous->fence))) {
+                chain->finish({Status::stale}, std::move(work));
+                return;
+            }
+            chain->later([chain, transition, scopes, facts, legacy] {
+                QList<Side> sides;
+                for (qsizetype i = 0; i < scopes.size(); ++i) {
+                    const auto &source = *facts->sources[i];
+                    const auto successor = chain->owner.successor
+                                               ? chain->owner.successor(scopes[i], source.fence)
+                                               : std::nullopt;
+                    if (!successor) {
+                        chain->refuse(Status::unproved);
+                        return;
+                    }
+                    const Fence next{source.fence.epoch + 1, source.fence.revision + 1,
+                                     facts->policy_head + 1, *successor};
+                    const auto *profile = current_profile(chain, scopes[i], *successor);
+                    if (!profile) {
+                        chain->refuse(Status::stale);
+                        return;
+                    }
+                    sides.append({scopes[i],
+                                  source,
+                                  *successor,
+                                  profile,
+                                  {{scopes[i], next, chain->selection.profile},
+                                   transition.purpose,
+                                   source.frontier}});
+                }
+                // Candidate echoes come from one observation of each side's own adapter;
+                // #780 observes again and qualifies its own invocations.
+                QList<CutObservation> echoes;
+                QList<ObservedCut> observed;
+                for (const auto &side : sides) {
+                    auto &adapter = side.profile->snapshot->history;
+                    auto cut = adapter.observe_cut(side.request);
+                    if (const auto *failure = std::get_if<HistoryFailure>(&cut)) {
+                        chain->refuse(cut_failure(*failure));
+                        return;
+                    }
+                    echoes.append(std::get<CutObservation>(cut));
+                    observed.append({side.profile->cut_invocations + 1, &adapter, echoes.back()});
+                }
+                const auto &validators = chain->owner.handoff;
+                const auto old =
+                    validators.old_side ? validators.old_side(observed.front()) : std::nullopt;
+                std::optional<NewSide> incoming;
+                if (!legacy && old && validators.new_side)
+                    incoming = validators.new_side(observed.back());
+                const auto proof = old && validators.relation && (legacy || incoming)
+                                       ? validators.relation(*old, incoming)
+                                       : std::nullopt;
+                if (!proof || proof->isEmpty()) {
+                    chain->refuse(Status::unproved);
+                    return;
+                }
+                const auto &configuration = chain->owner.startup.configuration;
+                const auto mode = transition.mode == CatchUpMode::review ? "review"
+                                  : transition.mode == CatchUpMode::automatic
+                                      ? "automatic"
+                                      : "record_without_credit";
+                const auto frame = [](const QByteArray &bytes) {
+                    const auto size = qToBigEndian(quint32(bytes.size()));
+                    return QByteArray(reinterpret_cast<const char *>(&size), sizeof(size)) + bytes;
+                };
+                const auto purpose = legacy ? SourcePurpose::adoption : SourcePurpose::handoff;
+                const auto history_ref = [&](const Side &side) {
+                    return QByteArray(legacy ? "adoption:" : "handoff:") + side.successor;
+                };
+                const auto &old_side = sides.front();
+                SourceChange change{old_side.scope,
+                                    old_side.source.fence,
+                                    old_side.successor,
+                                    frame(mode) + frame(configuration.revision) +
+                                        frame(retained_authority),
+                                    transition.members,
+                                    cut_document(echoes.front()),
+                                    history_ref(old_side),
+                                    retained_authority,
+                                    old_side.source.cursor,
+                                    *proof,
+                                    purpose,
+                                    facts->policy_head};
+                QList<const HistoryProfile *> profiles{old_side.profile};
+                AdmittedHandoff admitted{
+                    {}, {old_side.request}, {old_side.source.cut.value_or(QByteArray{})}};
+                if (!legacy) {
+                    const auto &next = sides.back();
+                    change.affected_sources.append({next.scope, next.source.fence, next.successor,
+                                                    cut_document(echoes.back()), history_ref(next),
+                                                    retained_authority, next.source.cursor, *proof,
+                                                    purpose});
+                    profiles.append(next.profile);
+                    admitted.selected.append(next.request);
+                    admitted.prior_cuts.append(next.source.cut.value_or(QByteArray{}));
+                }
+                admitted.change = std::move(change);
+                const auto outcome =
+                    commit_history_handoff(chain->owner.writer, chain->owner.inputs, profiles,
+                                           admitted, echoes, validators);
+                if (outcome.work && !acknowledged(*outcome.work)) {
+                    chain->stop(*outcome.work);
+                    return;
+                }
+                std::optional<IntakeTerminal> terminal;
+                if (outcome.work)
+                    terminal = *outcome.work;
+                chain->finish({outcome.status}, std::move(terminal));
+            });
+        });
+}
+} // namespace
+
+void run_history(const ChainPtr &chain, BeginHistory begin) {
+    if (begin.purpose == HistoryPurpose::import) {
+        run_import(chain, std::move(begin));
+        return;
+    }
+    // PLACEHOLDER (288.12): BeginGapCatchUp waits for setup step 4's gap-upper fixture fix.
+    chain->refuse(Status::unavailable);
+}
+
+void run_gap(const ChainPtr &chain, OpenGap) {
+    // PLACEHOLDER (288.12): OpenGap waits for setup step 4's gap-upper fixture fix.
+    chain->refuse(Status::unavailable);
+}
+
+void run_page(const ChainPtr &chain, Page page) { page_route(chain, std::move(page)); }
+void run_transition(const ChainPtr &chain, Baseline transition) {
+    transition_route(chain, std::move(transition));
+}
+
+} // namespace owner
+} // namespace subathon::server::connector_intake
