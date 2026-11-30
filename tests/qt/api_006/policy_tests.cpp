@@ -907,7 +907,7 @@ class Api006PolicyTests final : public QObject {
             require(original.projection.has_value(), "Old original has the retained capture");
             auto next = source.scope;
             next.account = "B";
-            const auto target = f.enroll(next); // F4: B's read-back head after #815 enrollment
+            const auto target = f.enroll(next);   // F4: B's read-back head after #815 enrollment
             const auto previous = live_source(f); // A re-read after enrollment (#815 :42)
             const auto facts = storage::protected_data(f.store.db);
             intake::Baseline handoff{
