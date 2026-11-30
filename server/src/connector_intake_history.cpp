@@ -468,18 +468,26 @@ void next_slot(const ChainPtr &chain, std::shared_ptr<PageRun> run) {
                      "WHERE o.installation=? AND o.provider=? AND o.account=? AND o.stream=? "
                      "AND o.operation_ref=? AND p.ordinal=?",
                      args});
+                // A resumed slot keeps its retained arrival instead of sampling again.
+                auto key = scope_values(binding.request.source.scope);
+                key.append(item.key);
+                const auto retained = session.execute(
+                    {"SELECT arrival_ms FROM main.subathon_intake_entries WHERE installation=? "
+                     "AND provider=? AND account=? AND stream=? AND intake_ref=?",
+                     key});
+                const auto arrived =
+                    retained.size() == 1 ? retained.front().front().toLongLong() : arrival;
                 if (rows.size() == 1)
                     *status = stage_quarantine(
                         session,
                         {binding.request.source.scope, item.key, item.normalized, "unidentified",
-                         arrival, binding.request.source.fence,
+                         arrived, binding.request.source.fence,
                          QuarantinePageSlot{slot, binding.operation_revision, binding.gap_revision,
                                             binding.request.continuation.value_or(QByteArray{}),
                                             rows.front().front().toByteArray()}});
-                if (*status == QuarantineStatus::staged)
-                    session.commit();
-                else
-                    session.rollback();
+                // A staged slot commits; a replay or a refusal before any write ends as an
+                // acknowledged read-only turn.
+                session.commit();
                 return true;
             },
             [chain, run, status, access](SqliteWorkResult work) {

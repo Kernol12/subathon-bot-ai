@@ -482,12 +482,16 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
     // A retry or conflicting attempt, or an audit-only entry, settles as observed only.
     if (input.admission == IntakeAdmission::audit_only ||
         entry.disposition != core::ReceiptDisposition::created) {
-        if (!stage(IntakeDisposition::observed_only))
+        const auto staged = stage_intake_disposition(session, input, entry.attempt,
+                                                     IntakeDisposition::observed_only);
+        if (staged != HistoryStatus::staged && staged != HistoryStatus::exact_replay)
             return aborted(session, Status::conflict);
+        // An already settled entry replays exactly; a fresh settlement reports its class.
         const auto status =
-            entry.disposition == core::ReceiptDisposition::conflict ? Status::conflict
-            : entry.disposition == core::ReceiptDisposition::retry  ? Status::exact_replay
-                                                                    : Status::held;
+            staged == HistoryStatus::exact_replay                     ? Status::exact_replay
+            : entry.disposition == core::ReceiptDisposition::conflict ? Status::conflict
+            : entry.disposition == core::ReceiptDisposition::retry    ? Status::exact_replay
+                                                                      : Status::held;
         return finish({status, entry.attempt});
     }
     const auto capture = decode_capture(input.capture);
@@ -569,7 +573,10 @@ IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
 
     const auto ref = plan_ref(input.scope, input.intake_ref);
     const SqliteApplicationPlanStore plans(session);
-    if (!plans.find(ref)) {
+    // A retained plan replays exactly; resumed application still uses its command.
+    if (plans.find(ref))
+        result.status = Status::exact_replay;
+    else {
         const auto event = ref + "/event";
         const core::CapturedPlanRevision initial{1,
                                                  {},
@@ -714,11 +721,19 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
     selected.captured.reset();
     receipt.received = item;
     chain->turn(unit(Phase::receipt, receipt), [=](SqliteWorkResult receipt_work) {
-        if (state->result.status != Status::committed) {
+        // An exact receipt replay continues from the retained receipt and capture, so an
+        // interrupted item resumes its first unfinished unit (V288I-2).
+        const bool replayed = state->result.status == Status::exact_replay;
+        if (state->result.status != Status::committed && !replayed) {
             done(state->result, std::move(receipt_work));
             return;
         }
         const auto attempt = state->result.attempt;
+        const auto done_item = [done, replayed](IntakeResult result, IntakeTerminal terminal) {
+            if (replayed && result.status == Status::linked)
+                result.status = Status::exact_replay;
+            done(std::move(result), std::move(terminal));
+        };
         chain->turn(unit(Phase::evidence, selected), [=](SqliteWorkResult evidence_work) {
             auto result = state->result;
             if (aggregate && result.status == Status::held) {
@@ -729,17 +744,18 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
                     result.status = result.aggregate_delta ? Status::committed : Status::unproved;
                 }
             }
-            const bool created = result.contribution && (result.status == Status::committed ||
-                                                         result.status == Status::pending_review ||
-                                                         result.status == Status::record_only);
+            const bool created =
+                result.contribution &&
+                (result.status == Status::committed || result.status == Status::pending_review ||
+                 result.status == Status::record_only || result.status == Status::exact_replay);
             if (!created) {
-                done(result, std::move(evidence_work));
+                done_item(result, std::move(evidence_work));
                 return;
             }
             chain->turn(unit(Phase::capture, selected), [=](SqliteWorkResult capture_work) {
                 const auto captured = state->result;
                 if (!state->command) {
-                    done(captured, std::move(capture_work));
+                    done_item(captured, std::move(capture_work));
                     return;
                 }
                 chain->apply(*state->command, [=](ApplicationServiceCompletion completion) {
@@ -760,7 +776,7 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
                     default:
                         break; // The intake stays committed without an award.
                     }
-                    done(applied, std::move(completion));
+                    done_item(applied, std::move(completion));
                 });
             });
         });
