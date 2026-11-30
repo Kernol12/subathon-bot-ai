@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tests-stage stubs for the successor catalog seam (contract r5 §2), compiled only
-// into the STORAGE-035 test runners. The implementation deletes this file. Each stub
-// answers with a typed not-implemented value, so every row's red names its stub.
+// Tests-stage stubs for the successor seam (contract r5 §2), compiled only into the STORAGE-035
+// runners and deleted by the implementation. Each answers not-implemented and names its stub.
 #include "sqlite_successor_catalog.hpp"
 
 #include <stdexcept>

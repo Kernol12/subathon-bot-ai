@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// Shared STORAGE-035 (#943) test support: the testing friend, owned variant lists,
-// the shipped-list gate (contract r5 L7: E01 here, E37 in the fixture executable)
-// and the admission-refusal oracle of §10.
+// Shared STORAGE-035 (#943) support: the testing friend, owned variant lists, the L7
+// shipped-list gate (E01 here, E37 in the fixture executable) and the §10 refusal oracle.
 #include "../storage_003/protected_predecessor_fixture.hpp"
 #include "owner_checks.hpp"
 #include "sqlite_successor_catalog.hpp"
@@ -133,6 +132,24 @@ inline SqlRows history(SqliteWriter &writer) {
     return rows;
 }
 
+inline QByteArray literal(std::string_view text) {
+    return QByteArray(text.data(), static_cast<qsizetype>(text.size()));
+}
+inline QString text(std::string_view value) {
+    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+}
+
+// A sealed step or entry as a MigrationStep: statements and projection as stored.
+inline MigrationStep to_step(const sd::V23StepData &data) {
+    MigrationStep step{data.version, text(data.id), {}, {}};
+    for (const auto statement : data.statements)
+        step.sql.append(text(statement));
+    for (const auto &o : data.projection)
+        step.expected_schema.append({text(o.type), text(o.name), text(o.table_name),
+                                     o.sql ? std::optional{text(*o.sql)} : std::nullopt});
+    return step;
+}
+
 inline bool canonical_less(const sd::V23SchemaObject &a, const sd::V23SchemaObject &b) {
     const auto key = [](const sd::V23SchemaObject &o) {
         return std::tuple{o.type, o.name, o.table_name, std::string_view(o.sql ? "1" : "0"),
@@ -179,8 +196,11 @@ class VariantList final {
     std::vector<sd::SuccessorEntry> entries_;
 };
 
-inline QByteArray literal(std::string_view text) {
-    return QByteArray(text.data(), static_cast<qsizetype>(text.size()));
+// 943.6 pattern, passing on main: each entry hashes to its literal through the shipped payload.
+inline void require_literal_digests(const VariantList &list) {
+    for (const auto &entry : list.catalog.entries)
+        require(migration_content_sha256(to_step(entry)).toHex() == literal(entry.step_sha256_hex),
+                QString("Variant entry v%1 hashes to its literal digest").arg(entry.version));
 }
 
 inline bool same(const MigrationLimits &a, const MigrationLimits &b) {

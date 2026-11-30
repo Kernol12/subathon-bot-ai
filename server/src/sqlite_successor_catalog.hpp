@@ -28,7 +28,8 @@ struct SuccessorCatalog {
     std::span<const SuccessorEntry> entries;
     SealedSuccessorLimits sealed;
 };
-// Sealed literals only (sqlite_successor_entries.cpp). Each step appends one entry, re-sealed.
+// Sealed literals only (sqlite_successor_entries.cpp). A step appends one entry and re-seals
+// `sealed`.
 [[nodiscard]] const SuccessorCatalog &sqlite_successor_catalog() noexcept;
 // Defined in sqlite_successor_entries.cpp next to the literals (L4); compile runs it first.
 [[nodiscard]] bool check_successor_literals(const SuccessorCatalog &) noexcept;
@@ -39,7 +40,7 @@ struct CompiledSuccessorCatalog {
     MigrationLimits limits;       // computed, equal to sealed.migration
     SuccessorAllowance allowance; // computed, equal to sealed.allowance, within the caps
 };
-// Pure. Tests call it with variant lists (E02-E05).
+// Pure. Tests call it with variant lists (E02–E05).
 [[nodiscard]] std::variant<CompiledSuccessorCatalog, MigrationReason>
 compile_successor_catalog(const SuccessorCatalog &);
 // compile_successor_catalog(sqlite_successor_catalog()), once at first use, like compiled_v23().
@@ -49,7 +50,8 @@ compiled_successor_catalog();
 // Production entry: {invalid_options, resource_limit} before any other check, fence or SQL.
 [[nodiscard]] MigrationAdmission enqueue_successor_advance(SqliteWriter &, V23Cancellation,
                                                            SqliteMigrationRunner::Completion);
-// Remaining session counters, read like IntakeRecoveryWriterAccess::remaining, plus the width.
+// Remaining session counters, read like IntakeRecoveryWriterAccess::remaining, plus the session
+// width.
 struct SuccessorMeterReading {
     qsizetype statements, bindings, rows, values, statement_utf8_bytes;
 };
@@ -61,7 +63,8 @@ class SuccessorAdvanceAccess final { // the only real admission; reached from te
     enqueue(SqliteWriter &, V23Cancellation, SqliteMigrationRunner::Completion,
             std::function<void(SuccessorMeterReading)> at_before_commit = {},
             std::function<void()> after_commit = {}); // throws → E39
-    // Consumed {attempts, sql bytes, rows, cells, value bytes} of the last open() recognition.
+    // Consumed {attempts, sql bytes, rows, cells, value bytes} of the writer's last open()
+    // recognition.
     static std::array<qsizetype, 5> recognition_charge(const SqliteWriter &);
     friend class testing::SuccessorAdvanceFixture;
 };

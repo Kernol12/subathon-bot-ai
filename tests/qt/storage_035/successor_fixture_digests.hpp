@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// Data only (contract r5 §8 B4): the two fixture entries' identities. The fixture
-// list (successor_fixture_entries.inc) includes this header; the suite reads it for
-// E16 and E34 without compiling the list. Digests and prefixes are derived by the
-// test author's script from the shipped v1-v23 literals (B5), never by a run.
+// Data only (contract r5 §8 B4): the fixture entries' identities, included by the fixture list
+// (successor_fixture_entries.inc) and read by the suite (E16, E34). Script-derived (B5).
 namespace storage_035_fixture {
 
 inline constexpr auto fixture_a_id = "fixture-successor-a-v1";

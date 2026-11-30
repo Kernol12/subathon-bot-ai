@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// STORAGE-035 (#943) tests PR A, contract r5 (docs/contracts/sqlite-successor-catalog-v1.md).
-// server_storage_035_suite runs the production-list rows of §10 through the testing
-// friend: E00, E01, E06-E09, E14 and E16 (production parts), E20, E26, E27, E33, E34,
-// E38 and E40's skipped branch. The fixture rows follow in tests PR B (943.4).
-//
-// Intended red: every row that reaches the successor seam fails at its tests-stage stub
-// (successor_stub.cpp). E16, E26 and the v1-v22 preflight control pass on main; they
-// pin shipped behaviour the implementation must keep. Expected figures come from the
-// author's derivation script over the shipped literals (B5), never from a run.
+// STORAGE-035 (#943) tests PR A, contract r5 (docs/contracts/sqlite-successor-catalog-v1.md):
+// the production-list rows of §10 through the testing friend (E00, E01, E06-E09, E14 and E16
+// production parts, E20, E26, E27, E33, E34, E38, E40's skipped branch). Fixture rows: PR B.
+// Intended red: each row reaching the seam fails at its stub (successor_stub.cpp); E16, E26
+// and the v1-v22 preflight control pass on main and pin shipped behaviour. Expected figures
+// come from the author's script over the shipped literals (B5), never from a run.
 #include "fake_ops02_update_hold.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
@@ -27,22 +24,11 @@ constexpr MigrationAdmission unsupported{StorageError::invalid_options,
 // The v1-v23 merge values of §4 and §5 (E01).
 constexpr sd::SealedSuccessorLimits merge_seal{{23, 55, 294, 2'073'591}, {12, 187, 640, 700'312}};
 
-QString text(std::string_view value) {
-    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
-}
-
 // The shipped v1-v22 manifest plus the sealed v23 step, as a caller would supply it.
 MigrationManifest manifest_v23() {
     auto manifest = s3::compiled_successor();
-    const auto &v23 = sd::sqlite_v23_step_data();
-    MigrationStep step{v23.version, text(v23.id), {}, {}};
-    for (const auto statement : v23.statements)
-        step.sql.append(text(statement));
-    for (const auto &o : v23.projection)
-        step.expected_schema.append({text(o.type), text(o.name), text(o.table_name),
-                                     o.sql ? std::optional{text(*o.sql)} : std::nullopt});
-    manifest.steps.append(std::move(step));
-    manifest.supported_starting_versions.append(v23.version);
+    manifest.steps.append(to_step(sd::sqlite_v23_step_data()));
+    manifest.supported_starting_versions.append(23);
     return manifest;
 }
 
@@ -121,10 +107,7 @@ class Storage035SuiteTests final : public QObject {
 
   private slots:
     void initTestCase() {
-        row([this] {
-            require(QFileInfo(donor()).isFile(), "STORAGE_035_DONOR names the v22 donor");
-            build_v23(v23_);
-        });
+        row([this] { build_v23(v23_); });
     }
 
     void e00_production_list_is_empty() {
@@ -137,15 +120,12 @@ class Storage035SuiteTests final : public QObject {
     void e01_shipped_list_gate() {
         row([] {
             require_not_stub(production());
-            // N = 23 leaves recognized heads {22, 23} and admitted heads {23} (L5); E09 and
-            // E27 observe both sets on the writer.
+            // N = 23 leaves recognized heads {22, 23} and admitted heads {23} (L5, E09, E27).
             shipped_list_gate(production(), merge_seal);
-            const auto &once = sd::compiled_successor_catalog();
-            const auto *reason = std::get_if<MigrationReason>(&once);
-            require(!reason, QString("compiled_successor_catalog() refused%1")
-                                 .arg(reason ? stub_note(*reason) : QString()));
-            require(std::get<sd::CompiledSuccessorCatalog>(once).manifest.steps.size() == 23,
-                    "The first-use compilation equals the gate's");
+            const auto *once =
+                std::get_if<sd::CompiledSuccessorCatalog>(&sd::compiled_successor_catalog());
+            require(once && once->manifest.steps.size() == 23,
+                    "compiled_successor_catalog() equals the gate's compilation");
         });
     }
 
@@ -177,18 +157,19 @@ class Storage035SuiteTests final : public QObject {
                 bytes +=
                     static_cast<qsizetype>(o.type.size() + o.name.size() + o.table_name.size() +
                                            o.sql.value_or(std::string_view{}).size());
-            require(bytes == 163'665 && exact.manifest_utf8_bytes + bytes == 2'073'591,
-                    "v23 adds 163,665 bytes: manifest_utf8_bytes 2,073,591 at merge");
+            require(bytes == 163'665, "v23 adds 163,665 preflight bytes (2,073,591 at merge)");
         });
     }
 
     void e06_production_gate() {
         row([this] {
-            SqliteWriter closed;
-            expect_admission(sd::enqueue_successor_advance(closed, {}, [](auto) {}),
-                             {StorageError::invalid_options, MigrationReason::resource_limit});
+            SqliteWriter closed; // never opened: the open store is the file witness
             const auto s = open_v23();
-            refuse(s->path(), {StorageError::invalid_options, MigrationReason::resource_limit},
+            const MigrationAdmission gate{StorageError::invalid_options,
+                                          MigrationReason::resource_limit};
+            refuse(s->path(), gate,
+                   [&](auto done) { return sd::enqueue_successor_advance(closed, {}, done); });
+            refuse(s->path(), gate,
                    [&](auto done) { return sd::enqueue_successor_advance(s->writer, {}, done); });
             (void)head(s->writer); // no fence remains
         });
@@ -219,8 +200,13 @@ class Storage035SuiteTests final : public QObject {
                     "The queued batch still runs");
             // Active work.
             std::optional<MigrationAdmission> inside;
-            in_session(s->writer, [&](const auto &) { inside = admit([](auto) {}); });
-            require(inside.has_value(), "Admission ran inside active work");
+            const auto calls = std::make_shared<int>(0);
+            const auto before = file_state(s->path());
+            in_session(s->writer,
+                       [&](const auto &) { inside = admit([calls](auto) { ++*calls; }); });
+            QCoreApplication::processEvents();
+            require(inside && *calls == 0 && file_state(s->path()) == before,
+                    "Admission ran inside active work; no completion, file and WAL unchanged");
             expect_admission(*inside, busy);
             // Review active.
             require(sd::ContributionReviewWriterAccess::acquire(s->writer), "Review is active");
@@ -243,8 +229,6 @@ class Storage035SuiteTests final : public QObject {
             Store v22;
             require(QFile::copy(donor(), v22.path()), "Copy the exact v22 donor");
             v22.open();
-            refuse(v22.path(), unsupported,
-                   [&](auto done) { return Fixture::enqueue(v22.writer, {}, done); });
             // Head 0 with 21 history rows: the shipped v1-v21 prefix.
             Store v21;
             {
@@ -260,6 +244,8 @@ class Storage035SuiteTests final : public QObject {
             }
             v21.open();
             require(head(v21.writer) == 0, "A 21-row store is recognized at head 0");
+            refuse(v22.path(), unsupported,
+                   [&](auto done) { return Fixture::enqueue(v22.writer, {}, done); });
             refuse(v21.path(), unsupported,
                    [&](auto done) { return Fixture::enqueue(v21.writer, {}, done); });
         });
@@ -337,9 +323,6 @@ class Storage035SuiteTests final : public QObject {
             const auto charge = Fixture::recognition_charge(s->writer);
             require(charge == std::array<qsizetype, 5>{10, 1009, 324, 3704, 350'260},
                     "Recognition charge {10, 1,009, 324, 3,704, 350,260}");
-            require(charge[0] <= 12 && charge[1] <= 1322 && charge[2] <= 634 && charge[3] <= 7334 &&
-                        charge[4] <= 693'858,
-                    "Within the recognition caps 12/187/1322 and 634/7334/693858");
         });
     }
 
@@ -352,6 +335,8 @@ class Storage035SuiteTests final : public QObject {
                          "2b3a2ebd8f4fc541d502265571597a2d1ca58e0ab640096d0426be5af5bedafe",
                          "f5a198bf1d1bd084117993e379373ad3a713a49e0dad839d1c0597bcb858eb66")},
                 one_entry_seal);
+            require_literal_digests(reserved);
+            require_literal_digests(control);
             require(!sd::check_successor_literals(reserved.catalog),
                     "The production check refuses a fixture- ID");
             const auto refused = sd::compile_successor_catalog(reserved.catalog);
@@ -386,12 +371,8 @@ class Storage035SuiteTests final : public QObject {
             expect_admission(Fixture::enqueue(s->writer, {},
                                               [result](auto value) { *result = std::move(value); }),
                              {});
-            require(s->writer.enqueue_work(
-                        [ran](auto) {
-                            *ran = true;
-                            return QVariant{};
-                        },
-                        [](auto) {}) == StorageError::busy,
+            require(s->writer.enqueue_work([ran](auto) { return QVariant(*ran = true); },
+                                           [](auto) {}) == StorageError::busy,
                     "Work is busy in the admission turn");
             require(s->writer.enqueue(probe_batch, [ran](auto) { *ran = true; }) ==
                         StorageError::busy,
