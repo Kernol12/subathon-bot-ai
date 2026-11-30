@@ -1123,7 +1123,9 @@ core::ReceiptIdentity internal(std::string_view ns, const std::string &root,
 } // namespace
 
 namespace {
-// #941 R1: open() recognizes head vN, governing, and a governed batch commits. A forged vN row
+// #941 R1: open() recognizes head vN, governing: a governed batch commits, and a batch writing
+// migration history is refused invalid_batch, which only a governing writer refuses (#943 E16;
+// allowed_governing_sql, sqlite_writer.cpp:327-343, applied only when governing). A forged vN row
 // (fixture ID, wrong digest) is refused by recognition: catalog_mismatch (#943 E10, §7.6).
 void RulesChainState::c15UpgradeR1WriterRecognizesVn() {
     Scenario s;
@@ -1143,6 +1145,13 @@ void RulesChainState::c15UpgradeR1WriterRecognizesVn() {
     QVERIFY(!v22 && !v23);
     (void)s3::owner_pragmas(*s.writer, {{"INSERT INTO rules007_jobs(job) VALUES (X'52')", {}}});
     QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs WHERE job=X'52'"), qint64(1));
+    QVERIFY(s.writer->enqueue({{"INSERT INTO main.subathon_migration_history(version,migration_id,"
+                                "content_sha256) VALUES (25,'fixture-rule-chain-above-v1',"
+                                "zeroblob(32))",
+                                {}}},
+                              [](auto) {}) == StorageError::invalid_batch);
+    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_migration_history WHERE version>24"),
+             qint64(0));
     QVERIFY(successor_refuses(
         stopped_copy(s, ".forged",
                      "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
