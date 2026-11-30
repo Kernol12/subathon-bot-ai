@@ -230,6 +230,21 @@ const HistoryProfile *current_profile(const ChainPtr &chain, const Scope &scope,
                : nullptr;
 }
 
+// Current authority, rechecked inside each readback turn before any read (175 A L90-91).
+Status readback_authority(const ChainPtr &chain, Action action, const Scope &scope) {
+    if (!chain->owner.inputs.current_authority)
+        return Status::unavailable;
+    switch (chain->owner.inputs.current_authority(action, scope)) {
+    case Authorization::allowed:
+        return Status::committed;
+    case Authorization::denied:
+        return Status::denied;
+    case Authorization::unavailable:
+        break;
+    }
+    return Status::unavailable;
+}
+
 // --- Explicit import (r3 L48, 175 A F1). -------------------------------------------------
 
 struct ImportFacts {
@@ -244,10 +259,13 @@ void run_import(const ChainPtr &chain, BeginHistory begin) {
         [chain, begin, facts](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
             const auto &scope = chain->selection.scope;
-            facts->source = read_source(session, scope);
-            if (!facts->source || facts->source->fence != chain->selection.fence) {
+            facts->refusal = readback_authority(chain, Action::import, scope);
+            if (facts->refusal == Status::committed)
+                facts->source = read_source(session, scope);
+            if (facts->refusal == Status::committed &&
+                (!facts->source || facts->source->fence != chain->selection.fence)) {
                 facts->refusal = Status::stale;
-            } else {
+            } else if (facts->refusal == Status::committed) {
                 // One installation-wide operation key (r3 S7).
                 const auto rows = session.execute(
                     {"SELECT provider,account,stream,purpose,intent FROM "
@@ -403,11 +421,18 @@ void next_slot(const ChainPtr &chain, std::shared_ptr<PageRun> run) {
     };
     if (!item.identifier) {
         auto status = std::make_shared<QuarantineStatus>(QuarantineStatus::stale);
+        auto access = std::make_shared<Status>(Status::committed);
         auto arrival = chain->owner.inputs.capture(item).arrival.server_timestamp_utc_ms;
         chain->turn(
-            [chain, run, slot, item, status, arrival](SqliteWorkContext context) -> QVariant {
+            [chain, run, slot, item, status, access,
+             arrival](SqliteWorkContext context) -> QVariant {
                 const auto session = context.begin();
                 const auto &binding = run->binding;
+                *access = readback_authority(chain, Action::page, binding.request.source.scope);
+                if (*access != Status::committed) {
+                    session.commit();
+                    return true;
+                }
                 auto args = scope_values(binding.request.source.scope);
                 args.append({binding.request.operation, binding.request.ordinal});
                 const auto rows = session.execute(
@@ -430,7 +455,11 @@ void next_slot(const ChainPtr &chain, std::shared_ptr<PageRun> run) {
                     session.rollback();
                 return true;
             },
-            [chain, run, status](SqliteWorkResult work) {
+            [chain, run, status, access](SqliteWorkResult work) {
+                if (*access != Status::committed) {
+                    chain->finish({*access}, std::move(work));
+                    return;
+                }
                 if (*status != QuarantineStatus::staged &&
                     *status != QuarantineStatus::exact_replay) {
                     chain->finish({*status == QuarantineStatus::quarantine_full
@@ -462,6 +491,11 @@ void page_route(const ChainPtr &chain, Page page) {
         [chain, page, facts](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
             const auto &scope = chain->selection.scope;
+            facts->refusal = readback_authority(chain, Action::page, scope);
+            if (facts->refusal != Status::committed) {
+                session.commit();
+                return true;
+            }
             facts->source = read_source(session, scope);
             auto args = scope_values(scope);
             args.append(page.request.operation);
@@ -614,6 +648,14 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
         [chain, scopes, facts](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
             for (const auto &scope : scopes)
+                if (const auto access = readback_authority(chain, Action::baseline, scope);
+                    access != Status::committed && facts->refusal == Status::committed)
+                    facts->refusal = access;
+            if (facts->refusal != Status::committed) {
+                session.commit();
+                return true;
+            }
+            for (const auto &scope : scopes)
                 facts->sources.append(read_source(session, scope));
             const auto rows = session.execute(
                 {"SELECT max(revision) FROM main.subathon_intake_policies WHERE installation=?",
@@ -623,6 +665,10 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
             return true;
         },
         [chain, transition, scopes, facts, legacy](SqliteWorkResult work) {
+            if (facts->refusal != Status::committed) {
+                chain->finish({facts->refusal}, std::move(work));
+                return;
+            }
             // Each selection echo must match its side's actual retained head.
             const auto &target = facts->sources.back();
             if (!target || target->fence != chain->selection.fence ||
@@ -755,16 +801,24 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
 // --- Connection gap and its catch-up (r3 L49, 175 A L175-190, README C-8). --------------
 
 // Reads the selected source in a read-only turn, then continues on the owner thread.
-void with_source(const ChainPtr &chain, std::function<void(const SourceRow &)> next) {
+void with_source(const ChainPtr &chain, Action action,
+                 std::function<void(const SourceRow &)> next) {
     auto source = std::make_shared<std::optional<SourceRow>>();
+    auto access = std::make_shared<Status>(Status::committed);
     chain->turn(
-        [chain, source](SqliteWorkContext context) -> QVariant {
+        [chain, source, access, action](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
-            *source = read_source(session, chain->selection.scope);
+            *access = readback_authority(chain, action, chain->selection.scope);
+            if (*access == Status::committed)
+                *source = read_source(session, chain->selection.scope);
             session.commit();
             return true;
         },
-        [chain, source, next = std::move(next)](SqliteWorkResult work) {
+        [chain, source, access, next = std::move(next)](SqliteWorkResult work) {
+            if (*access != Status::committed) {
+                chain->finish({*access}, std::move(work));
+                return;
+            }
             if (!*source || (*source)->fence != chain->selection.fence) {
                 chain->finish({Status::stale}, std::move(work));
                 return;
@@ -785,7 +839,7 @@ std::variant<CutObservation, Status> observe(const HistoryProfile &profile,
 // OpenGap: G opens at the last contiguous live frontier. The owner selects G's upper with
 // its own gap-upper observation at the fence G produces (README C-8, #780 :753, :804-812).
 void gap_route(const ChainPtr &chain, OpenGap gap) {
-    with_source(chain, [chain, gap](const SourceRow &source) {
+    with_source(chain, Action::gap, [chain, gap](const SourceRow &source) {
         const auto &scope = chain->selection.scope;
         const auto *profile = current_profile(chain, scope, source.fence.generation);
         const auto successor =
@@ -833,7 +887,7 @@ void catch_up_route(const ChainPtr &chain, BeginHistory begin) {
         chain->refuse(Status::invalid_input);
         return;
     }
-    with_source(chain, [chain, begin](const SourceRow &source) {
+    with_source(chain, Action::catch_up, [chain, begin](const SourceRow &source) {
         const auto &scope = chain->selection.scope;
         const auto *profile = current_profile(chain, scope, source.fence.generation);
         if (!profile) {
@@ -871,7 +925,9 @@ void catch_up_route(const ChainPtr &chain, BeginHistory begin) {
             chain->refuse(history_status(std::get<HistoryStatus>(checked)));
             return;
         }
-        // G's opening advanced the source revision once; #780 checks only that step.
+        // G's retained before-fence is not stored (the gap row has no source revision), so
+        // the predecessor is revision - 1, the same identity #780 checks
+        // (source.fence.revision - 1 == predecessor.revision); no schema change here.
         const Fence predecessor{source.fence.epoch, source.fence.revision - 1,
                                 source.fence.policy_revision, source.fence.generation};
         chain->finish({begin_history_catch_up(chain->owner.writer, chain->owner.inputs, *profile,
