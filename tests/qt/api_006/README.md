@@ -24,3 +24,14 @@ only; C-2 tightens a predicate to an exact seed-derived value.
   forbids. It now asserts the exact ID from the seed: `Fixture` creates no
   contribution, the legacy original is asserted as ContributionId 0, the adoption
   submissions admit no item, and the shipped allocator returns `last + 1` (here 1).
+- **C-3 (288.3 = a; 148 A / 175 A L267-269), setup only.** `ContributionReview::execute`
+  refuses `unavailable` below the shipped Review limits, but `Fixture` runs on the narrow
+  `work_profile`. The five Review executions now reopen the same file with
+  `review_profile` (768 statements, 65536 SQL-text bytes, 8585216 bound bytes, 768 result
+  rows, 16105472 result bytes) just before building their Review service:
+  `firstEligibleReceiptOwnsEvidence`, `recoveryModes(review)`, S7
+  `revokedExecutionLeavesGapAndDoesNotAuthorizeReview` (preview stays on the narrow
+  writer; execution uses a new service after the reopen),
+  `independentReviewAndConfirmationBlockers` (back to `work_profile` before its later
+  intake) and S10 `handoffRetainsPendingOriginalAndFencesOldSource`. All other work,
+  including every S9 byte-edge and intake-budget row, stays on `work_profile`.

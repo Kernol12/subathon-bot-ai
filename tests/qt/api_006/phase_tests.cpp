@@ -175,6 +175,7 @@ class Api006PhaseTests final : public QObject {
                     "Captured plan uses the bound side's request, rule and modifier at original "
                     "arrival");
 
+            f.store.db.reopen(review_profile); // C-3
             auto review = f.store.service();
             ReviewEntryIntent selected;
             selected.selector = {{0}, {1}};

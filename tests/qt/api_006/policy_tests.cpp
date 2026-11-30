@@ -234,6 +234,7 @@ class Api006PolicyTests final : public QObject {
             if (mode == int(M::review)) {
                 require(saved.last()[2].toInt() == 0, "Review sets only ordinary pending state");
                 const auto selected = *reported.projection;
+                f.store.db.reopen(review_profile); // C-3
                 auto service = f.store.service();
                 ReviewEntryIntent intent;
                 intent.selector = {selected.contribution, selected.original};
@@ -485,7 +486,10 @@ class Api006PolicyTests final : public QObject {
                     "Revocation preserves the open gap and exact retained work for later recovery");
 
             f.store.facts.batch_allowed = false;
-            const auto denied = f.store.execute(review, command);
+            // C-3: the reopen retires `review`, so execution uses a service on the new writer.
+            f.store.db.reopen(review_profile);
+            auto execution = f.store.service();
+            const auto denied = f.store.execute(execution, command);
             require(std::get_if<ReviewRefusal>(&denied) &&
                         std::get<ReviewRefusal>(denied) == ReviewRefusal::denied &&
                         storage::protected_data(f.store.db) == before &&
@@ -850,6 +854,7 @@ class Api006PolicyTests final : public QObject {
             intent.selector = {projected.projection->contribution, projected.projection->original};
             intent.milestones = std::vector<MilestoneAcceptanceChoice>{};
             const std::vector entries{intent};
+            f.store.db.reopen(review_profile); // C-3
             auto review = f.store.service();
             const auto preview = f.store.preview(review, entries);
             using B = core::ContributionBlocker;
@@ -869,6 +874,7 @@ class Api006PolicyTests final : public QObject {
                                  reply.rows.front().outcome->facts->blockers.end()) ==
                             std::set{B::payment_evidence_required, B::missing_rate},
                     "Acceptance clears only ordinary Review");
+            f.store.db.reopen(work_profile); // C-3: intake resumes on the narrow profile
             auto confirmation = original;
             confirmation.key = "evidence-H";
             confirmation.identifier = confirmation.key;
@@ -922,6 +928,7 @@ class Api006PolicyTests final : public QObject {
                         SqlRows{{1}},
                     "No new claim follows the switch itself");
             f.store.head(85000, 0, 90);
+            f.store.db.reopen(review_profile); // C-3
             auto review = f.store.service();
             ReviewEntryIntent selected;
             selected.selector = {original.projection->contribution, original.projection->original};
