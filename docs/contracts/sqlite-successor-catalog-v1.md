@@ -236,6 +236,7 @@ E27's sums, derived from the shipped query literals: 4 pre-queries (79 + 89 + 10
 - **K14 (943.2 (3) as refined by 943.3)** The reserved ID prefix `fixture-` is added to L1. The production `check_successor_literals` refuses it, and the fixture build requires it. The tests are E33 (with its re-sealed control), E34 and the inverse E36.
 - **K15 (02.9, V943-2)** 02.9's "`shutdown()` also clears it" is reversed. Only the pending entry's destruction, after delivery returns, releases the fence (F2, E40).
 - **K16 (C2, 02.4, V943-3)** K05's literal-only recognition depends on the shipped-list gate L7 (E01, E37).
+- **K17 (872.18, compatible)** Each successor entry's task updates the at-merge rows E00, E01, E14 and E38, and any other row that pins the production list or its head (see RATES-015 item 03.11 in [rate-sync-publication-v1.md](rate-sync-publication-v1.md)). It does so with independently derived values, under independent test review and a fresh red.
 
 ## 12. Gates
 

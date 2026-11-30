@@ -229,15 +229,32 @@ also carries the non-blocking Codex verification items V872-3 and V872-4
 ([receipt](https://github.com/Kernol12/subathon-bot-ai/pull/941#issuecomment-7260331057)). V872-1 and V872-2 were resolved in #943 (its K07, K08).
 
 - **03.1** — The branch merges main `6b4472e5` by a plain merge commit. The v1–v23 inputs, the rate DDL and the codecs are byte-identical, and the DDL, digest, prefix and limits re-derive unchanged.
-- **03.2** — The mechanism text of revision 1 is removed and cited instead: Catalog advance and extension point, Migration-catalog delta, and the 02.7 / 02.9 lifecycle paragraphs and controls (3) and (4). Items 02.1, 02.4, 02.7, 02.8 and 02.9 are superseded by #943 r5 (K01–K16). RATES-015 keeps entry-dependent controls (1)–(3).
+- **03.2** — The mechanism text of revision 1 is removed and cited instead: Catalog advance and extension point, Migration-catalog delta, and the 02.7 / 02.9 lifecycle paragraphs and controls (3) and (4). Items 02.1, 02.4, 02.7, 02.8 and 02.9 are superseded by #943 r5 (K01–K16), and 02.3 in part: its extension-point invariants, typed refusals and migration-catalog delta [03.11, C872-2]. RATES-015 keeps entry-dependent controls (1)–(3).
 - **03.3** — The step is one sealed entry under #943 (v24, the first). Its limits are #943 K02's values. Its allowance {15, 812, 941, 1,052,097} equals #943 §5's cross-check. The provisional wording becomes the shipped-list gate.
 - **03.4** — `verified_v24`, its `routed_successor` term and the {23, 24} plan gate are RATES-015's own changes (#943 L5, K10; #867 header).
 - **03.5 / V872-3** — R5 now expects `unsupported_version` for the guarded clock advance, not `changed_basis`, and distinguishes the v21 probe manifest from the compiled v22 advance manifest.
 - **03.6 / V872-4** — The 1,929-byte increment is split into 812 statement bytes and 1,117 projection bytes.
-- **03.7** — The R1–R14 checks cite main `6b4472e5`. R7–R13 are routed by #867 at v22 and v23, so their v24 controls mirror the routed result (872.8). The census adds #943's files.
+- **03.7** — The R1–R14 checks cite main `6b4472e5`. R7–R13 are routed by #867 at v22 and v23, so their v24 controls mirror the routed result (872.8). This supersedes C6's "today … a typed refusal" [03.11, C872-2]. The census adds #943's files.
 - **03.8** — 02.2 is unchanged by the rebind (revised by 03.9). `V23Drift::future` still seeds v24 on main (`tests/qt/storage_021/control_tests.cpp:243–260`, run at `:1246`), and its revision belongs to this first entry (#943 §1).
 - **03.9 / V872-5, advisor [872.17](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7277911404)** — 02.2's specimen builds a contiguous authenticated prefix through the highest entry from the real seal, then appends one unknown row at N + 1, as #943 E11 does. The frozen `unsupported_version` assertion and the private-inspection specimen are unchanged. The test edit is an approved revised baseline in the tests stage.
 - **03.10 / V872-6** — R4 restores the canonical v22 `inspect` control on the upgraded store, next to the canonical v22 advance's dequeue refusal.
+- **03.11 / C872-1, advisor [872.18](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7278344446)** — Appending the v24 entry changes #943's at-merge rows of `server_storage_035_suite` (`tests/qt/storage_035/suite_tests.cpp`) that pin the empty production list or N = 23. This is an anticipated per-entry update (#943 §1, L2, E01, E34). It supersedes C4's "one member" and "No other frozen oracle loses an assertion" claims; C4's text stays as it is. Class audit, every row of the suite:
+
+  | Row (lines) | Pins today | Revised expectation |
+  | --- | --- | --- |
+  | E00 (`:116–121`) | `production().entries.empty()` | Exactly one entry: v24, `rate-sync-publications-v1`, digest `add365e2…8f3a`, prefix `de2ac39f…dbc7` |
+  | E01 gate (`:26–27`, `:123–130`) | `merge_seal` {23, 55, 294, 2,073,591} / {12, 187, 640, 700,312}; recognized {22, 23}, admitted {23} | {24, 55, 297, 2,232,302} / {15, 812, 941, 1,052,097}; recognized {22, 23, 24}, admitted {23, 24}. These are script-derived from the shipped literals, as #943 B5 derived the v23 values, and are not copied from `compile_successor_catalog` output. They equal the closing reviewer's independent values |
+  | E14 (`:281–293`) | A v23 store is verify-only: `expect_current(…, 23, 0)`, width 187, `history23()` | Verify-only at N = 24 on a v24 store that setup builds by one advance of the v23 copy and then reopens: `expect_current(…, 24, 0)`; the reading's width equals the sealed 812; head stays 24; history is v1–v23 plus the v24 row; a `WriteBatch` is admitted |
+  | E38 (`:393–413`) | Admission on a v23 store; `expect_current(…, 23, 0)` | The same admission-turn `busy` checks, on the v24 store; neither submission runs; `expect_current(…, 24, 0)` |
+
+  Unaffected, with reasons:
+  - `initTestCase`/`build_v23`, E06, E07, E08, E09, E16, E20, E26, E33 and E40 do not depend on the list contents.
+  - Both E01 real-preflight rows use explicit v1–v22 and v1–v23 manifests.
+  - E27 (`:346–354`): the charge depends on the v23 store, not on the list.
+  - E34 (`:380–391`) becomes meaningful: the fixture digests differ from `add365e2…`.
+  - The fixture executables (`fixture_*_tests.cpp`) compile the fixture list.
+
+  The `suite_tests.cpp` edits land in #872's tests stage together with the 872.17 `control_tests.cpp` revision, under independent test review and a fresh intended red. `sqlite-successor-catalog-v1.md` K17 states this rule for every entry.
 
 ## Review packet
 
@@ -256,7 +273,7 @@ probe results.
 | `probe/digest-output.txt` | `afc19a3e828e438cb04ad2ca9826d3d1c446f0d79c665694c60e891a1e50f016` |
 | `rebind-correction-02.md` | `b229f306eb93aa47badc80b3dd1c3fdefccf8a718d092e4ea0b7f84f8b0a014a` |
 | `probe/advance-limits-output.txt` | `3d42b576a4349a6d85d0bb8c56b837a44496e991e9a07395ca9daa98e4273b80` |
-| `rebind-correction-03.md` | `02e7197b043be25e19d86be16f305550f7a30f3e06657e6eb5a9225c7ecfee81` |
+| `rebind-correction-03.md` | `15393453de0fd3b6c695a77526e48ae0fc36257495c2e180781c8a7c7899c156` |
 | `probe/v24-allowance-output.txt` | `72c6aaa2af3f8e4aad742ed82c7d1ac074015010b2e6a8fc323cc6a2bc6a85dd` |
 | `probe/probe-output.txt` | `b7548348b9f848642628d73115d76c51cb457bc89f4ac19f86fdbd6a3f239594` |
 
