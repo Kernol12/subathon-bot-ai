@@ -1,0 +1,251 @@
+# HTTP API — v1, revision 1
+
+CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
+contract stage, PR 1 of 3 (advisor decisions 158.1–158.3). Identity
+`subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
+The package is [manifest.json](../../schemas/http/api-v1/manifest.json) with one
+[OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
+This is an authored contract. It supplies no implementation, running endpoint,
+supported server version or capability.
+
+Imports, all unchanged:
+
+- [Common wire v1](wire-primitives-v1.md): primitives, CommonFailure, the
+  correlation, operation and revision rules (§4) and the version and capability
+  vocabulary (§5).
+- [Reference HTTP v1 R2](reference-http-v1.md): its package, both routes and every
+  rule. This contract reuses its POST negotiation envelope by reference (§3).
+- [Account transport v1 R2](session-transport-v1.md), only for the public request
+  guard that reference §4 phase 4 applies to public POST. Account credential
+  transport and execution-time authorization results are revision 2 (K2, PR 2).
+
+Package-local primitive schemas are bounded field profiles of the common
+definitions, exactly as in the reference package. No scene, WebSocket, provider or
+account-credential schema is imported or referenced by `$ref`.
+
+## 1. Package, routes and path rules
+
+| Method and exact external path | Access and result |
+| --- | --- |
+| POST `/api/v1/negotiate` | Public and nonsecret; never authenticates, creates a session or inspects protected state |
+
+Every api.v1 route lives under `/api/v1/`. Paths are case-sensitive and have no
+trailing slash, percent-encoded alias, query component or fragment. An exact path
+without an api.v1 handler returns 404/invalid_primitive with the closed envelope of
+§4. An unsupported method on a defined path returns 405/invalid_primitive with an
+`Allow` header naming its methods. HEAD and OPTIONS are not implicit handlers, and
+no CORS permission or redirect is produced.
+
+Endpoint families add their routes in their own revisions of this package (§8).
+A route is part of api.v1 only when a reviewed revision of this document lists it
+in the table above or in the family's own table.
+
+## 2. Version identity and reference.v1 coexistence
+
+`api.v1` is a new ProtocolIdentifier. It is selected only by the api.v1 negotiate
+route, and every api.v1 route is bound to it by its path prefix.
+
+- `reference.v1` keeps its package, its two routes under `/api/reference/v1/`, its
+  examples and its callers exactly as they are. Neither negotiate route ever
+  selects the other version, and no route is an alias of another.
+- A client that offers both identifiers to one negotiate route gets that route's
+  own version or 409/incompatible_version (examples A02, A03). Unknown valid
+  offered identifiers are skipped.
+- Negotiation is stateless and grants no lease, principal or permission. The server
+  does not remember that a client negotiated. A request to an api.v1 path is read
+  only as api.v1; an unknown or incompatible client gets the closed failures of §4,
+  never best-effort decoding.
+
+## 3. Negotiation
+
+The api.v1 negotiate route uses, unchanged, the reference POST negotiation rules:
+reference §1 (envelope, headers, content types, correlation), §2 (closed
+representations and selection order) and §4 (limit rows for the edge, the
+application semantic request, imported transport, JSON scan and scratch, response
+publication, and failure phases 1–4). Only these substitutions apply:
+
+| Reference text | api.v1 negotiate |
+| --- | --- |
+| Path `/api/reference/v1/negotiate` | `/api/v1/negotiate` |
+| Trusted preference list `[reference.v1]` or empty | `[api.v1]` or empty |
+| `selected_version` literal `reference.v1` | literal `api.v1` |
+| `capabilities`: 0..1 entries, only `reference.timer-snapshot.v1` | 0..64 unique ProtocolIdentifiers; the server lists only the registered, implemented and enabled capabilities of §6 |
+| Queued HTTP work and snapshot rows, GET phases 5–6 | Not used; this route has no queue, protected read or GET form |
+
+The selection order is unchanged: first mutual version in the server's preference
+order, then 409/incompatible_version before any capability check, then
+422/unsupported_capability if any required capability is unknown or not enabled.
+Both failures carry `X-Subathon-Upgrade: compatible-client-or-server`. The client
+localizes the code and tells the user to use a mutually supported client and
+server release; no version range, URL or upgrade success is returned.
+
+Clients ignore response capability identifiers they do not understand and hide
+features whose capability is absent (wire §5). A capability listed in a response
+makes nothing implemented or permitted; each later request still checks its own
+current authority.
+
+## 4. Shared envelope
+
+Every application-generated api.v1 response uses the reference §1 headers:
+`Cache-Control: no-store`, `Content-Type: application/json`,
+`X-Content-Type-Options: nosniff`, uncompressed UTF-8 JSON without BOM. There is no
+Set-Cookie, credential-bearing Location, access-control allow header, ETag or
+Last-Modified unless a later revision states one for a named route.
+`X-Subathon-Correlation-Id` follows reference §1 on every api.v1 route.
+
+Failures use the closed CommonFailure body (at most 1024 UTF-8 bytes), restricted
+per status:
+
+| Status | Component | Codes | Used for |
+| --- | --- | --- | --- |
+| 400 | InvalidRequestFailure | invalid_encoding, invalid_json, invalid_primitive | Encoding, JSON, primitive, query, conditional or correlation errors |
+| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal on public POST; account results are K2 |
+| 404, 405, 406, 415 | InvalidPrimitiveFailure | invalid_primitive | Route, method, Accept, Content-Type/Encoding |
+| 409 (negotiate) | IncompatibleVersionFailure | incompatible_version | No mutual version |
+| 409 (command) | ConflictFailure | conflict | The owning family's conflict, such as a stale expected revision |
+| 413, 431 | ResourceLimitFailure | resource_limit | Body, JSON or header bounds |
+| 422 | UnsupportedCapabilityFailure | unsupported_capability | Required capability unknown or not enabled |
+| 503 (negotiate, reads) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability |
+| 503 (command) | CommandUnavailableFailure | unavailable, outcome_unknown | Command not served, or its outcome is not known |
+
+401 and the account-related 403 results are reserved for revision 2 (K2). No
+failure body carries a message, request echo, path, credential, supporter field or
+stack trace. Clients map codes to localized labels. Failure order before routing
+and representation follows reference §4 phases 1–3 on every api.v1 route.
+
+## 5. Command conventions
+
+These rules bind every api.v1 command family that a later revision adds. They
+define field names and failure codes only. Deduplication, retry-result retention,
+payload identity and conflict rules belong to the owning family contract and the
+host. This schema implies no idempotency, durability or authority.
+
+- A command request carries `operation_id`, a nonempty OperationReference with the
+  owning family's byte bound (wire §4). It identifies one intended operation in
+  the family's installation, principal and operation scope. A retry after a lost
+  response reuses the same `operation_id`; a new correlation is allowed.
+- A command on a revision-checked resource carries `expected_revision`, the
+  resource's own revision type (RevisionReference or RevisionCounter, pinned by the
+  family). A mismatch is reported as 409/conflict, unless the owning family returns
+  a stored result for a retry of the same operation (wire §4). The closed
+  CommonFailure body discloses no current state; any typed conflict detail is the
+  family's, subject to current disclosure permission (wire §6). The owning family
+  defines the check and its order.
+- 503/unavailable and 503/outcome_unknown on a command never prove rollback or
+  success. The client keeps the operation's `operation_id` and does not report a
+  confirmed failure; whether a retry returns the stored result is the family's rule.
+- Current execution-time authorization applies to every command and to every retry,
+  including retries of a stored operation (wire §4, WP25; specification §10).
+- A command never accepts a client preview, a revision from another resource or a
+  negotiation response as current server state.
+
+## 6. Capability registry and supported combinations
+
+The api.v1 capability registry lists every CapabilityIdentifier that an api.v1
+server may advertise, with its owning family. A server advertises an entry only
+after that family's implementation is accepted and while it is enabled.
+
+| Capability | Family | Status |
+| --- | --- | --- |
+| (none) | — | Revision 1 registers no capability |
+
+Supported combinations:
+
+- Browser management, viewer and overlay assets are served by the server release
+  they belong to and are built against the api.v1 that release serves. Browser
+  management negotiates before its first other api.v1 request.
+- A desktop client negotiates before its first other api.v1 request. On 409 or 422
+  it shows the localized explanation and upgrade guidance and sends no operation.
+- The release documentation lists each desktop release with the protocol versions
+  and capabilities it requires. This contract defines the wire terms only.
+
+## 7. Examples (acceptance oracles)
+
+Values are hand-authored and synthetic. Bound examples live in the package; the
+schema test file holds the valid and invalid cases for every component.
+
+| ID | Input or condition | Required result |
+| --- | --- | --- |
+| A01 | Offer `["api.v1"]`, required `[]`, api.v1 enabled, empty registry | 200 `{"selected_version":"api.v1","capabilities":[]}` |
+| A02 | Offer `["example.v9","api.v1","reference.v1"]` to api.v1 negotiate | 200, `api.v1`; unknown and other-route identifiers skipped |
+| A03 | Offer `["reference.v1"]` to api.v1 negotiate | 409/incompatible_version with the upgrade header; no reference selection |
+| A04 | Offer `["api.v1"]`, required `["example.unregistered.v1"]` | 422/unsupported_capability with the upgrade header |
+| A05 | Offer `["example.v9"]` only | 409/incompatible_version before any capability check |
+| A06 | Trusted preference list empty (api.v1 disabled), offer `["api.v1"]` | 409/incompatible_version; no partial support claim |
+| A07 | Response capabilities `["example.future.v1"]` received by a client | Valid shape; the client ignores the unknown entry |
+| A08 | Request to `/api/v1/unknown` that passes the admission phases before routing (reference §4 phases 1–2) | 404/invalid_primitive, closed envelope |
+| A09 | GET `/api/v1/negotiate` | 405/invalid_primitive, `Allow: POST` |
+| A10 | Body with a duplicate decoded key | 400/invalid_json; no map overwrite |
+| A11 | An extra or missing member, or a JSON-number identifier | 400/invalid_primitive |
+| A12 | Body over 4096 bytes, or an array of 17 entries | 413/resource_limit at the first excess (reference §4 phase 4), never a fitting prefix |
+| A13 | Present `X-Subathon-CSRF: 2` on public POST | 403/not_authorized |
+| A14 | Reference callers: POST `/api/reference/v1/negotiate`, GET `/api/reference/v1/timer` | Unchanged reference behaviour and package |
+| A15 | Command with a stale `expected_revision` that the owning family answers with the closed CommonFailure | 409/conflict; that body discloses no current state. A stored-result retry or reviewed typed conflict detail follows the family contract (§5) |
+| A16 | Command whose commit outcome is unknown | 503/outcome_unknown; the client reports no confirmed failure, and any retry keeps the same `operation_id` |
+| A17 | Valid correlation `0a1b` on a failing request | Failure body `correlation_id` is `"0a1b"` |
+
+## 8. Endpoint-family map
+
+Every HTTP family that the specification requires, with its owning issue and the
+merged domain contracts it will describe, followed by the required surfaces that
+are not api.v1 HTTP families. "None merged" means the family has no merged domain
+contract yet; it adds no route until it has. "Partly" names the part still open. Each split issue is a
+sub-issue of [#153](https://github.com/Kernol12/subathon-bot-ai/issues/153)
+CONTRACT-003 and imports §§1–6 unchanged. A family's routes enter api.v1 only
+through a reviewed revision of this package.
+
+| Family | Spec | Owner | Domain contracts | Label |
+| --- | --- | --- | --- | --- |
+| Envelope, negotiation, command conventions (K1) | §2, API-01/02/03 | #158, this revision | [wire-primitives](wire-primitives-v1.md), [reference-http](reference-http-v1.md) | mvp |
+| Account credential transport, authorization results (K2) | §10, AUTH-05/12 | #158, revision 2 | [session-transport](session-transport-v1.md), [session-resolution](session-resolution-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
+| Timer editorial commands (K4) | §4, §10 | #158, revision 3 | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
+| Reference negotiation and timer snapshot | §2, §17 | #555 (merged), #560 runtime | [reference-http](reference-http-v1.md); separate package `reference.v1` | mvp |
+| Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md) | mvp |
+| Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: invitations depend on open #245 | mvp |
+| Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: ownership transfer depends on open #255 | mvp |
+| Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
+| Twitch authorization flows | §10, §14 | [#977](https://github.com/Kernol12/subathon-bot-ai/issues/977) | None merged | mvp |
+| Twitch and StreamElements setup, credentials, health | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978) | [credential-removal-logic](credential-removal-logic-v1.md), [server-credential-storage](server-credential-storage-v1.md); partly: StreamElements health depends on open #371/#374 | mvp |
+| Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |
+| Review, reversals, rules, modifiers, milestones | §3, §5–§8 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: the integrated path depends on open #294 | mvp |
+| Timer lifecycle and configuration | §4 | [#988](https://github.com/Kernol12/subathon-bot-ai/issues/988) | [timer-lifecycle](timer-lifecycle-v1.md), [pause-policy](pause-policy-v1.md), [time-debt](time-debt-v1.md); partly: recovery review depends on open #318/#835 | mvp |
+| Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989) | None merged | mvp |
+| Guided setup and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | mvp |
+| Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | mvp |
+| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982) | Scene schemas below; [scene-document](scene-document-v1.md) | mvp |
+| Scene drafts, assets, publishing | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below; [scene-assets-packages](scene-assets-packages-v1.md) | after-mvp |
+| Viewer pages, links, statistics, exports | §13 | [#984](https://github.com/Kernol12/subathon-bot-ai/issues/984) | None merged | after-mvp |
+| Chat commands and delivery review | §10 | [#985](https://github.com/Kernol12/subathon-bot-ai/issues/985) | None merged | mvp |
+| User interface preferences | §12 | [#986](https://github.com/Kernol12/subathon-bot-ai/issues/986) | None merged | after-mvp |
+
+The scene families (#982, #983) will reference these CONTRACT-008 schema
+resources by their `$id`. Revision 1 has no `$ref` to them:
+
+- `https://schemas.subathon.invalid/scene/v1/document.schema.json`
+- `https://schemas.subathon.invalid/scene/v1/revision.schema.json`
+- `https://schemas.subathon.invalid/scene/v1/package.schema.json`
+- `https://schemas.subathon.invalid/scene/v1/assets.schema.json`
+- `https://schemas.subathon.invalid/scene/v1/bindings.schema.json`
+- `https://schemas.subathon.invalid/common/v1/wire-primitives.schema.json`
+
+Required surfaces that are not api.v1 HTTP families:
+
+| Surface | Spec | Owner | Why not in api.v1 |
+| --- | --- | --- | --- |
+| Console issuance of the initial-owner setup code and of the owner-recovery reset | §10 | Server console (`issue_setup`, `issue_console_reset` in [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md)); network redemption is #974 and #975 | Host-only console issuer scope, never an HTTP route |
+| Backup restoration | §16 | Server console, while the server is stopped (#989 records it) | No running HTTP server |
+| Inbound provider webhooks | §2, §14 | Each integration task | Provider-defined bodies; outside the client OpenAPI document |
+| Live state and resynchronization | §2 | CONTRACT-007 [#159](https://github.com/Kernol12/subathon-bot-ai/issues/159) | Separately versioned WebSocket schemas |
+| Static web asset delivery | §2 | Server release artifact (§6) | Not a JSON route |
+
+Gap C1 is recorded on #982 and #984: the specification does not say how overlay
+and viewer link credentials travel, and AUTH-12 keeps only account session tokens
+out of URLs. It is decided when those tasks start.
+
+## 9. What this revision does not establish
+
+No running route, server support, client conformance, provider support or platform
+result follows from this document or a passing schema check. Account credential
+transport and authorization results (K2) and timer editorial commands (K4) follow
+in revisions 2 and 3. All seven integrations, all three exchange-rate providers and
+the full release scope remain required.
