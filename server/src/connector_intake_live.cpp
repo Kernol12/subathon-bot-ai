@@ -8,6 +8,7 @@
 #include "sqlite_receipt_read.hpp"
 
 #include <QDataStream>
+#include <QIODevice>
 #include <QtEndian>
 #include <limits>
 #include <subathon/core/exact_decimal.hpp>
