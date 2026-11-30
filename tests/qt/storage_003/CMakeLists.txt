@@ -97,4 +97,12 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
         LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
             subathon_storage_003_w2_w4_writer subathon_contribution_review
         LABELS "storage-003-w2-w4;acceptance;qt;server" TIMEOUT 240)
+
+    # #834 implementation tests (fix round 2): fail-closed probes on edited
+    # stopped stores, linked exactly like the frozen W2–W4 runner.
+    subathon_add_qt_suite(server_storage_003_w2_w4_probes
+        NAME storage-003-w2-w4-probes SOURCES w2_w4_probe_tests.cpp
+        LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
+            subathon_storage_003_w2_w4_writer subathon_contribution_review
+        LABELS "storage-003-w2-w4;acceptance;qt;server" TIMEOUT 240)
 endif()
