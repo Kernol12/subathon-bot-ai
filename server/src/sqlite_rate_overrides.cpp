@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "permission_graph_codec.hpp"
 #include "sqlite_rate_override_codec.hpp"
+#include "sqlite_successor_readers.hpp"
 
 #include <QCryptographicHash>
 
@@ -631,7 +632,11 @@ struct Column {
 
 class RateRows {
   public:
+    // X7 of STORAGE-036: an authenticated v22/v23 head skips the v21 top-row
+    // marker, which is this family's only catalog check.
     explicit RateRows(const SqliteWorkSession &session) : session_(session) {
+        if (detail::routed_successor(session_))
+            return;
         const auto marker = session_.execute(
             {"SELECT CASE WHEN typeof(version)='integer' AND "
              "((version=17 AND migration_id COLLATE BINARY='rate-overrides-v1') OR "

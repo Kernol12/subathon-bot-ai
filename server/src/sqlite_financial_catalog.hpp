@@ -2,6 +2,7 @@
 #pragma once
 
 #include "sqlite_milestone_detail.hpp"
+#include "sqlite_successor_readers.hpp"
 
 namespace subathon::server::financial_sql {
 
@@ -17,7 +18,8 @@ inline const QString hold_candidates_for_subject =
     "WHERE b.token=r.before_token AND a.token=r.after_token "
     "AND b.format_ref=a.format_ref AND b.document=a.document))";
 
-inline bool selected(const SqliteWorkSession &session) {
+// The financial class of the top history row: 0-2 below v21, 3 at v21.
+inline qint64 history_class(const SqliteWorkSession &session) {
     const auto rows = session.execute(
         {"SELECT CASE WHEN typeof(version)!='integer' THEN NULL WHEN version BETWEEN 1 AND 14 THEN "
          "0 "
@@ -36,7 +38,13 @@ inline bool selected(const SqliteWorkSession &session) {
          {}});
     if (rows.size() != 1 || rows.front().front().isNull())
         throw SqliteBundleStorageFailure(SqliteBundleStorageReason::invalid_stored_data);
-    const auto selected = milestone_sql::integer(rows.front().front());
+    return milestone_sql::integer(rows.front().front());
+}
+
+// X8 of STORAGE-036: an authenticated v22/v23 head takes the v21 class 3
+// without reading the history; every probe of that class still runs.
+inline bool selected(const SqliteWorkSession &session) {
+    const auto selected = detail::routed_successor(session) ? 3 : history_class(session);
     if (selected == 3)
         (void)session.execute({milestone_interruption_schema::probe, {}});
     if (selected >= 2) {

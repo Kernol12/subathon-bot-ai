@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <subathon/server/sqlite_modifier_activations.hpp>
 
+#include "sqlite_successor_readers.hpp"
+
 #include <QMetaType>
 #include <QStringList>
 #include <algorithm>
@@ -222,8 +224,8 @@ struct RevisionRow {
 };
 
 class ModifierRows {
-  public:
-    explicit ModifierRows(const SqliteWorkSession &session) : session_(session) {
+    // The top history row is one of steps 14-21 under a qualifying header.
+    void require_marker() const {
         const auto marker =
             one("SELECT CASE WHEN typeof(version)='integer' AND "
                 "((version=14 AND migration_id COLLATE BINARY='modifier-activations-v1') OR "
@@ -242,6 +244,14 @@ class ModifierRows {
                 {});
         if (!marker || integer(marker->front()) != 1)
             corrupt();
+    }
+
+  public:
+    // X6 of STORAGE-036: an authenticated v22/v23 head skips only the top-row
+    // marker; the schema probe runs at every head.
+    explicit ModifierRows(const SqliteWorkSession &session) : session_(session) {
+        if (!detail::routed_successor(session_))
+            require_marker();
 
         // Resolve the entire required schema even when the requested ref is absent.
         (void)session_.execute(

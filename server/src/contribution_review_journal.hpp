@@ -4,6 +4,7 @@
 #include "contribution_review_bundle_history.hpp"
 #include "contribution_review_domain.hpp"
 #include "contribution_review_writer_access.hpp"
+#include "sqlite_successor_readers.hpp"
 
 #include <subathon/server/sqlite_milestone_interruption.hpp>
 #include <subathon/server/sqlite_connector_intake.hpp>
@@ -49,32 +50,39 @@ inline void catalog(const SqliteWorkSession &s) {
     static const Expected review(contribution_review_repository_manifest());
     static const Expected connector(connector_intake_repository_manifest());
     const auto &expected = current == Catalog::review ? review : connector;
-    // Qualify v21 in the same attempt as the v20 prefix. Returning its
-    // history row would exceed the existing qualified Review profile.
-    static const auto interruption_tail = [] {
-        const auto manifest = milestone_slot_interruption_repository_manifest();
-        const auto &tail = manifest.steps.back();
-        return QString("WHERE version<>21 AND EXISTS(SELECT 1 FROM "
+    // X2 of STORAGE-036: on an authenticated v22/v23 head the writer has already
+    // matched every history row, ID and digest this read checks, together with
+    // the full projection, before setting the witness (contract r4 RR1a). The
+    // routed path skips only this read; the review-object comparison still runs.
+    if (!detail::routed_successor(s)) {
+        // Qualify v21 in the same attempt as the v20 prefix. Returning its
+        // history row would exceed the existing qualified Review profile.
+        static const auto interruption_tail = [] {
+            const auto manifest = milestone_slot_interruption_repository_manifest();
+            const auto &tail = manifest.steps.back();
+            return QString(
+                       "WHERE version<>21 AND EXISTS(SELECT 1 FROM "
                        "main.subathon_migration_history WHERE version=21 "
                        "AND migration_id='milestone-slot-interruption-storage-v1' COLLATE BINARY "
                        "AND content_sha256=X'") +
-               QString::fromLatin1(migration_content_sha256(tail).toHex()) + "') ";
-    }();
-    const auto history = s.execute(
-        {"SELECT version, "
-         "CASE WHEN typeof(migration_id)='text' AND length(CAST(migration_id AS BLOB))<=? "
-         "THEN CAST(migration_id AS BLOB) END, "
-         "CASE WHEN typeof(content_sha256)='blob' AND length(content_sha256)=32 "
-         "THEN content_sha256 END "
-         "FROM main.subathon_migration_history " +
-             (current == Catalog::interruption ? interruption_tail : QString{}) +
-             "ORDER BY version LIMIT ?",
-         {expected.id_bytes, expected.hashes.size() + 1}});
-    require(history.size() == expected.hashes.size());
-    for (qsizetype n = 0; n < history.size(); ++n)
-        require(integer(history[n][0]) == n + 1 &&
-                history[n][1].toByteArray() == expected.manifest.steps[n].id.toUtf8() &&
-                history[n][2].toByteArray() == expected.hashes[n]);
+                   QString::fromLatin1(migration_content_sha256(tail).toHex()) + "') ";
+        }();
+        const auto history = s.execute(
+            {"SELECT version, "
+             "CASE WHEN typeof(migration_id)='text' AND length(CAST(migration_id AS BLOB))<=? "
+             "THEN CAST(migration_id AS BLOB) END, "
+             "CASE WHEN typeof(content_sha256)='blob' AND length(content_sha256)=32 "
+             "THEN content_sha256 END "
+             "FROM main.subathon_migration_history " +
+                 (current == Catalog::interruption ? interruption_tail : QString{}) +
+                 "ORDER BY version LIMIT ?",
+             {expected.id_bytes, expected.hashes.size() + 1}});
+        require(history.size() == expected.hashes.size());
+        for (qsizetype n = 0; n < history.size(); ++n)
+            require(integer(history[n][0]) == n + 1 &&
+                    history[n][1].toByteArray() == expected.manifest.steps[n].id.toUtf8() &&
+                    history[n][2].toByteArray() == expected.hashes[n]);
+    }
     // Use byte lengths, including embedded NULs. Invalid non-NULL SQL must
     // still differ from the SQL NULL expected for an automatic index.
     const auto schema = s.execute(
