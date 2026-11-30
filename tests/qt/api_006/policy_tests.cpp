@@ -47,10 +47,10 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
     } else {
         f.checkpoint(); // F5: #811 closes the empty (11,11]
     }
+    f.history.upper = "14";
     f.gap_observed = 7000;
     expect(f.submit(intake::OpenGap{"G", 7000}, live_source(f)), S::committed,
            "Gap commits at last contiguous live point");
-    f.history.upper = "14";
     expect(f.submit(
                intake::BeginHistory{
                    "O", intake::HistoryPurpose::catch_up, QByteArray("G"), {}, {}, {}},
@@ -125,7 +125,7 @@ class Api006PolicyTests final : public QObject {
             request.request.continuation.reset();
             request.request.resolved_start_ms = start;
             request.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
-                                        "date-membership", "ordered-key"};
+                                        "date-membership", "position-order"};
             f.rebind_import(request.request); // F1
             request.request.upper.position = "11";
             expect(f.submit(request, live_source(f)), S::committed,
@@ -998,7 +998,7 @@ class Api006PolicyTests final : public QObject {
             historic.request.continuation.reset();
             historic.request.resolved_start_ms = opened.resolved_utc_start;
             historic.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
-                                         "date-membership", "ordered-key"};
+                                         "date-membership", "position-order"};
             f.rebind_import(historic.request); // F1
             historic.request.upper.position = "10";
             expect(f.submit(historic, live_source(f)), S::committed,

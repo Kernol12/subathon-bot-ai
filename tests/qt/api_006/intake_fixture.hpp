@@ -406,6 +406,25 @@ inline ApplicationStateSnapshot service_head(const ApplicationStateSnapshot &fro
                                    acct_004_award::policy_revision});
 }
 
+// C-9 (288.14): a Review-mode policy-1 document written by shipped #811 register_first
+// (connector_intake_start.cpp:240-246) on the reviewed api_031 fixture's own store, at
+// cfg-1 like this fixture's configuration. Computed once per runner.
+inline const QByteArray &shipped_review_policy() {
+    static const QByteArray document = [] {
+        api_031_fixture::Fixture registered;
+        const auto outcome = registered.submit(registered.register_request());
+        require(outcome.admission == StorageError::none && outcome.work && outcome.result &&
+                    outcome.result->status == intake::IntakeStatus::committed,
+                "Shipped #811 registers a Review policy 1 for C-9");
+        storage::finance::normal(*outcome.work);
+        const auto rows =
+            registered.store.rows("SELECT document FROM main.subathon_intake_policies");
+        require(rows.size() == 1, "Exactly one shipped policy document");
+        return rows.front().front().toByteArray();
+    }();
+    return document;
+}
+
 struct Fixture {
     storage::Populated store{80000, 0, 90, 3, service_head};
     History history;
@@ -561,6 +580,8 @@ struct Fixture {
             storage::mutate(store.db, "UPDATE main.subathon_intake_sources SET frontier=X'3131'");
             storage::mutate(store.db,
                             "UPDATE main.subathon_intake_gaps SET start_frontier=X'3131'");
+            seed_gap_upper(); // C-7 (288.13)
+            seed_policy();    // C-9 (288.14)
             if (bind_page) {
                 seed_catch_up(1, 1); // C-6 (288.8)
                 storage::anchor_page(
@@ -628,6 +649,22 @@ struct Fixture {
     // 288.8 (A4): seed O with real IOP1 from the shipped stage_operation (page()'s interval
     // and upper cut), then storage_026 catchup()'s ordinal, revision and slots.
     void seed_catch_up(int next = 1, int slot_count = 0);
+    // C-7 (288.13): raw position, no encoder applies. The seeded G's upper_cut is page()'s
+    // upper position, which shipped #780 compares raw (connector_history_profile.cpp:307-313,
+    // :804-812); only that column changes, on exactly one row.
+    void seed_gap_upper();
+    // C-9 (288.14): seeded catch-up policy encoded with the shipped #811 encoder; an
+    // undecodable retained policy fails closed in the owner. Only policy 1's document changes.
+    void seed_policy() {
+        const auto &document = shipped_review_policy();
+        store.db.write([&](const auto &s) {
+            (void)s.execute({"UPDATE main.subathon_intake_policies SET document=? "
+                             "WHERE installation=? AND revision=?",
+                             {document, source.scope.installation, source.fence.policy_revision}});
+            require(s.execute({"SELECT changes()", {}}).front().front().toInt() == 1,
+                    "C-9 sets the document of exactly one seeded policy");
+        });
+    }
 
     // The registered #780 profile for the scope's current binding.
     const intake::HistoryProfile *profile(const intake::Scope &scope) {
@@ -695,12 +732,16 @@ struct Fixture {
     }
     // V288S2-1: the owner must ask for this cut: the read-back head (or, with a successor,
     // its next fence at the next installation policy) and the retained frontier.
+    // D1 (288.12): at OpenGap the gap-upper cut is selected at the fence G produces, same
+    // epoch and policy at the next revision and the approved successor generation.
     void expect_cut(const intake::Scope &scope, intake::CutPurpose purpose,
                     const std::optional<QByteArray> &successor = {}) {
         const auto row = head(scope);
         const auto before = fence(scope);
         auto selected = before;
-        if (successor)
+        if (successor && purpose == intake::CutPurpose::gap_upper)
+            selected = {before.epoch, before.revision + 1, before.policy_revision, *successor};
+        else if (successor)
             selected = {before.epoch + 1, before.revision + 1, policy_head() + 1, *successor};
         const auto frontier = row[4].isNull() ? std::nullopt : std::optional{row[4].toByteArray()};
         // Each scope other than A gets its own proof bytes, as api_031/fixture.hpp:210 does.
@@ -788,6 +829,10 @@ struct Fixture {
         history.expected.clear();
         if (const auto *item = std::get_if<intake::Item>(&command))
             widen(selection.scope, item->position);
+        if (std::holds_alternative<intake::OpenGap>(command))
+            if (const auto next = successors.value(fence(selection.scope).generation);
+                !next.isEmpty())
+                expect_cut(selection.scope, intake::CutPurpose::gap_upper, next);
         if (const auto *page = std::get_if<intake::Page>(&command)) {
             history.current_page = *page; // A3: the adapter returns the page the test sends
             for (const auto &item : page->items)
@@ -1045,6 +1090,18 @@ inline void Fixture::seed_catch_up(int next, int slot_count) {
                     "UPDATE main.subathon_intake_operations SET revision=?,next_ordinal=?,"
                     "slots=? WHERE operation_ref=X'4f'",
                     {next + 1, next, slot_count});
+}
+
+inline void Fixture::seed_gap_upper() {
+    const auto &scope = source.scope;
+    store.db.write([&](const auto &s) {
+        (void)s.execute({"UPDATE main.subathon_intake_gaps SET upper_cut=? WHERE installation=? "
+                         "AND provider=? AND account=? AND stream=? AND epoch=? AND gap_ref=?",
+                         {*page().request.upper.position, scope.installation, scope.provider,
+                          scope.account, scope.stream, source.fence.epoch, QByteArray("G")}});
+        require(s.execute({"SELECT changes()", {}}).front().front().toInt() == 1,
+                "C-7 sets the upper cut of exactly one seeded gap");
+    });
 }
 
 inline std::optional<intake::HistoryEvidence>
