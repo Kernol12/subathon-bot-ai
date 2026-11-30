@@ -82,9 +82,8 @@ gap-upper source against shipped code.
   `ReviewPreviewFacts` splits them (`contribution_review.hpp:90-99`): `may_decide` is the
   decision side, which for `accept` requires a pending review
   (`contribution_review_domain.hpp:612-614`); `blockers` is computed after
-  `review = accepted` (`:654-657`). The row predates ACCT-005's preview semantics
-  (2cc29c24). Only that assertion and its message change, to `may_decide` and blockers
-  `{payment_evidence_required, missing_rate}`.
+  `review = accepted` (`:654-657`). Only that assertion and its message change, to
+  `may_decide` and blockers `{payment_evidence_required, missing_rate}`.
 
 ## 175 A composition (288.5, F1-F9)
 
