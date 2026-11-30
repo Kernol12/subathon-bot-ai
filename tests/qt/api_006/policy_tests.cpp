@@ -1311,18 +1311,16 @@ class Api006PolicyTests final : public QObject {
                 changed.items[0] = mutation::changed(changed.items[0], field);
             // r3 L178: the exact UTC start belongs to import ("where used"), so on this
             // catch-up page it is a foreign field: invalid shape, r3 L251.
-            // r3 L251 "invalid shape or an invalid supplied proof returns `InvalidInput`":
-            // catch-up endpoint kinds are fixed (exclusive start, inclusive end), the exact UTC
-            // start is import-only (r3 L178), and a changed upper proof is not one the profile
-            // qualified. Every other row keeps a valid shape and basis but changes the bound
-            // request: r3 L252-253 "changed bound intent/accepted-page bytes return
-            // `Conflict`". upper.format/namespace/position/qualified_generation and
-            // source.profile stay at Conflict pending the advisor (288.29 list).
-            const auto expected =
-                field == "request.interval.start" || field == "request.interval.end" ||
-                        field == "request.resolved_start_ms" || field == "request.upper.proof"
-                    ? S::invalid_input
-                    : S::conflict;
+            // r3 L251 "invalid shape ... returns `InvalidInput`": catch-up endpoint kinds are
+            // fixed (exclusive start, inclusive end) and the exact UTC start is import-only
+            // (r3 L178). Every other row, the whole request.upper included, changes the
+            // request bound from the retained operation intent (175 A L192-194, 288.30):
+            // r3 L252-253 "changed bound intent/accepted-page bytes return `Conflict`".
+            const auto expected = field == "request.interval.start" ||
+                                          field == "request.interval.end" ||
+                                          field == "request.resolved_start_ms"
+                                      ? S::invalid_input
+                                      : S::conflict;
             expect(f.submit(changed, live_source(f)), expected,
                    mutation::named("Changed accepted page field refuses", field).c_str());
         });
