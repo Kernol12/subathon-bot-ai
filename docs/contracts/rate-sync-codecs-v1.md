@@ -1,4 +1,4 @@
-# Rate sync codecs and reader dispatch — codec stage draft r4
+# Rate sync codecs and reader dispatch — codec stage draft r5
 
 RATES-015 [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), codec stage, Tier A. Specification
 v0.45 §9 / FX-06. Bound to main `e2f34120` (the RATES-015 implementation merge, v24 head with
@@ -10,7 +10,7 @@ dispatch and the collision-probe interaction. The publication semantics stay in 
 The one logic change, how expired refs are recorded, is that file's correction 01. Advisor decision
 [872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7). r3 is fix
 round 1 of the initial review (I872C-1 to -9) with advisor 872.29; r4 adds I872C-10 to -13 with
-872.30 and 872.31. Proof ID RATES-016, tracked in
+872.30 and 872.31, r5 I872C-14 to -17 (872.32). Proof ID RATES-016, tracked in
 [#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
 
 ## 1. Scope
@@ -176,7 +176,8 @@ Offsets are zero-based. 1,764,547,200,000 ms = 20,423 days × 86,400,000 = 2025-
 ROB1 `O1` (quote EUR/USD `1.30`) and RSV1 `S1` (parent `E`, construction time absent, the `O1` source,
 EUR/USD 13/10) come from the shipped encoders (source 2); `S1` from a hand-written snapshot input with
 canonical component potentials [I872C-13], not from `propose_rate_update`. No shipped path inserts
-these rows without adding a manual decision. Nothing expires: `E` has no overrides.
+these rows without adding a manual decision. Nothing expires: `E` has no overrides. X25 and X26
+read store A as built; every other A row uses its own copy of A [I872C-14].
 
 **Store B** (v24, separate, refs distinct from store A) [I872C-4]:
 - Manual rows (source 1): one save from `E` with operation key `K2`, decision `M2`, successor `B2`,
@@ -188,7 +189,11 @@ these rows without adding a manual decision. Nothing expires: `E` has no overrid
 - Sync closure (source 3a), with the same columns as store A: revision row `S2` (parent `B2`),
   observation row `O2`, decision row `D2` (`D2`, `I`, X5k, `B2`, `S2`, RSI1 ID, X5i, RSD1 ID, X5),
   occurrence row (`D2`, `S2`, `O2`, RSO1 ID, X5o); head row `slot` = `H`, `revision_ref` from `B2` to
-  `S2`. `O2` connects EUR/USD, so `V2` (base index 0) expires: expired = [0].
+  `S2`. `O2` connects EUR/USD, so `V2` (base index 0) expires: expired = [0]. No shipped path is
+  used: a manual save could insert `O2` only by adding it to `M2`'s basis, which would change the
+  store under test [I872C-17].
+- X15 and X27 use their own copy of B; every other B row and the positive reads use B as built,
+  without X15 [I872C-14].
 
 | ID | Input | Expected bytes (hex) | Length |
 | --- | --- | --- | --- |
@@ -218,13 +223,13 @@ Mutations (source 3b) state offset, old and new bytes. An omitted row is not ins
 | X12p | B′: store B with `V2` saved pinned (source 1); successor document `S2′` (ref `S2`) carries `V2` unchanged and its pinned EUR/USD 5/4 (source 2); X5 bytes | `invalid_retained_data`: index 0 names a pinned override |
 | X13 | A: X4 offset 56 `00` → `02` | `invalid_retained_data` |
 | X14 | Store A's decision, revision and ROB1 rows on a v23 store; manual retry under key X1 | `unsupported_retained_data` (unchanged) |
-| X15 | B after its sync closure: manual save (source 1) from head `S2`, installation `I`, `operation_key` = X1's bytes, decision `M3`, successor `B3`, override `V3` pinned EUR→USD `1.25` (store B has no key X1) | Read as a manual introduction; no sync check |
+| X15 | B after its sync closure: manual save (source 1) from head `S2`, installation `I`, `operation_key` = X1's bytes, decision `M3`, successor `B3`, override `V3` pinned EUR→USD `1.25`, basis policy `P` with no observations or edges, as store B's base, so no observation row is added (store B has no key X1) [I872C-16] | Read as a manual introduction; no sync check |
 | X16 | A: manual retry (source 1) under key X1 | `identity_conflict` after sync verification; no receipt |
 | X17 | A + added observation row `O9`, ROB1 ID, ROB1 `O9` (quote EUR/USD `1.30`, source 2); occurrence: X2 offset 21 `31` → `39`, `observation_ref` → `O9` | `invalid_retained_data` (oracle row 8) |
 | X18 | A: X2 offsets 4–9 → `0000012c` + 300 × `44` (field limit; body 320 bytes) | `resource_limit` |
 | X19 | A: X4 offsets 52–55 `00000000` → `00000401`, then 4,100 × `00` before offset 56 (count limit; 4,157 bytes) | `resource_limit` |
 | X20 | A on v24: X4 + 9,717 × `00` (9,774 bytes); and the same row in X14's v23 store; both read by a manual retry under key X1 | v24 `resource_limit`; v23 `unsupported_retained_data` |
-| X21 | B with `S2` encoded with construction time absent (source 2) | `invalid_retained_data` |
+| X21 | B: revision row `S2`, column `document`: old = the shipped encoding of store B's `S2` input with construction time 1,764,547,200,000; new = the shipped encoding of the same input with construction time absent (source 2) | `invalid_retained_data` |
 | X22 | A with the occurrence row not inserted (oracle row 6); `head()` | `invalid_retained_data` |
 | X23 | B + added manual occurrence row: `override_ref` `V9`, `decision_ref` `D2`, `revision_ref` `S2`, `body` = the bytes of `V2`'s stored body, read from store B (oracle row 7); `head()` | `invalid_retained_data` |
 | X24 | B + added sync occurrence row: `decision_ref` `M2`, `revision_ref` `B2`, `observation_ref` `O2`, `format` the RSO1 ID, `body` `52534f31 00000002 4d32 00000002 4232 00000002 4f32` (4+3×6 = 22), read by `revision("B2")` (oracle row 9, manual decision); and, separately, X5o's row with `revision_ref` → `B2`, read by `revision("S2")` (wrong successor) | `invalid_retained_data` (each in its own copy of B) |
@@ -253,19 +258,17 @@ override-only lookup entry point ships; the override-only reader row maps to X16
 
 ## 8. Encoders, fixtures and gates
 
-**Encoders.** The codec stage ships private encoders and decoders for RSK1, RSO1, RSI1 and RSD1,
-built from one field grammar each, as the manual codecs are. `sync_key_lookup` needs the RSK1
-encoder. No writer or staging path calls the others in this stage. The tests stage adds one row per
-X1–X5o requiring `encode(X-row inputs)` to equal that row's literal bytes, so the fixture bytes are
-proven reachable through the shipped encoders.
+**Encoders.** The codec stage ships private encoders and decoders for RSK1, RSO1, RSI1 and RSD1, one
+field grammar each, as for the manual codecs; `sync_key_lookup` uses the RSK1 encoder and no writer
+calls the others. The tests stage adds one row per X1–X5o requiring `encode(X-row inputs)` to equal
+its literal bytes, which proves the fixture bytes reachable through the shipped encoders.
 
 **Fixture sources ([872.29](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290348196), [872.30](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290470856), [872.31](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290545140)).**
 Each row comes from the first source that can make it:
 1. **The shipped writer path.** Manual decision rows (X12p, X15, X16 and store B's base) come from the
    shipped manual `preview`/`save`, never SQL.
-2. **Shipped encoders.** RSV1 and ROB1 documents that the shipped core codecs can produce are produced
-   by them. A test that also derives one by hand as the independent expectation asserts that the
-   codec output equals the hand bytes.
+2. **Shipped encoders.** RSV1 and ROB1 documents that the shipped core codecs can produce come from
+   them; a test that also derives one by hand asserts that the codec output equals the hand bytes.
 3. **Literal bytes by fixture SQL**, only for:
    - (a) **the sync closure** [872.31]: the decision row with RSD1 and RSI1, the RSO1 occurrence row,
      the successor revision rows (`S1`, `S2`, `S2′`), the accepted ROB1 rows (`O1`, `O2`) and the
@@ -276,19 +279,20 @@ Each row comes from the first source that can make it:
    - (b) refusal-only mutations, omissions and added rows.
 
 Conditions:
-- A mutation or added row serves only an expected refusal (X6, X8–X13, X17–X20, X22–X24). It starts
+- A mutation or added row serves only an expected refusal (X6, X8–X14, X17–X24). It starts
   from a named valid row (§6, or one made by source 1 or 2) and states the exact change: field or
   byte offset, old value, new value. No mutation serves an accepting row.
 - A hand-derived RSV1 or ROB1 without a codec cross-check is used only for a refusal mutation or when
   no shipped codec can produce it, and that row says why.
 - From 872.27: no DDL; every constraint, foreign key and `CHECK` stays on; every row is within its
   column caps; each fixture names its X row and states its derivation.
+- Every row runs on a fresh copy of its named base store, unless the row says it builds on another
+  row (X27 on X15) [I872C-14].
 
 **Gates carried by this stage.**
-- **G872-3 (#402), writer reachability (872.27 Q5c, widened by 872.30 and 872.31).** When #402 ships
-  the publication writer, its tests show for the X-row inputs that the writer produces each row of
-  the sync closure (decision row, occurrence row, successor revision row, accepted ROB1 rows) and
-  the head state byte-equal to the fixture, or they replace those rows and the head move with
-  writer-made ones.
+- **G872-3 (#402), writer reachability (872.27 Q5c, widened by 872.30, 872.31).** When #402 ships the
+  publication writer, its tests show for the X-row inputs that it produces each sync closure row
+  (decision, occurrence, successor revision, accepted ROB1) and the head state byte-equal to the
+  fixture, or they replace those rows and the head move with writer-made ones.
 - **G872-4 (#402)**, the WorkRef bound of Q1.
 - G872-1 (#402), G872-2 (#294), 609.16 and #855 are unchanged.
