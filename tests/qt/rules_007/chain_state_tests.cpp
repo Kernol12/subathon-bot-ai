@@ -394,8 +394,8 @@ class RulesChainState : public QObject {
         QVERIFY(migrate(*s.writer, MigrationMode::advance, changed).reason ==
                 MigrationReason::invalid_manifest);
         QVERIFY(!before.isEmpty() && bytes() == before);
-        // R3-R7 and vN's placement after the shipped successors are tests PR 2 (776.49):
-        // #943's contract fixes vN's real position.
+        // #941 R1, R2, R4-R6 and the above-vN companion: c15Upgrade* (tests PR 2a, 776.68);
+        // R3 and R7-R13: tests PR 2b. vN sits at the fixture list's L2 position (776.56).
         CHAIN_OK(s.restart());
     }
     void c16BoundsSuppressHoldAndRefuse() {
@@ -1001,6 +1001,18 @@ class RulesChainState : public QObject {
         QVERIFY(disposition(s.rows("R"), "O3-R") == OccurrenceDisposition::admitted);
     }
     void b3SelectsTheRules007FixtureList();
+    // Tests PR 2a (776.68), defined below.
+    void c15UpgradeR1WriterRecognizesVn();
+    void c15UpgradeAboveVnRefusedBySuccessorAdmission();
+    void c15UpgradeR2ClockStagingRefused();
+    void c15UpgradeR4CallerManifestsRefused();
+    void c15UpgradeR5ClockPredecessorReadersRefuse();
+    void c15UpgradeR6PreOpenInspectionsRefuse();
+    void c21aReceiptIntakeRefusesReservedOrigin();
+    void c21bManagedReceiptWriteRefusesReservedOrigin();
+    void c21cReferenceIntakeRefusesReservedOrigin();
+    void c21dAstroAdapterSubmitsNoReservedOrigin();
+    void c36BoundedInternalReceiptIdentity();
 };
 } // namespace
 
@@ -1018,6 +1030,386 @@ void RulesChainState::b3SelectsTheRules007FixtureList() {
     QCOMPARE(list.entries.size(), std::size_t{1});
     QCOMPARE(list.entries.front().version, sd::sqlite_v23_step_data().version + 1);
     QVERIFY(list.entries.front().id == rules_007_successor::vn_id);
+}
+} // namespace
+
+// Tests PR 2a (776.68): #941 readers R1, R2, R4, R5 and R6 at fixture vN, the above-vN
+// companion (776.66b), C21's four write paths (§3.3 (a)) and C36 (V776T-6, 776.50, 776.51).
+// Defined after every frozen case, so no frozen line moves. Expected values come from
+// rule-chain-state-v1.md §3.3/§3.4/§7, the #941 inventory as rate-sync-publication-v1.md
+// l.141-146 states it, and sqlite-successor-catalog-v1.md §7.
+#include "reserved_origin_paths.hpp"
+#include "sqlite_clock_checkpoint.hpp"
+#include "sqlite_receipt_read.hpp"
+
+#include <QCryptographicHash>
+#include <subathon/server/streamelements_astro.hpp>
+
+namespace {
+namespace s3 = storage_003_fixture;
+constexpr auto reserved = "subathon.internal";
+
+// Main file and WAL bytes, read as c15CatalogControls reads them ("no mutation").
+QByteArray store_bytes(const QString &path) {
+    QFile file(path), wal(path + "-wal");
+    require(file.open(QIODevice::ReadOnly), "Read the store file");
+    return file.readAll() + (wal.open(QIODevice::ReadOnly) ? wal.readAll() : QByteArray());
+}
+// A stopped copy of the vN store, with `sql` (if any) applied outside the writer.
+QString stopped_copy(Scenario &s, const char *suffix, const QString &sql = {}) {
+    const auto path = s.path() + suffix;
+    s.copy_store(s.path(), path);
+    if (!sql.isEmpty()) {
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "rules007_pr2a");
+            db.setDatabaseName(path);
+            QSqlQuery query(db);
+            require(db.open() && query.exec(sql) && query.numRowsAffected() == 1, "Alter the copy");
+        }
+        QSqlDatabase::removeDatabase("rules007_pr2a");
+    }
+    return path;
+}
+// The real successor admission (#943 §7) on a writer opened on `path`: it must refuse with
+// `expected`, run no completion and leave the main file and WAL unchanged.
+bool successor_refuses(const QString &path, MigrationAdmission expected) {
+    SqliteWriter writer;
+    require(writer.open(path, {}) == StorageError::none, "Open the altered copy");
+    const auto before = store_bytes(path);
+    const auto calls = std::make_shared<int>(0);
+    const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
+        writer, {}, [calls](MigrationResult) { ++*calls; });
+    QCoreApplication::processEvents();
+    return admitted.error == expected.error && admitted.reason == expected.reason && *calls == 0 &&
+           store_bytes(path) == before;
+}
+// 776.50: lowercase hex SHA-256 of each tuple field as a u32 big-endian length plus its bytes,
+// in the order (namespace, root_ref, event_ref or unit_ref), derived here without the codec.
+std::string internal_opaque(std::string_view ns, std::string_view root, std::string_view child) {
+    QByteArray input;
+    for (const auto field : {ns, root, child}) {
+        const auto size = quint32(field.size());
+        for (int shift = 24; shift >= 0; shift -= 8)
+            input.append(char((size >> shift) & 0xff));
+        input.append(field.data(), qsizetype(field.size()));
+    }
+    return QCryptographicHash::hash(input, QCryptographicHash::Sha256).toHex().toStdString();
+}
+// The stored identity of a receipt row.
+core::ReceiptIdentity stored_identity(Scenario &s, core::ReceiptId id) {
+    core::ReceiptIdentity identity;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto rows = ctx.begin().execute(
+                {"SELECT CAST(provider AS TEXT),CAST(source_account AS TEXT),CAST("
+                 "identifier_namespace AS TEXT),CAST(opaque_id AS TEXT) FROM subathon_receipts "
+                 "WHERE receipt_id=?",
+                 {encode_receipt_uint64(id.value)}});
+            if (rows.size() == 1)
+                identity = {
+                    {rows[0][0].toString().toStdString(), rows[0][1].toString().toStdString()},
+                    rows[0][2].toString().toStdString(),
+                    rows[0][3].toString().toStdString()};
+            return QVariant(1);
+        },
+        10000);
+    return identity;
+}
+core::ReceiptIdentity internal(std::string_view ns, const std::string &root,
+                               const std::string &child) {
+    return {{reserved, "I"}, std::string(ns), internal_opaque(ns, root, child)};
+}
+} // namespace
+
+namespace {
+// #941 R1: open() recognizes head vN, governing, and a governed batch commits. A forged vN row
+// (fixture ID, wrong digest) is refused by recognition: catalog_mismatch (#943 E10, §7.6).
+void RulesChainState::c15UpgradeR1WriterRecognizesVn() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.host.reset();
+    QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(24));
+    bool v22 = true, v23 = true;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            v22 = sqlite_detail::CatalogWriterAccess::verified_v22(session);
+            v23 = sqlite_detail::CatalogWriterAccess::verified_v23(session);
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(!v22 && !v23);
+    (void)s3::owner_pragmas(*s.writer, {{"INSERT INTO rules007_jobs(job) VALUES (X'52')", {}}});
+    QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs WHERE job=X'52'"), qint64(1));
+    QVERIFY(successor_refuses(
+        stopped_copy(s, ".forged",
+                     "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
+                     "WHERE version=24"),
+        {StorageError::invalid_options, MigrationReason::catalog_mismatch}));
+}
+// 776.66b, after #943 E11: a history row vN + 1 beyond the fixture list. The successor
+// admission refuses {invalid_options, unsupported_version} (#943 §7.6, "a head past the list").
+void RulesChainState::c15UpgradeAboveVnRefusedBySuccessorAdmission() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.host.reset();
+    QVERIFY(successor_refuses(
+        stopped_copy(s, ".above",
+                     "INSERT INTO subathon_migration_history(version,migration_id,content_sha256) "
+                     "VALUES (25,'fixture-rule-chain-above-v1',zeroblob(32))"),
+        {StorageError::invalid_options, MigrationReason::unsupported_version}));
+}
+// #941 R2: W1's clock initial staging (sqlite_application_bundle.cpp:124) needs verified_v22,
+// so at vN it returns invalid_statement and writes no rows.
+void RulesChainState::c15UpgradeR2ClockStagingRefused() {
+    using namespace subathon::core;
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.host.reset();
+    const auto rows = [&] {
+        return s.scalar("SELECT (SELECT count(*) FROM subathon_clock_checkpoint)+(SELECT count(*) "
+                        "FROM subathon_app_states)+(SELECT count(*) FROM "
+                        "subathon_retained_configurations)");
+    };
+    const auto before = rows();
+    std::optional<std::variant<SqliteBundleInitialDisposition, WorkError>> staged;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            const ApplicationStateSnapshot snapshot{
+                "A", {"E", "active"},
+                "W", {TimerLifecycle::Active, CountdownPhase::Main, 10000, 0, false},
+                0,   {}};
+            staged = sqlite_detail::stage_clock_checkpoint_initial(
+                session, {{RetainedKind::configuration, "W"}, "configuration", {}}, snapshot,
+                {"I", "T", "L", {"S", "J"}, 1000, 0, s3::slot_document, s3::seed_root});
+            session.commit();
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(staged && std::get_if<WorkError>(&*staged) &&
+            std::get<WorkError>(*staged) == WorkError::invalid_statement);
+    QCOMPARE(rows(), before);
+}
+// #941 R4: caller v1-v23 and v1-vN manifests are refused before SQL with invalid_manifest. The
+// canonical v22 inspect completes unsupported_version; the canonical v22 advance takes the
+// dequeue refusal unsupported_version (sqlite_migrations.cpp:253-255). Nothing mutates.
+void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.host.reset();
+    const auto before = store_bytes(s.path());
+    auto to_vn = FakeSuccessorCatalog::manifest(std::get<sqlite_detail::CompiledSuccessorCatalog>(
+                                                    sqlite_detail::compiled_successor_catalog())
+                                                    .manifest.steps.back());
+    QCOMPARE(to_vn.steps.size(), qsizetype(24));
+    QVERIFY(migrate(*s.writer, MigrationMode::inspect, to_vn).reason ==
+            MigrationReason::invalid_manifest);
+    to_vn.steps.removeLast();
+    to_vn.supported_starting_versions.removeLast();
+    QVERIFY(migrate(*s.writer, MigrationMode::advance, to_vn).reason ==
+            MigrationReason::invalid_manifest);
+    QVERIFY(migrate(*s.writer, MigrationMode::inspect, s3::compiled_successor()).reason ==
+            MigrationReason::unsupported_version);
+    QVERIFY(migrate(*s.writer, MigrationMode::advance, s3::compiled_successor()).reason ==
+            MigrationReason::unsupported_version);
+    QVERIFY(store_bytes(s.path()) == before);
+}
+// #941 R5: the clock pre-open probe (v21 manifest, sqlite_clock_checkpoint.cpp:165-172) and the
+// guarded clock advance (compiled v22 manifest) both refuse unsupported_version, unmutated.
+void RulesChainState::c15UpgradeR5ClockPredecessorReadersRefuse() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.host.reset();
+    const auto copy = stopped_copy(s, ".stopped");
+    const auto stopped = store_bytes(copy);
+    const auto probe = sqlite_detail::probe_clock_checkpoint_predecessor(copy, s3::setup_profile);
+    QVERIFY(probe.disposition == sqlite_detail::ClockPreOpenResult::Disposition::unavailable &&
+            probe.reason == MigrationReason::unsupported_version);
+    QVERIFY(store_bytes(copy) == stopped);
+    const auto before = store_bytes(s.path());
+    auto result = std::make_shared<std::optional<sqlite_detail::ClockAdvanceResult>>();
+    const auto admitted = sqlite_detail::enqueue_clock_checkpoint_advance(
+        *s.writer, s3::request(MigrationMode::advance, s3::compiled_successor()),
+        {0, sqlite_detail::ClockPredecessor::blank, {}, {}},
+        [result](sqlite_detail::ClockAdvanceResult r) { *result = std::move(r); });
+    QVERIFY(admitted.error == StorageError::none && admitted.reason == MigrationReason::none);
+    QVERIFY(QTest::qWaitFor([result] { return result->has_value(); }, 10000));
+    QVERIFY((*result)->migration.reason == MigrationReason::unsupported_version);
+    QVERIFY(store_bytes(s.path()) == before);
+}
+// #941 R6: inspect_v22_pre_open and the v23 inspection fixture refuse unsupported_version; the
+// production inspect_v23_pre_open keeps resource_limit (sqlite_v23_rebuild.cpp:603-607).
+void RulesChainState::c15UpgradeR6PreOpenInspectionsRefuse() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.host.reset();
+    const auto copy = stopped_copy(s, ".stopped");
+    const auto before = store_bytes(copy);
+    const auto reason = [](const auto &v) {
+        return std::holds_alternative<MigrationReason>(v) ? std::get<MigrationReason>(v)
+                                                          : MigrationReason::none;
+    };
+    QVERIFY(reason(sqlite_detail::inspect_v22_pre_open(copy, s3::setup_profile)) ==
+            MigrationReason::unsupported_version);
+    QVERIFY(reason(sqlite_detail::testing::V23InspectionFixture::inspect(copy)) ==
+            MigrationReason::unsupported_version);
+    QVERIFY(reason(sqlite_detail::inspect_v23_pre_open(copy, StorageLimits{})) ==
+            MigrationReason::resource_limit);
+    QVERIFY(store_bytes(copy) == before);
+}
+
+// C21 per §3.3 (a), one case per write path: receipt_intake.cpp:5 (C21a),
+// sqlite_receipts.cpp:777-830 (C21b), reference_intake.cpp:280 (C21c) and
+// streamelements_astro.hpp:44 (C21d).
+void RulesChainState::c21aReceiptIntakeRefusesReservedOrigin() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    std::optional<SqliteReceiptInputError> refused;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            SqliteReceiptRepository repository(ctx);
+            try {
+                (void)ReceiptIntake(repository).ingest(Scenario::receipt("X", reserved));
+            } catch (const SqliteReceiptInputFailure &failure) {
+                refused = failure.error();
+            }
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+    QCOMPARE(
+        s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?", {QByteArray("id-X")}),
+        0);
+}
+void RulesChainState::c21bManagedReceiptWriteRefusesReservedOrigin() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    // 776.48: rejecting the reserved provider here is new behaviour that reuses the shipped
+    // throw type. write_managed_receipt reaches owner.find_original
+    // (sqlite_receipts.cpp:818-820), whose validate_identity (:215-216) throws invalid_identity
+    // (:121-126, :109).
+    std::optional<SqliteReceiptInputError> refused;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            try {
+                (void)write_managed_receipt(
+                    session, Scenario::receipt("Y", reserved),
+                    [](const auto &, const auto *) { return true; },
+                    [](const auto &, auto, auto, auto) { return true; });
+            } catch (const SqliteReceiptInputFailure &failure) {
+                refused = failure.error();
+            }
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+    QCOMPARE(
+        s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?", {QByteArray("id-Y")}),
+        0);
+}
+// The reference connector's origin is its configuration's synthetic origin; with the reserved
+// provider there, a receipt is refused at intake and no reserved row is written (C21).
+void RulesChainState::c21cReferenceIntakeRefusesReservedOrigin() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto observed = reference_receipt_with_reserved_origin();
+    QVERIFY(!observed.receipt_returned);
+    QCOMPARE(observed.reserved_rows, qint64(0));
+}
+// The Astro adapter hands its HoldOwner the receipt at :44. A tip frame naming the reserved
+// provider (room, channel and reported provider) yields no attempt with the reserved origin;
+// the same frame shape with an ordinary room reaches the owner once.
+void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
+    namespace astro = subathon::server::streamelements_astro;
+    Scenario s;
+    CHAIN_OK(s.vn());
+    struct Owner final : astro::HoldOwner, astro::CoverageJournal {
+        std::vector<astro::Attempt> calls;
+        astro::Status submit(astro::Attempt a) override {
+            calls.push_back(std::move(a));
+            return astro::Status::admitted;
+        }
+        astro::Status retain_overflow(astro::NumericOverflow) override {
+            return astro::Status::held;
+        }
+        void record(astro::Gap) override {}
+    };
+    const auto ingest = [](Owner &owner, const std::string &room) {
+        const auto frame =
+            R"({"id":"d-1","type":"message","topic":"channel.tips","room":")" + room +
+            R"(","data":{"_id":"tip-1","channel":")" + room +
+            R"(","transactionId":"t-1","provider":"subathon.internal","status":"success",)"
+            R"("donation":{"amount":4.2,"currency":"USD","user":{"username":"d"}}}})";
+        (void)astro::ingest(frame, 1, {room, 1, "I", "stream"}, {1000, "connection", "c", "ctx"},
+                            core::EvidencePolicy::accept_provider_report, owner, owner);
+    };
+    Owner ordinary, internal_room;
+    ingest(ordinary, "room");
+    QCOMPARE(ordinary.calls.size(), std::size_t{1});
+    ingest(internal_room, reserved);
+    QVERIFY(std::ranges::none_of(internal_room.calls, [](const astro::Attempt &a) {
+        return a.receipt.identity.origin.provider == reserved;
+    }));
+}
+
+// C36 (V776T-6). A 4096-byte root and a 4096-byte caller-supplied occurrence ref (776.51):
+// each internal receipt is (subathon.internal, installation I, namespace, 776.50 digest), the
+// chain row keeps the full occurrence ref, RULES-007's own child event refs are non-empty and at
+// most 4096 bytes, the identity round-trips through the receipt reader, and a digest already
+// bound to another tuple is a typed conflict.
+void RulesChainState::c36BoundedInternalReceiptIdentity() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const std::string released(4096, 'q'), occurrence(4096, 'o');
+    s.arrive(released, milestones());
+    s.milestones.plan[released] = {{occurrence, "M1", 1}};
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group(occurrence, GroupState::released);
+    s.run();
+    const auto q = s.rows(released);
+    QVERIFY(q.occurrences.size() == 1 && q.occurrences[0].occurrence.occurrence == occurrence &&
+            q.occurrences[0].event);
+    const auto &x1 = *q.occurrences[0].event;
+    QVERIFY(!x1.empty() && x1.size() <= 4096);
+    const auto x1_row =
+        std::ranges::find_if(q.events, [&](auto &e) { return e.event.binding.event == x1; });
+    QVERIFY(x1_row != q.events.end());
+    QVERIFY(stored_identity(s, x1_row->receipt) == internal("rule-chain.event", released, x1));
+    const auto release = std::ranges::find_if(
+        q.units, [](auto &u) { return u.purpose == UnitPurpose::released_occurrences; });
+    QVERIFY(release != q.units.end());
+    QVERIFY(stored_identity(s, release->receipt) ==
+            internal("rule-chain.release", released, release->unit));
+
+    const std::string root(4096, 'r');
+    s.arrive(root, milestones({add("r", 1), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto child = s.rows(root).events.at(1);
+    const auto &event = child.event.binding.event;
+    QVERIFY(!event.empty() && event.size() <= 4096);
+    const auto identity = internal("rule-chain.event", root, event);
+    QVERIFY(stored_identity(s, child.receipt) == identity);
+    std::optional<core::ReceiptId> found; // Round trip through the receipt reader.
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            SqliteReceiptRepository readers(adopt_active_receipt_session, session);
+            if (const auto record = readers.begin()->find(identity))
+                found = record->id;
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(found == child.receipt);
+    CHAIN_OK(s.corrupt(root, event, Corruption::foreign_digest));
+    QVERIFY(s.step().outcome == TurnOutcome::conflict);
 }
 } // namespace
 
