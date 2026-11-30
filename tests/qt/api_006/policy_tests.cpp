@@ -906,7 +906,8 @@ class Api006PolicyTests final : public QObject {
             const auto facts = storage::protected_data(f.store.db);
             auto next = source.scope;
             next.account = "B";
-            const auto target = f.enroll(next); // F4: B's read-back head after #815 enrollment
+            const intake::Selection target{
+                next, {0, 0, previous.fence.policy_revision, "g4"}, source.profile};
             intake::Baseline handoff{
                 intake::CutPurpose::new_only_handoff,
                 {{previous.scope, "individual", "main", "overlap", false, "old-primary"},
