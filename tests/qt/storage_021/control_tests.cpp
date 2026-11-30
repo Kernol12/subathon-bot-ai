@@ -823,12 +823,23 @@ void insert_history(const DisposableFile &file, qint64 version, const QString &i
 
 // I872T-2, populated-upgrade oracle row 1: the reviewed RATES-013 temporary example
 // (rate_override_removal/oracle.hpp) through the shipped owner at v22. Introduction O makes
-// S, introduction Q replaces the head with T, and the removal of O makes U.
+// S and introduction Q makes T. I872T-7: O2 then names O as its replacement on O's pair
+// (as rate_override_removal/tests.cpp:331-333) and makes R, and the removal of O2 makes U.
 void seed_rates(SqliteWriter &writer) {
     namespace rm = removal_test;
     const auto example = rm::example(rm::Start::temporary);
     const auto trust = rate_fixture::literal_rate_trust();
-    for (const auto &input : example.introductions)
+    auto replacement = example.introductions.front();
+    replacement.operation = "L2";
+    replacement.base = "T";
+    replacement.successor = "R";
+    replacement.override_input.override_ref = "O2";
+    replacement.override_input.decision_ref = "J2";
+    replacement.override_input.original_decimal = "1.50";
+    replacement.replacement = "O";
+    auto edits = example.introductions;
+    edits.push_back(replacement);
+    for (const auto &input : edits)
         committed_work(writer, [&](const auto &s) {
             const SqliteRateOverrideUnit unit(s);
             rate_fixture::Authority source(rm::permitted());
@@ -837,9 +848,11 @@ void seed_rates(SqliteWriter &writer) {
             require(p && std::holds_alternative<RateReceiptSelection>(
                              unit.save(source, trust, p->edit, *p, p->basis,
                                        [] { return std::optional<std::int64_t>{0}; })),
-                    "The rate owner saves each introduction");
+                    "The rate owner saves each introduction and the replacement");
         });
-    const auto expected = example.expected_preview();
+    auto expected = example.expected_preview();
+    expected.edit.base = "R";
+    expected.edit.removed_override_ref = "O2";
     committed_work(writer, [&](const auto &s) {
         const SqliteRateOverrideUnit unit(s);
         rate_fixture::Authority source(rm::permitted()), saver(rm::permitted());
@@ -849,7 +862,11 @@ void seed_rates(SqliteWriter &writer) {
                          unit.save_removal(saver, trust, p->edit, *p, p->basis,
                                            [] { return std::optional<std::int64_t>{}; })),
                 "The rate owner saves the removal");
-        rm::expect_snapshot(unit.head(), example.after);
+        const auto head = unit.head();
+        const auto *u = std::get_if<core::EffectiveRateSnapshot>(&head);
+        require(u && u->data().snapshot_ref == "U" && u->data().parent_snapshot_ref == "R" &&
+                    u->data().overrides.size() == 1,
+                "The head is U after R, with only Q left");
     });
 }
 
