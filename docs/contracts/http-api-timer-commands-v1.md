@@ -64,19 +64,36 @@ Host-supplied fields: `current` (the authoritative snapshot and its revision),
 that carries one fails closed-schema validation. The client cannot choose a
 snapshot, access fact, clock step or deficit default.
 
-**Explicit HTTP narrowing.** The domain's default `reference_bytes` is 4096. The
-merged edge admits at most a 4096-byte body, and the reference JSON scan row
-allows decoded strings up to 512 bytes. This profile therefore limits each
-reference and the reason to 256 bytes: 512 hex characters, the scan's own
-decoded-string bound. It does not change the domain: a revision longer than 256
-bytes is still a valid domain value. It simply cannot be submitted on this route.
-Its hex exceeds the scan bound, so it is 413/resource_limit at the first excess,
-never silently truncated.
+**Reference bound (advisor 158.9).** There is a conflict between the domain's
+default `TimerEditorialLimits::reference_bytes` of 4096 (domain l.78–83) and two
+other bounds: the merged edge body of 4096 bytes and the reference JSON scan's
+decoded strings of at most 512 bytes (reference §4 l.219). Wire §4 l.165–168
+forbids narrowing an OperationReference to the correlation limit. The domain
+resolves the conflict through its own configurable bound, without changing any
+merged contract:
+
+- **Route requirement.** A host serving this route composes the timer editorial
+  domain with `reference_bytes` ≤ 256. The domain's limits are positive defaults,
+  and every nonnumeric string is within `reference_bytes` (domain l.387). So the
+  route's 256-byte bounds on `operation_id`, `expected_revision` and the preview
+  revision are the domain's own configured bound, not the correlation limit.
+  Wire §4 holds. The K1 scan is unchanged: 512 hex characters decode to 256
+  bytes. reference.v1 is unchanged.
+- **Route limit.** At that configuration the actor, reason and access strings of
+  this route are also bounded to 256 bytes (domain l.387).
+- **Issuance gate (#280/#292).** The composed host issues timer state revisions
+  within the editorial domain's configured `reference_bytes`; a revision above it
+  is a host defect, not a client error. Such a snapshot fails as domain
+  `input_limit`, which is 503 (§3). A client-sent reference over 256 bytes
+  exceeds the scan and is 413/resource_limit, never silently truncated.
 
 Limits: the reference §4 rows for the edge, the application semantic request,
 the imported transport, the JSON scan and scratch, and response publication apply
-unchanged. The body is at most 4096 bytes. The worst case of four 512-character
-hex strings plus member names fits.
+unchanged. The body is at most 4096 bytes. A maximal compact body (four
+512-character hex strings plus member names, about 2.4 KB) fits that body bound
+only. The semantic-request bound also counts every header, so a maximal body with
+a long correlation and Origin can still be 431. No fit beyond the body bound is
+promised.
 
 ## 3. Order and result mapping
 
@@ -104,7 +121,14 @@ their own order.
   resources, so they are 503.
 - Access is evaluated twice by design: §4.1 refuses first, and the domain's
   stage 3 returns `access_denied` or `access_unknown` from the same current fact.
-  Both map to the same 403.
+  Both map to the same 403. Two more host gates stay open (#280/#292), beside the
+  issuance gate of §2; this contract satisfies neither:
+  - the permission request §4.1 evaluates for this route (operation, `timer`
+    resource slot, `adjustment` quantity), which belongs to the product
+    operation catalog (effective-permissions-api l.294);
+  - the domain's commit-time recheck that the current whole-command permission
+    covers the actual Reduce or delta (domain §4). For Reduce, that amount is
+    known only after observation.
 - `TimerEditorialResult` carries `disposition`, `prerequisite`, `adjustment` (the
   six exact components or null) and `warning` (or null), as the domain defines
   them. It returns no timer values, transitions or new revision. Clients read
@@ -146,7 +170,7 @@ facts (ED18, ED42). `example-token` stands for a well-formed account token.
 | T09 | Permission outcome deny, or `facts_unavailable` | 403/not_authorized before any domain evaluation |
 | T10 | No credential | 401 with `WWW-Authenticate: Bearer realm="subathon"` |
 | T11 | Request with an `actor` member | 400/invalid_primitive; actor comes only from the host |
-| T12 | `expected_revision` of 257 bytes (514 hex characters) | 413/resource_limit at the JSON scan (explicit HTTP narrowing) |
+| T12 | `expected_revision` of 257 bytes (514 hex characters) | 413/resource_limit at the JSON scan; above the route's configured `reference_bytes` (158.9) |
 | T13 | Commit outcome unknown after `accepted` evaluation | 503/outcome_unknown; client reads state before any retry |
 | T14 | Host snapshot invalid (domain `invalid_snapshot`) | 503/unavailable |
 | T15 | `deadline_replacement` null on Finished | 200 `accepted`; Finished does not finish again (domain §4) |

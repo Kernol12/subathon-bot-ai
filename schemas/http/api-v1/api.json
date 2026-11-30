@@ -298,13 +298,13 @@
         "minLength": 2,
         "maxLength": 512,
         "pattern": "^(?:[0-9a-f]{2}){1,256}(?![\\s\\S])",
-        "description": "Nonempty opaque bytes as even lowercase hex, 1..256 decoded bytes: the HTTP profile for operation_id, expected_revision and the preview revision (http-api-timer-commands-v1 section 2)."
+        "description": "Nonempty opaque bytes as even lowercase hex, 1..256 decoded bytes: the route's configured domain reference_bytes for operation_id, expected_revision and the preview revision (http-api-timer-commands-v1 section 2, advisor 158.9)."
       },
       "TimerReason": {
         "type": "string",
         "maxLength": 512,
         "pattern": "^(?:[0-9a-f]{2}){0,256}(?![\\s\\S])",
-        "description": "Opaque reason bytes as even lowercase hex, 0..256 decoded bytes. Present-empty differs from an absent member."
+        "description": "Opaque reason bytes as even lowercase hex, 0..256 decoded bytes (the route's configured domain reference_bytes). Present-empty differs from an absent member."
       },
       "TimerNonnegativeMilliseconds": {
         "type": "string",
