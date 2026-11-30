@@ -5,7 +5,16 @@
 #include "owner_checks.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "sqlite_v23_rebuild.hpp"
+#include "sqlite_successor_catalog.hpp"
 #include "sqlite_terminal_partition.hpp"
+#ifdef SUBATHON_RATES_015_V24
+#include "../rate_override_removal/fixture.hpp"
+#include "../rates_015/v24_entry.hpp"
+#include "sqlite_clock_checkpoint.hpp"
+#include <QSqlQuery>
+#include <map>
+#include <subathon/server/sqlite_reference_authority.hpp>
+#endif
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -23,6 +32,7 @@
 #include <QTest>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <thread>
 #include <type_traits>
@@ -207,7 +217,10 @@ void normal_v23_reopen(Fixture &f) {
     require_not_v22(f.file);
 }
 
-enum class V23Drift { digest, projection, future };
+// `past_list` is the normal-reopen unknown head (872.17, contract 03.9): the authenticated
+// history runs through the highest sealed successor entry, from the same seal the writer
+// recognizes, and one unknown row follows it. `future` stays the private-inspection specimen.
+enum class V23Drift { digest, projection, future, past_list };
 
 MigrationReason prepare_v23_drift(const DisposableFile &file, V23Drift drift) {
     // Each stopped copy gets one alteration. Authenticate it independently of
@@ -239,6 +252,25 @@ MigrationReason prepare_v23_drift(const DisposableFile &file, V23Drift drift) {
                         "Prepare v23 digest drift");
                 query.addBindValue(digest);
                 history.back().back() = blob(digest);
+            } else if (drift == V23Drift::past_list) {
+                qint64 version = 23;
+                const auto append = [&](const QString &id, const QByteArray &digest) {
+                    require(query.prepare("INSERT INTO subathon_migration_history VALUES(?,?,?)"),
+                            "Prepare one appended history row");
+                    query.addBindValue(++version);
+                    query.addBindValue(id);
+                    query.addBindValue(digest);
+                    history.append(SqlRow{integer(version), id, blob(digest)});
+                };
+                for (const auto &entry : sqlite_successor_catalog().entries) {
+                    append(QString::fromUtf8(entry.id.data(), qsizetype(entry.id.size())),
+                           QByteArray::fromHex(QByteArray(entry.step_sha256_hex.data(),
+                                                          qsizetype(entry.step_sha256_hex.size()))));
+                    require(entry.version == version && query.exec() &&
+                                query.numRowsAffected() == 1,
+                            "Write one sealed successor history row");
+                }
+                append(QStringLiteral("unknown-future-head"), QByteArray(32, 'F'));
             } else {
                 require(query.prepare("INSERT INTO subathon_migration_history VALUES(24,?,?)"),
                         "Prepare a structurally valid unknown head");
@@ -248,16 +280,20 @@ MigrationReason prepare_v23_drift(const DisposableFile &file, V23Drift drift) {
                 history.append(
                     SqlRow{integer(24), QStringLiteral("unknown-future-head"), blob(digest)});
             }
-            require(query.exec() && query.numRowsAffected() == 1, "Change exactly one history row");
+            require(query.exec() && query.numRowsAffected() == 1,
+                    drift == V23Drift::past_list ? "Write the unknown row past the sealed entries"
+                                                 : "Change exactly one history row");
         }
     }
-    expect_rows(read_stopped(file, select_history, 25), history, "Exact altered history specimen");
+    expect_rows(read_stopped(file, select_history, std::max<qsizetype>(25, history.size())),
+                history, "Exact altered history specimen");
     switch (drift) {
     case V23Drift::digest:
         return MigrationReason::catalog_mismatch;
     case V23Drift::projection:
         return MigrationReason::schema_mismatch;
     case V23Drift::future:
+    case V23Drift::past_list:
         return MigrationReason::unsupported_version;
     }
     Q_UNREACHABLE();
@@ -715,6 +751,411 @@ void owning_port_controls(Fixture &f) {
     run("reference capture", "exact-dependent initial revision", [&](auto &w) { owning_ports[3].refuse(w, capture_port, 1, false); }, &reference_exact);
     require(passed, "All v23 owning-port and reader controls");
 }
+
+#ifdef SUBATHON_RATES_015_V24
+// RATES-015 (#872) tests stage, contract rate-sync-publication-v1.md r2: controls (1)-(3) and
+// the upgrade controls R1-R6 and R14 on the seeded store, advanced from v23 to v24 through
+// SuccessorAdvanceAccess and reopened by a normal writer. R7-R13 are storage_036's S24
+// cells. Where the flow allows, each row runs its checks shared with v23 first, so until the
+// entry lands the row fails at its first v24-specific check (intended red).
+namespace v24 = rates_015;
+namespace s35 = storage_035_fixture;
+using RecognitionCharge = std::array<qsizetype, 5>;
+
+// Closes a writer that the committed advance left open (a verify-only advance at v23).
+void release(SqliteWriter &writer) {
+    if (writer.enqueue_work({}, {}) != StorageError::not_open)
+        shutdown_writer(writer);
+}
+
+// Commits f's v23 rebuild, then runs the successor advance on f's writer.
+MigrationResult to_v24(Fixture &f) {
+    commit_v23(f);
+    return s35::advance(f.writer);
+}
+
+void require_v24(const DisposableFile &file, const MigrationResult &advanced) {
+    expect_current(advanced, 24, 1);
+    expect_rows(read_stopped(file, select_history, 25), v24::history24(),
+                "History gains exactly (24, rate-sync-publications-v1, digest)");
+}
+
+// Every table's rows by name, and the schema as (type, name, tbl_name, sql).
+std::map<QString, SqlRows> dump(const DisposableFile &file) {
+    std::map<QString, SqlRows> out{
+        {"sqlite_schema",
+         read_stopped(file, "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
+                      512)}};
+    // I872T-9: each row becomes one exact key, a NULL marker or its type, then its bytes, per
+    // cell; NULL versus '' and integer versus real differ. Keys sorted: a stable order.
+    const auto key = [](const SqlRow &row) {
+        QByteArray bytes;
+        for (const auto &cell : row)
+            bytes += QByteArray(cell.isNull() ? "NULL" : cell.typeName()) + ':' +
+                     cell.toByteArray().toHex() + ';';
+        return bytes;
+    };
+    for (const auto &row :
+         read_stopped(file, "SELECT name FROM sqlite_schema WHERE type='table'", 512)) {
+        SqlRows keys;
+        for (const auto &cells :
+             read_stopped(file, "SELECT * FROM \"" + row[0].toString() + "\"", 4096))
+            keys.append(SqlRow{key(cells)});
+        std::ranges::sort(keys, {}, [](const SqlRow &k) { return k[0].toByteArray(); });
+        out[row[0].toString()] = keys;
+    }
+    return out;
+}
+
+void insert_history(const DisposableFile &file, qint64 version, const QString &id,
+                    const QByteArray &digest) {
+    const auto name = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+    const auto remove = qScopeGuard([&] {
+        db = {};
+        QSqlDatabase::removeDatabase(name);
+    });
+    db.setDatabaseName(file.path());
+    QSqlQuery query(db);
+    require(db.open() && query.prepare("INSERT INTO subathon_migration_history VALUES(?,?,?)"),
+            "Prepare one detached history row");
+    query.addBindValue(version);
+    query.addBindValue(id);
+    query.addBindValue(digest);
+    require(query.exec() && query.numRowsAffected() == 1, "Write one detached history row");
+}
+
+// I872T-2, populated-upgrade oracle row 1: the reviewed RATES-013 temporary example
+// (rate_override_removal/oracle.hpp) through the shipped owner at v22. Introduction O makes
+// S and introduction Q makes T. I872T-7: O2 then names O as its replacement on O's pair
+// (as rate_override_removal/tests.cpp:331-333) and makes R, and the removal of O2 makes U.
+void seed_rates(SqliteWriter &writer) {
+    namespace rm = removal_test;
+    const auto example = rm::example(rm::Start::temporary);
+    const auto trust = rate_fixture::literal_rate_trust();
+    auto replacement = example.introductions.front();
+    replacement.operation = "L2";
+    replacement.base = "T";
+    replacement.successor = "R";
+    replacement.override_input.override_ref = "O2";
+    replacement.override_input.decision_ref = "J2";
+    replacement.override_input.original_decimal = "1.50";
+    replacement.replacement = "O";
+    auto edits = example.introductions;
+    edits.push_back(replacement);
+    for (const auto &input : edits)
+        committed_work(writer, [&](const auto &s) {
+            const SqliteRateOverrideUnit unit(s);
+            rate_fixture::Authority source(rm::permitted());
+            const auto preview = unit.preview(source, trust, input, example.basis);
+            const auto *p = std::get_if<RateEditPreview>(&preview);
+            require(p && std::holds_alternative<RateReceiptSelection>(
+                             unit.save(source, trust, p->edit, *p, p->basis,
+                                       [] { return std::optional<std::int64_t>{0}; })),
+                    "The rate owner saves each introduction and the replacement");
+        });
+    auto expected = example.expected_preview();
+    expected.edit.base = "R";
+    expected.edit.removed_override_ref = "O2";
+    committed_work(writer, [&](const auto &s) {
+        const SqliteRateOverrideUnit unit(s);
+        rate_fixture::Authority source(rm::permitted()), saver(rm::permitted());
+        const auto preview = unit.preview_removal(source, trust, expected.edit, expected.basis);
+        const auto *p = std::get_if<RateRemovalPreview>(&preview);
+        require(p && std::holds_alternative<RateRemovalReceiptSelection>(
+                         unit.save_removal(saver, trust, p->edit, *p, p->basis,
+                                           [] { return std::optional<std::int64_t>{}; })),
+                "The rate owner saves the removal");
+        const auto head = unit.head();
+        const auto *u = std::get_if<core::EffectiveRateSnapshot>(&head);
+        require(u && u->data().snapshot_ref == "U" && u->data().parent_snapshot_ref == "R" &&
+                    u->data().overrides.size() == 1,
+                "The head is U after R, with only Q left");
+    });
+}
+
+// Control (1) and R3: W1 clock rows, the rate rows above, legacy plans 1 and 3, exact plan 2,
+// holds and a reference capture advance; every earlier row stays byte-equal, the step adds
+// one empty table and its two autoindexes, and the owning ports read as at v23.
+void populated_advance(Fixture &f) {
+    require(v24::statement.size() == 812 &&
+                QCryptographicHash::hash(QByteArray(v24::statement.data(), 812) + ";\n",
+                                         QCryptographicHash::Sha256)
+                        .toHex() ==
+                    "3b80b74c3bc798d0450bdfb0fc7210e41fb85e34882493f334e689d0e393a121",
+            "The DDL literal is the contract block");
+    seed_owning_ports(f);
+    seed_rates(f.writer);
+    commit_v23(f);
+    shutdown_writer(f.writer);
+    install_exact(f.file, 2, true);
+    verify_exact(f.file, "010");
+    auto before = dump(f.file);
+    SqliteWriter owner;
+    f.open(owner);
+    const auto advanced = s35::advance(owner);
+    release(owner);
+    auto after = dump(f.file);
+    const auto table = v24::qtext(v24::table);
+    const auto relation = after.find(table);
+    const bool empty = relation != after.end() && relation->second.isEmpty();
+    SqlRows schema;
+    qsizetype added = 0;
+    for (const auto &row : after.at("sqlite_schema")) {
+        if (row[2].toString() != table) {
+            schema.append(row);
+            continue;
+        }
+        ++added;
+        require(row[0].toString() == "table" ? row[3].toString() == v24::qtext(v24::statement)
+                                             : row[3].isNull(),
+                "The table keeps the step's SQL; its autoindexes have NULL SQL");
+    }
+    expect_rows(schema, before.at("sqlite_schema"), "Every earlier schema object is unchanged");
+    for (auto *rows : {&before, &after})
+        for (const auto &name :
+             {QString("sqlite_schema"), QString("subathon_migration_history"), table})
+            rows->erase(name);
+    require(after == before, "Every earlier row is byte-equal: clock, rate, plan, hold, capture");
+    // R3 on a normal writer: the reads owning_port_controls makes at v23 on the same "010" rows.
+    SqliteWriter reader;
+    f.open(reader);
+    committed_work(reader, [](auto s) { hold_port(s, 1, false); });
+    for (const auto &p : std::span(owning_ports).first<3>())
+        committed_work(reader, [&](auto s) { p.read(s, 3, false); });
+    owning_ports[0].refuse(reader, plan_port, 2, true);
+    owning_ports[2].refuse(reader, hold_port, 2, false);
+    shutdown_writer(reader);
+    require(empty && added == 3, "The step adds one empty table and its two autoindexes");
+    require_v24(f.file, advanced);
+}
+
+// Control (2), R2 and R3's gate: after the completion returns, the same SqliteWriter reopens
+// the store through the normal open path, verifies head 24, reads plans through the {23, 24}
+// gate and refuses W1 staging without writing.
+void same_writer_reopen(Fixture &f) {
+    seed_owning_ports(f);
+    const auto advanced = to_v24(f);
+    require(f.writer.open(f.file.path(), setup_profile) == StorageError::none,
+            "The writer that ran the advance reopens the store");
+    require(s35::head(f.writer) == 24, "The reopened writer verifies head 24");
+    committed_work(f.writer, [](auto s) { plan_port(s, 3, false); });
+    const auto before = f.file_state();
+    const auto staged = attempt_w1(f.writer);
+    f.require_unchanged(before);
+    shutdown_writer(f.writer);
+    require(std::get_if<WorkError>(&staged) &&
+                std::get<WorkError>(staged) == WorkError::invalid_statement,
+            "R2: clock initial staging returns invalid_statement at v24");
+    require_v24(f.file, advanced);
+}
+
+// R1: a normal open recognizes head 24 as governing, admits a batch and charges the
+// contract's v24 recognition {10, 1,009, 328, 3,747, 352,983} (v23's E27 charge plus three
+// schema rows and one history row, derived in the PR body).
+void recognition(Fixture &f) {
+    const auto advanced = to_v24(f);
+    release(f.writer);
+    SqliteWriter owner;
+    f.open(owner);
+    const auto head = s35::head(owner);
+    (void)owner_pragmas(owner, {{"PRAGMA foreign_keys", {}}});
+    const auto charge = s35::Fixture::recognition_charge(owner);
+    shutdown_writer(owner);
+    require(head == 24, "R1: head 24, governing");
+    require(charge == RecognitionCharge{10, 1009, 328, 3747, 352'983},
+            "R1: the v24 recognition charge");
+    require_v24(f.file, advanced);
+}
+
+// R1: the v24 ID with a wrong digest is a forged known head (catalog_mismatch, 02.2).
+void forged_head(Fixture &f) {
+    commit_and_stop_v23(f);
+    auto digest = QByteArray::fromHex(QByteArray(v24::digest.data(), 64));
+    digest[0] = char(static_cast<unsigned char>(digest.at(0)) ^ 1);
+    insert_history(f.file, 24, v24::qtext(v24::id), digest);
+    refuse_v23_reopen(f.file, MigrationReason::catalog_mismatch);
+}
+
+// R4, R14 and control (3) on the upgraded store; none of them mutates it.
+void runner_entries(Fixture &f) {
+    const auto advanced = to_v24(f);
+    release(f.writer);
+    const auto before = f.file.seal();
+    SqliteWriter owner;
+    f.open(owner);
+    auto v1_v23 = compiled_successor();
+    v1_v23.steps.append(s35::to_step(sqlite_v23_step_data()));
+    v1_v23.supported_starting_versions.append(23);
+    auto v1_v24 = v1_v23;
+    auto step = s35::to_step(sqlite_v23_step_data());
+    step = {24, v24::qtext(v24::id), {v24::qtext(v24::statement)}, step.expected_schema};
+    const auto name = v24::qtext(v24::table);
+    step.expected_schema.append({"table", name, name, v24::qtext(v24::statement)});
+    for (const auto *suffix : {"_1", "_2"})
+        step.expected_schema.append({"index", "sqlite_autoindex_" + name + suffix, name, {}});
+    v1_v24.steps.append(step);
+    v1_v24.supported_starting_versions.append(24);
+    for (const auto &manifest : {v1_v23, v1_v24})
+        for (const auto mode : {MigrationMode::inspect, MigrationMode::advance})
+            expect_admission(
+                SqliteMigrationRunner::enqueue(owner, request(mode, manifest), [](auto) {}),
+                invalid);
+    const auto inspected = migrate(owner, request(MigrationMode::inspect, compiled_successor()));
+    const auto advanced_v22 = migrate(owner, request(MigrationMode::advance, compiled_successor()));
+    const auto host = reference_authority_repository_manifest();
+    const auto at_host = migrate(owner, {MigrationMode::inspect, host, {}, {}});
+    const auto calls = std::make_shared<int>(0);
+    const auto gate = enqueue_successor_advance(owner, {}, [calls](auto) { ++*calls; });
+    QCoreApplication::processEvents();
+    shutdown_writer(owner);
+    require(inspected.reason == MigrationReason::unsupported_version &&
+                advanced_v22.reason == MigrationReason::unsupported_version,
+            "R4: canonical v22 inspect and advance complete with unsupported_version");
+    require(at_host.reason == MigrationReason::unsupported_version &&
+                !(at_host.report && at_host.report->state == CatalogState::current),
+            "R14: the API host's v10 inspection is not current (operation_refused/unavailable)");
+    expect_admission(gate, {StorageError::invalid_options, MigrationReason::resource_limit});
+    require(*calls == 0 && f.file.seal() == before, "No completion; the store is unchanged");
+    require_v24(f.file, advanced);
+}
+
+// R5 and R6 on the stopped upgraded store: clock pre-open, guarded clock advance and the
+// private v22/v23 inspections all refuse unsupported_version without mutation; production
+// inspect_v23_pre_open keeps resource_limit.
+void clock_and_private(Fixture &f) {
+    const auto advanced = to_v24(f);
+    release(f.writer);
+    const auto before = f.file.seal();
+    const auto probe = probe_stopped(f.file, setup_profile);
+    SqliteWriter owner;
+    f.open(owner);
+    const auto guarded = advance(owner, request(MigrationMode::advance, compiled_successor()),
+                                 {clock_predecessor_version, ClockPredecessor::ready, "A", "K"});
+    shutdown_writer(owner);
+    const auto v22 = inspect_v22_pre_open(f.file.path(), setup_profile);
+    const auto production = inspect_v23_pre_open(f.file.path(), StorageLimits{});
+    require(probe.disposition == ClockPreOpenResult::Disposition::unavailable &&
+                probe.reason == MigrationReason::unsupported_version && !probe.witness,
+            "R5: the clock pre-open probe refuses unsupported_version");
+    require(guarded.migration.reason == MigrationReason::unsupported_version &&
+                guarded.refusal == ClockAdvanceRefusal::none,
+            "R5: the guarded clock advance refuses before changed_basis");
+    require(std::get_if<MigrationReason>(&v22) &&
+                std::get<MigrationReason>(v22) == MigrationReason::unsupported_version &&
+                std::get_if<MigrationReason>(&production) &&
+                std::get<MigrationReason>(production) == MigrationReason::resource_limit &&
+                f.file.seal() == before,
+            "R6: v22 pre-open unsupported_version, production v23 resource_limit, no mutation");
+    expect_v23_inspection(f.file, MigrationReason::unsupported_version);
+    require_v24(f.file, advanced);
+}
+
+// I872T-1, R3: the owning_port_controls reads whose result depends on the {23, 24} plan gate,
+// on the v24 store. "100" (reference_exact): plan revision 2 reads only if the exact revision 1
+// anchor is recognized (sqlite_application_plans.cpp:473); the capture's exact initial
+// revision refuses. "011": the bundle refuses its exact current revision. The capture's
+// legacy read runs before any exact row.
+void exact_ports(Fixture &f) {
+    seed_owning_ports(f);
+    const auto advanced = to_v24(f);
+    release(f.writer);
+    const auto tags = [](const DisposableFile &file, const char *expected) {
+        expect_rows(read_stopped(file,
+                                 "SELECT group_concat(valuation_format,'') FROM (SELECT "
+                                 "valuation_format FROM subathon_plan_revisions WHERE "
+                                 "plan_ref=X'50' ORDER BY revision)",
+                                 1),
+                    {{QString::fromLatin1(expected)}}, "Exact legacy/exact revision order");
+    };
+    const auto read = [](const DisposableFile &file, auto body) {
+        SqliteWriter writer;
+        require(writer.open(file.path(), setup_profile) == StorageError::none, "Normal reopen");
+        std::exception_ptr failure;
+        try {
+            body(writer);
+        } catch (...) {
+            failure = std::current_exception();
+        }
+        shutdown_writer(writer);
+        if (failure)
+            std::rethrow_exception(failure);
+    };
+    read(f.file, [](auto &w) { committed_work(w, [](auto s) { capture_port(s, 1, false); }); });
+    DisposableFile reference_exact;
+    f.file.copy_to(reference_exact);
+    install_exact(reference_exact, 1, true);
+    install_exact(f.file, 2, true);
+    install_exact(f.file, 3, false);
+    tags(f.file, "011");
+    tags(reference_exact, "100");
+    read(f.file, [](auto &w) { owning_ports[1].refuse(w, bundle_port, 3, false); });
+    read(reference_exact,
+         [](auto &w) { committed_work(w, [](auto s) { plan_port(s, 2, false); }); });
+    read(reference_exact, [](auto &w) { owning_ports[3].refuse(w, capture_port, 1, false); });
+    require_v24(f.file, advanced);
+}
+
+// V872T-1: the full find of plan P (three legacy revisions) at an exact result-byte budget,
+// so the {23, 24} gate at sqlite_application_plans.cpp:446 is observable. With the gate each
+// revision row also returns valuation_format, typeof and length: 8 + (8 + 7) + 8 = 31 bytes,
+// 93 for three. The author's replay of the shipped full-find queries over this store with
+// the shipped per-value charge (PR body) gives 7,444 bytes; without the gate 7,351.
+constexpr qsizetype full_find_bytes = 7444;
+
+void full_find_at(const DisposableFile &file, const char *head) {
+    for (const auto budget : {full_find_bytes, full_find_bytes - 1}) {
+        auto limits = setup_profile;
+        limits.result_value_bytes = budget;
+        SqliteWriter writer;
+        require(writer.open(file.path(), limits) == StorageError::none, "Open with the budget");
+        std::optional<qsizetype> revisions;
+        std::optional<SqlitePlanStorageReason> refused;
+        (void)writer.run_idle_owner_work([&](auto context) {
+            const auto session = context.begin();
+            try {
+                const auto plan = SqliteApplicationPlanStore(session).find("P");
+                revisions = plan ? plan->revisions.size() : 0;
+            } catch (const SqlitePlanStorageFailure &failure) {
+                refused = failure.reason();
+            }
+            return QVariant(1);
+        });
+        shutdown_writer(writer);
+        require(budget == full_find_bytes
+                    ? revisions == 3 && !refused
+                    : !revisions && refused == SqlitePlanStorageReason::result_limit,
+                QString("Full find at %1 bytes on the %2 store: %3")
+                    .arg(budget)
+                    .arg(head)
+                    .arg(budget == full_find_bytes ? "all three revisions" : "result_limit"));
+    }
+}
+
+void full_find_budget(Fixture &f) {
+    seed_owning_ports(f);
+    commit_v23(f);
+    shutdown_writer(f.writer);
+    full_find_at(f.file, "v23");
+    SqliteWriter owner;
+    f.open(owner);
+    const auto advanced = s35::advance(owner);
+    release(owner);
+    full_find_at(f.file, "v24");
+    require_v24(f.file, advanced);
+}
+
+void v24_controls(auto run) {
+    run("v24 populated advance", populated_advance);
+    run("v24 same-writer reopen", same_writer_reopen);
+    run("v24 recognition", recognition);
+    run("v24 forged head", forged_head);
+    run("v24 runner and successor entries", runner_entries);
+    run("v24 clock and private inspections", clock_and_private);
+    run("v24 exact-dependent ports", exact_ports);
+    run("v24 full-find budget", full_find_budget);
+}
+#endif
 
 void require_frameless_wal(const QString &path) {
     const auto wal = wal_bytes(path);
@@ -1244,17 +1685,20 @@ int main(int argc, char **argv) {
     for (const auto &[name, drift] : {std::pair{"digest drift", V23Drift::digest},
                                       {"projection drift", V23Drift::projection},
                                       {"unknown head", V23Drift::future}}) {
-        const auto specimen = [drift](auto check) {
-            return [drift, check](Fixture &f) {
+        const auto specimen = [](V23Drift kind, auto check) {
+            return [kind, check](Fixture &f) {
                 commit_and_stop_v23(f);
                 DisposableFile altered;
                 f.file.copy_to(altered);
-                check(altered, prepare_v23_drift(altered, drift));
+                check(altered, prepare_v23_drift(altered, kind));
             };
         };
-        run(qPrintable(QString("normal reopen: %1").arg(name)), specimen(refuse_v23_reopen));
+        // 872.17: the normal reopen's unknown head follows every sealed successor entry.
+        const auto reopened = drift == V23Drift::future ? V23Drift::past_list : drift;
+        run(qPrintable(QString("normal reopen: %1").arg(name)),
+            specimen(reopened, refuse_v23_reopen));
         run(qPrintable(QString("private inspection: %1").arg(name)),
-            specimen(expect_v23_inspection));
+            specimen(drift, expect_v23_inspection));
     }
     run("v22 W1 valid-input control", [](Fixture &f) {
         w1_v22_positive(f);
@@ -1265,5 +1709,8 @@ int main(int argc, char **argv) {
         qInfo("Passed v23 W1 staging refusal control");
     });
     run("v23 port and reader controls", owning_port_controls);
+#ifdef SUBATHON_RATES_015_V24
+    v24_controls(run);
+#endif
     return passed ? 0 : 1;
 }

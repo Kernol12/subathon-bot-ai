@@ -20,6 +20,10 @@
 #include "../support/sqlite_modifier_activations_fixture.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "owner_checks.hpp"
+#include "sqlite_successor_catalog.hpp"
+#ifdef SUBATHON_RATES_015_V24
+#include "../rates_015/v24_entry.hpp"
+#endif
 #include "sqlite_terminal_partition.hpp"
 #include "sqlite_v23_rebuild.hpp"
 
@@ -41,11 +45,23 @@ namespace tp = subathon::server::terminal_partition;
 using sd::testing::FakeOps02UpdateHoldIssuer;
 using Owned = std::unique_ptr<s3::DisposableFile>;
 
+#ifdef SUBATHON_RATES_015_V24
+// RATES-015 (#872) R7-R13: S24 is S23 advanced through SuccessorAdvanceAccess. Its cells expect
+// the routed S23 values, then the v24 history row (contract rate-sync-publication-v1.md r2).
+namespace st {
+enum Id { P, S22, S23, S24, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count };
+constexpr int routed = S24;
+} // namespace st
+constexpr const char *store_names[]{"P",    "S22",  "S23",  "S24", "Fa22", "Fa23", "Fb22",
+                                    "Fb23", "Fc22", "Fc23", "H21", "D",    "U",    "I"};
+#else
 namespace st {
 enum Id { P, S22, S23, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count };
+constexpr int routed = S23; // the last store whose cells expect the v21 literal
 }
 constexpr const char *store_names[]{"P",    "S22",  "S23", "Fa22", "Fa23", "Fb22", "Fb23",
                                     "Fc22", "Fc23", "H21", "D",    "U",    "I"};
+#endif
 // The populated v21 stores: A and G (STORAGE-027 producer), E (bundle, modifier and
 // rate owners) and two live financial stores: a held (F1) or closed (F2) refund.
 enum Base { base_a, base_g, base_e, base_f1, base_f2, base_count };
@@ -117,6 +133,42 @@ void advance_v23(const s3::DisposableFile &file) {
     s3::expect_v23_inspection(file, MigrationReason::none);
 }
 
+#ifdef SUBATHON_RATES_015_V24
+// The committed advance closes the writer; without the v24 entry it stays open at v23 and
+// closes here, so the S24 cells fail at their v24 history check.
+void advance_v24(const s3::DisposableFile &file) {
+    SqliteWriter writer;
+    require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open S23");
+    (void)s3::collect_migration<MigrationResult>([&](auto done) {
+        return sd::testing::SuccessorAdvanceFixture::enqueue(writer, {}, std::move(done));
+    });
+}
+#endif
+
+// U (C872-3, by the 03.9 pattern of #872): the history gains every sealed successor entry,
+// then one unknown row past the highest, so U stays an unsupported head as entries land.
+void append_past_list(const s3::DisposableFile &file) {
+    int version = 23;
+    detached(file.path(), [&](QSqlQuery &q) {
+        const auto insert = [&](const QString &id, const QByteArray &digest) {
+            require(q.prepare("INSERT INTO subathon_migration_history VALUES(?,?,?)"),
+                    "Prepare one appended history row");
+            q.addBindValue(version);
+            q.addBindValue(id);
+            q.addBindValue(digest);
+            require(q.exec() && q.numRowsAffected() == 1, "Append one history row");
+        };
+        for (const auto &entry : sd::sqlite_successor_catalog().entries) {
+            require(entry.version == ++version, "Sealed successor entries are consecutive");
+            insert(QString::fromUtf8(entry.id.data(), qsizetype(entry.id.size())),
+                   QByteArray::fromHex(QByteArray(entry.step_sha256_hex.data(),
+                                                  qsizetype(entry.step_sha256_hex.size()))));
+        }
+        ++version;
+        insert(QStringLiteral("unknown-future-head"), QByteArray(32, '\0'));
+    });
+}
+
 constexpr auto forged_step1 =
     "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) WHERE version=1";
 constexpr auto foreign_header = "UPDATE subathon_catalog SET store_identity='foreign.store'";
@@ -128,6 +180,10 @@ Stores derive(Owned p) {
     advance_v22(*out[st::S22]);
     out[st::S23] = copy_of(*out[st::S22]);
     advance_v23(*out[st::S23]);
+#ifdef SUBATHON_RATES_015_V24
+    out[st::S24] = copy_of(*out[st::S23]);
+    advance_v24(*out[st::S24]);
+#endif
     for (const auto top : {st::S22, st::S23}) {
         const int fa = top == st::S22 ? st::Fa22 : st::Fa23, fb = fa + 2, fc = fa + 4;
         out[fa] = copy_of(*out[top]); // 21 rows, top kept: head 0 by row count
@@ -144,8 +200,7 @@ Stores derive(Owned p) {
     alter(*out[st::D], "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
                        "WHERE version=22");
     out[st::U] = copy_of(*out[st::S23]); // unsupported_version
-    alter(*out[st::U], "INSERT INTO subathon_migration_history VALUES(24,'unknown-future-head',"
-                       "zeroblob(32))");
+    append_past_list(*out[st::U]);
     out[st::I] = copy_of(*out[st::S22]); // schema_mismatch: one family table's DDL
     alter(*out[st::I], "ALTER TABLE subathon_milestone_groups ADD COLUMN drift INTEGER", false);
     out[st::P] = std::move(p);
@@ -842,7 +897,7 @@ class Storage036ReaderRoutingTests final : public QObject {
                     "The ordinary writer opens every store");
             std::exception_ptr failure;
             try {
-                if (store <= st::S23)
+                if (store <= st::routed)
                     e.value(writer);
                 else if (store <= st::H21 || e.review)
                     e.refused(writer);
@@ -856,7 +911,12 @@ class Storage036ReaderRoutingTests final : public QObject {
             s3::shutdown_writer(writer);
             if (failure)
                 std::rethrow_exception(failure);
-            require((store <= st::S23 && e.writes) ||
+#ifdef SUBATHON_RATES_015_V24
+            if (store == st::S24)
+                s3::expect_rows(s3::read_stopped(*file, s3::select_history, 25),
+                                rates_015::history24(), "S24 holds the v24 history row");
+#endif
+            require((store <= st::routed && e.writes) ||
                         (file->seal() == before && !QFileInfo::exists(file->path() + "-journal")),
                     "The stopped file is unchanged");
         } catch (const std::exception &failure) {
