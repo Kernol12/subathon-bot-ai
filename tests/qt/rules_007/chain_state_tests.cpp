@@ -997,7 +997,25 @@ class RulesChainState : public QObject {
         s.run();
         QVERIFY(disposition(s.rows("R"), "O3-R") == OccurrenceDisposition::admitted);
     }
+    void b3SelectsTheRules007FixtureList();
 };
+} // namespace
+
+// B3 witness (K17, V776F-1). It is defined here, after every frozen case, so no frozen line
+// moves. This executable links the real leaf under SUBATHON_SUCCESSOR_FIXTURE_CATALOG, so the
+// selected list is the rules_007 fixture list: one entry, fixture vN at v23 + 1. The empty
+// production list fails it.
+#include "sqlite_successor_catalog.hpp"
+#include "successor/rule_chain_vn_ddl.hpp"
+
+namespace {
+void RulesChainState::b3SelectsTheRules007FixtureList() {
+    namespace sd = subathon::server::detail;
+    const auto &list = sd::sqlite_successor_catalog();
+    QCOMPARE(list.entries.size(), std::size_t{1});
+    QCOMPARE(list.entries.front().version, sd::sqlite_v23_step_data().version + 1);
+    QVERIFY(list.entries.front().id == rules_007_successor::vn_id);
+}
 } // namespace
 
 QTEST_GUILESS_MAIN(RulesChainState)

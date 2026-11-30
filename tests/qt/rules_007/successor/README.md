@@ -36,6 +36,10 @@ reviewed:
   `(installation_ref, root_ref, source_unit_ref, occurrence_ref) WHERE cause_kind=1`. It
   leaves out `occurrence_ordinal`. That is stricter, and equivalent on valid data given the
   `_occurrences` primary key.
+- **The occurrence FK checks only that the event exists** (`_occurrences.event_ref` →
+  `events`). The RULES-007 owner code must verify that the event's milestone cause matches the
+  occurrence: the same source unit, occurrence and ordinal. That invariant is also what makes
+  the milestone index above equivalent without the ordinal (V776F-4).
 - **"Rows are insert-only" (§3) is not enforced in the DDL.** There are no triggers. The
   RULES-007 owner code must enforce it.
 

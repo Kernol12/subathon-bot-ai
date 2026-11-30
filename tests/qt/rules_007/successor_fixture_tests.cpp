@@ -38,6 +38,7 @@ class Rules007SuccessorFixture : public QObject {
     // The drift gate's reference: the intended RULES-007 statements come first, then the four
     // synthetic owner tables, and nothing else.
     void statementsAreVnThenSyntheticOwners() {
+        QCOMPARE(sd::sqlite_successor_catalog().entries.size(), std::size_t{1});
         const auto statements = sd::sqlite_successor_catalog().entries.front().statements;
         QCOMPARE(statements.size(), r7::vn_statements.size() + r7::synthetic_statements.size());
         QVERIFY(std::ranges::equal(statements.first(r7::vn_statements.size()), r7::vn_statements));
@@ -55,6 +56,7 @@ class Rules007SuccessorFixture : public QObject {
     }
     // The projection beyond v23 is exactly what SQLite records for the vN statements.
     void projectionMatchesSqliteSchema() {
+        QCOMPARE(sd::sqlite_successor_catalog().entries.size(), std::size_t{1});
         std::vector<Object> expected;
         const auto base = sd::sqlite_v23_step_data().projection;
         for (const auto &o : sd::sqlite_successor_catalog().entries.front().projection) {
