@@ -349,15 +349,19 @@ and providers — default restored" and "Codex model") wherever they differ from
   that point to it: in "Roles" of [the workflow](../docs/AGENT_WORKFLOW.md), at the
   head of "Security-blocked tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) and in
   point 2 of ADR-0014. It also lists the coordinator the owner then names. The
-  three paragraphs above then apply again in full. Before removing the trial
+  three paragraphs above apply again. Before removing the trial
   paragraph, carry forward the stop in each still-open escalation for a step
   refused during the trial. Keep the exact refused step stopped across sessions,
   providers, Claude tracks and Junie runs. Record the owner's disposition before
   returning a task to Ready, and resume only work that can proceed without
-  repeating or working around the refused step. Also before removing the trial
-  paragraph, carry forward "Claude review after a filter-refused Codex review"
-  and its advisor cross-reference for reviews still assigned to Codex, unless
-  the owner ends that rule explicitly. Keep the other edits of #936.
+  repeating or working around the refused step. Before removing the trial
+  paragraph, also move "Claude review after a filter-refused Codex review" into
+  the standing rules and move its advisor cross-reference outside the passage
+  being removed, unless the owner explicitly ends the replacement rule. For
+  reviews still assigned to Codex, apply the replacement rule first. When its
+  conditions are met, it takes precedence over the restored stop and
+  no-substitution rules and over the numbered steps in "Security-blocked tasks".
+  Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
 
