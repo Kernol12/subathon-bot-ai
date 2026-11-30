@@ -1,18 +1,25 @@
-# Accepted rate sync publication storage — revision 1
+# Accepted rate sync publication storage — revision 2
 
 RATES-015 [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), Tier A. Specification v0.45 §9 / FX-06. This
 contract extends the [#727 rate overrides](sqlite-rate-overrides-v1.md) and
 [RATES-013 removal](sqlite-rate-override-removal-v1.md) storage with the
 publication of accepted rate syncs, under the #402 publication delta
-([402.10](https://github.com/Kernol12/subathon-bot-ai/issues/402#issuecomment-7182586392)). Review receipts for this revision
+([402.10](https://github.com/Kernol12/subathon-bot-ai/issues/402#issuecomment-7182586392)). The logical contract is
+[rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md). Review receipts for this revision
 are PR comments. Earlier receipts are linked under History.
 
-Draft rebound (correction 01) to protected main `26dc092e`, whose v23 head
-is #609's merge `58512144`, and the reviewed #872 logical contract. The v23
-identity equals the reviewed pin `8fc6dde9`. The DDL is additive. It binds
-the next free step after the current head, which is v24 now [872.3], and
-is applied by the guarded successor advance below [872.4].
-The existing #727 observations, revisions, decisions, manual occurrences and
+**Mechanism, cited and not restated [03.2].** The catalog step uses the guarded successor catalog of
+STORAGE-035 ([#943](https://github.com/Kernol12/subathon-bot-ai/issues/943), [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) r5, merged
+as `6b4472e5`): the sealed list, its compilation and limits (§3–§5), the guarded advance (§6), admission and
+the successor fence (§7), the writer after the advance, the lease gap and the production gate (§8), and the
+migration-catalog delta (§9). Reader routing is STORAGE-036 ([#867](https://github.com/Kernol12/subathon-bot-ai/issues/867)): the private header
+`server/src/sqlite_successor_readers.hpp` and the examples of PR [#948](https://github.com/Kernol12/subathon-bot-ai/pull/948). This contract owns only the
+RATES-015 parts: the publication semantics, the DDL, the v24 entry, its witness and routing terms, its
+reader inventory and its oracles.
+
+Bound to main `6b4472e5` [03.1]. The v23 head (#609's merge `58512144`) is byte-identical to the reviewed pin
+`8fc6dde9`. The DDL is additive. It binds the next free step after the current head, which is v24, the first
+entry of #943's list (L2) [872.3]. The existing #727 observations, revisions, decisions, manual occurrences and
 singleton head retain their schema, SQL and rows. Create one relation and its
 two implicit indexes. No seed rows, backfill, ALTER, triggers or deletes.
 
@@ -60,9 +67,9 @@ stage, which reviews the typed decision/occurrence codecs and reader dispatch
 together [02.5]. Rebind correction 01 records the actual predecessor, the reader
 dispatch and the collision-probe review. Existing manual collision probes
 detect sync decision and successor identities through the common decision
-and revision relations, given the writer's cross-row equality. The digest,
-prefix and manifest budget below are provisional until a selected-driver
-fixture confirms them.
+and revision relations, given the writer's cross-row equality. The entry's sealed
+values below are checked by #943's shipped-list gate (L7, E01) when the entry
+lands, and by the selected-driver fixture [03.3].
 The derivations are in the review packet (Review packet below).
 
 ## DDL
@@ -89,102 +96,67 @@ CREATE TABLE subathon_rate_sync_publication_occurrences(
 );
 ```
 
-## Catalog binding
+## The v24 step entry [03.3]
+
+The entry is one sealed `SuccessorEntry` literal in `server/src/sqlite_successor_entries.cpp`, appended last to
+the production list, which is empty at `6b4472e5` (#943 L1, L2). The `sealed` limits and allowance are
+re-sealed with it (#943 §2, L3, K02).
 
 | Item | Value |
 | --- | --- |
-| Predecessor | v23 `exact-valuation-plan-revisions-rebuild-and-snapshots-v1`, step `236e9006…2de28`, prefix `cbadf8cc…76d9`, 294 objects |
-| Step | Next free after the current head, bound to v24 [872.3]; ID `rate-sync-publications-v1`. #221's v24 (221.4) and #777's v25 (777.3) are provisional and renumber mechanically in their own corrections |
-| Statement | `publication-occurrence.sql` without its terminal `;` and newline, 812 UTF-8 bytes |
-| Projection | 297 objects: v23 plus the table and both autoindexes |
+| Version and ID | 24, `rate-sync-publications-v1` (valid under `valid_id(id, 128)`, unique, not `fixture-`) |
+| Statements | One: the DDL above without its terminal `;` and newline, 812 UTF-8 bytes |
+| Projection | 297 objects in canonical order (#943 L4): v23's 294 plus the table and both autoindexes, whose SQL is NULL |
 | Step digest | `add365e2e34bca62754db656035a1f0599365809f292bb8fea4a8ea9a5bb8f3a` |
-| Prefix | `de2ac39f12d110fc9d2f1cb8ac61ea23b812c735118e41aef3491573d259dbc7` |
-| Manifest budget [02.1] | The step adds 1,929 UTF-8 bytes over the v23 projection. The advance limits are listed under Catalog advance and extension point |
-| Entry point [872.4; 02.1; 02.8] | A private, compiled, guarded, additive advance that admits an exactly authenticated head from v23 up to the compiled head (the compiled head itself is verified only), run by the migration runner with the full compiled v1–v24 manifest |
-| Extension point [872.4; 02.4] | `sqlite_successor_catalog()`, specified under Catalog advance and extension point |
-| Recognition [872.4, 872.6; M8] | Authenticated heads are exactly {22, 23} plus each entry version. The writer's recognition budget is unchanged at 12/187/1322 and 634/7334/693858; v24 charges 10/187/1009 and 328/3747/352983 |
-| Exact plan dispatch [872.6] | Exact authenticated set {23, 24}, never `>= 23`. Unknown or forged heads refuse typed with no fallback |
-| Rate readers [872.5] | #867 routes the rate-override family at v22+. #872 adds only its own authenticated v24 identity |
-| Other reader families [872.8] | At v24 they mirror main's v23 result at binding time, which today is a typed refusal |
-| Revisions without a decision [872.7] | Unchanged. The governing §9 sentences require pins to be preserved and provenance to be retained, not a refusal |
+| Prefix | `de2ac39f12d110fc9d2f1cb8ac61ea23b812c735118e41aef3491573d259dbc7` (v1–v23 raw digests, then the v24 digest) |
+| Sealed `MigrationLimits` (#943 §4) | `versions` 24, `id_bytes` 55, `schema_objects` 297, `manifest_utf8_bytes` 2,232,302 |
+| Preflight increment [V872-4] | The step adds 1,929 UTF-8 bytes to the cumulative count: 812 for its statement and 1,117 for the three new projection objects. 2,073,591 + 158,711 (statement plus the full 297-object projection) = 2,232,302 |
+| Sealed allowance (#943 §5) | statements 15, `statement_utf8_bytes` 812 (the DDL; the rendered A4 append is 188), `result_rows` 941, `result_value_bytes` 1,052,097. The maximum is at h = 23 and equals §5's cross-check for #872. Within the caps 256 / 65,536 / 4,096 / 4,194,304 |
+| Recognized and admitted heads | Recognized {22, 23, 24}; admitted {23, 24}, with 24 verify-only (#943 L5, A3) |
+| Recognition charge at v24 (#943 L6) | 10 / 187 / 1,009 SQL and 328 / 3,747 / 352,983 rows, cells and bytes, within 12/187/1322 and 634/7334/693858. No cap changes |
 
-## Catalog advance and extension point
+## Witness, routing and the plan gate [03.4]
 
-**Path [02.1].** The advance uses the runner and preflight path, with the full compiled v1–v24 manifest. It is built like #609's `compile_v23` (`sqlite_v23_rebuild.cpp:43–84`): the compiled v1–v22 manifest (`clock_checkpoint_manifest()`), the sealed v23 step, then each successor entry. The existing migration runner (`sqlite_migrations.cpp:238–299`) executes it under a successor guard. As in the clock advance, the compiled manifest replaces any supplied manifest. The guard admits an exactly authenticated head from v23 up to the compiled head. It applies the missing entries above a lower head, and only verifies the compiled head itself [02.8]. The clock guard's v21 predecessor rule is not reused. Writer recognition keeps its literal-digest path (`sqlite_writer.cpp:540–567`), which skips preflight, and derives its expected chain from the same compiled list.
+These are RATES-015's own additions under #943 L5 and #867, each an exact literal, never a range:
+- **Witness.** `CatalogWriterAccess::verified_v24` returns `verified_catalog_head() == 24`, next to `verified_v22` and `verified_v23` (`server/src/sqlite_writer.cpp:1428–1434`).
+- **Routing [872.5, 872.8].** `routed_successor` becomes `verified_v22 || verified_v23 || verified_v24`. Its reader-visible schema is v21's plus additive objects. The six ≤ v21 reader families (terminal partition, Contribution Review, milestone routing and interruption, refunds, modifiers and rate overrides) therefore take at v24 the routed branch they take at v22 and v23.
+- **Exact plan dispatch [C4, 872.6].** The three `verified_v23` sites (`sqlite_application_plans.cpp:446`, `:473`; `sqlite_application_bundle_access.cpp:194`) use the exact set {23, 24}. Unknown or forged heads never reach them (#943 L4, L6).
+- **Codec stage.** The typed sync decision and occurrence codecs and the `read_decision` and operation-lookup dispatch are bound in the codec stage (see the gate paragraph).
 
-**Preflight limits [02.1].** These are the advance's `MigrationLimits` for the v1–v24 manifest. The implementation seals each value at its measured requirement.
+## Advance and lifecycle controls [03.2]
 
-| Limit | Required | Default |
-| --- | --- | --- |
-| `versions` | ≥ 24 steps | 256 |
-| `id_bytes` | ≥ 55, the longest ID (v23) | 128 |
-| `schema_objects` | ≥ 297, the v24 projection (v22 has 292, v23 has 294) | 256, which refuses; set it to the final projection size, as the clock advance does |
-| `manifest_utf8_bytes` | ≥ 2,232,302 (v21 cumulative 1,748,014, plus v22 161,912, v23 163,665 and v24 158,711) | 16,777,216 |
+#943's examples own the mechanism controls (E08, E12, E14, E15, E21–E25, E38–E40). RATES-015 keeps the controls that depend on its entry:
+- (1) A populated v23 store with rate rows, exact and legacy plan values, and clock checkpoint and evidence rows advances to v24 through `SuccessorAdvanceAccess`. Every earlier row stays byte-equal, and one history row (24, `rate-sync-publications-v1`, digest) is added (#943 A2, A4).
+- (2) After the completion returns, the same process reopens the same `SqliteWriter`. It verifies head 24, admits the {23, 24} plan gate (R3) and refuses clock staging (R2) (#943 K10).
+- (3) `enqueue_successor_advance` refuses `{invalid_options, resource_limit}` (#943 §8, `sqlite_successor_catalog.cpp:228–231`).
 
-Preflight's fixed checks also apply: catalog format 1; store identity; starting versions 0–24, strictly increasing; consecutive step versions; unique valid IDs; every reserved catalog object present exactly; no duplicate objects. Writer session budgets (`StorageLimits`) are charged by the runner, and the implementation measures their trace.
+## Catalog readers and upgrade controls [02.3; 03.7]
 
-**Extension point [872.4; 02.4].** `sqlite_successor_catalog()` is one ordered list of additive successor entries `{version, id, statements, projection, step digest, prefix}`, the same shape as `V23StepData`. Later steps (#730, #221, #816, #240, #776) each add exactly one entry.
-- Versions are consecutive from 24. Each projection is the full catalog projection.
-- Each prefix is SHA-256 of all earlier raw step digests followed by the entry's own digest.
-- The list compiles once at first use, like `compiled_v23()`. Each entry's digest is recomputed from its statements and projection and compared with its literal digest, and the prefix chain is compared too. Any mismatch makes the whole list refuse with `invalid_manifest`, which in turn refuses both recognition and the advance. These are runtime typed refusals; no compile-time refusal is claimed.
-- No `kind` field. A later step that needs a table rebuild (221.4) extends the entry shape in its own reviewed change.
+Each control builds a populated store at the protected predecessor, advances it to v24 through
+`SuccessorAdvanceAccess`, reopens it with a normal writer and calls the reader's normal entry. For the refusal
+cases it compares the main-file digest and WAL before and after.
 
-**Typed refusals before SQL [C2].** The advance refuses before any SQL when:
-- the list does not compile (`invalid_manifest`);
-- the head is forged or unauthenticated (`catalog_mismatch`), or is newer than the list (`unsupported_version`);
-- the head is below v23 (`unsupported_version`). v22 → v23 stays with #609's rebuild owner.
-
-At the compiled head the advance verifies and applies nothing (`applied` 0) [02.8].
-
-**No clock-only steps [02.7].** The successor guard runs none of the guarded runner's clock behaviours. It skips the clock predecessor inspection and its ledger (`sqlite_migrations.cpp:307–333`), and it skips the empty-checkpoint check (`post_empty`, `:23–25`, `:274–275`). Populated v23 stores keep every row byte-for-byte, including clock checkpoint and evidence rows. It does not set the clock `verified_advance` flag (`:277–278`), so the writer never sets the literal `{22, none}` (`sqlite_writer.cpp:1210–1217`).
-
-**Writer after a committed advance [02.7].** The writer closes its connection after the commit, as the v23 retire path does (`sqlite_writer.cpp:1239–1240`), and releases its lease without setting `stopping_`. The completion reports the committed result. The owner then reopens through the normal authenticated `open()` (R1), which re-verifies the catalog, so no derived in-memory state survives. `open()` refuses only a stopping, already-open, wrong-thread or invalid-option writer (`:946–953`). Queued entries and error paths follow 02.9 below.
-
-**Idle admission and fence [02.9].** The advance is admitted only on an idle writer: the owner thread, an open connection, not stopping, nothing active or scheduled, no Contribution Review active, an empty queue, and no live v23 reservation. These are the conditions of `V23RebuildAccess::acquire` (`sqlite_writer.cpp:1311–1316`); otherwise admission refuses `busy` before any SQL. Admission and queueing are one owner-thread call, as `acquire` plus `submit` (`:1311–1329`, `:1331–1347`). The advance is a single pending entry that owns a successor fence, modelled on `Pending::v23_fence` (`:1076–1080`), and is not routed through `enqueue_work`. Impl holds the fence as its own weak reference, a separate member from `v23_reservation_`, because the post-commit `close()` resets `v23_reservation_` (`:1124`). The fence is checked where main checks `v23_reservation_`: `enqueue` and `enqueue_work` return `busy` (`:987`, `:1007`), `run_idle_owner_work` returns `protocol_error` (`:1032`), and `V23RebuildAccess::acquire` and `ContributionReviewWriterAccess::acquire` refuse (`:1315`, `:1371`). Main sets `v23_reservation_` in `acquire` (`:1327`), owns it in the pending entry (`:1344`), and clears it by `pending.v23_fence.reset()` before delivery (`:1242`, then `:1246`), by `close()` (`:1123–1124`) and by `shutdown()` (`:1063–1064`). The successor fence differs in one respect: it is released only after the completion returns, when the dispatch-local pending entry (`:1225`) is destroyed after `complete()` (`:1258`). That touches no Impl state after user code (`:1256–1257`). `shutdown()` also clears it. A stop requested before dispatch skips the advance, and the completion reports `writer_unavailable`, as for the v23 job (`:1230`, `:1246`).
-
-**Post-commit trigger [02.9].** The successor guard sets its own work-state flag after the final `inspect_store` equals the compiled head and before `commit()`. The disposition reads that flag together with the committed phase; it never uses `advanced()` (`:628`):
-- committed, no error, value present: close without setting `stopping_`;
-- committed with an error or no value: `stopping_ = true` and `close()`, as at `:1213–1215`;
-- outcome unknown: the existing `make_unknown` → `fail_close_` stop-and-close path (`:842–851`);
-- rolled back or not started: the writer stays open at its authenticated pre-advance head.
-
-**Lease gap [02.9].** `close()` releases the in-process writer lease (`:1127`, registry at `:56–68`), and the reopen takes it again (`:958`). In between, another `SqliteWriter` in the same process could take the path, and the owner's reopen would then get `writer_already_open`. The lease never covers other processes. Production runs the advance only under the OPS-02 hold on a stopped server (#855), so no second writer is expected.
-
-**Advance controls [02.7].** (1) A populated v23 store with clock checkpoint and evidence rows advances to v24 and keeps those rows byte-equal. (2) After the advance completes, the same process reopens the same `SqliteWriter`. It verifies head 24, admits the {23, 24} plan gate (R3) and refuses clock staging (R2). The writer is never observed at `{22, none}`. (3) [02.9] A `Work` and a `WriteBatch` submitted after admission and before the completion returns both get `busy` at enqueue. This holds when the owner reopens inside the completion and when it reopens later, and neither runs against the reopened writer. (4) [02.9] Admission on a non-idle writer refuses `busy`, with no SQL and no fence.
-
-**Capability sets [C4].** Capability sets, such as the valuation-column heads {23, 24}, are exact literal sets next to their consumer. A later entry appends its own version in its own change (777 F3). Ranges are never used.
-
-**Production gate [C2].** The production entry refuses (`resource_limit`, as `inspect_v23_pre_open` does) until the 609.16 ceilings are reviewed and #855 issues OPS-02 holds. Tests reach the advance only through a testing friend, as with `V23InspectionAccess`.
-
-## Migration-catalog delta [C2]
-
-- `sqlite_migrations.cpp:511`: versions above the protected v22 prefix are reserved for the private compiled owners, meaning the v23 rebuild and the successor list. Caller manifests above v22 stay refused before validation or SQL (R4).
-- New private successor advance, for heads v23 and above only. It adds no caller-visible manifest and no generic successor recognition.
-- `sqlite_writer.cpp:467`: a recognized protected head is 22, 23 or a compiled successor entry. The recognition budgets are unchanged (M8).
-- `docs/contracts/migration-catalog-v1.md` names no v23 and needs no sentence change.
-
-## Catalog readers and upgrade controls [02.3]
-
-Each control builds a populated store at the protected predecessor, advances it to v24 through the successor advance, reopens it with a normal writer and calls the reader's normal entry. For the refusal cases it compares the main-file digest and WAL before and after.
-
-| R | Reader (normal entry) | Version and marker check on main | Upgrade control at v24 |
+| R | Reader (normal entry) | Check on main `6b4472e5` | Upgrade control at v24 |
 | --- | --- | --- | --- |
-| R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Reserved tables, v1 ID and digest, ≥22 rows (`LIMIT 22`), `inspect_store` against sealed v22+v23; head 22 or 23 | Reopen succeeds with verified head 24 and governing policy, and a governed batch is admitted. A forged v24 row (correct ID, wrong digest) refuses `catalog_mismatch`. An unknown head one past the highest entry refuses `unsupported_version` [C4; 02.2 / 872.11]. Neither mutates. The charge stays within the unchanged caps (M8) |
-| R2 | Clock checkpoint initial staging (`sqlite_application_bundle.cpp:124`) | `verified_v22()` exact | Returns `invalid_statement` and writes no rows, as at v23 |
-| R3 | Plan full find and targeted read, bundle audit, hold, reference-capture ports | `verified_v23()` exact | The gate becomes the exact authenticated set {23, 24}, never `>= 23` [C4 / 872.6]. At v24, legacy and exact revisions return values byte-equal to the v23 read (STORAGE-021 owning-port pattern). The v23 controls stay as they are |
-| R4 | `SqliteMigrationRunner::enqueue` (inspect, advance) | Rejects caller manifests above v22; a generic advance needs head 22 | Canonical v22 advance gets `unsupported_version` and inspect is refused typed, neither mutating. A caller v23 or v24 manifest gets `invalid_manifest` before SQL |
-| R5 | Clock pre-open probe and guarded clock advance | `clock_predecessor_version` 21; v21 manifest | Probe gets `unsupported_version`. Guarded advance gets `changed_basis`. File unchanged |
-| R6 | `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` and its fixture | Exact v22 or v23 compiled manifests | Each gets `unsupported_version`, except production `inspect_v23_pre_open`, which still gets `resource_limit`. No rebuild is admitted |
-| R7 | `SqliteRateOverrideUnit` head, preview, save, remove, receipt lookup (`RateRows`) | Top history row v17–v21 on main | [C3 / 872.5] #867 routes this family at v22+. #872 adds only its own authenticated v24 identity to #867's routing. Control at v24: the head verifies, and manual save, removal and receipt replay match #727 and the v23 routed result byte-for-byte. A forged v24 refuses typed. Needs #867 merged (native link #872 → #867, which gates only the implementation merge) |
-| R8 | `SqliteModifierActivationStore::current_definition` (`ModifierRows`) | Top row v14–v21 | [C6 / 872.8] Mirrors main's v23 result at binding time, which today is `invalid_stored_data` with no mutation |
-| R9 | `SqliteFinancialRefundStore::lookup` (`sqlite_financial_catalog.hpp:20`) | v1–v21 classified; otherwise NULL | [C6 / 872.8] Mirrors v23, which today is `invalid_stored_data` |
-| R10 | `SqliteMilestoneGroupStore::pending` (`sqlite_milestone_detail.hpp:120`) | v1–v21 classified | [C6 / 872.8] Mirrors v23, which today is `invalid_stored_data` |
-| R11 | Milestone interruption `require_catalog` (`sqlite_milestone_interruption.cpp:107`) | Top row exactly v21 | [C6 / 872.8] Mirrors v23, which today is `invalid_stored_data` |
-| R12 | `terminal_partition::selected` (`sqlite_terminal_partition.hpp:19`) | v19–v21 recognized, below v19 legacy, otherwise invalid | [C6 / 872.8] Mirrors v23, which today is `invalid_stored_data` |
-| R13 | `ContributionReview::preview` (`contribution_review_journal.hpp:49`) | Terminal partition plus exact history equality | [C6 / 872.8] Mirrors v23, which today is `ReviewRefusal::unavailable` before policy projection |
-| R14 | API host start (`api_host.cpp:1053`) | Inspect with the v10 manifest, which must be exactly current | `operation_refused`/`unavailable`, as at v22 and v23 (dev skeleton) |
+| R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Literal-digest recognition of v22, v23 and each list entry (#943 L6) | Head 24, governing; a governed batch commits. A forged v24 row (correct ID, wrong digest) refuses `catalog_mismatch`. A head one past the list refuses `unsupported_version` [02.2 / 872.11]. Charge as in the entry table |
+| R2 | Clock checkpoint initial staging (`sqlite_application_bundle.cpp:124`) | `verified_v22()` exact | `invalid_statement`, no rows written |
+| R3 | Plan full find and targeted read, bundle audit, hold, reference-capture ports | `verified_v23()` exact | Gate {23, 24} [C4]. Legacy and exact revisions return values byte-equal to the v23 read |
+| R4 | `SqliteMigrationRunner::enqueue` (inspect, advance) | Caller manifests above v22 refused (#943 A1, E26) | A caller v1–v23 or v1–v24 manifest gets `{invalid_options, invalid_manifest}` before SQL; canonical v22 advance gets `unsupported_version` |
+| R5 | Clock pre-open probe; guarded clock advance [V872-3] | Probe: v21 manifest, `clock_predecessor_version` 21 (`sqlite_clock_checkpoint.cpp:165–172`). Guarded advance: compiled v22 manifest | Probe: `unsupported_version`. Guarded advance: `unsupported_version` from `inspect_store` (`sqlite_catalog_inspection.cpp:195–196`, reached at `sqlite_migrations.cpp:399`) before `inspect_guarded_predecessor` can set `changed_basis` (`:403`). Both refuse without mutation |
+| R6 | `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` and its fixture | Exact v22 or v23 compiled manifests | `unsupported_version`; production `inspect_v23_pre_open` keeps `resource_limit`. No rebuild admitted |
+| R7 | `SqliteRateOverrideUnit` head, preview, save, remove, receipt lookup (`RateRows`) | `routed_successor` skips the v21 marker (`sqlite_rate_overrides.cpp:638`) | [C3 / 872.5] With `verified_v24` in `routed_successor`: the head verifies, and manual save, removal and receipt replay match #727 and the v23 routed result byte-for-byte |
+| R8 | `SqliteModifierActivationStore::current_definition` | `routed_successor`, else top row v14–v21 | [C6 / 872.8] The same result as the routed v23 control on main (STORAGE-036 `tests/qt/storage_036/reader_routing_tests.cpp`) |
+| R9 | `SqliteFinancialRefundStore::lookup` | `routed_successor`, else v1–v21 classified | [C6] As at v23 (routed) |
+| R10 | `SqliteMilestoneGroupStore::pending` | `routed_successor`, else v1–v21 classified | [C6] As at v23 (routed) |
+| R11 | Milestone interruption `require_catalog` | `routed_successor`, else top row exactly v21 | [C6] As at v23 (routed) |
+| R12 | `terminal_partition::selected` | `routed_successor`, else v19–v21 recognized | [C6] As at v23 (routed) |
+| R13 | `ContributionReview::preview` (`contribution_review_journal.hpp`) | Terminal partition plus exact history, routed | [C6] As at v23 (routed) |
+| R14 | API host start (`api_host.cpp`) | Inspect with the v10 manifest, which must be exactly current | `operation_refused` / `unavailable`, as at v22 and v23 |
 
-No other file in `server/src` reads `subathon_migration_history`, calls `verified_v2x`, or calls `inspect_store`. `server/dev/main.cpp` (the `subathon_dev_server` executable) is covered by R1 and R4: it advances only a new file, and it opens an existing store through R1 [02.6]. The remaining repositories make schema assumptions only, and the populated byte-equality oracle covers them. For R8–R13 [C6], "mirror" means each family's v24 control asserts the same typed result as its v23 control on main at the binding commit. If #867 has routed a family by then, the control asserts the routed result, and #872 adds only its v24 identity.
+The census (`git grep` for `subathon_migration_history`, `verified_v2x`, `inspect_store(`,
+`SqliteMigrationRunner::enqueue`, `routed_successor` and the successor entry points over `server`, `desktop`,
+`core`, `integrations`, `web` and `tools`) finds R1–R14, the manifest and inspection definitions, and #943's
+successor files, which are the cited mechanism. `server/dev/main.cpp` is covered by R1 and R4 [02.6].
 
 ## Populated upgrade and first-write oracles
 
@@ -249,9 +221,24 @@ These items answer the Tier A initial review on PR #941, findings R872-1 to R872
 - **02.8 / R872-8** — One wording for the admitted head: from v23 up to the compiled head; the compiled head itself is verified only.
 - **02.9 / R872-9, advisor [872.13](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7260143058)** — Idle-only admission and a successor fence that holds through delivery, modelled on #609's `v23_reservation_` with the cited set and clear sites. The post-commit trigger is the successor flag plus the committed phase, never `advanced()`. The lease gap is stated. Controls (3) and (4) are added. Class audit in `rebind-correction-02.md`.
 
+### Correction 03: rebind onto the merged successor mechanism
+
+Per the plan on #872 ([7277555625](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7277555625)), after #943 and #867 merged. It
+also carries the non-blocking Codex verification items V872-3 and V872-4
+([receipt](https://github.com/Kernol12/subathon-bot-ai/pull/941#issuecomment-7260331057)). V872-1 and V872-2 were resolved in #943 (its K07, K08).
+
+- **03.1** — The branch merges main `6b4472e5` by a plain merge commit. The v1–v23 inputs, the rate DDL and the codecs are byte-identical, and the DDL, digest, prefix and limits re-derive unchanged.
+- **03.2** — The mechanism text of revision 1 is removed and cited instead: Catalog advance and extension point, Migration-catalog delta, and the 02.7 / 02.9 lifecycle paragraphs and controls (3) and (4). Items 02.1, 02.4, 02.7, 02.8 and 02.9 are superseded by #943 r5 (K01–K16). RATES-015 keeps entry-dependent controls (1)–(3).
+- **03.3** — The step is one sealed entry under #943 (v24, the first). Its limits are #943 K02's values. Its allowance {15, 812, 941, 1,052,097} equals #943 §5's cross-check. The provisional wording becomes the shipped-list gate.
+- **03.4** — `verified_v24`, its `routed_successor` term and the {23, 24} plan gate are RATES-015's own changes (#943 L5, K10; #867 header).
+- **03.5 / V872-3** — R5 now expects `unsupported_version` for the guarded clock advance, not `changed_basis`, and distinguishes the v21 probe manifest from the compiled v22 advance manifest.
+- **03.6 / V872-4** — The 1,929-byte increment is split into 812 statement bytes and 1,117 projection bytes.
+- **03.7** — The R1–R14 checks cite main `6b4472e5`. R7–R13 are routed by #867 at v22 and v23, so their v24 controls mirror the routed result (872.8). The census adds #943's files.
+- **03.8** — 02.2 is unchanged. `V23Drift::future` still seeds v24 on main (`tests/qt/storage_021/control_tests.cpp:243–260`, run at `:1246`), and its revision belongs to this first entry (#943 §1).
+
 ## Review packet
 
-Corrections 01 r2 and 02 are kept untracked in the stage worktree, under
+Corrections 01 r2, 02 and 03 are kept untracked in the stage worktree, under
 `build/RATE-SYNC-872/rebind-author/`. That folder holds the difference table, the
 reader inventory with one upgrade control per reader, the budget arithmetic and the
 probe results.
@@ -266,6 +253,8 @@ probe results.
 | `probe/digest-output.txt` | `afc19a3e828e438cb04ad2ca9826d3d1c446f0d79c665694c60e891a1e50f016` |
 | `rebind-correction-02.md` | `b229f306eb93aa47badc80b3dd1c3fdefccf8a718d092e4ea0b7f84f8b0a014a` |
 | `probe/advance-limits-output.txt` | `3d42b576a4349a6d85d0bb8c56b837a44496e991e9a07395ca9daa98e4273b80` |
+| `rebind-correction-03.md` | `306ef50f6988b041195d28f0f2a0c8441171f7fdf53f2729cfab01312c2e9804` |
+| `probe/v24-allowance-output.txt` | `72c6aaa2af3f8e4aad742ed82c7d1ac074015010b2e6a8fc323cc6a2bc6a85dd` |
 | `probe/probe-output.txt` | `b7548348b9f848642628d73115d76c51cb457bc89f4ac19f86fdbd6a3f239594` |
 
 ## History
@@ -279,3 +268,5 @@ probe results.
   `3b80b74c…a121` approved against `8fc6dde9`.
 - [Advisor decision BOARD.1](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7259504265) (2026-11-29): Ready,
   with the rebind to the merged #609 as the first step.
+- [STORAGE-035 #943](https://github.com/Kernol12/subathon-bot-ai/issues/943) merged as `6b4472e5`: the guarded successor catalog that this contract cites.
+- [Advisor board.5 / resume plan](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7277555625) (2026-11-30).
