@@ -280,6 +280,26 @@ std::optional<ExactOriginal> original(const SqliteWorkSession &session, const Sc
                          r[2].toLongLong() == 1};
 }
 
+// The ACCT-002 original of unkeyed support is bound to its exact receipt: the
+// receipt's own support observation and the contribution anchored on it. A
+// different unkeyed original never qualifies.
+std::optional<ExactOriginal> unkeyed_original(const SqliteWorkSession &session,
+                                              core::ReceiptId receipt) {
+    const auto rows = session.execute(
+        {"SELECT o.contribution_id,"
+         "o.kind=0 AND o.activity_provider IS NULL AND c.activity_provider IS NULL "
+         "AND c.original_receipt_id=o.receipt_id "
+         "FROM main.subathon_contribution_observations o LEFT JOIN main.subathon_contributions c "
+         "ON c.contribution_id=o.contribution_id WHERE o.receipt_id=?",
+         {encode_receipt_uint64(receipt.value)}});
+    if (rows.isEmpty())
+        return {};
+    const auto &r = rows.front();
+    if (r[1].toLongLong() != 1)
+        return ExactOriginal{{}, receipt, false};
+    return ExactOriginal{{decode_receipt_uint64(r[0].toByteArray())}, receipt, true};
+}
+
 struct Basis {
     QByteArray stream, intake, capture;
     AttemptLocator attempt;
@@ -721,8 +741,7 @@ ManagedResult recovery::admit(const SqliteWorkSession &session, const ManagedInp
 
 EvidenceSelection select_evidence(const SqliteWorkSession &session, const ManagedInput &input) {
     using Evidence = EvidenceStatus;
-    if (!local_scope(session, input) || !input.activity ||
-        !bounded(input.intake_ref, reference_limit) ||
+    if (!local_scope(session, input) || !bounded(input.intake_ref, reference_limit) ||
         !valid_activity(input.receipt.identity.origin, input.activity))
         return {Evidence::inconsistent_original};
     const auto applied = entry(session, input.scope, input.intake_ref);
@@ -735,6 +754,17 @@ EvidenceSelection select_evidence(const SqliteWorkSession &session, const Manage
         selected.selected->disposition != core::ReceiptDisposition::created)
         return {Evidence::inconsistent_original};
 
+    if (!input.activity) {
+        // A proved disjoint partition uses its own receipt identity (API-006
+        // l.72-73): the entry is its own basis and binds no activity key.
+        const auto own = unkeyed_original(session, applied->attempt->receipt);
+        if (own ? !own->valid || (applied->contribution && applied->contribution != own->cid)
+                : applied->contribution.has_value())
+            return {Evidence::inconsistent_original};
+        if (own)
+            return {Evidence::may_link, applied->attempt, own->cid, applied->capture};
+        return {Evidence::may_create, applied->attempt, {}, applied->capture};
+    }
     const auto verified = original(session, input.scope, *input.activity);
     const auto bound = basis(session, input.scope, *input.activity);
     if (verified && (!verified->valid || (bound && verified->receipt != bound->attempt.receipt) ||
@@ -805,9 +835,23 @@ HistoryStatus stage_intake_disposition(const SqliteWorkSession &session, const M
             return H::conflict;
         break;
     case IntakeDisposition::evidence_committed: {
-        if (!input.activity || *admission == IntakeAdmission::audit_only ||
+        if (*admission == IntakeAdmission::audit_only ||
             selected.selected->disposition != core::ReceiptDisposition::created)
             return H::conflict;
+        if (!input.activity) {
+            // Confirmation stays bound to a verified activity (API-006 l.134).
+            if (*admission != IntakeAdmission::creation_eligible_verified_support)
+                return H::conflict;
+            const auto own = unkeyed_original(session, locator.receipt);
+            if (!own)
+                return H::stale;
+            const auto gate = select_evidence(session, input);
+            if (!own->valid || gate.status != EvidenceStatus::may_link || gate.basis != locator ||
+                gate.original != own->cid)
+                return H::conflict;
+            recorded_contribution = own->cid;
+            break;
+        }
         const auto &activity = *input.activity;
         const auto expected_kind = *admission == IntakeAdmission::confirmation_only ? 1 : 0;
         auto args = activity_key(input.scope, activity);

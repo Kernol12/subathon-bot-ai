@@ -233,8 +233,12 @@ and providers — default restored" and "Codex model") wherever they differ from
   the fixes. In tier A the closing review goes to a separate fresh session. A
   tier A proof lists under `authors` every session that wrote any part of the
   stage, including the coordinator thread when it wrote part of it.
-- **Models.** Tier B reviews use `gpt-6.2-astra`. Tier A verifications keep
-  `gpt-6.2-sol`, as "Codex model" above says. The owner has named no Claude model.
+- **Models.** Every Codex review uses `gpt-6.2-sol`, as "Codex model" above says.
+  This covers tier B reviews and tier A verifications (owner decision, 2026-11-30,
+  "Sol for all reviews", after the review-cost test of five review pairs). A review
+  that ran on `gpt-6.2-astra` before this change stays valid and is not redone.
+  When such a review still owes a re-check, the same reviewer session does the
+  re-check on its own model. The owner has named no Claude model.
   The coordinator thread was created on `claude-opus-5-5`, and the coordinator
   records the actual provider and model of every author and reviewer session, as
   before.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 1).
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 2).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -94,4 +94,17 @@ API_V1_CASES = (
     ("command.conflict_code", "CommandUnavailableFailure", _failure("conflict"), False),
     ("command.extra_member", "CommandUnavailableFailure",
      {**_failure("outcome_unknown"), "rolled_back": False}, False),
+    # Revision 2 (K2): fixed header values from session-transport-v1 section 4.
+    ("challenge.exact", "BearerChallengeValue", 'Bearer realm="subathon"', True),
+    ("challenge.unquoted_realm", "BearerChallengeValue", "Bearer realm=subathon", False),
+    ("challenge.other_scheme", "BearerChallengeValue", 'Basic realm="subathon"', False),
+    ("challenge.other_realm", "BearerChallengeValue", 'Bearer realm="example"', False),
+    ("challenge.error_parameter", "BearerChallengeValue",
+     'Bearer realm="subathon", error="invalid_token"', False),
+    ("challenge.final_space", "BearerChallengeValue", 'Bearer realm="subathon" ', False),
+    ("reauthenticate.one", "ReauthenticateValue", "1", True),
+    ("reauthenticate.true_text", "ReauthenticateValue", "true", False),
+    ("reauthenticate.zero", "ReauthenticateValue", "0", False),
+    ("reauthenticate.numeric_type", "ReauthenticateValue", 1, False),
+    ("reauthenticate.final_space", "ReauthenticateValue", "1 ", False),
 )

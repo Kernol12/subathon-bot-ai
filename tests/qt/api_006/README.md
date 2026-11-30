@@ -2,11 +2,12 @@
 
 Tier A tests for [#288](https://github.com/Kernol12/subathon-bot-ai/issues/288).
 Frozen r3 and owner correction 175 A (`contract-correction-175-fix1.md`, SHA-256
-`fac33e5f…cf4`) supply the expectations. The corrections below are numbered;
-none relaxes or moves a frozen expected value. C-1, C-3, C-6, C-7 and C-9 change setup only,
-C-2 and C-10 are revised baselines (an exact seed-derived value; the #780 import order
-basis), C-4 and C-5 change call shape only, and C-8 corrects 175 A's gap-upper source
-against shipped code.
+`fac33e5f…cf4`) supply the expectations. The corrections below are numbered, and
+none relaxes a frozen expectation. C-1, C-3, C-6, C-7 and C-9 change setup only. C-2,
+C-10 and C-11 are approved revised baselines for genuine defects: an exact seed-derived
+ContributionId, the #780 import order basis, and Review's separate decision and
+application eligibility. C-4 and C-5 change call shape only, and C-8 corrects 175 A's
+gap-upper source against shipped code.
 
 ## Corrections
 
@@ -74,6 +75,15 @@ against shipped code.
   date-membership/`position-order` (API-029 `contract-fix2.md:210`,
   `tests/qt/api_029/history_tests.cpp:360`); the rows predate it (2cc29c24). Only that
   literal changes in each row; no assertion changes.
+- **C-11 (288.17), revised baseline for a genuine defect.** The preview assertion in
+  `independentReviewAndConfirmationBlockers` expected `review_pending` among the `accept`
+  preview's blockers. The preview returns "separate eligibility for the requested decision
+  and its application" (`docs/contracts/contribution-review-writer-v1.md:25`), and shipped
+  `ReviewPreviewFacts` splits them (`contribution_review.hpp:90-99`): `may_decide` is the
+  decision side, which for `accept` requires a pending review
+  (`contribution_review_domain.hpp:612-614`); `blockers` is computed after
+  `review = accepted` (`:654-657`). Only that assertion and its message change, to
+  `may_decide` and blockers `{payment_evidence_required, missing_rate}`.
 
 ## 175 A composition (288.5, F1-F9)
 
