@@ -1,27 +1,29 @@
-# HTTP API — v1, revision 1
+# HTTP API — v1, revision 2
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
-contract stage, PR 1 of 3 (advisor decisions 158.1–158.3). Identity
-`subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
-The package is [manifest.json](../../schemas/http/api-v1/manifest.json) with one
+contract stage. Revision 1 (PR #987) is K1 and K3; revision 2 (PR 2 of 3) adds K2
+(§4.1). Advisor decisions 158.1–158.3. Identity `subathon.http-api.v1`. Authority:
+specification v0.45 §2, §10, §11, API-01/02/03. The package is
+[manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
-This is an authored contract. It supplies no implementation, running endpoint,
-supported server version or capability.
+This authored contract supplies no implementation, running endpoint, supported
+server version or capability.
 
 Imports, all unchanged:
 
-- [Common wire v1](wire-primitives-v1.md): primitives, CommonFailure, the
-  correlation, operation and revision rules (§4) and the version and capability
-  vocabulary (§5).
+- [Common wire v1](wire-primitives-v1.md): primitives, CommonFailure, correlation,
+  operation and revision rules (§4), version and capability vocabulary (§5).
 - [Reference HTTP v1 R2](reference-http-v1.md): its package, both routes and every
-  rule. This contract reuses its POST negotiation envelope by reference (§3).
-- [Account transport v1 R2](session-transport-v1.md), only for the public request
-  guard that reference §4 phase 4 applies to public POST. Account credential
-  transport and execution-time authorization results are revision 2 (K2, PR 2).
+  rule; this contract reuses its POST negotiation envelope by reference (§3).
+- [Account transport v1 R2](session-transport-v1.md): the public request guard that
+  reference §4 phase 4 applies to public POST, and (§4.1) the credential forms,
+  browser binding, priority and status table.
+- [Current-session supplier v1](session-resolution-v1.md) and
+  [effective permissions API v1](effective-permissions-api-v1.md) (§4.1).
 
 Package-local primitive schemas are bounded field profiles of the common
-definitions, exactly as in the reference package. No scene, WebSocket, provider or
-account-credential schema is imported or referenced by `$ref`.
+definitions, as in the reference package. No scene, WebSocket, provider or account
+credential schema is imported or referenced by `$ref`.
 
 ## 1. Package, routes and path rules
 
@@ -36,9 +38,8 @@ without an api.v1 handler returns 404/invalid_primitive with the closed envelope
 `Allow` header naming its methods. HEAD and OPTIONS are not implicit handlers, and
 no CORS permission or redirect is produced.
 
-Endpoint families add their routes in their own revisions of this package (§8).
-A route is part of api.v1 only when a reviewed revision of this document lists it
-in the table above or in the family's own table.
+Endpoint families add routes in their own revisions (§8). A route is part of api.v1
+only when a reviewed revision lists it here or in the family's own table.
 
 ## 2. Version identity and reference.v1 coexistence
 
@@ -51,18 +52,17 @@ route, and every api.v1 route is bound to it by its path prefix.
 - A client that offers both identifiers to one negotiate route gets that route's
   own version or 409/incompatible_version (examples A02, A03). Unknown valid
   offered identifiers are skipped.
-- Negotiation is stateless and grants no lease, principal or permission. The server
-  does not remember that a client negotiated. A request to an api.v1 path is read
-  only as api.v1; an unknown or incompatible client gets the closed failures of §4,
-  never best-effort decoding.
+- Negotiation is stateless and grants no lease, principal or permission; the server
+  does not remember it. An api.v1 path is read only as api.v1; an unknown or
+  incompatible client gets the closed failures of §4, never best-effort decoding.
 
 ## 3. Negotiation
 
-The api.v1 negotiate route uses, unchanged, the reference POST negotiation rules:
+The api.v1 negotiate route uses the reference POST negotiation rules unchanged:
 reference §1 (envelope, headers, content types, correlation), §2 (closed
-representations and selection order) and §4 (limit rows for the edge, the
-application semantic request, imported transport, JSON scan and scratch, response
-publication, and failure phases 1–4). Only these substitutions apply:
+representations, selection order) and §4 (limit rows for the edge, application
+semantic request, imported transport, JSON scan and scratch, response publication;
+failure phases 1–4). Only these substitutions apply:
 
 | Reference text | api.v1 negotiate |
 | --- | --- |
@@ -74,15 +74,14 @@ publication, and failure phases 1–4). Only these substitutions apply:
 
 The selection order is unchanged: first mutual version in the server's preference
 order, then 409/incompatible_version before any capability check, then
-422/unsupported_capability if any required capability is unknown or not enabled.
-Both failures carry `X-Subathon-Upgrade: compatible-client-or-server`. The client
-localizes the code and tells the user to use a mutually supported client and
-server release; no version range, URL or upgrade success is returned.
+422/unsupported_capability if a required capability is unknown or not enabled.
+Both carry `X-Subathon-Upgrade: compatible-client-or-server`; the client localizes
+the code and tells the user to use a mutually supported client and server release.
+No version range, URL or upgrade success is returned.
 
 Clients ignore response capability identifiers they do not understand and hide
-features whose capability is absent (wire §5). A capability listed in a response
-makes nothing implemented or permitted; each later request still checks its own
-current authority.
+features whose capability is absent (wire §5). A listed capability makes nothing
+implemented or permitted; each later request checks its own current authority.
 
 ## 4. Shared envelope
 
@@ -93,13 +92,13 @@ Set-Cookie, credential-bearing Location, access-control allow header, ETag or
 Last-Modified unless a later revision states one for a named route.
 `X-Subathon-Correlation-Id` follows reference §1 on every api.v1 route.
 
-Failures use the closed CommonFailure body (at most 1024 UTF-8 bytes), restricted
-per status:
+Failures use the closed CommonFailure body (≤1024 UTF-8 bytes), restricted per status:
 
 | Status | Component | Codes | Used for |
 | --- | --- | --- | --- |
 | 400 | InvalidRequestFailure | invalid_encoding, invalid_json, invalid_primitive | Encoding, JSON, primitive, query, conditional or correlation errors |
-| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal on public POST; account results are K2 |
+| 401 | NotAuthorizedFailure | not_authorized | Account credential missing, malformed, duplicate, mixed, or not a current session (§4.1) |
+| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal; account Origin/CSRF refusal; fresh authentication required; permission denied (§4.1) |
 | 404, 405, 406, 415 | InvalidPrimitiveFailure | invalid_primitive | Route, method, Accept, Content-Type/Encoding |
 | 409 (negotiate) | IncompatibleVersionFailure | incompatible_version | No mutual version |
 | 409 (command) | ConflictFailure | conflict | The owning family's conflict, such as a stale expected revision |
@@ -108,10 +107,56 @@ per status:
 | 503 (negotiate, reads) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability |
 | 503 (command) | CommandUnavailableFailure | unavailable, outcome_unknown | Command not served, or its outcome is not known |
 
-401 and the account-related 403 results are reserved for revision 2 (K2). No
-failure body carries a message, request echo, path, credential, supporter field or
-stack trace. Clients map codes to localized labels. Failure order before routing
+No failure body carries a message, request echo, path, credential, supporter field
+or stack trace. Clients map codes to localized labels. Failure order before routing
 and representation follows reference §4 phases 1–3 on every api.v1 route.
+
+### 4.1 Account credentials and execution-time authorization
+
+A protected api.v1 route lists both security schemes as alternatives:
+`DesktopAccountSession` (one `Authorization: Bearer` field) and
+`BrowserAccountSession` (the `__Host-subathon_session` cookie). Credential syntax,
+multiplicity, mixed-form refusal, the marker `X-Subathon-CSRF: 1`, Origin and the
+closed CORS policy are session-transport §2, unchanged; the OpenAPI alternatives
+alone do not express them. Public routes (`security: []`) never resolve an account.
+
+All seven rows of session-transport §4, restated exactly, then the
+effective-permissions-api-v1 results, mapped as reference-http-v1 phase 6
+(l.284–289) maps them; a citation, not a new value (158.7):
+
+| Observation | Status, code, fixed header | Component |
+| --- | --- | --- |
+| Resource limit in transport pre-scan/projection | 431/resource_limit | HeaderTooLarge |
+| Invalid request/header/cookie syntax | 400/invalid_primitive | BadRequest |
+| Missing, malformed, duplicate or mixed account credential; supplier missing/revoked/expired/invalid_input | 401/not_authorized, `WWW-Authenticate: Bearer realm="subathon"` | NotAuthenticated |
+| Origin/CSRF rejection | 403/not_authorized | AccountForbidden |
+| Actual valid session, required freshness absent | 403/not_authorized, `X-Subathon-Reauthenticate: 1` | ReauthenticationRequired |
+| Valid session/current permission denies | 403/not_authorized | AccountForbidden |
+| Invalid trusted limits, ingress/crypto unavailable, supplier unavailable/invalid_stored_data/resource_limit, changed ingress-policy revision | 503/unavailable | Unavailable; CommandUnavailable on a command |
+| Permission outcome deny, or error `facts_unavailable` (phase 6: "denied or unknown permission") | 403/not_authorized | AccountForbidden |
+| Permission error `invalid_limits`, `invalid_reference`, `invalid_catalog`, `invalid_facts`, `invalid_request`, `invalid_policy`, `invalid_number`, `contradictory_individual` (phase 6: "Invalid stored facts") | 503/unavailable | Unavailable; CommandUnavailable on a command |
+| Permission error `input_limit`, `result_limit`, `allocation_failure` (phase 6: "queue/read/result inability") | 503/unavailable | Unavailable; CommandUnavailable on a command |
+
+Supplier resource_limit in the 503 row means current stored-fact or result
+inability; a token-lexeme length failure is 401 (transport §4). If a family's merged
+domain contract already turns unknown access into its own unavailable outcome before
+HTTP (e.g. contribution-review), that family's split maps that outcome; the
+permission rows cover the raw permission results only.
+
+- Order: K1's phases before routing and representation; the bounded body scan
+  (reference §4 phase 4) may come next, before credentials. Then transport §3
+  steps 4–6, the same current ingress-policy revision (otherwise 503), the current
+  session and permission, then the family's checks. The family states where closed
+  schema validation falls; nothing touches protected state before authorization.
+- Execution time: every protected request and command retry resolves the current
+  session and permission when it executes. An unknown permission fact never
+  permits; a negotiated capability, open page, preview, stored operation or client
+  claim grants nothing. A family names its fresh-authentication routes; the
+  reauthenticate header follows only actual current valid-session resolution.
+- Disclosure: no credential in a URL, query, body or response; no route in this
+  revision sets a cookie (sign-in, issuance and rotation are #973). 401 and 403
+  bodies do not distinguish expired, revoked, unknown or denied. Viewer and overlay
+  link credentials are not account credentials (gap C1, #982 and #984).
 
 ## 5. Command conventions
 
@@ -134,10 +179,10 @@ host. This schema implies no idempotency, durability or authority.
 - 503/unavailable and 503/outcome_unknown on a command never prove rollback or
   success. The client keeps the operation's `operation_id` and does not report a
   confirmed failure; whether a retry returns the stored result is the family's rule.
-- Current execution-time authorization applies to every command and to every retry,
-  including retries of a stored operation (wire §4, WP25; specification §10).
-- A command never accepts a client preview, a revision from another resource or a
-  negotiation response as current server state.
+- Current execution-time authorization applies to every command and every retry,
+  including stored-operation retries (wire §4, WP25; specification §10). A command
+  never accepts a client preview, another resource's revision or a negotiation
+  response as current server state.
 
 ## 6. Capability registry and supported combinations
 
@@ -183,6 +228,12 @@ schema test file holds the valid and invalid cases for every component.
 | A15 | Command with a stale `expected_revision` that the owning family answers with the closed CommonFailure | 409/conflict; that body discloses no current state. A stored-result retry or reviewed typed conflict detail follows the family contract (§5) |
 | A16 | Command whose commit outcome is unknown | 503/outcome_unknown; the client reports no confirmed failure, and any retry keeps the same `operation_id` |
 | A17 | Valid correlation `0a1b` on a failing request | Failure body `correlation_id` is `"0a1b"` |
+| A18 | Protected route, no credential (`example-token` below stands for a well-formed token) | 401/not_authorized with `WWW-Authenticate: Bearer realm="subathon"` |
+| A19 | `Authorization: Bearer example-token` plus an account cookie | 401; no fallback to either form |
+| A20 | Account cookie without the marker, or Bearer with an Origin | 403/not_authorized before token crypto or account lookup |
+| A21 | Valid session; the route requires freshness; last authentication older than five minutes | 403/not_authorized with `X-Subathon-Reauthenticate: 1` |
+| A22 | Command retried with the same `operation_id` after its permission was revoked | 403/not_authorized; no stored result disclosed |
+| A23 | Supplier unavailable during session resolution | 503/unavailable, never a fabricated 401 |
 
 ## 8. Endpoint-family map
 
@@ -244,8 +295,6 @@ out of URLs. It is decided when those tasks start.
 
 ## 9. What this revision does not establish
 
-No running route, server support, client conformance, provider support or platform
-result follows from this document or a passing schema check. Account credential
-transport and authorization results (K2) and timer editorial commands (K4) follow
-in revisions 2 and 3. All seven integrations, all three exchange-rate providers and
-the full release scope remain required.
+No running route, server support, client conformance, provider or platform result
+follows from this document or a passing schema check. Revision 2 adds no protected
+route; K4 follows in revision 3. The full release scope remains required.

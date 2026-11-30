@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 1; authored contract only. Shared envelope, public api.v1 negotiation and command conventions. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 2; authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -221,6 +221,16 @@
           {"type": "object", "properties": {"code": {"type": "string", "enum": ["unavailable", "outcome_unknown"]}}}
         ],
         "description": "503 on a command: neither code proves rollback or success. outcome_unknown states that the outcome is not known."
+      },
+      "BearerChallengeValue": {
+        "type": "string",
+        "const": "Bearer realm=\"subathon\"",
+        "description": "Exact WWW-Authenticate value on every 401 (session-transport-v1 section 4). No credential diagnosis."
+      },
+      "ReauthenticateValue": {
+        "type": "string",
+        "const": "1",
+        "description": "Exact X-Subathon-Reauthenticate value, only after actual current valid-session resolution that lacks required freshness."
       }
     },
     "parameters": {
@@ -235,14 +245,14 @@
         "name": "X-Subathon-CSRF",
         "in": "header",
         "required": false,
-        "description": "Optional on public POST, where a duplicate or non-1 value is 403 (reference-http-v1 section 4 phase 4).",
+        "description": "Optional on public POST, where a duplicate or non-1 value is 403 (reference-http-v1 section 4 phase 4). On a protected route: exactly one value 1 REQUIRED with the browser cookie, FORBIDDEN with desktop Bearer (session-transport-v1 section 2). Security alternatives alone do not enforce this.",
         "schema": {"type": "string", "const": "1"}
       },
       "Origin": {
         "name": "Origin",
         "in": "header",
         "required": false,
-        "description": "If present: exactly one exact canonical configured HTTPS origin, <=1024 bytes. Public POST may omit it. No CORS permission.",
+        "description": "If present: exactly one exact canonical configured HTTPS origin, <=1024 bytes. Public POST may omit it. On a protected route: required for browser unsafe methods, optional for browser GET, FORBIDDEN with desktop Bearer (session-transport-v1 section 2). No CORS permission.",
         "schema": {"type": "string", "minLength": 1, "maxLength": 1024}
       }
     },
@@ -266,6 +276,14 @@
       "AllowPost": {
         "description": "Required Allow value for unsupported methods on negotiate.",
         "schema": {"type": "string", "const": "POST"}
+      },
+      "BearerChallenge": {
+        "description": "Required on every 401; no detailed credential diagnosis.",
+        "schema": {"$ref": "#/components/schemas/BearerChallengeValue"}
+      },
+      "Reauthenticate": {
+        "description": "Required on the freshness 403 only; absent on every other 403.",
+        "schema": {"$ref": "#/components/schemas/ReauthenticateValue"}
       }
     },
     "responses": {
@@ -366,6 +384,45 @@
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
         },
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandUnavailableFailure"}}}
+      },
+      "NotAuthenticated": {
+        "description": "401: account credential missing, malformed, duplicate or mixed, or the supplier reports missing, revoked, expired or invalid_input. No reason is distinguished.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "WWW-Authenticate": {"$ref": "#/components/headers/BearerChallenge"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
+      },
+      "AccountForbidden": {
+        "description": "403 on a protected route: Origin or CSRF marker refused, or the current permission outcome is deny (an unknown fact never permits). No reason is distinguished.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
+      },
+      "ReauthenticationRequired": {
+        "description": "403: valid current session without the freshness this route requires. The client asks the user to sign in again; no automatic redirect.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "X-Subathon-Reauthenticate": {"$ref": "#/components/headers/Reauthenticate"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
+      }
+    },
+    "securitySchemes": {
+      "DesktopAccountSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "One Authorization field: case-insensitive Bearer, one or more SP, exactly 64 lowercase hex token characters after outer OWS. No Origin or browser marker; no cookie fallback (session-transport-v1 section 2). Not an OAuth access token."
+      },
+      "BrowserAccountSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-subathon_session",
+        "description": "Exactly one unquoted 64 lowercase hex account cookie plus exactly one X-Subathon-CSRF: 1; Origin rules per session-transport-v1 section 2. Cookie flags are issuance obligations, not input evidence."
       }
     }
   }

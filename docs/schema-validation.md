@@ -3,7 +3,7 @@
 The [current contract](contracts/schema-validation-tool-v1.md) requires real
 standards validation of each registered source-controlled OpenAPI document, every
 declared example, independent valid/invalid cases for every component schema
-(reference: 17, api.v1: 14), and canonical proof/policy schemas. The Scene suite adds six Draft 2020-12
+(reference: 17, api.v1: 16), and canonical proof/policy schemas. The Scene suite adds six Draft 2020-12
 resources and structural checks for 159 independent cases. WebSocket schemas
 remain planned.
 These checks establish artifact shape, references and examples. Actual test/source
