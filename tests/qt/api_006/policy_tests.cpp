@@ -125,7 +125,7 @@ class Api006PolicyTests final : public QObject {
             request.request.continuation.reset();
             request.request.resolved_start_ms = start;
             request.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
-                                        "date-membership", "ordered-key"};
+                                        "date-membership", "position-order"};
             f.rebind_import(request.request); // F1
             request.request.upper.position = "11";
             expect(f.submit(request, live_source(f)), S::committed,
@@ -998,7 +998,7 @@ class Api006PolicyTests final : public QObject {
             historic.request.continuation.reset();
             historic.request.resolved_start_ms = opened.resolved_utc_start;
             historic.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
-                                         "date-membership", "ordered-key"};
+                                         "date-membership", "position-order"};
             f.rebind_import(historic.request); // F1
             historic.request.upper.position = "10";
             expect(f.submit(historic, live_source(f)), S::committed,
