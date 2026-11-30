@@ -1,10 +1,10 @@
-# HTTP API — v1, revision 2
+# HTTP API — v1, revision 3
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
-contract stage. Revision 1 (PR #987) is K1 and K3; revision 2 (PR 2 of 3) adds K2
-(§4.1). Advisor decisions 158.1–158.3. Identity `subathon.http-api.v1`. Authority:
-specification v0.45 §2, §10, §11, API-01/02/03. The package is
-[manifest.json](../../schemas/http/api-v1/manifest.json) with one
+contract stage. Revision 1 (#987): K1, K3. Revision 2 (#995): K2 (§4.1). Revision 3
+(#999): the K4 rows in §6 and §8 only. Decisions 158.1–158.3. Identity
+`subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
+Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
 This authored contract supplies no implementation, running endpoint, supported
 server version or capability.
