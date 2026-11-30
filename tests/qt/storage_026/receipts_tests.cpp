@@ -1001,13 +1001,13 @@ class Storage026ReceiptTests final : public QObject {
                             lost.transaction == TransactionOutcome::outcome_unknown,
                         "The disposition COMMIT acknowledgment is lost after staging");
                 f.db.reopen(activityless_limits);
-                const auto [retried, work] = dispose(f.db, input, locator, committed);
+                const auto [retried, retry_work] = dispose(f.db, input, locator, committed);
                 require(retried == HistoryStatus::exact_replay,
                         "Recovered disposition selects its durable phase 3 once");
             } else {
-                const auto [staged, work] = dispose(f.db, input, locator, committed);
+                const auto [staged, staged_work] = dispose(f.db, input, locator, committed);
                 require(staged == HistoryStatus::staged, "Committed evidence stages phase 3");
-                finance::normal(work);
+                finance::normal(staged_work);
             }
             require(entry_result(f.db, input) == SqlRows{{3, blob8(cid->value)}},
                     "The entry reaches phase 3 and records the ACCT-002 contribution ID");
@@ -1093,9 +1093,9 @@ class Storage026ReceiptTests final : public QObject {
                         basis.size() == (kind >= 4 ? 1 : 0),
                     "Only keyed creation-eligible support holds a basis; refusal adds nothing");
             if (kind == 0) {
-                const auto [held, work] =
+                const auto [held, held_work] =
                     dispose(f.db, admitted, locator, IntakeDisposition::observed_only);
-                finance::normal(work);
+                finance::normal(held_work);
                 require(
                     held == HistoryStatus::staged &&
                         transition(f.db, [&](const auto &s) { return finalize_page(s, page); }) ==
