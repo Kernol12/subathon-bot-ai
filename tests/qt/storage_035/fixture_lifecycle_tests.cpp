@@ -78,10 +78,14 @@ class Raw final {
         append(version, a ? fixture_a_id : fixture_b_id,
                QByteArray::fromHex(a ? fixture_a_digest : fixture_b_digest));
     }
-    // The logical store: every schema object's definition and every table's rows. Bytes are not
-    // compared, because closing a connection checkpoints the WAL into the main file.
+    // The logical store: the durable header fields (user_version, application_id, schema
+    // cookie), every schema object's definition and every table's rows. Bytes are not compared,
+    // because closing a connection checkpoints the WAL into the main file; connection-local
+    // settings are not part of the store.
     std::map<QString, SqlRows> dump() {
         std::map<QString, SqlRows> tables{
+            {"header", run("PRAGMA main.user_version") + run("PRAGMA main.application_id") +
+                           run("PRAGMA main.schema_version")},
             {"sqlite_schema", run("SELECT type,name,tbl_name,sql FROM main.sqlite_schema "
                                   "ORDER BY type,name")}};
         for (const auto &r : run("SELECT name FROM main.sqlite_schema WHERE type='table'"))
@@ -255,9 +259,13 @@ class Storage035FixtureLifecycleTests final : public QObject {
             after.erase("fixture_successor_a");
             after.erase("fixture_successor_b");
             after.erase("sqlite_schema");
+            require(after.at("header").mid(0, 2) == before.at("header").mid(0, 2),
+                    "user_version and application_id are unchanged");
+            after.erase("header"); // the schema cookie moves with the new entries
             auto earlier = before;
             earlier.erase("subathon_migration_history");
             earlier.erase("sqlite_schema");
+            earlier.erase("header");
             require(after == earlier, "Every earlier row, clock rows included, is byte-equal");
         });
     }
