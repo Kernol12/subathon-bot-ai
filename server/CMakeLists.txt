@@ -178,7 +178,8 @@ if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
 
     add_library(subathon_sqlite_application_bundle STATIC
         src/sqlite_application_bundle.cpp
-        src/sqlite_application_bundle_access.cpp)
+        src/sqlite_application_bundle_access.cpp
+        src/sqlite_clock_follow.cpp)
     target_include_directories(subathon_sqlite_application_bundle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_application_bundle PUBLIC subathon_sqlite_application_plans Qt6::Core)
     subathon_target_options(subathon_sqlite_application_bundle)

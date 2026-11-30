@@ -73,6 +73,31 @@ class CatalogWriterAccess final {
     using DequeueCheck = std::function<bool(qint32 governing_head)>;
     [[nodiscard]] static bool verified_v22(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v23(const SqliteWorkSession &);
+    // Any recognized protected head (22, 23 or a successor entry) on this session.
+    [[nodiscard]] static bool governing(const SqliteWorkSession &);
+
+    // #834 governed checkpoint owner. `metered` runs one statement on the normal
+    // work path and adds its writer-metered charges to `ledger`. `refuse_closure`
+    // fails the active unit through the writer's own SQL-failure path.
+    [[nodiscard]] static SqlRows metered(const SqliteWorkSession &, const SqlStatement &,
+                                         ClockStatementLedger &ledger);
+    [[noreturn]] static void refuse_closure(const SqliteWorkSession &);
+    // Fails the active unit through the writer's own resource_limit path.
+    [[noreturn]] static void refuse_limit(const SqliteWorkSession &);
+    // Declared for every TU so the class stays one definition, but defined only
+    // in the acceptance-only W2–W4 writer variant (SUBATHON_STORAGE_003_W2_W5_
+    // TEST_ACCESS); the ordinary writer object has no such symbol. They give
+    // the storage error of the unit's failed statement or control and whether
+    // its rollback was acknowledged, the connection a session or writer owns,
+    // and whether an open writer on its owner thread has no active or queued work.
+    struct Settlement {
+        StorageError failure;
+        bool rolled_back;
+    };
+    [[nodiscard]] static Settlement settlement(const SqliteWorkSession &);
+    [[nodiscard]] static const void *identity(const SqliteWorkSession &);
+    [[nodiscard]] static const void *identity(const SqliteWriter &);
+    [[nodiscard]] static bool idle(const SqliteWriter &);
 
   private:
     friend class MigrationExecution;

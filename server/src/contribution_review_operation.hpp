@@ -2,6 +2,7 @@
 #pragma once
 
 #include "contribution_review_journal.hpp"
+#include "sqlite_clock_follow_p.hpp"
 #include "sqlite_financial_hold_access.hpp"
 
 #include <QPointer>
@@ -364,6 +365,11 @@ inline RecordedApplicationBundle stage_application(const SqliteWorkSession &s,
     require(committed && same(committed->intent.operation, key) &&
             committed->after.token == row.after.token &&
             committed->result.document == bundle.result.document);
+    // r5 correction 03 (advisor 834.36): on v22/v23 the new root's and the slot
+    // document's installation equal the Review principal's typed installation;
+    // a mismatch fails the unit as sql_failure with whole-unit rollback.
+    bundle_access::clock_closure_fence(s, SqliteBundleLimits{}, *committed,
+                                       c.principal.installation_ref);
     return std::move(*committed);
 }
 
