@@ -76,6 +76,94 @@ void assert_time_award(Fixture &f) {
 }
 } // namespace
 
+// 288.26 single-field mutation tables. Each row changes exactly one field of an admitted
+// command or Item and resubmits it under the same key; no row may return exact_replay.
+// Expected results are quoted from frozen r3 (fix2/contract.md) or 175 A at each slot.
+namespace mutation {
+const QList<const char *> item_fields{"role",
+                                      "identifier_namespace",
+                                      "identifier",
+                                      "facts.event_type",
+                                      "facts.schema",
+                                      "facts.source_time",
+                                      "facts.actor_id",
+                                      "facts.actor_name",
+                                      "facts.money",
+                                      "facts.payment_ref",
+                                      "facts.activity_ref",
+                                      "position",
+                                      "membership",
+                                      "disjointness",
+                                      "activity.id",
+                                      "activity.removed",
+                                      "source_time",
+                                      "evidence",
+                                      "kind",
+                                      "award_class",
+                                      "aggregate_metric",
+                                      "normalized"};
+
+void rows() {
+    QTest::addColumn<QByteArray>("field");
+    for (const auto *field : item_fields)
+        QTest::newRow(field) << QByteArray(field);
+}
+
+// Exactly one Item field differs from `base`.
+intake::Item changed(intake::Item base, const QByteArray &field) {
+    auto &facts = base.facts;
+    if (field == "role")
+        base.role = "event";
+    else if (field == "identifier_namespace")
+        base.identifier_namespace = "N2";
+    else if (field == "identifier")
+        base.identifier = QByteArray("other-identifier");
+    else if (field == "facts.event_type")
+        facts.event_type = "support-2";
+    else if (field == "facts.schema")
+        facts.schema_version = 2;
+    else if (field == "facts.source_time")
+        facts.source_timestamp_utc_ms = 1001;
+    else if (field == "facts.actor_id")
+        facts.actor_id = "actor";
+    else if (field == "facts.actor_name")
+        facts.actor_display_name = "Name";
+    else if (field == "facts.money")
+        facts.money = core::ReceiptMoney{"12.35", "CHF"};
+    else if (field == "facts.payment_ref")
+        facts.payment_reference = core::ReceiptLinkReference{"payments", "p"};
+    else if (field == "facts.activity_ref")
+        facts.activity_reference = core::ReceiptLinkReference{"activities", "a"};
+    else if (field == "position")
+        base.position = base.position + "5";
+    else if (field == "membership")
+        base.membership_proof = "other-membership";
+    else if (field == "disjointness")
+        base.disjointness_proof = "proved-partition";
+    else if (field == "activity.id")
+        base.activity->identity.opaque_id = "other-activity";
+    else if (field == "activity.removed")
+        base.activity.reset();
+    else if (field == "source_time")
+        base.source_time = intake::SourceTimeQuality::unreliable;
+    else if (field == "evidence")
+        base.evidence = core::PaymentEvidence::unconfirmed;
+    else if (field == "kind")
+        base.kind = ContributionObservationKind::confirmation;
+    else if (field == "award_class")
+        base.award_class = "aggregate";
+    else if (field == "aggregate_metric")
+        base.aggregate_metric = "qualified-cumulative-support";
+    else if (field == "normalized")
+        base.normalized = storage::normalized_item(19);
+    return base;
+}
+
+std::string named(const char *message, const QByteArray &field) {
+    return std::string(message) + ": " + field.toStdString();
+}
+} // namespace mutation
+
 class Api006PolicyTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -1112,6 +1200,211 @@ class Api006PolicyTests final : public QObject {
             const auto exact = f.submit(input);
             require(exact.status == S::exact_replay && exact.resolved_utc_start == expected,
                     "Exact retry reuses persisted UTC and retained zone basis");
+        });
+    }
+
+    // r3 L285: "Changing a single immutable fact is a conflict with no new award"; r3
+    // L252-253: "changed bound intent/accepted-page bytes return `Conflict`".
+    void mutationLiveIdentified_data() { mutation::rows(); }
+    void mutationLiveIdentified() {
+        QFETCH(QByteArray, field);
+        check([&] {
+            Fixture f;
+            configure(f);
+            const auto base = item("base", "11");
+            expect(f.submit(base, live_source(f)), S::committed, "Identified live item admitted");
+            expect(f.submit(mutation::changed(base, field), live_source(f)), S::conflict,
+                   mutation::named("Changed identified live field conflicts", field).c_str());
+        });
+    }
+
+    // r3 L131: "Quarantine under a local intake locator, known facts and reason"; r3 L248:
+    // "An exact replay of a durable intake key consumes no extra quota"; r3 L285 as above.
+    void mutationLiveUnidentified_data() { mutation::rows(); }
+    void mutationLiveUnidentified() {
+        QFETCH(QByteArray, field);
+        check([&] {
+            Fixture f;
+            configure(f);
+            auto base = item("unidentified", "11");
+            base.identifier.reset();
+            expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
+            expect(f.submit(mutation::changed(base, field), live_source(f)), S::conflict,
+                   mutation::named("Changed quarantined live field conflicts", field).c_str());
+        });
+    }
+
+    // r3 L63-64: "Retain an immutable binding to the exact page once item processing starts.
+    // An exact committed page retry returns the existing disposition"; r3 L252-253.
+    void mutationPage_data() {
+        mutation::rows();
+        for (const auto *field : {"next", "coverage.meaning", "coverage.lower", "coverage.upper",
+                                  "coverage.proof", "coverage.loss_reason"})
+            QTest::newRow(field) << QByteArray(field);
+    }
+    void mutationPage() {
+        QFETCH(QByteArray, field);
+        check([&] {
+            Fixture f;
+            auto request = gap(f, M::review);
+            request.items = {item("H", "12")};
+            request.coverage = intake::RangeProof{
+                intake::Coverage::contiguous, "11", "14", "qualified-retrieval", {}};
+            expect(f.submit(request, live_source(f)), S::committed, "Page committed");
+            auto changed = request;
+            if (field == "next")
+                changed.next = QByteArray("token-2");
+            else if (field == "coverage.meaning")
+                changed.coverage->meaning = intake::Coverage::recovered;
+            else if (field == "coverage.lower")
+                changed.coverage->lower = "12";
+            else if (field == "coverage.upper")
+                changed.coverage->upper = "13";
+            else if (field == "coverage.proof")
+                changed.coverage->proof = "other-proof";
+            else if (field == "coverage.loss_reason")
+                changed.coverage->loss_reason = "other-reason";
+            else
+                changed.items[0] = mutation::changed(changed.items[0], field);
+            expect(f.submit(changed, live_source(f)), S::conflict,
+                   mutation::named("Changed accepted page field conflicts", field).c_str());
+        });
+    }
+
+    void mutationImport_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<int>("expected");
+        // r3 S7 (L293) and L66-67: "A changed intent conflicts".
+        QTest::newRow("local_date") << QByteArray("local_date") << int(S::conflict);
+        QTest::newRow("zone_id") << QByteArray("zone_id") << int(S::conflict);
+        QTest::newRow("zone_basis") << QByteArray("zone_basis") << int(S::conflict);
+        // r3 L178: the gap ref belongs to catch-up; r3 L251: "invalid shape ... InvalidInput".
+        QTest::newRow("gap") << QByteArray("gap") << int(S::invalid_input);
+        QTest::newRow("purpose") << QByteArray("purpose") << int(S::invalid_input);
+    }
+    void mutationImport() {
+        QFETCH(QByteArray, field);
+        QFETCH(int, expected);
+        check([&] {
+            Fixture f;
+            configure(f);
+            f.history.upper = "11";
+            const auto base = history_import({2026, 11, 21});
+            expect(f.submit(base, live_source(f)), S::committed, "Import committed");
+            auto changed = base;
+            if (field == "local_date")
+                changed.local_date = QDate(2026, 11, 22);
+            else if (field == "zone_id")
+                changed.zone_id = "Synthetic/Frozen";
+            else if (field == "zone_basis")
+                changed.zone_basis = "other-rules";
+            else if (field == "gap")
+                changed.gap = QByteArray("G");
+            else
+                changed.purpose = intake::HistoryPurpose::catch_up;
+            expect(f.submit(changed, live_source(f)), S(expected),
+                   mutation::named("Changed import field refuses", field).c_str());
+        });
+    }
+
+    void mutationCatchUp_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<int>("expected");
+        // r3 L66-67: "A changed intent conflicts".
+        QTest::newRow("gap") << QByteArray("gap") << int(S::conflict);
+        // r3 L178: local date and zone are used by import only; r3 L251: invalid shape.
+        QTest::newRow("local_date") << QByteArray("local_date") << int(S::invalid_input);
+        QTest::newRow("zone_id") << QByteArray("zone_id") << int(S::invalid_input);
+        QTest::newRow("zone_basis") << QByteArray("zone_basis") << int(S::invalid_input);
+        QTest::newRow("purpose") << QByteArray("purpose") << int(S::invalid_input);
+    }
+    void mutationCatchUp() {
+        QFETCH(QByteArray, field);
+        QFETCH(int, expected);
+        check([&] {
+            Fixture f;
+            (void)gap(f, M::review);
+            intake::BeginHistory changed{
+                "O", intake::HistoryPurpose::catch_up, QByteArray("G"), {}, {}, {}};
+            if (field == "gap")
+                changed.gap = QByteArray("G2");
+            else if (field == "local_date")
+                changed.local_date = QDate(2026, 1, 1);
+            else if (field == "zone_id")
+                changed.zone_id = "Europe/Zurich";
+            else if (field == "zone_basis")
+                changed.zone_basis = "frozen-zone-rules";
+            else
+                changed.purpose = intake::HistoryPurpose::import;
+            expect(f.submit(changed, live_source(f)), S(expected),
+                   mutation::named("Changed catch-up field refuses", field).c_str());
+        });
+    }
+
+    void mutationGap_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<int>("expected");
+        // No replay path: r3 L50 "Never overwrite an old gap"; r3 L252-253 conflict.
+        QTest::newRow("exact-repeat") << QByteArray("exact-repeat") << int(S::conflict);
+        // 175 A L183: "Retain observed_utc_ms=7000 only via the independent gap-observation
+        // producer matching that echo"; r3 L251: an invalid supplied proof is InvalidInput.
+        QTest::newRow("observed_utc_ms") << QByteArray("observed_utc_ms") << int(S::invalid_input);
+    }
+    void mutationGap() {
+        QFETCH(QByteArray, field);
+        QFETCH(int, expected);
+        check([&] {
+            Fixture f;
+            (void)gap(f, M::review);
+            const intake::OpenGap changed{"G", field == "observed_utc_ms" ? 7001 : 7000};
+            expect(f.submit(changed, live_source(f)), S(expected),
+                   mutation::named("Repeated OpenGap never replays", field).c_str());
+        });
+    }
+
+    void mutationHandoff_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<int>("expected");
+        // No replay path: a committed handoff moves both fences. r3 L252: "a stale basis
+        // returns `Stale`"; r3 S10 (L298) and S7 (L293).
+        for (const auto *field : {"exact-repeat", "members", "mode", "purpose"})
+            QTest::newRow(field) << QByteArray(field) << int(S::stale);
+        // 175 A L31-36 and r3 L251: a handoff without its previous source is invalid shape.
+        QTest::newRow("previous") << QByteArray("previous") << int(S::invalid_input);
+    }
+    void mutationHandoff() {
+        QFETCH(QByteArray, field);
+        QFETCH(int, expected);
+        check([&] {
+            Fixture f;
+            auto request = gap(f, M::review, true);
+            f.requested_ms = 60000;
+            request.items = {item("H")};
+            expect(f.submit(request, live_source(f)), S::committed, "Old source original");
+            auto next = source.scope;
+            next.account = "B";
+            const auto target = f.enroll(next);
+            const auto previous = live_source(f);
+            intake::Baseline handoff{
+                intake::CutPurpose::new_only_handoff,
+                {{previous.scope, "individual", "main", "overlap", false, "old-primary"},
+                 {next, "individual", "main", "overlap", true, "new-primary"}},
+                M::automatic,
+                previous};
+            f.history.proof = "proved-new-only-including-old-pending-envelope";
+            f.history.upper = "14";
+            expect(f.submit(handoff, target), S::committed, "Handoff committed");
+            auto changed = handoff;
+            if (field == "members")
+                changed.members.removeLast();
+            else if (field == "mode")
+                changed.mode = M::review;
+            else if (field == "purpose")
+                changed.purpose = intake::CutPurpose::legacy_adoption;
+            else if (field == "previous")
+                changed.previous.reset();
+            expect(f.submit(changed, target), S(expected),
+                   mutation::named("Repeated handoff never replays", field).c_str());
         });
     }
 };
