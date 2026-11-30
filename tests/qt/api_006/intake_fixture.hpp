@@ -211,18 +211,27 @@ class History final : public intake::ConnectorHistoryAdapter {
     }
 };
 
-// A distinct installed adapter for the handoff target. #780 requires the two sides of a
-// handoff to use different adapters; this one shares the History transcript.
+// The handoff target's own installed adapter (#780 requires distinct sides). It answers
+// only its enrolled scope, through the fixture's expectations (V288S2-1, V288S2-4), keeps
+// its own record of the cuts it issued and serves no pages, so A's evidence cannot
+// satisfy B (T288S2G-4).
 class PeerHistory final : public intake::ConnectorHistoryAdapter {
   public:
     explicit PeerHistory(History &shared) : history(shared) {}
     History &history;
+    std::optional<intake::Scope> scope;
+    QList<intake::CutObservation> issued;
     intake::CutResult observe_cut(const intake::CutRequest &request) override {
-        return history.observe_cut(request);
+        if (!scope || request.source.scope != *scope)
+            return intake::HistoryFailure::unproved;
+        auto result = history.observe_cut(request);
+        if (const auto *cut = std::get_if<intake::CutObservation>(&result))
+            issued.append(*cut);
+        return result;
     }
     std::variant<intake::Page, intake::HistoryFailure>
-    fetch_page(const intake::HistoryRequest &request) override {
-        return history.fetch_page(request);
+    fetch_page(const intake::HistoryRequest &) override {
+        return intake::HistoryFailure::unsupported;
     }
 };
 
@@ -491,7 +500,8 @@ struct Fixture {
         [this](const intake::ObservedCut &observed) -> std::optional<intake::OldEnvelope> {
             const auto &cut = observed.observation;
             if (!handoff_from || !fresh(observed) || !cut.cut.position ||
-                observed.adapter != &history)
+                observed.adapter != &history ||
+                (peer.scope && cut.request.source.scope == *peer.scope))
                 return {};
             const auto upper = *cut.cut.position;
             const bool legacy = cut.request.purpose == intake::CutPurpose::legacy_adoption;
@@ -501,7 +511,12 @@ struct Fixture {
                 ++handoff_attempts, legacy ? std::optional{next_marker(upper)} : std::nullopt};
         },
         [this](const intake::ObservedCut &observed) -> std::optional<intake::NewSide> {
-            if (!fresh(observed) || !observed.observation.cut.position || observed.adapter != &peer)
+            // Only a cut the peer itself issued for its enrolled scope; B's own envelope.
+            const auto &cut = observed.observation;
+            if (observed.adapter != &peer || !cut.cut.position || cut.cut.proof.isEmpty() ||
+                cut.request.source.scope != peer.scope ||
+                std::ranges::none_of(peer.issued,
+                                     [&](const auto &own) { return same_cut(own, cut); }))
                 return {};
             const auto lower = *observed.observation.cut.position;
             if (!beyond(observed.observation.request.source.scope, lower, false))
@@ -1208,6 +1223,7 @@ inline void Fixture::checkpoint(const QList<intake::Item> &claimed) {
 }
 
 inline intake::Selection Fixture::enroll(const intake::Scope &scope) {
+    peer.scope = scope;
     registry.bind(scope, "g4", &peer);
     intake::StartupLane lane{{scope, "individual", "main", "overlap", false, {}},
                              "target-lane",
