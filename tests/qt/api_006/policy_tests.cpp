@@ -7,8 +7,6 @@ namespace {
 using S = intake::IntakeStatus;
 using M = intake::CatchUpMode;
 
-const intake::Selection unopened{source.scope, {0, 0, 0, "g3"}, "history-v1"};
-
 void expect(const intake::IntakeResult &result, S expected, const char *message) {
     require(result.status == expected, message);
 }
@@ -26,7 +24,7 @@ intake::Selection live_source(Fixture &f, const intake::Scope &scope = source.sc
 }
 
 void configure(Fixture &f, M mode = M::review) {
-    expect(f.submit(baseline(mode), unopened), S::committed,
+    expect(f.activate(baseline(mode)), S::committed, // C-4 (288.6)
            "Qualified first-connect cut commits on a fresh installed store");
     require(f.history.cuts == 1 &&
                 f.store.db.rows("SELECT baseline_state FROM main.subathon_intake_sources") ==
@@ -44,7 +42,11 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
         expect(f.submit(already_applied, live_source(f)), S::applied,
                "Old authoritative scope has a committed award before the gap");
         f.store.head(85000, 0, 90);
+        f.checkpoint({already_applied}); // F5: #811 closes (10,11], which holds item 11
+    } else {
+        f.checkpoint(); // F5: #811 closes the empty (11,11]
     }
+    f.gap_observed = 7000;
     expect(f.submit(intake::OpenGap{"G", 7000}, live_source(f)), S::committed,
            "Gap commits at last contiguous live point");
     f.history.upper = "14";
@@ -53,10 +55,7 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
                    "O", intake::HistoryPurpose::catch_up, QByteArray("G"), {}, {}, {}},
                live_source(f)),
            S::committed, "Separately qualified history can recover an open replay gap");
-    auto first_page = page();
-    first_page.request.source = live_source(f);
-    first_page.request.continuation.reset();
-    return first_page;
+    return f.catch_up_page(); // F2: rebound from the authorized O and source
 }
 
 auto disclosed(Fixture &f) {
@@ -86,12 +85,12 @@ class Api006PolicyTests final : public QObject {
             Fixture f;
             f.history.available = false;
             expect(
-                f.submit(baseline(), unopened), S::unproved,
+                f.activate(baseline()), S::unproved, // C-4 (288.6)
                 "Unknown capability leaves default baseline pending, even with current authority");
             require(f.history.cuts == 1 && f.attempts().isEmpty(),
                     "An unproved cut cannot fabricate an anchor");
             f.history.available = true;
-            expect(f.submit(baseline(M::automatic), unopened), S::committed,
+            expect(f.activate(baseline(M::automatic)), S::committed, // C-4 (288.6)
                    "Qualified baseline commits through position 10 inclusive");
             f.store.db.reopen(work_profile);
             auto old = item("past", "9");
@@ -126,6 +125,7 @@ class Api006PolicyTests final : public QObject {
             request.request.resolved_start_ms = start;
             request.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
                                         "date-membership", "ordered-key"};
+            f.rebind_import(request.request); // F1
             request.request.upper.position = "11";
             expect(f.submit(request, live_source(f)), S::committed,
                    "Explicit import admits qualified history and holds unknown membership");
@@ -282,7 +282,7 @@ class Api006PolicyTests final : public QObject {
             auto mirror = source.scope;
             mirror.account = "B";
             policy.members.append({mirror, "individual", "main", "overlap", false, "mirror"});
-            expect(f.submit(policy, unopened), S::committed,
+            expect(f.activate(policy), S::committed, // C-4 (288.6)
                    "One exact primary and one configured mirror share an overlap set");
             auto primary = item("primary", "11");
             primary.identifier = QByteArray::fromHex("410062");
@@ -356,23 +356,25 @@ class Api006PolicyTests final : public QObject {
         check([] {
             Fixture f;
             auto policy = baseline();
-            policy.members.append({source.scope, "aggregate", "progression", "aggregate-disjoint",
+            auto aggregate = source.scope; // C-5 (288.7): the aggregate lane has its own scope
+            aggregate.account = "B";
+            policy.members.append({aggregate, "aggregate", "progression", "aggregate-disjoint",
                                    true, "aggregate-only"});
-            expect(f.submit(policy, unopened), S::committed,
+            expect(f.activate(policy), S::committed, // C-4 (288.6)
                    "Explicitly disjoint aggregate lane owns its own progression path");
             auto total = item("total-100", "11");
             total.activity.reset();
             total.facts.money = core::ReceiptMoney{"100.00", "CHF"};
             total.award_class = "aggregate";
             total.aggregate_metric = "qualified-cumulative-support";
-            const auto start = f.submit(total, live_source(f));
+            const auto start = f.submit(total, live_source(f, aggregate));
             require(start.status == S::baseline_only && !start.aggregate_delta,
                     "First qualified comparable total establishes an aggregate baseline");
             total.key = "total-112";
             total.identifier = total.key;
             total.position = "12";
             total.facts.money = core::ReceiptMoney{"112.34", "CHF"};
-            const auto advanced = f.submit(total, live_source(f));
+            const auto advanced = f.submit(total, live_source(f, aggregate));
             require(advanced.status == S::committed &&
                         advanced.aggregate_delta == core::ReceiptMoney{"12.34", "CHF"} &&
                         !advanced.contribution && disclosed(f).isEmpty(),
@@ -384,7 +386,7 @@ class Api006PolicyTests final : public QObject {
                     "A separately authorized aggregate delta writes no individual operation "
                     "or claim");
             const auto before = storage::protected_data(f.store.db);
-            expect(f.submit(total, live_source(f)), S::exact_replay,
+            expect(f.submit(total, live_source(f, aggregate)), S::exact_replay,
                    "Stable aggregate observation identity deduplicates the delta");
             require(storage::protected_data(f.store.db) == before,
                     "Exact aggregate replay creates no second accounting operation");
@@ -446,7 +448,7 @@ class Api006PolicyTests final : public QObject {
     void revokedExecutionLeavesGapAndDoesNotAuthorizeReview() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             const auto pending = f.store.seed(
                 "manual-review", {storage::finance::request(core::RequestedUnit::milliseconds,
                                                             30000, "main")});
@@ -728,7 +730,7 @@ class Api006PolicyTests final : public QObject {
     void productRefusesOversizeProtectedPageBeforeItemWork() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             auto request = page({}, intake::RangeProof{intake::Coverage::contiguous, "11", "14",
                                                         "qualified-retrieval", {}});
             QList<QByteArray> documents;
@@ -791,7 +793,7 @@ class Api006PolicyTests final : public QObject {
     void operationPageCapAdmitsOrdinal256() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db, 256, 0);
+            f.seed_catch_up(256, 0); // C-6 (288.8)
             storage::completed_prefix(f.store.db, 255, 0);
             require(f.cursors() == SqlRows{{256, QByteArray("T"), QByteArray("11"), 0}} &&
                         f.store.db.rows("SELECT count(*),max(ordinal),sum(item_count) "
@@ -818,7 +820,7 @@ class Api006PolicyTests final : public QObject {
     void operationPageCapRejectsOrdinal257() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db, 257, 0);
+            f.seed_catch_up(257, 0); // C-6 (288.8)
             storage::completed_prefix(f.store.db, 256, 0);
             const auto before = f.cursors();
             require(before == SqlRows{{257, QByteArray("T"), QByteArray("11"), 0}} &&
@@ -957,14 +959,15 @@ class Api006PolicyTests final : public QObject {
             auto adoption = baseline(M::automatic);
             adoption.purpose = intake::CutPurpose::legacy_adoption;
             f.history.available = false;
-            expect(f.submit(adoption, unopened), S::unproved,
+            expect(f.adopt(adoption), S::unproved, // C-4 (288.6, F4)
                    "Legacy missing cursor leaves adoption pending without new-only proof");
             const auto legacy_facts = disclosed(f);
             require(legacy_facts.size() == 1 && f.attempts().size() == 1,
                     "Legacy committed accounting stays visible during pending adoption");
             f.history.available = true;
             f.history.proof = "new-only-beyond-legacy-award-envelope";
-            expect(f.submit(adoption, unopened), S::committed, "Qualified legacy baseline commits");
+            expect(f.adopt(adoption), S::committed, // C-4 (288.6, F4)
+                   "Qualified legacy baseline commits");
             auto post_cut = item("new", "11");
             post_cut.activity->identity.opaque_id = "new-only";
             const auto post = f.submit(post_cut, live_source(f));
@@ -993,6 +996,7 @@ class Api006PolicyTests final : public QObject {
             historic.request.resolved_start_ms = opened.resolved_utc_start;
             historic.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
                                          "date-membership", "ordered-key"};
+            f.rebind_import(historic.request); // F1
             historic.request.upper.position = "10";
             expect(f.submit(historic, live_source(f)), S::committed,
                    "Legacy import separates qualified reviewable input from unproved historical "
@@ -1009,7 +1013,7 @@ class Api006PolicyTests final : public QObject {
     void quotaPreflightHoldsWholePageUntilResolution() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             const auto normalized = storage::normalized_item(18);
             f.store.db.write([&](const auto &s) {
                 (void)s.execute(
