@@ -1315,12 +1315,15 @@ void RulesChainState::c21bManagedReceiptWriteRefusesReservedOrigin() {
         0);
 }
 // The reference connector's origin is its configuration's synthetic origin; with the reserved
-// provider there, a receipt is refused at intake and no reserved row is written (C21).
+// provider there, the receipt is refused at intake (refusal present, gate not pinned: 776.70 A2)
+// and no reserved row is written (C21). The default origin is accepted (positive control).
 void RulesChainState::c21cReferenceIntakeRefusesReservedOrigin() {
     Scenario s;
     CHAIN_OK(s.vn());
-    const auto observed = reference_receipt_with_reserved_origin();
-    QVERIFY(!observed.receipt_returned);
+    const auto ordinary = reference_receipt_with_origin("synthetic.reference.v1");
+    QVERIFY(!ordinary.refused && ordinary.receipt_returned);
+    const auto observed = reference_receipt_with_origin(reserved);
+    QVERIFY(observed.refused && !observed.receipt_returned);
     QCOMPARE(observed.reserved_rows, qint64(0));
 }
 // The Astro adapter hands its HoldOwner the receipt at :44. A tip frame naming the reserved

@@ -4,9 +4,9 @@
 #include "../support/reference_intake_fixture.hpp"
 
 namespace rules_007 {
-ReservedReferenceReceipt reference_receipt_with_reserved_origin() {
+ReferenceReceiptOutcome reference_receipt_with_origin(const char *provider) {
     using namespace reference_intake_fixture;
-    const subathon::core::ReceiptOrigin reserved{"subathon.internal", "A"};
+    const subathon::core::ReceiptOrigin reserved{provider, "A"};
     auto c = facts("C"), d = facts("D", 3600000);
     c.projection.synthetic_origin = d.projection.synthetic_origin = reserved;
     ReferenceConfigurationArchive configuration{{{"C", c}, {"D", d}}};
@@ -25,6 +25,7 @@ ReservedReferenceReceipt reference_receipt_with_reserved_origin() {
     const auto rows = file.observer->rows(
         "SELECT count(*) FROM subathon_receipts WHERE provider=CAST('subathon.internal' AS BLOB)");
     require(rows.size() == 1, "Reserved-row count");
-    return {out.result->receipt.has_value(), rows[0][0].toLongLong()};
+    return {out.result->refusal.has_value(), out.result->receipt.has_value(),
+            rows[0][0].toLongLong()};
 }
 } // namespace rules_007
