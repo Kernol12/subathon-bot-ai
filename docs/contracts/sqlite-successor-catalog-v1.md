@@ -1,4 +1,4 @@
-# Guarded SQLite successor catalog — revision 1 (r5, with corrections K17 and K18)
+# Guarded SQLite successor catalog — revision 1 (r5, with corrections K17 to K19)
 
 STORAGE-035 [#943](https://github.com/Kernol12/subathon-bot-ai/issues/943), Tier A (migrations, the single writer, writer lifecycle). Origin: advisor decisions 872.4, 872.13 and 872.14 on [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), and 943.1–943.3 on #943. This contract reuses the reviewed Correction 02 text of PR [#941](https://github.com/Kernol12/subathon-bot-ai/pull/941) at `d0757603` (02.1, 02.7, 02.9; file SHA-256 `0e93a86d…a7d0`). It resolves the Codex verification blockers V872-1 and V872-2 and nit R872-10. Every change to the reused text is numbered under Corrections (§11), and every change since r1 under §14. Line references are to main `d1155019`; they equal the lines #941 cited at `26dc092e`.
 
@@ -238,6 +238,12 @@ E27's sums, derived from the shipped query literals: 4 pre-queries (79 + 89 + 10
 - **K16 (C2, 02.4, V943-3)** K05's literal-only recognition depends on the shipped-list gate L7 (E01, E37).
 - **K17 (872.18, compatible)** Each successor entry's task updates the at-merge rows E00, E01, E14 and E38, and any other row that pins the production list or its head (see RATES-015 item 03.11 in [rate-sync-publication-v1.md](rate-sync-publication-v1.md)). It does so with independently derived values, under independent test review and a fresh red.
 - **K18 (776.60, 776.63, compatible growth of 943.2's scope and the §8 shared files)** A named test executable may compile its own `fixture-` list under the same gate, with no production effect. Its target compiles the real leaf `sqlite_successor_entries.cpp` itself and sets `SUBATHON_SUCCESSOR_FIXTURE_CATALOG`. Its own `successor_fixture_entries.inc` is reached through that target's include path. The list uses only `fixture-` IDs, consecutive from 24 (L1, L2). Every seal is derived in code from shipped data, never handwritten, and checked against the shipped `compile_successor_catalog`. The B3 link rules and preconditions apply unchanged. The production list, every production and library target, and E00, E33, E34 and E36 are unchanged. Named executables: `server_rules_007_stage1` and `server_rules_007_successor_fixture` (`tests/qt/rules_007/`), whose list is RULES-007's fixture vN (#776). Fixture vN shares only the `rule-chain-state-v1.md` §3 statements with the future production RULES-007 entry, not its version. That entry's version is bound next-free when its migration slot comes (776.1; v24 belongs to RATES-015 under 872.3). In the rules_007 fixture build, vN sits at v23 + 1 by L2. The drift gate compares the production RULES-007 entry's statements with fixture vN's, whatever that entry's version. Its ID (`fixture-` prefix) and digest differ, which is how it carries no production identity (943.2 (3) as refined by 943.3).
+- **K19 (776.79, 776.81; replaces K18's v23 + 1 placement for the rules_007 list)** RULES-007's production entry is v25 on RATES-015's v24 (776.81). The rules_007 list therefore has two `fixture-` entries, so that the rates and plan gates can be shown open at the RULES-007 head (776.79):
+  - v24 copies the production rates v24 entry. Its statements and projection equal the production v24 literals byte for byte, checked by a drift test in `server_rules_007_successor_fixture`. Its ID is the reserved `fixture-rates-v24`, as L1, K14 and E36 require of a fixture build, so its digest differs and it is not `verified_v24`.
+  - v25 is fixture vN, appended by L2. It shares only the `rule-chain-state-v1.md` §3 statements with the production RULES-007 entry, which the drift gate compares.
+  - `CatalogWriterAccess::verified_rules007` holds only when the verified head is the RULES-007 entry by ID and step digest: the sealed production literal, or in the rules_007 fixture build its fixture vN entry as compiled. Every gate that includes `verified_v24` also holds at it.
+  - Permanent controls: `verified_rules007` is false at production rates v24 and at storage-035's fixture v24; `verified_v24` is false at the RULES-007 head; the plan and rates gates hold at the RULES-007 head.
+  - The production list rules, K14, E00, E33, E34 and E36 are unchanged. Moving the RULES-007 rows from v24 to v25 is a revised baseline: test-only, no assertion weakened, independent test review and a fresh red.
 
 ## 12. Gates
 
@@ -294,3 +300,6 @@ Replies V943-1…5 and R943-19…23 are recorded in r4 (`44edb35f`).
 
 **After r5 (776.60, 776.63)**
 - K18: a named test executable may compile its own `fixture-` list under the same gate (B2, B3, §11), with no production effect.
+
+**After K18 (776.79, 776.81)**
+- K19: the rules_007 list carries a `fixture-` copy of rates v24 and places fixture vN at v25; RULES-007 routes its own head through `verified_rules007` (§11).

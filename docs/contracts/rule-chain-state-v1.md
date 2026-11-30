@@ -7,7 +7,8 @@ with S61. Upstream sources: the frozen #210 r3 ([freeze](https://github.com/Kern
 with corrections 153B, 154A and 155A and owner decision 130A; the shared successor mechanism owned by #943 (historical proposal: #872 in PR #941 at `f0446bfa`) [58].
 Contract only: no SQL, tests or code.
 
-Numbered corrections: see the PR #938 description.
+Numbered corrections: [1]–[62] in the PR #938 description; [63] (776.80, gate G776-2) in §3.3 and §5, and [64] (776.79, 776.81)
+in §3.4.
 
 ## 1. State owners today
 
@@ -91,7 +92,13 @@ A root's capture is the arrival-time RuleConfiguration resolvable for its receip
   event_ref or unit_ref): within the 4096-byte `reference_bytes` of every receipt reader (`server/include/subathon/server/sqlite_receipts.hpp:14`,
   `sqlite_receipts.cpp:121-126`, `:603-612`). The chain row keeps the full tuple; a digest already bound to another tuple is a
   typed conflict, never an alias. Every other key derived from a chain tuple into an installation-wide field uses the same
-  rule: child operation refs and the cutoff notice job ref (C36).
+  rule (C36). **[63]** Each tuple field is a u32 big-endian byte length followed by its bytes, in the order given, as
+  `contribution_review_wire.hpp:54-66` `Encode::b` (776.50); the key is the 64-byte lowercase hex SHA-256 of that input:
+  - every `_units` row's `operation_ref`: namespace `rule-chain.operation` over (root_ref, unit_ref);
+  - the cutoff notice job ref: namespace `rule-chain.cutoff-notice` over (root_ref, ordinal), where ordinal is the
+    `_events.ordinal` of the cutoff's `last_event_ref` as a 4-byte u32 big-endian field. It is read back through the
+    shipped job owner's read path (`SqliteDeliveryJobStore::lookup`, `server/include/subathon/server/delivery_jobs.hpp:132`)
+    with the cutoff unit's operation key, not through a RULES-007 read.
 - **Context [16, 37, 48]:** at child or release-unit admission RULES-007 retains, as of the authoritative cut of the admitting unit's queue turn (including its earlier staged effects; for a release child, the release unit's own turn, also after a restart) [53], the configuration owner's existing document for the configuration in force (SRC1 on main, `server/src/reference_capture_values.cpp:468`; retained idempotently by ref) and a new MCA1 arrival-context record linked to it (`server/src/modifier_capture_codec.cpp:13`). Each is ≤262144 bytes (`sqlite_retained_context.hpp:33`). The internal receipt, its attempt and any child hold cause reference them; their readers check role and links only (`server/src/sqlite_connector_intake_receipt.cpp:186-191`, `server/src/intake_recovery_codec.cpp:76-82`, connector paths only; `server/src/sqlite_application_holds.cpp:727-740`; `modifier_stacking.cpp:62-66`). A child operation's `app_states.configuration_ref` keeps its existing state meaning; `intake_entries` and `reference_initial_captures` are never written for children. Over the limit: a named child gets known refusal `child_capture_resource_limit`; a release refuses before `begin_occurrences` [46]; both audit and write `_ends` kind 1 (C26, C34).
 - **Pre-vN roots [38, 47]:** the root capture is built at the first unit from the receipt's existing retained refs; if no `RuleConfiguration` resolves, the intake stays held in Recovery review and no credit is decided. A real translation codec is a separate configuration-owner prerequisite, needed only to support a production pre-vN store.
 - **(a)** Every connector and intake write path refuses the reserved provider:
@@ -116,6 +123,11 @@ A root's capture is the arrival-time RuleConfiguration resolvable for its receip
 vN is one entry in `sqlite_successor_catalog()`, applied by the guarded advance from an exactly authenticated predecessor head. Caller
 manifests above v22 stay refused (`server/src/sqlite_migrations.cpp:509-516`). The chain repository composes on the caller's session. Each
 control advances a populated store from the protected predecessor to vN, then uses the reader's normal entry.
+**[64]** vN is v25, appended by L2 on RATES-015's v24 (776.81). Routing at the RULES-007 head is this task's own (776.64):
+`verified_rules007` holds only when the verified head is the RULES-007 entry by ID and step digest (the `verified_entry` pattern
+of 872.23), and every gate that includes `verified_v24` (`routed_successor`, the plan and bundle gates) also holds at it. The R7
+readers below are therefore routed by this step at vN; the fixture list and controls are K19 in
+[sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md).
 
 | # | Reader | At vN without this step | Upgrade control |
 | --- | --- | --- | --- |
@@ -160,7 +172,7 @@ guarantees. Existing signatures, callers and frozen assertions are unchanged. In
 2. Run `prepare_unit`. If it returns anything but a `Publication`, ROLLBACK the work; a further transaction writes
    closure kind 0 and, for a conflict, the audit [8]. If that transaction is lost, the attempt stays open (C17).
 3. Write all rows derived from the `Publication` (pass document, children with internal receipts, occurrences, cutoff,
-   cutoff audit, and the notice job keyed by the digest [52] of the stable cutoff identity, chain and last-child ordinal [34]) with the
+   cutoff audit, and the notice job keyed by the digest [52, 63] of the stable cutoff identity, chain and last-child ordinal [34]) with the
    operation, effects and jobs; then COMMIT.
 4. Run `finish_unit` with the writer outcome. `committed` returns the same `Publication`. A writer-reported `rolled_back` is the positive
    witness [54]: call `finish_unit(rolled_back)` and write closure kind 0 in its own transaction. Call `reconcile_unit(UnitIdentity)`
