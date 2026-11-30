@@ -1206,16 +1206,15 @@ void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
                                                     sqlite_detail::compiled_successor_catalog())
                                                     .manifest.steps.back());
     QCOMPARE(to_vn.steps.size(), qsizetype(24));
-    QVERIFY(migrate(*s.writer, MigrationMode::inspect, to_vn).reason ==
-            MigrationReason::invalid_manifest);
-    to_vn.steps.removeLast();
-    to_vn.supported_starting_versions.removeLast();
-    QVERIFY(migrate(*s.writer, MigrationMode::advance, to_vn).reason ==
-            MigrationReason::invalid_manifest);
-    QVERIFY(migrate(*s.writer, MigrationMode::inspect, s3::compiled_successor()).reason ==
-            MigrationReason::unsupported_version);
-    QVERIFY(migrate(*s.writer, MigrationMode::advance, s3::compiled_successor()).reason ==
-            MigrationReason::unsupported_version);
+    auto to_v23 = to_vn;
+    to_v23.steps.removeLast();
+    to_v23.supported_starting_versions.removeLast();
+    for (const auto mode : {MigrationMode::inspect, MigrationMode::advance}) {
+        QVERIFY(migrate(*s.writer, mode, to_vn).reason == MigrationReason::invalid_manifest);
+        QVERIFY(migrate(*s.writer, mode, to_v23).reason == MigrationReason::invalid_manifest);
+        QVERIFY(migrate(*s.writer, mode, s3::compiled_successor()).reason ==
+                MigrationReason::unsupported_version);
+    }
     QVERIFY(store_bytes(s.path()) == before);
 }
 // #941 R5: the clock pre-open probe (v21 manifest, sqlite_clock_checkpoint.cpp:165-172) and the
