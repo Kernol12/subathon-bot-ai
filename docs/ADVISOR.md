@@ -144,11 +144,15 @@ While the Claude trial under "Roles and providers" in
 steps" rule governs a refused step. When a Claude runner refuses a command,
 apply the trial's "Plain second attempt" item first to determine whether the
 session may retry, continue with an excluded action left undone, or must stop.
+When OpenAI's filter refuses a Codex review, apply the trial's item "Claude
+review after a filter-refused Codex review" first: one fresh Claude review takes
+the place of that Codex review, and the task is not parked for it.
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider. For those refusals, the trial supersedes steps 2 to
 4 below. Escalate under the digest rules and assign the refused step to no Claude
-track or Junie run. List every refusal covered by "Plain second attempt" in the
-owner's next digest, including when the task continues without the refused
+track or Junie run. List every refusal covered by "Plain second attempt" and
+every review replaced under "Claude review after a filter-refused Codex review"
+in the owner's next digest, including when the task continues without the refused
 action. For restricted material that no
 provider has refused, follow steps 1 and 2, including the evidence limits in
 step 2. If the advisor determines that the step cannot proceed within the Claude
