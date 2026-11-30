@@ -700,7 +700,11 @@ struct Fixture {
         const auto row = head(scope);
         const auto before = fence(scope);
         auto selected = before;
-        if (successor)
+    // D1 (288.12): at OpenGap the gap-upper cut is selected at the fence G produces, same
+    // epoch and policy at the next revision and the approved successor generation.
+        if (successor && purpose == intake::CutPurpose::gap_upper)
+            selected = {before.epoch, before.revision + 1, before.policy_revision, *successor};
+        else if (successor)
             selected = {before.epoch + 1, before.revision + 1, policy_head() + 1, *successor};
         const auto frontier = row[4].isNull() ? std::nullopt : std::optional{row[4].toByteArray()};
         // Each scope other than A gets its own proof bytes, as api_031/fixture.hpp:210 does.
@@ -793,6 +797,9 @@ struct Fixture {
             for (const auto &item : page->items)
                 widen(selection.scope, item.position);
             widen(selection.scope, page->request.upper.position.value_or(QByteArray{}));
+        if (std::holds_alternative<intake::OpenGap>(command))
+            expect_cut(selection.scope, intake::CutPurpose::gap_upper,
+                       successors.value(fence(selection.scope).generation));
         }
         const auto *transition = std::get_if<intake::Baseline>(&command);
         if (transition && transition->purpose != intake::CutPurpose::first_connect) {

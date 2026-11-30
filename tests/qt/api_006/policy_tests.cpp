@@ -47,10 +47,10 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
     } else {
         f.checkpoint(); // F5: #811 closes the empty (11,11]
     }
+    f.history.upper = "14";
     f.gap_observed = 7000;
     expect(f.submit(intake::OpenGap{"G", 7000}, live_source(f)), S::committed,
            "Gap commits at last contiguous live point");
-    f.history.upper = "14";
     expect(f.submit(
                intake::BeginHistory{
                    "O", intake::HistoryPurpose::catch_up, QByteArray("G"), {}, {}, {}},
