@@ -92,7 +92,8 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
     std::function<void()> reopen; // The writer owner's authenticated reopen (Scenario).
     // Presents `changed` to successor recognition (776.65, as #943 E31/E10): the stopped copy's
     // vN history row is rewritten to the changed step's ID and digest outside the writer, and
-    // the reason of the successor admission on a writer opened on the copy is returned.
+    // the successor reason on a writer opened on the copy is returned: the admission's refusal,
+    // or the accepted (verify-only) run's completion reason.
     static MigrationReason recognize(const QString &stopped_copy, const MigrationStep &changed) {
         {
             auto db = QSqlDatabase::addDatabase("QSQLITE", "rules007_changed_vn");
@@ -109,9 +110,16 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
         QSqlDatabase::removeDatabase("rules007_changed_vn");
         SqliteWriter writer;
         require(writer.open(stopped_copy, {}) == StorageError::none, "Open the changed copy");
+        auto result = std::make_shared<std::optional<MigrationResult>>();
         const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
-            writer, {}, [](MigrationResult) { require(false, "No completion on refusal"); });
-        return admitted.reason;
+            writer, {}, [result](MigrationResult r) { *result = std::move(r); });
+        if (admitted.reason != MigrationReason::none) // Refused at admission: no completion.
+            return admitted.reason;
+        require(admitted.error == StorageError::none, "Successor admission without a reason");
+        // Accepted: the copy is at the list head, so the run is verify-only; wait for it.
+        require(QTest::qWaitFor([result] { return result->has_value(); }, 60000),
+                "The verify-only successor run completes");
+        return (*result)->reason;
     }
 };
 
