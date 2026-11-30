@@ -354,7 +354,13 @@ class UnitContributions final : public ContributionRepository {
     std::unique_ptr<ContributionTransaction> owned;
 };
 
+// A definitive refusal before any write ends its unit as an acknowledged read-only turn
+// (175 A L40-41); a veto or a failure after staging rolls the unit back.
 IntakeResult refused(const SqliteWorkSession &session, Status status) {
+    session.commit();
+    return {status};
+}
+IntakeResult aborted(const SqliteWorkSession &session, Status status) {
     session.rollback();
     return {status};
 }
@@ -396,6 +402,22 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                              {},
                              {},
                              head->fence};
+    // An admitted key replays by read-only readback: the receipt owner's own replay ends
+    // its transaction without an acknowledged COMMIT.
+    auto key = scope_values(scope);
+    key.append(request.key);
+    const auto admitted = session.execute(
+        {"SELECT receipt_id,attempt_ordinal FROM main.subathon_intake_entries WHERE "
+         "installation=? AND provider=? AND account=? AND stream=? AND intake_ref=? AND "
+         "receipt_id IS NOT NULL",
+         key});
+    if (admitted.size() == 1) {
+        const auto replay =
+            read_attempt(session, input,
+                         {{decode_receipt_uint64(admitted.front()[0].toByteArray())},
+                          admitted.front()[1].toLongLong()});
+        return refused(session, managed_status(replay.status));
+    }
     const auto managed = admit_managed(session, input, request.before_commit);
     return {managed_status(managed.status), managed.attempt};
 }
@@ -409,7 +431,7 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
     };
     const auto finish = [&](IntakeResult result, UnitContributions *contributions = nullptr) {
         if (before_commit && !before_commit())
-            return refused(session, Status::unavailable);
+            return aborted(session, Status::unavailable);
         if (contributions)
             contributions->commit();
         else
@@ -455,7 +477,7 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
     UnitContributions contributions(session);
     const auto linked = ContributionEvidenceService(contributions).observe(observation);
     if (!stage(IntakeDisposition::evidence_committed))
-        return refused(session, Status::conflict);
+        return aborted(session, Status::conflict);
     IntakeResult result{Status::linked, entry.attempt, linked.contribution_id};
     switch (linked.disposition) {
     case ContributionLinkDisposition::created:
@@ -530,7 +552,7 @@ IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
         *request.command = std::move(command);
     }
     if (request.before_commit && !request.before_commit())
-        return refused(session, Status::unavailable);
+        return aborted(session, Status::unavailable);
     contributions.commit();
     return result;
 }
