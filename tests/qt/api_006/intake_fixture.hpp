@@ -3,8 +3,10 @@
 
 #include "../storage_026/receipt_fixture.hpp"
 #include "../storage_026/transition_fixture.hpp"
+#include "../support/acct_004_award_ports.hpp"
 
 #include <subathon/server/connector_intake.hpp>
+#include <subathon/server/reference_runtime.hpp>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 namespace api_006_fixture {
@@ -18,6 +20,10 @@ using storage::require;
 using storage::SqlRows;
 
 constexpr StorageLimits work_profile{64, 256, 65536, 2097152, 1536, 4194304};
+// C-3 (148 A / 175 A L267-269, see README.md): Review executes only on the shipped Review
+// limits. Rows reopen with this profile just before building their Review service (a reopen
+// retires writer-bound owners) and return to work_profile before any later intake work.
+constexpr StorageLimits review_profile{64, 768, 65536, 8585216, 768, 16105472};
 inline const intake::Selection source{{"install", "P", "A", "S"}, {1, 9, 1, "g3"}, "history-v1"};
 
 class History final : public intake::ConnectorHistoryAdapter {
@@ -66,8 +72,27 @@ inline intake::Item item(QByteArray key = "L", QByteArray position = "12") {
             storage::normalized_item(18)};
 }
 
+// 175 A correction C-1 (937.OQ-1, see README.md): the frozen seeded head keeps its
+// values and is retained in the shipped service's SAS1 format instead of `test.fixture`.
+// The codec also needs an initial clock observation: no basis, no segments, and the
+// lineage and policy revision of the ACCT-004 award ports (#937).
+inline constexpr auto seed_observation = "api006.obs.seed";
+inline constexpr std::int64_t seed_utc_ms = 1795300000000;
+inline ApplicationStateSnapshot service_head(const ApplicationStateSnapshot &frozen) {
+    return encode_reference_state({frozen,
+                                   std::nullopt,
+                                   {acct_004_award::lineage,
+                                    seed_observation,
+                                    frozen.configuration_ref,
+                                    acct_004_award::policy_revision,
+                                    frozen.token,
+                                    seed_utc_ms,
+                                    {}},
+                                   acct_004_award::policy_revision});
+}
+
 struct Fixture {
-    storage::Populated store{80000};
+    storage::Populated store{80000, 0, 90, 3, service_head};
     History history;
     intake::Authorization authority{intake::Authorization::allowed};
     qint64 arrival{8000};
