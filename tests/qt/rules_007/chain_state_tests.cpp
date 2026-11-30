@@ -366,15 +366,18 @@ class RulesChainState : public QObject {
         const auto old =
             migrate(*s.writer, MigrationMode::inspect, FakeSuccessorCatalog::predecessor());
         QVERIFY(old.reason == MigrationReason::unsupported_version);
-        // R1: a changed vN digest, placed by the fake (T776-17).
+        // R1: a changed vN digest at vN's L2 position, presented to successor recognition on a
+        // stopped copy (776.65; the runner refuses manifests past v22, sqlite_migrations.cpp:620).
         auto changed =
             s.successor.manifest({0,
                                   "rule-chain-state-changed",
                                   {"CREATE TABLE changed(x)"},
                                   {{"table", "changed", "changed", "CREATE TABLE changed(x)"}}});
-        QVERIFY(migrate(*s.writer, MigrationMode::inspect, changed).reason ==
+        s.copy_store(s.path(), s.path() + ".changed");
+        QVERIFY(FakeSuccessorCatalog::recognize(s.path() + ".changed", changed.steps.back()) ==
                 MigrationReason::catalog_mismatch);
-        // R2: one step above the fake's vN, so above the protected v22 prefix.
+        // R2: one step above vN. The runner refuses any manifest longer than 22 steps before SQL
+        // (sqlite_migrations.cpp:622-625), so `changed` (24 steps) is refused already.
         auto above = changed.steps.back();
         above.version += 1;
         above.id = "above-vn";

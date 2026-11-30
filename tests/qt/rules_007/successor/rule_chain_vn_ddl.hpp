@@ -158,8 +158,11 @@ inline constexpr std::array<std::string_view, 4> synthetic_statements{
     "CHECK(ms<>13))",
     "CREATE TABLE rules007_modifiers(name BLOB NOT NULL, active INTEGER NOT NULL)",
     "CREATE TABLE rules007_jobs(job BLOB NOT NULL)",
-    "CREATE TABLE rules007_groups(source BLOB NOT NULL, occurrence BLOB NOT NULL, milestone BLOB "
-    "NOT NULL, queue_order INTEGER NOT NULL, state INTEGER NOT NULL)"};
+    // Fake-private group state only (776.64): the staging source event, the occurrence that
+    // links the subathon_milestone_groups seed row, the test's declared per-source queue order,
+    // and the fake's GroupState.
+    "CREATE TABLE rules007_groups(source BLOB NOT NULL, occurrence BLOB NOT NULL, queue_order "
+    "INTEGER NOT NULL, state INTEGER NOT NULL)"};
 
 // Each table with the number of PRIMARY KEY/UNIQUE constraints SQLite backs with an
 // sqlite_autoindex_<table>_<n> object; partial indexes are listed separately.
