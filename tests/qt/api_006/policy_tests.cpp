@@ -159,6 +159,32 @@ intake::Item changed(intake::Item base, const QByteArray &field) {
     return base;
 }
 
+// Exactly one page-request field differs.
+void change_request(intake::HistoryRequest &request, const QByteArray &field) {
+    if (field == "request.continuation")
+        request.continuation = QByteArray("T-other");
+    else if (field == "request.frontier")
+        request.frontier = QByteArray("12");
+    else if (field == "request.interval.membership_basis")
+        request.interval.membership_basis = "other-membership";
+    else if (field == "request.interval.order_basis")
+        request.interval.order_basis = "other-order";
+    else if (field == "request.upper.format")
+        request.upper.format = "key-v2";
+    else if (field == "request.upper.namespace")
+        request.upper.position_namespace = "S/other";
+    else if (field == "request.upper.position")
+        request.upper.position = QByteArray("15");
+    else if (field == "request.upper.qualified_generation")
+        request.upper.qualified_generation = "g9";
+    else if (field == "request.upper.proof")
+        request.upper.proof = "other-proof";
+    else if (field == "request.resolved_start_ms")
+        request.resolved_start_ms = 1795219200000LL;
+    else if (field == "request.source.profile")
+        request.source.profile = "history-v2";
+}
+
 std::string named(const char *message, const QByteArray &field) {
     return std::string(message) + ": " + field.toStdString();
 }
@@ -1241,6 +1267,15 @@ class Api006PolicyTests final : public QObject {
         for (const auto *field : {"next", "coverage.meaning", "coverage.lower", "coverage.upper",
                                   "coverage.proof", "coverage.loss_reason"})
             QTest::newRow(field) << QByteArray(field);
+        // V288I-15 (288.28): the page request fields of the bound page, r3 L252-253 unless
+        // the row says otherwise. interval.start/end are not listed: whether their change is
+        // an invalid catch-up shape (r3 L251) or changed bound intent (r3 L252) is unclear.
+        for (const auto *field :
+             {"request.continuation", "request.frontier", "request.interval.membership_basis",
+              "request.interval.order_basis", "request.upper.format", "request.upper.namespace",
+              "request.upper.position", "request.upper.qualified_generation", "request.upper.proof",
+              "request.resolved_start_ms", "request.source.profile"})
+            QTest::newRow(field) << QByteArray(field);
     }
     void mutationPage() {
         QFETCH(QByteArray, field);
@@ -1264,10 +1299,16 @@ class Api006PolicyTests final : public QObject {
                 changed.coverage->proof = "other-proof";
             else if (field == "coverage.loss_reason")
                 changed.coverage->loss_reason = "other-reason";
+            else if (field.startsWith("request."))
+                mutation::change_request(changed.request, field);
             else
                 changed.items[0] = mutation::changed(changed.items[0], field);
-            expect(f.submit(changed, live_source(f)), S::conflict,
-                   mutation::named("Changed accepted page field conflicts", field).c_str());
+            // r3 L178: the exact UTC start belongs to import ("where used"), so on this
+            // catch-up page it is a foreign field: invalid shape, r3 L251.
+            const auto expected =
+                field == "request.resolved_start_ms" ? S::invalid_input : S::conflict;
+            expect(f.submit(changed, live_source(f)), expected,
+                   mutation::named("Changed accepted page field refuses", field).c_str());
         });
     }
 
@@ -1280,7 +1321,9 @@ class Api006PolicyTests final : public QObject {
         QTest::newRow("zone_basis") << QByteArray("zone_basis") << int(S::conflict);
         // r3 L178: the gap ref belongs to catch-up; r3 L251: "invalid shape ... InvalidInput".
         QTest::newRow("gap") << QByteArray("gap") << int(S::invalid_input);
-        QTest::newRow("purpose") << QByteArray("purpose") << int(S::invalid_input);
+        // A single-field purpose change yields a catch-up without a gap: this row tests the
+        // shape refusal (r3 L251), not a purpose-intent conflict.
+        QTest::newRow("purpose-shape") << QByteArray("purpose") << int(S::invalid_input);
     }
     void mutationImport() {
         QFETCH(QByteArray, field);
@@ -1316,7 +1359,9 @@ class Api006PolicyTests final : public QObject {
         QTest::newRow("local_date") << QByteArray("local_date") << int(S::invalid_input);
         QTest::newRow("zone_id") << QByteArray("zone_id") << int(S::invalid_input);
         QTest::newRow("zone_basis") << QByteArray("zone_basis") << int(S::invalid_input);
-        QTest::newRow("purpose") << QByteArray("purpose") << int(S::invalid_input);
+        // A single-field purpose change yields an import carrying a gap: this row tests the
+        // shape refusal (r3 L251), not a purpose-intent conflict.
+        QTest::newRow("purpose-shape") << QByteArray("purpose") << int(S::invalid_input);
     }
     void mutationCatchUp() {
         QFETCH(QByteArray, field);
@@ -1344,8 +1389,9 @@ class Api006PolicyTests final : public QObject {
     void mutationGap_data() {
         QTest::addColumn<QByteArray>("field");
         QTest::addColumn<int>("expected");
-        // No replay path: r3 L50 "Never overwrite an old gap"; r3 L252-253 conflict.
-        QTest::newRow("exact-repeat") << QByteArray("exact-repeat") << int(S::conflict);
+        // No replay path. The same OpenGap repeated under a fresh selection: G stays bound to
+        // its before-fence; r3 L50 "Never overwrite an old gap"; r3 L252-253 conflict.
+        QTest::newRow("fresh-selection-repeat") << QByteArray("repeat") << int(S::conflict);
         // 175 A L183: "Retain observed_utc_ms=7000 only via the independent gap-observation
         // producer matching that echo"; r3 L251: an invalid supplied proof is InvalidInput.
         QTest::newRow("observed_utc_ms") << QByteArray("observed_utc_ms") << int(S::invalid_input);
@@ -1365,12 +1411,14 @@ class Api006PolicyTests final : public QObject {
     void mutationHandoff_data() {
         QTest::addColumn<QByteArray>("field");
         QTest::addColumn<int>("expected");
-        // No replay path: a committed handoff moves both fences. r3 L252: "a stale basis
-        // returns `Stale`"; r3 S10 (L298) and S7 (L293).
-        for (const auto *field : {"exact-repeat", "members", "mode", "purpose"})
-            QTest::newRow(field) << QByteArray(field) << int(S::stale);
-        // 175 A L31-36 and r3 L251: a handoff without its previous source is invalid shape.
-        QTest::newRow("previous") << QByteArray("previous") << int(S::invalid_input);
+        // No replay path: a committed handoff moves both fences, so each repeat under the old
+        // target selection pins "no replay -> stale" (r3 L252: "a stale basis returns
+        // `Stale`"), not the binding of its field.
+        for (const auto *field : {"repeat", "members", "mode", "purpose"})
+            QTest::newRow((QByteArray("no-replay-") + field).constData())
+                << QByteArray(field) << int(S::stale);
+        // r3 L251: a handoff without its previous source is invalid shape.
+        QTest::newRow("previous-shape") << QByteArray("previous") << int(S::invalid_input);
     }
     void mutationHandoff() {
         QFETCH(QByteArray, field);
