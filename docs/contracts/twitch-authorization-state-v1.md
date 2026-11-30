@@ -169,10 +169,10 @@ same client ID.
 1. After the probe and before the write, emit `ended(g)` for each leasable grant; those roles are `uncertain`.
 2. One unit, guarded by the application slot and both grant slots at their exact bytes, writes:
    - the new application record;
-   - every grant in `02` or `03` → `03`{application_changed} at g + 1.
+   - every grant in `02`, `03` or `04` → `03`{application_changed} at g + 1 (a `04`'s tokens are erased unsent).
 
-   Missing and `01` grants are not written, so absent stays absent. Authority is checked with fresh
-   authentication.
+   Missing and `01` grants are not written, so absent stays absent. Authority uses fresh authentication. A queued
+   V11 rewrite of that `04` then fails its guard (`stale`) and reconciles to the stored `03` (§3).
 3. No grant is validated, and no refresh or other Twitch call is made for the grants. Both need reauthorization.
 
 A submission whose bytes equal the stored pair is not a change: after the probe it writes nothing and audits
@@ -230,8 +230,8 @@ Every refresh in this revision is an ordinary refresh; 333.22 removed the rotati
 - **No resend.** The refresh token of an attempt whose result is not `not_sent` is never sent again.
 - **Next token.** The token in a confirmed replacement record is sent next, even with bytes identical to the
   previous one (D4 "may change").
-- **Physical state after a fault in the result unit.** `writer_terminal` leaves `04`@g (refresh_uncertain at the
-  next start) or `02`@g + 1 (validated freshly at the next start). Both are fail-closed.
+- **After a terminal refresh-flow unit**, the restart classifies the landed postimage by §5: `04`@g → V11 →
+  `refresh_uncertain`; `02`@g + 1 (result) or `02`@g (marker never landed, or a `not_sent` clear landed) → validated; `03`@g + 1 (a refused or uncertain refresh) → `reauthorization_required` with its stored reason, no refresh or validation.
 
 ## 7. Attempts and callbacks
 

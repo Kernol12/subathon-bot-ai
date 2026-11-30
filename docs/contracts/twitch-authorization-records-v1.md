@@ -1,7 +1,7 @@
 # Twitch authorization records (TWA1), revision 1 draft
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, contract stage,
-[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r9, advisor decisions 333.15, 333.21
+[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r10, advisor decisions 333.15, 333.21
 and 333.22).
 
 - **Scope.** This file freezes the persisted bytes of the Twitch application and grant records.
@@ -66,6 +66,8 @@ Both maxima are below #270's 65536-byte value bound.
     generation + 1, which erases the tokens at rest (V11). Once that commits, the role is
     `reauthorization_required{refresh_uncertain}`.
   - A disconnect of a `03` or `04` record sends no revocation.
+  - A credential change (333.22) instead rewrites a stored `04` to `03`, reason `02`, at generation + 1, also
+    erasing the tokens unsent; a still-queued V11 rewrite then fails its guard (state contract §4).
 - **Next refresh token.** A confirmed replacement's refresh token may be sent by the next refresh, even when its
   bytes equal the previous one.
 - **Guards.** Every write compares the exact stored plaintext of each guarded slot with its guard before writing,
