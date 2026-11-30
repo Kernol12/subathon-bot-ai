@@ -51,8 +51,9 @@ if(SUBATHON_BUILD_STORAGE_033_LEXER_TESTS)
         LIBRARIES subathon_sqlite_writer LABELS "storage-033-lexer;qt;server")
 endif()
 
-# #834 W2–W4 runner, default OFF under the Stage 1 gate. It links exactly one
-# checkpoint owner variant, which also carries the test-only owner arm entries.
+# #834 W2–W4 runner, default OFF under the Stage 1 gate; the Qt SQL CI job
+# enables it. It links exactly one checkpoint owner variant, which also carries
+# the test-only owner arm entries.
 # The fixture service objects define every symbol of the ordinary service
 # archive, so the linker never extracts an ordinary service member here.
 option(SUBATHON_BUILD_STORAGE_003_W2_W5 "Build the reviewed STORAGE-032 W2–W4 runner" OFF)
@@ -79,5 +80,5 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
         NAME storage-003-w2-w4 SOURCES w2_w4_tests.cpp
         LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
             subathon_contribution_review
-        LABELS "storage-003-w2-w4;acceptance;qt;server;intentional-red" TIMEOUT 240)
+        LABELS "storage-003-w2-w4;acceptance;qt;server" TIMEOUT 240)
 endif()
