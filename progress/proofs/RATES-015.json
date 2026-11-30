@@ -35,7 +35,9 @@
     "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7280401063",
     "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7284066067",
     "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7286735612",
-    "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7286893402"
+    "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7286893402",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1013#issuecomment-7288345878",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1013#issuecomment-7288374078"
   ],
   "limitations": [
     "Scope: the v24 entry rate-sync-publications-v1 of docs/contracts/rate-sync-publication-v1.md r2 (corrections 01-04 in the file, correction 05 below), sealed {24, 55, 297, 2,232,302} / {15, 812, 941, 1,052,097}; the exact witness verified_v24, its routed_successor term and the exact {23, 24} plan gate at sqlite_application_plans.cpp:446/:473 and sqlite_application_bundle_access.cpp:194 (line numbers before the added comments); the #else at-merge rows replaced in test-only commit 774c4f98; the production instance of populated-upgrade row 2; CI enrolment of server_rates_015_controls. Synthetic disposable stores only. No publication semantics: the typed decision and occurrence codecs are the codec stage (02.5).",
@@ -49,7 +51,8 @@
     "V872I-1 / I872I-3: STORAGE-032's governed_checkpoint and clock_closure_fence (sqlite_clock_follow.cpp:225, reaching :261 and :419) now apply at v24 through routed_successor; no test runs either at v24. C872I-2: the PR #1013 body lists every routed_successor consumer (R7-R13 and STORAGE-032).",
     "Deleted targets (872.23(2)): server_rates_015_readers and server_rates_015_storage_035 compiled the same sources as server_storage_036_readers and server_storage_035_suite once the #else rows were removed; their rows run in the required storage-036 and storage-035 steps (row table in the PR #1013 body).",
     "Carried gates: G872-1 (#402, the expired-override retention row), G872-2 (#294, the API host accepts the v24 head; until then R14 pins the refusal), 609.16 and #855 (production use). The codec stage follows.",
-    "Local runs were plain development runs (Debug, GCC 16.2.1, Qt 6.12.1); storage-021.spill-evidence needs the hosted SQLite 3.53.4. The credited pass is required hosted CI on the final head."
+    "Local runs were plain development runs (Debug, GCC 16.2.1, Qt 6.12.1); storage-021.spill-evidence needs the hosted SQLite 3.53.4. The credited pass is required hosted CI on the final head.",
+    "CI fix dfeb040b: rates-015.controls was wrongly labelled qt in the tests stage (a plain main(), not a QtTest runner); the label was removed with the command and assertions unchanged; narrow re-checks under 872.26."
   ],
   "verification": {
     "intended_red_73495e35": "observed_red"
@@ -265,7 +268,7 @@
           "claude:mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0",
           "claude:t3-9a09e242-74ec5375a4932f9e"
         ],
-        "revision": "ed660d5b8e81d3df646e45afc4806ded7744fb22",
+        "revision": "dfeb040bdae2553a3e834bc406780181b5369652",
         "paths": [
           ".github/workflows/ci.yml",
           "server/src/application_service.cpp",
@@ -331,6 +334,30 @@
               "C872I-1",
               "C872I-2"
             ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a22d9a-15dd-70c3-8adf-d91a99f5fa5d",
+            "revision": "dfeb040bdae2553a3e834bc406780181b5369652",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1013#issuecomment-7288345878",
+            "findings": [
+              "V872I-2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:1973d5d1-b836-459a-870f-6e92bc3fac33",
+            "revision": "dfeb040bdae2553a3e834bc406780181b5369652",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1013#issuecomment-7288374078",
+            "findings": [],
             "blocking_findings": []
           }
         ]
