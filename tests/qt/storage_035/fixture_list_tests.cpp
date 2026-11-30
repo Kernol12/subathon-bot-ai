@@ -9,6 +9,9 @@
 #include "successor_support.hpp"
 
 #include <deque>
+#include <functional>
+#include <memory>
+#include <span>
 
 namespace {
 using namespace storage_035_fixture;
@@ -346,5 +349,9 @@ class Storage035FixtureListTests final : public QObject {
     }
 };
 
-QTEST_GUILESS_MAIN(Storage035FixtureListTests)
+// fixture_main.cpp runs this class, then the writer-lifecycle class (tests PR B2).
+int run_fixture_list_tests(int argc, char **argv) {
+    Storage035FixtureListTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
 #include "fixture_list_tests.moc"

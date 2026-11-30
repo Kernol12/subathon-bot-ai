@@ -546,8 +546,10 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     # Tests PR B: the fixture list (N = 25). Only this executable defines the macro (943.2).
     subathon_add_qt_suite(server_storage_035_fixture
         NAME storage-035-fixture
-        SOURCES storage_035/fixture_list_tests.cpp storage_035/successor_entries_stub.cpp
-            storage_035/successor_stub.cpp storage_021/v23_inspection_fixture.cpp
+        SOURCES storage_035/fixture_main.cpp storage_035/fixture_list_tests.cpp
+            storage_035/fixture_lifecycle_tests.cpp storage_035/successor_entries_stub.cpp
+            storage_035/successor_stub.cpp storage_021/fake_ops02_update_hold.cpp
+            storage_021/v23_inspection_fixture.cpp
         LIBRARIES storage_035_entries_stub subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support Qt6::Sql
         LABELS "storage-035;acceptance;qt;server;intentional-red" TIMEOUT 300)
@@ -555,6 +557,9 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     target_include_directories(server_storage_035_fixture PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    # Tests PR B2: the writer-lifecycle rows build their populated v23 store from the donor.
+    set_tests_properties(storage-035-fixture.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
 endif()
 
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
