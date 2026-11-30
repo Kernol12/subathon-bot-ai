@@ -1167,7 +1167,8 @@ class Execute {
     ApplicationServiceResponse historical(const RecordedApplicationBundle &record, D d) {
         // Brief P1/P2: on the routed v22/v23 heads the closure fence runs after the
         // successful lookup and before disclosure and envelope comparison.
-        bundle_access::clock_closure_fence(session_, l_.bundles, record);
+        bundle_access::clock_closure_fence(session_, l_.bundles, record,
+                                           c_.principal.installation_ref);
         if (!call([&](const auto &v) { return ports_.access.disclose_application(v, c_, record); }))
             return response(D::disclose_denied);
         // Reread only the immutable selected revision. This same-session helper
@@ -1618,6 +1619,9 @@ class Execute {
         case B::staged: {
             auto record = bundles_.lookup(c_.operation);
             check(record.has_value());
+            // r5 correction 03: the new root's installation is the command's typed one.
+            bundle_access::clock_closure_fence(session_, l_.bundles, *record,
+                                               c_.principal.installation_ref);
             (void)check_record(*record, l_, i.selected_plan);
             bound(sum(1, record_bytes(*record)), record_items(*record), l_, true);
             return {D::applied, std::move(*record)};

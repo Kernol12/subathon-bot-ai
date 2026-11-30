@@ -47,7 +47,9 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
                                const QByteArray &after, qint64 generation, qint64 revision,
                                qint64 next_generation, qint64 next_revision);
 
-// Selects and checks the slot against the current head before any write.
+// Selects and checks the slot against the current head before any write. The
+// selected root's installation, timer and lineage must equal the slot
+// document's, which binds them for this follow (r5 correction 03).
 // Absent on a legacy store or when the store has no slot (the slotless head
 // keeps its trigger refusal); a slot without its root refuses. Drift fails the
 // unit as sql_failure before any write; counter exhaustion fails it as the
@@ -73,8 +75,12 @@ ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
 // disclosure: on v22/v23 the record's own root, selected by key, must
 // exactly echo it. A record needs no root only on a store with no slot and no
 // kind-0 root. Contradiction fails the unit as {rolled_back, sql_failure}.
+// The own root's installation, timer and lineage must equal the slot
+// document's (r5 correction 03); `installation`, when the caller's work carries
+// it in typed form, must equal both.
 void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
-                         const RecordedApplicationBundle &record);
+                         const RecordedApplicationBundle &record,
+                         const std::optional<std::string> &installation = std::nullopt);
 
 } // namespace subathon::server::bundle_access
 

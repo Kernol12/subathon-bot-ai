@@ -202,6 +202,21 @@ bool same_record(const RecordedApplicationBundle &r, const PreparedApplicationBu
            bundle_detail::same_envelope(r.audit.envelope, b.audit.envelope);
 }
 
+// The kind-0 root at `revision`, read by its primary key, carries exactly the
+// slot document's installation, timer and lineage.
+bool root_identity_matches(const SqliteWorkSession &session, qint64 revision,
+                           const QByteArray &installation, const QByteArray &timer,
+                           const QByteArray &lineage) {
+    const auto rows = session.execute(
+        {"SELECT installation_ref,timer_ref,lineage_ref FROM main.subathon_clock_evidence "
+         "WHERE revision=? AND ordinal=0 AND kind=0 LIMIT 2",
+         {revision}});
+    return rows.size() == 1 && rows.front().size() == 3 && is_blob(rows.front()[0]) &&
+           is_blob(rows.front()[1]) && is_blob(rows.front()[2]) &&
+           rows.front()[0].toByteArray() == installation &&
+           rows.front()[1].toByteArray() == timer && rows.front()[2].toByteArray() == lineage;
+}
+
 // The checkpoint closure applies on the routed successor heads, exactly 22 and
 // 23. Any other governing head refuses rather than skipping it; legacy stores
 // have no checkpoint and keep the shipped path.
@@ -285,6 +300,10 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
         root->scope != row[root_scope].toByteArray() ||
         root->operation != row[root_operation].toByteArray() || root->after != token ||
         root->counters[3] != revision)
+        refuse_unit(access.session_);
+    // r5 correction 03: the stage has no typed installation, timer or lineage,
+    // so the checked slot document binds them. The selected root must echo it.
+    if (!root_identity_matches(access.session_, revision, installation, timer, lineage))
         refuse_unit(access.session_);
     if (generation == std::numeric_limits<qint64>::max() ||
         revision == std::numeric_limits<qint64>::max())
@@ -394,7 +413,8 @@ ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
 }
 
 void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
-                         const RecordedApplicationBundle &record) {
+                         const RecordedApplicationBundle &record,
+                         const std::optional<std::string> &installation) {
     if (!governed_checkpoint(session))
         return;
     const auto &operation = record.intent.operation;
@@ -426,6 +446,19 @@ void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLim
         return;
     }
     if (own.front().size() != 21 || !is_blob(own.front()[20]))
+        refuse_unit(session);
+    // r5 correction 03: the own root's installation, timer and lineage equal the
+    // slot document's, and the installation also equals the work's typed one.
+    const auto slot_rows = session.execute(
+        {"SELECT document FROM main.subathon_clock_checkpoint WHERE singleton=1 LIMIT 2", {}});
+    QByteArray slot_installation, slot_timer, slot_lineage;
+    if (slot_rows.size() != 1 || slot_rows.front().size() != 1 ||
+        !is_blob(slot_rows.front().front()) ||
+        !slot_identity(slot_rows.front().front().toByteArray(), slot_installation, slot_timer,
+                       slot_lineage) ||
+        (installation && slot_installation != bytes(*installation)) ||
+        own.front()[3] != slot_installation || own.front()[4] != slot_timer ||
+        own.front()[5] != slot_lineage)
         refuse_unit(session);
     const auto body = decode_root(own.front()[20].toByteArray());
     if (!body)
