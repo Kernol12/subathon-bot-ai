@@ -23,8 +23,8 @@ namespace core = subathon::core;
 
 // Unit limits come from shipped declarations, never from runtime measurement
 // (correction 01, item 2). The migration unit keeps the reviewed W1 profile.
-// Every other unit opens its writer with the shipped writer declaration and
-// passes each owner its shipped default limits. The asserts pin the sources.
+// The other units open their writers with the shipped writer declaration and
+// pass each owner its shipped default limits. The asserts pin the sources.
 inline constexpr StorageLimits unit_writer_limits{64, 64, 65536, 1048576, 1024, 1048576};
 static_assert(unit_writer_limits.pending_batches == StorageLimits{}.pending_batches &&
               unit_writer_limits.statements_per_batch == StorageLimits{}.statements_per_batch &&
@@ -32,6 +32,13 @@ static_assert(unit_writer_limits.pending_batches == StorageLimits{}.pending_batc
               unit_writer_limits.bound_value_bytes == StorageLimits{}.bound_value_bytes &&
               unit_writer_limits.result_rows == StorageLimits{}.result_rows &&
               unit_writer_limits.result_value_bytes == StorageLimits{}.result_value_bytes);
+// Revised baseline correction 02 (advisor 834.31): the S/Q service units of
+// fresh() and retry() run 129 statements before #834's own writes, above the
+// 64-statement default. None of the owners they compose declares a minimum, so
+// they take Review's declared qualified() floor
+// (server/src/contribution_review_journal.hpp:14-18). The other units keep
+// unit_writer_limits.
+inline constexpr StorageLimits service_writer_limits{64, 768, 65536, 8585216, 768, 16105472};
 inline constexpr RetainedLimits context_limits{4096, 262144};
 static_assert(context_limits.reference_bytes == RetainedLimits{}.reference_bytes &&
               context_limits.document_bytes == RetainedLimits{}.document_bytes);

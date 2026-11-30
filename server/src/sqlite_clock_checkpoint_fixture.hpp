@@ -17,7 +17,8 @@ namespace subathon::server::detail {
 enum class ClockFixtureArm {
     // Stage the #312 closure, head CAS and root append, but no slot CAS.
     omit_slot_follow,
-    // After both checked CAS witnesses, execute the identical root INSERT again.
+    // After both checked CAS witnesses and the same-session readback, execute
+    // the identical root INSERT again.
     repeat_root_append
 };
 enum class ClockFixtureFailureSite { commit, repeated_root };
@@ -41,6 +42,15 @@ struct ClockFixtureArmReceipt {
     std::optional<ClockFixtureWitness> slot_changes;
     // The joined head/slot/root read after the omitted follow-up.
     std::optional<ClockFixtureWitness> joined;
+    // The owner's full-closure readback in the same session before COMMIT:
+    // its joined head/slot/root read and the typed #312 closure it read back.
+    // Only the repeat arm reaches it, because W2 replaces it with `joined`.
+    // V834-3b (advisor 834.31) adds it as compatible growth of the r2 receipt.
+    struct Readback {
+        ClockFixtureWitness joined;
+        RecordedApplicationBundle closure;
+    };
+    std::optional<Readback> readback;
     ClockFixtureFailureSite failure_site{ClockFixtureFailureSite::commit};
     // The mapped storage error of the failed COMMIT control or root statement.
     StorageError failure{StorageError::none};
