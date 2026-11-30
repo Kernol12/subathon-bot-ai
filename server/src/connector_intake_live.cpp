@@ -182,11 +182,10 @@ std::variant<IntakeAdmission, Status> classify(const Lane &lane, const Item &ite
          (history->overlap == Overlap::verified_activity && history->activity != item.activity)))
         return IntakeAdmission::audit_only;
     if (!item.activity) {
+        // Unresolved potential overlap holds (r3 S8); a proved disjoint partition uses its
+        // own receipt identity (r3 L72-73, STORAGE-026 #993).
         if (item.disjointness_proof.isEmpty())
-            return IntakeAdmission::audit_only; // unresolved potential overlap holds (r3 S8)
-        // Disjoint support without verified activity waits for the #288 storage step
-        // (288.14 D3): the STORAGE-026 entry cannot yet record its contribution.
-        return Status::unavailable;
+            return IntakeAdmission::audit_only;
     }
     return IntakeAdmission::creation_eligible_verified_support;
 }
@@ -449,8 +448,6 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
                                                                     : Status::held;
         return finish({status, entry.attempt});
     }
-    if (!input.activity)
-        return refused(session, Status::unavailable); // 288.14 D3 storage step
     const auto capture = decode_capture(input.capture);
     if (!capture)
         return refused(session, Status::conflict);
@@ -505,13 +502,23 @@ IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
         return refused(session, Status::pending_original);
     if (input.admission == IntakeAdmission::confirmation_only)
         return refused(session, Status::linked);
-    if (!input.activity)
-        return refused(session, Status::unavailable); // 288.14 D3 storage step
     const auto capture = decode_capture(input.capture);
     if (!capture)
         return refused(session, Status::conflict);
     UnitContributions contributions(session);
-    const auto record = contributions.transaction().find_activity(input.activity->identity);
+    auto &transaction = contributions.transaction();
+    std::optional<ContributionRecord> record;
+    if (input.activity) {
+        record = transaction.find_activity(input.activity->identity);
+    } else if (const auto own = transaction.find_receipt(entry.attempt.receipt)) {
+        // Unkeyed support is its own original; nothing else links to it.
+        const auto &observed = own->observation;
+        if (own->contribution_id && observed.support_conditions)
+            record = ContributionRecord{
+                *own->contribution_id,    {},
+                observed.receipt.id,      observed.receipt.facts,
+                observed.receipt.arrival, {observed.evidence, *observed.support_conditions}};
+    }
     if (!record || record->id != *entry.contribution)
         return refused(session, Status::conflict);
     IntakeResult result{state_status(record->state), entry.attempt, record->id};
