@@ -101,7 +101,8 @@ Action action_for(const Command &command) {
 }
 
 void route(const ChainPtr &chain, Command command) {
-    // Current authority precedes every protected lookup of the selected route.
+    // Current authority precedes every observation and protected lookup of the selected
+    // route; each route rechecks it in its decisive and readback turns (175 A L90-91).
     switch (chain->owner.inputs.current_authority(action_for(command), chain->selection.scope)) {
     case Authorization::denied:
         chain->refuse(IntakeStatus::denied);
@@ -115,9 +116,14 @@ void route(const ChainPtr &chain, Command command) {
     std::visit(
         [&](auto &&value) {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, Baseline>)
-                run_transition(chain, std::move(value));
-            else if constexpr (std::is_same_v<T, OpenGap>)
+            if constexpr (std::is_same_v<T, Baseline>) {
+                // First connect has its own activation overload; here it is invalid input
+                // under the applicable authority ordering (175 A L28-36).
+                if (value.purpose == CutPurpose::first_connect)
+                    chain->refuse(IntakeStatus::invalid_input);
+                else
+                    run_transition(chain, std::move(value));
+            } else if constexpr (std::is_same_v<T, OpenGap>)
                 run_gap(chain, std::move(value));
             else if constexpr (std::is_same_v<T, BeginHistory>)
                 run_history(chain, std::move(value));
@@ -169,12 +175,6 @@ StorageError submit(IntakeOwner &composition, Selection selection, Command comma
         return refused;
     auto chain =
         std::make_shared<owner::Chain>(composition, std::move(selection), std::move(completion));
-    if (const auto *transition = std::get_if<Baseline>(&command);
-        transition && transition->purpose == CutPurpose::first_connect) {
-        // First connect has its own activation overload (175 A L28-36).
-        chain->later([chain] { chain->refuse(IntakeStatus::invalid_input); });
-        return StorageError::none;
-    }
     chain->later([chain, command = std::move(command)]() mutable {
         owner::route(chain, std::move(command));
     });

@@ -87,6 +87,8 @@ struct PhaseInput {
     std::optional<SlotEvidence> slot_evidence{};
     // An aggregate receipt reads its lane's prior total in the same turn.
     std::optional<core::ReceiptMoney> *prior{};
+    // The route's action for a chain unit; absent for a selected resumption phase.
+    std::optional<Action> action{};
 };
 [[nodiscard]] IntakeResult run_unit(const SqliteWorkContext &, const OwnerInputs &, Phase,
                                     const PhaseInput &); // connector_intake_live.cpp

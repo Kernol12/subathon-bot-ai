@@ -600,9 +600,12 @@ IntakeResult run_unit(const SqliteWorkContext &context, const OwnerInputs &input
                       const PhaseInput &request) {
     const auto session = context.begin();
     const auto &scope = request.selection.scope;
-    const auto action = phase != Phase::receipt ? Action::resume
-                        : request.slot          ? Action::page
-                                                : Action::live;
+    // A unit of the owner chain runs under its route's action; a selected phase outside
+    // the chain is a resumption and reacquires resume authority.
+    const auto action = request.action            ? *request.action
+                        : phase != Phase::receipt ? Action::resume
+                        : request.slot            ? Action::page
+                                                  : Action::live;
     if (const auto status = authorized(inputs, action, scope); status != Status::committed)
         return refused(session, status);
     if (phase == Phase::receipt)
@@ -689,6 +692,7 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
         request.command = &state->command;
         request.principal = &chain->owner.execution;
         request.prior = &state->prior;
+        request.action = request.slot ? Action::page : Action::live;
         return [chain, state, phase, request](SqliteWorkContext context) -> QVariant {
             state->result = run_unit(context, chain->owner.inputs, phase, request);
             return true;
@@ -759,10 +763,15 @@ void run_item(const ChainPtr &chain, Item item) {
         [chain, item, facts](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
             const auto &scope = chain->selection.scope;
-            const auto head = read_head(session, scope);
-            if (!head || head->fence != chain->selection.fence)
+            // Current live authority is rechecked before the source readback.
+            facts->refusal = authorized(chain->owner.inputs, Action::live, scope);
+            const auto head =
+                facts->refusal == Status::committed ? read_head(session, scope) : std::nullopt;
+            if (facts->refusal == Status::committed &&
+                (!head || head->fence != chain->selection.fence))
                 facts->refusal = Status::stale;
-            else if (!(facts->lane = read_lane(session, scope, head->fence.policy_revision)))
+            else if (facts->refusal == Status::committed &&
+                     !(facts->lane = read_lane(session, scope, head->fence.policy_revision)))
                 facts->refusal = Status::stale;
             if (head)
                 facts->cut = head->cut;
@@ -831,8 +840,13 @@ void run_inspect(const ChainPtr &chain, Inspect inspect) {
         [chain, inspect, result](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
             const auto &scope = chain->selection.scope;
-            const auto head = read_head(session, scope);
-            if (!head || head->fence != chain->selection.fence) {
+            // Current Inspect authority is rechecked before any readback.
+            const auto access = authorized(chain->owner.inputs, Action::inspect, scope);
+            const auto head =
+                access == Status::committed ? read_head(session, scope) : std::nullopt;
+            if (access != Status::committed) {
+                result->status = access;
+            } else if (!head || head->fence != chain->selection.fence) {
                 result->status = Status::stale;
             } else if (inspect.intake_key) {
                 const auto entry = read_entry(session, scope, *inspect.intake_key, head->fence);
