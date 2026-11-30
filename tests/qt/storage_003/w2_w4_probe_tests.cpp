@@ -221,6 +221,56 @@ class Storage003W2W4ProbeTests final : public QObject {
         });
     }
 
+    // V834I-7 (pins M7, fence half): only the own root's timer differs from the
+    // slot document; its installation still matches. The fence refuses.
+    void fenceRefusesOwnRootTimerDrift() {
+        check([] {
+            DisposableFile file;
+            applied_basis(file);
+            edit_stopped(file, {{"UPDATE main.subathon_clock_evidence SET timer_ref=X'5B' "
+                                 "WHERE revision=2 AND ordinal=0",
+                                 {}}});
+            expect_refused(attempt(file), WorkError::sql_failure, fenced_path,
+                           "Own root timer drift");
+        });
+    }
+
+    // V834I-7 (pins M7, follow half): only the selected seed root's lineage
+    // differs from the slot document. The follow refuses before any write.
+    void followRefusesRootLineageDrift() {
+        check([] {
+            DisposableFile file;
+            seed(file);
+            edit_stopped(file, {{"UPDATE main.subathon_clock_evidence SET lineage_ref=X'5C' "
+                                 "WHERE revision=1 AND ordinal=0",
+                                 {}}});
+            expect_refused(attempt(file), WorkError::sql_failure, fresh_path,
+                           "Seed root lineage drift");
+        });
+    }
+
+    // V834I-7 P3 (pins M8): a consistent offline rewrite of the installation in
+    // the slot document and the only root, so slot and root agree but differ
+    // from the command's typed principal installation I. The service refuses.
+    void serviceRefusesUntypedInstallation() {
+        check([] {
+            DisposableFile file;
+            seed(file);
+            auto rewritten = slot_document;
+            require(rewritten.mid(1, 5) == QByteArray::fromHex("0000000149"),
+                    "The slot document starts with installation I");
+            rewritten[5] = 'Z';
+            edit_stopped(file, {{"UPDATE main.subathon_clock_checkpoint SET document=? "
+                                 "WHERE singleton=1",
+                                 {rewritten}},
+                                {"UPDATE main.subathon_clock_evidence SET installation_ref=X'5A' "
+                                 "WHERE revision=1 AND ordinal=0",
+                                 {}}});
+            expect_refused(attempt(file), WorkError::sql_failure, fresh_path,
+                           "Consistent installation rewrite");
+        });
+    }
+
     // M5b pin: a second own root for S/Q under another installation (allowed
     // by the installation-keyed index) is a duplicated selection and refuses.
     void fenceRefusesDuplicateOwnRoot() {
