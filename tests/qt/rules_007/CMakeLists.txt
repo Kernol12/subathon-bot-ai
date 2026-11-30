@@ -8,9 +8,11 @@
 # advances to fixture vN through the fixture list below (776.56).
 subathon_add_qt_suite(server_rules_007_stage1
     NAME rules-007 SOURCES chain_state_tests.cpp rule_chain_state_stub.cpp
+        reserved_origin_paths.cpp
         "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
         ../storage_021/fake_ops02_update_hold.cpp ../storage_021/v23_inspection_fixture.cpp
     LIBRARIES subathon_contribution_review subathon_sqlite_receipts subathon_sqlite_retained_context
+        subathon_reference_intake subathon_streamelements_astro
         subathon_sqlite_migrations subathon_sqlite_successor_advance
         subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql
         subathon_rule_chain
