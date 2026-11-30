@@ -464,6 +464,8 @@ struct PageFacts {
     std::optional<QByteArray> gap, continuation;
     qint64 operation_revision{}, next_ordinal{}, gap_revision{};
     std::optional<QByteArray> retained_page;
+    // The current ordinal's page is already bound and not yet finalized.
+    bool bound{};
 };
 
 struct PageRun {
@@ -628,6 +630,17 @@ void page_route(const ChainPtr &chain, Page page) {
                     if (revision.size() == 1)
                         facts->gap_revision = revision.front().front().toLongLong();
                 }
+                {
+                    auto key = scope_values(scope);
+                    key.append({page.request.operation, facts->next_ordinal});
+                    const auto current = session.execute(
+                        {"SELECT p.outcome FROM main.subathon_intake_pages p JOIN "
+                         "main.subathon_intake_operations o USING(installation,operation_ref) "
+                         "WHERE o.installation=? AND o.provider=? AND o.account=? AND o.stream=? "
+                         "AND o.operation_ref=? AND p.ordinal=?",
+                         key});
+                    facts->bound = current.size() == 1 && current.front().front().toInt() == 0;
+                }
                 if (page.request.ordinal < facts->next_ordinal) {
                     auto key = scope_values(scope);
                     key.append({page.request.operation, page.request.ordinal});
@@ -724,13 +737,20 @@ void page_route(const ChainPtr &chain, Page page) {
                     chain->refuse(run->qualified.status);
                     return;
                 }
-                const auto bound = bind_history_page(chain->owner.writer, chain->owner.inputs,
-                                                     *run->qualified.qualified);
-                if (bound.status != Status::committed && bound.status != Status::exact_replay) {
-                    chain->refuse(bound.status);
-                    return;
+                // Recovery selects its unfinished phase from durable readback: a page bound
+                // in an earlier run is not bound again (bind would compare a fresh sample
+                // with retained quarantine slots), and every slot replays its units from the
+                // retained receipt and capture so a pending evidence, capture or application
+                // unit resumes before finalization (V288I-9).
+                if (!facts->bound) {
+                    const auto bound = bind_history_page(chain->owner.writer, chain->owner.inputs,
+                                                         *run->qualified.qualified);
+                    if (bound.status != Status::committed && bound.status != Status::exact_replay) {
+                        chain->refuse(bound.status);
+                        return;
+                    }
                 }
-                run->next = bound.prefix.value_or(0);
+                run->next = 0;
                 next_slot(chain, run);
             });
         });
