@@ -296,6 +296,10 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         src/arrival_rule_configuration_resolve.cpp
         src/connector_intake_start.cpp
         src/connector_history_profile.cpp
+        src/connector_intake_capture.cpp
+        src/connector_intake_history.cpp
+        src/connector_intake_live.cpp
+        src/connector_intake_owner.cpp
         src/contribution_review.cpp
         src/sqlite_milestone_interruption.cpp
         src/sqlite_milestone_playback.cpp
