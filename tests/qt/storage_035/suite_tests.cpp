@@ -2,14 +2,16 @@
 // STORAGE-035 (#943) tests PR A, contract r5 (docs/contracts/sqlite-successor-catalog-v1.md):
 // the production-list rows of §10 through the testing friend (E00, E01, E06-E09, E14 and E16
 // production parts, E20, E26, E27, E33, E34, E38, E40's skipped branch). Fixture rows: PR B.
-// Intended red: each row reaching the seam fails at its stub (successor_stub.cpp); E16, E26
-// and the v1-v22 preflight control pass on main and pin shipped behaviour. Expected figures
-// come from the author's script over the shipped literals (B5), never from a run.
+// The rows run against the real seam (sqlite_successor_catalog.cpp and the production leaf
+// sqlite_successor_entries.cpp); the implementation adds 943.9's direct real-preflight row.
+// E16, E26 and the v1-v22 preflight control pin shipped behaviour. Expected figures come
+// from the author's script over the shipped literals (B5), never from a run.
 #include "fake_ops02_update_hold.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 
 #include "contribution_review_writer_access.hpp"
+#include "sqlite_migration_inspection.hpp"
 
 #include <QSet>
 #include <thread>
@@ -156,6 +158,27 @@ class Storage035SuiteTests final : public QObject {
                     static_cast<qsizetype>(o.type.size() + o.name.size() + o.table_name.size() +
                                            o.sql.value_or(std::string_view{}).size());
             require(bytes == 163'665, "v23 adds 163,665 preflight bytes (2,073,591 at merge)");
+        });
+    }
+
+    // 943.9: the real runner preflight on the full v1-v23 manifest, through the private
+    // preflight header, at the §4 merge limits: 2,073,591 manifest bytes are accepted and
+    // 2,073,590 are refused (invalid_manifest).
+    void e01_real_preflight_v1_v23() {
+        row([] {
+            const auto preflight = [](qsizetype bytes) {
+                MigrationRequest request{
+                    MigrationMode::inspect, manifest_v23(), {23, 55, 294, bytes}, {}};
+                try {
+                    return sd::migration_preflight(request).size() == 23;
+                } catch (const MigrationFailure &failure) {
+                    require(failure.reason() == MigrationReason::invalid_manifest,
+                            "Preflight refuses with invalid_manifest");
+                    return false;
+                }
+            };
+            require(preflight(2'073'591), "Real preflight accepts 2,073,591 bytes for v1-v23");
+            require(!preflight(2'073'590), "Real preflight refuses 2,073,590 bytes for v1-v23");
         });
     }
 

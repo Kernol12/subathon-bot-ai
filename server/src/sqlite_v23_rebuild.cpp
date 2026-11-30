@@ -35,11 +35,6 @@ QByteArray hex_bytes(std::string_view hex) {
 
 // The exact compiled v22 manifest followed by the sealed v23 step. Each digest
 // and the 23-step prefix must equal the sealed literals, or the recipe refuses.
-struct CompiledV23 {
-    MigrationManifest manifest;
-    QList<QByteArray> hashes;
-};
-
 std::variant<CompiledV23, MigrationReason> compile_v23() {
     auto compiled = clock_checkpoint_manifest();
     if (const auto *reason = std::get_if<MigrationReason>(&compiled))
@@ -83,10 +78,14 @@ std::variant<CompiledV23, MigrationReason> compile_v23() {
     return result;
 }
 
+} // namespace
+
 const std::variant<CompiledV23, MigrationReason> &compiled_v23() {
     static const auto compiled = compile_v23();
     return compiled;
 }
+
+namespace {
 
 // The stopped caller supplies a stable database. An immutable QSQLITE
 // connection cannot create WAL/SHM or recover a journal, so refuse files
