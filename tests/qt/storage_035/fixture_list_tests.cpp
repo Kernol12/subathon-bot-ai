@@ -217,17 +217,20 @@ class Storage035FixtureListTests final : public QObject {
                      }
                  }},
             };
+            // All four digests are checked (on main too) before any refusal.
+            std::vector<std::unique_ptr<VariantList>> lists;
             for (const auto &cap : caps) {
-                const auto list = variant(
+                lists.push_back(variant(
                     [&](EntrySpec &b) {
                         cap.edit(b);
                         b.digest = cap.digest;
                         b.prefix = cap.prefix;
                     },
-                    cap.seal);
-                require_literal_digests(list->catalog);
-                expect_refused(list->catalog, true, QString("E05 %1 cap").arg(cap.name));
+                    cap.seal));
+                require_literal_digests(lists.back()->catalog);
             }
+            for (std::size_t i = 0; i < lists.size(); ++i)
+                expect_refused(lists[i]->catalog, true, QString("E05 %1 cap").arg(caps[i].name));
         });
     }
 
