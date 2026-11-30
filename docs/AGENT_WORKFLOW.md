@@ -217,8 +217,10 @@ subdirectory per session.
   yes").** When a review session has posted its review and owes no re-check, the
   coordinator deletes the build-system output directories that the session left,
   for example a CMake build tree. It does not wait for the merge.
-  - Delete only a build-system output directory inside that reviewer's assigned
-    `build/TASK-ID/<session>/` directory for the same task. Before deleting it,
+  - Delete only a build-system output directory in the worktree assigned to that
+    reviewer for the same task. The output directory may be
+    `build/TASK-ID/<session>/` itself or a directory beneath it. In either case,
+    apply the preservation checks below before deleting it. Before deleting it,
     check its contents and preserve all session records, including logs, test
     results, checksums, notes and raw evidence, under the evidence rules above.
     If any remaining file cannot be regenerated from the reviewed commit, leave
