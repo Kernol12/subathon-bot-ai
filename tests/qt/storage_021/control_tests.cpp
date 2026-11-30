@@ -930,6 +930,45 @@ void populated_advance(Fixture &f) {
     require_v24(f.file, advanced);
 }
 
+// Populated-upgrade oracle row 2 on the production entry (I872T-8; #943 E18 is the mechanism
+// row on the fixture list): the v24 advance, cancelled at before_commit after its DDL, rolls
+// back. The prior catalog and every existing row remain and the publication relation and both
+// autoindexes are absent. A clean retry creates the three objects once.
+void precommit_retry(Fixture &f) {
+    seed_owning_ports(f);
+    seed_rates(f.writer);
+    commit_v23(f);
+    shutdown_writer(f.writer);
+    const auto before = dump(f.file);
+    SqliteWriter owner;
+    f.open(owner);
+    bool reached = false;
+    const auto cancelled =
+        s35::advance(owner, {}, {[&reached](const MigrationProgress &p) {
+                         return reached = p.checkpoint == MigrationCheckpoint::before_commit;
+                     }});
+    expect_migration_rollback(cancelled, MigrationReason::cancelled);
+    require(reached && s35::head(owner) == 23, "Cancelled at before_commit; writer open at v23");
+    shutdown_writer(owner);
+    require(dump(f.file) == before,
+            "The prior catalog and every row remain; the relation and its indexes are absent");
+    SqliteWriter retry;
+    f.open(retry);
+    const auto retried = s35::advance(retry);
+    release(retry);
+    const auto after = dump(f.file);
+    const auto table = v24::qtext(v24::table);
+    SqlRows schema;
+    for (const auto &row : after.at("sqlite_schema"))
+        if (row[2].toString() != table)
+            schema.append(row);
+    require(after.at("sqlite_schema").size() == schema.size() + 3 && after.contains(table) &&
+                after.at(table).isEmpty(),
+            "The retry creates the empty table and its two autoindexes exactly once");
+    expect_rows(schema, before.at("sqlite_schema"), "Every earlier schema object is unchanged");
+    require_v24(f.file, retried);
+}
+
 // Control (2), R2 and R3's gate: after the completion returns, the same SqliteWriter reopens
 // the store through the normal open path, verifies head 24, reads plans through the {23, 24}
 // gate and refuses W1 staging without writing.
@@ -1147,6 +1186,7 @@ void full_find_budget(Fixture &f) {
 
 void v24_controls(auto run) {
     run("v24 populated advance", populated_advance);
+    run("v24 precommit rollback and retry", precommit_retry);
     run("v24 same-writer reopen", same_writer_reopen);
     run("v24 recognition", recognition);
     run("v24 forged head", forged_head);
