@@ -2,9 +2,10 @@
 
 Tier A tests for [#288](https://github.com/Kernol12/subathon-bot-ai/issues/288).
 Frozen r3 and owner correction 175 A (`contract-correction-175-fix1.md`, SHA-256
-`fac33e5f…cf4`) supply the expectations. The corrections below are numbered
-revised baselines; none relaxes or moves a frozen expected value. C-1 changes setup
-only; C-2 tightens a predicate to an exact seed-derived value.
+`fac33e5f…cf4`) supply the expectations. The corrections below are numbered;
+none relaxes or moves a frozen expected value. C-1, C-3 and C-6 change setup only, C-2
+tightens a predicate to an exact seed-derived value, and C-4 and C-5 change call shape
+only.
 
 ## Corrections
 
@@ -24,7 +25,7 @@ only; C-2 tightens a predicate to an exact seed-derived value.
   forbids. It now asserts the exact ID from the seed: `Fixture` creates no
   contribution, the legacy original is asserted as ContributionId 0, the adoption
   submissions admit no item, and the shipped allocator returns `last + 1` (here 1).
-- **C-3 (288.3 = a; 148 A / 175 A L267-269), setup only.** `ContributionReview::execute`
+- **C-3 (288.3 = a; 148 A / 175 A L271-273), setup only.** `ContributionReview::execute`
   refuses `unavailable` below the shipped Review limits, but `Fixture` runs on the narrow
   `work_profile`. The five Review executions now reopen the same file with
   `review_profile` (768 statements, 65536 SQL-text bytes, 8585216 bound bytes, 768 result
@@ -35,3 +36,34 @@ only; C-2 tightens a predicate to an exact seed-derived value.
   `independentReviewAndConfirmationBlockers` (back to `work_profile` before its later
   intake) and S10 `handoffRetainsPendingOriginalAndFencesOldSource`. All other work,
   including every S9 byte-edge and intake-budget row, stays on `work_profile`.
+- **C-4 (288.6), call shape.** 175 A L28-36 gives first connect its own activation
+  overload, with no zero-fence selector. The six zero-fence first-connect `submit` calls
+  become `f.activate(...)`, and the two legacy adoption calls become `f.adopt(...)`, which
+  uses the read-back pending fence (F4). The two S10 handoff calls keep the selected
+  overload.
+- **C-5 (288.7), call shape.** #811 configures at most one lane per exact scope, so
+  `aggregateLaneCannotCreateIndividualSupport` puts the aggregate member on account B of
+  the same installation and submits its totals there.
+- **C-6 (288.8), setup only.** The preseeded constructor and the revoke, over-byte page,
+  page-cap and quota rows seed catch-up O through `Fixture::seed_catch_up`. It stores real
+  IOP1 intent with the shipped `stage_operation` and then sets the same ordinal, revision
+  and slots as storage_026 `catchup()`. The protected byte-edge control keeps the storage
+  seed.
+
+## 175 A composition (288.5, F1-F9)
+
+`Fixture` composes the shipped owners that the 175 A entry (`connector_intake.hpp`)
+borrows. The owner is rebuilt for every call, so a reopen never keeps one bound to a
+retired writer (F7). Until the implementation stage, `intake_owner_stub.cpp` completes
+every submission with `not_implemented`.
+
+- #811: account, session and permission-graph bootstrap copied from
+  `tests/qt/api_031/fixture.hpp`, the real startup authority, Register then Activate with
+  the baseline's mode approved per attempt under `cfg-1` (F3), and CheckpointFirst over
+  the closed live prefix through 11 before OpenGap (F5).
+- #780: a request-keyed cut and page transcript, a per-scope profile whose page evidence
+  comes only from facts the test sets on each item, the gap observation producer and cut
+  witness. `gap()` and the imports rebind their pages from the retained IOP1 (F1, F2).
+  Seeded heads use the same registry (F8).
+- ACCT-009 award ports lent to the owner and armed for the three intake-path awards (F6),
+  handoff and adoption validators, and #815 enrollment of S10's B (F4, 180 B).

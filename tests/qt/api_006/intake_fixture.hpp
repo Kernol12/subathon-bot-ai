@@ -25,7 +25,7 @@ using storage::require;
 using storage::SqlRows;
 
 constexpr StorageLimits work_profile{64, 256, 65536, 2097152, 1536, 4194304};
-// C-3 (148 A / 175 A L267-269, see README.md): Review executes only on the shipped Review
+// C-3 (148 A / 175 A L271-273, see README.md): Review executes only on the shipped Review
 // limits. Rows reopen with this profile just before building their Review service (a reopen
 // retires writer-bound owners) and return to work_profile before any later intake work.
 constexpr StorageLimits review_profile{64, 768, 65536, 8585216, 768, 16105472};
