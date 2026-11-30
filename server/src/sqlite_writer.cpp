@@ -1463,6 +1463,27 @@ bool detail::CatalogWriterAccess::verified_v23(const SqliteWorkSession &session)
     return live_work_state(session.state_)->verified_catalog_head() == 23;
 }
 
+namespace {
+// A per-head successor witness (L5, 872.23). Recognition authenticated the store's history
+// against the compiled list's entry at the verified head (L6), so the head is `identity` only
+// when that entry carries exactly its literal ID and step digest. Fixture or other identities
+// at the same version are not this head.
+bool verified_entry(qint32 head, const detail::SuccessorIdentity &identity) {
+    if (head != identity.version)
+        return false;
+    const auto entries = detail::sqlite_successor_catalog().entries;
+    const auto entry =
+        std::ranges::find(entries, identity.version, &detail::SuccessorEntry::version);
+    return entry != entries.end() && entry->id == identity.id &&
+           entry->step_sha256_hex == identity.step_sha256_hex;
+}
+} // namespace
+
+bool detail::CatalogWriterAccess::verified_v24(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          rates_v24_identity);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

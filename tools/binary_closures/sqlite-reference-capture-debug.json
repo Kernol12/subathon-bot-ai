@@ -154,6 +154,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/server_milestone_group_restart_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_milestone_timeline_acceptance": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_modifier_005_stage1": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/server_rates_015_controls": "qt-sql",
     "build/sqlite-reference-capture-debug/tests/qt/server_reference_capture_values_acceptance": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_reference_rule_authority_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_sqlite_application_bundle_acceptance": "qt-sql-test",
