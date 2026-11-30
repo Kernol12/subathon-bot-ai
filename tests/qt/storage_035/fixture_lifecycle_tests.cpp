@@ -78,8 +78,12 @@ class Raw final {
         append(version, a ? fixture_a_id : fixture_b_id,
                QByteArray::fromHex(a ? fixture_a_digest : fixture_b_digest));
     }
+    // The logical store: every schema object's definition and every table's rows. Bytes are not
+    // compared, because closing a connection checkpoints the WAL into the main file.
     std::map<QString, SqlRows> dump() {
-        std::map<QString, SqlRows> tables;
+        std::map<QString, SqlRows> tables{
+            {"sqlite_schema", run("SELECT type,name,tbl_name,sql FROM main.sqlite_schema "
+                                  "ORDER BY type,name")}};
         for (const auto &r : run("SELECT name FROM main.sqlite_schema WHERE type='table'"))
             tables[r[0].toString()] = run("SELECT * FROM main.\"" + r[0].toString() + "\"");
         return tables;
@@ -250,8 +254,10 @@ class Storage035FixtureLifecycleTests final : public QObject {
             after.erase("subathon_migration_history");
             after.erase("fixture_successor_a");
             after.erase("fixture_successor_b");
+            after.erase("sqlite_schema");
             auto earlier = before;
             earlier.erase("subathon_migration_history");
+            earlier.erase("sqlite_schema");
             require(after == earlier, "Every earlier row, clock rows included, is byte-equal");
         });
     }
@@ -299,6 +305,9 @@ class Storage035FixtureLifecycleTests final : public QObject {
             (void)s3::owner_pragmas(
                 s->writer,
                 {{"INSERT INTO fixture_successor_a(id,label) VALUES (1,'governed')", {}}});
+            s3::expect_rows(dump(s->path()).at("fixture_successor_a"),
+                            {{s3::integer(1), QString("governed")}},
+                            "The governed batch committed");
         });
     }
 
@@ -335,7 +344,8 @@ class Storage035FixtureLifecycleTests final : public QObject {
             for (const qint32 start : {23, 24}) {
                 const auto s = store(start);
                 std::optional<Reading> reading;
-                (void)advance(s->writer, [&reading](auto r) { reading = r; });
+                s3::expect_current(advance(s->writer, [&reading](auto r) { reading = r; }), 25,
+                                   start == 23 ? 2 : 1);
                 require(
                     reading && *reading == (start == 23 ? left_at_23 : left_at_24),
                     QString("Remaining counters at h = %1 equal allowance - schedule").arg(start));
@@ -351,9 +361,7 @@ class Storage035FixtureLifecycleTests final : public QObject {
                 advance(s->writer, {}, {[](const MigrationProgress &p) {
                             return p.checkpoint == MigrationCheckpoint::before_commit;
                         }});
-            require(result.reason == MigrationReason::cancelled && !result.report &&
-                        result.work.transaction == TransactionOutcome::rolled_back,
-                    "Rolled back, cancelled");
+            s3::expect_migration_rollback(result, MigrationReason::cancelled);
             require(dump(s->path()) == before && head(s->writer) == 23,
                     "Schema and rows unchanged; writer open at v23");
             applied(*s);
@@ -376,6 +384,10 @@ class Storage035FixtureLifecycleTests final : public QObject {
                         result.reason == MigrationReason::uncertain_outcome,
                     "outcome_unknown / uncertain_outcome");
             require_stopped_closed(s->writer, s->path());
+            SqliteWriter fresh;
+            require(fresh.open(s->path(), s3::setup_profile) == StorageError::none,
+                    "The connection and path lease are released: a fresh writer opens the path");
+            s3::shutdown_writer(fresh);
         });
     }
 
@@ -410,11 +422,11 @@ class Storage035FixtureLifecycleTests final : public QObject {
                              expect_admission(
                                  Fixture::enqueue(s->writer, {}, [calls](auto) { ++*calls; }),
                                  busy);
-                             require(file_state(s->path()) == before,
-                                     "No SQL: the main file and WAL are unchanged");
+                             require(file_state(s->path()) == before && *calls == 0,
+                                     "No SQL and no completion: main file and WAL unchanged");
                          }});
             QCoreApplication::processEvents();
-            require(*calls == 0 && head(s->writer) == 25,
+            require(head(s->writer) == 25 && *calls == 0, // after the queued work has drained
                     "No second completion; the reopened writer stays open");
         });
     }
@@ -466,12 +478,12 @@ class Storage035FixtureLifecycleTests final : public QObject {
         row([this] {
             const auto s = store();
             Raw(s->path()).apply(24);
+            const auto before = dump(s->path()); // baseline after the drift
             const auto log = std::make_shared<QList<MigrationCheckpoint>>();
             const auto result = advance(s->writer, {}, {recording(log)});
-            require(result.reason == MigrationReason::catalog_mismatch &&
-                        result.work.transaction == TransactionOutcome::rolled_back,
-                    "catalog_mismatch; rolled back");
+            s3::expect_migration_rollback(result, MigrationReason::catalog_mismatch);
             require(*log == QList{MigrationCheckpoint::before_begin}, "Probe log {before_begin}");
+            require(dump(s->path()) == before, "The store equals its pre-advance state");
             require_closed_unstopped(s->writer);
             s->open();
             require(head(s->writer) == 24, "The reopen gives head 24");
@@ -488,11 +500,12 @@ class Storage035FixtureLifecycleTests final : public QObject {
                                              "type='table' AND name NOT LIKE 'sqlite_%'"))
                     raw.run("DROP TABLE main.\"" + r[0].toString() + "\"");
             }
+            const auto before = dump(s->path()); // baseline after the drift
             const auto log = std::make_shared<QList<MigrationCheckpoint>>();
             const auto result = advance(s->writer, {}, {recording(log)});
-            require(result.reason == MigrationReason::unsupported_version &&
-                        *log == QList{MigrationCheckpoint::before_begin},
-                    "unsupported_version; probe log {before_begin}");
+            s3::expect_migration_rollback(result, MigrationReason::unsupported_version);
+            require(*log == QList{MigrationCheckpoint::before_begin} && dump(s->path()) == before,
+                    "Probe log {before_begin}; the store equals its pre-advance state");
             require(Raw(s->path()).run("SELECT count(*) FROM main.sqlite_schema") ==
                         SqlRows{{s3::integer(0)}},
                     "sqlite_schema is still empty: no bootstrap");
@@ -504,11 +517,12 @@ class Storage035FixtureLifecycleTests final : public QObject {
         row([this] {
             const auto s = store();
             Raw(s->path()).append(24, fixture_a_id, QByteArray(32, '\0'));
+            const auto before = dump(s->path()); // baseline after the drift
             const auto log = std::make_shared<QList<MigrationCheckpoint>>();
             const auto result = advance(s->writer, {}, {recording(log)});
-            require(result.reason == MigrationReason::catalog_mismatch &&
-                        *log == QList{MigrationCheckpoint::before_begin},
-                    "catalog_mismatch; probe log {before_begin}");
+            s3::expect_migration_rollback(result, MigrationReason::catalog_mismatch);
+            require(*log == QList{MigrationCheckpoint::before_begin} && dump(s->path()) == before,
+                    "Probe log {before_begin}; the store equals its pre-advance state");
             require_closed_unstopped(s->writer);
             s->open();
             refuse(s->path(), {StorageError::invalid_options, MigrationReason::catalog_mismatch},
@@ -575,14 +589,16 @@ class Storage035FixtureLifecycleTests final : public QObject {
                              "Review acquire false; enqueue busy");
                      expect_admission(Fixture::enqueue(s->writer, {}, [calls](auto) { ++*calls; }),
                                       busy);
-                     require(file_state(s->path()) == before,
-                             "No SQL: the main file and WAL are unchanged");
+                     require(file_state(s->path()) == before && *calls == 0,
+                             "No SQL and no completion: main file and WAL unchanged");
                  }});
-            require(*calls == 0, "The refused request calls no completion");
             require(s->writer.enqueue(probe_batch, [](auto) {}) == StorageError::shutting_down,
                     "After the completion, enqueue gets shutting_down");
             require(QTest::qWaitFor([stopped] { return *stopped; }, 10000),
                     "The shutdown completion runs");
+            QCoreApplication::processEvents();
+            require(*calls == 0,
+                    "After the shutdown turn the refused request still has no completion");
         });
     }
 };
