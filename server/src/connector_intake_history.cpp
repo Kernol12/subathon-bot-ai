@@ -24,6 +24,8 @@ using Status = IntakeStatus;
 // retained/current authority" (:205).
 const HistoryInterval import_interval{Endpoint::inclusive, Endpoint::exclusive, "date-membership",
                                       "position-order"};
+const HistoryInterval catch_up_interval{Endpoint::exclusive, Endpoint::inclusive,
+                                        "ordered-membership", "ordered-key"};
 const QByteArray retained_authority{"actor/decision"};
 
 QList<QVariant> scope_values(const Scope &scope) {
@@ -679,8 +681,13 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
                     return QByteArray(reinterpret_cast<const char *>(&size), sizeof(size)) + bytes;
                 };
                 const auto purpose = legacy ? SourcePurpose::adoption : SourcePurpose::handoff;
+                // One operation key per side: its scope and the approved successor.
                 const auto history_ref = [&](const Side &side) {
-                    return QByteArray(legacy ? "adoption:" : "handoff:") + side.successor;
+                    return QByteArray(legacy ? "adoption:" : "handoff:") +
+                           (frame(side.scope.provider) + frame(side.scope.account) +
+                            frame(side.scope.stream))
+                               .toHex() +
+                           ":" + side.successor;
                 };
                 const auto &old_side = sides.front();
                 SourceChange change{old_side.scope,
@@ -713,6 +720,12 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
                 const auto outcome =
                     commit_history_handoff(chain->owner.writer, chain->owner.inputs, profiles,
                                            admitted, echoes, validators);
+                // A refusal decided in #780's own unit rolls back with no write; only a
+                // decided commit without its acknowledgement stops the chain.
+                if (outcome.status != Status::committed) {
+                    chain->refuse(outcome.status);
+                    return;
+                }
                 if (outcome.work && !acknowledged(*outcome.work)) {
                     chain->stop(*outcome.work);
                     return;
@@ -724,6 +737,134 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
             });
         });
 }
+
+// --- Connection gap and its catch-up (r3 L49, 175 A L175-190, README C-8). --------------
+
+// Reads the selected source in a read-only turn, then continues on the owner thread.
+void with_source(const ChainPtr &chain, std::function<void(const SourceRow &)> next) {
+    auto source = std::make_shared<std::optional<SourceRow>>();
+    chain->turn(
+        [chain, source](SqliteWorkContext context) -> QVariant {
+            const auto session = context.begin();
+            *source = read_source(session, chain->selection.scope);
+            session.commit();
+            return true;
+        },
+        [chain, source, next = std::move(next)](SqliteWorkResult work) {
+            if (!*source || (*source)->fence != chain->selection.fence) {
+                chain->finish({Status::stale}, std::move(work));
+                return;
+            }
+            chain->later([source, next] { next(**source); });
+        });
+}
+
+// One candidate observation from the registered adapter; #780 qualifies its own.
+std::variant<CutObservation, Status> observe(const HistoryProfile &profile,
+                                             const CutRequest &request) {
+    auto observed = profile.snapshot->history.observe_cut(request);
+    if (const auto *failure = std::get_if<HistoryFailure>(&observed))
+        return cut_failure(*failure);
+    return std::get<CutObservation>(std::move(observed));
+}
+
+// OpenGap: G opens at the last contiguous live frontier. The owner selects G's upper with
+// its own gap-upper observation at the fence G produces (README C-8, #780 :753, :804-812).
+void gap_route(const ChainPtr &chain, OpenGap gap) {
+    with_source(chain, [chain, gap](const SourceRow &source) {
+        const auto &scope = chain->selection.scope;
+        const auto *profile = current_profile(chain, scope, source.fence.generation);
+        const auto successor =
+            chain->owner.successor ? chain->owner.successor(scope, source.fence) : std::nullopt;
+        if (!profile || !successor || !source.frontier) {
+            chain->refuse(!profile ? Status::stale : Status::unproved);
+            return;
+        }
+        const CutRequest selected{{scope,
+                                   {source.fence.epoch, source.fence.revision + 1,
+                                    source.fence.policy_revision, *successor},
+                                   chain->selection.profile},
+                                  CutPurpose::gap_upper,
+                                  source.frontier};
+        const auto observed = observe(*profile, selected);
+        if (const auto *status = std::get_if<Status>(&observed)) {
+            chain->refuse(*status);
+            return;
+        }
+        const auto &cut = std::get<CutObservation>(observed);
+        const auto &snapshot = *profile->snapshot;
+        if (cut.boundary != Endpoint::inclusive || !cut.cut.position || !snapshot.validate_cut ||
+            !snapshot.validate_cut(source.fence, selected, cut)) {
+            chain->refuse(Status::unproved);
+            return;
+        }
+        const GapOpening opening{scope,
+                                 source.fence,
+                                 gap.key,
+                                 *successor,
+                                 *source.frontier,
+                                 *cut.cut.position,
+                                 source.cursor,
+                                 {},
+                                 cut_document(cut)};
+        chain->finish({open_history_gap(chain->owner.writer, chain->owner.inputs, *profile, opening,
+                                        gap, chain->owner.gap)});
+    });
+}
+
+// BeginGapCatchUp: O binds the open G, the source's contiguous frontier and a qualified
+// inclusive upper, with an authoritative absent initial token (175 A F2).
+void catch_up_route(const ChainPtr &chain, BeginHistory begin) {
+    if (!begin.gap) {
+        chain->refuse(Status::invalid_input);
+        return;
+    }
+    with_source(chain, [chain, begin](const SourceRow &source) {
+        const auto &scope = chain->selection.scope;
+        const auto *profile = current_profile(chain, scope, source.fence.generation);
+        if (!profile) {
+            chain->refuse(Status::stale);
+            return;
+        }
+        const Selection current{scope, source.fence, chain->selection.profile};
+        const CutRequest selected{current, CutPurpose::gap_upper, source.frontier};
+        const auto observed = observe(*profile, selected);
+        if (const auto *status = std::get_if<Status>(&observed)) {
+            chain->refuse(*status);
+            return;
+        }
+        const auto &echo = std::get<CutObservation>(observed);
+        const OperationIntent intent{scope,
+                                     begin.key,
+                                     source.fence.epoch,
+                                     source.fence.policy_revision,
+                                     source.fence.generation,
+                                     std::nullopt,
+                                     {},
+                                     {},
+                                     {},
+                                     0,
+                                     catch_up_interval,
+                                     echo.cut,
+                                     chain->selection.profile,
+                                     retained_authority,
+                                     retained_authority,
+                                     HistoryPurpose::catch_up,
+                                     begin.gap,
+                                     source.fence.revision};
+        if (const auto checked = detail::checked_operation_document(intent);
+            std::holds_alternative<HistoryStatus>(checked)) {
+            chain->refuse(history_status(std::get<HistoryStatus>(checked)));
+            return;
+        }
+        // G's opening advanced the source revision once; #780 checks only that step.
+        const Fence predecessor{source.fence.epoch, source.fence.revision - 1,
+                                source.fence.policy_revision, source.fence.generation};
+        chain->finish({begin_history_catch_up(chain->owner.writer, chain->owner.inputs, *profile,
+                                              {selected, intent, source.cursor, predecessor}, echo,
+                                              chain->owner.cut)});
+    });
+}
 } // namespace
 
 void run_history(const ChainPtr &chain, BeginHistory begin) {
@@ -731,14 +872,10 @@ void run_history(const ChainPtr &chain, BeginHistory begin) {
         run_import(chain, std::move(begin));
         return;
     }
-    // PLACEHOLDER (288.12): BeginGapCatchUp waits for setup step 4's gap-upper fixture fix.
-    chain->refuse(Status::unavailable);
+    catch_up_route(chain, std::move(begin));
 }
 
-void run_gap(const ChainPtr &chain, OpenGap) {
-    // PLACEHOLDER (288.12): OpenGap waits for setup step 4's gap-upper fixture fix.
-    chain->refuse(Status::unavailable);
-}
+void run_gap(const ChainPtr &chain, OpenGap gap) { gap_route(chain, std::move(gap)); }
 
 void run_page(const ChainPtr &chain, Page page) { page_route(chain, std::move(page)); }
 void run_transition(const ChainPtr &chain, Baseline transition) {
