@@ -1,0 +1,8 @@
+{
+  "operation_id": "6f04",
+  "expected_revision": "72",
+  "payload": {
+    "kind": "cap_replacement",
+    "maximum_remaining_ms": null
+  }
+}
