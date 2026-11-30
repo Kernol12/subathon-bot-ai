@@ -1038,7 +1038,7 @@ void RulesChainState::b3SelectsTheRules007FixtureList() {
 
 // Tests PR 2a (776.68): #941 readers R1, R2, R4, R5 and R6 at fixture vN, the above-vN
 // companion (776.66b), C21's four write paths (§3.3 (a)) and C36 (V776T-6, 776.50, 776.51).
-// Defined after every frozen case, so no frozen line moves. Expected values come from
+// Defined after PR 1's cases, whose lines stay put (PR 2b shifts these). Expected values from
 // rule-chain-state-v1.md §3.3/§3.4/§7, the #941 inventory as rate-sync-publication-v1.md
 // l.141-146 states it, and sqlite-successor-catalog-v1.md §7.
 #include "reserved_origin_paths.hpp"
@@ -1474,7 +1474,8 @@ void RulesChainState::c36BoundedInternalReceiptIdentity() {
 
 // Tests PR 2b (776.68, 776.72): #941 R3 (vn_owning_ports.cpp) and R7-R13
 // (vn_reader_controls.cpp), one row per reader read, each on its populated store advanced to
-// fixture vN. Defined after every frozen case, so no frozen line moves.
+// fixture vN. PR 1's lines stay put; the slot declarations shift the PR 2a rows by +3 (C36 +1
+// net, after C776P2a-1), and each shifted failure line is still CHAIN_OK(s.vn()).
 #include "vn_owning_ports.hpp"
 #include "vn_reader_controls.hpp"
 
