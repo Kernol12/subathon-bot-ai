@@ -208,30 +208,34 @@ Build directories and scratch files of a task are disposable. They go under one
 directory named after the task, for example `${TMPDIR:-/tmp}/TASK-ID/`, with one
 subdirectory per session.
 
-- A delegated author or reviewer deletes its own subdirectory before it reports. This
-  does not break a reviewer's read-only role, which covers repository content.
+- A delegated author deletes its own subdirectory before it reports. For review
+  sessions, follow the build cleanup rule below and retain the session's records.
 - Before deleting, the session writes the commands and results it relies on into its
   handoff or review comment. Raw evidence that must be kept moves to ignored private
   storage outside the task directory, and the comment says where it is.
 - **Build output of a review session (owner decision, 2026-11-30, "build rule
   yes").** When a review session has posted its review and owes no re-check, the
-  coordinator deletes the build trees that the session left in its subdirectory,
-  for example a CMake build tree. It does not wait for the merge. A build tree
-  holds only compiled output, which can be made again from the reviewed commit.
-  - The session's records stay: logs, test results, checksums and notes outside
-    the build trees. Before deleting a build tree, the coordinator copies the test
-    logs inside it (`Testing/`) to the records beside it.
-  - A review session that requested changes and will re-check the fixes keeps its
-    build trees until it has posted its last re-check.
-  - The coordinator deletes one exact build-tree path per command, with no glob
-    and no force option, and only in a worktree it assigned to that session.
+  coordinator deletes the build-system output directories that the session left,
+  for example a CMake build tree. It does not wait for the merge.
+  - Delete only a build-system output directory inside that reviewer's assigned
+    `build/TASK-ID/<session>/` directory for the same task. Before deleting it,
+    check its contents and preserve all session records, including logs, test
+    results, checksums, notes and raw evidence, under the evidence rules above.
+    If any remaining file cannot be regenerated from the reviewed commit, leave
+    the tree in place.
+  - Keep the review session's build trees while its latest posted verdict or a
+    pending review stage requires that same session to re-check. Clean up once
+    its review is posted and neither requires another re-check from that session.
+  - The coordinator deletes one exact path per command, with no glob and no
+    force option.
   - It deletes nothing that the checkpoint, the advisor page or an open
     escalation requires to be kept, nothing of a task that is parked as
     security-blocked, and nothing of an author session.
-  - If the permission check refuses a deletion, the coordinator leaves that build
-    tree in place, continues the task and reports the refusal as "Plain second
-    attempt" in [the checkpoint](../progress/coordinator-checkpoint.md) says for an
-    action that deletes. It does not retry.
+  - If a safeguard refuses a deletion, leave the tree in place and follow
+    "Refused steps" in [the checkpoint](../progress/coordinator-checkpoint.md). If
+    "Plain second attempt" applies and the task can continue without the
+    deletion, continue and report the refusal under that item. No session
+    retries or takes over the refused deletion.
 
   Treat this as the owner's request for each such deletion. It applies only to
   the thread listed as coordinator under "Current coordinator and advisor
