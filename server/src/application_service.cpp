@@ -1165,6 +1165,9 @@ class Execute {
         }
     }
     ApplicationServiceResponse historical(const RecordedApplicationBundle &record, D d) {
+        // Brief P1/P2: on verified v22 the governed closure fence runs after the
+        // successful lookup and before disclosure and envelope comparison.
+        bundle_access::clock_closure_fence(session_, l_.bundles, record);
         if (!call([&](const auto &v) { return ports_.access.disclose_application(v, c_, record); }))
             return response(D::disclose_denied);
         // Reread only the immutable selected revision. This same-session helper
