@@ -245,8 +245,14 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
     if (!governed_checkpoint(access.session_))
         return std::nullopt;
     const auto selected = metered(access.session_, {read_join, {}}).rows;
-    if (selected.isEmpty())
+    if (selected.isEmpty()) {
+        // No joined cut: a slotless store keeps the shipped path, but a slot
+        // whose root is missing refuses before any write.
+        if (!access.session_.execute({"SELECT 1 FROM main.subathon_clock_checkpoint LIMIT 1", {}})
+                 .isEmpty())
+            refuse_unit(access.session_);
         return std::nullopt;
+    }
     const auto token = bytes(head.token);
     const auto configuration = bytes(head.configuration_ref);
     const auto &row = selected.front();
