@@ -7,8 +7,6 @@ namespace {
 using S = intake::IntakeStatus;
 using M = intake::CatchUpMode;
 
-const intake::Selection unopened{source.scope, {0, 0, 0, "g3"}, "history-v1"};
-
 void expect(const intake::IntakeResult &result, S expected, const char *message) {
     require(result.status == expected, message);
 }
@@ -26,7 +24,7 @@ intake::Selection live_source(Fixture &f, const intake::Scope &scope = source.sc
 }
 
 void configure(Fixture &f, M mode = M::review) {
-    expect(f.submit(baseline(mode), unopened), S::committed,
+    expect(f.activate(baseline(mode)), S::committed, // C-4 (288.6)
            "Qualified first-connect cut commits on a fresh installed store");
     require(f.history.cuts == 1 &&
                 f.store.db.rows("SELECT baseline_state FROM main.subathon_intake_sources") ==
@@ -88,12 +86,12 @@ class Api006PolicyTests final : public QObject {
             Fixture f;
             f.history.available = false;
             expect(
-                f.submit(baseline(), unopened), S::unproved,
+                f.activate(baseline()), S::unproved, // C-4 (288.6)
                 "Unknown capability leaves default baseline pending, even with current authority");
             require(f.history.cuts == 1 && f.attempts().isEmpty(),
                     "An unproved cut cannot fabricate an anchor");
             f.history.available = true;
-            expect(f.submit(baseline(M::automatic), unopened), S::committed,
+            expect(f.activate(baseline(M::automatic)), S::committed, // C-4 (288.6)
                    "Qualified baseline commits through position 10 inclusive");
             f.store.db.reopen(work_profile);
             auto old = item("past", "9");
@@ -287,7 +285,7 @@ class Api006PolicyTests final : public QObject {
             auto mirror = source.scope;
             mirror.account = "B";
             policy.members.append({mirror, "individual", "main", "overlap", false, "mirror"});
-            expect(f.submit(policy, unopened), S::committed,
+            expect(f.activate(policy), S::committed, // C-4 (288.6)
                    "One exact primary and one configured mirror share an overlap set");
             auto primary = item("primary", "11");
             primary.identifier = QByteArray::fromHex("410062");
@@ -363,7 +361,7 @@ class Api006PolicyTests final : public QObject {
             auto policy = baseline();
             policy.members.append({source.scope, "aggregate", "progression", "aggregate-disjoint",
                                    true, "aggregate-only"});
-            expect(f.submit(policy, unopened), S::committed,
+            expect(f.activate(policy), S::committed, // C-4 (288.6)
                    "Explicitly disjoint aggregate lane owns its own progression path");
             auto total = item("total-100", "11");
             total.activity.reset();
@@ -961,14 +959,15 @@ class Api006PolicyTests final : public QObject {
             auto adoption = baseline(M::automatic);
             adoption.purpose = intake::CutPurpose::legacy_adoption;
             f.history.available = false;
-            expect(f.submit(adoption, unopened), S::unproved,
+            expect(f.adopt(adoption), S::unproved, // C-4 (288.6, F4)
                    "Legacy missing cursor leaves adoption pending without new-only proof");
             const auto legacy_facts = disclosed(f);
             require(legacy_facts.size() == 1 && f.attempts().size() == 1,
                     "Legacy committed accounting stays visible during pending adoption");
             f.history.available = true;
             f.history.proof = "new-only-beyond-legacy-award-envelope";
-            expect(f.submit(adoption, unopened), S::committed, "Qualified legacy baseline commits");
+            expect(f.adopt(adoption), S::committed, // C-4 (288.6, F4)
+                   "Qualified legacy baseline commits");
             auto post_cut = item("new", "11");
             post_cut.activity->identity.opaque_id = "new-only";
             f.arm_award(post_cut, 60000); // F6: the original service applies item 11
