@@ -4,8 +4,9 @@ Tier A tests for [#288](https://github.com/Kernol12/subathon-bot-ai/issues/288).
 Frozen r3 and owner correction 175 A (`contract-correction-175-fix1.md`, SHA-256
 `fac33e5f…cf4`) supply the expectations. The corrections below are numbered;
 none relaxes or moves a frozen expected value. C-1, C-3, C-6, C-7 and C-9 change setup only,
-C-2 tightens a predicate to an exact seed-derived value, C-4 and C-5 change call shape
-only, and C-8 corrects 175 A's gap-upper source against shipped code.
+C-2 and C-10 are revised baselines (an exact seed-derived value; the #780 import order
+basis), C-4 and C-5 change call shape only, and C-8 corrects 175 A's gap-upper source
+against shipped code.
 
 ## Corrections
 
@@ -67,6 +68,12 @@ only, and C-8 corrects 175 A's gap-upper source against shipped code.
   preseeded constructor sets only that row's `document` (installation and revision 1,
   exactly one row) to the Review-mode policy-1 document shipped #811 `register_first`
   writes on the reviewed api_031 fixture's store at `cfg-1`. storage_026 is untouched.
+- **C-10 (288.16), revised baseline for a genuine defect.** The two import page requests
+  (`firstConnectAndExplicitImport` and `legacyAdoptionKeepsUnprovedHistoryAtIntake`) named
+  the order basis `ordered-key`. The #780 contract gives import as inclusive/exclusive
+  date-membership/`position-order` (API-029 `contract-fix2.md:210`,
+  `tests/qt/api_029/history_tests.cpp:360`); the rows predate it (2cc29c24). Only that
+  literal changes in each row; no assertion changes.
 
 ## 175 A composition (288.5, F1-F9)
 
