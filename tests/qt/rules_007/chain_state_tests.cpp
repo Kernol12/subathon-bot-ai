@@ -1360,6 +1360,7 @@ void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
     ingest(ordinary, "room");
     QCOMPARE(ordinary.calls.size(), std::size_t{1});
     ingest(internal_room, reserved);
+    QCOMPARE(internal_room.calls.size(), std::size_t{1});
     QVERIFY(std::ranges::none_of(internal_room.calls, [](const astro::Attempt &a) {
         return a.receipt.identity.origin.provider == reserved;
     }));
