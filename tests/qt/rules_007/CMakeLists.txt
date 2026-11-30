@@ -22,13 +22,7 @@ subathon_add_qt_suite(server_rules_007_stage1
 subathon_add_qt_suite(server_rules_007_successor_fixture
     NAME rules-007-successor-fixture
     SOURCES successor_fixture_tests.cpp "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
-    LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild Qt6::Sql
-    LABELS "rules-007;acceptance;qt;server" TIMEOUT 120)
-
-# Self-check of the revised fakes (I776FR-1): passes at stage 1, not part of the red.
-subathon_add_qt_suite(server_rules_007_fake_self_check
-    NAME rules-007-fake-self-check SOURCES fake_self_check_tests.cpp rule_chain_state_stub.cpp
-        "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+        rule_chain_state_stub.cpp
         ../storage_021/fake_ops02_update_hold.cpp ../storage_021/v23_inspection_fixture.cpp
     LIBRARIES subathon_contribution_review subathon_sqlite_receipts subathon_sqlite_retained_context
         subathon_sqlite_migrations subathon_sqlite_successor_advance
@@ -36,8 +30,7 @@ subathon_add_qt_suite(server_rules_007_fake_self_check
         subathon_rule_chain
     LABELS "rules-007;acceptance;qt;server" TIMEOUT 120)
 
-foreach(target server_rules_007_stage1 server_rules_007_successor_fixture
-        server_rules_007_fake_self_check)
+foreach(target server_rules_007_stage1 server_rules_007_successor_fixture)
     target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     target_include_directories(${target} PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}/successor")
