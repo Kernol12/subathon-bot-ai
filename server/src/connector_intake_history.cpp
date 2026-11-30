@@ -849,14 +849,27 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
                 // #780 observes again and qualifies its own invocations.
                 QList<CutObservation> echoes;
                 QList<ObservedCut> observed;
-                // Route authority is reacquired for every side right before its observation.
-                for (const auto &side : sides)
-                    if (const auto access = readback_authority(chain, Action::baseline, side.scope);
-                        access != Status::committed) {
+                // The full baseline scope set (every side and member, as #780 authorizes it)
+                // is checked first and reacquired immediately before each adapter call, so no
+                // side is observed after any applicable authority lapses (V288I-4, V288I-10).
+                const auto all_authorized = [&]() {
+                    for (const auto &side : sides)
+                        if (const auto access =
+                                readback_authority(chain, Action::baseline, side.scope);
+                            access != Status::committed)
+                            return access;
+                    for (const auto &member : transition.members)
+                        if (const auto access =
+                                readback_authority(chain, Action::baseline, member.scope);
+                            access != Status::committed)
+                            return access;
+                    return Status::committed;
+                };
+                for (const auto &side : sides) {
+                    if (const auto access = all_authorized(); access != Status::committed) {
                         chain->refuse(access);
                         return;
                     }
-                for (const auto &side : sides) {
                     auto &adapter = side.profile->snapshot->history;
                     auto cut = adapter.observe_cut(side.request);
                     if (const auto *failure = std::get_if<HistoryFailure>(&cut)) {
@@ -925,6 +938,10 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
                     admitted.prior_cuts.append(next.source.cut.value_or(QByteArray{}));
                 }
                 admitted.change = std::move(change);
+                if (const auto access = all_authorized(); access != Status::committed) {
+                    chain->refuse(access);
+                    return;
+                }
                 const auto outcome =
                     commit_history_handoff(chain->owner.writer, chain->owner.inputs, profiles,
                                            admitted, echoes, validators);
