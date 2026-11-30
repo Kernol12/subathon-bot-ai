@@ -6,8 +6,9 @@ Frozen r3 and owner correction 175 A (`contract-correction-175-fix1.md`, SHA-256
 none relaxes a frozen expectation. C-1, C-3, C-6, C-7 and C-9 change setup only. C-2,
 C-10 and C-11 are approved revised baselines for genuine defects: an exact seed-derived
 ContributionId, the #780 import order basis, and Review's separate decision and
-application eligibility. C-4 and C-5 change call shape only, and C-8 corrects 175 A's
-gap-upper source against shipped code.
+application eligibility. C-4 and C-5 change call shape only, C-8 corrects 175 A's
+gap-upper source against shipped code, and C-12 records how #780-delegated routes
+report an uncertain COMMIT.
 
 ## Corrections
 
@@ -84,7 +85,12 @@ gap-upper source against shipped code.
   (`contribution_review_domain.hpp:612-614`); `blockers` is computed after
   `review = accepted` (`:654-657`). Only that assertion and its message change, to
   `may_decide` and blockers `{payment_evidence_required, missing_rate}`.
-
+- **C-12 (288.18), contract correction to 175 A L53-57 for #780-delegated routes.** On
+  #780-delegated routes the writer completion is not exposed (shipped #780 maps
+  outcome_unknown and post-COMMIT throws to `unavailable`, `connector_history_profile.cpp:106-116`);
+  the owner treats such `unavailable` as uncertain per 175 A L55-57; completion exposure is
+  follow-up #1001. Handoff and adoption carry their real completion through
+  `HandoffOutcome::work`. No row changes.
 ## 175 A composition (288.5, F1-F9)
 
 `Fixture` composes the shipped owners that the 175 A entry (`connector_intake.hpp`)
