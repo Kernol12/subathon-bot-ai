@@ -273,11 +273,19 @@ void run_import(const ChainPtr &chain, BeginHistory begin) {
                      {scope.installation, begin.key}});
                 if (!rows.isEmpty()) {
                     const auto &r = rows.front();
-                    facts->retained = decode_intent(r[4].toByteArray());
-                    if (r[0].toByteArray() != scope.provider ||
-                        r[1].toByteArray() != scope.account || r[2].toByteArray() != scope.stream ||
-                        r[3].toInt() != int(HistoryPurpose::import) || !facts->retained)
-                        facts->refusal = Status::conflict;
+                    const bool same_scope = r[0].toByteArray() == scope.provider &&
+                                            r[1].toByteArray() == scope.account &&
+                                            r[2].toByteArray() == scope.stream;
+                    // Retained same-scope intent is disclosed (as a match or a mismatch)
+                    // only under current Inspect authority, as #780 does (V288I-4).
+                    if (same_scope)
+                        facts->refusal = readback_authority(chain, Action::inspect, scope);
+                    if (facts->refusal == Status::committed) {
+                        facts->retained = decode_intent(r[4].toByteArray());
+                        if (!same_scope || r[3].toInt() != int(HistoryPurpose::import) ||
+                            !facts->retained)
+                            facts->refusal = Status::conflict;
+                    }
                 }
             }
             session.commit();
@@ -320,6 +328,12 @@ void run_import(const ChainPtr &chain, BeginHistory begin) {
                 const CutRequest selected{current, CutPurpose::import_upper, source.frontier};
                 // The adapter's own observation is the candidate echo; #780 observes again and
                 // qualifies its own invocation.
+                // Route authority is reacquired right before the candidate observation.
+                if (const auto access = readback_authority(chain, Action::import, selection.scope);
+                    access != Status::committed) {
+                    chain->refuse(access);
+                    return;
+                }
                 const auto observed = profile->snapshot->history.observe_cut(selected);
                 if (const auto *failure = std::get_if<HistoryFailure>(&observed)) {
                     chain->refuse(cut_failure(*failure));
@@ -755,6 +769,13 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
                 // #780 observes again and qualifies its own invocations.
                 QList<CutObservation> echoes;
                 QList<ObservedCut> observed;
+                // Route authority is reacquired for every side right before its observation.
+                for (const auto &side : sides)
+                    if (const auto access = readback_authority(chain, Action::baseline, side.scope);
+                        access != Status::committed) {
+                        chain->refuse(access);
+                        return;
+                    }
                 for (const auto &side : sides) {
                     auto &adapter = side.profile->snapshot->history;
                     auto cut = adapter.observe_cut(side.request);
@@ -902,6 +923,11 @@ void gap_route(const ChainPtr &chain, OpenGap gap) {
                                    chain->selection.profile},
                                   CutPurpose::gap_upper,
                                   source.frontier};
+        if (const auto access = readback_authority(chain, Action::gap, scope);
+            access != Status::committed) {
+            chain->refuse(access);
+            return;
+        }
         const auto observed = observe(*profile, selected);
         if (const auto *status = std::get_if<Status>(&observed)) {
             chain->refuse(*status);
@@ -944,6 +970,11 @@ void catch_up_route(const ChainPtr &chain, BeginHistory begin) {
         }
         const Selection current{scope, source.fence, chain->selection.profile};
         const CutRequest selected{current, CutPurpose::gap_upper, source.frontier};
+        if (const auto access = readback_authority(chain, Action::catch_up, scope);
+            access != Status::committed) {
+            chain->refuse(access);
+            return;
+        }
         const auto observed = observe(*profile, selected);
         if (const auto *status = std::get_if<Status>(&observed)) {
             chain->refuse(*status);
