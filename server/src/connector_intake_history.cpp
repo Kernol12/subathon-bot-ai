@@ -723,14 +723,15 @@ void transition_route(const ChainPtr &chain, Baseline transition) {
                 const auto outcome =
                     commit_history_handoff(chain->owner.writer, chain->owner.inputs, profiles,
                                            admitted, echoes, validators);
-                // A refusal decided in #780's own unit rolls back with no write; only a
-                // decided commit without its acknowledgement stops the chain.
-                if (outcome.status != Status::committed) {
-                    chain->refuse(outcome.status);
-                    return;
-                }
+                // Any decisive unit that is not normally acknowledged (rollback or veto, COMMIT
+                // ack loss, post-COMMIT throw) relays its actual completion with no result
+                // (175 A L53-57). A refusal before that unit carries only its status.
                 if (outcome.work && !acknowledged(*outcome.work)) {
                     chain->stop(*outcome.work);
+                    return;
+                }
+                if (outcome.status != Status::committed) {
+                    chain->refuse(outcome.status);
                     return;
                 }
                 std::optional<IntakeTerminal> terminal;
