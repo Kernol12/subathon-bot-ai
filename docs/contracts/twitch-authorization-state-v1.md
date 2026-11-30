@@ -1,13 +1,12 @@
 # Twitch authorization state and flows, revision 1 draft
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333), Tier A, contract stage,
-[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r5).
+[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r6; split approved under 333.19).
 This file defines the authorization state machine and flows. TWITCH-002, TWITCH-003 and TWITCH-004 depend on
-its end-of-lease rules. The PR body owns the public header, refusals, examples and gates. The persisted bytes
-are in [twitch-authorization-records-v1.md](twitch-authorization-records-v1.md).
-
-Every Twitch fact is *documented, not observed*. Facts D1–D5 are cited as in the PR body §0. Synthetic values
-only.
+its end-of-lease rules (§2). The PR body owns the public header, refusals, authorize URLs, the API-005
+projection, the work budget, examples and gates. The persisted
+bytes are in [twitch-authorization-records-v1.md](twitch-authorization-records-v1.md). Every Twitch fact is
+*documented, not observed*. Facts D1–D5 are cited as in the PR body §0. Synthetic values only.
 
 ## 1. Validation classifier
 
@@ -15,47 +14,124 @@ The only admission rule for any access token, whether stored, exchanged, refresh
 for sign-in (D3 GET `/oauth2/validate`). The `expires_in` and `scope` fields of token responses are ignored.
 Inputs are the response, the receipt UTC and an expectation:
 
-- `client_id`: the application's (during setup, the submitted one).
+- `client_id`: the application's (in setup, the submitted one).
 - `user_id`: one of
   - *stored*: equal to the grant's;
-  - *any*: a non-null string of 1–256 bytes (link, sign-in);
+  - *any*: a non-null String of 1–256 bytes (link, sign-in);
   - *null*: the app token, which also needs a null `login`.
-- `scopes`: either an exact set (sorted, unique, each 1–128 bytes, at most 64), or *ignored* for the app token.
-  Kind `02` stores no scopes, no scope is requested, and D3 states nothing about app-token scopes.
+- `scopes`: an exact set (sorted, unique, each 1–128 bytes, at most 64), or *ignored* for the app token (kind
+  `02` stores none, none are requested, and D3 states none).
 
-Results:
+Evaluate in this order; the first failure decides:
 
-- **`valid`**: all of the following hold:
-  - HTTP 200 with a JSON object body;
-  - `client_id` (String) equals the expectation;
-  - `user_id` and `login` (String or null) match it, and a user token's `login` is 1–256 bytes;
-  - `scopes` (String[]), when compared, equals the set (a duplicate is a mismatch);
-  - `expires_in` (D3 "Int") is a JSON integer without fraction, exponent or sign, with 1 ≤ n ≤ 2147483647;
-  - the receipt UTC is known;
-  - `expires_utc_ms = receipt_utc_ms + 1000·n` computes in checked unsigned 64-bit arithmetic.
-- **`invalid`**: HTTP 401 (D3).
-- **`mismatch`**: any other HTTP 200, including a wrong type, range, overflow or field value.
-- **`unavailable`**: a `TransportFailure`, any other status, or an unknown receipt UTC (the expiry cannot be
-  established).
+1. **Status.** A `TransportFailure` is `unavailable{transport}`. HTTP 401 is `invalid` (D3). Any status other
+   than 200 is `unavailable{status}`.
+2. **Body.** A JSON object, then the fields in the order `client_id`, `user_id`, `login`, `scopes`, `expires_in`.
+   - Each field needs its D3 type (String, String or null, String[], Int).
+   - Each value must match the expectation. A user token's `login` must be 1–256 bytes, and a duplicate scope is
+     a failure.
+   - `expires_in` must be a JSON integer without fraction, exponent or sign, with 1 ≤ n ≤ 2147483647 (a local
+     rule; D3 says "Int", in seconds).
+   - The first failure is `mismatch{field}`.
+3. **Clock.** An unknown receipt UTC is `unavailable{clock}`.
+4. **Expiry.** Compute `expires_utc_ms = receipt_utc_ms + 1000·n` in checked unsigned 64-bit arithmetic; an
+   overflow is `mismatch{expires_in}`.
+5. **Otherwise `valid`.** The new expiry becomes the generation's *confirmed expiry*.
 
 ## 2. Owners, states and leasing
 
-- **Owners:** broadcaster, bot, and the app token (`TokenOwner` nullopt).
-- **States:** `absent`, `healthy`, `unverified`, `uncertain` and `reauthorization_required`. The app token never
-  enters `reauthorization_required`; it renews instead.
-- **Leasable** means `healthy` or `unverified`, with generation g current and not ended. For a grant, the
-  requested scopes must also be ⊆ granted.
-- **`ended(owner, g)`** fires on every exit from leasable and is final: g is never leased again in this process.
-  `lease_current(owner, g)` is true exactly while g is leasable.
-- TWITCH-002, TWITCH-003, TWITCH-004 and every app-token consumer must end each session using g on either signal
-  (D3 "end all sessions that use the token").
-- **Waiting.** While an owner's refresh or renewal is in flight, acquisitions for it wait for the result (D4:
-  refresh in one thread). They receive the new generation, g when it stays leasable, or `grant_unavailable`.
-- **Rejected.** Persisted reason `rejected` means Twitch refused the token (a validate 401 followed by a refresh
-  401) or a validation returned a 200 that does not match the stored grant. Operator text says "Twitch did not
-  confirm this authorization", not "Twitch rejected it".
+- **Owners and states.** The owners are the broadcaster, the bot and the app token (`TokenOwner` nullopt). The
+  states are `absent`, `healthy`, `unverified`, `uncertain` and `reauthorization_required`. The app token never
+  needs reauthorization; it renews.
+- **Leasable.** An owner is leasable at generation g when all of these hold:
+  1. its state is `healthy` or `unverified`;
+  2. g is its current generation and g has not ended;
+  3. the current UTC is known and earlier than g's confirmed expiry;
+  4. for a grant, the requested scopes are ⊆ granted;
+  5. for the app token, the application record is confirmed and its record's `client_id` equals the
+     application's.
+- **`lease_current(owner, g)`** is true exactly while g is leasable.
+- **`ended(owner, g)`** fires on every exit from leasable and is final. Each owner keeps the highest ended
+  generation for the life of the process. A record at or below it is never leasable after any reload or
+  validation; it can at most be `uncertain`. Leasing resumes only at a newer generation from a confirmed refresh,
+  renewal or link. For a grant, `maintain` then refreshes (§5); for the app token, it renews.
+- **Expiry cutoff.** When the known current UTC reaches g's confirmed expiry, emit `ended(g)` and make the owner
+  `uncertain`; it then refreshes or renews, except a rotation-unconfirmed grant (§3), which needs reauthorization.
+  If the current UTC becomes unknown, the same happens: `ended(g)` and `uncertain`, with recovery once the clock
+  is known.
+- **Consumers.** TWITCH-002, TWITCH-003, TWITCH-004 and every app-token consumer must end each session using g on
+  `ended` or on a false `lease_current` (D3 "end all sessions that use the token").
+- **Waiting.** While an owner's flow is in flight, acquisitions for it wait. When the flow resolves they receive
+  the new generation if one committed, otherwise g if g is still leasable, otherwise `grant_unavailable`.
+- **`rejected`** (persisted reason `01`) means one of three things:
+  - Twitch refused the token with a documented status (refresh 401 from any trigger);
+  - a validation is `invalid` with no successful refresh;
+  - a validation returned a 200 that does not match the stored grant.
 
-## 3. Load and periodic validation
+  Operator text: "Twitch did not confirm this authorization".
+
+## 3. Setup and application changes
+
+- **Callback URL.** `guidance` echoes the configured `installation_callback_url` byte for byte. Without one,
+  `submit_application`, `begin_authorization` and `begin_sign_in` refuse `callback_unconfigured`. D1 states no
+  redirect-URL rules, so none are checked.
+- **Production sign-in.** `guidance` reports `unavailable_until_live_check` with a visible reason. No sign-in link
+  is offered, and local login stays available (l.339, 333.16).
+- **Single flow.** A management flow runs only while no write is held (§6) and no other flow is in flight;
+  otherwise it refuses `store_failed`.
+
+**First setup.**
+1. Request client credentials with the submitted pair (D2).
+2. Validate the token, expecting the submitted `client_id`, null user and login.
+3. Stage one writer unit: the application record (`01` validated) and the app-token record (generation 1),
+   both guarded as missing.
+4. Once confirmed: `validated`, and the app token is leasable.
+
+Failure mapping, with nothing stored:
+
+| Failure | Refusal |
+| --- | --- |
+| `TransportFailure` | `transport` |
+| an undocumented status, or `invalid` | `provider_unclassified` |
+| `mismatch{client_id}` | `client_mismatch` |
+| any other `mismatch` | `provider_unclassified` |
+| `unavailable{clock}` | `clock_unavailable` |
+
+An unconfirmed unit is held (§6). Until it is reconciled, the application is `unverified`: no lease, and the
+`begin_*` calls refuse `application_missing`.
+
+**Same client ID, new secret** (333.6 as clarified by 333.20).
+1. Validate the new pair as in setup.
+2. Stage one unit: the application record and the renewed app token. The old app token ends on entry.
+3. Once confirmed, validate each leasable grant at once:
+
+| Result | Then |
+| --- | --- |
+| `valid` | unchanged |
+| `mismatch` | `ended(g)`, `03`{rejected} at g + 1 |
+| `invalid` (401) | `ended(g)`, then exactly one refresh under the new secret (§5; a first refresh, not a 333.5 retry). A confirmed, validated new pair → `healthy` g + 1. Any other result that reached Twitch → `03`{rejected} for 401, else `03`{refresh_uncertain}. `not_sent` reached no one and is retried |
+| `unavailable` | unchanged and still leasable until the confirmed expiry (§2), but marked *rotation-unconfirmed* |
+
+A later `valid` validation clears the mark; `invalid` follows the row above. At the expiry, a rotation-
+unconfirmed grant becomes `03`{application_changed} at g + 1 (no refresh). After a rotation, the app token at
+expiry makes a fresh client-credentials attempt; a failure means `unavailable` (§5). Nothing returns to
+`healthy` without a confirmed Twitch response.
+
+**Different client ID.**
+1. Validate the new pair.
+2. On entry, emit `ended` for each leasable grant and for the old app token; those owners are `uncertain`.
+3. Stage one unit, guarded by the exact current bytes of all four slots:
+   - the new application record;
+   - the new app token at generation + 1;
+   - each grant in `02` → `03`{application_changed} at g + 1.
+4. Grants in `01` or `03`, and missing ones, are not written: absent stays absent.
+5. Once confirmed, the new app token is leasable.
+
+An unconfirmed unit is held (§6) with nothing leased. A later return to the old client ID revives nothing,
+because the grants stay `03`. As a defence on load, a `02` grant or app token whose `client_id` differs from
+the stored application's is treated as `03`{application_changed} or renewed.
+
+## 4. Load and validation
 
 At `start()` every loaded owner is `uncertain` (no lease) until it is classified.
 
@@ -63,187 +139,155 @@ At `start()` every loaded owner is `uncertain` (no lease) until it is classified
 | --- | --- |
 | missing, or grant `01` | `absent` |
 | grant `03` | `reauthorization_required` with its stored reason |
-| grant `04` | `uncertain`; stage `03`{refresh_uncertain} at g + 1. Once confirmed, `reauthorization_required{refresh_uncertain}`; an unconfirmed rewrite follows §6 |
-| grant `02` with `client_id` ≠ the application's | stage `03`{application_changed} at g + 1 |
-| grant `02` | validate. `valid` → `healthy` (with the expiry within margin, refresh first); `invalid` → refresh (401 trigger); `mismatch` → `03`{rejected} at g + 1; `unavailable` → stays `uncertain`, retried by `maintain` |
-| app token, `client_id` ≠ the application's | renew |
+| grant `04` | `uncertain`; stage `03`{refresh_uncertain} at g + 1 (V11). Once confirmed, `reauthorization_required{refresh_uncertain}`; an unconfirmed rewrite follows §6 |
+| grant `02` | validate. `valid` → `healthy`; `invalid` → refresh (401 trigger); `mismatch` → `03`{rejected} at g + 1; `unavailable` → stays `uncertain`, retried by `maintain` |
 | app token | validate. `valid` → `healthy`; `invalid` or `mismatch` → renew; `unavailable` → stays `uncertain`, retried |
 
-Hourly (D3), for each leasable owner:
+Validation runs at `start()`, hourly for each leasable owner (D3), and at once on `report_rejected(owner, g)`
+for the current g (a stale g is ignored):
 
-| Result | Grant | App token |
+| Result | Hourly | After `report_rejected` (a consumer saw a 401) |
 | --- | --- | --- |
-| `valid` | `healthy` | `healthy` |
-| `invalid` | `ended(g)`, `uncertain`, refresh (401 trigger) | `ended(g)`, `uncertain`, renew |
-| `mismatch` | `ended(g)`, `03`{rejected} at g + 1; the token is revoked best-effort | `ended(g)`, `uncertain`, renew |
-| `unavailable`, an hour after the last `valid` | `unverified`, still leasable, no `ended` | the same |
+| `valid` | `healthy` | unchanged |
+| `invalid` | `ended(g)`, `uncertain`; grant refresh (401 trigger) or app renewal | the same |
+| `mismatch` | `ended(g)`; grant: revoke best-effort and `03`{rejected} at g + 1; app token: renew | the same |
+| `unavailable` | `unverified`; still leasable until the confirmed expiry (§2) | `ended(g)`, `uncertain`; grant refresh (401 trigger) or app renewal |
 
-`report_rejected(owner, g)` for the current g runs this validation at once; a stale g is ignored. An expiry
-within 300000 ms starts a refresh (margin trigger) for a grant, or a renewal for the app token.
+A confirmed expiry within 300000 ms starts a refresh (margin trigger) for a grant, or a renewal for the app
+token.
 
-## 4. Grant refresh
+## 5. Grant refresh and app-token renewal
 
-1. **Marker.** Stage `04` at g, expecting the exact current `02` bytes.
+1. **Marker.** Stage `04` at g, guarded by the exact current `02` bytes.
    - A known failure leaves everything unchanged; `maintain` retries.
-   - An unknown outcome makes the role `uncertain` (with `ended(g)`). The reload then shows `02`@g or `04`@g;
-     either way no refresh request was sent, so the refresh proceeds once the marker is confirmed.
-2. **Send** the URL-encoded refresh token (D4). Then:
+   - An unknown outcome emits `ended(g)` and makes the role `uncertain`. The reload then shows `02`@g or `04`@g.
+     Either way no request was sent, so the flow re-ensures the marker and continues.
+2. **Send** the URL-encoded refresh token once (D4). The live marker's token is sent this one time; a `04` found
+   on load is never sent (records file). Then:
 
 | Result | Then |
 | --- | --- |
-| 200 with an access token and a refresh token, each 1–4096 bytes | validate the new access token (expecting the stored `user_id` and scopes). `valid` → hold `02` at g + 1 and stage it, expecting `04`@g; confirmed → `healthy` g + 1, `ended(g)` for a margin trigger. Any other result → revoke the new access token best-effort, then `03`{refresh_uncertain} at g + 1 |
-| 401 (D4 "no longer valid") | `03`{rejected} at g + 1 |
-| `not_sent` | stage `02` at g, expecting `04`@g (the marker is cleared, generation kept). Margin trigger: the role and g are unchanged and stay leasable. 401 trigger: stays `uncertain` (g already ended). `maintain` retries |
-| `outcome_unknown`, any other status (including 400, which D4 shows only as a body), or an incomplete 200 | `03`{refresh_uncertain} at g + 1 (333.5) |
+| 200 with an access token and a refresh token, each 1–4096 bytes | validate the new access token (expecting the stored `user_id` and scopes). `valid` → stage `02` at g + 1, guarded by `04`@g; once confirmed, `healthy` g + 1 and `ended(g)` if g was still leasable. Any other result → discard the new tokens, `03`{refresh_uncertain} at g + 1, then revoke the new access token best-effort (§6 cleanup) |
+| 401 (D4) | `03`{rejected} at g + 1 |
+| `not_sent` | stage `02` at g, guarded by `04`@g (the marker is cleared, generation kept). If g has not ended (margin trigger, marker known), g stays leasable and waiters get g. Otherwise the role stays `uncertain`, waiters get `grant_unavailable`, and `maintain` retries for g + 1 |
+| `outcome_unknown`, any other status (including HTTP 400, which D4 shows only as a body), or an incomplete 200 | `03`{refresh_uncertain} at g + 1 (333.5) |
 
-- During a margin refresh, g stays leasable until the refresh resolves, and waiting acquisitions get g + 1 or g.
-  During a 401-trigger refresh, g is already ended, and waiting acquisitions get g + 1 or `grant_unavailable`.
-- The refresh token sent next is the one in the committed current `02` record, even when its bytes equal the
-  previous one (D4 says it "may change"). A refresh token whose attempt ended other than `not_sent` is never sent
-  again. A loaded `04`'s tokens are never sent to any endpoint.
+- **No resend.** The refresh token of an attempt whose result is not `not_sent` is never sent again.
+- **Next token.** The refresh token in a confirmed replacement record is the one to send next, even when its bytes
+  equal the previous token (D4 says it "may change").
+- **Margin waits.** During a margin refresh, g stays leasable unless it ended or expired.
 
-**App-token renewal.** POST client credentials (D2), then validate the new token (§1, app expectation). On
-`valid`, stage kind `02` at g + 1, expecting the exact current record or its absence. Once confirmed, the new
-token is `healthy` g + 1, with `ended(g)` for the previous one. Any failure keeps the previous token where it is
-still leasable (a margin renewal); otherwise the app token is `uncertain` and the application `unverified`.
-`maintain` retries. Client credentials consumes no single-use credential, so a later renewal may resend it.
+**App-token renewal.** POST client credentials (D2), then validate the new token (app expectation). On `valid`,
+stage kind `02` at g + 1, guarded by the exact current record (or its absence) and by the application record.
+Once confirmed, the new token is leasable, with `ended(g)` for the previous one if it was still leasable. On any
+failure, the previous token stays leasable until its confirmed expiry (§2); otherwise the app token is
+`uncertain` and the application `unverified`. `maintain` retries; client credentials consumes no single-use
+credential.
 
-## 5. Application changes
+## 6. Writes, reconciliation and token cleanup
 
-**Different client ID.**
-1. Validate the new pair (client credentials, then §1).
-2. For each role in `02`: `ended(g)`, `uncertain`, then stage `03`{application_changed} at g + 1.
-3. Roles in `01`, `03` or `04`, and missing roles, are not written. Absent stays absent.
-4. Only after every such write is confirmed, stage the application record, then the app-token record.
+- **One unit.** A write is `GrantStore::stage(guards, writes)` in one writer unit. It loads every guarded slot and
+  compares its exact stored plaintext with the guard (exact bytes or missing; a generation alone does not
+  distinguish `02` from `04` at g). Only if all match does it `stage_put` every write. Any difference is
+  `stale`, and nothing is written.
+- **Guards** always cover the target slots.
+  - A link or replace also guards the application record (its `client_id` binding) and the other role's record
+    (the identity check, §7).
+  - A renewal guards the application record.
+- **Outcomes.**
+  - Confirmed → the target states.
+  - `stale` → drop the candidate and reload.
+  - Known rollback → as "stored = guards" below.
+  - Unknown (`store_failed` to the caller) → the affected owners are `uncertain` (with `ended(g)` if they were
+    leasable). The unit is held, and the next turn reloads.
+- **Reload of a held unit.**
+  - **Every slot shows its write:** committed; apply the target states.
+  - **Every slot shows its guard:** not committed.
+    - A management unit re-checks `AuthorityPort` for its principal, and re-evaluates the application binding and
+      the other role's identity check against the reloaded records. Then it re-stages with the same guards. If
+      any check fails, it drops the unit.
+    - A service unit (refresh result, `03`, the `04` rewrite, `application_changed`, app token) re-stages.
+  - **Anything else:** superseded; drop the unit.
+- **Dropping a unit** never lets an ended generation lease again (§2).
+- **Restart.** Held units live in memory; a restart drops them, and the stored records then apply (§4).
+- **Token cleanup.** A token obtained but not installed is revoked best-effort only once no stored record holds
+  it:
+  - a refusal before any staging;
+  - or a reload proves its unit uncommitted and the unit is then dropped;
+  - or the unit was superseded and the reloaded records do not contain it.
 
-A stop between steps leaves the old application and `03` grants (fail-closed; the operator resubmits). A later
-return to the old client ID does not revive a `03` grant; it needs reauthorization. As a defence on load, a
-`02` grant whose `client_id` differs from the stored application's becomes `03`{application_changed}.
-
-**Same client ID, new secret** (333.6). Validate the new pair, stage the application, renew the app token, then
-validate each leasable grant at once:
-
-| Result | Then |
-| --- | --- |
-| `valid` | unchanged |
-| `invalid` | `ended(g)`, refresh with the new secret (§4) |
-| `mismatch` | `ended(g)`, `03`{rejected} |
-| `unavailable` | unchanged; the hourly rule applies |
-
-**Unconfirmed application write.** The application is `unverified`, so `begin_authorization` refuses
-`application_missing` and the app token is not leased. Grant refreshes keep using the stored secret until the
-write is reconciled (§6).
-
-## 6. Writes and reconciliation
-
-- **One unit.** Every write is `GrantStore::stage(slot, expected, candidate)` in one writer unit: load, compare
-  the exact stored plaintext with `expected` (exact bytes or missing; a generation alone does not distinguish
-  `02` from `04` at g), then `stage_put(candidate)`. A difference is `stale`, and nothing is written.
-- **Outcomes.** Confirmed → the target state. `stale` → drop the candidate and reload. Known rollback → as
-  "stored = expected" below. Unknown → the owner is `uncertain` (`ended(g)` if it was leasable), the candidate is
-  held, and the next turn reloads.
-- **Reload of a held candidate:**
-  - **stored = candidate:** committed, so apply the target state.
-  - **stored = expected:** not committed. A management write (configure, link, replace, disconnect) re-checks
-    `AuthorityPort` for its principal before re-staging; if no qualifying decision is returned, it drops the
-    candidate, revokes a held unlinked token best-effort, and applies the load rules. A service write (refresh
-    result, `03`, the `04` rewrite, `application_changed`, app token) re-stages.
-  - **stored = anything else:** drop the candidate (revoking a held unlinked token best-effort) and apply the
-    load rules.
-- **Restart.** Held candidates live in memory; a restart drops them, and the stored record then applies.
-- **Audit.** It is emitted only after a confirmed management write (PR body §2).
+  Never while its unit's outcome is unknown.
+- **Audit** is emitted only after a confirmed management unit (PR body §2).
 
 ## 7. Attempts and callbacks
 
 - **Attempts** live in memory. There is at most one per role (a new `begin_authorization` supersedes it) and at
   most 32 sign-in attempts (a 33rd refuses `resource_limit`).
 - **TTL** is 600000 ms elapsed (333.8); an unknown elapsed time expires the attempt.
-- **State** is 32 random bytes, base64url, single-use. An attempt records its kind, and for a grant also its
-  `principal_ref`, operation, role and requested `ScopeSet`.
+- **State** is 32 random bytes, base64url, single-use.
+- **Recorded data.** An attempt records its kind and the exact `redirect_uri` it sent. A grant attempt also
+  records its `principal_ref`, operation, role and requested `ScopeSet`.
 - **Binding.** Sign-in attempts are bound to the browser binding (login CSRF). Grant attempts are not, because
   the system browser opened from the desktop holds no application session (l.484). Remaining risk: a leaked
   authorize URL can link an attacker's account while the role is absent or under `replace_account`. The linked
-  login is shown, and the symmetric checks apply.
+  login is shown, and the identity checks apply.
+
+Authorize URLs are defined in the PR body §3.
 
 `complete_callback` runs in this order:
 1. bounds;
 2. parse (`code`, `scope`, `state`, `error`, `error_description`);
-3. state lookup (`unknown_state`; no exchange, D2);
-4. TTL (`attempt_expired`);
-5. sign-in binding (`binding_mismatch`);
-6. consume the attempt;
-7. `error` (`authorization_not_completed`; uninterpreted, no authority call, no I/O; `authorization_not_completed` also covers a missing `code`);
+3. a missing `state` parameter, or one matching no pending attempt → `unknown_state`, nothing consumed, no exchange (D2);
+4. consume the matched attempt (whatever follows);
+5. TTL (`attempt_expired`);
+6. sign-in binding (`binding_mismatch`);
+7. `error` or a missing `code` → `authorization_not_completed` (uninterpreted; no authority call, no I/O);
 8. branch by kind.
 
-- **Grant attempt.**
-  - `AuthorityPort` for the recorded principal, operation and role; no qualifying decision → `denied`, no exchange.
-  - Exchange with the secret, then validate, expecting the application's `client_id`, *any* `user_id` and the
-    recorded `ScopeSet`.
-  - Result mapping: `invalid` → `provider_unclassified`; `unavailable` → `transport` (or `provider_unclassified`
-    for an undocumented status); `mismatch` → `client_mismatch`, `scope_mismatch` or `provider_unclassified` by
-    the first failing field.
-  - For `link`, an existing grant's `user_id` must be unchanged (`account_changed`).
-  - The `user_id` must differ from the other role's stored `user_id` in `02`, `03` or `04` (`bot_is_broadcaster`,
-    l.381, 333.4).
-  - `AuthorityPort` again, then stage the management write. `healthy` g + 1 only once confirmed, and the result
-    shows the linked `login`.
-  - Any refusal after the exchange revokes the obtained token best-effort.
-- **Sign-in attempt.** No `AuthorityPort` call: sign-in is not a management operation, and ACCESS-004 decides
-  what a verified identity may do.
-  - Exchange, then validate, expecting the application's `client_id`, *any* `user_id` and the empty scope set.
-    Mapping as for grants.
-  - Return `{user_id, login}`, revoke best-effort (the identity is returned regardless; the revoke result is not
-    reported), stage nothing.
-  - A response without an access token, including one with only an ID token, is `provider_unclassified` (333.14).
+Every exchange sends the attempt's recorded `redirect_uri` (D2). Validation results map to refusals as follows:
 
-**Authorize URLs.**
-- Grants carry exactly `client_id`, `force_verify=true`, `redirect_uri`, `response_type=code`, `scope` (space-delimited and URL-encoded; present and empty for a role without registered scopes) and `state` (D2; 333.3, 333.16).
-- Sign-in carries exactly `client_id`, `redirect_uri`, `response_type=code`, an empty `scope=` and `state`; whether Twitch accepts the empty scope is unknown and is verified at G-3.
-- Production sign-in is `unavailable_until_live_check`: `begin_sign_in` refuses `sign_in_unavailable` (333.16).
+| Result | Refusal |
+| --- | --- |
+| `invalid` | `provider_unclassified` |
+| `unavailable{transport}` | `transport` |
+| `unavailable{status}` | `provider_unclassified` |
+| `unavailable{clock}` | `clock_unavailable` |
+| `mismatch{client_id}` | `client_mismatch` |
+| `mismatch{scopes}` | `scope_mismatch` |
+| other `mismatch` | `provider_unclassified` |
+
+- **Grant attempt.**
+  1. `AuthorityPort` for the recorded principal, operation and role; no qualifying decision → `denied`, no
+     exchange.
+  2. Exchange, then validate, expecting the application's `client_id`, *any* `user_id` and the recorded `ScopeSet`.
+  3. For `link`, an existing grant's `user_id` must be unchanged (`account_changed`).
+  4. The `user_id` must differ from the other role's stored `user_id` in `02`, `03` or `04` (`bot_is_broadcaster`,
+     l.381, 333.4).
+  5. `AuthorityPort` again, then stage the unit (§6). The result is `healthy` g + 1 once confirmed, with the
+     linked `login`.
+- **Sign-in attempt.**
+  1. No `AuthorityPort` call: sign-in is not a management operation, and ACCESS-004 decides what a verified
+     identity may do.
+  2. Exchange, then validate, expecting the application's `client_id`, *any* `user_id` and the empty scope set.
+  3. Return `{user_id, login}`, then revoke best-effort. The identity is returned regardless, the revoke result is
+     not reported, and nothing is staged.
+  4. A response without an access token, including one with only an ID token, is `provider_unclassified` (333.14).
 
 ## 8. Disconnect
 
-1. `AuthorityPort` (`denied` on failure).
-2. If the record is `02`, hold its access token in memory; for a role holding a refreshed candidate, hold the
-   candidate's new token. `ended(g)`; the role is `uncertain`.
-3. Stage `01` at g + 1, expecting the current exact bytes. This makes absence durable before any provider call.
+1. `AuthorityPort`; `denied` on failure.
+2. If the record is `02`, hold its access token in memory. Emit `ended(g)`; the role is `uncertain`.
+3. Stage `01` at g + 1, guarded by the current exact bytes. Absence is durable before any provider call.
 4. Once confirmed: `absent`, audit, then revoke the held token (D5). Map 200 → `confirmed`, 400 → `token_invalid`,
    404 → `client_unknown`, otherwise `unconfirmed`; no held token → `not_attempted`.
-5. The refresh-token effect is always `unconfirmed` (D5 states none). The UI tells the streamer to remove the
-   app's access on Twitch.
+5. The refresh-token effect is always `unconfirmed`: neither D3 nor D5 states one. The UI tells the streamer to
+   remove the app's access on Twitch.
 
-- **Unconfirmed absence write.** No revoke is sent, `store_failed` is returned, and §6 applies, with authority
-  re-checked before each re-stage.
-- **Stop after the commit, before the revoke.** The role is `absent` after restart and its tokens are erased. The
-  access token stays valid at Twitch until it expires or the streamer removes the app's access; the refresh-token
-  effect is unknown.
-- A revoked access token is invalid (D3: "the token was revoked").
-
-## 9. API-005 projection
-
-- **`installation`:** `validated` → `validated`; `absent` → `missing`; `unverified` → `unknown`.
-  `ApplicationState::validated` requires a confirmed application record and a leasable app token.
-- **`account_consent`:** `healthy`/`unverified` → `granted` (a non-empty `missing` set does not change it);
-  `absent`/`reauthorization_required` → `missing`; `uncertain` → `unknown`.
-- **`connection` and `gap`:** `unknown` (TWITCH-005).
-- **Features:** `application_registration` and `browser_link` → `supported`; `public_client_setup` → `unsupported`;
-  all others are omitted.
-
-## 10. Work budget
-
-- **Deadline:** 10000 ms per HTTP request.
-- **Requests per flow:**
-
-  | Flow | At most |
-  | --- | --- |
-  | callback (exchange, validate, revoke) | 3 |
-  | sign-in | 3 |
-  | grant refresh (refresh, validate, revoke) | 3 |
-  | app-token renewal | 2 |
-  | configure (client credentials, validate) | 2 |
-  | disconnect | 1 |
-  | hourly or `report_rejected` validation | 1 |
-
-- **Queued work.** Configure queues one revalidation item per leasable grant. `maintain` runs at most one flow per
-  owner per turn, and repeated triggers for an owner coalesce into one pending item. Queued work is therefore
-  bounded by the three owners.
+- **Unconfirmed unit.** No revoke is sent and `store_failed` is returned. The unit is held (§6) with authority
+  re-checked.
+  - If it later proves committed, the held token is revoked then, and the result is not reported.
+  - If it is dropped, nothing is revoked, because the stored record still holds the token. The role stays
+    `uncertain`, g has ended, and `maintain` refreshes for g + 1.
+- **Stop after the commit, before the revoke.** After restart the role is `absent` and its tokens are erased at
+  rest. This installation sent no revoke request; whether Twitch still accepts the token is unknown. D3 says a
+  token "can" become invalid for reasons other than expiry.
