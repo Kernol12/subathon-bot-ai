@@ -377,9 +377,9 @@ and providers — default restored" and "Codex model") wherever they differ from
   checkpoint if its conditions are met. Otherwise apply the checkpoint's standing
   rules and any stop carried forward from the trial. Follow the numbered steps
   below where those rules permit."
-  Also move the sentences of "Refused steps" on a refused review-session build
-  clean into the standing rules, so that the pointer to them in "Temporary
-  files" of the workflow stays valid.
+  Before removing this paragraph, move the review-session build-clean provision
+  into a standing checkpoint section titled "Refused review-session build
+  cleans". Update the workflow and advisor page to point to that section.
   Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
