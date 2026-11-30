@@ -786,19 +786,23 @@ std::map<QString, SqlRows> dump(const DisposableFile &file) {
         {"sqlite_schema",
          read_stopped(file, "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
                       512)}};
-    // Rows sorted by their typed cell bytes: a stable order without a rowid or ORDER BY.
+    // I872T-9: each row becomes one exact key, a NULL marker or its type, then its bytes, per
+    // cell; NULL versus '' and integer versus real differ. Keys sorted: a stable order.
     const auto key = [](const SqlRow &row) {
         QByteArray bytes;
         for (const auto &cell : row)
-            bytes += QByteArray(cell.typeName() ? cell.typeName() : "null") + ':' +
+            bytes += QByteArray(cell.isNull() ? "NULL" : cell.typeName()) + ':' +
                      cell.toByteArray().toHex() + ';';
         return bytes;
     };
     for (const auto &row :
          read_stopped(file, "SELECT name FROM sqlite_schema WHERE type='table'", 512)) {
-        auto rows = read_stopped(file, "SELECT * FROM \"" + row[0].toString() + "\"", 4096);
-        std::ranges::sort(rows, {}, key);
-        out[row[0].toString()] = rows;
+        SqlRows keys;
+        for (const auto &cells :
+             read_stopped(file, "SELECT * FROM \"" + row[0].toString() + "\"", 4096))
+            keys.append(SqlRow{key(cells)});
+        std::ranges::sort(keys, {}, [](const SqlRow &k) { return k[0].toByteArray(); });
+        out[row[0].toString()] = keys;
     }
     return out;
 }
