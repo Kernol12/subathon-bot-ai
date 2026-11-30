@@ -1,7 +1,7 @@
 # Twitch authorization records (TWA1), revision 1 draft
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333), Tier A, contract stage,
-[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r3, advisor decision 333.15).
+[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r5, advisor decision 333.15).
 This file freezes the persisted bytes of the Twitch authorization records. They are stored as values of the
 [provider credential repository](server-credential-storage-v1.md) (#270), which encrypts each value and
 owns scope, key and record framing. The PR body owns the service behaviour that writes these records.
@@ -32,6 +32,7 @@ is at most `n`. Each value starts with ASCII `TWA` and the version byte `01`, th
 
 Grant tags: role `01` broadcaster, `02` bot. State `01` absent, `02` active, `03` reauthorization required,
 `04` refresh in flight. Reason `00` none, `01` rejected, `02` application changed, `03` refresh uncertain.
+`01` rejected means Twitch refused the token, or a validation returned a 200 that does not match the stored grant.
 All maxima are below #270's 65536-byte value bound.
 
 ## Grant rules
@@ -45,11 +46,14 @@ All maxima are below #270's 65536-byte value bound.
 
 - Scopes are sorted by unsigned bytewise comparison, and duplicates are not allowed.
 - State `04` is the write-ahead marker of a refresh. It carries the generation and tokens of the `02` record it
-  replaces. A loaded `04` record is reported as `reauthorization_required{refresh_uncertain}`, and its tokens
-  are never leased or sent to any Twitch endpoint again (no refresh, validation or revocation). On load the
-  service rewrites it to state `03`, reason `03`, at generation + 1, which erases the tokens at rest. Until
-  that write is confirmed, the role stays `uncertain` and the write is retried. A disconnect of a `04` or
-  `03` record sends no revocation.
+  replaces. Its tokens are never leased or sent to any Twitch endpoint again (no refresh, validation or
+  revocation). On load the role is `uncertain`, and the service rewrites the record to state `03`, reason `03`,
+  at generation + 1, which erases the tokens at rest (V11). Once that write is confirmed, the role reports
+  `reauthorization_required{refresh_uncertain}`. Until then it stays `uncertain` and the write is retried. A
+  disconnect of a `04` or `03` record sends no revocation.
+- Every write compares the exact stored plaintext with the expected record before replacing it, in one writer
+  unit ([state contract](twitch-authorization-state-v1.md) §6). A generation alone does not distinguish `02` from
+  `04` at g.
 - In state `02`, `expires_utc_ms` 0 means unknown, which requires a validation before any lease.
 
 ## Generation rules
@@ -99,6 +103,7 @@ Refusal vectors, each derived from one accepted vector by a single change:
 | V7 | V1 plus one trailing `00` byte; V1 without its last byte | each refused |
 | V8 | V3 with access token `0001 41`; V4 with reason `01` | each refused |
 | V9 | V4 with version byte `02`; V4 with state `05` | each refused |
-| V10 | V4 with state `04` | accepted; the service reports `reauthorization_required{refresh_uncertain}` |
+| V10 | V4 with state `04` | accepted; the role is `uncertain` until V11 is confirmed, then `reauthorization_required{refresh_uncertain}` |
+| V11 | the canonical rewrite of V10: state `03`, reason `03`, generation 2, identities kept, tokens and scopes empty, expiry 0 (52 bytes): `54574101 03 01 03 03 0000000000000002 0005 6369642d41 0005 752d313030 0006 636173746572 0000 0000 0000000000000000 0000` | accepted |
 
-The codec test asserts V1–V4 byte for byte in both directions, V5–V9 as refusals, and V10 as accepted.
+The codec test asserts V1–V4 byte for byte in both directions, V5–V9 as refusals, and V10 and V11 as accepted (V11 byte for byte).
