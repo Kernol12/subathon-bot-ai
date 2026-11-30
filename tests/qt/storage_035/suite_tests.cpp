@@ -2,9 +2,10 @@
 // STORAGE-035 (#943) tests PR A, contract r5 (docs/contracts/sqlite-successor-catalog-v1.md):
 // the production-list rows of §10 through the testing friend (E00, E01, E06-E09, E14 and E16
 // production parts, E20, E26, E27, E33, E34, E38, E40's skipped branch). Fixture rows: PR B.
-// Intended red: each row reaching the seam fails at its stub (successor_stub.cpp); E16, E26
-// and the v1-v22 preflight control pass on main and pin shipped behaviour. Expected figures
-// come from the author's script over the shipped literals (B5), never from a run.
+// The rows run against the real seam (sqlite_successor_catalog.cpp and the production leaf
+// sqlite_successor_entries.cpp); the implementation adds 943.9's direct real-preflight row.
+// E16, E26 and the v1-v22 preflight control pin shipped behaviour. Expected figures come
+// from the author's script over the shipped literals (B5), never from a run.
 #include "fake_ops02_update_hold.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"

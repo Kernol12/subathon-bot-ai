@@ -3,7 +3,7 @@
 // list (N = 25) in server_storage_035_fixture: E10-E13, E14/E16 (fixture parts), E15, E17,
 // E18, E19, E21-E25, E28, E29, E31, E35, E39 and E40's reopen branch. Stores at v24-v26 are
 // written outside the writer, so setup needs no successor code.
-// Intended red: each row's first stop is the successor admission or compile stub. Expected
+// The rows run through the real successor admission and the writer lifecycle. Expected
 // figures come from contract r5 and derive_b.py's per-head schedules (B5), never from a run.
 #include "contribution_review_writer_access.hpp"
 #include "fake_ops02_update_hold.hpp"
