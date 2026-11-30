@@ -58,8 +58,7 @@ endif()
 option(SUBATHON_BUILD_STORAGE_003_W2_W5 "Build the reviewed STORAGE-032 W2–W4 runner" OFF)
 if(SUBATHON_BUILD_STORAGE_003_W2_W5)
     add_library(subathon_storage_003_w2_w4_owner OBJECT
-        "${PROJECT_SOURCE_DIR}/server/src/sqlite_clock_checkpoint.cpp"
-        w2_w4_owner_arm_stub.cpp)
+        "${PROJECT_SOURCE_DIR}/server/src/sqlite_clock_checkpoint.cpp")
     target_compile_definitions(subathon_storage_003_w2_w4_owner PRIVATE
         SUBATHON_STORAGE_003_CONSTRAINT_TEST_ACCESS SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS)
     target_link_libraries(subathon_storage_003_w2_w4_owner PRIVATE
