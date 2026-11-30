@@ -905,11 +905,11 @@ class Api006PolicyTests final : public QObject {
                    "Old source owns exact pending original");
             const auto original = f.submit(intake::Inspect{QByteArray("H")}, live_source(f));
             require(original.projection.has_value(), "Old original has the retained capture");
-            const auto previous = live_source(f);
-            const auto facts = storage::protected_data(f.store.db);
             auto next = source.scope;
             next.account = "B";
             const auto target = f.enroll(next); // F4: B's read-back head after #815 enrollment
+            const auto previous = live_source(f); // A re-read after enrollment (#815 :42)
+            const auto facts = storage::protected_data(f.store.db);
             intake::Baseline handoff{
                 intake::CutPurpose::new_only_handoff,
                 {{previous.scope, "individual", "main", "overlap", false, "old-primary"},

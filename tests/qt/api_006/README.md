@@ -74,5 +74,8 @@ every submission with `not_implemented`.
   from the test's own inputs (F4). The ACCT-009 award ports are lent to the owner.
 - Setup step 3 (288.10): the award ports are armed for the three intake-path awards (F6),
   and S10 enrolls B through #815 with its own peer adapter and new-side validator (F4,
-  180 B). B's expected cut, before-fence and envelope come from its enrollment readback
-  and the fixture's approved generation; the peer answers only B and keeps its own record.
+  180 B). B is enrolled at gen_B = g4 and A's `previous` is re-read afterwards
+  (`docs/contracts/connector-later-enrollment-v1.md:42`). Enrollment readback supplies B's
+  fence, the fixture's `successors` table supplies B's handoff generation g5, and B's
+  envelope is fixture-owned and empty in S10. The peer answers only B and keeps its own
+  record of the cuts it issued.

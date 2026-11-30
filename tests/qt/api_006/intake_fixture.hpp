@@ -491,8 +491,7 @@ struct Fixture {
     acct_004_award::AwardPorts award;
     std::map<QByteArray, std::unique_ptr<intake::HistoryProfile>> profiles;
     // Owner-approved successor generation for a transition away from each generation.
-    QMap<QByteArray, QByteArray> successors{
-        {"g3", "g4"}, {"g4", "g5"}, {"g0", "gLegacy"}, {"gB0", "g4"}};
+    QMap<QByteArray, QByteArray> successors{{"g3", "g4"}, {"g4", "g5"}, {"g0", "gLegacy"}};
     std::optional<qint64> gap_observed;
     std::optional<intake::Fence> handoff_from;
     quint64 handoff_attempts{};
@@ -890,10 +889,11 @@ struct Fixture {
     void checkpoint(const QList<intake::Item> &claimed = {});
 
     // F4 (175 A L229-237, 180 B): #815 enrolls B after policy 1 as a non-awarding lane on
-    // its own adapter, at the planned generation of the handoff. Returns B's read-back head.
+    // its own adapter at gen_B = g4. Returns B's read-back head (its fence for the handoff).
     intake::Selection enroll(const intake::Scope &scope);
 
-    // F6 (175 A L241-256, ACCT-009 section 3): every field is fixed by the test, and the
+    // F6 (175 A L241-256, ACCT-009 section 3): every field is fixed by the test, including
+    // the persisted head token read back now, which binds the policy and clock ports; the
     // clock is ACCT-009's t_award = s0 + 4000 with zero elapsed (award_fixture.hpp:23).
     void arm_award(const intake::Item &input, std::int64_t requested_ms) {
         const auto head = store.db.rows("SELECT token FROM main.subathon_app_head");
@@ -1224,11 +1224,13 @@ inline void Fixture::checkpoint(const QList<intake::Item> &claimed) {
 
 inline intake::Selection Fixture::enroll(const intake::Scope &scope) {
     peer.scope = scope;
-    registry.bind(scope, "g4", &peer);
+    // gen_B = "g4" (connector-later-enrollment-v1.md:42); its planned handoff generation is
+    // the fixture-approved successor of g4 in `successors`, g5.
+    registry.bind(scope, successors.value("g4"), &peer);
     intake::StartupLane lane{{scope, "individual", "main", "overlap", false, {}},
                              "target-lane",
-                             "gB0",
                              "g4",
+                             successors.value("g4"),
                              source.profile,
                              cursor,
                              true};
