@@ -521,7 +521,8 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         "${PROJECT_SOURCE_DIR}/server/src" storage_021)
     set_tests_properties(storage-035.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
-    # The fixture list (N = 25). Only this executable defines the macro (943.2). It compiles
+    # The fixture list (N = 25). Only this executable defines the macro for #943's list (943.2;
+    # K18 lets the rules_007 targets define it for their own list). It compiles
     # the real leaf itself, ahead of the archives, so the production leaf member is never
     # linked (B3, the 943.5 real-leaf link check): no stub, whole-archive or allow-multiple.
     subathon_add_qt_suite(server_storage_035_fixture

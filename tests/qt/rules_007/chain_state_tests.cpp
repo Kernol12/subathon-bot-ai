@@ -366,15 +366,18 @@ class RulesChainState : public QObject {
         const auto old =
             migrate(*s.writer, MigrationMode::inspect, FakeSuccessorCatalog::predecessor());
         QVERIFY(old.reason == MigrationReason::unsupported_version);
-        // R1: a changed vN digest, placed by the fake (T776-17).
+        // R1: a changed vN digest at vN's L2 position, presented to successor recognition on a
+        // stopped copy (776.65; the runner refuses manifests past v22, sqlite_migrations.cpp:620).
         auto changed =
             s.successor.manifest({0,
                                   "rule-chain-state-changed",
                                   {"CREATE TABLE changed(x)"},
                                   {{"table", "changed", "changed", "CREATE TABLE changed(x)"}}});
-        QVERIFY(migrate(*s.writer, MigrationMode::inspect, changed).reason ==
+        s.copy_store(s.path(), s.path() + ".changed");
+        QVERIFY(FakeSuccessorCatalog::recognize(s.path() + ".changed", changed.steps.back()) ==
                 MigrationReason::catalog_mismatch);
-        // R2: one step above the fake's vN, so above the protected v22 prefix.
+        // R2: one step above vN. The runner refuses any manifest longer than 22 steps before SQL
+        // (sqlite_migrations.cpp:622-625), so `changed` (24 steps) is refused already.
         auto above = changed.steps.back();
         above.version += 1;
         above.id = "above-vn";
@@ -997,7 +1000,25 @@ class RulesChainState : public QObject {
         s.run();
         QVERIFY(disposition(s.rows("R"), "O3-R") == OccurrenceDisposition::admitted);
     }
+    void b3SelectsTheRules007FixtureList();
 };
+} // namespace
+
+// B3 witness (K18, V776F-1). It is defined here, after every frozen case, so no frozen line
+// moves. This executable links the real leaf under SUBATHON_SUCCESSOR_FIXTURE_CATALOG, so the
+// selected list is the rules_007 fixture list: one entry, fixture vN at v23 + 1. The empty
+// production list fails it.
+#include "sqlite_successor_catalog.hpp"
+#include "successor/rule_chain_vn_ddl.hpp"
+
+namespace {
+void RulesChainState::b3SelectsTheRules007FixtureList() {
+    namespace sd = subathon::server::detail;
+    const auto &list = sd::sqlite_successor_catalog();
+    QCOMPARE(list.entries.size(), std::size_t{1});
+    QCOMPARE(list.entries.front().version, sd::sqlite_v23_step_data().version + 1);
+    QVERIFY(list.entries.front().id == rules_007_successor::vn_id);
+}
 } // namespace
 
 QTEST_GUILESS_MAIN(RulesChainState)
