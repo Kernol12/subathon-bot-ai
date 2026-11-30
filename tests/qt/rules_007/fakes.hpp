@@ -3,6 +3,7 @@
 // Test-only fakes for the owners RULES-007 consumes. Each is an implementation-stage
 // gate: #943 (successor), #944 and intake (arrivals), #867 and MILE-07 (milestones,
 // reset), the restore owner (marker), and the application owners (actions).
+#include "../storage_035/successor_support.hpp"
 #include "../support/sqlite_test_support.hpp"
 #include "sqlite_successor_catalog.hpp"
 
@@ -16,17 +17,9 @@
 #include <subathon/server/sqlite_migrations.hpp>
 #include <subathon/server/sqlite_milestone_interruption.hpp>
 
-namespace subathon::server::detail::testing {
-// The successor admission's declared testing friend (sqlite_successor_catalog.hpp:58-68), as
-// storage_035/successor_support.hpp defines it for #943's own list.
-class SuccessorAdvanceFixture final {
-  public:
-    static MigrationAdmission enqueue(SqliteWriter &writer, V23Cancellation cancel,
-                                      SqliteMigrationRunner::Completion completion) {
-        return SuccessorAdvanceAccess::enqueue(writer, std::move(cancel), std::move(completion));
-    }
-};
-} // namespace subathon::server::detail::testing
+// The successor admission's declared testing friend (sqlite_successor_catalog.hpp:58-68) is
+// storage_035/successor_support.hpp's: one definition per program, since the STORAGE-036 reader
+// stores (vn_reader_controls.cpp) include it too after #872.
 
 namespace rules_007 {
 namespace sqlite_detail = subathon::server::detail;

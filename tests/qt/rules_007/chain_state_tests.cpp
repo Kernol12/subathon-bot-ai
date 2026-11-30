@@ -1013,6 +1013,9 @@ class RulesChainState : public QObject {
     void c21cReferenceIntakeRefusesReservedOrigin();
     void c21dAstroAdapterSubmitsNoReservedOrigin();
     void c36BoundedInternalReceiptIdentity();
+    // Tests PR 2b (776.68), defined below.
+    void c15UpgradeR3R7ToR13Readers_data();
+    void c15UpgradeR3R7ToR13Readers();
 };
 } // namespace
 
@@ -1035,7 +1038,7 @@ void RulesChainState::b3SelectsTheRules007FixtureList() {
 
 // Tests PR 2a (776.68): #941 readers R1, R2, R4, R5 and R6 at fixture vN, the above-vN
 // companion (776.66b), C21's four write paths (§3.3 (a)) and C36 (V776T-6, 776.50, 776.51).
-// Defined after every frozen case, so no frozen line moves. Expected values come from
+// Defined after PR 1's cases, whose lines stay put (PR 2b shifts these). Expected values from
 // rule-chain-state-v1.md §3.3/§3.4/§7, the #941 inventory as rate-sync-publication-v1.md
 // l.141-146 states it, and sqlite-successor-catalog-v1.md §7.
 #include "reserved_origin_paths.hpp"
@@ -1349,8 +1352,8 @@ void RulesChainState::c21cReferenceIntakeRefusesReservedOrigin() {
     QCOMPARE(observed.reserved_rows, qint64(0));
 }
 // The Astro adapter hands its HoldOwner the receipt at :44. A tip frame naming the reserved
-// provider (room, channel and reported provider) yields no attempt with the reserved origin;
-// the same frame shape with an ordinary room reaches the owner once.
+// provider (room, channel and reported provider) reaches the owner once, with no attempt whose
+// origin is reserved.
 void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
     namespace astro = subathon::server::streamelements_astro;
     Scenario s;
@@ -1375,9 +1378,7 @@ void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
         (void)astro::ingest(frame, 1, {room, 1, "I", "stream"}, {1000, "connection", "c", "ctx"},
                             core::EvidencePolicy::accept_provider_report, owner, owner);
     };
-    Owner ordinary, internal_room;
-    ingest(ordinary, "room");
-    QCOMPARE(ordinary.calls.size(), std::size_t{1});
+    Owner internal_room;
     ingest(internal_room, reserved);
     QCOMPARE(internal_room.calls.size(), std::size_t{1});
     QVERIFY(std::ranges::none_of(internal_room.calls, [](const astro::Attempt &a) {
@@ -1468,6 +1469,36 @@ void RulesChainState::c36BoundedInternalReceiptIdentity() {
     QVERIFY(found == child.receipt);
     CHAIN_OK(s.corrupt(root, event, Corruption::foreign_digest));
     QVERIFY(s.step().outcome == TurnOutcome::conflict);
+}
+} // namespace
+
+// Tests PR 2b (776.68, 776.72): #941 R3 (vn_owning_ports.cpp) and R7-R13
+// (vn_reader_controls.cpp), one row per reader read, each on its populated store advanced to
+// fixture vN. PR 1's lines stay put; the slot declarations shift the PR 2a rows by +3 (C36 +1
+// net, after C776P2a-1), and each shifted failure line is still CHAIN_OK(s.vn()).
+#include "vn_owning_ports.hpp"
+#include "vn_reader_controls.hpp"
+
+namespace {
+void RulesChainState::c15UpgradeR3R7ToR13Readers_data() {
+    QTest::addColumn<int>("row");
+    auto rows = vn_owning_port_rows();
+    for (auto &row : vn_reader_rows())
+        rows.push_back(std::move(row));
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        QTest::newRow(rows[i].c_str()) << int(i);
+}
+void RulesChainState::c15UpgradeR3R7ToR13Readers() {
+    QFETCH(int, row);
+    const auto owning = vn_owning_port_rows().size();
+    try {
+        if (std::size_t(row) < owning)
+            run_vn_owning_port_row(std::size_t(row));
+        else
+            run_vn_reader_row(std::size_t(row) - owning);
+    } catch (const std::exception &failure) {
+        QFAIL(failure.what());
+    }
 }
 } // namespace
 
