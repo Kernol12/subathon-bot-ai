@@ -65,7 +65,7 @@ Host-supplied fields: `current` (the authoritative snapshot and its revision),
 that carries one fails closed-schema validation. The client cannot choose a
 snapshot, access fact, clock step or deficit default.
 
-**Reference bound (advisor 158.9).** There is a conflict between the domain's
+**Reference bound (advisor 158.9, 158.10).** There is a conflict between the domain's
 default `TimerEditorialLimits::reference_bytes` of 4096 (domain l.78–83) and two
 other bounds: the merged edge body of 4096 bytes and the reference JSON scan's
 decoded strings of at most 512 bytes (reference §4 l.219). Wire §4 l.165–168
@@ -73,9 +73,9 @@ forbids narrowing an OperationReference to the correlation limit. The domain
 resolves the conflict through its own configurable bound, without changing any
 merged contract:
 
-- **Route requirement (pinned, within 158.9's ceiling).** A host serving this
-  route composes the timer editorial domain with
-  `TimerEditorialLimits::reference_bytes == 256`, exactly. The domain's limits are
+- **Host gate: `reference_bytes` configured exactly 256 (158.9, 158.10).** A host
+  serving this route composes the timer editorial domain with
+  `TimerEditorialLimits::reference_bytes` configured exactly 256. The domain's limits are
   positive defaults, and every nonnumeric string is within `reference_bytes`
   (domain l.387). So the route's 256-byte bounds on `operation_id`,
   `expected_revision`, the preview revision and `reason` are the same value as the
@@ -177,7 +177,7 @@ facts (ED18, ED42). `example-token` stands for a well-formed account token.
 | T09 | Permission outcome deny, or `facts_unavailable` | 403/not_authorized before any domain evaluation |
 | T10 | No credential | 401 with `WWW-Authenticate: Bearer realm="subathon"` |
 | T11 | Request with an `actor` member | 400/invalid_primitive; actor comes only from the host |
-| T12 | `expected_revision` of 257 bytes (514 hex characters) | 413/resource_limit at the JSON scan; above the pinned `reference_bytes` of 256, refused before the domain (158.9) |
+| T12 | `expected_revision` of 257 bytes (514 hex characters) | 413/resource_limit at the JSON scan; above `reference_bytes` configured exactly 256, refused before the domain (158.9, 158.10) |
 | T13 | Commit outcome unknown after `accepted` evaluation | 503/outcome_unknown; client reads state before any retry |
 | T14 | Host snapshot invalid (domain `invalid_snapshot`) | 503/unavailable |
 | T15 | `deadline_replacement` null on Finished | 200 `accepted`; Finished does not finish again (domain §4) |
