@@ -3,7 +3,7 @@
 Tier A tests for [#288](https://github.com/Kernol12/subathon-bot-ai/issues/288).
 Frozen r3 and owner correction 175 A (`contract-correction-175-fix1.md`, SHA-256
 `fac33e5f…cf4`) supply the expectations. The corrections below are numbered;
-none relaxes or moves a frozen expected value. C-1, C-3, C-6 and C-7 change setup only,
+none relaxes or moves a frozen expected value. C-1, C-3, C-6, C-7 and C-9 change setup only,
 C-2 tightens a predicate to an exact seed-derived value, C-4 and C-5 change call shape
 only, and C-8 corrects 175 A's gap-upper source against shipped code.
 
@@ -61,6 +61,12 @@ only, and C-8 corrects 175 A's gap-upper source against shipped code.
   (`connector_history_profile.cpp:190-192`, `:753`, `:804-812`). `GapEvidence` carries no
   upper. In `gap()` the fixture therefore registers the gap-upper cut at OpenGap (D1), and
   `f.history.upper = "14";` moves unchanged from `policy_tests.cpp:53` to `:50`.
+- **C-9 (288.14), setup only: seeded catch-up policy encoded with the shipped #811
+  encoder; an undecodable retained policy fails closed in the owner.** storage_026 seeds
+  policy 1 as the literal `review-policy`, which does not decode as a #811 policy. The
+  preseeded constructor sets only that row's `document` (installation and revision 1,
+  exactly one row) to the Review-mode policy-1 document shipped #811 `register_first`
+  writes on the reviewed api_031 fixture's store at `cfg-1`. storage_026 is untouched.
 
 ## 175 A composition (288.5, F1-F9)
 
