@@ -1468,6 +1468,92 @@ class Api006PolicyTests final : public QObject {
                    mutation::named("Repeated handoff never replays", field).c_str());
         });
     }
+
+    // V288I-20 (288.34): a bound live key resubmitted with the same Item under a different
+    // Selection.profile. 175 A L37: "The owner revalidates the current scope, action
+    // authority, full fence, registry and applicable immutable intent"; r3 L252: "a stale
+    // basis returns `Stale`". The resumed row also expects no contribution and no claim.
+    void boundKeyUnderOtherProfile_data() {
+        QTest::addColumn<QByteArray>("bound");
+        for (const auto *bound : {"identified", "unidentified", "resumed-after-receipt"})
+            QTest::newRow(bound) << QByteArray(bound);
+    }
+    void boundKeyUnderOtherProfile() {
+        QFETCH(QByteArray, bound);
+        check([&] {
+            Fixture f;
+            configure(f);
+            auto base = item("base", "11");
+            if (bound == "unidentified")
+                base.identifier.reset();
+            if (bound == "resumed-after-receipt") {
+                // Interrupt after the receipt: the fourth live check is the evidence unit's.
+                const auto authority = f.inputs.current_authority;
+                int checks = 0;
+                f.inputs.current_authority = [&](auto action, const auto &scope) {
+                    if (action == intake::Action::live && ++checks == 4)
+                        return intake::Authorization::denied;
+                    return authority(action, scope);
+                };
+                expect(f.submit(base, live_source(f)), S::denied, "Interrupted after receipt");
+                f.inputs.current_authority = authority;
+                require(f.attempts().size() == 1 && disclosed(f).isEmpty(),
+                        "The receipt is committed and no contribution exists yet");
+                f.arm_award(base, 60000);
+            } else {
+                expect(f.submit(base, live_source(f)),
+                       bound == "identified" ? S::committed : S::held, "Live key bound");
+            }
+            auto other = live_source(f);
+            other.profile = "wrong-profile";
+            expect(f.submit(base, other), S::stale,
+                   mutation::named("Bound key under another profile is stale", bound).c_str());
+            require(bound != "resumed-after-receipt" ||
+                        (disclosed(f).isEmpty() &&
+                         f.store.db.rows("SELECT count(*) FROM main.subathon_app_claims") ==
+                             SqlRows{{0}}),
+                    "A stale resumption creates no contribution and no claim");
+        });
+    }
+
+    // V288I-21 (288.34): two fields shift a NUL byte between them on a quarantined key. r3
+    // L285 (P2) treats bytes `41 00 62` as an opaque identifier, so NUL is valid input; r3
+    // L252-253: "changed bound intent/accepted-page bytes return `Conflict`".
+    void quarantineNulShiftConflicts() {
+        check([] {
+            Fixture f;
+            configure(f);
+            auto base = item("nul-shift", "11");
+            base.identifier.reset();
+            base.activity->identity.opaque_id = std::string("K\0x", 3);
+            base.activity->verification_ref = "v";
+            expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
+            auto shifted = base;
+            shifted.activity->identity.opaque_id = "K";
+            shifted.activity->verification_ref = std::string("x\0v", 3);
+            expect(f.submit(shifted, live_source(f)), S::conflict,
+                   "Two fields shifting a NUL byte are a changed input");
+        });
+    }
+
+    // V288I-23 (288.34): an unchanged finalized page whose retained qualification can no
+    // longer be reconstructed because the registry entry moved. 288.30 step 4 (environment
+    // basis); r3 L252: "a stale basis returns `Stale`".
+    void movedRegistryPageReplayIsStale() {
+        check([] {
+            Fixture f;
+            auto request = gap(f, M::review);
+            request.items = {item("H", "12")};
+            request.coverage = intake::RangeProof{
+                intake::Coverage::contiguous, "11", "14", "qualified-retrieval", {}};
+            expect(f.submit(request, live_source(f)), S::committed, "Page committed");
+            // A new registry entry for the same generation; it holds no retained qualification.
+            f.registry.bind(source.scope, f.fence(source.scope).generation);
+            f.qualified_pages.clear();
+            expect(f.submit(request, live_source(f)), S::stale,
+                   "An unchanged page whose registry moved is stale");
+        });
+    }
 };
 
 QTEST_GUILESS_MAIN(Api006PolicyTests)
