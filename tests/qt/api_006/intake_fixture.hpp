@@ -561,6 +561,7 @@ struct Fixture {
             storage::mutate(store.db, "UPDATE main.subathon_intake_sources SET frontier=X'3131'");
             storage::mutate(store.db,
                             "UPDATE main.subathon_intake_gaps SET start_frontier=X'3131'");
+            seed_gap_upper(); // C-7 (288.13)
             if (bind_page) {
                 seed_catch_up(1, 1); // C-6 (288.8)
                 storage::anchor_page(
@@ -628,6 +629,10 @@ struct Fixture {
     // 288.8 (A4): seed O with real IOP1 from the shipped stage_operation (page()'s interval
     // and upper cut), then storage_026 catchup()'s ordinal, revision and slots.
     void seed_catch_up(int next = 1, int slot_count = 0);
+    // C-7 (288.13): raw position, no encoder applies. The seeded G's upper_cut is page()'s
+    // upper position, which shipped #780 compares raw (connector_history_profile.cpp:307-313,
+    // :804-812); only that column changes, on exactly one row.
+    void seed_gap_upper();
 
     // The registered #780 profile for the scope's current binding.
     const intake::HistoryProfile *profile(const intake::Scope &scope) {
@@ -695,13 +700,13 @@ struct Fixture {
     }
     // V288S2-1: the owner must ask for this cut: the read-back head (or, with a successor,
     // its next fence at the next installation policy) and the retained frontier.
+    // D1 (288.12): at OpenGap the gap-upper cut is selected at the fence G produces, same
+    // epoch and policy at the next revision and the approved successor generation.
     void expect_cut(const intake::Scope &scope, intake::CutPurpose purpose,
                     const std::optional<QByteArray> &successor = {}) {
         const auto row = head(scope);
         const auto before = fence(scope);
         auto selected = before;
-    // D1 (288.12): at OpenGap the gap-upper cut is selected at the fence G produces, same
-    // epoch and policy at the next revision and the approved successor generation.
         if (successor && purpose == intake::CutPurpose::gap_upper)
             selected = {before.epoch, before.revision + 1, before.policy_revision, *successor};
         else if (successor)
@@ -792,14 +797,14 @@ struct Fixture {
         history.expected.clear();
         if (const auto *item = std::get_if<intake::Item>(&command))
             widen(selection.scope, item->position);
+        if (std::holds_alternative<intake::OpenGap>(command))
+            expect_cut(selection.scope, intake::CutPurpose::gap_upper,
+                       successors.value(fence(selection.scope).generation));
         if (const auto *page = std::get_if<intake::Page>(&command)) {
             history.current_page = *page; // A3: the adapter returns the page the test sends
             for (const auto &item : page->items)
                 widen(selection.scope, item.position);
             widen(selection.scope, page->request.upper.position.value_or(QByteArray{}));
-        if (std::holds_alternative<intake::OpenGap>(command))
-            expect_cut(selection.scope, intake::CutPurpose::gap_upper,
-                       successors.value(fence(selection.scope).generation));
         }
         const auto *transition = std::get_if<intake::Baseline>(&command);
         if (transition && transition->purpose != intake::CutPurpose::first_connect) {
@@ -1052,6 +1057,18 @@ inline void Fixture::seed_catch_up(int next, int slot_count) {
                     "UPDATE main.subathon_intake_operations SET revision=?,next_ordinal=?,"
                     "slots=? WHERE operation_ref=X'4f'",
                     {next + 1, next, slot_count});
+}
+
+inline void Fixture::seed_gap_upper() {
+    const auto &scope = source.scope;
+    store.db.write([&](const auto &s) {
+        (void)s.execute({"UPDATE main.subathon_intake_gaps SET upper_cut=? WHERE installation=? "
+                         "AND provider=? AND account=? AND stream=? AND epoch=? AND gap_ref=?",
+                         {*page().request.upper.position, scope.installation, scope.provider,
+                          scope.account, scope.stream, source.fence.epoch, QByteArray("G")}});
+        require(s.execute({"SELECT changes()", {}}).front().front().toInt() == 1,
+                "C-7 sets the upper cut of exactly one seeded gap");
+    });
 }
 
 inline std::optional<intake::HistoryEvidence>
