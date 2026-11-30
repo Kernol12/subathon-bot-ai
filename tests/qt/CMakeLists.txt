@@ -542,6 +542,58 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
 endif()
 
+# RATES-015 (#872) tests stage, default OFF and intentional red until the implementation lands
+# the v24 entry: the STORAGE-021 controls with controls (1)-(3), R1-R6 and R14, the STORAGE-036
+# readers with the S24 cells (R7-R13), and the STORAGE-035 suite with the 872.18 rows. Each
+# compiles SUBATHON_RATES_015_V24; the required CI runners keep the at-merge sources.
+option(SUBATHON_BUILD_RATES_015_STAGE1 "Build the RATES-015 intentional-red v24 suites" OFF)
+if(SUBATHON_BUILD_RATES_015_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_035_STAGE1 OR NOT SUBATHON_BUILD_STORAGE_036_STAGE1)
+        message(FATAL_ERROR "RATES-015 requires the STORAGE-035 and STORAGE-036 stage options")
+    endif()
+    add_executable(server_rates_015_controls storage_021/control_tests.cpp
+        storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp)
+    target_include_directories(server_rates_015_controls PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_compile_definitions(server_rates_015_controls PRIVATE SUBATHON_RATES_015_V24
+        STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json")
+    target_link_libraries(server_rates_015_controls PRIVATE subathon_sqlite_successor_advance
+        subathon_sqlite_v23_rebuild subathon_contribution_review subathon_sqlite_rate_overrides
+        subathon_sqlite_reference_authority Qt6::Sql Qt6::Test)
+    subathon_target_options(server_rates_015_controls)
+    add_test(NAME rates-015.controls COMMAND server_rates_015_controls
+        "${storage_021_donors}/v22-1024.sqlite")
+    set_tests_properties(rates-015.controls PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        LABELS "rates-015;acceptance;qt;server;intentional-red" TIMEOUT 300)
+
+    subathon_add_qt_suite(server_rates_015_readers
+        NAME rates-015-readers
+        SOURCES storage_036/reader_routing_tests.cpp storage_021/fake_ops02_update_hold.cpp
+            storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_contribution_review subathon_sqlite_reference_authority
+            subathon_sqlite_milestone_target_edits subathon_sqlite_modifier_activations
+            subathon_sqlite_rate_overrides subathon_refund_entitlement
+            subathon_sqlite_account_sessions subathon_reference_intake subathon_credential_storage
+        LABELS "rates-015;acceptance;qt;server;intentional-red" TIMEOUT 900)
+    target_include_directories(server_rates_015_readers PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_compile_definitions(server_rates_015_readers PRIVATE SUBATHON_RATES_015_V24)
+
+    subathon_add_qt_suite(server_rates_015_storage_035
+        NAME rates-015-storage-035
+        SOURCES storage_035/suite_tests.cpp
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "rates-015;acceptance;qt;server;intentional-red" TIMEOUT 300)
+    target_include_directories(server_rates_015_storage_035 PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_compile_definitions(server_rates_015_storage_035 PRIVATE SUBATHON_RATES_015_V24)
+    set_tests_properties(rates-015-storage-035.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+endif()
+
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
     add_subdirectory(milestone_006)
 endif()
