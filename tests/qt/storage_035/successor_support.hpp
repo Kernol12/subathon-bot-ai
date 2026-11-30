@@ -132,12 +132,8 @@ inline SqlRows history(SqliteWriter &writer) {
     return rows;
 }
 
-inline QByteArray literal(std::string_view text) {
-    return QByteArray(text.data(), static_cast<qsizetype>(text.size()));
-}
-inline QString text(std::string_view value) {
-    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
-}
+inline QByteArray literal(std::string_view t) { return QByteArray(t.data(), qsizetype(t.size())); }
+inline QString text(std::string_view t) { return QString::fromUtf8(t.data(), qsizetype(t.size())); }
 
 // A sealed step or entry as a MigrationStep: statements and projection as stored.
 inline MigrationStep to_step(const sd::V23StepData &data) {
@@ -175,14 +171,12 @@ class VariantList final {
         const auto base = sd::sqlite_v23_step_data().projection;
         std::vector<sd::V23SchemaObject> current(base.begin(), base.end());
         projections_.reserve(specs_.size());
-        for (const auto &spec : specs_) {
+        for (const auto &spec : specs_) { // reserved: each entry's span stays valid
             current.insert(current.end(), spec.added.begin(), spec.added.end());
             std::ranges::sort(current, canonical_less);
-            projections_.push_back(current);
+            entries_.push_back({spec.version, spec.id, spec.statements,
+                                projections_.emplace_back(current), spec.digest, spec.prefix});
         }
-        for (std::size_t i = 0; i < specs_.size(); ++i)
-            entries_.push_back({specs_[i].version, specs_[i].id, specs_[i].statements,
-                                projections_[i], specs_[i].digest, specs_[i].prefix});
         catalog = {entries_, sealed};
     }
     VariantList(const VariantList &) = delete;
@@ -215,9 +209,11 @@ inline bool same(const sd::SuccessorAllowance &a, const sd::SuccessorAllowance &
 // L7 shipped-list gate: the list compiles, every recomputed digest and prefix equals
 // its literal, and every sealed value equals the computed value and the independently
 // derived expectation. The caps are 943.1's.
-inline void shipped_list_gate(const sd::SuccessorCatalog &list,
-                              const sd::SealedSuccessorLimits &expected) {
-    const auto outcome = sd::compile_successor_catalog(list);
+// `cached`, when given, is checked in place of a direct compilation (E01's first-use result).
+inline void shipped_list_gate(
+    const sd::SuccessorCatalog &list, const sd::SealedSuccessorLimits &expected,
+    const std::variant<sd::CompiledSuccessorCatalog, MigrationReason> *cached = nullptr) {
+    const auto outcome = cached ? *cached : sd::compile_successor_catalog(list);
     if (const auto *reason = std::get_if<MigrationReason>(&outcome))
         require(false, QString("compile_successor_catalog refused the list, reason %1%2")
                            .arg(static_cast<int>(*reason))

@@ -79,17 +79,18 @@ const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
 // Admits an advance and requests shutdown in the same owner turn (F3); waits for the
 // completion, which has run, and the shutdown completion.
 void skip(SqliteWriter &writer, std::function<void(MigrationResult)> completion) {
-    const auto done = std::make_shared<int>(0);
-    expect_admission(Fixture::enqueue(writer, {},
-                                      [=](auto value) {
-                                          completion(std::move(value));
-                                          ++*done;
-                                      }),
-                     {});
-    require(writer.shutdown([done] { ++*done; }) == StorageError::none,
+    const auto delivered = std::make_shared<int>(0), stopped = std::make_shared<int>(0);
+    const auto counted = [=](MigrationResult value) {
+        completion(std::move(value));
+        ++*delivered;
+    };
+    expect_admission(Fixture::enqueue(writer, {}, counted), {});
+    require(writer.shutdown([stopped] { ++*stopped; }) == StorageError::none,
             "Shutdown is requested before dispatch");
-    require(QTest::qWaitFor([done] { return *done == 2; }, 10000),
+    require(QTest::qWaitFor([=] { return *delivered && *stopped; }, 10000),
             "The skipped completion and the shutdown complete");
+    QCoreApplication::processEvents();
+    require(*delivered == 1 && *stopped == 1, "Exactly one successor and one shutdown delivery");
 }
 } // namespace
 
@@ -122,10 +123,7 @@ class Storage035SuiteTests final : public QObject {
             require_not_stub(production());
             // N = 23 leaves recognized heads {22, 23} and admitted heads {23} (L5, E09, E27).
             shipped_list_gate(production(), merge_seal);
-            const auto *once =
-                std::get_if<sd::CompiledSuccessorCatalog>(&sd::compiled_successor_catalog());
-            require(once && once->manifest.steps.size() == 23,
-                    "compiled_successor_catalog() equals the gate's compilation");
+            shipped_list_gate(production(), merge_seal, &sd::compiled_successor_catalog());
         });
     }
 
@@ -169,8 +167,13 @@ class Storage035SuiteTests final : public QObject {
                                           MigrationReason::resource_limit};
             refuse(s->path(), gate,
                    [&](auto done) { return sd::enqueue_successor_advance(closed, {}, done); });
-            refuse(s->path(), gate,
-                   [&](auto done) { return sd::enqueue_successor_advance(s->writer, {}, done); });
+            refuse(s->path(), gate, [&](auto done) {
+                const auto admission = sd::enqueue_successor_advance(s->writer, {}, done);
+                require(s->writer.enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) ==
+                            StorageError::none,
+                        "Same owner turn, before any event: ordinary work is admitted (no fence)");
+                return admission;
+            });
             (void)head(s->writer); // no fence remains
         });
     }
@@ -229,6 +232,7 @@ class Storage035SuiteTests final : public QObject {
             Store v22;
             require(QFile::copy(donor(), v22.path()), "Copy the exact v22 donor");
             v22.open();
+            require(head(v22.writer) == 22, "The exact v22 donor is recognized at head 22");
             // Head 0 with 21 history rows: the shipped v1-v21 prefix.
             Store v21;
             {
