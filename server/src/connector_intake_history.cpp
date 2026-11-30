@@ -115,7 +115,7 @@ std::optional<SourceRow> read_source(const SqliteWorkSession &session, const Sco
 struct RetainedIntent {
     HistoryPurpose purpose;
     HistoryInterval interval;
-    QByteArray local_date, zone_id, zone_basis;
+    QByteArray local_date, zone_id, zone_basis, capability;
     qint64 start{};
     std::optional<QByteArray> continuation, gap;
     QualifiedCut upper;
@@ -160,7 +160,7 @@ std::optional<RetainedIntent> decode_intent(QByteArrayView bytes) {
         intent.interval.end = Endpoint(tag(endpoints));
         intent.interval.membership_basis = field();
         intent.interval.order_basis = field();
-        (void)field(); // Capability.
+        intent.capability = field();
         (void)field(); // Retained authority.
         if (intent.purpose == HistoryPurpose::import) {
             intent.local_date = field();
@@ -478,7 +478,7 @@ struct PageFacts {
     QByteArray intent_bytes;
     std::optional<QByteArray> gap, continuation;
     qint64 operation_revision{}, next_ordinal{}, gap_revision{};
-    std::optional<QByteArray> retained_page;
+    std::optional<QByteArray> retained_page, retained_continuation;
     // The current ordinal's page is already bound and not yet finalized.
     bool bound{};
     QByteArray bound_page;
@@ -663,13 +663,16 @@ void page_route(const ChainPtr &chain, Page page) {
                     auto key = scope_values(scope);
                     key.append({page.request.operation, page.request.ordinal});
                     const auto retained = session.execute(
-                        {"SELECT p.page FROM main.subathon_intake_pages p JOIN "
+                        {"SELECT p.page,p.expected_continuation FROM main.subathon_intake_pages p "
+                         "JOIN "
                          "main.subathon_intake_operations o USING(installation,operation_ref) "
                          "WHERE o.installation=? AND o.provider=? AND o.account=? AND o.stream=? "
                          "AND o.operation_ref=? AND p.ordinal=?",
                          key});
                     if (retained.size() == 1)
                         facts->retained_page = retained.front().front().toByteArray();
+                    if (retained.size() == 1 && !retained.front()[1].isNull())
+                        facts->retained_continuation = retained.front()[1].toByteArray();
                 }
             }
             session.commit();
@@ -717,6 +720,19 @@ void page_route(const ChainPtr &chain, Page page) {
                     facts->operation_revision,
                     facts->gap_revision,
                     profile->snapshot->registry_revision};
+                // Whether the page equals its stored record: the request rebuilt from durable
+                // state and the stored P frame. With no reconstructible qualification, an
+                // unchanged page is a stale basis and a changed one a conflict (V288I-23).
+                const auto unchanged = [&](HistoryRequest stored,
+                                           const std::optional<QByteArray> &continuation,
+                                           const QByteArray &bytes) {
+                    stored.source = {selection.scope, page.request.source.fence, intent.capability};
+                    stored.ordinal = page.request.ordinal;
+                    stored.continuation = continuation;
+                    auto expected = page;
+                    expected.request = std::move(stored);
+                    return same_page(expected, page) && page_document(page, intent) == bytes;
+                };
                 if (facts->retained_page) {
                     // An earlier page replays only with its complete immutable input, under
                     // current Inspect authority: within the page bounds, field for field equal
@@ -741,9 +757,19 @@ void page_route(const ChainPtr &chain, Page page) {
                         original, current, *facts->retained_page, {}};
                     const auto recovered =
                         profile->reconstruct ? profile->reconstruct(retained) : std::nullopt;
-                    // The page key is bound: a request with no retained qualification is
-                    // changed bound intent, never a missing cut (288.30 step 3).
-                    if (!recovered || !same_page(recovered->page, page) ||
+                    // A catch-up page's lower coverage bound is its frontier before.
+                    auto stored = binding.request;
+                    if (!importing)
+                        stored.frontier = page.coverage ? std::optional{page.coverage->lower}
+                                                        : page.request.frontier;
+                    if (!recovered) {
+                        chain->refuse(
+                            unchanged(stored, facts->retained_continuation, *facts->retained_page)
+                                ? Status::stale
+                                : Status::conflict);
+                        return;
+                    }
+                    if (!same_page(recovered->page, page) ||
                         page_document(page, intent) != *facts->retained_page) {
                         chain->refuse(Status::conflict);
                         return;
@@ -772,7 +798,14 @@ void page_route(const ChainPtr &chain, Page page) {
                         chain->refuse(Status::limit_exceeded);
                         return;
                     }
-                    if (!recovered || !same_page(recovered->page, page) ||
+                    if (!recovered) {
+                        chain->refuse(
+                            unchanged(binding.request, facts->continuation, facts->bound_page)
+                                ? Status::stale
+                                : Status::conflict);
+                        return;
+                    }
+                    if (!same_page(recovered->page, page) ||
                         page_document(page, intent) != facts->bound_page) {
                         chain->refuse(Status::conflict);
                         return;
