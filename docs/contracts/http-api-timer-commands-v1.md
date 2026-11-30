@@ -91,8 +91,21 @@ merged contract:
 - **Issuance gate (#280/#292).** The composed host issues timer state revisions
   within the editorial domain's configured `reference_bytes`; a revision above it
   is a host defect, not a client error. Such a snapshot fails as domain
-  `input_limit`, which is 503 (§3). With the pin, `input_limit` can come only from
-  host-supplied input.
+  `input_limit`, which is 503 (§3).
+- **Aggregate budget gate (#280/#292, V158C-4).** Stage 1's `input_owned_bytes`
+  and stage 8's `result_owned_bytes` also count client bytes (domain §5).
+  Counting with the domain's B rules (§5; values B39 plus 8 for each present cap
+  or hard end, §6), the route's maxima are:
+  - client bytes 1063: operation 256, expected revision 256, reason 1+256,
+    variant tag 1, largest payload 293 (`cap_replacement` with a preview);
+  - host bytes 834 + 17N: snapshot revision 256, values 55, actor 1+256, access
+    1+1+256, final UTC 8, and 17 per clock step N.
+  The composed host configures `input_owned_bytes` ≥ 1897 + 17 ·
+  `observation_steps` and `result_owned_bytes` ≥ 2099 + 22 · `observation_steps`.
+  The result adds 202 + 5N to the input. The domain defaults satisfy both.
+  `reference_bytes` and `observation_steps` are per-item, not aggregate. With
+  these gates, `input_limit` and `result_limit` can come only from a host defect,
+  never from an admitted client payload.
 
 Limits: the reference §4 rows for the edge, the application semantic request,
 the imported transport, the JSON scan and scratch, and response publication apply
