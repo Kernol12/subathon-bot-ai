@@ -41,10 +41,15 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
         f.requested_ms = 5000;
         auto already_applied = item("11", "11");
         already_applied.activity->identity.opaque_id = "already-applied";
+        f.arm_award(already_applied, 5000); // F6: the original service applies item 11
         expect(f.submit(already_applied, live_source(f)), S::applied,
                "Old authoritative scope has a committed award before the gap");
         f.store.head(85000, 0, 90);
     }
+    // F5: #811 closes the live prefix through 11 (item 11 inside it after the prior award),
+    // then the independent gap producer supplies the server observation at 7000.
+    f.checkpoint(with_prior_award ? QList<QByteArray>{"11"} : QList<QByteArray>{});
+    f.gap_observed = 7000;
     expect(f.submit(intake::OpenGap{"G", 7000}, live_source(f)), S::committed,
            "Gap commits at last contiguous live point");
     f.history.upper = "14";
@@ -53,10 +58,7 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
                    "O", intake::HistoryPurpose::catch_up, QByteArray("G"), {}, {}, {}},
                live_source(f)),
            S::committed, "Separately qualified history can recover an open replay gap");
-    auto first_page = page();
-    first_page.request.source = live_source(f);
-    first_page.request.continuation.reset();
-    return first_page;
+    return f.catch_up_page(); // F2: rebound from the authorized O and source
 }
 
 auto disclosed(Fixture &f) {
@@ -126,6 +128,7 @@ class Api006PolicyTests final : public QObject {
             request.request.resolved_start_ms = start;
             request.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
                                         "date-membership", "ordered-key"};
+            f.rebind_import(request.request); // F1
             request.request.upper.position = "11";
             expect(f.submit(request, live_source(f)), S::committed,
                    "Explicit import admits qualified history and holds unknown membership");
@@ -210,6 +213,8 @@ class Api006PolicyTests final : public QObject {
                                  ? core::PaymentEvidence::unconfirmed
                                  : core::PaymentEvidence::confirmed;
             first.items = {input};
+            if (mode == int(M::automatic) && !missingRate)
+                f.arm_award(input, 120000); // F6: the original service applies item H
             expect(f.submit(first, live_source(f)), S::committed,
                    "Recovered support uses retained policy basis and original capture");
             const auto saved = disclosed(f);
@@ -904,8 +909,7 @@ class Api006PolicyTests final : public QObject {
             const auto facts = storage::protected_data(f.store.db);
             auto next = source.scope;
             next.account = "B";
-            const intake::Selection target{
-                next, {0, 0, previous.fence.policy_revision, "g4"}, source.profile};
+            const auto target = f.enroll(next); // F4: B's read-back head after #815 enrollment
             intake::Baseline handoff{
                 intake::CutPurpose::new_only_handoff,
                 {{previous.scope, "individual", "main", "overlap", false, "old-primary"},
@@ -967,6 +971,7 @@ class Api006PolicyTests final : public QObject {
             expect(f.submit(adoption, unopened), S::committed, "Qualified legacy baseline commits");
             auto post_cut = item("new", "11");
             post_cut.activity->identity.opaque_id = "new-only";
+            f.arm_award(post_cut, 60000); // F6: the original service applies item 11
             const auto post = f.submit(post_cut, live_source(f));
             // C-2 (937.6): the legacy original took the store's first ContributionId 0 and
             // the adoption baselines admit no item (consistent with all.size() == 3 below),
@@ -993,6 +998,7 @@ class Api006PolicyTests final : public QObject {
             historic.request.resolved_start_ms = opened.resolved_utc_start;
             historic.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
                                          "date-membership", "ordered-key"};
+            f.rebind_import(historic.request); // F1
             historic.request.upper.position = "10";
             expect(f.submit(historic, live_source(f)), S::committed,
                    "Legacy import separates qualified reviewable input from unproved historical "
