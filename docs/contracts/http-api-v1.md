@@ -1,7 +1,8 @@
-# HTTP API — v1, revision 1
+# HTTP API — v1, revision 2
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
-contract stage, PR 1 of 3 (advisor decisions 158.1–158.3). Identity
+contract stage. Revision 1 (PR #987) is K1 and K3; revision 2 (PR 2 of 3) adds K2
+(§4.1). Advisor decisions 158.1–158.3. Identity
 `subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 The package is [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -15,9 +16,11 @@ Imports, all unchanged:
   vocabulary (§5).
 - [Reference HTTP v1 R2](reference-http-v1.md): its package, both routes and every
   rule. This contract reuses its POST negotiation envelope by reference (§3).
-- [Account transport v1 R2](session-transport-v1.md), only for the public request
-  guard that reference §4 phase 4 applies to public POST. Account credential
-  transport and execution-time authorization results are revision 2 (K2, PR 2).
+- [Account transport v1 R2](session-transport-v1.md): the public request guard that
+  reference §4 phase 4 applies to public POST, and (§4.1) the credential forms,
+  browser binding, priority and status table.
+- [Current-session supplier v1](session-resolution-v1.md) and
+  [effective permissions API v1](effective-permissions-api-v1.md) (§4.1).
 
 Package-local primitive schemas are bounded field profiles of the common
 definitions, exactly as in the reference package. No scene, WebSocket, provider or
@@ -99,7 +102,8 @@ per status:
 | Status | Component | Codes | Used for |
 | --- | --- | --- | --- |
 | 400 | InvalidRequestFailure | invalid_encoding, invalid_json, invalid_primitive | Encoding, JSON, primitive, query, conditional or correlation errors |
-| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal on public POST; account results are K2 |
+| 401 | NotAuthorizedFailure | not_authorized | Account credential missing, malformed, duplicate, mixed, or not a current session (§4.1) |
+| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal; account Origin/CSRF refusal; fresh authentication required; permission denied (§4.1) |
 | 404, 405, 406, 415 | InvalidPrimitiveFailure | invalid_primitive | Route, method, Accept, Content-Type/Encoding |
 | 409 (negotiate) | IncompatibleVersionFailure | incompatible_version | No mutual version |
 | 409 (command) | ConflictFailure | conflict | The owning family's conflict, such as a stale expected revision |
@@ -108,10 +112,49 @@ per status:
 | 503 (negotiate, reads) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability |
 | 503 (command) | CommandUnavailableFailure | unavailable, outcome_unknown | Command not served, or its outcome is not known |
 
-401 and the account-related 403 results are reserved for revision 2 (K2). No
-failure body carries a message, request echo, path, credential, supporter field or
-stack trace. Clients map codes to localized labels. Failure order before routing
+No failure body carries a message, request echo, path, credential, supporter field
+or stack trace. Clients map codes to localized labels. Failure order before routing
 and representation follows reference §4 phases 1–3 on every api.v1 route.
+
+### 4.1 Account credentials and execution-time authorization
+
+A protected api.v1 route lists both security schemes as alternatives:
+`DesktopAccountSession` (one `Authorization: Bearer` field) and
+`BrowserAccountSession` (the `__Host-subathon_session` cookie). Credential syntax,
+multiplicity, mixed-form refusal, the browser marker `X-Subathon-CSRF: 1`, the
+Origin rules and the closed CORS policy are session-transport §2, unchanged.
+OpenAPI security alternatives alone do not express the marker, Origin or
+mixed-form rules; the transport contract governs. Public routes (`security: []`)
+never resolve an account, and negotiation never authenticates.
+
+Statuses are session-transport §4's table, unchanged:
+
+| Observation | Status, code and fixed header | Response component |
+| --- | --- | --- |
+| Credential missing, malformed, duplicate or mixed; supplier missing, revoked, expired or invalid_input | 401/not_authorized, `WWW-Authenticate: Bearer realm="subathon"` | NotAuthenticated |
+| Origin or CSRF marker refused | 403/not_authorized | AccountForbidden |
+| Valid current session, required freshness absent | 403/not_authorized, `X-Subathon-Reauthenticate: 1` | ReauthenticationRequired |
+| Valid current session, permission outcome deny | 403/not_authorized | AccountForbidden |
+| Ingress, crypto or supplier unavailable; invalid stored data; changed policy revision | 503/unavailable | Unavailable, or CommandUnavailable on a command |
+
+- Order: K1's phases before routing and representation, then session-transport
+  §3 steps 4–6, then the current session (session-resolution), then the current
+  permission (effective-permissions-api), then the family's own checks. The family
+  pins where its body checks fall; no protected state is read and no effect
+  happens before authorization succeeds.
+- Execution time: every protected request, including each retry of a command,
+  resolves the current session and current permission when it executes. An
+  unknown permission fact never permits. A negotiated capability, open page,
+  earlier preview, stored operation or client claim grants nothing.
+- Freshness: a family revision names each route that requires fresh
+  authentication. The reauthenticate header appears only after actual current
+  valid-session resolution, never from a caller claim.
+- Disclosure: no credential appears in a URL, query, body, response or failure
+  body, and no api.v1 route in this revision sets a cookie. Sign-in, issuance and
+  rotation are #973. The 401 and 403 bodies do not distinguish expired, revoked,
+  unknown or denied.
+- Viewer and overlay link credentials are not account credentials (gap C1, #982
+  and #984).
 
 ## 5. Command conventions
 
@@ -183,6 +226,12 @@ schema test file holds the valid and invalid cases for every component.
 | A15 | Command with a stale `expected_revision` that the owning family answers with the closed CommonFailure | 409/conflict; that body discloses no current state. A stored-result retry or reviewed typed conflict detail follows the family contract (§5) |
 | A16 | Command whose commit outcome is unknown | 503/outcome_unknown; the client reports no confirmed failure, and any retry keeps the same `operation_id` |
 | A17 | Valid correlation `0a1b` on a failing request | Failure body `correlation_id` is `"0a1b"` |
+| A18 | Protected route, no credential (`example-token` below stands for a well-formed token) | 401/not_authorized with `WWW-Authenticate: Bearer realm="subathon"` |
+| A19 | `Authorization: Bearer example-token` plus an account cookie | 401; no fallback to either form |
+| A20 | Account cookie without the marker, or Bearer with an Origin | 403/not_authorized before token crypto or account lookup |
+| A21 | Valid session; the route requires freshness; last authentication older than five minutes | 403/not_authorized with `X-Subathon-Reauthenticate: 1` |
+| A22 | Command retried with the same `operation_id` after its permission was revoked | 403/not_authorized; no stored result disclosed |
+| A23 | Supplier unavailable during session resolution | 503/unavailable, never a fabricated 401 |
 
 ## 8. Endpoint-family map
 
@@ -245,7 +294,6 @@ out of URLs. It is decided when those tasks start.
 ## 9. What this revision does not establish
 
 No running route, server support, client conformance, provider support or platform
-result follows from this document or a passing schema check. Account credential
-transport and authorization results (K2) and timer editorial commands (K4) follow
-in revisions 2 and 3. All seven integrations, all three exchange-rate providers and
-the full release scope remain required.
+result follows from this document or a passing schema check. Revision 2 adds no
+protected route; timer editorial commands (K4) follow in revision 3. All seven
+integrations, all three exchange-rate providers and the full release scope remain.
