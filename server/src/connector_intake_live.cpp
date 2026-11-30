@@ -811,6 +811,7 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
 QByteArray quarantine_input(const Item &item) {
     QByteArray bytes("unidentified\n");
     QDataStream out(&bytes, QIODevice::Append);
+    out.setVersion(QDataStream::Qt_6_0); // Stored, compared bytes never follow the build.
     // Each sub-field is its own length-framed element, optional ones behind a presence
     // flag, so no two inputs share an encoding (V288I-21).
     const auto text = [&out](const std::optional<std::string> &value) {
