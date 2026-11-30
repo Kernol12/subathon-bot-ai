@@ -1,11 +1,10 @@
-# Rate sync codecs and reader dispatch — codec stage draft r7
+# Rate sync codecs and reader dispatch — codec stage draft r8
 
 RATES-015 [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), codec stage, Tier A; proof ID RATES-016, [#1017](https://github.com/Kernol12/subathon-bot-ai/issues/1017).
 Specification v0.45 §9 / FX-06. Bound to main `e2f34120` (v24 head, `subathon_rate_sync_publication_occurrences`
 empty). This file binds what [rate-sync-publication-v1.md](rate-sync-publication-v1.md) leaves to the codec
 stage [02.5] (§1). Publication semantics stay there and in [rate-sync-publication-logic-v1.md](rate-sync-publication-logic-v1.md),
-whose correction 01 is the one logic change. Advisor decision [872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834)
-settled Q1–Q7 (§7); review fixes follow 872.29–872.34.
+whose correction 01 is the one logic change. [872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) settled Q1–Q7 (§7); fixes follow 872.29–872.34.
 
 ## 1. Scope
 
@@ -133,11 +132,12 @@ A failed structural or consistency check in steps 1–5 refuses `invalid_retaine
 preflight, codec and revision or observation read refusals propagate unchanged: `unsupported_retained_data`
 (X10), `resource_limit` (X9, X18). Selected-row and writer preflights stay.
 
-**Manual verifiers** (introduction and removal) add, only when the relation is witnessed, the check
-that no sync occurrence row has their `decision_ref` or their successor as `revision_ref`. **Decisionless
-revisions [V872C-1].** Under the same witness, `verified_revision` accepts a revision that no decision names as
-`successor_ref`, root `E` included, only if no sync occurrence row has it as `revision_ref`; otherwise it refuses
-`invalid_retained_data`. Without such a row the shipped decisionless outcome is unchanged (C5).
+**Manual verifiers** (introduction and removal) add, only when the relation is witnessed, the check that no sync
+occurrence row has their `decision_ref` or their successor as `revision_ref`. **Decisionless revisions [V872C-1,
+V872C-3].** Under the same witness, `verified_revision` accepts a revision that no decision names as `successor_ref`
+only if no sync occurrence row has it as `revision_ref`, and it runs that check for root `E` before returning it,
+whether or not any decision names `E`; otherwise it refuses `invalid_retained_data`. A decision naming `E` as
+successor refuses `invalid_retained_data` when read. Without such rows the shipped decisionless outcome is unchanged (C5).
 
 **Operation lookup.** `operation(rows, edit)` is unchanged except for the third alternative. A manual
 save, removal or recovery whose key finds a sync record verifies it, then returns `identity_conflict`
@@ -235,7 +235,7 @@ Mutations (source 3b) state offset, old and new bytes. An omitted row is not ins
 | X25 | A: `sync_key_lookup(I, W1)` | `sync` |
 | X26 | A: `sync_key_lookup(I, W9)` | `absent` |
 | X27 | B after X15: `sync_key_lookup(I, W1)`, whose key equals X15's manual key | `other_kind` |
-| X28 | B with decision row `D2` and occurrence row X5o not inserted, so `S2` (parent `B2`) is decisionless; + added sync occurrence row: `decision_ref` `M2`, `revision_ref` `S2`, `observation_ref` `O2`, `format` the RSO1 ID, `body` `52534f31 00000002 4d32 00000002 5332 00000002 4f32` (4+3×6 = 22), read by `revision("S2")` and `head()`; and, separately, B + added sync occurrence row: `decision_ref` `M2`, `revision_ref` `E`, `observation_ref` `O2`, `format` the RSO1 ID, `body` `52534f31 00000002 4d32 00000001 45 00000002 4f32` (4+6+5+6 = 21), read by `revision("E")` (root) | `invalid_retained_data` (each in its own copy of B) |
+| X28 | B with decision row `D2` and occurrence row X5o not inserted, so `S2` (parent `B2`) is decisionless; + added sync occurrence row: `decision_ref` `M2`, `revision_ref` `S2`, `observation_ref` `O2`, `format` the RSO1 ID, `body` `52534f31 00000002 4d32 00000002 5332 00000002 4f32` (4+3×6 = 22), read by `revision("S2")` and `head()`; and, separately, B + added sync occurrence row: `decision_ref` `M2`, `revision_ref` `E`, `observation_ref` `O2`, `format` the RSO1 ID, `body` `52534f31 00000002 4d32 00000001 45 00000002 4f32` (4+6+5+6 = 21), plus an added decision row `D3` (contradictory, naming `E` as successor): `decision_ref` `D3`, `installation_ref` `I`, `operation_key` `52534b31 00000002 5733` (RSK1 `W3`, 10), `base_ref` `B2`, `successor_ref` `E`, `intent_format` the RSI1 ID, `intent` `52534931 00000001 49 0000000a 52534b3100000002 5733 00000002 4433 00000002 4232 00000001 45 00000002 4f32` + Basis `00000001 50 00000001 00000002 4f32 00000001 00000000 0000000000000001` (4+5+14+6+6+5+6 + 31 = 77), `decision_format` the RSD1 ID, `decision` `52534431 00000001 49 0000000a 52534b3100000002 5733 00000002 4433 00000002 4232 00000001 45 00000002 4f32 00000002 4132 00000001 00000000 01 0000019ad7358400` (4+5+14+6+6+5+6+6+8+9 = 69); read by `revision("E")` (root) [V872C-3] | `invalid_retained_data` (each in its own copy of B) |
 
 **Oracle mapping [I872C-7].** Publication oracle rows 6, 7, 8 and 9 are X22, X23, X17, and X24 with X28. No
 override-only lookup entry point ships; the override-only reader row maps to X16. Rows 3–5 stay with
