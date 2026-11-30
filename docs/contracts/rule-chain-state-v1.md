@@ -92,11 +92,18 @@ A root's capture is the arrival-time RuleConfiguration resolvable for its receip
   event_ref or unit_ref): within the 4096-byte `reference_bytes` of every receipt reader (`server/include/subathon/server/sqlite_receipts.hpp:14`,
   `sqlite_receipts.cpp:121-126`, `:603-612`). The chain row keeps the full tuple; a digest already bound to another tuple is a
   typed conflict, never an alias. Every other key derived from a chain tuple into an installation-wide field uses the same
-  rule (C36). **[63]** Each tuple field is a u32 big-endian byte length followed by its bytes, in the order given, as
-  `contribution_review_wire.hpp:54-66` `Encode::b` (776.50); the key is the 64-byte lowercase hex SHA-256 of that input:
-  - every `_units` row's `operation_ref`: namespace `rule-chain.operation` over (root_ref, unit_ref);
-  - the cutoff notice job ref: namespace `rule-chain.cutoff-notice` over (root_ref, ordinal), where ordinal is the
-    `_events.ordinal` of the cutoff's `last_event_ref` as a 4-byte u32 big-endian field. It is read back through the
+  rule (C36). **[63]** The key is the 64-byte lowercase hex SHA-256 of the tuple's fields in the order given. The namespace
+  is the first field, as its ASCII bytes with no terminator, as in [52] and 776.50. Each byte-string field is written with
+  `Encode::b` (a u32 big-endian byte length, then its bytes; `contribution_review_wire.hpp:54-66`). An integer field is
+  written with `Encode::u32` alone (4 raw big-endian bytes, no length prefix), as the sibling `distinct_id` writes its
+  ordinal (`contribution_review_domain.hpp:44`):
+  - every `_units` row's `operation_ref`: (namespace `rule-chain.operation`, root_ref, unit_ref). Worked example: root_ref
+    `root-1`, unit_ref `unit-2`; input `00000014 72756c652d636861696e2e6f7065726174696f6e 00000006 726f6f742d31
+    00000006 756e69742d32`; key `7e59367fb05390bc3c850f3b97da46a649b22a89279c3b9871a255d33c198c34`;
+  - the cutoff notice job ref: (namespace `rule-chain.cutoff-notice`, root_ref, ordinal), where ordinal is the
+    `_events.ordinal` of the cutoff's `last_event_ref`, an integer field. Worked example: root_ref `root-1`, ordinal 3;
+    input `00000018 72756c652d636861696e2e6375746f66662d6e6f74696365 00000006 726f6f742d31 00000003`; key
+    `27458e150565f685abbffb471d343b601b9390d36076c42ca0309aa359445861`. It is read back through the
     shipped job owner's read path, `SqliteDeliveryJobStore::lookup(DeliveryJobKey{<the cutoff unit's operation key>,
     <notice job ref>})` (`server/include/subathon/server/delivery_jobs.hpp:132`, 776.85), not through a RULES-007 read.
 - **Context [16, 37, 48]:** at child or release-unit admission RULES-007 retains, as of the authoritative cut of the admitting unit's queue turn (including its earlier staged effects; for a release child, the release unit's own turn, also after a restart) [53], the configuration owner's existing document for the configuration in force (SRC1 on main, `server/src/reference_capture_values.cpp:468`; retained idempotently by ref) and a new MCA1 arrival-context record linked to it (`server/src/modifier_capture_codec.cpp:13`). Each is ≤262144 bytes (`sqlite_retained_context.hpp:33`). The internal receipt, its attempt and any child hold cause reference them; their readers check role and links only (`server/src/sqlite_connector_intake_receipt.cpp:186-191`, `server/src/intake_recovery_codec.cpp:76-82`, connector paths only; `server/src/sqlite_application_holds.cpp:727-740`; `modifier_stacking.cpp:62-66`). A child operation's `app_states.configuration_ref` keeps its existing state meaning; `intake_entries` and `reference_initial_captures` are never written for children. Over the limit: a named child gets known refusal `child_capture_resource_limit`; a release refuses before `begin_occurrences` [46]; both audit and write `_ends` kind 1 (C26, C34).
