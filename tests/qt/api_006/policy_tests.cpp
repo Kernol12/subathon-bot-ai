@@ -451,7 +451,7 @@ class Api006PolicyTests final : public QObject {
     void revokedExecutionLeavesGapAndDoesNotAuthorizeReview() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             const auto pending = f.store.seed(
                 "manual-review", {storage::finance::request(core::RequestedUnit::milliseconds,
                                                             30000, "main")});
@@ -733,7 +733,7 @@ class Api006PolicyTests final : public QObject {
     void productRefusesOversizeProtectedPageBeforeItemWork() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             auto request = page({}, intake::RangeProof{intake::Coverage::contiguous, "11", "14",
                                                         "qualified-retrieval", {}});
             QList<QByteArray> documents;
@@ -796,7 +796,7 @@ class Api006PolicyTests final : public QObject {
     void operationPageCapAdmitsOrdinal256() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db, 256, 0);
+            f.seed_catch_up(256, 0); // C-6 (288.8)
             storage::completed_prefix(f.store.db, 255, 0);
             require(f.cursors() == SqlRows{{256, QByteArray("T"), QByteArray("11"), 0}} &&
                         f.store.db.rows("SELECT count(*),max(ordinal),sum(item_count) "
@@ -823,7 +823,7 @@ class Api006PolicyTests final : public QObject {
     void operationPageCapRejectsOrdinal257() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db, 257, 0);
+            f.seed_catch_up(257, 0); // C-6 (288.8)
             storage::completed_prefix(f.store.db, 256, 0);
             const auto before = f.cursors();
             require(before == SqlRows{{257, QByteArray("T"), QByteArray("11"), 0}} &&
@@ -1016,7 +1016,7 @@ class Api006PolicyTests final : public QObject {
     void quotaPreflightHoldsWholePageUntilResolution() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             const auto normalized = storage::normalized_item(18);
             f.store.db.write([&](const auto &s) {
                 (void)s.execute(

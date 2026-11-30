@@ -537,7 +537,7 @@ struct Fixture {
             storage::mutate(store.db,
                             "UPDATE main.subathon_intake_gaps SET start_frontier=X'3131'");
             if (bind_page) {
-                seed_catch_up(1, 1); // 288.8 (A4)
+                seed_catch_up(1, 1); // C-6 (288.8)
                 storage::anchor_page(
                     store.db, storage::page_admission(1, {storage::normalized_item(18)}).binding);
             }
@@ -604,7 +604,7 @@ struct Fixture {
     // 288.8 (A4): the fixture's own seeded catch-up operation O has real IOP1 intent from
     // the shipped stage_operation encoder, bound to page()'s interval and upper cut. It then
     // takes the ordinal, revision and slot values storage_026 catchup() seeds.
-    void seed_catch_up(int next = 1, int slots = 0);
+    void seed_catch_up(int next = 1, int slot_count = 0);
 
     // The registered #780 profile for the scope's current binding.
     const intake::HistoryProfile *profile(const intake::Scope &scope) {
@@ -941,7 +941,7 @@ inline intake::Page page(QList<intake::Item> items = {},
             std::move(proof)};
 }
 
-inline void Fixture::seed_catch_up(int next, int slots) {
+inline void Fixture::seed_catch_up(int next, int slot_count) {
     const auto frozen = page().request;
     store.db.write([&](const auto &s) {
         require(intake::stage_operation(s, {source.scope,
@@ -964,10 +964,11 @@ inline void Fixture::seed_catch_up(int next, int slots) {
                                             source.fence.revision}) ==
                     intake::HistoryStatus::staged,
                 "Shipped owner encodes the seeded catch-up intent as IOP1");
-        (void)s.execute({"UPDATE main.subathon_intake_operations SET revision=?,next_ordinal=?,"
-                         "slots=? WHERE operation_ref=X'4f'",
-                         {next + 1, next, slots}});
     });
+    storage::mutate(store.db,
+                    "UPDATE main.subathon_intake_operations SET revision=?,next_ordinal=?,"
+                    "slots=? WHERE operation_ref=X'4f'",
+                    {next + 1, next, slot_count});
 }
 
 inline std::optional<intake::HistoryEvidence>
