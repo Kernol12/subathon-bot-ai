@@ -10,9 +10,10 @@ running route, supported server version or capability.
 
 Imports, all unchanged:
 
-- [HTTP API v1 revision 2](http-api-v1.md): the envelope and failure table (§4),
-  account credentials and execution-time authorization (§4.1), command conventions
-  (§5) and the capability registry (§6).
+- [HTTP API v1](http-api-v1.md): the envelope and failure table (§4), account
+  credentials and execution-time authorization (§4.1) and command conventions
+  (§5), unchanged since revision 2. Also the capability registry (§6) in revision
+  3, which holds this family's entry.
 - [Timer editorial commands API v1](timer-editorial-commands-api-v1.md): the
   command, its four payload variants, dispositions, errors, stage order and limits.
   This family adds a wire binding only. It changes no domain type, rule or default.
@@ -72,20 +73,26 @@ forbids narrowing an OperationReference to the correlation limit. The domain
 resolves the conflict through its own configurable bound, without changing any
 merged contract:
 
-- **Route requirement.** A host serving this route composes the timer editorial
-  domain with `reference_bytes` ≤ 256. The domain's limits are positive defaults,
-  and every nonnumeric string is within `reference_bytes` (domain l.387). So the
-  route's 256-byte bounds on `operation_id`, `expected_revision` and the preview
-  revision are the domain's own configured bound, not the correlation limit.
-  Wire §4 holds. The K1 scan is unchanged: 512 hex characters decode to 256
-  bytes. reference.v1 is unchanged.
-- **Route limit.** At that configuration the actor, reason and access strings of
-  this route are also bounded to 256 bytes (domain l.387).
+- **Route requirement (pinned, within 158.9's ceiling).** A host serving this
+  route composes the timer editorial domain with
+  `TimerEditorialLimits::reference_bytes == 256`, exactly. The domain's limits are
+  positive defaults, and every nonnumeric string is within `reference_bytes`
+  (domain l.387). So the route's 256-byte bounds on `operation_id`,
+  `expected_revision`, the preview revision and `reason` are the same value as the
+  domain bound: the domain's own configured bound, not the correlation limit.
+  Wire §4 holds. The K1 scan is unchanged (512 hex characters decode to 256
+  bytes), and reference.v1 is unchanged.
+- **Client rejection.** A client-supplied reference, revision or reason over 256
+  bytes is refused before the domain runs: 413/resource_limit at the scan, or
+  400/invalid_primitive at the schema. It never reaches the domain as
+  `input_limit`, and it is never silently truncated.
+- **Host strings.** The host-supplied actor and access strings are bounded to 256
+  bytes by the same configuration (domain l.387).
 - **Issuance gate (#280/#292).** The composed host issues timer state revisions
   within the editorial domain's configured `reference_bytes`; a revision above it
   is a host defect, not a client error. Such a snapshot fails as domain
-  `input_limit`, which is 503 (§3). A client-sent reference over 256 bytes
-  exceeds the scan and is 413/resource_limit, never silently truncated.
+  `input_limit`, which is 503 (§3). With the pin, `input_limit` can come only from
+  host-supplied input.
 
 Limits: the reference §4 rows for the edge, the application semantic request,
 the imported transport, the JSON scan and scratch, and response publication apply
@@ -170,7 +177,7 @@ facts (ED18, ED42). `example-token` stands for a well-formed account token.
 | T09 | Permission outcome deny, or `facts_unavailable` | 403/not_authorized before any domain evaluation |
 | T10 | No credential | 401 with `WWW-Authenticate: Bearer realm="subathon"` |
 | T11 | Request with an `actor` member | 400/invalid_primitive; actor comes only from the host |
-| T12 | `expected_revision` of 257 bytes (514 hex characters) | 413/resource_limit at the JSON scan; above the route's configured `reference_bytes` (158.9) |
+| T12 | `expected_revision` of 257 bytes (514 hex characters) | 413/resource_limit at the JSON scan; above the pinned `reference_bytes` of 256, refused before the domain (158.9) |
 | T13 | Commit outcome unknown after `accepted` evaluation | 503/outcome_unknown; client reads state before any retry |
 | T14 | Host snapshot invalid (domain `invalid_snapshot`) | 503/unavailable |
 | T15 | `deadline_replacement` null on Finished | 200 `accepted`; Finished does not finish again (domain §4) |

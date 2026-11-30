@@ -298,13 +298,13 @@
         "minLength": 2,
         "maxLength": 512,
         "pattern": "^(?:[0-9a-f]{2}){1,256}(?![\\s\\S])",
-        "description": "Nonempty opaque bytes as even lowercase hex, 1..256 decoded bytes: the route's configured domain reference_bytes for operation_id, expected_revision and the preview revision (http-api-timer-commands-v1 section 2, advisor 158.9)."
+        "description": "Nonempty opaque bytes as even lowercase hex, 1..256 decoded bytes: the route's pinned domain reference_bytes == 256 for operation_id, expected_revision and the preview revision (http-api-timer-commands-v1 section 2, advisor 158.9)."
       },
       "TimerReason": {
         "type": "string",
         "maxLength": 512,
         "pattern": "^(?:[0-9a-f]{2}){0,256}(?![\\s\\S])",
-        "description": "Opaque reason bytes as even lowercase hex, 0..256 decoded bytes (the route's configured domain reference_bytes). Present-empty differs from an absent member."
+        "description": "Opaque reason bytes as even lowercase hex, 0..256 decoded bytes (the route's pinned domain reference_bytes == 256). Present-empty differs from an absent member."
       },
       "TimerNonnegativeMilliseconds": {
         "type": "string",
@@ -381,7 +381,7 @@
       },
       "TimerCapWarningPreview": {
         "type": "object",
-        "description": "The warning the client showed, retained as history. The domain checks it against current state; it never substitutes for current state.",
+        "description": "Client-supplied preview history. It does not establish that any warning was displayed. The domain checks it against current state; it never substitutes for current state.",
         "properties": {
           "revision": {"$ref": "#/components/schemas/TimerReference"},
           "main_remaining_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
