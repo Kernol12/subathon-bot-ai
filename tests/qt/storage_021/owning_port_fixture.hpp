@@ -621,4 +621,40 @@ const PortCase owning_ports[] = {
     {"hold", hold_port, refuse_exact<SqliteHoldStorageFailure, SqliteHoldStorageReason>},
     {"reference capture", capture_port, refuse_exact<ReferenceCaptureStorageFailure, ReferenceCaptureStorageReason>},
 };
+
+// V872T-1: the full find of plan P (three legacy revisions) at an exact result-byte budget,
+// so the {23, 24} gate at sqlite_application_plans.cpp:446 is observable. With the gate each
+// revision row also returns valuation_format, typeof and length: 8 + (8 + 7) + 8 = 31 bytes,
+// 93 for three. The author's replay of the shipped full-find queries over this store with
+// the shipped per-value charge (PR body) gives 7,444 bytes; without the gate 7,351.
+constexpr qsizetype full_find_bytes = 7444;
+
+void full_find_at(const DisposableFile &file, const char *head) {
+    for (const auto budget : {full_find_bytes, full_find_bytes - 1}) {
+        auto limits = setup_profile;
+        limits.result_value_bytes = budget;
+        SqliteWriter writer;
+        require(writer.open(file.path(), limits) == StorageError::none, "Open with the budget");
+        std::optional<qsizetype> revisions;
+        std::optional<SqlitePlanStorageReason> refused;
+        (void)writer.run_idle_owner_work([&](auto context) {
+            const auto session = context.begin();
+            try {
+                const auto plan = SqliteApplicationPlanStore(session).find("P");
+                revisions = plan ? plan->revisions.size() : 0;
+            } catch (const SqlitePlanStorageFailure &failure) {
+                refused = failure.reason();
+            }
+            return QVariant(1);
+        });
+        shutdown_writer(writer);
+        require(budget == full_find_bytes
+                    ? revisions == 3 && !refused
+                    : !revisions && refused == SqlitePlanStorageReason::result_limit,
+                QString("Full find at %1 bytes on the %2 store: %3")
+                    .arg(budget)
+                    .arg(head)
+                    .arg(budget == full_find_bytes ? "all three revisions" : "result_limit"));
+    }
+}
 } // namespace
