@@ -408,6 +408,20 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
     const auto admission = classify(*lane, item, request.slot_evidence);
     if (const auto *status = std::get_if<Status>(&admission))
         return refused(session, *status);
+    // An admitted key replays only with its complete immutable input (normalized bytes,
+    // identity, facts, activity, slot and admission), by read-only readback against the
+    // retained receipt and capture; it never re-samples arrival (V288I-1, V288I-2).
+    if (const auto retained = read_entry(session, scope, request.key, head->fence)) {
+        const auto &kept = retained->input;
+        if (kept.normalized != item.normalized ||
+            kept.receipt.identity != receipt_identity(scope, item) ||
+            kept.receipt.facts != item.facts || kept.activity != item.activity ||
+            kept.history != request.slot || kept.admission != std::get<IntakeAdmission>(admission))
+            return refused(session, Status::conflict);
+        const auto replay = read_attempt(session, kept, retained->attempt);
+        session.commit();
+        return {managed_status(replay.status), retained->attempt};
+    }
     // C-13 (288.19): live disjoint support without verified activity is admitted only for
     // the overlap set's current registered primary source under the installation's current
     // policy; non-empty proof bytes are not yet validated by the provider profile (#1002).
@@ -443,22 +457,6 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                              {},
                              {},
                              head->fence};
-    // An admitted key replays by read-only readback: the receipt owner's own replay ends
-    // its transaction without an acknowledged COMMIT.
-    auto key = scope_values(scope);
-    key.append(request.key);
-    const auto admitted = session.execute(
-        {"SELECT receipt_id,attempt_ordinal FROM main.subathon_intake_entries WHERE "
-         "installation=? AND provider=? AND account=? AND stream=? AND intake_ref=? AND "
-         "receipt_id IS NOT NULL",
-         key});
-    if (admitted.size() == 1) {
-        const auto replay =
-            read_attempt(session, input,
-                         {{decode_receipt_uint64(admitted.front()[0].toByteArray())},
-                          admitted.front()[1].toLongLong()});
-        return refused(session, managed_status(replay.status));
-    }
     if (request.prior && lane->aggregate && item.award_class == "aggregate")
         *request.prior = prior_total(session, scope, item);
     const auto managed = admit_managed(session, input, request.before_commit);

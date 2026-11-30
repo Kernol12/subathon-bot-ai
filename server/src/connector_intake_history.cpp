@@ -365,6 +365,33 @@ void run_import(const ChainPtr &chain, BeginHistory begin) {
         });
 }
 
+// The protected P frame of a page (#780 project, connector_history_profile.cpp): item
+// count, each normalized item, the next token and the coverage trailer (CV1 for catch-up,
+// the range proof for import).
+QByteArray page_document(const Page &page, const RetainedIntent &intent) {
+    const auto frame = [](const QByteArray &bytes) {
+        const auto size = qToBigEndian(quint32(bytes.size()));
+        return QByteArray(reinterpret_cast<const char *>(&size), sizeof(size)) + bytes;
+    };
+    QByteArray trailer;
+    if (const auto &range = page.coverage) {
+        if (intent.purpose == HistoryPurpose::import)
+            trailer = range->proof;
+        else
+            trailer = QByteArray("CV1") + char(range->meaning == Coverage::lost ? 1 : 0) +
+                      char(intent.interval.start) + char(intent.interval.end) +
+                      frame(intent.upper.format) + frame(intent.upper.position_namespace) +
+                      frame(range->lower) + frame(range->upper) + frame(range->loss_reason) +
+                      frame(range->proof);
+    }
+    const auto count = qToBigEndian(quint32(page.items.size()));
+    QByteArray document =
+        QByteArray("P") + QByteArray(reinterpret_cast<const char *>(&count), sizeof(count));
+    for (const auto &item : page.items)
+        document += frame(item.normalized);
+    return document + frame(page.next.value_or(QByteArray{})) + frame(trailer);
+}
+
 // --- History pages (#780 page owner, 175 A F1/F2). --------------------------------------
 
 struct PageFacts {
@@ -581,7 +608,20 @@ void page_route(const ChainPtr &chain, Page page) {
                     facts->gap_revision,
                     profile->snapshot->registry_revision};
                 if (facts->retained_page) {
-                    // An earlier page replays only against its retained qualification.
+                    // An earlier page replays only with its complete immutable input: the
+                    // submitted items, next token and coverage must frame to the stored page
+                    // (V288I-1), under current Inspect authority, and then against its
+                    // retained qualification.
+                    if (const auto access =
+                            readback_authority(chain, Action::inspect, selection.scope);
+                        access != Status::committed) {
+                        chain->refuse(access);
+                        return;
+                    }
+                    if (page_document(page, intent) != *facts->retained_page) {
+                        chain->refuse(Status::conflict);
+                        return;
+                    }
                     auto original = binding;
                     original.request = page.request;
                     original.operation_revision -= facts->next_ordinal - page.request.ordinal;
