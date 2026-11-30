@@ -5,6 +5,7 @@
 #include "owner_checks.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "sqlite_v23_rebuild.hpp"
+#include "sqlite_successor_catalog.hpp"
 #include "sqlite_terminal_partition.hpp"
 
 #include <QCoreApplication>
@@ -207,7 +208,10 @@ void normal_v23_reopen(Fixture &f) {
     require_not_v22(f.file);
 }
 
-enum class V23Drift { digest, projection, future };
+// `past_list` is the normal-reopen unknown head (872.17, contract 03.9): the authenticated
+// history runs through the highest sealed successor entry, from the same seal the writer
+// recognizes, and one unknown row follows it. `future` stays the private-inspection specimen.
+enum class V23Drift { digest, projection, future, past_list };
 
 MigrationReason prepare_v23_drift(const DisposableFile &file, V23Drift drift) {
     // Each stopped copy gets one alteration. Authenticate it independently of
@@ -239,6 +243,25 @@ MigrationReason prepare_v23_drift(const DisposableFile &file, V23Drift drift) {
                         "Prepare v23 digest drift");
                 query.addBindValue(digest);
                 history.back().back() = blob(digest);
+            } else if (drift == V23Drift::past_list) {
+                qint64 version = 23;
+                const auto append = [&](const QString &id, const QByteArray &digest) {
+                    require(query.prepare("INSERT INTO subathon_migration_history VALUES(?,?,?)"),
+                            "Prepare one appended history row");
+                    query.addBindValue(++version);
+                    query.addBindValue(id);
+                    query.addBindValue(digest);
+                    history.append(SqlRow{integer(version), id, blob(digest)});
+                };
+                for (const auto &entry : sqlite_successor_catalog().entries) {
+                    append(QString::fromUtf8(entry.id.data(), qsizetype(entry.id.size())),
+                           QByteArray::fromHex(QByteArray(entry.step_sha256_hex.data(),
+                                                          qsizetype(entry.step_sha256_hex.size()))));
+                    require(entry.version == version && query.exec() &&
+                                query.numRowsAffected() == 1,
+                            "Write one sealed successor history row");
+                }
+                append(QStringLiteral("unknown-future-head"), QByteArray(32, 'F'));
             } else {
                 require(query.prepare("INSERT INTO subathon_migration_history VALUES(24,?,?)"),
                         "Prepare a structurally valid unknown head");
@@ -251,13 +274,15 @@ MigrationReason prepare_v23_drift(const DisposableFile &file, V23Drift drift) {
             require(query.exec() && query.numRowsAffected() == 1, "Change exactly one history row");
         }
     }
-    expect_rows(read_stopped(file, select_history, 25), history, "Exact altered history specimen");
+    expect_rows(read_stopped(file, select_history, std::max<qsizetype>(25, history.size())),
+                history, "Exact altered history specimen");
     switch (drift) {
     case V23Drift::digest:
         return MigrationReason::catalog_mismatch;
     case V23Drift::projection:
         return MigrationReason::schema_mismatch;
     case V23Drift::future:
+    case V23Drift::past_list:
         return MigrationReason::unsupported_version;
     }
     Q_UNREACHABLE();
@@ -1244,17 +1269,20 @@ int main(int argc, char **argv) {
     for (const auto &[name, drift] : {std::pair{"digest drift", V23Drift::digest},
                                       {"projection drift", V23Drift::projection},
                                       {"unknown head", V23Drift::future}}) {
-        const auto specimen = [drift](auto check) {
-            return [drift, check](Fixture &f) {
+        const auto specimen = [](V23Drift kind, auto check) {
+            return [kind, check](Fixture &f) {
                 commit_and_stop_v23(f);
                 DisposableFile altered;
                 f.file.copy_to(altered);
-                check(altered, prepare_v23_drift(altered, drift));
+                check(altered, prepare_v23_drift(altered, kind));
             };
         };
-        run(qPrintable(QString("normal reopen: %1").arg(name)), specimen(refuse_v23_reopen));
+        // 872.17: the normal reopen's unknown head follows every sealed successor entry.
+        const auto reopened = drift == V23Drift::future ? V23Drift::past_list : drift;
+        run(qPrintable(QString("normal reopen: %1").arg(name)),
+            specimen(reopened, refuse_v23_reopen));
         run(qPrintable(QString("private inspection: %1").arg(name)),
-            specimen(expect_v23_inspection));
+            specimen(drift, expect_v23_inspection));
     }
     run("v22 W1 valid-input control", [](Fixture &f) {
         w1_v22_positive(f);
