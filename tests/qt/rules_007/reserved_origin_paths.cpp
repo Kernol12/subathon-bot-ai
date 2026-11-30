@@ -6,9 +6,9 @@
 namespace rules_007 {
 ReferenceReceiptOutcome reference_receipt_with_origin(const char *provider) {
     using namespace reference_intake_fixture;
-    const subathon::core::ReceiptOrigin reserved{provider, "A"};
+    const subathon::core::ReceiptOrigin origin{provider, "A"};
     auto c = facts("C"), d = facts("D", 3600000);
-    c.projection.synthetic_origin = d.projection.synthetic_origin = reserved;
+    c.projection.synthetic_origin = d.projection.synthetic_origin = origin;
     ReferenceConfigurationArchive configuration{{{"C", c}, {"D", d}}};
     File file; // API-011's standard store, head D installed.
     Sampler sampler;
@@ -16,7 +16,7 @@ ReferenceReceiptOutcome reference_receipt_with_origin(const char *provider) {
     SqliteReferenceAuthoritySource authority;
     ReferenceApplicationAdapters runtime(configuration, authority, sampler, entropy,
                                          ReferenceClockAnchor{committed(), {100, 1000}});
-    ReferenceIntake intake(configuration, sampler, entropy, file.db.clock, {"Q", reserved, "N"},
+    ReferenceIntake intake(configuration, sampler, entropy, file.db.clock, {"Q", origin, "N"},
                            &runtime);
     Completion<ReferenceReceiptCompletion> out;
     out.run(file.db.writer,

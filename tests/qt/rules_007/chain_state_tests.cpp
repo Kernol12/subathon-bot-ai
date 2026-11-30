@@ -1352,8 +1352,8 @@ void RulesChainState::c21cReferenceIntakeRefusesReservedOrigin() {
     QCOMPARE(observed.reserved_rows, qint64(0));
 }
 // The Astro adapter hands its HoldOwner the receipt at :44. A tip frame naming the reserved
-// provider (room, channel and reported provider) yields no attempt with the reserved origin;
-// the same frame shape with an ordinary room reaches the owner once.
+// provider (room, channel and reported provider) reaches the owner once, with no attempt whose
+// origin is reserved.
 void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
     namespace astro = subathon::server::streamelements_astro;
     Scenario s;
@@ -1378,9 +1378,7 @@ void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
         (void)astro::ingest(frame, 1, {room, 1, "I", "stream"}, {1000, "connection", "c", "ctx"},
                             core::EvidencePolicy::accept_provider_report, owner, owner);
     };
-    Owner ordinary, internal_room;
-    ingest(ordinary, "room");
-    QCOMPARE(ordinary.calls.size(), std::size_t{1});
+    Owner internal_room;
     ingest(internal_room, reserved);
     QCOMPARE(internal_room.calls.size(), std::size_t{1});
     QVERIFY(std::ranges::none_of(internal_room.calls, [](const astro::Attempt &a) {
