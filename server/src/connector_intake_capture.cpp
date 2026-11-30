@@ -14,7 +14,7 @@ struct Invalid {};
 
 class Writer {
   public:
-    QByteArray bytes{"AIC1\1"};
+    QByteArray bytes{"AIC1\2"};
     void tag(int value) { bytes.append(char(value)); }
     void integer(qint64 value) {
         const auto big = qToBigEndian(value);
@@ -193,6 +193,12 @@ core::RequestedEffect read_request(Reader &r) {
 }
 } // namespace
 
+CapturedItem captured_item(const Item &item) {
+    return {item.source_time,      item.evidence,          item.kind,
+            item.award_class,      item.position,          item.aggregate_metric,
+            item.membership_proof, item.disjointness_proof};
+}
+
 QByteArray encode_capture(const RetainedCapture &capture) {
     Writer w;
     const auto &item = capture.item;
@@ -204,6 +210,8 @@ QByteArray encode_capture(const RetainedCapture &capture) {
     if (item.aggregate_metric)
         w.field(*item.aggregate_metric);
     w.field(item.position);
+    w.field(item.membership_proof);
+    w.field(item.disjointness_proof);
     const auto &support = capture.support;
     w.integer(support.arrival.server_timestamp_utc_ms);
     w.text(support.arrival.connection_ref);
@@ -233,7 +241,7 @@ QByteArray encode_capture(const RetainedCapture &capture) {
 std::optional<RetainedCapture> decode_capture(const QByteArray &bytes) {
     constexpr qint64 element_limit = 1024;
     try {
-        if (!bytes.startsWith(QByteArrayView("AIC1\1", 5)))
+        if (!bytes.startsWith(QByteArrayView("AIC1\2", 5)))
             return {};
         Reader r(QByteArrayView(bytes).sliced(5));
         RetainedCapture capture;
@@ -245,6 +253,8 @@ std::optional<RetainedCapture> decode_capture(const QByteArray &bytes) {
         if (r.flag())
             item.aggregate_metric = r.field();
         item.position = r.field();
+        item.membership_proof = r.field();
+        item.disjointness_proof = r.field();
         auto &support = capture.support;
         support.arrival.server_timestamp_utc_ms = r.integer();
         support.arrival.connection_ref = r.text();

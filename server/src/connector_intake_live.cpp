@@ -411,12 +411,16 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
     const auto admission = classify(*lane, item, request.slot_evidence);
     if (const auto *status = std::get_if<Status>(&admission))
         return refused(session, *status);
-    // An admitted key replays only with its complete immutable input (normalized bytes,
-    // identity, facts, activity, slot and admission), by read-only readback against the
-    // retained receipt and capture; it never re-samples arrival (V288I-1, V288I-2).
+    // An admitted key replays only with its complete immutable input: every Item field is
+    // retained in the receipt (identity, facts), the entry (key, normalized bytes,
+    // activity, slot, admission) or the AIC1 capture (the rest), and all must match. The
+    // replay reads back the retained receipt and capture and never samples arrival again
+    // (V288I-1, V288I-2, V288I-8).
     if (const auto retained = read_entry(session, scope, request.key, head->fence)) {
         const auto &kept = retained->input;
-        if (kept.normalized != item.normalized ||
+        const auto capture = decode_capture(kept.capture);
+        if (!capture || capture->item != captured_item(item) ||
+            kept.normalized != item.normalized ||
             kept.receipt.identity != receipt_identity(scope, item) ||
             kept.receipt.facts != item.facts || kept.activity != item.activity ||
             kept.history != request.slot || kept.admission != std::get<IntakeAdmission>(admission))
@@ -446,9 +450,7 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
             status != Status::committed)
             return refused(session, status);
     }
-    RetainedCapture capture{{item.source_time, item.evidence, item.kind, item.award_class,
-                             item.position, item.aggregate_metric},
-                            std::move(support)};
+    RetainedCapture capture{captured_item(item), std::move(support)};
     const ManagedInput input{scope,
                              request.key,
                              item.normalized,
@@ -698,6 +700,8 @@ struct LiveFacts {
     std::optional<Lane> lane;
     std::optional<QByteArray> cut;
     QByteArray cursor;
+    // An admitted key's retained capture: a replay never samples arrival again.
+    std::optional<CapturedSupport> retained;
 };
 
 } // namespace
@@ -789,10 +793,10 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
 
 // An unidentified live item takes a bounded quarantine slot under its local intake key
 // (r3 L131); a resumed key keeps its retained arrival (V288I-5).
-void quarantine_live(const ChainPtr &chain, const Item &item, qint64 arrival) {
+void quarantine_live(const ChainPtr &chain, const Item &item) {
     auto status = std::make_shared<Status>(Status::committed);
     chain->turn(
-        [chain, item, arrival, status](SqliteWorkContext context) -> QVariant {
+        [chain, item, status](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
             const auto &scope = chain->selection.scope;
             *status = authorized(chain->owner.inputs, Action::live, scope);
@@ -806,7 +810,9 @@ void quarantine_live(const ChainPtr &chain, const Item &item, qint64 arrival) {
                 switch (stage_quarantine(
                     session,
                     {scope, item.key, item.normalized, "unidentified",
-                     retained.size() == 1 ? retained.front().front().toLongLong() : arrival,
+                     retained.size() == 1
+                         ? retained.front().front().toLongLong()
+                         : chain->owner.inputs.capture(item).arrival.server_timestamp_utc_ms,
                      chain->selection.fence})) {
                 case QuarantineStatus::staged:
                     *status = Status::held;
@@ -859,6 +865,16 @@ void run_item(const ChainPtr &chain, Item item) {
             if (head) {
                 facts->cut = head->cut;
                 facts->cursor = head->cursor;
+                auto key = scope_values(scope);
+                key.append(item.key);
+                const auto rows = session.execute(
+                    {"SELECT provenance FROM main.subathon_intake_entries WHERE installation=? "
+                     "AND provider=? AND account=? AND stream=? AND intake_ref=? AND "
+                     "receipt_id IS NOT NULL",
+                     key});
+                if (rows.size() == 1)
+                    if (const auto capture = decode_capture(rows.front().front().toByteArray()))
+                        facts->retained = capture->support;
             }
             session.commit();
             return true;
@@ -890,11 +906,11 @@ void run_item(const ChainPtr &chain, Item item) {
                 chain->finish({Status::stale}, std::move(work));
                 return;
             }
-            auto support = chain->owner.inputs.capture(item);
             if (!item.identifier) {
-                quarantine_live(chain, item, support.arrival.server_timestamp_utc_ms);
+                quarantine_live(chain, item);
                 return;
             }
+            auto support = facts->retained ? *facts->retained : chain->owner.inputs.capture(item);
             // Only a primary or aggregate lane's own cut separates baseline-only input.
             if (lane.primary || lane.aggregate) {
                 if (!snapshot->qualify_live_item) {

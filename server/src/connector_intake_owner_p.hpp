@@ -54,14 +54,18 @@ class Chain final : public std::enable_shared_from_this<Chain> {
 };
 using ChainPtr = std::shared_ptr<Chain>;
 
-// The item facts and arrival capture an entry keeps for its later phases.
+// The submitted item fields an entry keeps beyond its receipt (identity, facts) and entry
+// (key, normalized bytes, activity), so an exact replay can bind every Item field.
 struct CapturedItem {
     SourceTimeQuality source_time{SourceTimeQuality::absent};
     core::PaymentEvidence evidence{core::PaymentEvidence::unknown};
     ContributionObservationKind kind{ContributionObservationKind::support};
     QByteArray award_class, position;
     std::optional<QByteArray> aggregate_metric;
+    QByteArray membership_proof, disjointness_proof;
+    bool operator==(const CapturedItem &) const = default;
 };
+[[nodiscard]] CapturedItem captured_item(const Item &);
 struct RetainedCapture {
     CapturedItem item;
     // Conditions already carry the effective catch-up or import Review/evidence policy.

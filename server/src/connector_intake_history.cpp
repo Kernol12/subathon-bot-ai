@@ -511,10 +511,8 @@ void next_slot(const ChainPtr &chain, std::shared_ptr<PageRun> run) {
     if (!item.identifier) {
         auto status = std::make_shared<QuarantineStatus>(QuarantineStatus::stale);
         auto access = std::make_shared<Status>(Status::committed);
-        auto arrival = chain->owner.inputs.capture(item).arrival.server_timestamp_utc_ms;
         chain->turn(
-            [chain, run, slot, item, status, access,
-             arrival](SqliteWorkContext context) -> QVariant {
+            [chain, run, slot, item, status, access](SqliteWorkContext context) -> QVariant {
                 const auto session = context.begin();
                 const auto &binding = run->binding;
                 *access = readback_authority(chain, Action::page, binding.request.source.scope);
@@ -538,7 +536,9 @@ void next_slot(const ChainPtr &chain, std::shared_ptr<PageRun> run) {
                      "AND provider=? AND account=? AND stream=? AND intake_ref=?",
                      key});
                 const auto arrived =
-                    retained.size() == 1 ? retained.front().front().toLongLong() : arrival;
+                    retained.size() == 1
+                        ? retained.front().front().toLongLong()
+                        : chain->owner.inputs.capture(item).arrival.server_timestamp_utc_ms;
                 if (rows.size() == 1)
                     *status = stage_quarantine(
                         session,
