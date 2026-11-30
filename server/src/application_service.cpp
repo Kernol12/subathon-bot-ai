@@ -1165,7 +1165,7 @@ class Execute {
         }
     }
     ApplicationServiceResponse historical(const RecordedApplicationBundle &record, D d) {
-        // Brief P1/P2: on the routed v22/v23 heads the closure fence runs after the
+        // Brief P1/P2: on the routed heads the closure fence runs after the
         // successful lookup and before disclosure and envelope comparison.
         bundle_access::clock_closure_fence(session_, l_.bundles, record,
                                            c_.principal.installation_ref);
