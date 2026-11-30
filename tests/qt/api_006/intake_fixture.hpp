@@ -211,6 +211,30 @@ class History final : public intake::ConnectorHistoryAdapter {
     }
 };
 
+// The handoff target's own installed adapter (#780 requires distinct sides). It answers
+// only its enrolled scope, through the fixture's expectations (V288S2-1, V288S2-4), keeps
+// its own record of the cuts it issued and serves no pages, so A's evidence cannot
+// satisfy B (T288S2G-4).
+class PeerHistory final : public intake::ConnectorHistoryAdapter {
+  public:
+    explicit PeerHistory(History &shared) : history(shared) {}
+    History &history;
+    std::optional<intake::Scope> scope;
+    QList<intake::CutObservation> issued;
+    intake::CutResult observe_cut(const intake::CutRequest &request) override {
+        if (!scope || request.source.scope != *scope)
+            return intake::HistoryFailure::unproved;
+        auto result = history.observe_cut(request);
+        if (const auto *cut = std::get_if<intake::CutObservation>(&result))
+            issued.append(*cut);
+        return result;
+    }
+    std::variant<intake::Page, intake::HistoryFailure>
+    fetch_page(const intake::HistoryRequest &) override {
+        return intake::HistoryFailure::unsupported;
+    }
+};
+
 // F5 (175 A L138-171): the live port answers only a progress request the fixture derived
 // from authorized readback, with the exact closed prefix it offered.
 class Live final : public intake::ConnectorLiveProgressPort {
@@ -330,6 +354,21 @@ class Registry final : public intake::StartupProfileRegistry {
     std::map<QByteArray, std::shared_ptr<const intake::StartupProfile>> bindings;
 };
 
+// Enrollment grants (#815) bind the scope and the successor policy revision. The fixture
+// grants them separately from the current startup authority for S10's B (175 A L229-230).
+class EnrollmentAuthority final : public intake::StartupAuthority {
+  public:
+    intake::StartupDecision resolve(const SqliteWorkSession &,
+                                    const intake::StartupAuthorityRequest &request) override {
+        if (!request.policy_revision || (request.action != intake::StartupAction::enroll_source &&
+                                         request.action != intake::StartupAction::inspect))
+            return intake::StartupUnavailable{};
+        return intake::StartupPermit{
+            request.action,      request.scope,          "operator", "account-rev", "1", "operator",
+            "operator/D-enroll", request.policy_revision};
+    }
+};
+
 inline intake::Item item(QByteArray key = "L", QByteArray position = "12") {
     return {key,
             "delivery",
@@ -442,7 +481,9 @@ struct Fixture {
     // Transcripts, registry, ports and configuration are the fixture's and survive reopen.
     Live live;
     Registry registry{history, live};
+    PeerHistory peer{history};
     api_031_fixture::Authority startup_authority;
+    EnrollmentAuthority enrollment_authority;
     intake::StartupConfiguration configuration{"install", "cfg-1", "operator", {}};
     const intake::StartupExecutionAccount execution_account{"install", "operator"};
     const ApplicationPrincipalBinding execution{ApplicationPrincipalKind::automation, "install",
@@ -450,8 +491,7 @@ struct Fixture {
     acct_004_award::AwardPorts award;
     std::map<QByteArray, std::unique_ptr<intake::HistoryProfile>> profiles;
     // Owner-approved successor generation for a transition away from each generation.
-    QMap<QByteArray, QByteArray> successors{
-        {"g3", "g4"}, {"g4", "g5"}, {"g0", "gLegacy"}, {"gB0", "g4"}};
+    QMap<QByteArray, QByteArray> successors{{"g3", "g4"}, {"g4", "g5"}, {"g0", "gLegacy"}};
     std::optional<qint64> gap_observed;
     std::optional<intake::Fence> handoff_from;
     quint64 handoff_attempts{};
@@ -459,7 +499,8 @@ struct Fixture {
         [this](const intake::ObservedCut &observed) -> std::optional<intake::OldEnvelope> {
             const auto &cut = observed.observation;
             if (!handoff_from || !fresh(observed) || !cut.cut.position ||
-                observed.adapter != &history)
+                observed.adapter != &history ||
+                (peer.scope && cut.request.source.scope == *peer.scope))
                 return {};
             const auto upper = *cut.cut.position;
             const bool legacy = cut.request.purpose == intake::CutPurpose::legacy_adoption;
@@ -468,7 +509,19 @@ struct Fixture {
                 *handoff_from,      beyond(cut.request.source.scope, upper, true),
                 ++handoff_attempts, legacy ? std::optional{next_marker(upper)} : std::nullopt};
         },
-        {}, // The S10 new-side validator arrives in step 3 (F4, 288.10).
+        [this](const intake::ObservedCut &observed) -> std::optional<intake::NewSide> {
+            // Only a cut the peer itself issued for its enrolled scope; B's own envelope.
+            const auto &cut = observed.observation;
+            if (observed.adapter != &peer || !cut.cut.position || cut.cut.proof.isEmpty() ||
+                cut.request.source.scope != peer.scope ||
+                std::ranges::none_of(peer.issued,
+                                     [&](const auto &own) { return same_cut(own, cut); }))
+                return {};
+            const auto lower = *observed.observation.cut.position;
+            if (!beyond(observed.observation.request.source.scope, lower, false))
+                return {};
+            return intake::NewSide{observed, lower, next_marker(lower), handoff_attempts};
+        },
         [this](const intake::OldEnvelope &old,
                const std::optional<intake::NewSide> &next) -> std::optional<QByteArray> {
             const bool paired =
@@ -835,6 +888,30 @@ struct Fixture {
     // generation, provenance, disposition and attempt come from owning readback (V288S2-5).
     void checkpoint(const QList<intake::Item> &claimed = {});
 
+    // F4 (175 A L229-237, 180 B): #815 enrolls B after policy 1 as a non-awarding lane on
+    // its own adapter at gen_B = g4. Returns B's read-back head (its fence for the handoff).
+    intake::Selection enroll(const intake::Scope &scope);
+
+    // F6 (175 A L241-256, ACCT-009 section 3): every field is fixed by the test, including
+    // the persisted head token read back now, which binds the policy and clock ports; the
+    // clock is ACCT-009's t_award = s0 + 4000 with zero elapsed (award_fixture.hpp:23).
+    void arm_award(const intake::Item &input, std::int64_t requested_ms) {
+        const auto head = store.db.rows("SELECT token FROM main.subathon_app_head");
+        require(head.size() == 1, "Exactly one persisted application head");
+        award.arm(
+            {input.key.toStdString(),
+             execution,
+             {{"P", "A"},
+              (frame("S") + frame(input.role) + frame(input.identifier_namespace)).toStdString(),
+              input.identifier.value_or(QByteArray{}).toStdString()},
+             arrival,
+             {storage::finance::request(core::RequestedUnit::milliseconds, requested_ms, "main")},
+             head.front().front().toByteArray().toStdString()},
+            {true, true, true},
+            acct_004_award::AwardClockSample{"api006.obs." + input.key.toStdString(),
+                                             seed_utc_ms + 4000, 0});
+    }
+
     // F2 (175 A L191-206): a catch-up page is rebound from the authorized source and O
     // (operation, ordinal, interval, retained upper cut) and requires an absent token.
     intake::Page catch_up_page();
@@ -1143,6 +1220,34 @@ inline void Fixture::checkpoint(const QList<intake::Item> &claimed) {
                               std::move(done));
                       }),
               "Commit the first live checkpoint K0 through #811");
+}
+
+inline intake::Selection Fixture::enroll(const intake::Scope &scope) {
+    peer.scope = scope;
+    // gen_B = "g4" (connector-later-enrollment-v1.md:42); its planned handoff generation is
+    // the fixture-approved successor of g4 in `successors`, g5.
+    registry.bind(scope, successors.value("g4"), &peer);
+    intake::StartupLane lane{{scope, "individual", "main", "overlap", false, {}},
+                             "target-lane",
+                             "g4",
+                             successors.value("g4"),
+                             source.profile,
+                             cursor,
+                             true};
+    lane.member.document = frame(lane.lane_ref) + frame(configuration.execution_principal) +
+                           frame(lane.profile_revision) + frame(lane.cursor_contract);
+    configuration.revision = "cfg-2";
+    configuration.lanes.append(lane);
+    committed(startup(api_031_fixture::session_lookup, enrollment_authority,
+                      [&](auto &owner, auto done) {
+                          return intake::enroll_source(owner,
+                                                       {source.scope, fence(source.scope),
+                                                        policy_head(), lane,
+                                                        configuration.revision},
+                                                       std::move(done));
+                      }),
+              "Enroll the handoff target after policy 1 through #815");
+    return {scope, fence(scope), source.profile};
 }
 
 } // namespace api_006_fixture

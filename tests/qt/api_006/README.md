@@ -72,6 +72,10 @@ every submission with `not_implemented`.
   readback (V288S2-2, V288S2-5).
 - Legacy adoption with the old-side and relation validators, whose envelope facts come
   from the test's own inputs (F4). The ACCT-009 award ports are lent to the owner.
-- Setup step 3 (288.10): arming the award ports for the three intake-path awards (F6), and
-  S10's #815 enrollment of B with its peer adapter and new-side validator (F4, 180 B).
-  Until then those rows stop at their stubs before reaching that setup.
+- Setup step 3 (288.10): the award ports are armed for the three intake-path awards (F6),
+  and S10 enrolls B through #815 with its own peer adapter and new-side validator (F4,
+  180 B). B is enrolled at gen_B = g4 and A's `previous` is re-read afterwards
+  (`docs/contracts/connector-later-enrollment-v1.md:42`). Enrollment readback supplies B's
+  fence, the fixture's `successors` table supplies B's handoff generation g5, and B's
+  envelope is fixture-owned and empty in S10. The peer answers only B and keeps its own
+  record of the cuts it issued.
