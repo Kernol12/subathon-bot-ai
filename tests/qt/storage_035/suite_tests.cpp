@@ -339,8 +339,8 @@ class Storage035SuiteTests final : public QObject {
                          "2b3a2ebd8f4fc541d502265571597a2d1ca58e0ab640096d0426be5af5bedafe",
                          "f5a198bf1d1bd084117993e379373ad3a713a49e0dad839d1c0597bcb858eb66")},
                 one_entry_seal);
-            require_literal_digests(reserved);
-            require_literal_digests(control);
+            require_literal_digests(reserved.catalog);
+            require_literal_digests(control.catalog);
             require(!sd::check_successor_literals(reserved.catalog),
                     "The production check refuses a fixture- ID");
             const auto refused = sd::compile_successor_catalog(reserved.catalog);

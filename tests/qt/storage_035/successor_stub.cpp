@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tests-stage stubs for the successor seam (contract r5 §2), compiled only into the STORAGE-035
 // runners and deleted by the implementation. Each answers not-implemented and names its stub.
+// The leaf's two literal functions are in successor_entries_stub.cpp (943.5).
 #include "sqlite_successor_catalog.hpp"
 
 #include <stdexcept>
 
 namespace subathon::server::detail {
 namespace {
-// Poisoned sentinel (943.7): no real or fixture list holds this ID.
-constexpr SuccessorEntry sentinel{0, "stub-not-implemented", {}, {}, {}, {}};
-const SuccessorCatalog stub_catalog{{&sentinel, 1}, {}};
 constexpr MigrationAdmission stub_admission{StorageError::feature_not_implemented,
                                             MigrationReason::feature_not_implemented};
 } // namespace
-
-const SuccessorCatalog &sqlite_successor_catalog() noexcept { return stub_catalog; }
-
-bool check_successor_literals(const SuccessorCatalog &) noexcept { return false; }
 
 std::variant<CompiledSuccessorCatalog, MigrationReason>
 compile_successor_catalog(const SuccessorCatalog &) {
@@ -24,7 +18,7 @@ compile_successor_catalog(const SuccessorCatalog &) {
 }
 
 const std::variant<CompiledSuccessorCatalog, MigrationReason> &compiled_successor_catalog() {
-    static const auto stub = compile_successor_catalog(stub_catalog);
+    static const auto stub = compile_successor_catalog(sqlite_successor_catalog());
     return stub;
 }
 

@@ -166,7 +166,9 @@ struct EntrySpec {
 
 class VariantList final {
   public:
-    VariantList(std::vector<EntrySpec> specs, sd::SealedSuccessorLimits sealed)
+    // `reorder`, when given, edits the last entry's built projection (943.8's swapped pair).
+    VariantList(std::vector<EntrySpec> specs, sd::SealedSuccessorLimits sealed,
+                std::function<void(std::vector<sd::V23SchemaObject> &)> reorder = {})
         : specs_(std::move(specs)) {
         const auto base = sd::sqlite_v23_step_data().projection;
         std::vector<sd::V23SchemaObject> current(base.begin(), base.end());
@@ -174,8 +176,11 @@ class VariantList final {
         for (const auto &spec : specs_) { // reserved: each entry's span stays valid
             current.insert(current.end(), spec.added.begin(), spec.added.end());
             std::ranges::sort(current, canonical_less);
-            entries_.push_back({spec.version, spec.id, spec.statements,
-                                projections_.emplace_back(current), spec.digest, spec.prefix});
+            auto &projection = projections_.emplace_back(current);
+            if (reorder && &spec == &specs_.back())
+                reorder(projection);
+            entries_.push_back(
+                {spec.version, spec.id, spec.statements, projection, spec.digest, spec.prefix});
         }
         catalog = {entries_, sealed};
     }
@@ -191,8 +196,8 @@ class VariantList final {
 };
 
 // 943.6 pattern, passing on main: each entry hashes to its literal through the shipped payload.
-inline void require_literal_digests(const VariantList &list) {
-    for (const auto &entry : list.catalog.entries)
+inline void require_literal_digests(const sd::SuccessorCatalog &list) {
+    for (const auto &entry : list.entries)
         require(migration_content_sha256(to_step(entry)).toHex() == literal(entry.step_sha256_hex),
                 QString("Variant entry v%1 hashes to its literal digest").arg(entry.version));
 }

@@ -526,16 +526,35 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
         message(FATAL_ERROR "STORAGE-035 requires the STORAGE-021 stage option (v22 donor)")
     endif()
+    # Test-only stand-in for the subathon_sqlite_successor_entries leaf (943.5): the same two
+    # strong symbols, linked after the fixture executable's own macro-built object (B3).
+    add_library(storage_035_entries_stub STATIC storage_035/successor_entries_stub.cpp)
+    target_include_directories(storage_035_entries_stub PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_link_libraries(storage_035_entries_stub PRIVATE subathon_sqlite_migrations)
+    subathon_target_options(storage_035_entries_stub)
     subathon_add_qt_suite(server_storage_035_suite
         NAME storage-035
         SOURCES storage_035/suite_tests.cpp storage_035/successor_stub.cpp
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
-        LIBRARIES subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LIBRARIES storage_035_entries_stub subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
         LABELS "storage-035;acceptance;qt;server;intentional-red" TIMEOUT 300)
     target_include_directories(server_storage_035_suite PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021)
     set_tests_properties(storage-035.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+    # Tests PR B: the fixture list (N = 25). Only this executable defines the macro (943.2).
+    subathon_add_qt_suite(server_storage_035_fixture
+        NAME storage-035-fixture
+        SOURCES storage_035/fixture_list_tests.cpp storage_035/successor_entries_stub.cpp
+            storage_035/successor_stub.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES storage_035_entries_stub subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server;intentional-red" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_fixture PRIVATE
+        SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(server_storage_035_fixture PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
 endif()
 
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
