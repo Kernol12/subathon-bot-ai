@@ -2,6 +2,7 @@
 #pragma once
 // Private composition of the 175 A owner entry (#288). connector_intake_owner.cpp owns the
 // accepted chain and its single completion; the live and history units supply the routes.
+#include <subathon/server/application_service.hpp>
 #include <subathon/server/connector_history_profile.hpp>
 
 #include <functional>
@@ -52,6 +53,39 @@ class Chain final : public std::enable_shared_from_this<Chain> {
     IntakeCompletion complete;
 };
 using ChainPtr = std::shared_ptr<Chain>;
+
+// The item facts and arrival capture an entry keeps for its later phases.
+struct CapturedItem {
+    SourceTimeQuality source_time{SourceTimeQuality::absent};
+    core::PaymentEvidence evidence{core::PaymentEvidence::unknown};
+    ContributionObservationKind kind{ContributionObservationKind::support};
+    QByteArray award_class, position;
+    std::optional<QByteArray> aggregate_metric;
+};
+struct RetainedCapture {
+    CapturedItem item;
+    // Conditions already carry the effective catch-up or import Review/evidence policy.
+    CapturedSupport support;
+};
+[[nodiscard]] QByteArray encode_capture(const RetainedCapture &); // connector_intake_capture.cpp
+[[nodiscard]] std::optional<RetainedCapture> decode_capture(const QByteArray &);
+
+// One intake phase in its own writer unit, shared by run_phase and the owner chain. Each
+// begins and ends its transaction; an exception carries the real writer outcome. When the
+// unit prepares an application command, `command` receives it.
+struct PhaseInput {
+    Selection selection;
+    QByteArray key;
+    std::optional<Item> received{};
+    std::optional<PageSlot> slot{};
+    std::function<bool()> before_commit{};
+    std::optional<OriginalApplicationCommand> *command{};
+    const ApplicationPrincipalBinding *principal{};
+    // A capture the route already took for its pre-cut check; the receipt reuses it.
+    std::optional<CapturedSupport> captured{};
+};
+[[nodiscard]] IntakeResult run_unit(const SqliteWorkContext &, const OwnerInputs &, Phase,
+                                    const PhaseInput &); // connector_intake_live.cpp
 
 // Routes of the selected overload. Each runs after the owner has checked current
 // authority for the command's action on the selected scope, and ends the chain.
