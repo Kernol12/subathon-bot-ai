@@ -4,28 +4,36 @@
 // gate: #943 (successor), #944 and intake (arrivals), #867 and MILE-07 (milestones,
 // reset), the restore owner (marker), and the application owners (actions).
 #include "../support/sqlite_test_support.hpp"
+#include "sqlite_successor_catalog.hpp"
 
 #include <QSet>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <subathon/server/rule_chain_state.hpp>
 #include <subathon/server/sqlite_migrations.hpp>
 #include <subathon/server/sqlite_milestone_interruption.hpp>
 
+namespace subathon::server::detail::testing {
+// The successor admission's declared testing friend (sqlite_successor_catalog.hpp:58-68), as
+// storage_035/successor_support.hpp defines it for #943's own list.
+class SuccessorAdvanceFixture final {
+  public:
+    static MigrationAdmission enqueue(SqliteWriter &writer, V23Cancellation cancel,
+                                      SqliteMigrationRunner::Completion completion) {
+        return SuccessorAdvanceAccess::enqueue(writer, std::move(cancel), std::move(completion));
+    }
+};
+} // namespace subathon::server::detail::testing
+
 namespace rules_007 {
+namespace sqlite_detail = subathon::server::detail;
 using namespace subathon::server;
 using namespace subathon::server::rule_chain_state;
 namespace core = subathon::core;
 using qt_test_support::require;
-
-// Synthetic owner state lives in the store so it commits or rolls back with the unit.
-inline const QList<QString> synthetic_ddl{
-    "CREATE TABLE rules007_effects(rule BLOB NOT NULL, event BLOB NOT NULL, "
-    "ms INTEGER NOT NULL CHECK(ms<>13))",
-    "CREATE TABLE rules007_modifiers(name BLOB NOT NULL, active INTEGER NOT NULL)",
-    "CREATE TABLE rules007_jobs(job BLOB NOT NULL)",
-    "CREATE TABLE rules007_groups(source BLOB NOT NULL, occurrence BLOB NOT NULL, "
-    "milestone BLOB NOT NULL, queue_order INTEGER NOT NULL, state INTEGER NOT NULL)"};
 
 inline MigrationResult migrate(SqliteWriter &writer, MigrationMode mode,
                                MigrationManifest manifest) {
@@ -45,32 +53,65 @@ inline MigrationResult migrate(SqliteWriter &writer, MigrationMode mode,
     return std::move(**state);
 }
 
-// #943 stand-in: the shipped v21 manifest plus one test step holding RULES-007's
-// vN SQL and the synthetic owner tables, so inspection stays exact.
+// #943 stand-in. Revised baseline (776.56: "776.45 superseded by #943 L2"): vN is no longer
+// placed here at v22 on v21. The rules_007 fixture successor list
+// (successor/successor_fixture_entries.inc, K18) holds fixture vN (RULES-007's intended schema
+// plus the synthetic owner tables) at the list's highest version v23 + 1, and advance() runs
+// the real successor admission from the v23 base. The host's `vn` is not read: the drift gate
+// (successor/README.md) binds the production statements to the list's.
 class FakeSuccessorCatalog final : public SuccessorCatalogPort {
   public:
+    // The last caller manifest the shipped runner accepts (v21); C15's "old" inspection.
     static MigrationManifest predecessor() {
         return milestone_slot_interruption_repository_manifest();
     }
-    MigrationManifest manifest(const MigrationStep &vn) const {
-        auto result = predecessor();
-        MigrationStep step{22, vn.id, vn.sql, vn.expected_schema};
-        for (const auto &ddl : synthetic_ddl) {
-            step.sql.append(ddl);
-            const auto name = ddl.section(' ', 2, 2).section('(', 0, 0);
-            step.expected_schema.append({"table", name, name, ddl});
-        }
-        std::ranges::sort(step.expected_schema, [](const auto &a, const auto &b) {
-            return std::tie(a.type, a.name) < std::tie(b.type, b.name);
-        });
-        result.steps.append(std::move(step));
-        result.supported_starting_versions.append(22);
+    // The compiled fixture list (v1-v23 plus vN) with step N replaced by `vn`: L2's position.
+    static MigrationManifest manifest(const MigrationStep &vn) {
+        const auto &compiled = sqlite_detail::compiled_successor_catalog();
+        require(std::holds_alternative<sqlite_detail::CompiledSuccessorCatalog>(compiled),
+                "The rules_007 fixture list compiles");
+        auto result = std::get<sqlite_detail::CompiledSuccessorCatalog>(compiled).manifest;
+        auto &step = result.steps.back();
+        step = {step.version, vn.id, vn.sql, vn.expected_schema};
         return result;
     }
-    ChainRefusal advance(SqliteWriter &writer, const MigrationStep &vn) override {
-        const auto r = migrate(writer, MigrationMode::advance, manifest(vn));
+    ChainRefusal advance(SqliteWriter &writer, const MigrationStep &) override {
+        auto state = std::make_shared<std::optional<MigrationResult>>();
+        const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
+            writer, {}, [state](MigrationResult r) { *state = std::move(r); });
+        if (admitted.error != StorageError::none || admitted.reason != MigrationReason::none)
+            return ChainRefusal::conflict;
+        require(QTest::qWaitFor([state] { return state->has_value(); }, 60000),
+                "Successor advance completes");
+        const auto &r = **state;
+        if (reopen) // Contract r5 §8: the writer closes after the completion; its owner reopens.
+            reopen();
         return r.reason == MigrationReason::none && r.report ? ChainRefusal::none
                                                              : ChainRefusal::conflict;
+    }
+    std::function<void()> reopen; // The writer owner's authenticated reopen (Scenario).
+    // Presents `changed` to successor recognition (776.65, as #943 E31/E10): the stopped copy's
+    // vN history row is rewritten to the changed step's ID and digest outside the writer, and
+    // the reason of the successor admission on a writer opened on the copy is returned.
+    static MigrationReason recognize(const QString &stopped_copy, const MigrationStep &changed) {
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "rules007_changed_vn");
+            db.setDatabaseName(stopped_copy);
+            require(db.open(), "Open the stopped copy");
+            QSqlQuery query(db);
+            query.prepare("UPDATE subathon_migration_history SET migration_id=?, "
+                          "content_sha256=? WHERE version=?");
+            query.addBindValue(changed.id);
+            query.addBindValue(migration_content_sha256(changed));
+            query.addBindValue(changed.version);
+            require(query.exec() && query.numRowsAffected() == 1, "Rewrite the vN history row");
+        }
+        QSqlDatabase::removeDatabase("rules007_changed_vn");
+        SqliteWriter writer;
+        require(writer.open(stopped_copy, {}) == StorageError::none, "Open the changed copy");
+        const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
+            writer, {}, [](MigrationResult) { require(false, "No completion on refusal"); });
+        return admitted.reason;
     }
 };
 
@@ -161,7 +202,78 @@ class FakeActions final : public ActionOwner {
     void dispatch(const std::string &job) override { dispatched.push_back(job); }
 };
 
-// #867 and MILE-07 stand-in: the groups each source event stages, and their state.
+// Fixture seed rows for the FK `_occurrences.occurrence_ref` -> subathon_milestone_groups
+// (776.64, revising 776.61; precedent 288.13). Shipped stage() and the milestone readers do not
+// route a head-24 store, so no owner call is made: complete rows are INSERTed and SQLite
+// enforces every NOT NULL, CHECK and FK. Every value below is synthetic test data.
+namespace seed {
+inline constexpr auto receipt_root = "seed-origin";      // The origin's receipt (its owner).
+inline constexpr auto operation_scope = "rules007-seed"; // subathon_app_operations key
+inline constexpr auto operation_ref = "seed-origin-operation";
+inline constexpr auto plan_ref = "seed-plan"; // subathon_plan_headers/_revisions
+inline const QByteArray plan_revision = QByteArray::fromHex("0000000000000001");
+inline constexpr auto before_token = "seed-before"; // subathon_app_states (head, before)
+inline constexpr auto after_token = "seed-after";   // subathon_app_states (after)
+inline constexpr auto state_format = "seed-state";
+inline constexpr auto configuration = "arrival-cfg"; // The fixture's retained configuration
+inline constexpr auto policy_ref = "seed-policy";
+inline constexpr auto choices_format = "seed-choices";
+inline constexpr auto definition_revision = "seed-definition"; // subathon_milestone_groups
+inline constexpr qint64 target_micro_points = 1000000;
+inline constexpr qint64 score_micro_points = 1000000;
+inline constexpr auto completion_context = "seed-completion";
+inline constexpr qint64 presentation_ms = 5000;
+inline constexpr qint64 gap_ms = 0;
+
+inline QByteArray b(const char *text) { return QByteArray(text); }
+
+// The origin operation and its FK parents, in one setup session after the receipt exists.
+inline void origin(const SqliteWorkSession &s) {
+    const auto receipts = s.execute({"SELECT receipt_id FROM main.subathon_receipts", {}});
+    require(receipts.size() == 1, "The seed receipt is the store's only receipt");
+    const auto receipt = receipts.at(0).at(0).toByteArray();
+    (void)s.execute({"INSERT INTO main.subathon_plan_headers(plan_ref,event_ref,parent_event_ref,"
+                     "root_event_ref,receipt_id,contribution_id,head_revision) "
+                     "VALUES(?,?,NULL,?,?,NULL,?)",
+                     {b(plan_ref), b(receipt_root), b(receipt_root), receipt, plan_revision}});
+    (void)s.execute({"INSERT INTO main.subathon_plan_revisions(plan_ref,revision,parent_revision,"
+                     "payment_evidence,monetary,missing_rate,review,evidence_policy,policy_ref,"
+                     "application,reversal,settlement,valuation_state) "
+                     "VALUES(?,?,NULL,0,0,0,0,0,?,0,0,0,0)",
+                     {b(plan_ref), plan_revision, b(policy_ref)}});
+    for (const auto *token : {before_token, after_token})
+        (void)s.execute({"INSERT INTO main.subathon_app_states(token,format_ref,document,"
+                         "configuration_ref,lifecycle,phase,main_remaining_ms,grace_remaining_ms,"
+                         "awaiting_confirmation,time_debt_ms,balance_count) "
+                         "VALUES(?,?,?,?,0,0,0,0,0,0,0)",
+                         {b(token), b(state_format), b(token), b(configuration)}});
+    (void)s.execute(
+        {"INSERT INTO main.subathon_app_operations(operation_scope,operation_ref,"
+         "operation_kind,subject_kind,receipt_id,contribution_id,plan_ref,plan_revision,"
+         "head_token,before_token,after_token,advance_explanation,choices_format_ref,"
+         "choices_document,reversal_ref) VALUES(?,?,0,1,?,NULL,?,?,?,?,?,?,?,?,NULL)",
+         {b(operation_scope), b(operation_ref), receipt, b(plan_ref), plan_revision,
+          b(before_token), b(before_token), b(after_token), QByteArray(""), b(choices_format),
+          QByteArray("")}});
+}
+
+// One unreleased group row under the origin operation, at the next queue position.
+inline void group(const SqliteWorkSession &s, const StagedGroup &g) {
+    (void)s.execute(
+        {"INSERT INTO main.subathon_milestone_groups(occurrence_ref,operation_scope,operation_ref,"
+         "queue_order,milestone_ref,definition_revision_ref,target_micro_points,"
+         "score_micro_points,completion_context_ref,presentation_ms,gap_ms,released) "
+         "SELECT ?,?,?,coalesce(max(queue_order),0)+1,?,?,?,?,?,?,?,0 "
+         "FROM main.subathon_milestone_groups",
+         {QByteArray::fromStdString(g.occurrence_ref), b(operation_scope), b(operation_ref),
+          QByteArray::fromStdString(g.milestone_ref), b(definition_revision), target_micro_points,
+          score_micro_points, b(completion_context), presentation_ms, gap_ms}});
+}
+} // namespace seed
+
+// #867 and MILE-07 stand-in: the groups each source event stages, and their state. Each staged
+// group gets its seed row in subathon_milestone_groups (776.64) inside the unit's session, so it
+// commits or rolls back with the unit; rules007_groups holds only the fake's own state.
 class FakeMilestones final : public MilestonePort {
   public:
     std::map<std::string, std::vector<StagedGroup>> plan; // By source event ref.
@@ -170,11 +282,12 @@ class FakeMilestones final : public MilestonePort {
         const auto found = plan.find(source.event);
         if (found == plan.end())
             return {};
-        for (const auto &g : found->second)
-            (void)s.execute({"INSERT INTO rules007_groups VALUES(?,?,?,?,0)",
+        for (const auto &g : found->second) {
+            seed::group(s, g);
+            (void)s.execute({"INSERT INTO rules007_groups VALUES(?,?,?,0)",
                              {QByteArray::fromStdString(source.event),
-                              QByteArray::fromStdString(g.occurrence_ref),
-                              QByteArray::fromStdString(g.milestone_ref), qint64(g.queue_order)}});
+                              QByteArray::fromStdString(g.occurrence_ref), qint64(g.queue_order)}});
+        }
         return found->second;
     }
     std::optional<GroupState> state(const SqliteWorkSession &s,
