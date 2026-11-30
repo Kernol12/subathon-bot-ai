@@ -6,13 +6,20 @@
 # restore owner, and each is an implementation-stage gate. The stage-1 store starts from
 # the shipped v23 base (built from a blank file with the storage_021 test hold issuer) and
 # advances to fixture vN through the fixture list below (776.56).
+# R3's rows replay STORAGE-021's owning-port sequence on its pinned v22 donor (776.72 (a)).
+if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
+    message(FATAL_ERROR "RULES-007 stage 1 requires the STORAGE-021 stage option (v22 donor)")
+endif()
 subathon_add_qt_suite(server_rules_007_stage1
     NAME rules-007 SOURCES chain_state_tests.cpp rule_chain_state_stub.cpp
-        reserved_origin_paths.cpp
+        reserved_origin_paths.cpp vn_reader_controls.cpp vn_owning_ports.cpp
         "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
         ../storage_021/fake_ops02_update_hold.cpp ../storage_021/v23_inspection_fixture.cpp
     LIBRARIES subathon_contribution_review subathon_sqlite_receipts subathon_sqlite_retained_context
         subathon_reference_intake subathon_streamelements_astro
+        subathon_sqlite_reference_authority subathon_sqlite_milestone_target_edits
+        subathon_sqlite_modifier_activations subathon_sqlite_rate_overrides
+        subathon_refund_entitlement subathon_sqlite_account_sessions subathon_credential_storage
         subathon_sqlite_migrations subathon_sqlite_successor_advance
         subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql
         subathon_rule_chain
@@ -35,5 +42,13 @@ subathon_add_qt_suite(server_rules_007_successor_fixture
 foreach(target server_rules_007_stage1 server_rules_007_successor_fixture)
     target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     target_include_directories(${target} PRIVATE
-        "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}/successor")
+        "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}/successor"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../storage_021")
 endforeach()
+# Tests PR 2b (776.68, 776.72): the shared STORAGE-036 reader stores, STORAGE-021 owning-port
+# fixture and STORAGE-035 successor support (the testing friend, via fakes.hpp) reach the
+# storage_021 helpers by name; R3 reads the donor that storage-021.donor-setup assembles.
+target_compile_definitions(server_rules_007_stage1 PRIVATE
+    STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json")
+set_tests_properties(rules-007.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+    ENVIRONMENT "STORAGE_021_DONOR=${CMAKE_CURRENT_BINARY_DIR}/../storage-021-donors/v22-1024.sqlite")
