@@ -1013,6 +1013,9 @@ class RulesChainState : public QObject {
     void c21cReferenceIntakeRefusesReservedOrigin();
     void c21dAstroAdapterSubmitsNoReservedOrigin();
     void c36BoundedInternalReceiptIdentity();
+    // Tests PR 2b (776.68), defined below.
+    void c15UpgradeR3R7ToR13Readers_data();
+    void c15UpgradeR3R7ToR13Readers();
 };
 } // namespace
 
@@ -1468,6 +1471,28 @@ void RulesChainState::c36BoundedInternalReceiptIdentity() {
     QVERIFY(found == child.receipt);
     CHAIN_OK(s.corrupt(root, event, Corruption::foreign_digest));
     QVERIFY(s.step().outcome == TurnOutcome::conflict);
+}
+} // namespace
+
+// Tests PR 2b (776.68): #941 R3 and R7-R13, one row per reader and normal entry, each on its
+// populated STORAGE-036 store advanced to fixture vN (vn_reader_controls.cpp). Defined after every
+// frozen case, so no frozen line moves.
+#include "vn_reader_controls.hpp"
+
+namespace {
+void RulesChainState::c15UpgradeR3R7ToR13Readers_data() {
+    QTest::addColumn<int>("row");
+    const auto rows = vn_reader_rows();
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        QTest::newRow(rows[i].c_str()) << int(i);
+}
+void RulesChainState::c15UpgradeR3R7ToR13Readers() {
+    QFETCH(int, row);
+    try {
+        run_vn_reader_row(std::size_t(row));
+    } catch (const std::exception &failure) {
+        QFAIL(failure.what());
+    }
 }
 } // namespace
 
