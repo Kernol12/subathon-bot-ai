@@ -2,7 +2,7 @@
 
 Advisor decision 776.60 on [#776](https://github.com/Kernol12/subathon-bot-ai/issues/776).
 The contract basis is `docs/contracts/sqlite-successor-catalog-v1.md`, §8 B2 and B3 as
-corrected by K17.
+corrected by K18.
 
 ## What is here
 
@@ -52,7 +52,7 @@ Two comments in shipped code still say that only `server_storage_035_fixture` de
 - `server/CMakeLists.txt:120-121`
 
 776.60 (6) forbids editing shipped #943 code in this step. #776's implementation stage fixes
-both comments to name K17.
+both comments to name K18.
 
 ## Drift gate (776.60 (3)), recorded at this step
 
