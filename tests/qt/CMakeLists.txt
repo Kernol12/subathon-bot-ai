@@ -482,28 +482,13 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
 endif()
 
 # STORAGE-036 (#867), run by the required qt CI job: the routed reader suite
-# (E1-E8, E1b, AC1) and the STORAGE-021 controls with the §4a revised reader
-# baseline (T1-T6).
+# (E1-E8, E1b, AC1). The §4a revised reader baseline (T1-T6) runs in
+# storage-021.controls (867.14).
 option(SUBATHON_BUILD_STORAGE_036_STAGE1 "Build the STORAGE-036 reader routing suites" OFF)
 if(SUBATHON_BUILD_STORAGE_036_STAGE1)
     if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1 OR NOT SUBATHON_BUILD_STORAGE_027_STAGE1)
         message(FATAL_ERROR "STORAGE-036 requires the STORAGE-021 and STORAGE-027 stage options")
     endif()
-    add_executable(server_storage_036_controls storage_021/control_tests.cpp
-        storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp)
-    target_include_directories(server_storage_036_controls PRIVATE
-        "${PROJECT_SOURCE_DIR}/server/src")
-    target_compile_definitions(server_storage_036_controls PRIVATE
-        SUBATHON_STORAGE_036_ROUTED_READERS
-        STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json")
-    target_link_libraries(server_storage_036_controls PRIVATE
-        subathon_sqlite_v23_rebuild subathon_contribution_review subathon_sqlite_rate_overrides Qt6::Sql Qt6::Test)
-    subathon_target_options(server_storage_036_controls)
-    add_test(NAME storage-036.controls COMMAND server_storage_036_controls
-        "${storage_021_donors}/v22-1024.sqlite")
-    set_tests_properties(storage-036.controls PROPERTIES FIXTURES_REQUIRED storage_021_donor
-        LABELS "storage-036;acceptance;qt;server" TIMEOUT 180)
-
     subathon_add_qt_suite(server_storage_036_readers
         NAME storage-036-readers
         SOURCES storage_036/reader_routing_tests.cpp storage_021/fake_ops02_update_hold.cpp
