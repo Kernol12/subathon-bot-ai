@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // API-036 (#944) codec rows of contract r5: X7 (decode), X11 and X13.
 //
-// Intended red (T944-3). Each row stops at the tests-stage encoder stub, which
-// throws Api036NotImplemented, before its first contract assertion:
-// - X7 (every document): inside invalid(), at its first rcf1(); decode is not reached.
-// - X11: at rcf1() of the L-byte configuration; the limit assertion is not reached.
-// - rule 7 widths: at the first rcf1() inside added().
-// - X13: after the comparator self-checks, which pass on main, at the first rcf1().
+// Intended red (T944-3) was observed on 3fa8cfc1 (PR #954): every row stopped at
+// the tests-stage encoder stub. The suite now runs against the server/src codec in
+// the qt CI job.
 #include "fixture.hpp"
 #include <limits>
 
