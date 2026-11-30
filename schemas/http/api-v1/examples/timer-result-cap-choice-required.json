@@ -1,0 +1,11 @@
+{
+  "disposition": "cap_choice_required",
+  "prerequisite": "none",
+  "adjustment": null,
+  "warning": {
+    "main_remaining_ms": "100",
+    "old_cap_ms": null,
+    "proposed_cap_ms": "60",
+    "reduction_ms": "40"
+  }
+}
