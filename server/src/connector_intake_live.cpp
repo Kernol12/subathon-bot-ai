@@ -787,6 +787,58 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
     });
 }
 
+// An unidentified live item takes a bounded quarantine slot under its local intake key
+// (r3 L131); a resumed key keeps its retained arrival (V288I-5).
+void quarantine_live(const ChainPtr &chain, const Item &item, qint64 arrival) {
+    auto status = std::make_shared<Status>(Status::committed);
+    chain->turn(
+        [chain, item, arrival, status](SqliteWorkContext context) -> QVariant {
+            const auto session = context.begin();
+            const auto &scope = chain->selection.scope;
+            *status = authorized(chain->owner.inputs, Action::live, scope);
+            if (*status == Status::committed) {
+                auto key = scope_values(scope);
+                key.append(item.key);
+                const auto retained = session.execute(
+                    {"SELECT arrival_ms FROM main.subathon_intake_entries WHERE installation=? "
+                     "AND provider=? AND account=? AND stream=? AND intake_ref=?",
+                     key});
+                switch (stage_quarantine(
+                    session,
+                    {scope, item.key, item.normalized, "unidentified",
+                     retained.size() == 1 ? retained.front().front().toLongLong() : arrival,
+                     chain->selection.fence})) {
+                case QuarantineStatus::staged:
+                    *status = Status::held;
+                    break;
+                case QuarantineStatus::exact_replay:
+                    *status = Status::exact_replay;
+                    break;
+                case QuarantineStatus::quarantine_full:
+                    *status = Status::quarantine_full;
+                    break;
+                case QuarantineStatus::intake_limit:
+                    *status = Status::limit_exceeded;
+                    break;
+                case QuarantineStatus::stale:
+                    *status = Status::stale;
+                    break;
+                case QuarantineStatus::invalid_authority:
+                    *status = Status::denied;
+                    break;
+                case QuarantineStatus::wrong_scope:
+                case QuarantineStatus::conflict:
+                    *status = Status::conflict;
+                    break;
+                }
+            }
+            // A staged slot commits; a replay or refusal before any write is read-only.
+            session.commit();
+            return true;
+        },
+        [chain, status](SqliteWorkResult work) { chain->finish({*status}, std::move(work)); });
+}
+
 void run_item(const ChainPtr &chain, Item item) {
     auto facts = std::make_shared<LiveFacts>();
     const auto &selection = chain->selection;
@@ -840,7 +892,7 @@ void run_item(const ChainPtr &chain, Item item) {
             }
             auto support = chain->owner.inputs.capture(item);
             if (!item.identifier) {
-                chain->finish({Status::invalid_input}, std::move(work));
+                quarantine_live(chain, item, support.arrival.server_timestamp_utc_ms);
                 return;
             }
             // Only a primary or aggregate lane's own cut separates baseline-only input.
