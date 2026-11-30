@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RULES-007 fixture successor list (advisor 776.60; contract sqlite-successor-catalog-v1 r5
 // §8 B2 as corrected by K17). sqlite_successor_entries.cpp includes it in place of its
-// production literals only under SUBATHON_SUCCESSOR_FIXTURE_CATALOG, which tests/qt/CMakeLists.txt
-// sets only on the rules_007 targets (and on server_storage_035_fixture for #943's own list).
+// production literals only under SUBATHON_SUCCESSOR_FIXTURE_CATALOG. For this list,
+// tests/qt/rules_007/CMakeLists.txt sets it only on the rules_007 targets; #943's own list
+// is server_storage_035_fixture's.
 //
 // One entry, fixture vN: the intended RULES-007 schema plus four test-only synthetic owner
 // tables (rule_chain_vn_ddl.hpp). Its version follows L2 (the highest version, v23, plus one).

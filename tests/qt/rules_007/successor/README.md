@@ -21,6 +21,35 @@ corrected by K17.
 
 The production list and every production target are unchanged.
 
+## DDL choices beyond §3 (I776F-1)
+
+§3 is a table, not DDL text. Through the drift gate, fixture vN becomes the authoritative
+encoding of it. These choices go beyond what §3 states, and the drift gate freezes them as
+reviewed:
+
+- **Added FKs:**
+  - `roots.first_unit_ref` references `units`, DEFERRABLE INITIALLY DEFERRED, because the
+    roots row and its first unit commit together.
+  - `ends` references `roots`.
+  - `cancellations.event_ref` references `events`.
+- **The milestone-cause partial UNIQUE** on `events` is
+  `(installation_ref, root_ref, source_unit_ref, occurrence_ref) WHERE cause_kind=1`. It
+  leaves out `occurrence_ordinal`. That is stricter, and equivalent on valid data given the
+  `_occurrences` primary key.
+- **"Rows are insert-only" (§3) is not enforced in the DDL.** There are no triggers. The
+  RULES-007 owner code must enforce it.
+
+## Stale shipped comments (I776F-4)
+
+Two comments in shipped code still say that only `server_storage_035_fixture` defines
+`SUBATHON_SUCCESSOR_FIXTURE_CATALOG`:
+
+- `server/src/sqlite_successor_entries.cpp:5`
+- `server/CMakeLists.txt:120-121`
+
+776.60 (6) forbids editing shipped #943 code in this step. #776's implementation stage fixes
+both comments to name K17.
+
 ## Drift gate (776.60 (3)), recorded at this step
 
 When #776's implementation adds its production successor literal for this schema, a test
