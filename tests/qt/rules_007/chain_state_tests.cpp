@@ -1043,6 +1043,7 @@ void RulesChainState::b3SelectsTheRules007FixtureList() {
 #include "sqlite_receipt_read.hpp"
 
 #include <QCryptographicHash>
+#include <map>
 #include <set>
 #include <subathon/server/streamelements_astro.hpp>
 
@@ -1421,16 +1422,18 @@ void RulesChainState::c36BoundedInternalReceiptIdentity() {
                });
     };
     std::set<std::string> operations;
+    std::map<std::string, std::string> by_unit; // unit_ref -> operation_ref (V776P2a-4)
     for (std::size_t i = 0; i < q.units.size(); ++i) {
         QVERIFY(i == 0 || hex64(q.units[i].operation_ref)); // children only; the first unit
         operations.insert(q.units[i].operation_ref);        // is the root's own operation
+        by_unit[q.units[i].unit] = q.units[i].operation_ref;
     }
     QCOMPARE(operations.size(), q.units.size());
     CHAIN_OK(s.restart());
-    std::set<std::string> reread;
+    std::map<std::string, std::string> reread;
     for (const auto &u : s.rows(released).units)
-        reread.insert(u.operation_ref);
-    QVERIFY(reread == operations);
+        reread[u.unit] = u.operation_ref;
+    QVERIFY(reread == by_unit);       // each unit keeps its own operation ref
     const std::string cut(4096, 'c'); // C12's G7 depth shape at the 4096-byte root.
     s.arrive(cut,
              configure({2, 256}, {rule("S", Kind::cheer, {}, {spawn("a", "a"), spawn("b", "b")}),
