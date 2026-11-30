@@ -256,6 +256,11 @@ also carries the non-blocking Codex verification items V872-3 and V872-4
 
   The `suite_tests.cpp` edits land in #872's tests stage together with the 872.17 `control_tests.cpp` revision, under independent test review and a fresh intended red. `sqlite-successor-catalog-v1.md` K17 states this rule for every entry.
 
+### Correction 04: populated-upgrade oracle row 1 (advisor [872.20](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7283083987))
+
+- **04.1 / V872T-2** — "Legacy and exact plan values still hydrate" in row 1 means v23 parity: after the v23 → v24 upgrade, stored legacy and exact plan bytes are preserved exactly, and every read behaves as at v23: legacy values hydrate, an exact anchor revision hydrates, and other exact revisions keep the shipped refusal (`sqlite_application_plans.cpp:391–395`). Control (1) and R3 cover it; hydration beyond the anchor is a new capability for another task.
+- **04.2 / V872T-2** — "Retained expired occurrences" leaves row 1: no expired occurrence exists at upgrade time. Expiry first arises from an accepted update (`sqlite-rate-overrides-v1.md:259`, `rate_override.hpp:87`), so its retention belongs to the publication path. The row text above stays as it is.
+
 ## Review packet
 
 Corrections 01 r2, 02 and 03 are kept untracked in the stage worktree, under
