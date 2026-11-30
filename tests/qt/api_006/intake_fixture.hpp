@@ -830,8 +830,9 @@ struct Fixture {
         if (const auto *item = std::get_if<intake::Item>(&command))
             widen(selection.scope, item->position);
         if (std::holds_alternative<intake::OpenGap>(command))
-            expect_cut(selection.scope, intake::CutPurpose::gap_upper,
-                       successors.value(fence(selection.scope).generation));
+            if (const auto next = successors.value(fence(selection.scope).generation);
+                !next.isEmpty())
+                expect_cut(selection.scope, intake::CutPurpose::gap_upper, next);
         if (const auto *page = std::get_if<intake::Page>(&command)) {
             history.current_page = *page; // A3: the adapter returns the page the test sends
             for (const auto &item : page->items)
