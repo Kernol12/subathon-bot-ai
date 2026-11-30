@@ -1472,22 +1472,29 @@ void RulesChainState::c36BoundedInternalReceiptIdentity() {
 }
 } // namespace
 
-// Tests PR 2b (776.68): #941 R3 and R7-R13, one row per reader and normal entry, each on its
-// populated STORAGE-036 store advanced to fixture vN (vn_reader_controls.cpp). Defined after every
-// frozen case, so no frozen line moves.
+// Tests PR 2b (776.68, 776.72): #941 R3 (vn_owning_ports.cpp) and R7-R13
+// (vn_reader_controls.cpp), one row per reader read, each on its populated store advanced to
+// fixture vN. Defined after every frozen case, so no frozen line moves.
+#include "vn_owning_ports.hpp"
 #include "vn_reader_controls.hpp"
 
 namespace {
 void RulesChainState::c15UpgradeR3R7ToR13Readers_data() {
     QTest::addColumn<int>("row");
-    const auto rows = vn_reader_rows();
+    auto rows = vn_owning_port_rows();
+    for (auto &row : vn_reader_rows())
+        rows.push_back(std::move(row));
     for (std::size_t i = 0; i < rows.size(); ++i)
         QTest::newRow(rows[i].c_str()) << int(i);
 }
 void RulesChainState::c15UpgradeR3R7ToR13Readers() {
     QFETCH(int, row);
+    const auto owning = vn_owning_port_rows().size();
     try {
-        run_vn_reader_row(std::size_t(row));
+        if (std::size_t(row) < owning)
+            run_vn_owning_port_row(std::size_t(row));
+        else
+            run_vn_reader_row(std::size_t(row) - owning);
     } catch (const std::exception &failure) {
         QFAIL(failure.what());
     }
