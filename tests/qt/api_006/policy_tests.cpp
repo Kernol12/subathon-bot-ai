@@ -1536,9 +1536,43 @@ class Api006PolicyTests final : public QObject {
         });
     }
 
-    // V288I-23 (288.34): an unchanged finalized page whose retained qualification can no
-    // longer be reconstructed because the registry entry moved. 288.30 step 4 (environment
-    // basis); r3 L252: "a stale basis returns `Stale`".
+    // V288I-25 (288.35): one NUL-shift row per remaining joined site on a quarantined key.
+    // r3 L285 (P2: bytes `41 00 62` are an opaque identifier, so NUL is valid input); r3
+    // L252-253: "changed bound intent/accepted-page bytes return `Conflict`".
+    void quarantineNulShiftSites_data() {
+        QTest::addColumn<QByteArray>("site");
+        for (const auto *site : {"payment_reference", "activity_reference", "money"})
+            QTest::newRow(site) << QByteArray(site);
+    }
+    void quarantineNulShiftSites() {
+        QFETCH(QByteArray, site);
+        check([&] {
+            Fixture f;
+            configure(f);
+            auto base = item("nul-shift-" + site, "11");
+            base.identifier.reset();
+            auto shifted = base;
+            auto &a = base.facts;
+            auto &b = shifted.facts;
+            if (site == "money") {
+                a.money = core::ReceiptMoney{std::string("1\0E", 3), "UR"};
+                b.money = core::ReceiptMoney{"1", std::string("E\0UR", 4)};
+            } else {
+                auto &x = site == "payment_reference" ? a.payment_reference : a.activity_reference;
+                auto &y = site == "payment_reference" ? b.payment_reference : b.activity_reference;
+                x = core::ReceiptLinkReference{std::string("ns\0A", 4), "b"};
+                y = core::ReceiptLinkReference{"ns", std::string("A\0b", 3)};
+            }
+            expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
+            expect(f.submit(shifted, live_source(f)), S::conflict,
+                   mutation::named("Two fields shifting a NUL byte are a changed input", site)
+                       .c_str());
+        });
+    }
+
+    // V288I-23/V288I-24 (288.34, 288.35): unchanged request, retained qualification not
+    // reconstructible (simulated by clearing it; registry revision unchanged) -> `stale`.
+    // The rule is cause-independent: r3 L252 "a stale basis returns `Stale`" (288.30 step 4).
     void movedRegistryPageReplayIsStale() {
         check([] {
             Fixture f;
@@ -1547,7 +1581,7 @@ class Api006PolicyTests final : public QObject {
             request.coverage = intake::RangeProof{
                 intake::Coverage::contiguous, "11", "14", "qualified-retrieval", {}};
             expect(f.submit(request, live_source(f)), S::committed, "Page committed");
-            // A new registry entry for the same generation; it holds no retained qualification.
+            // Simulated by clearing the retained qualification; the registry revision is unchanged.
             f.registry.bind(source.scope, f.fence(source.scope).generation);
             f.qualified_pages.clear();
             expect(f.submit(request, live_source(f)), S::stale,
