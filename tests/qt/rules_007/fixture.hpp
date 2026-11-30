@@ -147,12 +147,12 @@ class Scenario {
             [](SqliteWorkContext ctx) {
                 const auto session = ctx.begin();
                 SqliteRetainedContextStore retained(session);
-                require(retained.retain(
-                            {{RetainedKind::configuration, "arrival-cfg"}, "configuration", {}}) ==
-                                RetainDisposition::inserted &&
+                require(retained.retain({{RetainedKind::configuration, arrival_configuration},
+                                         "configuration",
+                                         {}}) == RetainDisposition::inserted &&
                             retained.retain({{RetainedKind::arrival_context, "ctx"},
                                              "arrival",
-                                             ConfigurationReference{"arrival-cfg"}}) ==
+                                             ConfigurationReference{arrival_configuration}}) ==
                                 RetainDisposition::inserted,
                         "Retained arrival documents");
                 session.commit();
@@ -165,7 +165,8 @@ class Scenario {
             *writer,
             [](SqliteWorkContext ctx) {
                 SqliteReceiptRepository repository(ctx);
-                (void)ReceiptIntake(repository).ingest(receipt(seed::receipt_root, "seed"));
+                (void)ReceiptIntake(repository)
+                    .ingest(receipt(seed::receipt_root, seed::receipt_provider));
                 return QVariant(1);
             },
             10000));
@@ -230,7 +231,7 @@ class Scenario {
     static core::ReceiptInput receipt(const std::string &root, const std::string &provider) {
         return {{{provider, "account"}, "event", "id-" + root.substr(0, 64)},
                 {"cheer", 1, {}, {}, {}, {}, {}, {}},
-                {1000, "connection", "arrival-cfg", "ctx"}};
+                {1000, "connection", arrival_configuration, "ctx"}};
     }
     Turn step() { return host->step(); }
     std::vector<Turn> run() {

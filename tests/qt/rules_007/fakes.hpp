@@ -206,24 +206,40 @@ class FakeActions final : public ActionOwner {
 // (776.64, revising 776.61; precedent 288.13). Shipped stage() and the milestone readers do not
 // route a head-24 store, so no owner call is made: complete rows are INSERTed and SQLite
 // enforces every NOT NULL, CHECK and FK. Every value below is synthetic test data.
+// The fixture's retained configuration: arrivals' receipts and the seed app states use it.
+inline constexpr auto arrival_configuration = "arrival-cfg";
+
 namespace seed {
-inline constexpr auto receipt_root = "seed-origin";      // The origin's receipt (its owner).
+inline constexpr auto receipt_root = "seed-origin";      // The origin's receipt (its owner) ...
+inline constexpr auto receipt_provider = "seed";         // ... under a provider no arrival uses.
 inline constexpr auto operation_scope = "rules007-seed"; // subathon_app_operations key
 inline constexpr auto operation_ref = "seed-origin-operation";
+inline constexpr qint64 operation_kind = 0; // original: CHECK requires reversal_ref NULL
+inline constexpr qint64 subject_kind = 1;   // receipt: CHECK requires contribution_id NULL
+inline constexpr auto advance_explanation = "";
+inline constexpr auto choices_format = "seed-choices";
+inline constexpr auto choices_document = "";
 inline constexpr auto plan_ref = "seed-plan"; // subathon_plan_headers/_revisions
+// Revision 1: CHECK requires no parent and no override fields.
 inline const QByteArray plan_revision = QByteArray::fromHex("0000000000000001");
+inline constexpr auto policy_ref = "seed-policy";
+// payment_evidence, monetary, missing_rate, review, evidence_policy, application, reversal,
+// settlement and valuation_state; valuation_format takes its DEFAULT 0.
+inline constexpr qint64 plan_enum = 0;
 inline constexpr auto before_token = "seed-before"; // subathon_app_states (head, before)
 inline constexpr auto after_token = "seed-after";   // subathon_app_states (after)
 inline constexpr auto state_format = "seed-state";
-inline constexpr auto configuration = "arrival-cfg"; // The fixture's retained configuration
-inline constexpr auto policy_ref = "seed-policy";
-inline constexpr auto choices_format = "seed-choices";
+inline constexpr auto state_document = "seed-state-document";
+// lifecycle, phase, main_remaining_ms, grace_remaining_ms, awaiting_confirmation, time_debt_ms
+// and balance_count.
+inline constexpr qint64 state_number = 0;
 inline constexpr auto definition_revision = "seed-definition"; // subathon_milestone_groups
 inline constexpr qint64 target_micro_points = 1000000;
 inline constexpr qint64 score_micro_points = 1000000;
 inline constexpr auto completion_context = "seed-completion";
 inline constexpr qint64 presentation_ms = 5000;
 inline constexpr qint64 gap_ms = 0;
+inline constexpr qint64 released = 0; // Unreleased.
 
 inline QByteArray b(const char *text) { return QByteArray(text); }
 
@@ -239,22 +255,25 @@ inline void origin(const SqliteWorkSession &s) {
     (void)s.execute({"INSERT INTO main.subathon_plan_revisions(plan_ref,revision,parent_revision,"
                      "payment_evidence,monetary,missing_rate,review,evidence_policy,policy_ref,"
                      "application,reversal,settlement,valuation_state) "
-                     "VALUES(?,?,NULL,0,0,0,0,0,?,0,0,0,0)",
-                     {b(plan_ref), plan_revision, b(policy_ref)}});
+                     "VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?,?)",
+                     {b(plan_ref), plan_revision, plan_enum, plan_enum, plan_enum, plan_enum,
+                      plan_enum, b(policy_ref), plan_enum, plan_enum, plan_enum, plan_enum}});
     for (const auto *token : {before_token, after_token})
-        (void)s.execute({"INSERT INTO main.subathon_app_states(token,format_ref,document,"
-                         "configuration_ref,lifecycle,phase,main_remaining_ms,grace_remaining_ms,"
-                         "awaiting_confirmation,time_debt_ms,balance_count) "
-                         "VALUES(?,?,?,?,0,0,0,0,0,0,0)",
-                         {b(token), b(state_format), b(token), b(configuration)}});
+        (void)s.execute(
+            {"INSERT INTO main.subathon_app_states(token,format_ref,document,"
+             "configuration_ref,lifecycle,phase,main_remaining_ms,grace_remaining_ms,"
+             "awaiting_confirmation,time_debt_ms,balance_count) "
+             "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+             {b(token), b(state_format), b(state_document), b(arrival_configuration), state_number,
+              state_number, state_number, state_number, state_number, state_number, state_number}});
     (void)s.execute(
         {"INSERT INTO main.subathon_app_operations(operation_scope,operation_ref,"
          "operation_kind,subject_kind,receipt_id,contribution_id,plan_ref,plan_revision,"
          "head_token,before_token,after_token,advance_explanation,choices_format_ref,"
-         "choices_document,reversal_ref) VALUES(?,?,0,1,?,NULL,?,?,?,?,?,?,?,?,NULL)",
-         {b(operation_scope), b(operation_ref), receipt, b(plan_ref), plan_revision,
-          b(before_token), b(before_token), b(after_token), QByteArray(""), b(choices_format),
-          QByteArray("")}});
+         "choices_document,reversal_ref) VALUES(?,?,?,?,?,NULL,?,?,?,?,?,?,?,?,NULL)",
+         {b(operation_scope), b(operation_ref), operation_kind, subject_kind, receipt, b(plan_ref),
+          plan_revision, b(before_token), b(before_token), b(after_token), b(advance_explanation),
+          b(choices_format), b(choices_document)}});
 }
 
 // One unreleased group row under the origin operation, at the next queue position.
@@ -263,11 +282,11 @@ inline void group(const SqliteWorkSession &s, const StagedGroup &g) {
         {"INSERT INTO main.subathon_milestone_groups(occurrence_ref,operation_scope,operation_ref,"
          "queue_order,milestone_ref,definition_revision_ref,target_micro_points,"
          "score_micro_points,completion_context_ref,presentation_ms,gap_ms,released) "
-         "SELECT ?,?,?,coalesce(max(queue_order),0)+1,?,?,?,?,?,?,?,0 "
+         "SELECT ?,?,?,coalesce(max(queue_order),0)+1,?,?,?,?,?,?,?,? "
          "FROM main.subathon_milestone_groups",
          {QByteArray::fromStdString(g.occurrence_ref), b(operation_scope), b(operation_ref),
           QByteArray::fromStdString(g.milestone_ref), b(definition_revision), target_micro_points,
-          score_micro_points, b(completion_context), presentation_ms, gap_ms}});
+          score_micro_points, b(completion_context), presentation_ms, gap_ms, released}});
 }
 } // namespace seed
 
