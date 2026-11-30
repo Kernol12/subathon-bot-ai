@@ -82,10 +82,12 @@ class CatalogWriterAccess final {
     [[nodiscard]] static SqlRows metered(const SqliteWorkSession &, const SqlStatement &,
                                          ClockStatementLedger &ledger);
     [[noreturn]] static void refuse_closure(const SqliteWorkSession &);
-    // Read only by the acceptance-only checkpoint owner variant: the storage
-    // error of the unit's failed statement or control and whether its rollback
-    // was acknowledged, the connection a session or writer owns, and whether an
-    // open writer on its owner thread has no active or queued work.
+    // Declared for every TU so the class stays one definition, but defined only
+    // in the acceptance-only W2–W4 writer variant (SUBATHON_STORAGE_003_W2_W5_
+    // TEST_ACCESS); the ordinary writer object has no such symbol. They give
+    // the storage error of the unit's failed statement or control and whether
+    // its rollback was acknowledged, the connection a session or writer owns,
+    // and whether an open writer on its owner thread has no active or queued work.
     struct Settlement {
         StorageError failure;
         bool rolled_back;

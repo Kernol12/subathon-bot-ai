@@ -76,9 +76,25 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
         subathon_timer_lifecycle Qt6::Core)
     subathon_target_options(subathon_storage_003_w2_w4_service)
 
+    # The r2 fixture writer variant: the same writer source with the
+    # acceptance-only settlement, identity and idle accessors that the arms
+    # read. It defines every symbol of the one-member ordinary writer archive,
+    # so the linker never extracts the ordinary writer here, and the ordinary
+    # writer object carries none of these accessors.
+    add_library(subathon_storage_003_w2_w4_writer OBJECT
+        "${PROJECT_SOURCE_DIR}/server/src/sqlite_writer.cpp")
+    target_compile_definitions(subathon_storage_003_w2_w4_writer PRIVATE
+        SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS)
+    target_include_directories(subathon_storage_003_w2_w4_writer PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/include")
+    target_link_libraries(subathon_storage_003_w2_w4_writer PRIVATE Qt6::Core Qt6::Sql
+        subathon_sqlite_successor_entries subathon_sqlite_v22_catalog subathon_sqlite_v23_step
+        subathon_sqlite_catalog_inspection)
+    subathon_target_options(subathon_storage_003_w2_w4_writer)
+
     subathon_add_qt_suite(server_storage_003_w2_w4
         NAME storage-003-w2-w4 SOURCES w2_w4_tests.cpp
         LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
-            subathon_contribution_review
+            subathon_storage_003_w2_w4_writer subathon_contribution_review
         LABELS "storage-003-w2-w4;acceptance;qt;server" TIMEOUT 240)
 endif()

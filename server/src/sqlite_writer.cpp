@@ -659,8 +659,10 @@ class SqliteWorkState final {
         require_active();
         fail(WorkError::sql_failure);
     }
-    // The storage error of the unit's failed statement or control, and whether
-    // its rollback was acknowledged. Read by the private checkpoint owner only.
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+    // Acceptance-only W2–W4 writer variant: the storage error of the unit's
+    // failed statement or control, whether its rollback was acknowledged, and
+    // the connection it runs on. The ordinary writer object has neither.
     std::pair<StorageError, bool> settlement() const {
         require_live();
         return {failed_storage_, phase_ == WorkPhase::rolled_back};
@@ -669,6 +671,7 @@ class SqliteWorkState final {
         require_live();
         return connection_;
     }
+#endif
     bool advanced() const { return verified_advance_ && phase_ == WorkPhase::committed; }
 
     // Successor sessions only (contract r5 §6): the admitted head, the drift and applied
@@ -1468,6 +1471,8 @@ void detail::CatalogWriterAccess::refuse_closure(const SqliteWorkSession &sessio
     live_work_state(session.state_)->refuse_closure();
 }
 
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+// Defined only in the acceptance-only W2–W4 writer variant (no ordinary symbol).
 detail::CatalogWriterAccess::Settlement
 detail::CatalogWriterAccess::settlement(const SqliteWorkSession &session) {
     const auto [failure, rolled_back] = live_work_state(session.state_)->settlement();
@@ -1487,6 +1492,7 @@ bool detail::CatalogWriterAccess::idle(const SqliteWriter &writer) {
     return impl.on_owner() && impl.connection_.is_open() && !impl.stopping_ && !impl.active_ &&
            impl.queue_.empty();
 }
+#endif
 
 MigrationAdmission detail::CatalogWriterAccess::successor_precheck(SqliteWriter &writer) {
     auto &impl = *writer.impl_;
