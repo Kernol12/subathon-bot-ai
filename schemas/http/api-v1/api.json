@@ -1,0 +1,372 @@
+{
+  "openapi": "3.1.1",
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "info": {
+    "title": "Subathon HTTP API v1",
+    "version": "1.0.0",
+    "description": "CONTRACT-006 http-api-v1 revision 1; authored contract only. Shared envelope, public api.v1 negotiation and command conventions. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "license": {
+      "name": "GPL-3.0-or-later",
+      "identifier": "GPL-3.0-or-later"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The actual configured canonical HTTPS origin; never a request-supplied trust policy."
+    }
+  ],
+  "paths": {
+    "/api/v1/negotiate": {
+      "post": {
+        "operationId": "negotiateApiV1",
+        "summary": "Select the public api.v1 profile and required capabilities",
+        "description": "Public and nonsecret. Envelope, limits and failure order of the reference.v1 negotiate route apply unchanged, with the substitutions in http-api-v1 section 3. No account resolution, session or authority.",
+        "security": [],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/NegotiateRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Selected api.v1 and the enabled registered capabilities requested or offered; no authority or existence grant.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/NegotiateResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {
+            "description": "Only POST is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowPost"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/IncompatibleVersion"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/UnsupportedCapability"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ProtocolIdentifier": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_.-]{0,63}(?![\\s\\S])",
+        "description": "Common ProtocolIdentifier/CapabilityIdentifier bounded vocabulary, never a permission."
+      },
+      "CorrelationReference": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 512,
+        "pattern": "^(?:[0-9a-f]{2}){1,256}(?![\\s\\S])",
+        "description": "Nonempty common CorrelationReference, 1..256 decoded bytes."
+      },
+      "NegotiateRequest": {
+        "type": "object",
+        "description": "Public version/capability offer. Unknown valid identifiers remain structurally valid; compatibility is a runtime decision.",
+        "properties": {
+          "supported_versions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/ProtocolIdentifier"}
+          },
+          "required_capabilities": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/ProtocolIdentifier"}
+          }
+        },
+        "required": ["supported_versions", "required_capabilities"],
+        "additionalProperties": false
+      },
+      "NegotiateResponse": {
+        "type": "object",
+        "description": "A server lists only registered, implemented and enabled capabilities (http-api-v1 section 6). Clients ignore identifiers they do not understand. An empty list is valid; this schema announces no running support.",
+        "properties": {
+          "selected_version": {"type": "string", "const": "api.v1"},
+          "capabilities": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/ProtocolIdentifier"}
+          }
+        },
+        "required": ["selected_version", "capabilities"],
+        "additionalProperties": false
+      },
+      "CommonFailure": {
+        "type": "object",
+        "description": "Unchanged common failure object, complete encoded body <=1024 UTF-8 bytes. No diagnostics or private details.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_encoding",
+              "invalid_json",
+              "invalid_primitive",
+              "resource_limit",
+              "incompatible_version",
+              "unsupported_capability",
+              "not_authorized",
+              "conflict",
+              "unavailable",
+              "outcome_unknown"
+            ]
+          },
+          "correlation_id": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/CorrelationReference"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["code", "correlation_id"],
+        "additionalProperties": false
+      },
+      "InvalidRequestFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["invalid_encoding", "invalid_json", "invalid_primitive"]}}}
+        ],
+        "description": "400: closed common envelope with this status-specific code subset."
+      },
+      "InvalidPrimitiveFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["invalid_primitive"]}}}
+        ],
+        "description": "404/405/406/415: closed common envelope with this status-specific code subset."
+      },
+      "ResourceLimitFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["resource_limit"]}}}
+        ],
+        "description": "413/431: closed common envelope with this status-specific code subset."
+      },
+      "NotAuthorizedFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["not_authorized"]}}}
+        ],
+        "description": "403 public Origin/marker refusal: closed common envelope with this status-specific code subset."
+      },
+      "IncompatibleVersionFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["incompatible_version"]}}}
+        ],
+        "description": "409 on negotiate: closed common envelope with this status-specific code subset."
+      },
+      "UnsupportedCapabilityFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["unsupported_capability"]}}}
+        ],
+        "description": "422: closed common envelope with this status-specific code subset."
+      },
+      "UnavailableFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["unavailable"]}}}
+        ],
+        "description": "503 on negotiate and reads: closed common envelope with this status-specific code subset."
+      },
+      "ConflictFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["conflict"]}}}
+        ],
+        "description": "409 on a command: the owning family's conflict (for example a stale expected revision). Discloses no current state."
+      },
+      "CommandUnavailableFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["unavailable", "outcome_unknown"]}}}
+        ],
+        "description": "503 on a command: neither code proves rollback or success. outcome_unknown states that the outcome is not known."
+      }
+    },
+    "parameters": {
+      "CorrelationId": {
+        "name": "X-Subathon-Correlation-Id",
+        "in": "header",
+        "required": false,
+        "description": "At most one raw field; canonical even lowercase hex after HTTP OWS. Duplicate/invalid =>400 with null correlation.",
+        "schema": {"$ref": "#/components/schemas/CorrelationReference"}
+      },
+      "BrowserMarker": {
+        "name": "X-Subathon-CSRF",
+        "in": "header",
+        "required": false,
+        "description": "Optional on public POST, where a duplicate or non-1 value is 403 (reference-http-v1 section 4 phase 4).",
+        "schema": {"type": "string", "const": "1"}
+      },
+      "Origin": {
+        "name": "Origin",
+        "in": "header",
+        "required": false,
+        "description": "If present: exactly one exact canonical configured HTTPS origin, <=1024 bytes. Public POST may omit it. No CORS permission.",
+        "schema": {"type": "string", "minLength": 1, "maxLength": 1024}
+      }
+    },
+    "headers": {
+      "CacheControl": {
+        "description": "Required exact cache policy on all api.v1 responses.",
+        "schema": {"type": "string", "const": "no-store"}
+      },
+      "NoSniff": {
+        "description": "Required exact X-Content-Type-Options.",
+        "schema": {"type": "string", "const": "nosniff"}
+      },
+      "CorrelationId": {
+        "description": "Present only when a request correlation was safely admitted; echoes it exactly on success. Failure correlation is in the body.",
+        "schema": {"$ref": "#/components/schemas/CorrelationReference"}
+      },
+      "UpgradeGuidance": {
+        "description": "Required on 409 incompatible_version and 422: the client localizes the explanation and instructs use of a mutually supported client/server release.",
+        "schema": {"type": "string", "const": "compatible-client-or-server"}
+      },
+      "AllowPost": {
+        "description": "Required Allow value for unsupported methods on negotiate.",
+        "schema": {"type": "string", "const": "POST"}
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "400: closed request/JSON/primitive failure; no protected state lookup.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequestFailure"}}}
+      },
+      "Forbidden": {
+        "description": "403: public Origin/marker refusal. Account authorization results belong to http-api-v1 revision 2 (K2).",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
+      },
+      "NotFound": {
+        "description": "404: no api.v1 handler for this exact path.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}}}
+      },
+      "NotAcceptable": {
+        "description": "406: unsupported Accept representation.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}}}
+      },
+      "IncompatibleVersion": {
+        "description": "409: no mutual version; tested before required capabilities. No account lookup.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "X-Subathon-Upgrade": {"$ref": "#/components/headers/UpgradeGuidance"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IncompatibleVersionFailure"}}}
+      },
+      "PayloadTooLarge": {
+        "description": "413: application body/JSON resource limit, never a fitting prefix.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ResourceLimitFailure"}}}
+      },
+      "UnsupportedMediaType": {
+        "description": "415: missing, duplicate or unsupported Content-Type or Content-Encoding.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}}}
+      },
+      "UnsupportedCapability": {
+        "description": "422: a required capability is unknown or not enabled for api.v1.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "X-Subathon-Upgrade": {"$ref": "#/components/headers/UpgradeGuidance"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UnsupportedCapabilityFailure"}}}
+      },
+      "HeaderTooLarge": {
+        "description": "431: header or complete semantic request projection exceeds its bound.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ResourceLimitFailure"}}}
+      },
+      "Unavailable": {
+        "description": "503: unknown ingress/policy/readiness/output ability. No guessed rollback, Retry-After or success.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UnavailableFailure"}}}
+      },
+      "Conflict": {
+        "description": "409 on a command: the owning family's conflict, such as a stale expected revision.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConflictFailure"}}}
+      },
+      "CommandUnavailable": {
+        "description": "503 on a command: unavailable or outcome_unknown. Neither proves rollback; retry keeps the same operation_id.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandUnavailableFailure"}}}
+      }
+    }
+  }
+}
