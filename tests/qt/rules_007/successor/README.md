@@ -37,6 +37,8 @@ reviewed:
   - `events.unit_ref` references `units`, DEFERRABLE INITIALLY DEFERRED.
   - `events.receipt_id` references `subathon_receipts`.
   - `units(operation_scope, operation_ref)` references `subathon_app_operations`.
+  - `_occurrences.event_ref` references `events`, DEFERRABLE INITIALLY DEFERRED (see the
+    occurrence-FK note below).
 - **The milestone-cause partial UNIQUE** on `events` is
   `(installation_ref, root_ref, source_unit_ref, occurrence_ref) WHERE cause_kind=1`. It
   leaves out `occurrence_ordinal`. That is stricter, and equivalent on valid data given the
