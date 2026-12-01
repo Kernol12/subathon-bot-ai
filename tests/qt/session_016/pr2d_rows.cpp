@@ -3,7 +3,7 @@
 // (credential-removal-sql-v1.md r2 l.223 with R18-C1/R18-R2; D7, D9; advisors 730.30, 730.32). Its
 // own translation unit, so STORAGE-003's W2–W4 fixture stays apart from the others. The store is
 // E12's shape (W1's clock checkpoint and evidence at v22, then the private v23 rebuild; R18-R2,
-// preconditions asserted by each row) on STORAGE-003's W2–W4 seed, whose fixed fact ports
+// preconditions asserted before the advance) on STORAGE-003's W2–W4 seed, whose fixed fact ports
 // (w2_w4_fixture.hpp) drive one real non-financial S/Q application through the shipped
 // OriginalApplicationService and SqliteApplicationBundleStore::stage. It is brought to 23, 24 or 25
 // with the #730 list's own entries and advanced to the list's last entry; the v25 baseline is the
@@ -38,14 +38,15 @@ using namespace storage_003_w2_w4;
 namespace s35 = storage_035_fixture;
 using Row = std::pair<QString, std::function<void()>>;
 using D = ApplicationServiceDisposition;
+using Transaction = TransactionOutcome;
 
 template <typename Body> void commit_unit(const DisposableFile &file, const char *unit, Body body) {
     SqliteWriter writer;
     require(writer.open(file.path(), unit_writer_limits) == StorageError::none,
-            QString("SETUP %1: the writer opens").arg(unit));
+            QString("%1: writer opens the authentic v22 store").arg(unit));
     const auto result = qt_test_support::run_work(writer, body, timeout_ms);
-    require(result.transaction == TransactionOutcome::committed && result.error == WorkError::none,
-            QString("SETUP %1: acknowledged COMMIT").arg(unit));
+    require(result.transaction == Transaction::committed && result.error == WorkError::none,
+            QString("%1: acknowledged COMMIT").arg(unit));
 }
 
 // STORAGE-003's frozen W2–W4 seed (w2_w4_probe_tests.cpp:30-75): a blank v22 store, the SAS1
@@ -56,51 +57,50 @@ void seed(const DisposableFile &file) {
         const auto witness = candidate(file, {0, detail::ClockPredecessor::blank, {}, {}});
         SqliteWriter migrator;
         require(migrator.open(file.path(), profile(blank_advance)) == StorageError::none,
-                "SETUP: the migration writer opens the blank file");
+                "Migration writer opens the blank disposable file");
         expect_guarded_v22_advance(migrator, compiled_successor(), witness);
     }
-    commit_unit(file, "SAS1", [](SqliteWorkContext context) -> QVariant {
+    commit_unit(file, "Initial SAS1 unit", [](SqliteWorkContext context) -> QVariant {
         const auto session = context.begin();
         const auto staged = detail::stage_clock_checkpoint_initial(
             session, configuration, initial_state, initial_checkpoint);
         const auto *disposition = std::get_if<SqliteBundleInitialDisposition>(&staged);
         require(disposition && *disposition == SqliteBundleInitialDisposition::inserted,
-                "SETUP: the initial owner stages K, A, the J root, slot and head");
+                "Initial owner stages K, A, J root, slot and head");
         session.commit();
         return 1;
     });
-    commit_unit(file, "context and receipt", [](SqliteWorkContext context) -> QVariant {
+    commit_unit(file, "Context and receipt unit", [](SqliteWorkContext context) -> QVariant {
         const auto session = context.begin();
         require(SqliteRetainedContextStore(session, context_limits).retain(arrival_context) ==
                     RetainDisposition::inserted,
-                "SETUP: arrival context X");
+                "Arrival context X is staged");
         SqliteReceiptRepository receipts(adopt_active_receipt_session, session, receipt_limits);
         require(ReceiptIntake(receipts).ingest(receipt_input).receipt_id == receipt_id,
-                "SETUP: receipt 1");
+                "The receipt owner creates receipt 1");
         return 1;
     });
-    commit_unit(file, "contribution", [](SqliteWorkContext context) -> QVariant {
+    commit_unit(file, "Contribution unit", [](SqliteWorkContext context) -> QVariant {
         SqliteContributionRepository contributions(context, contribution_limits);
         require(ContributionEvidenceService(contributions).observe(support).contribution_id ==
                     contribution_id,
-                "SETUP: contribution 0");
+                "The contribution owner creates contribution 0");
         return 1;
     });
-    commit_unit(file, "plan", [](SqliteWorkContext context) -> QVariant {
+    commit_unit(file, "Plan unit", [](SqliteWorkContext context) -> QVariant {
         const auto session = context.begin();
         require(SqliteApplicationPlanStore(session, plan_limits).retain_initial("F", captured) ==
                     SqlitePlanInitialDisposition::inserted,
-                "SETUP: plan F revision 1");
+                "Plan F revision 1 is staged");
         session.commit();
         return 1;
     });
 }
 
-// E12's borrowed preconditions (R18-R2), recorded while each store is built and asserted by the
-// R18 row itself before anything else: at v22, W1's checkpoint slot (one row) and at least one
+// E12's borrowed preconditions (R18-R2), asserted while each store is built, before the list's
+// entries and the advance (V730P2D-1): at v22, W1's checkpoint slot (one row) and at least one
 // clock evidence root row (ordinal 0, kind 0); after the private rebuild, head 23 with the same
 // checkpoint and evidence rows. Empty when they hold.
-std::map<std::pair<int, bool>, QStringList> preconditions;
 QStringList clock_lineage(const DisposableFile &file, qint64 head, SqlRows *clock) {
     QStringList failures;
     const auto top = read_stopped(file, "SELECT max(version) FROM subathon_migration_history", 1);
@@ -130,8 +130,7 @@ const DisposableFile &store(int head, bool advance) {
     if (fresh) {
         seed(file);
         SqlRows clock;
-        auto &held = preconditions[{head, advance}];
-        held << clock_lineage(file, 22, &clock);
+        auto held = clock_lineage(file, 22, &clock);
         auto inspected = detail::inspect_v22_pre_open(file.path(), setup_profile);
         require(std::holds_alternative<detail::V22PreOpenWitness>(inspected),
                 "SETUP: the seeded v22 store authenticates");
@@ -150,6 +149,10 @@ const DisposableFile &store(int head, bool advance) {
             shutdown_writer(writer);
         }
         held << clock_lineage(file, 23, &clock);
+        if (!held.isEmpty()) {
+            cache.erase(it); // never reuse a store whose preconditions failed
+            require(false, "E12's preconditions (R18-R2): " + held.join(" | "));
+        }
         const auto &list = s35::production();
         for (const auto &e : list.entries)
             if (e.version <= head)
@@ -175,7 +178,7 @@ struct Outcome {
 Outcome attempt(const DisposableFile &file) {
     SqliteWriter writer;
     require(writer.open(file.path(), service_writer_limits) == StorageError::none,
-            "The service writer opens the store");
+            "Service writer opens the store");
     Ports facts;
     auto ports = facts.ports();
     OriginalApplicationService service(writer, ports);
@@ -231,8 +234,6 @@ std::map<QString, SqlRows> rows(const DisposableFile &file) {
     DisposableFile at26, v25;
     store(base, true).copy_to(at26);
     store(25, false).copy_to(v25);
-    const auto borrowed = preconditions.at({base, true}) + preconditions.at({25, false});
-    require(borrowed.isEmpty(), "E12's preconditions (R18-R2): " + borrowed.join(" | "));
     const auto before = rows(at26);
     const auto root_count = [](const DisposableFile &f) {
         return read_stopped(
