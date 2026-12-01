@@ -1,6 +1,7 @@
 # Contribution eligibility and confirmation linkage — revision 1
 
-Task: ACCTTEST-002; subsequent implementation: ACCT-002.
+Task: ACCTTEST-002; subsequent implementation: ACCT-002. Correction 1 (settlement
+policy): [ACCT-012](https://github.com/Kernol12/subathon-bot-ai/issues/1046).
 Authority: [specification v0.45](../specification.md) §§3.2–4,5,14,18 and reviewed
 [event/state boundaries](event-state-boundaries-v1.md) and
 [identified receipt intake](receipt-intake-v1.md), both revision 1.
@@ -38,9 +39,11 @@ capability or process-restart durability is supplied.
 | Application | `not_applied`, `applied`; this slice never applies or resets it |
 | Reversal | `none`, `partial`, `full`; this slice never calculates, performs or resets a reversal |
 | Settlement gate | Explicit caller-supplied `clear` or `unresolved`; no default assumption of financial settlement |
+| Settlement admission | Captured settlement policy reference, unresolved-settlement reason and optional separately scoped settlement-review decision/actor references (Correction 1) |
 
 Value-initialized/default state is conservative: unknown evidence, pending ordinary
-review, evidence-review policy without a decision, unresolved settlement and an
+review, evidence-review policy without a decision, unresolved settlement,
+settlement-review policy without a decision, `unclassified` reason and an
 unresolved monetary requirement with absent money/resolution. The missing-rate flag
 defaults false because an omitted rate is not a known rate failure; unresolved
 valuation still blocks. Standalone zero-valued evidence/policy/review/settlement enums
@@ -80,19 +83,80 @@ Other ordinary review/valuation/settlement holds still apply. Record-only remain
 the captured policy even if evidence later confirms; a retrospective policy override
 needs its own audited contract and is not silently selected by this baseline.
 
+## Correction 1 (ACCT-012): settlement policy for unverified refund coverage
+
+Some sources report a completed payment while their refund or settlement coverage
+is unverified (§14 l.496–502; l.502 read as covering unverified refund coverage under
+advisor decision 371.5, #1046). Each input captures a settlement policy reference that
+resolves to the retained versioned per-source setting, like the policy and decision
+references in *Independent dimensions and provenance*, and an
+`UnresolvedSettlementReason`: `unclassified` (default) or `refund_coverage_unverified`.
+The policy is a captured local value, not a promise about any provider's refund
+coverage. Admission decides only an `unresolved` gate; `clear` stays caller-justified.
+
+Fail-closed rules (advisor 1046.3):
+1. The policy and a scoped settlement decision admit only `refund_coverage_unverified`,
+   which the caller sets only for "provider reports completed, refund coverage
+   unverified". No decision ever admits `unclassified`; that resolution is ACCT-006's.
+2. The reason has meaning only for an `unresolved` gate. `clear` with
+   `refund_coverage_unverified` is invalid: the assessor and the evidence service
+   refuse it with `std::invalid_argument`, like the other invalid local shapes.
+3. Contradictory evidence, pending refunds, refund policy and any reason the caller
+   cannot classify stay `unclassified` and remain ACCT-006 gates (see below). Any later
+   code needs its own correction; a code this slice does not know stays held.
+
+| Captured settlement policy | `unresolved` + `refund_coverage_unverified` | `unresolved` + `unclassified` | `clear` (`unclassified`) |
+| --- | --- | --- | --- |
+| `accept_provider_settlement` | Admitted with retained label | `settlement_review_required` | Admitted |
+| `require_settlement_review` (default), no scoped decision | `settlement_review_required` | `settlement_review_required` | Admitted |
+| Same policy, explicit `await_settlement` decision | `settlement_review_required` | `settlement_review_required` | Admitted |
+| Same policy, explicit `accept_labelled_completion` decision | Admitted with retained label | `settlement_review_required` | Admitted |
+| `record_only` | `settlement_record_only` + `settlement_review_required` | `settlement_record_only` + `settlement_review_required` | `settlement_record_only` |
+
+The default reproduces the earlier unconditional `settlement_review_required`
+exactly. Conditions persisted or captured before Correction 1 read as
+`require_settlement_review`, no decision, an empty policy reference and
+`unclassified`; that reproduces the earlier gate exactly. The settlement decision has
+its own retained decision/actor references; neither an ordinary
+`ContributionReview::accepted` nor the §14 evidence decision is that decision, and a
+decision under another policy changes nothing. `await_settlement` is intentionally
+indistinguishable by blocker from no decision; the decision is visible through its
+references. Admission never sets the gate to `clear`. The retained label is the
+`unresolved` gate and `refund_coverage_unverified` together with the captured admitting
+policy or decision; surfaces render it as "provider-reported completion, refund
+coverage unverified", never as settled. `settlement_record_only` is a new blocker and,
+like `record_only_policy`, a record-without-progression hold for status projections.
+`record_only` adds `settlement_record_only` regardless of the gate, and
+`settlement_review_required` stays wherever the independent rules require it (an
+`unresolved` gate, or reversal before application); `record_only` never replaces it.
+Do not align this with §14 record-only, since dropping an existing hold would hide it.
+Existing blockers, reversal and caps keep their meaning; only a non-default policy or
+decision changes whether an unresolved gate holds. Refund acceptance (advisor 1046.4):
+an input applied after admission under its captured settlement policy or scoped
+decision (`refund_coverage_unverified` with `accept_provider_settlement` or
+`accept_labelled_completion`) satisfies the settlement precondition for refund and
+reversal acceptance. Its gate stays `unresolved` and is never rewritten, and the label
+is kept. Nothing else with an `unresolved` gate qualifies. A never-applied input with
+partial/full reversal still adds `settlement_review_required` under every policy,
+reason and decision (unchanged). Record-only stays the captured policy even if
+settlement or evidence later improves; there is no retrospective override (as for §14
+above). Storage follows Correction 1 of
+[contribution SQL](sqlite-contributions-v1.md).
+
 ## Assessment result
 
 `assess_contribution_eligibility` returns an unordered-in-meaning set containing every
 applicable `ContributionBlocker`. There is no precedence that hides another hold:
 
-- Evidence-policy blockers follow the table above.
+- Evidence-policy blockers follow the §14 policy table above.
 - For monetary inputs, absent original money adds `missing_source_amount`; an explicit
   missing-rate flag adds `missing_rate`. When the resolution reference is absent and
   the rate is not marked missing, add `valuation_unresolved`. A reference is not
   sufficient to clear either separately stated source-amount/rate hold.
 - Pending/rejected ordinary review adds `review_pending`/`review_rejected`.
 - Applied input adds `already_applied`, including after partial/full reversal.
-- Unresolved settlement adds `settlement_review_required`. A never-applied input
+- Settlement-policy blockers follow Correction 1. Under the default policy,
+  unresolved settlement adds `settlement_review_required`. A never-applied input
   with partial/full reversal also adds that blocker even if its supplied settlement
   flag says clear: this slice cannot select an award after refund-before-application.
 

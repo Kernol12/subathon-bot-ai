@@ -221,6 +221,41 @@ remain separate stored facts; no eligibility normalization is performed. A suppl
 state update can preserve rejected/applied/full-reversed/unsettled markers while
 changing only evidence, exactly as the existing service does.
 
+**Correction 1 (ACCT-012, [#1046](https://github.com/Kernol12/subathon-bot-ai/issues/1046),
+advisor 1046.1/1046.3).** [Eligibility Correction 1](contribution-eligibility-v1.md)
+adds settlement admission to ContributionConditions: settlement policy, policy_ref,
+UnresolvedSettlementReason and an optional decision choice+decision_ref+actor_ref
+group. Preserve all of them, exactly as the evidence admission fields, in current
+contribution state and in support conditions, and carry them in the capture codec
+(`connector_intake_capture.cpp`), the review wire (`contribution_review_wire.hpp`),
+the bundle values and its persisted contribution snapshot
+(`sqlite_application_bundle_values.hpp`), the reference values
+(`reference_runtime_internal.hpp`), the retained plan revision's contribution state
+(`subathon_plan_revisions`: writer `sqlite_application_plans.cpp:528–533`, reader
+`sqlite_plan_reader_p.hpp:262–271`) and the selected-reference SQL projection and its
+budget (`sqlite_reference_capture.cpp:177–195`). Each carrier must round-trip
+non-default values and read legacy rows as below through its normal entry point
+(advisor 1046.1; Codex V012C-1). New dimension codes, and one appended blocker code;
+existing codes unchanged:
+
+| Dimension | Stored values |
+| --- | --- |
+| SettlementPolicy | require_settlement_review0, accept_provider_settlement1, record_only2 |
+| SettlementReviewChoice | await_settlement0, accept_labelled_completion1 |
+| UnresolvedSettlementReason | unclassified0, refund_coverage_unverified1 |
+| ContributionBlocker (journal/reference codecs) | settlement_record_only after settlement_review_required |
+
+A row or document stored before this correction reads as require_settlement_review,
+no decision, empty policy_ref and unclassified; that reproduces the earlier gate. An
+unknown stored policy, choice or reason code fails closed as a typed storage failure
+(`invalid_stored_data` here, the matching typed decode failure in the other codecs) and
+is never mapped to a known code. A stored `clear` with `refund_coverage_unverified` is
+likewise `invalid_stored_data` (the matching typed decode failure in the other codecs);
+writers never store it. The growth is additive: existing columns, CHECKs and
+migration statements of the [schema](sqlite-contributions-schema-v1.md) and of the plan
+revision table stay unchanged.
+DDL and the version number belong to the implementation's migration.
+
 Policy/decision/actor/verification/resolution references have semantic retained-
 meaning and authorization preconditions in their owning upstream contracts. This
 adapter retains their exact known/unknown values but has no finalized SQL namespace
