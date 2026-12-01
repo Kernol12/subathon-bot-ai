@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# API-040 (#1020) tests PR1 and PR2a, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF), not in
+# API-040 (#1020) tests PR1, PR2a and PR2b, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF), not in
 # CI. stub.cpp: inert Correction 1 definitions for the API-040 test targets only (see its header).
 # One process per row: the native profile installs once per process (as api-host).
 function(api_040_suite target source controls)
@@ -47,3 +47,19 @@ api_040_suite(server_api_040_fence fence_tests.cpp ""
     OC57_latched_before_close_notice OC64_retiring_reserve_still_counted
     OC68_invalid_close_values:open OC68_invalid_close_values:latched
     OC69_refusal_order_after_cleanup)
+# PR2b: wake, stop and close notice, plus the inherited C040P1-1 and C040P1-2.
+api_040_suite(server_api_040_stop stop_tests.cpp ""
+    OC21_wake_in_elapsed_domain OC22_rearm_and_latch:replace OC22_rearm_and_latch:latch
+    OC23_wake_pending_for_association OC24_elapsed_failure_with_armed_wake
+    OC25_wake_command_pushes OC26_disconnect_close_notice OC27_stop_with_output_and_wake
+    OC28_ref_after_host_cleanup OC35_missed_close_from_queue_deadline
+    OC36_stop_close_on_first_turn OC47_refs_after_cleanup:before_stop
+    OC47_refs_after_cleanup:after_stop OC48_io_latch_cancels_queued
+    OC49_transport_failure_then_disconnect OC50_latch_against_entry:latch_first
+    OC50_latch_against_entry:entry_first OC51_wake_without_deadline:overflow
+    OC51_wake_without_deadline:unavailable OC52_arm_wake_refusals
+    OC56_stop_keeps_requested_close OC58_reserve_returned_at_cleanup:free
+    OC58_reserve_returned_at_cleanup:held OC62_diagnostic_before_stop
+    OC63_stop_before_diagnostic OC70_rearm_after_stamp OC71_stop_after_close_notice
+    C040P1_1_push_without_time C040P1_2_refusal_order_pairs:mark
+    C040P1_2_refusal_order_pairs:push)

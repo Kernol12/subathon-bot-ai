@@ -59,7 +59,10 @@ struct Script {
     std::map<char, std::function<void(host::CommandHandle &)>> on;
     std::optional<host::CommandHandle> active;
     std::optional<host::ConnectionRef> ref;
-    unsigned closed = 0;
+    unsigned closed = 0, woke = 0;
+    // Wake commands (§1.7) and close notices (§1.3) call these when set.
+    std::function<void(host::CommandHandle &, host::ConnectionRef &)> on_wake;
+    std::function<void()> on_closed;
     CallbackFailure failures;
 };
 class ScriptDispatcher final : public host::CommandDispatcher {
@@ -89,7 +92,18 @@ class ScriptDispatcher final : public host::CommandDispatcher {
                                        }));
         });
     }
-    void connection_closed(host::ConnectionRef) override { ++s_->closed; }
+    void connection_closed(host::ConnectionRef) override {
+        ++s_->closed;
+        if (s_->on_closed)
+            s_->on_closed();
+    }
+    void wake(host::CommandHandle h, host::ConnectionRef ref) override {
+        ++s_->woke;
+        s_->failures.call([&] {
+            if (s_->on_wake)
+                s_->on_wake(h, ref);
+        });
+    }
 
   private:
     std::shared_ptr<Script> s_;
