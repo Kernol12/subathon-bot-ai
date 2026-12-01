@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ACCT-012 (#1046) tests stage, PR2: I1046-C1, the modifier-capture reference budget
-// (modifier_capture.cpp request_input) as a carrier of the settlement references.
-// sqlite-contributions-v1.md Correction 1 preserves the settlement policy_ref and decision
-// references "exactly as the evidence admission fields", whose references are bounded by
-// ModifierStackLimits::reference_bytes. A settlement policy_ref one byte over that bound is
-// refused as resource_limit, like an evidence policy_ref of the same size.
+// ACCT-012 (#1046) PR2, I1046-C1: the modifier-capture reference budget charges settlement
+// references "exactly as the evidence admission fields" (Correction 1, C1046-K-W).
 #include "../modifier_005/fixture.hpp"
 #include "settlement_vectors.hpp"
 
@@ -94,6 +90,20 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
                 over_reference;
             require(x.retain(next) == Failure::resource_limit,
                     "Settlement policy_ref over reference_bytes is refused");
+        });
+    }
+
+    // T1046P2A-3 (intended red): the settlement decision_ref is charged by the same bound as
+    // the evidence decision_ref (request_input: refs({decision_ref, actor_ref})).
+    void settlementDecisionRefOverBoundIsRefused() {
+        scenario([] {
+            Override x;
+            auto next = x.candidate();
+            next.captured.contribution_state.conditions.settlement_admission.review_decision =
+                core::SettlementReviewDecision{core::SettlementReviewChoice::await_settlement,
+                                               over_reference, "actor"};
+            require(x.retain(next) == Failure::resource_limit,
+                    "Settlement decision_ref over reference_bytes is refused");
         });
     }
 

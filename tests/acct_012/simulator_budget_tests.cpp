@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ACCT-012 (#1046) tests stage, PR2: I1046-C1, the rule-simulator owned-byte budget
-// (rule_simulator_budget.hpp sizing of ContributionConditions) as a carrier of the settlement
-// references. sqlite-contributions-v1.md Correction 1 preserves them "exactly as the evidence
-// admission fields", which the budget charges. A captured settlement policy_ref longer than
-// the whole owned-byte budget therefore holds the simulation as resource_hold.
+// ACCT-012 (#1046) PR2, I1046-C1: the rule-simulator owned-byte budget charges settlement
+// references "exactly as the evidence admission fields" (Correction 1).
 #include "../acceptance/rules_005/fixture.hpp"
 
 namespace {
@@ -42,4 +39,14 @@ TEST(Acct012SimulatorBudget, SettlementRefOverBudgetHolds) {
     const auto over =
         replay("acct012-settlement", payment(root(), std::string(limits.owned_bytes + 1, 's')));
     EXPECT_EQ(inspect_simulation(over, limits).completion, Completion::resource_hold);
+}
+
+// T1046P2A-3 (intended red): the settlement decision_ref is charged like the evidence one.
+TEST(Acct012SimulatorBudget, SettlementDecisionRefOverBudgetHolds) {
+    auto in = payment(root(), "");
+    in.captures[0].eligibility.conditions.settlement_admission.review_decision =
+        SettlementReviewDecision{SettlementReviewChoice::await_settlement,
+                                 std::string(limits.owned_bytes + 1, 'd'), "actor"};
+    EXPECT_EQ(inspect_simulation(replay("acct012-decision", in), limits).completion,
+              Completion::resource_hold);
 }

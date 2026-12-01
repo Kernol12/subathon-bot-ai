@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ACCT-012 (#1046) tests stage, PR2: T1 value round trips of the settlement admission through
-// the real SQL carriers named by sqlite-contributions-v1.md Correction 1: the contribution's
-// current state and support conditions, the retained plan revision, and the bundle values
-// with their persisted contribution snapshot. Each carrier must round-trip the non-default
-// values exactly (Correction 1: "Each carrier must round-trip non-default values").
+// ACCT-012 (#1046) PR2 T1: settlement admission round trips through the SQL carriers of
+// sqlite-contributions-v1.md Correction 1 (current state, support conditions, plan revision,
+// bundle values and snapshot): "Each carrier must round-trip non-default values".
 #include "../support/sqlite_financial_refunds_fixture.hpp"
 #include "settlement_vectors.hpp"
 #include <subathon/server/contribution_evidence.hpp>
@@ -154,14 +152,21 @@ class Acct012StorageSettlementTests final : public QObject {
         });
     }
 
-    // T1 (intended red): bundle values and the persisted contribution snapshot. V5 (gate
-    // clear) is refundable today and after Correction 1 ("Applied clear inputs stay
-    // refundable"), so the refund bundle records the stored state as its expected
-    // contribution state and as its contribution snapshot.
+    void t1BundleContributionSnapshot_data() {
+        QTest::addColumn<int>("vector");
+        QTest::newRow("V1") << 0;
+        QTest::newRow("V5-ref") << 4;
+    }
+
+    // T1 (intended red): the refund bundle's intent and contribution snapshot. Both inputs are
+    // refundable once applied (paraphrase of eligibility Correction 1 l.133–139: applied clear
+    // inputs, and V1 admitted under accept_provider_settlement).
     void t1BundleContributionSnapshot() {
-        check([] {
+        QFETCH(int, vector);
+        check([&] {
             File f;
-            const auto &v = acct_012::vectors()[4];
+            const auto v = vector == 0 ? acct_012::vectors()[0]
+                                       : acct_012::with_policy_ref(acct_012::vectors()[4], "sp-5");
             std::optional<core::ContributionState> current;
             f.write([&](const auto &s) {
                 const auto inputs = SqliteApplicationBundleStore(s).read_inputs(
@@ -188,7 +193,7 @@ class Acct012StorageSettlementTests final : public QObject {
             Effects effects;
             effects.apply(-75000, 0, {75000});
             const auto reply = f.refund_reply(c, quarter(), effects);
-            require(reply.disposition == D::applied, "Applied clear input stays refundable");
+            require(reply.disposition == D::applied, "The applied input is refundable");
             const auto history = f.history();
             require(history && history->refunds.size() == 1, "Read back the recorded refund");
             const auto &bundle = history->refunds[0].application;

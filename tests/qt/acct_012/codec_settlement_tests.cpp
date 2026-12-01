@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ACCT-012 (#1046) tests stage, PR2: the byte carriers named by sqlite-contributions-v1.md
-// Correction 1. T1 round-trips the settlement admission through the capture codec
-// (connector_intake_capture.cpp) and the review wire (contribution_review_wire.hpp); T2 reads
-// a capture stored before the correction; TB round-trips the appended blocker through the
-// review journal codec (contribution_review_journal.hpp).
+// ACCT-012 (#1046) PR2: T1/T2 for the capture codec and the review wire, TB for the review
+// journal codec (sqlite-contributions-v1.md Correction 1 and C1046-K-W).
 #include "../../../server/src/connector_intake_owner_p.hpp"
 #include "../../../server/src/contribution_review_journal.hpp"
 #include "../support/sqlite_test_support.hpp"
@@ -208,16 +205,19 @@ class Acct012CodecSettlementTests final : public QObject {
     void t1ReviewWire_data() {
         QTest::addColumn<int>("vector");
         for (int i = 0; i < int(acct_012::vectors().size()); ++i)
-            if (!acct_012::vectors()[size_t(i)].empty_refs)
+            if (!acct_012::vectors()[size_t(i)].wire_refused)
                 QTest::newRow(acct_012::vectors()[size_t(i)].name) << i;
+        QTest::newRow("V5-ref") << 5; // V5's labelled completion with a non-empty policy_ref
     }
 
     // T1 (intended red): the review wire carries the proposal's contribution state. V3 and V5
-    // carry empty references, which the wire refuses (C1046-K-W); see their refusal rows.
+    // are refused (C1046-K-W); V5-ref round-trips accept_labelled_completion.
     void t1ReviewWire() {
         QFETCH(int, vector);
         check([&] {
-            const auto expected = conditions(acct_012::vectors()[size_t(vector)]);
+            const auto expected =
+                conditions(vector == 5 ? acct_012::with_policy_ref(acct_012::vectors()[4], "sp-5")
+                                       : acct_012::vectors()[size_t(vector)]);
             const auto decoded = review::decode_manifest(review::manifest(command(expected)));
             require(decoded.entries.size() == 1 && decoded.entries[0].intent.revision,
                     "The manifest decodes its entry");
@@ -240,10 +240,12 @@ class Acct012CodecSettlementTests final : public QObject {
         });
     }
 
-    // V3 on the wire (intended red): refused as the evidence decision is (C1046-K-W).
+    // V3 on the wire (intended red): refused as the evidence decision is (C1046-K-W). The
+    // non-empty policy_ref leaves the empty decision references as the only cause.
     void wireRefusesV3EmptyDecisionReferences() {
         check([] {
-            require(wire_refuses(command(conditions(acct_012::vectors()[2]))),
+            const auto v3 = acct_012::with_policy_ref(acct_012::vectors()[2], "sp-3");
+            require(wire_refuses(command(conditions(v3))),
                     "Empty settlement decision references are refused");
         });
     }

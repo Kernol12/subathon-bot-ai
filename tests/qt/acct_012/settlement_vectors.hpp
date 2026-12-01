@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// ACCT-012 (#1046) T1 vectors (PR #1047 storage row T1; sqlite-contributions-v1.md
-// Correction 1). Every policy and choice, both reasons, coverage only with an unresolved
-// gate, an absent decision and a present decision with empty references, and both an
-// empty and a non-empty policy_ref.
+// ACCT-012 (#1046) T1 vectors: every policy, choice and reason; absent and empty-reference
+// decisions; empty and non-empty policy_ref (PR #1047 T1, Correction 1).
 #include <array>
 #include <subathon/core/contribution.hpp>
 
@@ -17,7 +15,8 @@ struct SettlementVector {
     const char *name;
     core::SettlementGate gate;
     core::SettlementAdmission admission;
-    bool empty_refs; // carriers that refuse empty evidence references refuse these (C1046-K-W)
+    // The wire refuses it: an empty decision reference or a non-default empty policy_ref.
+    bool wire_refused;
 };
 
 inline core::SettlementReviewDecision decision(SettlementReviewChoice choice, const char *ref,
@@ -52,5 +51,10 @@ inline const std::array<SettlementVector, 5> &vectors() {
          true},
     }};
     return all;
+}
+
+inline SettlementVector with_policy_ref(SettlementVector v, const char *ref) {
+    v.admission.policy_ref = ref;
+    return v;
 }
 } // namespace acct_012
