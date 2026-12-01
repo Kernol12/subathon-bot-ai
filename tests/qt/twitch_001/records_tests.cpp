@@ -188,6 +188,10 @@ class TwitchRecords : public QObject {
         f.access = "A"; // grant rules: state 03 carries empty tokens
         QVERIFY(refused(Slot::broadcaster, grant_bytes(f)));
     }
+    void D09_changed_magic() {
+        QVERIFY(accepted(Slot::application, from_hex(v1_hex)));
+        QVERIFY(refused(Slot::application, with_byte(from_hex(v1_hex), 2, 0x42))); // `TWB`
+    }
     void D06_active_without_tokens() {
         QVERIFY(accepted(Slot::broadcaster, from_hex(v4_hex)));
         auto f = v4_fields();

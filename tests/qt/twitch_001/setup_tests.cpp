@@ -359,7 +359,9 @@ class TwitchSetup : public QObject {
         QCOMPARE(h.store.staged.size(), 2u);
         QVERIFY(!h.auth->guidance(context()).store_available);
         script_probe(h);
+        const int loads = h.store.loads; // before any I/O: no HTTP, no unit, no store read
         QVERIFY(refused_with(submit(h), Refusal::store_failed));
+        QCOMPARE(h.store.loads, loads);
         QCOMPARE(h.http.seen.size(), 4u);
         QCOMPARE(h.store.staged.size(), 2u);
         QCOMPARE(h.audit.facts.size(), 0u);
