@@ -36,14 +36,15 @@ void configure(Fixture &f, bool with_mirror = false) {
 // A live primary item with a receipt identifier, no verified activity and the given bytes
 // (body l.37-38). C1002-1: its position lies beyond the scope's first-connect cut, so the
 // profile's pre-cut relation is NewSide (intake_fixture.hpp History::relation).
-intake::Item live(Fixture &f, QByteArray key, QByteArray bytes, QByteArray identifier = "R") {
+intake::Item live(Fixture &f, QByteArray key, QByteArray bytes, QByteArray identifier = "R",
+                  const intake::Scope &scope = source.scope) {
     auto input = item(key, "12");
     input.identifier = identifier;
     input.activity.reset();
     input.disjointness_proof = bytes;
-    const auto first = std::ranges::find_if(f.history.issued, [](const auto &cut) {
+    const auto first = std::ranges::find_if(f.history.issued, [&](const auto &cut) {
         return cut.request.purpose == intake::CutPurpose::first_connect &&
-               cut.request.source.scope == source.scope;
+               cut.request.source.scope == scope;
     });
     require(first != f.history.issued.end() && first->cut.position &&
                 *marker(input.position) > *marker(*first->cut.position),
@@ -108,7 +109,7 @@ class Api006DisjointnessTests final : public QObject {
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
     // D1 (body l.43): frozen live setup, current selection, NewSide. Bytes the registered
-    // validator refuses hold the item (body l.23; header connector_intake.hpp:189-190).
+    // validator refuses hold the item (body l.24; header connector_intake.hpp:189-190).
     void refusedProofHolds() {
         check([] {
             Fixture f;
@@ -121,7 +122,7 @@ class Api006DisjointnessTests final : public QObject {
     }
 
     // D2 (body l.44): frozen live setup, current selection, NewSide. A profile without a
-    // validator proves nothing (body l.23; AGENTS.md unknown-provider rule).
+    // validator proves nothing (body l.24; AGENTS.md unknown-provider rule).
     void missingValidatorHolds() {
         check([] {
             Fixture f;
@@ -135,7 +136,7 @@ class Api006DisjointnessTests final : public QObject {
     }
 
     // D3 (body l.45): frozen live setup, current selection, NewSide at both revisions. The
-    // validator of the currently registered revision decides a new observation (body l.22).
+    // validator of the currently registered revision decides a new observation (body l.23).
     void laterRevisionDecidesNewObservation() {
         check([] {
             Fixture f;
@@ -151,7 +152,7 @@ class Api006DisjointnessTests final : public QObject {
     }
 
     // D4 (body l.46): frozen live setup outside gap recovery, no pending review, no award
-    // application, current selection, NewSide. Only `proved` admits (body l.23), and only the
+    // application, current selection, NewSide. Only `proved` admits (body l.24), and only the
     // registered validator gives a verdict, so the admission consulted it.
     void provedProofCommits() {
         check([] {
@@ -185,7 +186,7 @@ class Api006DisjointnessTests final : public QObject {
             configure(f, true);
             auto mirror = source.scope;
             mirror.account = "B";
-            auto input = live(f, "M", "proved-partition");
+            auto input = live(f, "M", "proved-partition", "R", mirror);
             input.facts.actor_display_name = "Same name";
             input.facts.payment_reference = core::ReceiptLinkReference{"payments", "p"};
             expect(f.submit(input, live_source(f, mirror)), S::held,
