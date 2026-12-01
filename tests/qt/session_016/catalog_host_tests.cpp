@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SESSION-016 (#730) tests PR1: credential-removal-sql-v1.md r2 at 0e8ef2e9, correction 03 and
-// [65]. One source, three executables (730.16; rows per build in main()): the production list,
-// the #730 fixture list ending at 26 (fixture/successor_fixture_entries.inc) and the same list
-// plus synthetic v27 (SESSION_016_FIXTURE_V27). A plain main() over the pinned storage_021 v22
+// SESSION-016 (#730) tests PR1 and PR2a: credential-removal-sql-v1.md r2 at 0e8ef2e9, correction
+// 03 and [65]. One source, four executables (730.16, 730.19; rows per build in main()): the
+// production list, the #730 fixture list ending at 26 (fixture/successor_fixture_entries.inc),
+// the same list plus synthetic v27 (SESSION_016_FIXTURE_V27) and the list with another fixture
+// identity at 26 (SESSION_016_FIXTURE_OTHER_V26). A plain main() over the pinned storage_021 v22
 // donor, as rates-015.controls: each row fails alone, nothing aborts. Expected values come from
 // the contract and the author's probe, never from a run.
 #include "owning_port_fixture.hpp"
@@ -10,6 +11,14 @@
 
 #include <subathon/server/rule_chain_state.hpp>
 #include <subathon/server/sqlite_reference_authority.hpp>
+
+#include <map>
+
+#ifdef SESSION_016_API_HOST
+namespace session_016 { // api_host_start.cpp
+void require_api_host_refuses(const QString &path, const subathon::server::StorageLimits &limits);
+}
+#endif
 
 namespace {
 namespace v26 = session_016_v26;
@@ -443,6 +452,390 @@ QString witness_at(Fixture &f, int head, bool expected) {
             "The writer stays open at 26; start() returns none");
     f.require_unchanged(before);
 }
+
+// ---- Tests PR2a (730.22): the populated upgrade path, the runner and host entries, R3 ----
+
+// Every table's rows as typed cell bytes, sorted, and the schema rows.
+[[maybe_unused]] std::map<QString, QList<QByteArray>> dump(const DisposableFile &file) {
+    std::map<QString, QList<QByteArray>> out;
+    for (const auto &table :
+         read_stopped(file, "SELECT name FROM sqlite_schema WHERE type='table'", 512)) {
+        QList<QByteArray> keys;
+        for (const auto &row :
+             read_stopped(file, "SELECT * FROM \"" + table[0].toString() + "\"", 4096)) {
+            QByteArray key;
+            for (const auto &cell : row)
+                key += QByteArray(cell.isNull() ? "NULL" : cell.typeName()) + ':' +
+                       cell.toByteArray().toHex() + ';';
+            keys.append(key);
+        }
+        std::ranges::sort(keys);
+        out[table[0].toString()] = keys;
+    }
+    return out;
+}
+[[maybe_unused]] SqlRows schema_rows(const DisposableFile &file) {
+    return read_stopped(file, "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
+                        512);
+}
+
+// A4: history above `base` is exactly one row per entry through 26, in version order: the list's
+// sealed v24/v25 and the D3 literal at 26 (production), or the fixture list's own entries.
+[[maybe_unused]] void require_appended(const DisposableFile &file, int base) {
+    SqlRows expected;
+    for (int version = base + 1; version <= 26; ++version) {
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+        if (version == 26) {
+            expected.append({integer(26), rates_015::qtext(v26::id), blob(v26::raw(v26::digest))});
+            continue;
+        }
+#endif
+        const auto &e = s35::production().entries[std::size_t(version - 24)];
+        expected.append(
+            {integer(version), rates_015::qtext(e.id), blob(v26::raw(e.step_sha256_hex))});
+    }
+    expect_rows(read_stopped(file,
+                             QtStr("SELECT version,migration_id,content_sha256 FROM "
+                                   "subathon_migration_history WHERE version>%1 ORDER BY version")
+                                 .arg(base),
+                             8),
+                expected, "History gains exactly one row per applied entry through 26 (A4)");
+}
+
+// R1 and D9: the populated base at `base` advances to 26, applying every entry above it, and the
+// owner reopens at 26 (#943 §8 row 1). Every earlier table keeps every row byte for byte, every
+// earlier schema object stays, and the advance adds exactly the applied entries' objects: v24 3,
+// v25 41 (rules_007_v25::objects; the fixture vN adds its 4 synthetic tables, which have no
+// autoindexes: rule_chain_vn_ddl.hpp:158), v26 its two tables and two NULL-SQL autoindexes (D3).
+[[maybe_unused]] void populated_advance(Fixture &f, int base) {
+    build_base(f, base);
+    const auto before = dump(f.file);
+    const auto schema_before = schema_rows(f.file);
+    SqliteWriter writer;
+    open_at(f, writer, base);
+    const auto advanced = s35::advance(writer);
+    require(advanced.report && advanced.report->version == 26,
+            QtStr("The advance from v%1 reaches 26 (reported head %2)")
+                .arg(base)
+                .arg(advanced.report ? advanced.report->version : -1));
+    expect_current(advanced, 26, 26 - base);
+    require(writer.open(f.file.path(), setup_profile) == StorageError::none,
+            "The owner reopens the store after the applied advance");
+    require_head(writer, 26);
+    shutdown_writer(writer);
+    require_appended(f.file, base);
+    const auto after = dump(f.file);
+    for (const auto &[table, rows] : before)
+        if (table != "subathon_migration_history")
+            require(after.at(table) == rows, table + " keeps every row byte for byte");
+    require(after.at(rates_015::qtext(v26::intents)).isEmpty() &&
+                after.at(rates_015::qtext(v26::audit)).isEmpty(),
+            "Both new relations are empty");
+    const auto schema = schema_rows(f.file);
+    for (const auto &row : schema_before)
+        require(schema.contains(row), "Every earlier schema object is unchanged");
+    // (type, name, table, sql); an empty sql view stands for SQL NULL.
+    const auto has = [&](const char *type, std::string_view name, std::string_view table,
+                         std::string_view sql) {
+        return std::ranges::any_of(schema, [&](const SqlRow &row) {
+            return row[0].toString() == QtStr(type) &&
+                   row[1].toString() == rates_015::qtext(name) &&
+                   row[2].toString() == rates_015::qtext(table) &&
+                   (sql.empty() ? row[3].isNull() : row[3].toString() == rates_015::qtext(sql));
+        });
+    };
+#ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+    constexpr auto v25_objects = rules_007_v25::objects + 4;
+#else
+    constexpr auto v25_objects = rules_007_v25::objects;
+#endif
+    const auto growth = (base < 24 ? 3 : 0) + (base < 25 ? v25_objects : 0) + 4;
+    require(schema.size() == schema_before.size() + growth,
+            QtStr("The advance from v%1 adds exactly %2 schema objects (added %3)")
+                .arg(base)
+                .arg(growth)
+                .arg(schema.size() - schema_before.size()));
+    require(
+        has("table", v26::intents, v26::intents, v26::statements[0]) &&
+            has("table", v26::audit, v26::audit, v26::statements[1]) &&
+            has("index", "sqlite_autoindex_subathon_credential_removal_intents_1", v26::intents,
+                {}) &&
+            has("index", "sqlite_autoindex_subathon_credential_removal_audit_1", v26::audit, {}),
+        "v26 adds its two tables with the statement SQL and two NULL-SQL autoindexes");
+}
+
+// [65] T730-4a-c (730.9): advance() is a pure delegate. From 23, 24 and 25 the guarded mechanism
+// applies every entry above the head through 26 (A3, A4); the head is 26 and start() holds.
+[[maybe_unused]] void t730_4(Fixture &f, int base) {
+    build_base(f, base);
+    SqliteWriter writer;
+    open_at(f, writer, base);
+    TestingFriendPort port(f.file.path());
+    Host h(writer);
+    const auto advanced = h.host.advance(port);
+    const auto head = recognized_head(writer);
+    const auto started = h.host.start();
+    shutdown_writer(writer);
+    require(advanced == rc::ChainRefusal::none && port.last.has_value(),
+            "advance() reaches the shared mechanism and returns none");
+    expect_current(*port.last, 26, 26 - base);
+    require_appended(f.file, base);
+    require(head == 26 && started == rc::ChainRefusal::none, "Head 26; start() returns none");
+}
+
+// R4, R14 and R730-5 at 26: a caller manifest through the list head is invalid_manifest before
+// SQL; the canonical v22 inspect and advance and the v10 inspect (API host) complete with
+// unsupported_version; the dev main's generic v10 advance (server/dev/main.cpp:133-134) is
+// refused invalid_manifest at admission on the governed head (sqlite_migrations.cpp:240-242,
+// sqlite_writer.cpp:1446-1448); the production successor gate keeps resource_limit (#943 §8).
+// Nothing is written.
+[[maybe_unused]] void runner_entries(Fixture &f) {
+    build_base(f, 26);
+    const auto before = f.file_state();
+    SqliteWriter writer;
+    open_at(f, writer, 26);
+    const auto *list = std::get_if<CompiledSuccessorCatalog>(&compiled_successor_catalog());
+    require(list != nullptr, "The list compiles");
+    for (const auto mode : {MigrationMode::inspect, MigrationMode::advance})
+        expect_admission(
+            SqliteMigrationRunner::enqueue(writer, request(mode, list->manifest), [](auto) {}),
+            invalid);
+    const auto inspected = migrate(writer, request(MigrationMode::inspect, compiled_successor()));
+    const auto advanced = migrate(writer, request(MigrationMode::advance, compiled_successor()));
+    const auto v10 = reference_authority_repository_manifest();
+    const auto at_host = migrate(writer, {MigrationMode::inspect, v10, {}, {}});
+    const auto at_dev =
+        SqliteMigrationRunner::enqueue(writer, {MigrationMode::advance, v10, {}, {}}, [](auto) {});
+    const auto calls = std::make_shared<int>(0);
+    const auto gate = enqueue_successor_advance(writer, {}, [calls](auto) { ++*calls; });
+    QCoreApplication::processEvents();
+    require_head(writer, 26);
+    shutdown_writer(writer);
+    require(inspected.reason == MigrationReason::unsupported_version &&
+                advanced.reason == MigrationReason::unsupported_version,
+            "R4: canonical v22 inspect and advance complete with unsupported_version");
+    require(at_host.reason == MigrationReason::unsupported_version &&
+                !(at_host.report && at_host.report->state == CatalogState::current),
+            "R14: the API host's v10 inspection is not current");
+    expect_admission(at_dev, invalid); // R730-5: the dev main's v10 advance
+    expect_admission(gate, {StorageError::invalid_options, MigrationReason::resource_limit});
+    require(*calls == 0, "No successor completion");
+    f.require_unchanged(before);
+}
+
+#ifdef SESSION_016_API_HOST
+// R14 and V730P1-5: API Host::start() on the built v26 store (the fixture list, 730.22) refuses
+// activation: its v10 inspection completes with unavailable, then operation_refused/unavailable,
+// with no activation (api_host.cpp:1053-1070). The store is unchanged.
+[[maybe_unused]] void api_host_start(Fixture &f) {
+    build_base(f, 26);
+    {
+        SqliteWriter writer;
+        open_at(f, writer, 26);
+        shutdown_writer(writer);
+    }
+    const auto before = f.file_state();
+    session_016::require_api_host_refuses(f.file.path(), setup_profile);
+    f.require_unchanged(before);
+}
+#endif
+
+// R5/R6 and V730R-11 (clock :347, runner :412): on the stopped v26 store the clock pre-open
+// probe and the guarded clock advance refuse unsupported_version, the private v22 inspection and
+// v23 donor inspection refuse unsupported_version, production v23 pre-open keeps resource_limit.
+// Nothing is written.
+[[maybe_unused]] void clock_and_private(Fixture &f) {
+    build_base(f, 26);
+    {
+        SqliteWriter writer;
+        open_at(f, writer, 26);
+        shutdown_writer(writer);
+    }
+    const auto before = f.file.seal();
+    const auto probe = probe_stopped(f.file, setup_profile);
+    SqliteWriter writer;
+    f.open(writer);
+    const auto guarded = advance(writer, request(MigrationMode::advance, compiled_successor()),
+                                 {clock_predecessor_version, ClockPredecessor::ready, "A", "K"});
+    shutdown_writer(writer);
+    const auto v22 = inspect_v22_pre_open(f.file.path(), setup_profile);
+    const auto production = inspect_v23_pre_open(f.file.path(), StorageLimits{});
+    require(probe.disposition == ClockPreOpenResult::Disposition::unavailable &&
+                probe.reason == MigrationReason::unsupported_version && !probe.witness,
+            "R5: the clock pre-open probe refuses unsupported_version");
+    require(guarded.migration.reason == MigrationReason::unsupported_version &&
+                guarded.refusal == ClockAdvanceRefusal::none,
+            "R5: the guarded clock advance refuses before changed_basis");
+    require(std::get_if<MigrationReason>(&v22) &&
+                std::get<MigrationReason>(v22) == MigrationReason::unsupported_version &&
+                std::get_if<MigrationReason>(&production) &&
+                std::get<MigrationReason>(production) == MigrationReason::resource_limit &&
+                f.file.seal() == before,
+            "R6: v22 pre-open unsupported_version, production v23 resource_limit, no mutation");
+    expect_v23_inspection(f.file, MigrationReason::unsupported_version);
+}
+
+// V730P1-3: below 23 (the v22 donor head) the host still only delegates. The port is called
+// exactly once, sees the mechanism's admission refusal (§7 item 7), and the host returns the
+// port's own result unchanged.
+class CountingPort final : public rc::SuccessorCatalogPort {
+  public:
+    rc::ChainRefusal advance(SqliteWriter &writer, const MigrationStep &) override {
+        ++calls;
+        admission = s35::Fixture::enqueue(writer, {}, [](auto) {});
+        return rc::ChainRefusal::conflict; // a value the host has no reason to produce itself
+    }
+    int calls = 0;
+    MigrationAdmission admission{};
+};
+[[maybe_unused]] void delegation_below_23(Fixture &f) {
+    const auto before = f.file_state();
+    CountingPort port;
+    Host h(f.writer);
+    const auto advanced = h.host.advance(port);
+    require(port.calls == 1, QtStr("advance() delegates exactly once (%1 calls)").arg(port.calls));
+    expect_admission(port.admission,
+                     {StorageError::invalid_options, MigrationReason::unsupported_version});
+    require(advanced == rc::ChainRefusal::conflict,
+            "advance() returns the port's refusal unchanged");
+    f.require_unchanged(before);
+}
+
+// R3 (D7): RULES-007's vn_owning_ports.cpp sequence (776.72) at fixture v26. Each read of
+// owning_port_controls (storage_021/control_tests.cpp) expects its reviewed v23 outcome on the
+// same seeded store and exact revisions ("010", "011", "100"), advanced from v23 to 26.
+enum R3Store { legacy, e010, e011, e100, r3_store_count };
+struct R3Step {
+    const char *stage;
+    R3Store store;
+    std::function<void(SqliteWriter &)> body;
+    std::function<void(const DisposableFile &)> on_file = {}; // opens its own writers
+};
+template <class Read> auto reads(Read read, std::uint64_t rev, bool chain = false) {
+    return [read, rev, chain](SqliteWriter &w) {
+        committed_work(w, [&](auto s) { read(s, rev, chain); });
+    };
+}
+auto refuses(std::size_t port, Port read, std::uint64_t rev, bool chain = false) {
+    return [port, read, rev, chain](SqliteWriter &w) {
+        owning_ports[port].refuse(w, read, rev, chain);
+    };
+}
+[[maybe_unused]] const std::pair<const char *, std::vector<R3Step>> r3_rows[] = {
+    {"R3 plan",
+     {{"legacy", legacy, reads(plan_port, 3)},
+      // The plan gate at sqlite_application_plans.cpp:446-449 through V872T-1's budget (7,444).
+      {"full-find budget", legacy, {}, [](const DisposableFile &f) { full_find_at(f, "v26"); }},
+      {"mixed", e010, reads(plan_port, 3)},
+      {"exact-dependent complete history", e010, refuses(0, plan_port, 2, true)},
+      {"legacy with exact anchor", e100, reads(plan_port, 2)}}},
+    {"R3 bundle",
+     {{"legacy", legacy, reads(bundle_port, 3)},
+      {"mixed", e010, reads(bundle_port, 3)},
+      {"exact-dependent current revision", e011, refuses(1, bundle_port, 3)}}},
+    {"R3 hold",
+     {{"legacy", legacy, reads(hold_port, 3)},
+      {"legacy before exact", e010, reads(hold_port, 1)},
+      {"mixed", e010, reads(hold_port, 3)},
+      {"exact-dependent captured revision", e010, refuses(2, hold_port, 2)}}},
+    {"R3 reference capture",
+     {{"legacy", legacy, reads(capture_port, 3)},
+      {"exact-dependent initial revision", e100, refuses(3, capture_port, 1)}}},
+};
+// The seeded v23 store and its exact variants, as owning_port_controls builds them, each advanced
+// to 26 through the guarded mechanism over the #730 fixture list.
+const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor) {
+    static std::array<DisposableFile, r3_store_count> files;
+    static const bool built = [&] {
+        Fixture f(donor);
+        seed_owning_ports(f);
+        commit_v23(f);
+        shutdown_writer(f.writer);
+        f.file.copy_to(files[legacy]);
+        f.file.copy_to(files[e100]);
+        install_exact(files[e100], 1, true);
+        verify_exact(files[e100], "100");
+        f.file.copy_to(files[e010]);
+        install_exact(files[e010], 2, true);
+        verify_exact(files[e010], "010");
+        files[e010].copy_to(files[e011]);
+        install_exact(files[e011], 3, false);
+        verify_exact(files[e011], "011");
+        for (const auto &file : files) {
+            SqliteWriter writer;
+            require(writer.open(file.path(), setup_profile) == StorageError::none,
+                    "Open the seeded v23 store");
+            expect_current(s35::advance(writer), 26, 3);
+            shutdown_writer(writer);
+        }
+        return true;
+    }();
+    static_cast<void>(built);
+    return files;
+}
+// Every read of the row runs on a fresh copy; each failing read is reported.
+[[maybe_unused]] void r3_row(const QString &donor, std::size_t index) {
+    QStringList failures;
+    for (const auto &step : r3_rows[index].second) {
+        DisposableFile file;
+        r3_seeded(donor)[step.store].copy_to(file);
+        const FileState before{main_digest(file.path()), wal_bytes(file.path())};
+        try {
+            if (step.on_file) {
+                step.on_file(file);
+            } else {
+                SqliteWriter writer;
+                require(writer.open(file.path(), setup_profile) == StorageError::none,
+                        "Normal reopen at 26");
+                std::optional<std::string> failure;
+                try {
+                    step.body(writer);
+                } catch (const std::exception &e) {
+                    failure = e.what();
+                }
+                shutdown_writer(writer);
+                require(!failure, QString::fromStdString(failure.value_or("")));
+                require(FileState{main_digest(file.path()), wal_bytes(file.path())} == before,
+                        "Main and WAL bytes are unchanged");
+            }
+        } catch (const std::exception &e) {
+            failures << QtStr("%1: %2").arg(step.stage, e.what());
+        }
+    }
+    require(failures.isEmpty(), failures.join(" | "));
+}
+
+// R3 over-acceptance control (L5, D7): where v26 must not route (head 27 past v26, or another
+// fixture identity at 26) the plan gate is off, so the full find of plan P reads its three legacy
+// revisions within 7,443 bytes, one below the gated 7,444 (V872T-1: 7,351 ungated). A range or
+// version-only plan gate turns this row red.
+[[maybe_unused]] void r3_unrouted(Fixture &f) {
+#ifdef SESSION_016_FIXTURE_V27
+    constexpr int top = 27;
+#else
+    constexpr int top = 26;
+#endif
+    build_base(f, top);
+    auto limits = setup_profile;
+    limits.result_value_bytes = full_find_bytes - 1;
+    SqliteWriter writer;
+    require(writer.open(f.file.path(), limits) == StorageError::none, "Open with the budget");
+    require_head(writer, top);
+    std::optional<qsizetype> revisions;
+    (void)writer.run_idle_owner_work([&](auto context) {
+        const auto session = context.begin();
+        try {
+            const auto plan = SqliteApplicationPlanStore(session).find("P");
+            revisions = plan ? plan->revisions.size() : 0;
+        } catch (const SqlitePlanStorageFailure &) {
+        }
+        return QVariant(1);
+    });
+    shutdown_writer(writer);
+    require(revisions == 3, QtStr("The ungated full find at head %1 reads all three revisions "
+                                  "within 7,443 bytes")
+                                .arg(top));
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -470,12 +863,31 @@ int main(int argc, char **argv) {
     run("D6 witness false at built v24 and v25", witness_negatives);
     run("T730-2 start() at head 25 under the v26 list", t730_2);
     run("V730P1-4 mis-sealed v26 list copy refuses invalid_manifest", missealed_copy);
+    for (const int base : {23, 24, 25})
+        run(QtStr("R1/D9 populated advance from v%1 to 26").arg(base),
+            [base](Fixture &f) { populated_advance(f, base); });
+    run("V730P1-3 advance() below 23 delegates once and returns the port's refusal",
+        delegation_below_23);
 #elif SESSION_016_FIXTURE_OTHER_V26
     run("C730P1-1 another fixture identity at 26: governing, verified_v26 false",
         other_identity_at_26);
+    run("R3 plan gate off under another identity at 26", r3_unrouted);
 #elif SESSION_016_FIXTURE_V27
     run("V730P1-2 v26 not last: start() refuses; witness false at 27", v27_last_entry);
+    run("R3 plan gate off at head 27", r3_unrouted);
+#elif SESSION_016_API_HOST
+    run("R14/V730P1-5 API Host::start() at 26", api_host_start);
 #else
+    for (const int base : {23, 24, 25}) {
+        run(QtStr("R1/D9 oracle on the fixture list from v%1").arg(base),
+            [base](Fixture &f) { populated_advance(f, base); });
+        run(QtStr("T730-4%1 advance() from v%2").arg(QLatin1Char(char('a' + base - 23))).arg(base),
+            [base](Fixture &f) { t730_4(f, base); });
+    }
+    run("R4/R14/R730-5 runner entries at 26", runner_entries);
+    run("R5/R6 clock and private inspections at 26", clock_and_private);
+    for (std::size_t i = 0; i < std::size(r3_rows); ++i)
+        run(r3_rows[i].first, [&args, i](Fixture &) { r3_row(args[1], i); });
     run("R1 history row 27 past the list", past_list_27);
     run("V730R-11 reserved history target at 26", reserved_target);
     run("R2 clock initial staging at 26", clock_staging);

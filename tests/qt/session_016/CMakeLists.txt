@@ -1,15 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SESSION-016 (#730) tests PR1, default OFF and not enrolled in CI (owner item ci.1). One source,
-# four executables (730.16, 730.19): the production list, and the #730 fixture list (K18/K20)
-# ending at 26, at 27, and at 26 under another fixture identity. v26_stub.cpp is a test-only
-# placeholder for the v26 seam; the implementation defines it in server/src and removes it.
+# SESSION-016 (#730) tests PR1 and PR2a, default OFF and not enrolled in CI (owner item ci.1).
+# One row source, four executables (730.16, 730.19): the production list, and the #730 fixture
+# list (K18/K20) ending at 26, at 27, and at 26 under another fixture identity. A fifth,
+# fixture26host (V730P1-5), adds api_host_start.cpp and exists only where the API host library
+# is built (Drogon; the api-host-native configuration). v26_stub.cpp is a test-only placeholder
+# for the v26 seam; the implementation defines it in server/src and removes it.
 if(NOT TARGET subathon_rule_chain_state)
     message(FATAL_ERROR "SESSION-016 PR1 needs the RULES-007 host library (subathon_rule_chain_state)")
 endif()
 # Each fixture target compiles the real leaf itself, ahead of the archives, with
 # SUBATHON_SUCCESSOR_FIXTURE_CATALOG and fixture/ on its include path, so the production leaf
 # member is never linked (B3).
-foreach(variant catalog_host fixture26 fixture27 fixture26other)
+set(variants catalog_host fixture26 fixture27 fixture26other)
+if(TARGET subathon_api_host)
+    list(APPEND variants fixture26host)
+endif()
+foreach(variant IN LISTS variants)
     set(target server_session_016_${variant})
     set(sources catalog_host_tests.cpp v26_stub.cpp
         ../storage_021/fake_ops02_update_hold.cpp ../storage_021/v23_inspection_fixture.cpp)
@@ -28,6 +34,10 @@ foreach(variant catalog_host fixture26 fixture27 fixture26other)
         target_compile_definitions(${target} PRIVATE SESSION_016_FIXTURE_V27=1)
     elseif(variant STREQUAL "fixture26other")
         target_compile_definitions(${target} PRIVATE SESSION_016_FIXTURE_OTHER_V26=1)
+    elseif(variant STREQUAL "fixture26host")
+        target_sources(${target} PRIVATE api_host_start.cpp)
+        target_compile_definitions(${target} PRIVATE SESSION_016_API_HOST=1)
+        target_link_libraries(${target} PRIVATE subathon_api_host)
     endif()
     target_link_libraries(${target} PRIVATE subathon_rule_chain_state
         subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild subathon_contribution_review
