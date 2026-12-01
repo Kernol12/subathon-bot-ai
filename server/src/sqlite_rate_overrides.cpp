@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "permission_graph_codec.hpp"
 #include "sqlite_rate_override_codec.hpp"
+#include "sqlite_rate_sync_codec.hpp"
 #include "sqlite_successor_readers.hpp"
 
 #include <QCryptographicHash>
@@ -634,7 +635,8 @@ class RateRows {
   public:
     // X7 of STORAGE-036: an authenticated v22/v23 head skips the v21 top-row
     // marker, which is this family's only catalog check.
-    explicit RateRows(const SqliteWorkSession &session) : session_(session) {
+    explicit RateRows(const SqliteWorkSession &session)
+        : session_(session), sync_(detail::rate_sync_relation(session)) {
         if (detail::routed_successor(session_))
             return;
         const auto marker = session_.execute(
@@ -723,11 +725,15 @@ class RateRows {
                          {"body", 1, occurrence_bytes}});
     }
     std::optional<SqlRow> decision(const QString &where, const QVariantList &keys) const {
-        const auto limit = [](const QString &column, std::string_view id, std::size_t removal,
-                              std::size_t legacy) {
-            return "CASE WHEN " + column + " = X'" + QString::fromLatin1(blob(id).toHex()) +
-                   "' THEN " + QString::number(removal) + " ELSE " + QString::number(legacy) +
-                   " END";
+        // §3 preflight: removal formats always, sync formats only under the witness; any other
+        // ID keeps the column cap, so unknown formats stay unsupported after the read.
+        const auto limit = [this](const QString &column, std::string_view removal_id,
+                                  std::size_t removal, std::string_view sync_id, std::size_t sync,
+                                  std::size_t legacy) {
+            auto sql = "CASE " + when(column, removal_id, removal);
+            if (sync_)
+                sql += when(column, sync_id, sync);
+            return sql + " ELSE " + QString::number(legacy) + " END";
         };
         return selected(
             "subathon_rate_decisions", where, keys,
@@ -738,11 +744,29 @@ class RateRows {
              {"successor_ref", 1, 256},
              {"intent_format", 1, 128},
              {"intent", 4, intent_bytes, false,
-              limit("intent_format", removal_intent_format, removal_intent_bytes, intent_bytes)},
+              limit("intent_format", removal_intent_format, removal_intent_bytes,
+                    rate_sync::intent_format, rate_sync::intent_bytes, intent_bytes)},
              {"decision_format", 1, 128},
              {"decision", 4, document_bytes, false,
               limit("decision_format", removal_decision_format, removal_decision_bytes,
-                    document_bytes)}});
+                    rate_sync::decision_format, rate_sync::decision_bytes, document_bytes)}});
+    }
+    // One row of the v24 sync occurrence relation; read only under the witness. An RSO1 body
+    // over 784 bytes is a resource refusal, any other format keeps the column cap (§3).
+    std::optional<SqlRow> sync_occurrence(const QString &column, std::string_view ref) const {
+        return selected(
+            "subathon_rate_sync_publication_occurrences", key_filter(column), key(ref),
+            {{"decision_ref", 1, 256},
+             {"revision_ref", 1, 256},
+             {"observation_ref", 1, 256},
+             {"format", 1, 128},
+             {"body", 4, 32768, false,
+              "CASE " + when("format", rate_sync::occurrence_format, rate_sync::occurrence_bytes) +
+                  " ELSE 32768 END"}});
+    }
+    static QString when(const QString &column, std::string_view id, std::size_t bytes) {
+        return " WHEN " + column + " = X'" + QString::fromLatin1(blob(id).toHex()) + "' THEN " +
+               QString::number(bytes);
     }
     bool has(const QString &table, const QString &column, std::string_view ref) const {
         const auto rows = session_.execute({"SELECT CASE WHEN typeof(" + column +
@@ -771,8 +795,12 @@ class RateRows {
         return {bytes, bytes};
     }
 
+    // RATES-016 §4: the store has the sync relation, so the sync format IDs are known.
+    [[nodiscard]] bool sync() const { return sync_; }
+
   private:
     const SqliteWorkSession &session_;
+    bool sync_;
 };
 
 void format(const QVariant &field, std::string_view expected) {
@@ -816,7 +844,12 @@ template <class IntentType, class AuditType> struct DecisionRecord {
 };
 using StoredDecision = DecisionRecord<Intent, Audit>;
 using StoredRemoval = DecisionRecord<RemovalIntent, RemovalAudit>;
-using StoredRateDecision = std::variant<StoredDecision, StoredRemoval>;
+// RATES-016: a sync decision row, its RSI1 intent and RSD1 decision (rate-sync-codecs-v1.md §3).
+struct StoredSync {
+    RateSyncIntent intent;
+    RateSyncDecision audit;
+};
+using StoredRateDecision = std::variant<StoredDecision, StoredRemoval, StoredSync>;
 
 bool matches_decision_row(const SqlRow &row, const auto &audit) {
     return view(row[0].toByteArray()) == audit.decision &&
@@ -861,16 +894,45 @@ StoredRemoval read_removal(const SqlRow &row) {
     return {std::move(intent), std::move(audit), std::move(document)};
 }
 
-StoredRateDecision read_decision(const SqlRow &row) {
+// §4 decode checks: both envelopes decode, their shared refs agree with each other and with
+// columns 0-4, base != successor, the successor is not the root, the key decodes as RSK1, and
+// the expired indices are strictly ascending (correction 01).
+StoredSync read_sync(const SqlRow &row) {
+    auto intent = rate_sync::decode_intent(row[6].toByteArray());
+    auto audit = rate_sync::decode_decision(row[8].toByteArray());
+    const auto shared = [](const auto &v) {
+        return std::tie(v.installation, v.operation_key, v.decision, v.base, v.successor,
+                        v.accepted_observation);
+    };
+    require(shared(intent) == shared(audit) && view(row[0].toByteArray()) == audit.decision &&
+            view(row[1].toByteArray()) == audit.installation &&
+            view(row[2].toByteArray()) == audit.operation_key &&
+            view(row[3].toByteArray()) == audit.base &&
+            view(row[4].toByteArray()) == audit.successor && audit.base != audit.successor &&
+            audit.successor != "E");
+    (void)rate_sync::decode_key(row[2].toByteArray());
+    require(std::ranges::adjacent_find(audit.expired, std::greater_equal<>()) ==
+            audit.expired.end());
+    return {std::move(intent), std::move(audit)};
+}
+
+// Dispatch on the (intent format, decision format) pair. The sync pair is known only under
+// the v24 witness; below it the sync IDs stay unknown, as before RATES-016 (§4, Q4).
+StoredRateDecision read_decision(const RateRows &rows, const SqlRow &row) {
     const auto intent_id = row[5].toByteArray();
     const auto decision_id = row[7].toByteArray();
     if (view(intent_id) == intent_format && view(decision_id) == decision_format)
         return read_introduction(row);
     if (view(intent_id) == removal_intent_format && view(decision_id) == removal_decision_format)
         return read_removal(row);
-    const auto known = [](std::string_view id) {
+    if (rows.sync() && view(intent_id) == rate_sync::intent_format &&
+        view(decision_id) == rate_sync::decision_format)
+        return read_sync(row);
+    const auto known = [&](std::string_view id) {
         return id == intent_format || id == decision_format || id == removal_intent_format ||
-               id == removal_decision_format;
+               id == removal_decision_format ||
+               (rows.sync() &&
+                (id == rate_sync::intent_format || id == rate_sync::decision_format));
     };
     throw known(view(intent_id)) && known(view(decision_id)) ? Refusal::invalid_retained_data
                                                              : Refusal::unsupported_retained_data;
@@ -939,7 +1001,7 @@ class Closure {
                 const auto decision = rows_.decision(RateRows::key_filter("decision_ref"),
                                                      RateRows::key(manual.decision_ref));
                 require(decision.has_value());
-                const auto record = read_decision(*decision);
+                const auto record = read_decision(rows_, *decision);
                 const auto *introducing = std::get_if<StoredDecision>(&record);
                 require(introducing != nullptr);
                 check_introduction(*introducing);
@@ -980,11 +1042,24 @@ template <class Proposal> struct VerifiedProposal {
 };
 using VerifiedDecision = VerifiedProposal<core::RateOverridePreview>;
 using VerifiedRemoval = VerifiedProposal<core::RateOverrideRemovalProposal>;
-using VerifiedRateDecision = std::variant<VerifiedDecision, VerifiedRemoval>;
+struct VerifiedSync {};
+using VerifiedRateDecision = std::variant<VerifiedDecision, VerifiedRemoval, VerifiedSync>;
+
+constexpr auto sync_occurrences = "subathon_rate_sync_publication_occurrences";
+
+// RATES-016 §4: under the witness no sync occurrence may name a manual decision or its
+// successor.
+void require_no_sync_occurrence(const RateRows &rows, std::string_view decision,
+                                std::string_view successor) {
+    if (rows.sync())
+        require(!rows.has(sync_occurrences, "decision_ref", decision) &&
+                !rows.has(sync_occurrences, "revision_ref", successor));
+}
 
 VerifiedDecision verify_decision(const RateRows &rows, Closure &closure,
                                  const StoredDecision &decision, const Revision &successor) {
     const auto &edit = decision.intent.edit;
+    require_no_sync_occurrence(rows, decision.audit.decision, edit.successor);
     require(successor.snapshot.data().snapshot_ref == edit.successor &&
             successor.snapshot.data().parent_snapshot_ref == edit.base);
     const auto base = read_revision(rows, edit.base);
@@ -1013,6 +1088,7 @@ VerifiedDecision verify_decision(const RateRows &rows, Closure &closure,
 VerifiedRemoval verify_decision(const RateRows &rows, Closure &closure,
                                 const StoredRemoval &decision, const Revision &successor) {
     const auto &edit = decision.intent.edit;
+    require_no_sync_occurrence(rows, edit.decision, edit.successor);
     require(successor.snapshot.data().snapshot_ref == edit.successor &&
             successor.snapshot.data().parent_snapshot_ref == edit.base);
     const auto base = read_revision(rows, edit.base);
@@ -1030,6 +1106,56 @@ VerifiedRemoval verify_decision(const RateRows &rows, Closure &closure,
     return {std::move(basis), std::move(proposal), successor.document};
 }
 
+// The §4 sync verifier, steps 1-5, then logic contract correction 01. Every failure is invalid
+// retained data without repair; typed preflight, codec and read refusals propagate.
+VerifiedSync verify_decision(const RateRows &rows, Closure &closure, const StoredSync &decision,
+                             const Revision &successor) {
+    const auto &audit = decision.audit;
+    // 1. The successor's parent is the base.
+    require(successor.snapshot.data().snapshot_ref == audit.successor &&
+            successor.snapshot.data().parent_snapshot_ref == audit.base);
+    const auto base = read_revision(rows, audit.base);
+    // 2. One occurrence row, the same by decision and by revision; RSO1 matches it and RSD1.
+    const auto row = rows.sync_occurrence("decision_ref", audit.decision);
+    require(row.has_value());
+    require(rows.sync_occurrence("revision_ref", audit.successor) == row);
+    format((*row)[3], rate_sync::occurrence_format);
+    const auto body = rate_sync::decode_occurrence((*row)[4].toByteArray());
+    require(body.decision == audit.decision && body.successor == audit.successor &&
+            body.observation == audit.accepted_observation &&
+            view((*row)[0].toByteArray()) == body.decision &&
+            view((*row)[1].toByteArray()) == body.successor &&
+            view((*row)[2].toByteArray()) == body.observation);
+    // 3. No manual occurrence by this decision or on this successor.
+    require(!rows.has("subathon_rate_occurrences", "decision_ref", audit.decision) &&
+            !rows.has("subathon_rate_occurrences", "revision_ref", audit.successor));
+    // 4. Manual occurrences, embedded sources, the accepted and every basis observation.
+    closure.occurrences(base);
+    closure.occurrences(successor);
+    closure.embedded_observations(successor);
+    const auto &accepted = closure.observation(audit.accepted_observation).observation;
+    auto basis = closure.basis(decision.intent);
+    // 5. Recompute the successor; its construction time is the receipt UTC, absent stays absent.
+    auto candidate = core::propose_rate_update(
+        base.snapshot, &accepted, indexed_edges(basis, decision.intent.edges), audit.successor);
+    require(candidate.has_value());
+    candidate->constructed_at_utc_ms = audit.accepted_at_utc_ms;
+    require(snapshot_document(*candidate) == successor.document);
+    // Correction 01: the expired indices are exactly the base's temporary overrides that the
+    // successor no longer carries, in base order.
+    const auto &before = base.snapshot.data().overrides;
+    const auto &after = successor.snapshot.data().overrides;
+    std::vector<std::uint32_t> expired;
+    for (std::size_t i = 0; i < before.size(); ++i)
+        if (before[i].kind == core::RateOverrideKind::temporary &&
+            std::ranges::none_of(after, [&](const auto &survivor) {
+                return survivor.override_ref == before[i].override_ref;
+            }))
+            expired.push_back(static_cast<std::uint32_t>(i));
+    require(expired == audit.expired);
+    return {};
+}
+
 VerifiedRateDecision verify_operation(const RateRows &rows, const StoredRateDecision &stored) {
     return std::visit(
         [&](const auto &decision) -> VerifiedRateDecision {
@@ -1042,15 +1168,23 @@ VerifiedRateDecision verify_operation(const RateRows &rows, const StoredRateDeci
 
 Revision verified_revision(const RateRows &rows, std::string_view ref) {
     auto revision = read_revision(rows, ref);
-    if (ref == "E")
+    // V872C-1/-3: under the witness a revision that no decision introduces, the root included
+    // and checked before it returns, is named by no sync occurrence.
+    const auto unnamed = [&] {
+        require(!rows.sync() || !rows.has(sync_occurrences, "revision_ref", ref));
+    };
+    if (ref == "E") {
+        unnamed();
         return revision;
+    }
     Closure closure(rows);
     auto row = rows.decision(RateRows::key_filter("successor_ref"), RateRows::key(ref));
     if (row) {
         std::visit(
             [&](const auto &record) { (void)verify_decision(rows, closure, record, revision); },
-            read_decision(*row));
+            read_decision(rows, *row));
     } else {
+        unnamed();
         // Accepted source updates can have no edit decision.
         const auto parent = read_revision(rows, *revision.snapshot.data().parent_snapshot_ref);
         for (const auto &survivor : revision.snapshot.data().overrides) {
@@ -1085,11 +1219,16 @@ std::optional<StoredRateDecision> operation(const RateRows &rows, const auto &ed
                                    keys);
     if (!row)
         return std::nullopt;
-    auto stored = read_decision(*row);
+    auto stored = read_decision(rows, *row);
     std::visit(
         [&](const auto &decision) {
-            require(decision.audit.installation == edit.installation &&
-                    decision.audit.operation == edit.operation);
+            const auto &audit = decision.audit;
+            if constexpr (requires { audit.operation_key; })
+                require(audit.installation == edit.installation &&
+                        audit.operation_key == edit.operation);
+            else
+                require(audit.installation == edit.installation &&
+                        audit.operation == edit.operation);
         },
         stored);
     return stored;
@@ -1249,6 +1388,27 @@ RateRemovalReceiptSelection retry(const RateRows &rows, const RateOverrideRemova
     return receipt(RateReceiptOrigin::retained, stored->intent.edit, std::move(original.proposal));
 }
 } // namespace
+
+RateSyncKeyLookup rate_sync::sync_key_lookup(const SqliteWorkSession &session,
+                                             std::string_view installation,
+                                             std::string_view work_ref) {
+    return rate_result<RateSyncKeyLookup>(
+        Refusal::invalid_retained_data, [&]() -> RateSyncKeyLookup {
+            const auto key = encode_key(work_ref);
+            const RateRows rows(session);
+            auto keys = RateRows::key(installation);
+            keys.append(RateRows::key(view(key)));
+            const auto row = rows.decision(RateRows::key_filter("installation_ref") + " AND " +
+                                               RateRows::key_match("operation_key"),
+                                           keys);
+            if (!row)
+                return RateSyncKeyOutcome::absent;
+            const auto record = read_decision(rows, *row);
+            (void)verify_operation(rows, record);
+            return std::holds_alternative<StoredSync>(record) ? RateSyncKeyOutcome::sync
+                                                              : RateSyncKeyOutcome::other_kind;
+        });
+}
 
 RateRevisionResult SqliteRateOverrideUnit::head() const {
     return rate_result<RateRevisionResult>(Refusal::invalid_retained_data, [&] {

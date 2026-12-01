@@ -131,6 +131,7 @@ class WireWriter {
             bounded(*value.role, 4096);
     }
     void major(std::uint64_t value) { scalar(value, 8); }
+    void index(std::uint32_t value) { scalar(value, 4); }
     void edge(const RateSourceEdge &value) {
         scalar(value.observation_index, 4);
         scalar(value.quote_ordinal, 8);
@@ -200,6 +201,7 @@ class WireReader {
         }
     }
     void major(std::uint64_t &value) { value = scalar(8); }
+    void index(std::uint32_t &value) { value = static_cast<std::uint32_t>(scalar(4)); }
     void edge(RateSourceEdge &value) {
         value.observation_index = static_cast<std::uint32_t>(scalar(4));
         value.quote_ordinal = scalar(8);
