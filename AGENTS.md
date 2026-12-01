@@ -206,11 +206,12 @@ parked PR or pending stage needs it, removes a worktree only when no session or
 pending stage uses it and it holds no uncommitted or unpushed work, and never forces
 a deletion or a removal. A worktree also stays when it holds unmerged work or when
 an open or parked PR or a pending stage needs it. It stays when the checkpoint, the
-advisor page or an open escalation requires the worktree itself to be kept. The
-session records in a worktree are saved and checked before it is removed, as
-"Removing a session's worktree" in the workflow says. What does not meet these
-conditions stays and is reported. The `main` branch and the primary checkout are
-never removed. By my decision of 2026-12-01 ("folders rule yes"), this request also
+advisor page or an open escalation requires the worktree itself to be kept. It
+also stays while it holds material that the workflow, the checkpoint, the advisor
+page or an open escalation requires to be kept, until that material and the
+session records have been saved and checked as "Removing a session's worktree" in
+the workflow says. What does not meet these conditions stays and is reported. The
+`main` branch and the primary checkout are never removed. By my decision of 2026-12-01 ("folders rule yes"), this request also
 covers a worktree that an earlier coordinator assigned to a merged pull request,
 under "Older pull requests" in that workflow item. Any other deletion still needs
 my own request, and this grants nothing else.

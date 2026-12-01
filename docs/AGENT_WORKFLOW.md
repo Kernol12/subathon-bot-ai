@@ -265,11 +265,12 @@ subdirectory per session.
     these checks for a pull request that merged before the decision, including
     one whose worktrees an earlier coordinator assigned. It does this as a
     backlog pass, task by task, and reads back the pull request's merge commit
-    first. A worktree belongs to that pull request only when a record names the
-    exact worktree and the pull request: the assignment message in a
-    coordinator's thread, the session's review receipt, or, for an author
-    worktree, the pull request's head branch checked out in it. Keep and report
-    any worktree whose assignment cannot be verified this way.
+    first. A worktree belongs to that pull request only when a record from that
+    time names the exact worktree, the session and the pull request: the
+    assignment message in a coordinator's thread, the session's own thread, its
+    review receipt or its author handoff. The branch that is checked out in a
+    worktree is not such a record. Keep and report any worktree whose assignment
+    cannot be verified this way.
   - **When a worktree may go.** A review session's worktree may go once the pull
     request it reviewed is merged and read back, its review is posted, and
     neither its latest posted verdict nor a pending review stage requires that
@@ -282,37 +283,45 @@ subdirectory per session.
     without a warning. The records are every ignored file in the worktree that
     is not a regenerable build product: the session's logs, test results,
     red-run records, checksums, notes and raw evidence, under `build/` or
-    elsewhere. If you cannot tell whether a file is a regenerable build product,
-    treat it as a record.
-    1. List the records in the worktree and write the SHA-256 hash of each
-       regular file, taken from the worktree, into a list.
-    2. Copy the records, keeping relative paths, to a new directory
-       `build/evidence/TASK-ID/<worktree directory name>/` in the primary
-       checkout. `build/` there is ignored and is never committed. If a
-       directory of that name exists, leave it as it is and add a suffix to the
-       new one.
-    3. Check every copied path and its hash against the list from step 1, and
-       keep the list in the new directory as `SHA256SUMS`.
+    elsewhere. They also include every file that the workflow, the checkpoint,
+    the advisor page or an open escalation requires to be kept, even when it is
+    regenerable. If you cannot tell whether a file is a regenerable build
+    product, treat it as a record.
+    1. List the records in the worktree and write the path and the SHA-256 hash
+       of each regular file, taken from the worktree, into a list.
+    2. Make a new directory `build/evidence/TASK-ID/<worktree directory name>/`
+       in the primary checkout. `build/` there is ignored and is never
+       committed. If a directory of that name exists, leave it as it is and add
+       a suffix to the new one. Store the list from step 1 in it as
+       `SHA256SUMS`, and copy the records, keeping relative paths, into its
+       subdirectory `files/`.
+    3. Check that the paths under `files/` are exactly the paths in
+       `SHA256SUMS`, with none missing and none extra, and that every hash
+       matches.
 
-    If a record is a symbolic link or another special file, or if any record
-    cannot be copied or checked, keep the worktree and report why.
+    If a record is a symbolic link or another special file, if any record
+    cannot be copied, or if either check in step 3 fails, keep the worktree and
+    report why.
   - **What stays.** A worktree stays, and is reported, in each of these cases:
     it holds uncommitted or unpushed work, including an untracked file; a
     running session uses it; it contains another registered worktree; it
     cannot be matched to a merged pull request; its task is security-blocked or
-    is handled on the advisor's Claude track; or the checkpoint, the advisor
-    page or an open escalation requires it to be kept. The coordinator's own
+    is handled on the advisor's Claude track; it holds material that must be
+    kept and that has not been saved and checked as above; or the checkpoint,
+    the advisor page or an open escalation requires the worktree itself to be
+    kept. The coordinator's own
     worktree and the primary checkout are never removed.
   - **How.** Remove with `git worktree remove` and the exact path, one worktree
     per command, with no glob and no force option. Do not delete a worktree's
     directory or files in it with `rm` or a similar command.
   - **Record.** Keep one line per checked worktree in
     `build/evidence/TASK-ID/removed-worktrees.md` in the primary checkout.
-    Before the removal, write the exact worktree path, its branch or detached
-    HEAD, and its last commit. After the attempt, write whether the worktree was
-    removed or kept and why, and the place of the saved records or that there
-    were none to save. Post one comment on the task's issue with the number
-    removed and the number kept.
+    For each checked worktree, write the exact path, its branch or detached
+    HEAD, and its last commit before deciding whether to attempt a removal.
+    Then write the outcome and the reason, also when no removal is attempted:
+    removed, or kept and why. Write where the records were saved, that there
+    were none to save, or why they could not be saved. Post one comment on the
+    task's issue with the number removed and the number kept.
   - **Refusal.** Run each removal through the same permission check. If it is
     refused, leave the worktree in place, stop the cleanup and follow "Refused
     steps" in [the checkpoint](../progress/coordinator-checkpoint.md) for
@@ -321,9 +330,12 @@ subdirectory per session.
     this stop. No session retries or takes over the refused command. The same
     holds for a refused branch deletion under the next item.
 - After the merge read-back the coordinator also deletes the task's local and remote
-  branches. It deletes a branch only when all its commits are in `main`, no worktree
-  or session uses it and no open or parked PR or pending stage needs it. Otherwise
-  it keeps the branch and reports it; it never forces a deletion.
+  branches. During the backlog pass for older pull requests it checks, after
+  each merge read-back, that pull request's local and remote head branches under
+  the same conditions. It deletes a branch only when all its commits are in
+  `main`, no worktree or session uses it and no open or parked PR or pending stage
+  needs it. Otherwise it keeps the branch and reports it; it never forces a
+  deletion.
 - When a task stops without a merge, the coordinator applies the same checks and
   deletes only what no pending stage needs.
 - Delete only the task's own directory and worktrees. Never clear a shared temporary
