@@ -56,7 +56,8 @@ forward byte-for-byte. A temporary override expires when the accepted observatio
 connect its pair, directly or indirectly, before applying manuals and even
 when values are equal. Retain its
 original occurrence. The typed publication decision records the exact
-expired override refs, derived by comparing base and successor override sets.
+expired override refs, derived by comparing base and successor override sets
+[correction 01].
 
 For unchanged reuse compare exact normalized components and the complete
 retained override set, including occurrence identity, bodies and expiry.
@@ -137,3 +138,10 @@ writes have no prefix restriction and historical keys retain their bytes.
 | --- | --- | --- |
 | Existing manual key | A historical manual key equals the first proposed encoded sync key. | The owner chooses a fresh WorkRef before admission. The manual key and receipt remain intact and sync publishes once under the new key. |
 | Override-only reader | Read the original manual occurrence, then use an override-only decision lookup on a sync decision. | The original occurrence is unchanged. The sync decision produces identity conflict after typed closure validation, with no override body decoded. |
+
+## Numbered corrections
+
+- **01 / advisor [872.27](https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7290130834) Q3** (codec stage, [rate-sync-codecs-v1.md](rate-sync-codecs-v1.md) §3):
+  the exact expired override refs are recorded as strictly ascending zero-based indices into the
+  immutable base revision's override vector, resolved and verified at read. Reason: inline refs can
+  exceed the document caps of the decision relation sealed at v17. The text above stays as it is.
