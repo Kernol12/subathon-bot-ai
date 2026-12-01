@@ -82,25 +82,9 @@ QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key
     require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open R15 store");
     auto a = cv::exact, b = cv::exact;
     b.subject = AccountSubject{"B"};
-    // Connector family: put and load A and B, then replace A and load it; one fixed nonce per
-    // seal. Before any replacement or erase, the stored rows enter the trace (V730P2C-1), so a
-    // wrong first write cannot be masked by a later one.
-    const auto put = [&](const CredentialScope &scope, std::string_view value, unsigned char n) {
-        const std::array<native::Nonce, 1> nonce{filled(n)};
-        s35::in_session(writer, [&](const auto &s) {
-            require(native::prepare_sdk(), "Native SDK ready");
-            const native::Controls fixed(native::Fault::none, 0, nonce);
-            t << QString("put %1").arg(
-                CredentialRepository(s, key).stage_put(scope, bytes(value)).index());
-        });
-    };
-    const auto load = [&](const CredentialScope &scope) {
-        s35::in_session(writer, [&](const auto &s) {
-            const auto r = CredentialRepository(s, key).load(scope);
-            const auto *v = std::get_if<CredentialValue>(&r);
-            t << QString("load %1 %2").arg(r.index()).arg(v ? hex(v->bytes()) : QString{});
-        });
-    };
+    // Connector family: put and load A and B, then replace A and load both; one fixed nonce per
+    // seal. After every write, before the next one, the stored rows enter the trace and are
+    // compared with v25 (V730P2C-1, V730P2C-3), so no write can be masked by a later one.
     const auto rows = [&] {
         s35::in_session(writer, [&](const auto &s) {
             QStringList stored;
@@ -113,13 +97,30 @@ QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key
             t << "rows " + stored.join(",");
         });
     };
+    const auto put = [&](const CredentialScope &scope, std::string_view value, unsigned char n) {
+        const std::array<native::Nonce, 1> nonce{filled(n)};
+        s35::in_session(writer, [&](const auto &s) {
+            require(native::prepare_sdk(), "Native SDK ready");
+            const native::Controls fixed(native::Fault::none, 0, nonce);
+            t << QString("put %1").arg(
+                CredentialRepository(s, key).stage_put(scope, bytes(value)).index());
+        });
+        rows();
+    };
+    const auto load = [&](const CredentialScope &scope) {
+        s35::in_session(writer, [&](const auto &s) {
+            const auto r = CredentialRepository(s, key).load(scope);
+            const auto *v = std::get_if<CredentialValue>(&r);
+            t << QString("load %1 %2").arg(r.index()).arg(v ? hex(v->bytes()) : QString{});
+        });
+    };
     put(a, "s016-fake-a1", 0xb1);
     load(a);
     put(b, "s016-fake-b1", 0xb2);
     load(b);
-    rows();
     put(a, "s016-fake-a2", 0xb3);
     load(a);
+    load(b); // V730P2C-4: B again after A's replacement
     // FX family: put fx and ox, replace fx, erase ox, each with its read-back (RATES-012 shape).
     CredentialOwner owner;
     const auto fx_change = [&](const RateCredentialChange &request, std::string_view value,
@@ -152,10 +153,10 @@ QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key
                      .arg(int(read.status))
                      .arg(read.revision ? hex(*read.revision) : QString{});
         });
+        rows();
     };
     fx_change(change(Verb::put, {}, fx), v, first_draws);
     fx_change(change(Verb::put, {}, ox), app, first_draws); // the OXR app-id shape
-    rows();
     fx_change(change(Verb::put, r1, fx), w, second_draws);
     fx_change(change(Verb::erase, r1, ox), {}, {});
     s3::shutdown_writer(writer);
@@ -193,9 +194,36 @@ QStringList accounts(const s3::DisposableFile &file, bool seed) {
             t << body(s, unit);
         });
     };
+    // After every write, before the next one (V730P2C-3): the installation rows enter the trace and
+    // are compared with v25, and at 26 the seeded intent and audit rows must still be the literal
+    // rows, so no write can be masked by a later one.
+    bool seeded = false, removal_kept = true;
+    const auto snap = [&] {
+        s35::in_session(writer, [&](const auto &s) {
+            QStringList rows;
+            for (const auto &row :
+                 s.execute({"SELECT rowid,* FROM main.subathon_account_installation ORDER BY rowid",
+                            {}})) {
+                QStringList cells;
+                for (const auto &cell : row)
+                    cells << QString::fromLatin1(cell.toByteArray().toHex());
+                rows << cells.join(":");
+            }
+            t << "rows " + rows.join(",");
+            const auto at = [&](const char *table) {
+                return s.execute(
+                    {QString("SELECT rowid,* FROM main.%1 ORDER BY rowid").arg(table), {}});
+            };
+            if (seeded)
+                removal_kept = removal_kept &&
+                               at("subathon_credential_removal_intents") == seeded_intent() &&
+                               at("subathon_credential_removal_audit") == seeded_audit();
+        });
+    };
     step([&](const auto &, auto &u) {
         return QString("insert %1").arg(int(u.insert_installation(first)));
     });
+    snap();
     if (seed)
         s35::in_session(writer, [](const auto &s) {
             (void)s.execute(
@@ -205,13 +233,18 @@ QStringList accounts(const s3::DisposableFile &file, bool seed) {
             (void)s.execute({"INSERT INTO subathon_credential_removal_audit VALUES(?,?,?,0,1)",
                              {QByteArray("s016-I"), removal_ref('\x01'), authority}});
         });
+    seeded = seed;
     step([&](const auto &, auto &u) {
         return QString("again %1").arg(int(u.insert_installation(first)));
     });
+    snap();
     step([&](const auto &, auto &u) {
         return QString("replace %1")
             .arg(int(u.replace_installation_epoch(first, "s016-epoch-2", "s016-rev-2")));
     });
+    snap();
+    if (!removal_kept)
+        t << "the intent or audit rows changed after a write";
     step([&](const auto &s, auto &u) {
         const auto r = u.read_installation("s016-I");
         const auto *f = std::get_if<StoredInstallationFacts>(&r);
@@ -278,8 +311,13 @@ QStringList expected_credentials() {
     const auto loaded = [](const char *value) {
         return "load 0 " + QString::fromLatin1(QByteArray(value).toHex());
     };
-    QStringList t{"put 0", loaded("s016-fake-a1"), "put 0", loaded("s016-fake-b1"),
-                  "put 0", loaded("s016-fake-a2")};
+    QStringList t{"put 0",
+                  loaded("s016-fake-a1"),
+                  "put 0",
+                  loaded("s016-fake-b1"),
+                  "put 0",
+                  loaded("s016-fake-a2"),
+                  loaded("s016-fake-b1")};
     const auto fx = [&](Result staged, const QString &revision, Result read, const QString &seen) {
         t << QString("admit %1").arg(int(Result::admitted))
           << QString("stage %1 %2 finish %3")
