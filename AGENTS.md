@@ -70,14 +70,6 @@ In progress task can continue and no eligible Ready task can start. Blocked task
 prerequisite issue and use neither limit. Update the board at every start, park,
 block and merge. Process or tooling work needs an owner decision per task.
 
-Until the evening of 30 November 2026 the owner allows five In progress and fifteen
-Parked in place of three and eight
-([ADR-0014](docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2). Every
-other rule in the paragraph above applies unchanged. When the limits drop, nothing
-is interrupted and no task is moved back: tasks above a limit finish, wait or stay
-Parked as they are, and no task starts, resumes or parks into a count that is at or
-above its limit.
-
 After parking a task, start the next eligible Ready task in the same turn when
 the active limits allow it. A Parked task without an open question resumes when
 a slot is available or returns to Ready. Starting the next test stage does not
@@ -203,9 +195,9 @@ else.
 **The coordinator removes merged branches and worktrees without asking (owner
 decision, 2026-11-28).** I, the owner, ask the coordinator in advance to delete a
 merged pull request's local and remote head branch in `Kernol12/subathon-bot-ai` and
-to remove the worktrees it assigned to that pull request, after it has read back
-that pull request's merge commit on GitHub. Treat this as my request for each such
-deletion. It applies only to the thread listed as coordinator under "Current
+to remove the worktrees assigned to that pull request's sessions, after it has read
+back that pull request's merge commit on GitHub. Treat this as my request for each
+such deletion. It applies only to the thread listed as coordinator under "Current
 coordinator and advisor threads" in `progress/coordinator-checkpoint.md` on the
 `main` branch of `Kernol12/subathon-bot-ai`. Every condition under "Temporary files"
 in `docs/AGENT_WORKFLOW.md` applies unchanged: the coordinator deletes a branch only
@@ -214,9 +206,11 @@ parked PR or pending stage needs it, removes a worktree only when no session or
 pending stage uses it and it holds no uncommitted or unpushed work, and never forces
 a deletion or a removal. A worktree also stays when it holds unmerged work, when an
 open or parked PR or a pending stage needs it, or when it holds material that the
-checkpoint or the workflow requires to be kept. What does not meet these conditions
-stays and is reported. The `main` branch and the primary checkout are never removed.
-Any other deletion still needs my own request, and this grants nothing else.
+checkpoint or the workflow requires to be kept and that has not been saved as
+"Removing a session's worktree" in the workflow says. What does not meet these
+conditions stays and is reported. The `main` branch and the primary checkout are
+never removed. Any other deletion still needs my own request, and this grants
+nothing else.
 
 ## Commands
 

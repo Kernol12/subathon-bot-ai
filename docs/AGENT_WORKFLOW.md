@@ -245,16 +245,60 @@ subdirectory per session.
     leave the tree in place, stop and follow "Refused steps" in
     [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
     owner. A clean command deletes files and is excluded from "Plain second
-    attempt". The checkpoint's review-session build-clean provision governs the
-    scope of this stop. No session retries or takes over the refused command.
+    attempt". The checkpoint's cleanup provision governs the scope of this stop.
+    No session retries or takes over the refused command.
 
   Treat this as the owner's request for each such cleaning. It applies only to
   the thread listed as coordinator under "Current coordinator and advisor
   threads" in the checkpoint on `main`, and it grants no other deletion.
 - After the merge read-back the coordinator deletes the task directory and removes the
-  worktrees it assigned to the task's sessions. It removes a worktree only when no
+  worktrees assigned to the task's sessions. It removes a worktree only when no
   session or pending stage uses it and it holds no uncommitted or unpushed work.
   Otherwise it keeps the worktree and reports it; it never forces a removal.
+- **Removing a session's worktree (owner decision, 2026-12-01, "folders rule
+  yes").** This item says how the coordinator applies the item above to each
+  worktree. It applies after every merge. It also applies to the worktrees of
+  pull requests that merged before this decision, including worktrees that an
+  earlier coordinator assigned.
+  - **When a worktree may go.** A review session's worktree may go once the pull
+    request it reviewed is merged and read back, its review is posted, and
+    neither its latest posted verdict nor a pending review stage requires that
+    session to re-check. This holds while the task stays open for a later pull
+    request, because a later stage gets fresh review sessions. An author
+    session's worktree may go once its pull request is merged and read back and
+    no later stage of the task will use that session. When the coordinator
+    cannot tell, the worktree goes when the task's issue is closed.
+  - **Save the records first.** `git worktree remove` deletes ignored files
+    without a warning. Before removing a worktree, copy every ignored file in it
+    that is not a regenerable build product to
+    `build/evidence/TASK-ID/<worktree directory name>/` in the primary checkout,
+    keeping relative paths. That directory is ignored and is never committed. This covers the session's logs, test results,
+    red-run records, checksums, notes and raw evidence. Write a `SHA256SUMS`
+    list of the copied files in that directory and verify the copy against it.
+    If you cannot tell whether a file is a regenerable build product, copy it.
+    When the worktree holds no such file, say so in the record below.
+  - **What stays.** A worktree stays, and is reported, in each of these cases:
+    it holds uncommitted or unpushed work, including an untracked file; a
+    running session uses it; it contains another registered worktree; it
+    cannot be matched to a merged pull request; its task is security-blocked or
+    is handled on the advisor's Claude track; or the checkpoint, the advisor
+    page or an open escalation requires it to be kept. The coordinator's own worktree and the primary checkout are never
+    removed.
+  - **How.** Remove with `git worktree remove` and the exact path, one worktree
+    per command, with no glob and no force option. Do not delete a worktree's
+    directory or files in it with `rm` or a similar command.
+  - **Record.** After each merge read-back, add one line per worktree of that
+    pull request to `build/evidence/TASK-ID/removed-worktrees.md` in the primary
+    checkout: the directory name, the branch, its last commit, and either the
+    place of the saved records or the reason the worktree stays. Post one
+    comment on the task's issue with the number removed and the number kept.
+  - **Refusal.** Run each removal through the same permission check. If it is
+    refused, leave the worktree in place, stop the cleanup and follow "Refused
+    steps" in [the checkpoint](../progress/coordinator-checkpoint.md) for
+    escalation to the owner. A removal deletes files and is excluded from "Plain
+    second attempt". The checkpoint's cleanup provision governs the scope of
+    this stop. No session retries or takes over the refused command. The same
+    holds for a refused branch deletion under the next item.
 - After the merge read-back the coordinator also deletes the task's local and remote
   branches. It deletes a branch only when all its commits are in `main`, no worktree
   or session uses it and no open or parked PR or pending stage needs it. Otherwise
@@ -263,8 +307,8 @@ subdirectory per session.
   deletes only what no pending stage needs.
 - Delete only the task's own directory and worktrees. Never clear a shared temporary
   location or the files of another live session.
-- Apply this cleanup after every merge and include the available space on `/home`
-  in each morning coordination report.
+- Apply this cleanup after every merge and include the available space on the
+  volume that holds the worktrees in each morning coordination report.
 
 ## Continuous integration
 
