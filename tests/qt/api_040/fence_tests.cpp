@@ -168,7 +168,8 @@ class Api040FenceTests final : public QObject {
                 if (variant == 1)
                     require_missed(steps, "At D with the latch open: missed");
                 else
-                    require_requested(steps.back(), c4401, "Latched cause stays");
+                    require_requested(steps.front(), c4401,
+                                      "First turn at D: latched Close 4401 starts");
             }
             r.stop();
         });
