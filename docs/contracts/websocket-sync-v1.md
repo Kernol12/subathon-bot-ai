@@ -175,13 +175,15 @@ min(D, step + 1000 ms) in the host elapsed domain (host l.163). D only moves
 earlier. The Close code follows the terminal-cause precedence (§7), never D. A
 started Close is never sent twice. Nothing is built for the connection after it.
 
-**Cutoff at D (H7).** No application byte is handed to the kernel at or after D,
-even if IO pauses after its time check. When IO runs at or after D it discards all
-unsent application output, keeping a started Close. It then hands the Close (the
-started one, or the latched cause's) from the control reserve, unless the kernel
-already has it; if a frame is partly handed to the kernel, it force-closes instead. Bytes the kernel accepted before D
-may still drain, also while IO is starved (host §5 gives no scheduling guarantee);
-nothing is handed over after D. The native Close deadline then awaits the reply.
+**Cutoff at D (H7).** No application-output byte is handed to the kernel at or
+after D, even if IO pauses after its time check. **Close exception (CX):** exactly
+one Close frame may reach the kernel at or after D, started on a valid frame
+boundary, and only if the native Close state permits it (native profile §3). When
+IO runs at or after D it discards all unsent application output, keeping a started
+Close, and hands that Close (or the latched cause's) from the control reserve under
+CX unless the kernel already has it; if a frame is partly handed to the kernel, it
+force-closes instead. Application bytes the kernel accepted before D may still
+drain, also while IO is starved (host §5). The native Close deadline awaits the reply.
 
 - **Current at production.** Session and read permission are resolved in the turn
   building each `snapshot`, `update` or `ended`; nothing earlier grants anything.
@@ -199,9 +201,9 @@ nothing is handed over after D. The native Close deadline then awaits the reply.
 - **Permission reduced.** A commit that narrows or removes a subscriber's read
   permission gives the connection an authority fence with cause 4413 (159.13). The
   client reconnects and re-snapshots under its new permissions (Q3).
-- **Exposure bound (159.8, 159.10, 159.13).** No frame is built or admitted after an
-  authority fence, and none is handed to the kernel after D, at most 1000 ms after
-  the earliest fence step. Output admitted before it holds only earlier state
+- **Exposure bound (159.8, 159.10, 159.13).** No application output is built or
+  admitted after an authority fence, and none is handed to the kernel at or after D,
+  at most 1000 ms after the earliest fence step; the only later frame is CX. Output admitted before it holds only earlier state
   (session-resolution l.246–247), at most 1048590 bytes (§7). The 5000 ms handoff
   and native Close deadlines never extend D.
 - **Projection classes.** Per subscriber from current authority, never a superset.
@@ -292,6 +294,6 @@ session still current → reconnect with backoff.
 
 ## 9. Examples and follow-ups
 
-Examples S01–S28 are in the PR #1019 body (`docs/AGENT_WORKFLOW.md` "Contracts").
+Examples S01–S29 are in the PR #1019 body (`docs/AGENT_WORKFLOW.md` "Contracts").
 Decisions 159.1–159.13 are applied (159.13 revises 159.12). Follow-ups: `schemas/websocket/v1/`; API-001/003/016
 test-first gates. Nothing is implemented, run or verified. Full release scope remains.
