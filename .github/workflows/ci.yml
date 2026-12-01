@@ -578,8 +578,29 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
       - name: Run rate sync publication catalog controls
         run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
-      - name: Run rate sync codec acceptance
-        run: ctest --preset sqlite-reference-capture-debug -L '^rates-016$' --output-on-failure --no-tests=error
+      - name: Run and verify the rate sync codec acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^rates-016$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/rates-016-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("build/sqlite-reference-capture-debug/rates-016-results.xml").getroot()
+          cases = [case for case in root.findall("testcase") if case.get("name") == "rates-016.suite"]
+          if len(cases) != 1:
+              raise SystemExit("Expected exactly one rates-016.suite result")
+          case = cases[0]
+          if case.find("failure") is not None or case.find("skipped") is not None:
+              raise SystemExit("rates-016.suite failed or skipped")
+          output = case.findtext("system-out", "")
+          totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+          if totals != [("44", "0", "0", "0")]:
+              raise SystemExit("rates-016.suite must pass its 42 reviewed slots and both Qt hooks")
+          if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+              raise SystemExit("Unexpected Qt warning in rates-016.suite")
+          PYTHON
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance
