@@ -602,7 +602,7 @@ void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
                            QByteArray("I"), QByteArray::fromStdString(u.operation_ref)}),
                  qint64(1));
     }
-    bool found = false;
+    bool found = false, cut_unit_checked = false;
     (void)qt_test_support::run_work(
         *s.writer,
         [&](SqliteWorkContext ctx) {
@@ -613,6 +613,9 @@ void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
                  {QByteArray("I"), QByteArray("R")}});
             if (unit.size() == 1) {
                 const auto ref = unit[0][0].toByteArray().toStdString();
+                // The cutoff unit is one of the units checked above (V776T-3).
+                cut_unit_checked =
+                    std::ranges::any_of(r.units, [&](const UnitRow &u) { return u.unit == ref; });
                 found = SqliteDeliveryJobStore(session)
                             .lookup({{"I", operation_key("R", ref)}, notice_key("R", 3)})
                             .has_value();
@@ -620,6 +623,7 @@ void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
             return QVariant(1);
         },
         10000);
+    QVERIFY(cut_unit_checked);
     QVERIFY(found);
 }
 } // namespace

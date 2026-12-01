@@ -79,6 +79,7 @@ void RulesChainState::b3SelectsTheRules007FixtureList() {
     const auto &list = sd::sqlite_successor_catalog();
     QCOMPARE(list.entries.size(), std::size_t{2});
     QVERIFY(list.entries.front().id == rules_007_successor::rates_copy_id);
+    QCOMPARE(list.entries.front().version, sd::sqlite_v23_step_data().version + 1);
     QCOMPARE(list.entries.back().version, sd::sqlite_v23_step_data().version + 2);
     QVERIFY(list.entries.back().id == rules_007_successor::vn_id);
 }
@@ -385,15 +386,18 @@ void RulesChainState::c15UpgradeR3R7ToR13Readers() {
 #include "sqlite_successor_readers.hpp"
 
 namespace {
-// verified_v24 and routed_successor in one session on `writer`.
+// verified_v24 and routed_successor in one session on `writer`, after requiring that the writer
+// is governing at an authenticated catalog head (V776T-2); a non-governing session reports
+// {true, true}, which fails every caller.
 std::pair<bool, bool> witnesses(SqliteWriter &writer) {
     std::pair<bool, bool> out{true, true};
     (void)qt_test_support::run_work(
         writer,
         [&](SqliteWorkContext ctx) {
             const auto session = ctx.begin();
-            out = {sqlite_detail::CatalogWriterAccess::verified_v24(session),
-                   sqlite_detail::routed_successor(session)};
+            if (sqlite_detail::CatalogWriterAccess::governing(session))
+                out = {sqlite_detail::CatalogWriterAccess::verified_v24(session),
+                       sqlite_detail::routed_successor(session)};
             return QVariant(1);
         },
         10000);
