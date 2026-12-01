@@ -352,6 +352,14 @@ if(SUBATHON_BUILD_REFERENCE_RULE_TESTS)
         LABELS "reference-rule;acceptance;qt;server" TIMEOUT 180)
 endif()
 
+if(SUBATHON_BUILD_APP_ACCESS_TESTS)
+    # #996 tests stage: opt-in until its implementation enrols the suite in CI.
+    subathon_add_qt_suite(server_application_access_inability_acceptance
+        NAME app-access SOURCES application_access_inability_tests.cpp
+        LIBRARIES subathon_reference_application
+        LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
+endif()
+
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
     if(NOT TARGET subathon_dev_server)
         message(FATAL_ERROR "Development-server acceptance requires the subathon_dev_server target")
