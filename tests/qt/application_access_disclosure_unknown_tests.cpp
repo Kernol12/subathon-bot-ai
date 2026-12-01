@@ -170,9 +170,14 @@ QString escaped(const Attempt &a) {
     try {
         std::rethrow_exception(a.escaped);
     } catch (const ReferenceAuthorityInputFailure &e) {
-        return e.code() == ReferenceAuthorityFailure::resource_limit
-                   ? "authority-input:resource_limit"
-                   : "authority-input:other";
+        switch (e.code()) {
+        case ReferenceAuthorityFailure::resource_limit:
+            return "authority-input:resource_limit";
+        case ReferenceAuthorityFailure::denied:
+            return "authority-input:denied";
+        default:
+            return "authority-input:other";
+        }
     } catch (const ReferenceExecutionFailure &e) {
         return e.code() == ReferenceAuthorityFailure::resource_limit ? "execution:resource_limit"
                                                                      : "execution:other";
@@ -296,6 +301,22 @@ class ApplicationAccessDisclosureUnknownTests final : public QObject {
                                   throws(EffectivePermissionFailure(P::allocation_failure)),
                                   returns(F::resource_limit)};
             requireRolledBack(attempt(read, {steps[form]}), read, failure);
+        });
+    }
+
+    // T038I-1 controls. Correction 2 maps only missing/unavailable/facts_unavailable;
+    // "Other thrown codes are unchanged", so a thrown denied still escapes as
+    // itself and rolls back. #1034 (API-039, O3) may revise this later.
+    void otherThrownCodeStaysUnchanged_data() {
+        QTest::addColumn<Read>("read");
+        QTest::newRow("Other application thrown denied") << Read::application;
+        QTest::newRow("Other holds thrown denied") << Read::holds;
+    }
+    void otherThrownCodeStaysUnchanged() {
+        QFETCH(Read, read);
+        scenario([&] {
+            requireRolledBack(attempt(read, {throws(ReferenceAuthorityInputFailure(F::denied))}),
+                              read, "authority-input:denied");
         });
     }
 
