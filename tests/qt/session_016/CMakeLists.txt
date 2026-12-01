@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SESSION-016 (#730) tests PR1, default OFF and not enrolled in CI (owner item ci.1). One source,
-# three executables (730.16): the production list, and the #730 fixture list (K18/K20 shape)
-# ending at 26 and at 27. v26_stub.cpp is a test-only placeholder for the v26 seam; the
-# implementation defines it in server/src and removes it.
+# four executables (730.16, 730.19): the production list, and the #730 fixture list (K18/K20)
+# ending at 26, at 27, and at 26 under another fixture identity. v26_stub.cpp is a test-only
+# placeholder for the v26 seam; the implementation defines it in server/src and removes it.
 if(NOT TARGET subathon_rule_chain_state)
     message(FATAL_ERROR "SESSION-016 PR1 needs the RULES-007 host library (subathon_rule_chain_state)")
 endif()
 # Each fixture target compiles the real leaf itself, ahead of the archives, with
 # SUBATHON_SUCCESSOR_FIXTURE_CATALOG and fixture/ on its include path, so the production leaf
 # member is never linked (B3).
-foreach(variant catalog_host fixture26 fixture27)
+foreach(variant catalog_host fixture26 fixture27 fixture26other)
     set(target server_session_016_${variant})
     set(sources catalog_host_tests.cpp v26_stub.cpp
         ../storage_021/fake_ops02_update_hold.cpp ../storage_021/v23_inspection_fixture.cpp)
@@ -26,6 +26,8 @@ foreach(variant catalog_host fixture26 fixture27)
     endif()
     if(variant STREQUAL "fixture27")
         target_compile_definitions(${target} PRIVATE SESSION_016_FIXTURE_V27=1)
+    elseif(variant STREQUAL "fixture26other")
+        target_compile_definitions(${target} PRIVATE SESSION_016_FIXTURE_OTHER_V26=1)
     endif()
     target_link_libraries(${target} PRIVATE subathon_rule_chain_state
         subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild subathon_contribution_review

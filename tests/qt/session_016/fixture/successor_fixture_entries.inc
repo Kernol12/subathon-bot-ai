@@ -9,7 +9,11 @@
 //   (rules007_step, rule_chain_host.cpp:41-52) and verified_rules007 holds at 25 (K19);
 // - v26: `fixture-provider-credential-removal-v1`, the v26 statements byte for byte
 //   (v26_statements.hpp) and the v26 objects on the v25 projection (correction 03);
-// - v27 (only with SESSION_016_FIXTURE_V27=1): one synthetic table, so v26 is not the last entry.
+// - v27 (only with SESSION_016_FIXTURE_V27=1): one synthetic table, so v26 is not the last entry;
+// - with SESSION_016_FIXTURE_OTHER_V26=1, v26 carries `fixture-session-016-other-v26` (C730P1-1).
+#ifndef SESSION_016_FIXTURE_OTHER_V26
+#define SESSION_016_FIXTURE_OTHER_V26 0
+#endif
 // No handwritten seal: the rules_007 list's helpers derive every digest, prefix, limit and
 // allowance from the compiled manifest (§4, §5).
 #ifndef SESSION_016_FIXTURE_V27
@@ -60,8 +64,11 @@ void fill_session_016_fixture(Session016Fixture &f) {
     f.projection[3].push_back({"table", s016_v27_table, s016_v27_table, s016_v27_statement});
     canonical(f.projection[3]);
 
-    const std::array<std::string_view, 4> ids{r7.entries[0].id, r7.entries[1].id,
-                                              session_016_v26::fixture_id, s016_v27_id};
+    const std::array<std::string_view, 4> ids{
+        r7.entries[0].id, r7.entries[1].id,
+        SESSION_016_FIXTURE_OTHER_V26 ? "fixture-session-016-other-v26"
+                                      : session_016_v26::fixture_id,
+        s016_v27_id};
     const std::size_t n = SESSION_016_FIXTURE_V27 ? 4 : 3;
     const auto &compiled = std::get<CompiledV23>(compiled_v23());
     const auto first_head = static_cast<qint32>(compiled.manifest.steps.size());

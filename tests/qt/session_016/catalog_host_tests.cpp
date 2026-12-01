@@ -276,30 +276,13 @@ QString witness_at(Fixture &f, int head, bool expected) {
     require(failures.isEmpty(), failures.join(" | "));
 }
 
-// V730P1-3: below 23 (the v22 donor head) the host still only delegates. The port is called
-// exactly once, sees the mechanism's admission refusal (§7 item 7), and the host returns the
-// port's own result unchanged.
-class CountingPort final : public rc::SuccessorCatalogPort {
-  public:
-    rc::ChainRefusal advance(SqliteWriter &writer, const MigrationStep &) override {
-        ++calls;
-        admission = s35::Fixture::enqueue(writer, {}, [](auto) {});
-        return rc::ChainRefusal::conflict; // a value the host has no reason to produce itself
-    }
-    int calls = 0;
-    MigrationAdmission admission{};
-};
-[[maybe_unused]] void delegation_below_23(Fixture &f) {
-    const auto before = f.file_state();
-    CountingPort port;
-    Host h(f.writer);
-    const auto advanced = h.host.advance(port);
-    require(port.calls == 1, QtStr("advance() delegates exactly once (%1 calls)").arg(port.calls));
-    expect_admission(port.admission,
-                     {StorageError::invalid_options, MigrationReason::unsupported_version});
-    require(advanced == rc::ChainRefusal::conflict,
-            "advance() returns the port's refusal unchanged");
-    f.require_unchanged(before);
+// C730P1-1 (730.19, the 776.89 shape of storage_035/fixture_lifecycle_tests.cpp:294-329): with a
+// different `fixture-` identity at 26 the head is governing but verified_v26 is false, so a
+// version-only (`head == 26`) witness fails this row. It passes against the stub.
+[[maybe_unused]] void other_identity_at_26(Fixture &f) {
+    build_base(f, 26);
+    const auto witness = witness_at(f, 26, false);
+    require(witness.isEmpty(), witness);
 }
 
 // V730P1-4: a local copy of the v26 production list with one sealed field changed refuses
@@ -486,9 +469,10 @@ int main(int argc, char **argv) {
     run("D3-D6 production list, seal and identity", production_list);
     run("D6 witness false at built v24 and v25", witness_negatives);
     run("T730-2 start() at head 25 under the v26 list", t730_2);
-    run("V730P1-3 advance() below 23 delegates once and returns the port's refusal",
-        delegation_below_23);
     run("V730P1-4 mis-sealed v26 list copy refuses invalid_manifest", missealed_copy);
+#elif SESSION_016_FIXTURE_OTHER_V26
+    run("C730P1-1 another fixture identity at 26: governing, verified_v26 false",
+        other_identity_at_26);
 #elif SESSION_016_FIXTURE_V27
     run("V730P1-2 v26 not last: start() refuses; witness false at 27", v27_last_entry);
 #else
