@@ -10,9 +10,8 @@
 // - v26: `fixture-provider-credential-removal-v1`, the v26 statements byte for byte
 //   (v26_statements.hpp) and the v26 objects on the v25 projection (correction 03);
 // - v27 (only with SESSION_016_FIXTURE_V27=1): one synthetic table, so v26 is not the last entry.
-// Nothing here is a handwritten seal: the rules_007 list's helpers derive every digest, prefix,
-// limit and allowance from the compiled manifest (§4, §5), and the test rows compile the list
-// with the shipped compile_successor_catalog().
+// No handwritten seal: the rules_007 list's helpers derive every digest, prefix, limit and
+// allowance from the compiled manifest (§4, §5).
 #ifndef SESSION_016_FIXTURE_V27
 #define SESSION_016_FIXTURE_V27 0
 #endif

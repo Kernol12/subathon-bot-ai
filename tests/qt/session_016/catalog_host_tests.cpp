@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SESSION-016 (#730) tests PR1, contract credential-removal-sql-v1.md r2 at 0e8ef2e9 (D1-D20,
-// F1-F19), correction 03 (730.17) and rule-chain-state-v1-corrections.md [65]. One source, three
-// executables (730.16):
-// - production list: R1 recognition and forged row 26, D3-D6 list/seal/identity, the D6 negatives,
-//   T730-2, V730P1-3 (delegation count) and V730P1-4 (mis-sealed v26 copy);
-// - #730 fixture list ending at 26 (fixture/successor_fixture_entries.inc): R1 row 27, V730R-11,
-//   R2, positive D6 and the fixture identity, T730-1, T730-3 and T730-4d;
-// - the same list plus synthetic v27 (SESSION_016_FIXTURE_V27): V730P1-2.
-// A plain main() over the pinned storage_021 v22 donor, as storage-021.controls and
-// rates-015.controls run: each row fails alone, nothing aborts. Expected values come from the
-// contract and the author's probe, never from a run.
+// SESSION-016 (#730) tests PR1: credential-removal-sql-v1.md r2 at 0e8ef2e9, correction 03 and
+// [65]. One source, three executables (730.16; rows per build in main()): the production list,
+// the #730 fixture list ending at 26 (fixture/successor_fixture_entries.inc) and the same list
+// plus synthetic v27 (SESSION_016_FIXTURE_V27). A plain main() over the pinned storage_021 v22
+// donor, as rates-015.controls: each row fails alone, nothing aborts. Expected values come from
+// the contract and the author's probe, never from a run.
 #include "owning_port_fixture.hpp"
 #include "v26_entry.hpp"
 
@@ -132,7 +127,9 @@ void open_at(Fixture &f, SqliteWriter &writer, int head) {
 // D3-D6: the production list is exactly the sealed v24, v25 and v26 entries; the L7 shipped-list
 // gate holds with the derived N = 26 seal; the production v26 identity is the sealed literal.
 // All three checks run and each reports its own failure.
-[[maybe_unused]] void production_list(Fixture &) {
+QString witness_at(Fixture &f, int head, bool expected); // defined with the host rows below
+
+[[maybe_unused]] void production_list(Fixture &f) {
     QStringList failures;
     const auto &entries = s35::production().entries;
     if (!(entries.size() == 3 && entries[2].version == 26 && entries[2].id == v26::id &&
@@ -149,6 +146,11 @@ void open_at(Fixture &f, SqliteWriter &writer, int head) {
     if (!(identity.version == 26 && identity.id == v26::id &&
           identity.step_sha256_hex == v26::digest))
         failures << "identity: credential_removal_v26_identity is not the sealed v26 literal";
+    // V730P1-6: verified_v26 holds on the recognized production v26 store (the production
+    // identity, not only the fixture one). Its runtime half is reached once recognition lands.
+    build_base(f, 26);
+    if (const auto witness = witness_at(f, 26, true); !witness.isEmpty())
+        failures << "witness: " + witness;
     require(failures.isEmpty(), failures.join(" | "));
 }
 
@@ -362,10 +364,14 @@ class CountingPort final : public rc::SuccessorCatalogPort {
     build_base(f, 26);
     SqliteWriter writer;
     open_at(f, writer, 26);
+    // V730P1-7: the witness and seed checks are collected, so the row reaches its own start()
+    // assertion; they are reported after it.
+    QStringList notes;
     bool witness = false;
     s35::in_session(writer,
                     [&witness](const auto &s) { witness = CatalogWriterAccess::verified_v26(s); });
-    require(witness, "T730-3: verified_v26 holds on the writer bound to the host");
+    if (!witness)
+        notes << "verified_v26 does not hold on the writer bound to the host";
     s35::in_session(writer, [](const auto &s) {
         const auto b = [](const char *t) { return QByteArray(t); };
         const auto receipt =
@@ -420,12 +426,17 @@ class CountingPort final : public rc::SuccessorCatalogPort {
         return out;
     };
     const auto before = counts();
-    require(before.front() == 1, "The seeded chain committed");
+    if (before.front() != 1)
+        notes << "the seeded chain did not commit";
     Host h(writer);
     const auto started = h.host.start();
     shutdown_writer(writer);
     require(started == rc::ChainRefusal::unavailable,
-            "T730-3: start() returns unavailable with a chain present (776.93)");
+            QtStr("T730-3: start() returns unavailable with a chain present (776.93); returned "
+                  "%1%2")
+                .arg(static_cast<int>(started))
+                .arg(notes.isEmpty() ? QString{} : " | " + notes.join(" | ")));
+    require(notes.isEmpty(), notes.join(" | "));
     require(counts() == before, "start() writes nothing");
 }
 
