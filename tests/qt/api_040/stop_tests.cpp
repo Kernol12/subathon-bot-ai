@@ -196,17 +196,20 @@ class Api040StopTests final : public QObject {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.push(reply("M0")), "Earlier lease");
-            std::optional<host::Result<host::Admitted>> pushed;
-            bool has_ref = false;
-            r.script->on_wake = [&](host::CommandHandle &h, host::ConnectionRef &w) {
-                has_ref = h.connection().has_value();
-                pushed = w.push(reply("M"));
+            struct Seen { // owned: written on the Qt owner, outlives this frame
+                bool has_ref = false;
+                std::optional<host::Result<host::Admitted>> pushed;
+            };
+            const auto seen = std::make_shared<Seen>();
+            r.script->on_wake = [seen](host::CommandHandle &h, host::ConnectionRef &w) {
+                seen->has_ref = h.connection().has_value();
+                seen->pushed = w.push(reply("M"));
             };
             success(ref.arm_wake(1), "Wake at t+1");
             r.elapsed->now = t + 1 * ms;
             require(woke(r, 1), "Wake command runs");
-            require(has_ref && pushed, "The wake handle yields P's ConnectionRef");
-            success(*pushed, "Push from the wake command (C040P1-5)");
+            require(seen->has_ref && seen->pushed, "The wake handle yields P's ConnectionRef");
+            success(*seen->pushed, "Push from the wake command (C040P1-5)");
             r.turn(p);
             require(r.native.items == std::vector<Item>{push_item("M0"), push_item("M")},
                     "M after earlier leases; no reply of the wake");
@@ -264,8 +267,10 @@ class Api040StopTests final : public QObject {
         scenario([] {
             ORig r;
             auto [p, ref] = ordered(r);
-            std::size_t cleanup_at_notice = 1;
-            r.script->on_closed = [&] { cleanup_at_notice = r.log->count(K::owner_cleanup); };
+            const auto cleanup_at_notice = std::make_shared<std::atomic<std::size_t>>(1); // owned
+            r.script->on_closed = [cleanup_at_notice, log = r.log] {
+                *cleanup_at_notice = log->count(K::owner_cleanup);
+            };
             success(ref.push(reply("M1")), "M1");
             (void)r.step(p); // M1 admitted
             success(ref.push(reply("M2")), "M2 unadmitted");
@@ -282,7 +287,7 @@ class Api040StopTests final : public QObject {
             release_network(r);
             require(QTest::qWaitFor([&] { return r.instance->inspect().owner_cleanup; }, wait_ms),
                     "Shutdown completes");
-            require(r.script->closed == 1 && cleanup_at_notice == 0,
+            require(r.script->closed == 1 && cleanup_at_notice->load() == 0,
                     "One close notice, before owner cleanup");
             failure(ref.push(reply("N")), host::Failure::stopping, "Also after the notice");
             require(r.script->woke == 0 && r.script->entered.back() == "R",
@@ -310,8 +315,8 @@ class Api040StopTests final : public QObject {
         scenario([] {
             ORig r;
             auto [p, ref] = ordered(r);
-            r.script->on['1'] = [&](host::CommandHandle &h) {
-                r.elapsed->now = t + 5000 * ms; // C2, admitted at t, reaches its deadline
+            r.script->on['1'] = [e = r.elapsed](host::CommandHandle &h) {
+                e->now = t + 5000 * ms; // C2, admitted at t, reaches its deadline
                 success(h.finish(reply("1")), "C1 replies");
             };
             const unsigned woken = r.wakes;
@@ -682,22 +687,29 @@ class Api040StopTests final : public QObject {
                 refs.push_back(r.ref_of(ps.back()));
             }
             latch_missed(r, ps[0], refs[0]);
-            std::optional<host::Result<host::Admitted>> latched, open;
-            r.script->on['1'] = [&](host::CommandHandle &h) {
+            struct Pushes { // owned: the body runs on the Qt owner, possibly in a teardown drain
+                std::optional<host::Result<host::Admitted>> latched, open;
+            };
+            const auto out = std::make_shared<Pushes>();
+            r.script->on['1'] = [out, a = refs[0], b = refs[1],
+                                 ws = std::weak_ptr<Script>(r.script)](host::CommandHandle &h) {
                 admitted(h.forward(
-                    [&](auto c) -> QVariant {
-                        latched = refs[0].push(reply("12345"));
-                        open = refs[1].push(reply("12345"));
+                    [out, a, b](auto c) mutable -> QVariant {
+                        out->latched = a.push(reply("12345"));
+                        out->open = b.push(reply("12345"));
                         return read_installation(c);
                     },
-                    [&](auto) { success(r.script->active->finish(), "Body command ends"); }));
+                    [ws](auto) {
+                        if (const auto s = ws.lock())
+                            s->failures.call([&] { success(s->active->finish(), "Body ends"); });
+                    }));
             };
             r.submit_all(u, {"1"});
             r.resolved(4);
-            require(latched && open, "Body ran");
-            failure(*latched, host::Failure::disconnected,
+            require(out->latched && out->open, "Body ran");
+            failure(*out->latched, host::Failure::disconnected,
                     "disconnected precedes invalid_completion");
-            failure(*open, host::Failure::invalid_completion,
+            failure(*out->open, host::Failure::invalid_completion,
                     "invalid_completion precedes resource_limit");
             failure(qt_without_time(r, [&] { return refs[2].push(reply("12345")); }),
                     host::Failure::resource_limit, "resource_limit precedes elapsed_unavailable");
