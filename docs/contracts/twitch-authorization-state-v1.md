@@ -75,7 +75,7 @@ A clean committed unit's written slots hold its writes, and its guard-only slots
 the unit is atomic. No readback is needed.
 
 **Loads.** `GrantStore::load(slots)` is a read-only unit. It returns the decoded records (a missing slot is
-#270 `CredentialMissing` in a clean committed unit), `load_failed`, or `writer_terminal`, mapped as below. A loaded
+#270 `CredentialMissing` in a clean committed unit), `load_failed` (writer busy or rolled back), `writer_unavailable` (writer closed) or `writer_terminal`, mapped as below. A loaded
 credential is released only after clean committed completion (#270 `finish_credential_load`). `load_failed` is
 never read as a missing slot: the affected roles stay `uncertain`, and the load is retried by `maintain`.
 
@@ -97,7 +97,7 @@ never read as a missing slot: the affected roles stay `uncertain`, and the load 
 | Writer completion | Result | Effect |
 | --- | --- | --- |
 | committed / none, with the unit's logical result | `committed`, `stale` or `denied` (loads: the records) | as returned |
-| not_started / writer_unavailable (queued behind fail-closed work; the unit never began) | `not_started` (loads: `load_failed`) | recoverable for the unit: nothing landed, no audit fact; the service enters store-unavailable until restart (333.24 as refined by 333.26) |
+| not_started / writer_unavailable (queued behind fail-closed work; the unit never began) | `writer_unavailable` (loads: `writer_unavailable`), never `not_started` or `load_failed` (V333-40) | recoverable for the unit: nothing landed, no audit fact; the service enters store-unavailable until restart (333.24 as refined by 333.26) |
 | not_started / busy, work_exception before BEGIN or missing_transaction (the unit never began) | `not_started` (loads: `load_failed`) | recoverable: nothing landed; the service stays admitted; retried later under the normal rules |
 | rolled_back / a clean known rollback with no work exception (not_committed, uncommitted, a statement, constraint or budget error, or a commit error) | `rolled_back` (loads: `load_failed`) | recoverable: nothing landed |
 | committed / work_exception; rolled_back / work_exception; any protocol-error completion; outcome_unknown; a `shutting_down` admission refusal (no completion) | `writer_terminal` | store-unavailable (WT09) |
@@ -128,7 +128,7 @@ that ended on entry stay ended.
 
 A new token from the dropped candidate is cleaned up only under the rule below.
 
-**Store-unavailable** follows any `writer_terminal` or `not_started/writer_unavailable` (333.26), whether from a stage or a load, and including at `start()`.
+**Store-unavailable** follows any `writer_terminal` or `writer_unavailable` result (333.26; V333-40), applied before any retry or lease handling, whether from a stage or a load, and including at `start()`.
 Every leasable role gets `ended(g)` and is `uncertain`; no further lease is granted. Callbacks and management calls refuse `store_failed`, and leases refuse
 `grant_unavailable`. No provider request is sent. Held tokens are erased without a revoke, and attempts and held units are dropped. No loaded credential is released, and no audit fact is emitted for the unit.
 
@@ -140,7 +140,7 @@ no stored grant record holds it. It is never revoked after `load_failed`, while 
 is `credential_unreadable`.
 
 **Audit** (l.349; PR body §2): one `AuditFact` only after a management unit returns a clean `committed`. There is
-none for `stale`, `denied`, `not_started`, `rolled_back` or `writer_terminal` (333.23), or for refused work.
+none for `stale`, `denied`, `not_started`, `rolled_back`, `writer_unavailable` or `writer_terminal` (333.23), or for refused work.
 
 ## 4. Setup and credential changes (333.22)
 
@@ -182,7 +182,7 @@ nothing. As a defence on load, a grant whose `client_id` differs from the stored
 ## 5. Load and validation
 
 At `start()`:
-- a load that returns `writer_terminal` means store-unavailable (§3);
+- a load that returns `writer_unavailable` or `writer_terminal` means store-unavailable (§3);
 - a `load_failed` leaves every role `uncertain` and is retried, and is never read as a missing slot;
 - otherwise every loaded grant is `uncertain` (no lease) until it is classified.
 
@@ -215,7 +215,7 @@ Every refresh in this revision is an ordinary refresh; 333.22 removed the rotati
 1. **Marker.** Stage `04` at g, guarded by the exact current `02` bytes.
    - `not_started` or `rolled_back` write nothing: g is unchanged and stays leasable, and `maintain` retries.
    - `stale` → reconcile (§3).
-   - `writer_terminal` → §3. On disk the slot is then `02`@g if the marker did not commit
+   - `writer_unavailable` or `writer_terminal` → §3. On disk the slot is then `02`@g if the marker did not commit
      (validated normally after a restart) or `04`@g if it did (never sent, V11).
 2. **Send** the URL-encoded refresh token once (D4), only after the marker committed. A `04` found on load is never
    sent (records file).
@@ -276,7 +276,7 @@ linked login is shown, and the identity and session checks apply.
 - `stale`, `not_started` and `rolled_back` refuse `store_failed`, and `denied` refuses `denied`. All four clean up
   the new token under the rule in §3; `stale` also reconciles. A revocation seen at step 10 means zero exchange; one
   first seen by the unit means zero credential writes and cleanup of the exchanged token (333.25).
-- `writer_terminal` refuses `store_failed`, emits no audit and sends no revoke. A restart reads back whatever
+- `writer_unavailable` and `writer_terminal` refuse `store_failed`, emit no audit and send no revoke. A restart reads back whatever
   committed.
 
 ## 8. Disconnect
@@ -293,7 +293,7 @@ linked login is shown, and the identity and session checks apply.
 - **`denied`, `not_started` or `rolled_back`.** Nothing is written and nothing revoked, and g stays ended. The
   unchanged `02` refreshes for g + 1, under the §3 reconciliation rule for an ended `02`.
 - **`stale`.** Nothing is revoked, and the slot is reconciled by its actual postimage (§3).
-- **`writer_terminal`.** No revoke and no audit. After a restart the role is `absent` if the unit committed,
+- **`writer_unavailable` or `writer_terminal`.** No revoke and no audit. After a restart the role is `absent` if the unit committed,
   otherwise as loaded.
 - **Stop after the commit, before the revoke.** This installation sent no revoke request; whether Twitch still
   accepts the token is unknown. D3 says a token "can" become invalid.
