@@ -353,7 +353,7 @@ if(SUBATHON_BUILD_REFERENCE_RULE_TESTS)
 endif()
 
 if(SUBATHON_BUILD_APP_ACCESS_TESTS)
-    # #996 tests stage: opt-in until its implementation enrols the suite in CI.
+    # API-037 (#996) access-inability suites; selected by the qt CI job.
     subathon_add_qt_suite(server_application_access_inability_acceptance
         NAME app-access SOURCES application_access_inability_tests.cpp
         LIBRARIES subathon_reference_application
