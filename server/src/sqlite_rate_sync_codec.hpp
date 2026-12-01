@@ -8,7 +8,13 @@
 #include <subathon/server/sqlite_rate_overrides.hpp>
 
 #include <QByteArray>
+#include <cstdint>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
 
 namespace subathon::server {
 class RateSyncCodecNotImplemented final : public std::logic_error {
