@@ -29,11 +29,16 @@ struct Item {
 // only, not frame-header wire bytes, and pending output never drains.
 struct FakeNative final : host::NativeAdmission {
     std::vector<Item> items;
+    std::vector<std::string> attempts; // every step's payload, refused ones included
     std::uint64_t pending = 0, bound = 1048590;
     unsigned refuse_next = 0; // the next n steps refuse
-    FakeNative() { items.reserve(64); }
+    FakeNative() {
+        items.reserve(64);
+        attempts.reserve(64);
+    }
     bool admit(host::OutputKind k, std::span<const std::byte> c,
                std::span<const std::byte> b) noexcept override {
+        attempts.push_back(text(b));
         if (refuse_next) {
             --refuse_next;
             return false;
@@ -157,6 +162,11 @@ struct ORig : Rig {
         resolved(n);
         require(script->ref.has_value(), "Ordered command yields its ConnectionRef");
         return *script->ref;
+    }
+    // One IO fence section.
+    host::OrderedStep step(const host::PeerLease &p) {
+        return transport->on_io(
+            [&] { return success(transport->ingress->ordered_step(p, native), "IO step"); });
     }
     // One IO turn: fence sections until one admits nothing.
     std::vector<host::OrderedStep> turn(const host::PeerLease &p) {

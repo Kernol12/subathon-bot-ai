@@ -1,10 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // API-040 tests stage PR1 (#1020): ordering, push leases and budgets, rows OC01-OC15,
-// OC54, OC64 and OC72 of PR #1037. "P" is an ordered peer, "U" an unordered one.
+// OC54 and OC72 of PR #1037; OC64 moved to PR2 (advisor 1020.12). "P" is an
+// ordered peer, "U" an unordered one.
 #include "fixture.hpp"
 
 using namespace api040;
+// Test-only allocation observer (V040P1-7, advisor 1020.12), in this binary only.
+// Thread-local; armed only around one refused push. Counts allocations of at least
+// `threshold` bytes made on the armed thread.
+namespace alloc_probe {
+thread_local bool armed = false;
+thread_local std::size_t threshold = 0, hits = 0;
+} // namespace alloc_probe
+void *operator new(std::size_t n) {
+    if (alloc_probe::armed && n >= alloc_probe::threshold)
+        ++alloc_probe::hits;
+    if (void *p = std::malloc(n ? n : 1))
+        return p;
+    throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
 namespace {
+// Allocations of at least n bytes on this thread while f runs. A deliberate n-byte
+// allocation in the same window is the positive control and must be counted.
+template <class F> std::size_t large_allocations(std::size_t n, F f) {
+    alloc_probe::threshold = n;
+    alloc_probe::hits = 0;
+    alloc_probe::armed = true;
+    ::operator delete(::operator new(n));
+    const auto control = alloc_probe::hits;
+    f();
+    const auto hits = alloc_probe::hits - control;
+    alloc_probe::armed = false;
+    require(control == 1, "Allocation observer counts the positive control");
+    return hits;
+}
 void require_items(const ORig &r, std::vector<Item> expected, const char *where) {
     require(r.native.items == expected, where);
 }
@@ -19,13 +50,20 @@ class Api040Tests final : public QObject {
             ORig r;
             r.start();
             auto u = r.peer();
+            r.transport->retain_replies = true;
             r.submit_all(u, {"1", "2"});
             r.resolved(2);
-            require(QTest::qWaitFor([&] { return r.transport->takes == 2; }, wait_ms),
+            require(QTest::qWaitFor([&] { return r.transport->handoffs == 2; }, wait_ms),
                     "Both correlated replies by v1 handoff");
-            std::vector<std::string> seen;
-            for (int i = 0; i < 2; ++i)
-                seen.push_back(text(r.transport->correlations[i]));
+            auto seen = r.transport->on_io([&] { // the second lease is taken first
+                std::vector<std::string> out;
+                for (int i : {1, 0}) {
+                    out.push_back(
+                        text(success(r.transport->replies[i]->take(), "Take").correlation));
+                    r.transport->replies[i].reset();
+                }
+                return out;
+            });
             std::sort(seen.begin(), seen.end());
             require(seen == std::vector<std::string>{"1", "2"}, "Each correlation once");
             r.disconnect(u);
@@ -85,6 +123,8 @@ class Api040Tests final : public QObject {
                     host::Failure::wrong_thread, "Off owner: wrong_thread");
             auto c = r.peer();
             r.disconnect(c);
+            failure(r.transport->ingress->mark_ordered(c, r.wake_binding()),
+                    host::Failure::wrong_thread, "wrong_thread precedes disconnected");
             failure(r.mark(c), host::Failure::disconnected, "Closed peer: disconnected");
             success(r.mark(m), "Mark M before stop");
             r.submit_all(p, {"1"});
@@ -107,8 +147,18 @@ class Api040Tests final : public QObject {
             r.start();
             auto p = r.peer();
             success(r.mark(p), "Mark P");
+            std::vector<Item> at_s; // native admission by one IO turn at S's entry
+            r.script->on['S'] = [&](host::CommandHandle &h) {
+                r.turn(p);
+                at_s = r.native.items;
+                admitted(
+                    h.forward([](auto c) { return read_installation(c); },
+                              [&](auto) { success(r.script->active->finish(reply("S")), "S"); }));
+            };
             r.submit_all(p, {"H", "S"});
             r.resolved(2);
+            require(at_s == std::vector<Item>{reply_item("H")},
+                    "H's reply in the FIFO at S's entry");
             r.turn(p);
             require_items(r, {reply_item("H"), reply_item("S")}, "H's reply on the wire first");
             const auto entered = r.log->matching(K::command_entered);
@@ -241,6 +291,12 @@ class Api040Tests final : public QObject {
             const auto steps = r.turn(p);
             require_items(r, {push_item("M")}, "No latch from the foreign call");
             require(steps.back().kind == Kind::idle, "P open");
+            success(ref.push(reply("N")), "Push N");
+            r.native.refuse_next = 1;
+            require_missed(r.turn(p), "Refused head latches P");
+            failure(r.transport->on_io([&] { return ref.push(reply("X")); }),
+                    host::Failure::wrong_thread, "wrong_thread precedes disconnected");
+            failure(ref.push(reply("Y")), host::Failure::disconnected, "Latched: disconnected");
             r.stop();
         });
     }
@@ -261,24 +317,27 @@ class Api040Tests final : public QObject {
             r.stop();
         });
     }
-    // Reduced literal limits (base §4) per budget, independent of the declared
-    // overhead o >= 0 that §1.5 charges with each lease's bytes. Assumption: each
-    // push before the refused one fits (bytes: none; capacity: 4 + o <= 7; slots:
-    // 1 + o well under 1048576). Payloads have capacity == size (exact()).
+    // Reduced literal limits (base §4). Declared charge (boundary l.200-201, advisor
+    // 1020.12): payload capacity C (exact(): C == size) against response_capacity, plus
+    // one 128-byte metadata slot not charged to response_capacity. bytes:
+    // response_bytes 4096, a 4097-byte push. capacity: response_capacity 8192, two
+    // 4096-byte pushes fit, a third does not. slots: response_slots 2, a third lease.
+    // Assumption: a conforming host makes no unrelated allocation of at least the
+    // payload size on the refusing thread inside push.
     void OC13_push_budget_refusals_data() {
         QTest::addColumn<int>("budget");
-        QTest::newRow("bytes") << 0;    // response_bytes 4: 5 bytes > 4
-        QTest::newRow("capacity") << 1; // response_capacity 7: 2 x 4 bytes > 7
-        QTest::newRow("slots") << 2;    // response_slots 2: a 3rd lease
+        QTest::newRow("bytes") << 0;
+        QTest::newRow("capacity") << 1;
+        QTest::newRow("slots") << 2;
     }
     void OC13_push_budget_refusals() {
         QFETCH(int, budget);
         scenario([&] {
             ORig r([&](host::Options &o) {
-                if (budget == 0)
-                    o.limits.response_bytes = 4;
+                if (budget < 2)
+                    o.limits.response_bytes = 4096;
                 if (budget == 1)
-                    o.limits.response_bytes = o.limits.response_capacity = 7;
+                    o.limits.response_capacity = 8192;
                 if (budget == 2)
                     o.limits.response_slots = 2;
             });
@@ -286,13 +345,23 @@ class Api040Tests final : public QObject {
             auto p = r.peer();
             success(r.mark(p), "Mark P");
             auto ref = r.ref_of(p);
-            const char *fits[] = {"", "1234", "1"};
-            const char *refused[] = {"12345", "1234", "1"};
-            for (int i = 0; i < budget; ++i)
-                success(ref.push(exact(fits[budget])), "Earlier push fits (assumption)");
+            for (int i = 0; budget && i < 2; ++i) {
+                const auto before = r.instance->inspect().response;
+                success(ref.push(exact(std::string(4096, 'c'))), "Earlier push fits");
+                const auto after = r.instance->inspect().response;
+                require(after.capacity == before.capacity + 4096 &&
+                            after.copies == before.copies + 1 &&
+                            after.metadata == before.metadata + 128,
+                        "Declared charge: C 4096, one slot, metadata 128");
+            }
+            auto payload = exact(std::string(budget == 0 ? 4097 : 4096, 'r'));
+            const auto size = payload.bytes.size();
             const auto before = r.instance->inspect().response;
-            failure(ref.push(exact(refused[budget])), host::Failure::resource_limit,
-                    "Over budget: resource_limit");
+            std::optional<host::Result<host::Admitted>> refused;
+            const auto copies =
+                large_allocations(size, [&] { refused = ref.push(std::move(payload)); });
+            failure(*refused, host::Failure::resource_limit, "Over budget: resource_limit");
+            require(copies == 0, "No payload materialized before the refusal");
             const auto after = r.instance->inspect().response;
             require(after.capacity == before.capacity && after.copies == before.copies &&
                         after.metadata == before.metadata,
@@ -319,7 +388,8 @@ class Api040Tests final : public QObject {
             auto ref = r.ref_of(p);
             r.elapsed->now = 1000000000; // t = 1000 ms
             success(ref.push(reply("M")), "Push M at t");
-            success(ref.push(reply("M2")), "Push M2 at t");
+            r.elapsed->now = 2000000000; // M2 at t+1000 ms stays eligible past M's deadline
+            success(ref.push(reply("M2")), "Push M2 at t+1000 ms");
             r.elapsed->now = 1000000000 + at * 1000000;
             const auto steps = r.turn(p);
             if (admitted) {
@@ -327,7 +397,9 @@ class Api040Tests final : public QObject {
                 require(steps.back().kind == Kind::idle, "P open");
             } else {
                 require_missed(steps, "Equality expires: missed");
-                require(r.native.items.empty(), "M2 discarded: nothing later admitted");
+                require(r.native.items.empty(), "Eligible M2 discarded: nothing later admitted");
+                require(r.step(p).kind == Kind::closed && r.native.items.empty(),
+                        "A later step admits nothing");
                 require_released(r, "Both charges released");
             }
             r.stop();
@@ -344,7 +416,10 @@ class Api040Tests final : public QObject {
                 success(ref.push(reply(m)), "Push");
             r.native.refuse_next = 1;
             require_missed(r.turn(p), "Refused head: missed and the ordered Close");
-            require(r.native.items.empty(), "M2 and M3 discarded");
+            require(r.native.attempts == std::vector<std::string>{"M1"} && r.native.items.empty(),
+                    "Only M1 attempted; M2 and M3 discarded");
+            require(r.step(p).kind == Kind::closed && r.native.attempts.size() == 1,
+                    "A later step attempts nothing");
             require_released(r, "Each charge released once");
             r.stop();
         });
@@ -365,42 +440,22 @@ class Api040Tests final : public QObject {
             r.stop();
         });
     }
-    void OC64_retiring_reserve_still_counted() {
-        scenario([] {
-            ORig r([](host::Options &o) { o.limits.peers = 2; });
-            r.start();
-            auto a = r.peer();
-            auto b = r.peer();
-            success(r.mark(a), "Mark A");
-            success(r.mark(b), "Mark B");
-            std::optional<host::PeerLease> c;
-            const auto refused = r.transport->on_io([&] { // Qt idle: A's cleanup waits
-                r.transport->ingress->disconnected(a);
-                c.emplace(success(r.transport->ingress->connected(), "C takes A's base slot"));
-                return r.transport->ingress->mark_ordered(*c, r.wake_binding());
-            });
-            failure(refused, host::Failure::resource_limit, "C mark: A reserve still counted");
-            require(r.instance->inspect().diagnostic_reserves == 2, "A's reserve still counted");
-            require(QTest::qWaitFor([&] { return r.instance->inspect().diagnostic_reserves == 1; },
-                                    wait_ms),
-                    "A's owner cleanup returns its reserve");
-            r.disconnect(*c);
-            auto d = r.peer();
-            success(r.mark(d), "A new mark succeeds");
-            r.stop();
-        });
-    }
     void OC72_pushes_occupy_shared_pool_data() {
         QTest::addColumn<bool>("ordered");
-        QTest::newRow("ordered") << true;
-        QTest::newRow("unordered_control") << false; // baseline-passing HL01 control
+        QTest::addColumn<bool>("response");
+        QTest::newRow("ordered") << true << false;
+        QTest::newRow("unordered_control") << false << false; // baseline-passing HL01 control
+        QTest::newRow("response") << true << true; // response_slots 2, association headroom
     }
     void OC72_pushes_occupy_shared_pool() {
         QFETCH(bool, ordered);
+        QFETCH(bool, response);
         scenario([&] {
-            ORig r([](host::Options &o) {
-                o.limits.associations = 2;
-                o.limits.per_peer = 2;
+            ORig r([&](host::Options &o) {
+                if (response)
+                    o.limits.response_slots = 2;
+                else
+                    o.limits.associations = o.limits.per_peer = 2;
             });
             r.start();
             auto u = r.peer();
@@ -417,8 +472,32 @@ class Api040Tests final : public QObject {
             }
             success(r.mark(p), "Mark P");
             auto ref = r.ref_of(p);
-            success(ref.push(reply("M1")), "M1");
-            success(ref.push(reply("M2")), "M2");
+            success(ref.push(exact("M1")), "M1");
+            success(ref.push(exact("M2")), "M2");
+            if (response) {
+                std::optional<host::Result<host::Admitted>> u_reply;
+                r.script->on['U'] = [&](auto &h) { u_reply = h.finish(reply("U")); };
+                success(r.submit(u, "U"), "U admitted: association headroom");
+                r.resolved(2);
+                failure(*u_reply, host::Failure::resource_limit,
+                        "Pushes occupy the shared response slots");
+                require(r.step(p).kind == Kind::admitted, "IO admits M1 only");
+                require(QTest::qWaitFor(
+                            [&] {
+                                const auto s = r.instance->inspect();
+                                return s.associations == 1 && s.response.copies == 1 &&
+                                       s.response.capacity == 2;
+                            },
+                            wait_ms),
+                        "M1's charge clears; pending M2 stays charged");
+                require(r.step(p).kind == Kind::admitted, "IO admits M2");
+                require_released(r, "Admission releases M2's charges");
+                success(r.submit(u, "V"), "U's next request");
+                r.resolved(3);
+                require(QTest::qWaitFor([&] { return r.transport->takes == 1; }, wait_ms),
+                        "U's reply fits after release");
+                return r.stop();
+            }
             failure(r.submit(u, "1"), host::Failure::resource_limit,
                     "Pushes occupy the shared pool");
             r.turn(p);

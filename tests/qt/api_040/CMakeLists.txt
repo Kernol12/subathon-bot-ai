@@ -20,7 +20,8 @@ set(api_040_cases ${api_040_controls}
     OC13_push_budget_refusals:capacity OC13_push_budget_refusals:slots
     OC14_push_handoff_deadline:4999 OC14_push_handoff_deadline:5000
     OC15_native_refusal_latches_missed OC54_reserve_fault_refuses_mark
-    OC64_retiring_reserve_still_counted OC72_pushes_occupy_shared_pool:ordered)
+    OC72_pushes_occupy_shared_pool:ordered
+    OC72_pushes_occupy_shared_pool:response)
 foreach(api_040_case IN LISTS api_040_cases)
     set(api_040_labels "api-040;acceptance;qt;server")
     if(NOT api_040_case IN_LIST api_040_controls)
