@@ -1,10 +1,10 @@
-# WebSocket synchronization — v1, revision 6
+# WebSocket synchronization — v1, revision 7
 
 CONTRACT-007 ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)), Tier A,
 contract stage. Identity `subathon.ws-sync.v1`; selected protocol `ws.v1`. Authority:
 specification v0.45 API-01/02/03, §2 (live updates, snapshots, Drogon/Qt bridge),
 §10 (execution-time rights, immediate revocation), §11 (read-only overlays). Revision
-6 is Codex fix round 2 (V159C-1, -6…-9) on I159C-1…16, V159C-1…6 and 159.1–159.12.
+7 is Codex fix round 3 (V159C-10…12, decision 159.13) on all earlier findings.
 It supplies no schema, implementation, running endpoint, topic or capability.
 
 Imports (file:line at main `63b210a0`), unchanged unless marked:
@@ -130,7 +130,7 @@ then `welcome`. Client messages run in received order (H3), so a `subscribe` sen
 after `hello` runs after `welcome`. A second `hello` closes 4400.
 
 **Sequence.** Each subscription has its own `seq`. On the wire its first message is
-`1` and each later one adds exactly 1, with no gap or repeat; §5 fences keep this.
+`1` and each later one adds exactly 1, with no gap or repeat.
 A new subscription, also one with a SubscriptionId reused after `ended`, starts at
 `1`. A message that would take `seq` 18446744073709551615 is replaced by `ended`
 resource_limit with that `seq`.
@@ -148,64 +148,62 @@ Server messages of one connection go from the queue to IO as push leases (H1)
 through one FIFO (H2), and on the wire in that order. Terminal requests are not
 leases; they travel by the fence (§5).
 
-**Snapshot reasons.** `subscribed`, `resync`, `authority_changed` (§5), `stream_reset`.
+**Snapshot reasons.** `subscribed`, `resync`, `stream_reset`.
 
 **Gaps and reconnects.** On a `seq` other than last plus 1, or an unusable update,
-the client discards that subscription's state and sends `resync`; a `snapshot`
-always replaces state. No replay or cursor: reconnecting means a new snapshot
-(spec l.65); an extra `subscribe` member such as a cursor closes 4400.
+the client discards that subscription's state, sends `resync` and ignores its
+updates until the next `snapshot`, which always replaces state. No replay or
+cursor: reconnecting means a new snapshot (spec l.65); an extra `subscribe` member
+such as a cursor closes 4400.
 
 ## 5. Admission fence, authorization and revocation
 
 **Admission fence (H6).** Each connection has a fence shared by queue and IO,
 changed only in short, mutually exclusive, nonblocking sections that never wait on
-the network or SQL. It holds a terminal latch (cause, optional diagnostic, output
-deadline) and per subscription a `generation`, the last admitted `seq` and an
-optional output mark and deadline. A subscription lease carries subscription,
-generation and `seq`; IO admits it (`try_send`, record `seq`) only if the latch is
-open, the generation is current and `seq` is the last admitted plus 1. A connection
-lease (`welcome`) is admitted only while the latch is open. A terminal request is a
-latch set by the queue or IO, which wakes IO (H6). A lease refused by these checks
-is dropped silently, even with its IO callback in flight: no 4413, no wire output.
+the network or SQL. It holds a terminal latch (cause, optional diagnostic) and a
+cutoff D, absent until an authority fence sets it. IO admits a lease (`try_send`)
+only while the latch is open; a subscription lease must also carry the next `seq`.
+A terminal request is a latch set by the queue or IO, which wakes IO (H6), not a
+lease. A lease refused by the fence is dropped silently, even with its IO callback
+in flight: no 4413, no wire output.
 
-**Output deadline (H7).** A fence step that bounds earlier output records an
-absolute deadline D = step + 1000 ms in the host elapsed domain (host l.163).
-Superseded output is all application output admitted before a revocation step, or
-for a downgrade the output up to the mark that step records. IO checks D before
-each handoff of bytes to the kernel and on a wake at D, so a delayed turn hands no
-superseded byte after D. At D, unless all superseded output has left the kernel
-send queue, IO discards all unsent application output, then hands the latched Close
-from the control reserve only if no frame is partly written and the kernel send
-queue is known empty; otherwise it tears down abortively, discarding that queue,
-with no Close. After D the native Close deadline only awaits the peer's reply.
+**Authority fence (159.10, 159.13).** In the queue turn that observes a commit
+that makes a connection's session not current (revocation, expiry, §5 below) or
+reduces a read permission of one of its subscriptions, one fence section latches
+the cause if none is latched, so a Close starts or is kept, and sets D =
+min(D, step + 1000 ms) in the host elapsed domain (host l.163). D only moves
+earlier. The Close code follows the terminal-cause precedence (§7), never D. A
+started Close is never sent twice. Nothing is built for the connection after it.
+
+**Cutoff at D (H7).** No application byte is handed to the kernel at or after D,
+even if IO pauses after its time check. When IO runs at or after D it discards all
+unsent application output, keeping a started Close. It then hands the Close (the
+started one, or the latched cause's) from the control reserve, unless the kernel
+already has it; if a frame is partly handed to the kernel, it force-closes instead. Bytes the kernel accepted before D
+may still drain, also while IO is starved (host §5 gives no scheduling guarantee);
+nothing is handed over after D. The native Close deadline then awaits the reply.
 
 - **Current at production.** Session and read permission are resolved in the turn
   building each `snapshot`, `update` or `ended`; nothing earlier grants anything.
 - **Revocation step.** In the queue turn that observes a commit which revokes a
   session, disables an account, changes a session, account or installation epoch,
   or rotates a token, the queue checks every connection whose record refs match the
-  affected installation, account or session. For each one that no longer resolves
-  it latches cause 4401 with D and builds nothing more. IO starts Close 4401 on
-  its first turn, behind admitted output, with no `error`. Wire: superseded output,
-  then Close 4401, all by D; otherwise the H7 cut at D.
+  affected installation, account or session. Each one that no longer resolves gets
+  an authority fence with cause 4401 and no `error`; IO starts Close 4401 on its
+  first turn, behind admitted output.
 - **Session expiry.** The queue arms a wake (H5) for the session's expiry, as a
   hint only: the elapsed domain is not session time (host l.168–170). On wake it
-  re-resolves with the trusted session clock (session-clock l.206): expired → the
-  revocation step's latch with D and Close 4401; not yet expired → re-arm; clock
-  unavailable → the same with 4503. No ws.v1 operation requires fresh authentication.
-- **Permission reduced.** In the turn observing a commit that narrows or removes a
-  read permission, one fence section bumps that subscription's generation, reads
-  its last admitted `seq` k (revoking unadmitted leases) and records the output mark
-  and D. The queue builds `snapshot` `authority_changed` (still permitted) or
-  `ended` not_authorized at `seq` k+1. Only superseded output is bound: the
-  replacement and other subscriptions are admitted normally behind it. At D, if
-  superseded output has not left the kernel send queue, IO latches 4413 and the H7
-  cut applies; the client re-snapshots under its new permissions (Q3).
-- **Exposure bound (159.8, 159.10, 159.12).** No superseded frame is built or
-  admitted after the step, and none is handed to the kernel after D. It holds only
-  earlier state (session-resolution l.246–247): at most 1048590 bytes (§7), for at
-  most 1000 ms from the step. The 5000 ms handoff and native Close deadlines never
-  extend it.
+  re-resolves with the trusted session clock (session-clock l.206): expired → an
+  authority fence with 4401; not yet expired → re-arm; clock unavailable → an
+  authority fence with 4503. No ws.v1 operation requires fresh authentication.
+- **Permission reduced.** A commit that narrows or removes a subscriber's read
+  permission gives the connection an authority fence with cause 4413 (159.13). The
+  client reconnects and re-snapshots under its new permissions (Q3).
+- **Exposure bound (159.8, 159.10, 159.13).** No frame is built or admitted after an
+  authority fence, and none is handed to the kernel after D, at most 1000 ms after
+  the earliest fence step. Output admitted before it holds only earlier state
+  (session-resolution l.246–247), at most 1048590 bytes (§7). The 5000 ms handoff
+  and native Close deadlines never extend D.
 - **Projection classes.** Per subscriber from current authority, never a superset.
 - **No disclosure in failures.** `ended` and `error` carry only the codes of §6.
   `not_authorized` does not tell denied, nonexistent or revoked apart (wire l.263,
@@ -241,7 +239,7 @@ profile l.102–107); the reason is the word shown, or empty:
 | 4401 | `not_authorized` | Session not current (§5) |
 | 4408 | empty | No `hello` within 5000 ms |
 | 4409 | `incompatible_version` | No mutual version |
-| 4413 | `resource_limit` | A current lease missed native admission; association budget full; superseded output pending at a downgrade's D (§5) |
+| 4413 | `resource_limit` | A current lease missed native admission; association budget full; read permission reduced (§5, 159.13) |
 | 4422 | `unsupported_capability` | Required capability not enabled |
 | 4503 | `unavailable` | Session supplier or trusted clock unavailable, or ingress-policy revision changed |
 
@@ -250,7 +248,7 @@ profile l.102–107); the reason is the word shown, or empty:
 of ours after transport failure); stop (1001); a requested close; 4413.
 
 **Slow subscribers (bound).** Commits never wait for a subscriber. A current lease
-(open latch, current generation) must reach native admission within: at most 8
+(open latch) must reach native admission within: at most 8
 push leases and client commands outstanding per connection, 128 associations and
 8388608 lease bytes in total (H4), 1048590 pending output bytes per connection
 (native profile l.149), and the 5000 ms handoff deadline (host l.152). If a current
@@ -268,10 +266,12 @@ client command, destroys every record and latches every fence with 1001. IO star
 Close 1001 in its first turn and by 3500 ms after the fence, so the 1000 ms Close
 deadline ends 500 ms before the 5000 ms stop deadline force-closes remaining peers.
 
-**Client reaction.** Backoff after 1001, 4408, 4413, 4503 or loss; 4409 and 4422
-need the user. After 4401 a desktop client, which sees HTTP status, tries one fresh
+**Client reaction.** Backoff after 1001, 4408, 4413, 4503 or loss: first retry after
+1000 ms, doubling to at most 60000 ms, reset after a `welcome`. 4409 and 4422 need
+the user. After 4401 a desktop client, which sees HTTP status, tries one fresh
 Upgrade: 401 or 403 needs the user, 503 backs off. A browser cannot ([WHATWG](https://websockets.spec.whatwg.org/#feedback-from-the-protocol));
-after 4401 or a failed Upgrade it asks the B1 route once: unauthenticated → sign-in.
+after 4401 or a failed Upgrade it asks the B1 route once: unauthenticated → sign-in;
+session still current → reconnect with backoff.
 
 ## 8. Preconditions owned elsewhere (they block only #159's implementation stage)
 
@@ -283,7 +283,7 @@ after 4401 or a failed Upgrade it asks the B1 route once: unauthenticated → si
 | H4 | Push leases charged against the 128 associations, 8 per connection and 8388608 lease bytes | #1020 |
 | H5 | A queue wake facility for the expiry hint of §5 | #1020 |
 | H6 | The per-connection admission fence of §5, shared by queue and IO, whose changes wake IO | #1020 |
-| H7 | The §5 output deadline at the kernel handoff: absolute D checks, discard of unsent output, an observation of an empty kernel send queue (unknown counts as not empty) and abortive teardown discarding that queue | #1020 |
+| H7 | The §5 cutoff at the actual kernel handoff: no application byte accepted by the kernel at or after D, even if IO pauses after its time check; discard of unsent output keeping a started Close; Close from the control reserve or force-close | #1020 |
 | F1 | Foundation §6 statuses for `/ws/v1`, or its revised ones | #1021 |
 | F2 | Projection of Cookie, Authorization, Origin and `X-Subathon-CSRF` at `/ws/v1` through an owned session-transport ingress source with its own budget | #1021 |
 | F3 | At `/ws/v1` an extension offer is declined, not refused: the response omits `Sec-WebSocket-Extensions` (RFC 6455 §9.1); today l.1022–1023 refuse it. Whether browsers send one is unverified; ws.v1 depends on neither | #1021 |
@@ -293,5 +293,5 @@ after 4401 or a failed Upgrade it asks the B1 route once: unauthenticated → si
 ## 9. Examples and follow-ups
 
 Examples S01–S28 are in the PR #1019 body (`docs/AGENT_WORKFLOW.md` "Contracts").
-Decisions 159.1–159.12 are applied. Follow-ups: `schemas/websocket/v1/`; API-001/003/016
+Decisions 159.1–159.13 are applied (159.13 revises 159.12). Follow-ups: `schemas/websocket/v1/`; API-001/003/016
 test-first gates. Nothing is implemented, run or verified. Full release scope remains.
