@@ -188,6 +188,8 @@ struct FakeStore final : GrantStore {
     FakeAuthority &authority;
     std::map<Slot, Bytes> values;
     std::vector<Staged> staged;
+    // C333-STAGE row: a committed unit whose outcome carries no decision.
+    bool drop_decision = false;
     StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
                        const std::optional<UnitAuthority> &unit) override {
         Staged s;
@@ -212,6 +214,8 @@ struct FakeStore final : GrantStore {
         if (s.outcome.result == StageResult::committed)
             for (const auto &[slot, bytes] : s.writes)
                 values[slot] = bytes;
+        if (drop_decision)
+            s.outcome.decision.reset();
         staged.push_back(s);
         return {s.outcome.result, s.outcome.decision};
     }

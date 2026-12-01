@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TWITCH-001 PR1: guidance, first setup and the authorize URL (PR #960 ex. 1, 2, 6, 7, the
-// C333-REG and R333-P3 rows; state §§3-4, §7; PR §3). Intended red until the implementation.
-// Ex. 3-5 are PR2 rows (800-line cap).
+// TWITCH-001 PR1: first setup and the authorize URL (PR #960 ex. 2 and 6, the
+// C333-REG, R333-P3, C333-CB and C333-STAGE rows; state §§3-4, §7; PR §3). Intended red.
+// Ex. 1, 3, 4, 5 and 7 are PR2 rows (800-line cap).
 #include "fixture.hpp"
 #include <QByteArray>
 
 using namespace twitch_test;
 
 namespace {
-// submit_application takes no setup context, so the configured callback URL reaches the
-// service through guidance(context) (open reading Q-CB in the PR body; state §4 Callback URL).
-void configure_callback(Harness &h) { (void)h.auth->guidance(context()); }
 // A clean client-credentials probe of the submitted pair (state §4 Probe).
 void script_probe(Harness &h, std::string_view scopes = "[]",
                   std::string_view client_id = "\"cid-A\"") {
@@ -22,9 +19,10 @@ void script_probe(Harness &h, std::string_view scopes = "[]",
                        {"user_id", "null"},
                        {"expires_in", "5011271"}}));
 }
-Outcome<ApplicationGuidance> submit(Harness &h, std::string_view client_id = "cid-A",
-                                    std::string_view secret = "sec-1") {
-    return h.auth->submit_application(binding(), client_id, bytes_of(secret));
+// submit_application(S1, cid-A, sec-1) with the given setup context (C333-CB).
+Outcome<ApplicationGuidance> submit(Harness &h, bool with_callback = true) {
+    return h.auth->submit_application(binding(), "cid-A", bytes_of("sec-1"),
+                                      context(with_callback));
 }
 bool form_has_value(const Params &form, std::string_view value) {
     for (const auto &[key, v] : form)
@@ -56,25 +54,6 @@ std::string scope_of(Harness &h, GrantRole role) {
 class TwitchSetup : public QObject {
     Q_OBJECT
   private slots:
-    // Ex. 1 (l.486; state §4 Callback URL).
-    void EX01_guidance_echoes_callback() {
-        Harness h;
-        h.auth->start();
-        auto g = h.auth->guidance(context());
-        QCOMPARE(g.callback_url, std::optional<std::string>(callback_url));
-        QCOMPARE(g.state, ApplicationState::absent);
-        QVERIFY(!g.client_id);
-        QVERIFY(g.store_available);
-
-        Harness none;
-        none.auth->start();
-        QVERIFY(!none.auth->guidance(context(false)).callback_url);
-        script_probe(none);
-        QVERIFY(refused_with(submit(none), Refusal::callback_unconfigured));
-        QCOMPARE(none.http.seen.size(), 0u);
-        QCOMPARE(none.store.staged.size(), 0u);
-    }
-
     // Ex. 2 (l.486; D2, D3; V333-29): probe, one unit guarded as missing, audit (V333-39 part:
     // application_configured, not "confirmed").
     void EX02_first_setup_data() {
@@ -86,7 +65,6 @@ class TwitchSetup : public QObject {
         QFETCH(QString, scopes);
         Harness h;
         h.auth->start();
-        configure_callback(h);
         script_probe(h, scopes.toStdString());
         auto out = submit(h);
         auto *g = std::get_if<ApplicationGuidance>(&out);
@@ -131,11 +109,36 @@ class TwitchSetup : public QObject {
                 after.callback_url != std::optional<std::string>("sec-1"));
     }
 
+    // C333-CB: submit reads the callback from its own context, not one guidance() saw.
+    void CB01_submit_reads_its_own_context() {
+        Harness h;
+        h.auth->start();
+        QVERIFY(h.auth->guidance(context()).callback_url);
+        script_probe(h);
+        QVERIFY(refused_with(submit(h, false), Refusal::callback_unconfigured));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+    }
+
+    // C333-STAGE: a committed management unit without a decision is writer_terminal:
+    // store_failed, store-unavailable, no audit fact.
+    void STG01_committed_without_decision() {
+        Harness h;
+        h.auth->start();
+        script_probe(h);
+        h.store.drop_decision = true;
+        QVERIFY(refused_with(submit(h), Refusal::store_failed));
+        QCOMPARE(h.http.seen.size(), 2u);
+        QCOMPARE(h.store.staged.size(), 1u);
+        QCOMPARE(h.store.staged[0].outcome.result, StageResult::committed);
+        QCOMPARE(h.audit.facts.size(), 0u);
+        QVERIFY(!h.auth->guidance(context()).store_available);
+    }
+
     // Reading R333-P3 (advisor 333.29): the audit decision_ref is the in-unit decision's.
     void RP3_audit_decision_ref_from_unit() {
         Harness h;
         h.auth->start();
-        configure_callback(h);
         script_probe(h);
         QVERIFY(std::holds_alternative<ApplicationGuidance>(submit(h)));
         QVERIFY(h.authority.current_calls >= 1);
@@ -172,20 +175,6 @@ class TwitchSetup : public QObject {
         QCOMPARE(state,
                  raw.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
         QCOMPARE(h.http.seen.size(), 0u);
-    }
-
-    // Ex. 7 (333.16): no registered scope gives `scope=` present and empty; the begin proceeds.
-    void EX07_empty_scope_present() {
-        Harness h;
-        h.stored_application();
-        h.auth->start();
-        auto out = h.auth->begin_authorization(binding(), GrantRole::bot, AuthorizationIntent::link,
-                                               context());
-        auto *url = std::get_if<std::string>(&out);
-        QVERIFY(url);
-        const auto query = url->substr(url->find('?') + 1);
-        QVERIFY(("&" + query + "&").find("&scope=&") != std::string::npos);
-        QCOMPARE(param(decode_params(query), "scope"), std::optional<std::string>(""));
     }
 
     // Clarification C333-REG: per-role union over consumers; a consumer's call replaces its set.
