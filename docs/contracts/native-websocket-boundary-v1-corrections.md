@@ -1,6 +1,6 @@
 # Native WebSocket boundary v1: corrections for the host cutoff D
 
-#1023 (N1 and seams N-a…N-d), contract revision r2 (fix round 1), base main
+#1023 (N1 and seams N-a…N-d), contract revision r3 (fix round 2), base main
 `004e76aaf105f96ffd9681dee9595034fd434d50`. Continues the
 [native profile](native-websocket-profile-v1.md) and the
 [native boundary](native-websocket-boundary-v1.md); where a sentence there points
@@ -99,10 +99,13 @@ At the cutoff point and after it:
    (boundary l.400–402).
 4. **Continuing the Close.** A zero-byte refusal (would block) keeps the Close for
    the next writability. A partial write of it continues that same frame only; this
-   is not the partial frame of item 5. Expiry and failure win over continuing: at
-   any write check after the cutoff point where `close_permitted` is false (§C6),
-   no further Close byte is handed off and the profile aborts (§C2), whatever the
-   decision, as profile §4 l.162 requires.
+   is not the partial frame of item 5. Expiry and failure win over continuing:
+   while the Close is latched but not yet fully handed off, at any write check
+   after the cutoff point where `close_permitted` is false (§C6), no further Close
+   byte is handed off and the profile aborts (§C2), whatever the decision, as
+   profile §4 l.162 requires. In that state a deadline wake (timer tick or
+   `recheck_deadlines`) also makes a write check, so expiry there aborts too. After
+   full handoff, item 6 governs.
 5. **Partial frame at the cutoff point.** If any frame (application, Pong or Close,
    including the echo) is partly handed off at the cutoff point, the decision is
    `abort` and the profile closes abortively (§C2). This is the only abort for a
@@ -121,12 +124,13 @@ At the cutoff point and after it:
 The abort is the only RST the profile causes. On the connection's IO loop the
 profile sets `SO_LINGER {l_onoff = 1, l_linger = 0}` on the descriptor retained from
 its last native read or write of that connection, then calls the connection's
-`forceClose`. That single close path marks the connection closing and disables its
-IO; the one `::close()` is made by the SDK's native retirement of the socket
-(`handleClose` → retire the native socket → `Socket::closeNativeProfile`), after
-which the SDK calls `closed()`. That retirement may run inside the profile's own
-`forceClose` call, so after calling `forceClose` the profile uses no descriptor,
-observer or connection state. The profile never calls `::close()` itself. The
+`forceClose`. Under the deployed bounded SDK (host corrections-2 §1.17, §1.13),
+`forceClose` runs `shutdown` → `close`: the connection is marked closing and its IO
+disabled; the single `::close()` happens later, in `boundedRemove` →
+`closeNativeProfile` → native `closed()` from the IO scan, and the reset reaches the
+peer there. In the native-only SDK path, retirement and `closed()` may instead run
+inside the profile's own `forceClose` call. On either path, after calling
+`forceClose` the profile uses no descriptor, observer or connection state. The profile never calls `::close()` itself. The
 kernel then discards its unsent send queue and the peer observes a reset; bytes the
 peer had already received stay received. A failing `setsockopt`, or no retained
 descriptor yet, still leads to `forceClose`, and is recorded as an incomplete
@@ -197,13 +201,13 @@ Decisions the host returns (corrections-2 §1.17) and what the profile does:
 
 - **`write`:** the existing behaviour, including the profile's own expiry
   teardown. Before D this is unchanged.
-- **`close_only`:** §C1 items 1–4. If `close_permitted` is false, the profile
-  aborts instead (§C1 item 4), as it does for a missing body.
+- **`close_only`:** §C1 items 1–4. If `close_permitted` is false while the Close is
+  not yet fully handed off (including a Close partly handed off after the cutoff
+  point), the profile aborts instead (§C1 item 4), as it does for a missing body.
 - **`abort`:** §C2. At or after D this is also the decision when `close_requested`
   holds but `close_permitted` does not: no Close is handed off, the connection
   resets. The same applies when no Close is requested, none is handed off and none
-  is permitted, and, after the cutoff point, when the Close is partly handed off and
-  no longer permitted (§C1 item 4; the profile aborts even on `close_only`).
+  is permitted.
 - **`teardown`:** after the one Close is fully handed off (§C1 item 6). It is native
   teardown, never an abort: `SO_LINGER {1,0}` would discard the kernel send queue,
   which may still hold that Close, so the one frame ws.v1's exception allows would
@@ -262,4 +266,4 @@ point; frames are server frames (unmasked). 4401 is `0x1131`.
 | E12 | first valid peer Close, then a second Close | — | one `peer_close_received`; `first_peer_close` keeps the first |
 | E13 | peer Close with a one-byte body, or code 1005, or invalid UTF-8 reason | — | no notification; profile §2 protocol failure (1002 or 1007) |
 | E14 | no observer attached; D concept absent | — | every check behaves as `write`; today's wire, except §C5 admission |
-| E15 | after E1's cutoff, 1 of the 4 Close bytes handed; at the next check the Close deadline is reached (or the source fails) | `close_only` from the host | no further Close byte; abort (§C2); reset |
+| E15 | after E1's cutoff, 1 of the 4 Close bytes handed; the Close deadline is reached (or the source fails), observed at the next write check or deadline wake (timer tick or `recheck_deadlines`) | `close_only` from the host | no further Close byte; abort (§C2); reset |
