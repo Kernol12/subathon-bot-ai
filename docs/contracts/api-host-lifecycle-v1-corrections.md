@@ -114,8 +114,8 @@ exactly once.
 | `Admitted` | Appended to the FIFO; IO woken | none |
 | `wrong_thread` | Called off the Qt owner | none; no host access |
 | `invalid_completion` | Called from a running writer body (provisional state) | latches `missed` |
-| `stopping` | At or after the stop fence | already latched `stop` |
-| `disconnected` | Peer closed, latched or cleaned up | none (already terminal) |
+| `stopping` | At or after the stop fence; takes precedence over `disconnected` | none (stop fence passed) |
+| `disconnected` | Before the stop fence: peer closed, latched or cleaned up | none (already terminal) |
 | `resource_limit` | Any §1.5 budget refuses | latches `missed` |
 | `elapsed_unavailable` | Handoff deadline cannot be sampled or represented | latches `missed` |
 
@@ -190,7 +190,7 @@ Close and at most 2048 bytes, and is copied into the peer's reserve (§1.5).
 | `wrong_thread` | Off the Qt owner | none; no host access |
 | `invalid_options` | Invalid Close, diagnostic without Close, or nothing given | none |
 | `resource_limit` | Diagnostic over 2048 bytes | none |
-| `elapsed_unavailable` | D cannot be sampled or represented; Close given, latch open | Latch `requested` with its body, no diagnostic, no D; base §4 tears the peer down |
+| `elapsed_unavailable` | D cannot be sampled or represented; Close given, latch open | Latch `requested` with its body, no diagnostic, no D; IO starts the latched Close on its first turn after the wake; if IO itself cannot obtain time, it force-closes (base §4) |
 | `elapsed_unavailable` | D cannot be sampled or represented; no Close, or latch set | Latch `missed` if open (first cause wins); no D; base §4 tear-down |
 | `disconnected` | After the close notice or owner cleanup | none (inert) |
 
@@ -253,9 +253,11 @@ loop. At or after D, on that check or that wake, IO:
 - hands an already-started Close to the kernel at most once, and only from a frame
   boundary; it starts no second Close;
 - tears the connection down abortively if a frame was only partly handed to the
-  kernel: `SO_LINGER {l_onoff=1, l_linger=0}` on the connection's native socket,
-  then close, which resets the connection and discards unsent bytes in its kernel
-  send queue (1020.4). The native transport owns this step on the IO owner.
+  kernel: on the loop thread, `SO_LINGER {l_onoff=1, l_linger=0}` on the fd the
+  native transport retained from its last `read`/`write` (invalid after `closed()`),
+  then its single close path, `forceClose` → `closeNativeProfile`, never a second
+  `::close()`. This resets the connection and discards unsent bytes in its kernel
+  send queue (1020.4). The native transport owns this step.
 
 **Limitation.** Except under that abortive teardown, bytes the kernel accepted
 before D may still drain. A user-space
