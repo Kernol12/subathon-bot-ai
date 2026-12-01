@@ -125,6 +125,12 @@ void validate_identity(const core::ReceiptIdentity &identity, SqliteReceiptLimit
         !bounded(identity.opaque_id, limits.reference_bytes, true))
         invalid(SqliteReceiptInputError::invalid_identity);
 }
+// RULES-007 (#776) §3.3 (a): the reserved internal origin never enters through a connector or
+// intake write path. Lookups by identity stay open, so internal receipts read back.
+void refuse_reserved_origin(const core::ReceiptIdentity &identity) {
+    if (identity.origin.provider == reserved_internal_provider)
+        invalid(SqliteReceiptInputError::invalid_identity);
+}
 void validate_facts(const core::ReceiptFacts &facts, SqliteReceiptLimits limits) {
     const auto optional = [&](const std::optional<std::string> &value) {
         return !value || bounded(*value, limits.value_bytes);
@@ -342,6 +348,7 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
     core::ReceiptId create(const core::ReceiptIdentity &identity, const core::ReceiptFacts &facts,
                            const core::ReceiptArrival &arrival) override {
         validate_identity(identity, limits_);
+        refuse_reserved_origin(identity);
         validate_facts(facts, limits_);
         validate_arrival(arrival, limits_);
         check_owner(owner_);
@@ -815,6 +822,7 @@ ManagedReceiptWrite write_managed_receipt(const SqliteWorkSession &session,
                                           const core::ReceiptInput &input,
                                           const ReceiptPreparation &preparation,
                                           const ReceiptExtension &extension) {
+    refuse_reserved_origin(input.identity); // Before any read or extension work.
     SqliteReceiptTransaction owner({}, QThread::currentThread());
     owner.adopt(session);
     const auto prior = owner.find_original(input.identity);

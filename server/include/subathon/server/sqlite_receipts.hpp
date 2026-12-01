@@ -2,6 +2,7 @@
 #pragma once
 #include <QByteArray>
 #include <cstdint>
+#include <string_view>
 #include <subathon/server/receipt_intake.hpp>
 #include <subathon/server/sqlite_migrations.hpp>
 #include <variant>
@@ -26,6 +27,10 @@ enum class SqliteReceiptInputError {
     invalid_disposition,
     already_begun
 };
+// RULES-007 (#776) §3.3: the origin provider reserved for internal receipts. Every connector
+// and intake write path refuses it with invalid_identity.
+inline constexpr std::string_view reserved_internal_provider = "subathon.internal";
+
 class SqliteReceiptInputFailure final : public std::invalid_argument {
   public:
     explicit SqliteReceiptInputFailure(SqliteReceiptInputError error)

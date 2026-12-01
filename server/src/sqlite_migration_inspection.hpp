@@ -78,8 +78,7 @@ class CatalogWriterAccess final {
     [[nodiscard]] static bool verified_v24(const SqliteWorkSession &);
     // RULES-007's witness (#776 K19, 776.79, 776.84): the verified head's entry in
     // sqlite_successor_catalog() has the ID and step digest of a RULES-007 identity (the
-    // production entry or rules007_fixture_vn_identity). Declared by part (a)'s first commit
-    // (776.89); the test targets define a stub until part (a)'s implementation.
+    // production entry or rules007_fixture_vn_identity). Defined in sqlite_writer.cpp.
     [[nodiscard]] static bool verified_rules007(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);

@@ -24,7 +24,7 @@ set(rules_007_case_libraries subathon_contribution_review subathon_sqlite_receip
     subathon_refund_entitlement subathon_sqlite_account_sessions subathon_credential_storage
     subathon_sqlite_migrations subathon_sqlite_successor_advance
     subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql
-    subathon_rule_chain)
+    subathon_rule_chain subathon_rule_chain_state)
 set(rules_007_case_targets)
 foreach(part upgrade chain milestones)
     string(REPLACE "milestones" "milestone" source "${part}")
@@ -46,7 +46,7 @@ subathon_add_qt_suite(server_rules_007_successor_fixture
     LIBRARIES subathon_contribution_review subathon_sqlite_receipts subathon_sqlite_retained_context
         subathon_sqlite_migrations subathon_sqlite_successor_advance
         subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql
-        subathon_rule_chain
+        subathon_rule_chain subathon_rule_chain_state
     LABELS "rules-007;acceptance;qt;server" TIMEOUT 120)
 
 foreach(target ${rules_007_case_targets} server_rules_007_successor_fixture)

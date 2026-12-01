@@ -517,7 +517,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     endif()
     subathon_add_qt_suite(server_storage_035_suite
         NAME storage-035
-        SOURCES storage_035/suite_tests.cpp rules_007/verified_rules007_stub.cpp
+        SOURCES storage_035/suite_tests.cpp
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support Qt6::Sql
@@ -533,7 +533,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     subathon_add_qt_suite(server_storage_035_fixture
         NAME storage-035-fixture
         SOURCES storage_035/fixture_main.cpp storage_035/fixture_list_tests.cpp
-            storage_035/fixture_lifecycle_tests.cpp rules_007/verified_rules007_stub.cpp
+            storage_035/fixture_lifecycle_tests.cpp
             "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
