@@ -706,10 +706,10 @@ class ReferenceRuleAuthorityTests final : public QObject {
             p.source.corrupt_facts = [](auto &f) {
                 f.permission_input.policy.entries[0].source = std::string(4097, 'x');
             };
-            // Complete raw authority result per-field preflight is a semantic resource
-            // refusal (Unknown), not a tiny requested tuple bypass or allocation clone.
-            p.attempt(d);
-            require(p.decision && std::holds_alternative<ApplicationAccessUnknown>(*p.decision),
+            // Complete raw authority result per-field preflight is a resource inability
+            // (API-037 Correction 1, 996.5), not a tiny requested tuple bypass or
+            // allocation clone.
+            require(input_inability(p, p.attempt(d, command(), false)),
                     "Oversized source result fails closed");
         });
     }
