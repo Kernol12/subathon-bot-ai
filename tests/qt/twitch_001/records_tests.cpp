@@ -201,6 +201,39 @@ class TwitchRecords : public QObject {
         f.refresh = "";
         QVERIFY(refused(Slot::broadcaster, grant_bytes(f)));
     }
+    // C333P2A-1: further single-change "Decoding" and "Grant rules" refusals.
+    void D10_reauthorization_reason_none() {
+        QVERIFY(accepted(Slot::broadcaster, from_hex(v11_hex)));
+        QVERIFY(refused(Slot::broadcaster, with_byte(from_hex(v11_hex), 7, 0x00)));
+    }
+    void D11_refresh_marker_with_reason() {
+        const auto v10 = with_byte(from_hex(v4_hex), 6, 0x04);
+        QVERIFY(accepted(Slot::broadcaster, v10));
+        QVERIFY(refused(Slot::broadcaster, with_byte(v10, 7, 0x01)));
+    }
+    void D12_active_empty_user_id() {
+        QVERIFY(accepted(Slot::broadcaster, from_hex(v4_hex)));
+        auto f = v4_fields();
+        f.user_id = "";
+        QVERIFY(refused(Slot::broadcaster, grant_bytes(f)));
+    }
+    void D13_secret_over_bound() {
+        QVERIFY(accepted(Slot::application, application_bytes("cid-A", std::string(256, 's'))));
+        QVERIFY(refused(Slot::application, application_bytes("cid-A", std::string(257, 's'))));
+    }
+    void D14_user_id_over_bound() {
+        auto f = v4_fields();
+        f.user_id = std::string(256, 'u');
+        QVERIFY(accepted(Slot::broadcaster, grant_bytes(f)));
+        f.user_id = std::string(257, 'u');
+        QVERIFY(refused(Slot::broadcaster, grant_bytes(f)));
+    }
+    void D15_grant_trailing_byte() {
+        auto v4 = from_hex(v4_hex);
+        QVERIFY(accepted(Slot::broadcaster, v4));
+        v4.push_back(0x00);
+        QVERIFY(refused(Slot::broadcaster, v4));
+    }
 };
 
 QTEST_GUILESS_MAIN(TwitchRecords)

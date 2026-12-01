@@ -107,13 +107,28 @@ struct FakeHttp final : HttpPort {
         Params form;
     };
     std::map<Endpoint, std::deque<std::variant<HttpResponse, TransportFailure>>> replies;
+    // Validate replies keyed by the token found in a request header; checked before the FIFO, so
+    // grants validated at start() need no assumed order.
+    std::map<std::string, HttpResponse> validate_by_token;
     std::vector<Seen> seen;
+    std::vector<std::string> *log = nullptr;
     void reply(Endpoint e, int status, std::string body) {
         replies[e].push_back(HttpResponse{status, {}, std::move(body)});
     }
+    void fail(Endpoint e, TransportFailure f) { replies[e].push_back(f); }
     std::variant<HttpResponse, TransportFailure> exchange(const HttpRequest &request) override {
         auto e = endpoint_of(request.url);
         seen.push_back({e, request, decode_params(request.form_body)});
+        if (log)
+            log->push_back(e == Endpoint::token      ? "http:token"
+                           : e == Endpoint::validate ? "http:validate"
+                           : e == Endpoint::revoke   ? "http:revoke"
+                                                     : "http:other");
+        if (e == Endpoint::validate)
+            for (const auto &[token, response] : validate_by_token)
+                for (const auto &[name, value] : request.headers)
+                    if (value.find(token) != std::string::npos)
+                        return response;
         auto &queue = replies[e];
         if (queue.empty())
             return TransportFailure::not_sent;
@@ -204,6 +219,8 @@ struct FakeStore final : GrantStore {
     // freshness lapses after every pre-check, however many the service makes).
     std::function<void()> on_unit_entry;
     int loads = 0;
+    std::vector<std::vector<Slot>> load_slots; // the slots of each load, in order
+    std::vector<std::string> *log = nullptr;
     // C333-STAGE row: a committed unit whose outcome carries no decision.
     bool drop_decision = false;
     StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
@@ -224,6 +241,8 @@ struct FakeStore final : GrantStore {
             if (next.lands)
                 for (const auto &[slot, bytes] : s.writes)
                     values[slot] = bytes;
+            if (log)
+                log->push_back("stage");
             staged.push_back(s);
             return {s.outcome.result, std::nullopt};
         }
@@ -244,11 +263,16 @@ struct FakeStore final : GrantStore {
                 values[slot] = bytes;
         if (drop_decision)
             s.outcome.decision.reset();
+        if (log)
+            log->push_back("stage");
         staged.push_back(s);
         return {s.outcome.result, s.outcome.decision};
     }
     LoadResult load(std::span<const Slot> wanted) override {
         ++loads;
+        load_slots.emplace_back(wanted.begin(), wanted.end());
+        if (log)
+            log->push_back("load");
         std::vector<LoadedSlot> out;
         for (auto slot : wanted) {
             if (auto it = values.find(slot); it != values.end())
@@ -262,7 +286,12 @@ struct FakeStore final : GrantStore {
 
 struct RecordingObserver final : GrantObserver {
     std::vector<std::pair<GrantRole, std::uint64_t>> ended_calls;
-    void ended(GrantRole role, std::uint64_t g) override { ended_calls.emplace_back(role, g); }
+    std::vector<std::string> *log = nullptr;
+    void ended(GrantRole role, std::uint64_t g) override {
+        ended_calls.emplace_back(role, g);
+        if (log)
+            log->push_back("ended");
+    }
 };
 struct RecordingAudit final : AuditPort {
     std::vector<AuditFact> facts;
@@ -298,6 +327,7 @@ json(std::initializer_list<std::pair<std::string_view, std::string_view>> fields
 
 // Owns every fake; `make()` builds a fresh Authorization over the same store (a restart).
 struct Harness {
+    std::vector<std::string> events; // one ordered log: http:*, stage, load, ended
     FakeHttp http;
     FakeClock clock;
     FakeStateSource states;
@@ -307,6 +337,7 @@ struct Harness {
     RecordingAudit audit;
     std::unique_ptr<Authorization> auth;
     Harness() {
+        http.log = store.log = observer.log = &events;
         FakeAuthority::Session all;
         all.account = "acct-1";
         for (auto op :
@@ -327,7 +358,67 @@ struct Harness {
     void stored_application() {
         store.values[Slot::application] = application_bytes("cid-A", "sec-1");
     }
+    // A stored `02` grant, validated as stored when start() runs (keyed by its access token).
+    void start_healthy(Slot slot, const GrantFields &g) {
+        store.values[slot] = grant_bytes(g);
+        std::string scopes = "[";
+        for (const auto &v : g.scopes)
+            scopes += (scopes.size() > 1 ? ",\"" : "\"") + v + "\"";
+        http.validate_by_token[g.access] =
+            HttpResponse{200,
+                         {},
+                         json({{"client_id", "\"" + g.client_id + "\""},
+                               {"login", "\"" + g.login + "\""},
+                               {"scopes", scopes + "]"},
+                               {"user_id", "\"" + g.user_id + "\""},
+                               {"expires_in", "5011271"}})};
+    }
 };
+
+// Test-side TWA1 grant parser from the layout table (independent of the codec).
+inline std::optional<GrantFields> parse_grant(const Bytes &b) {
+    std::size_t at = 0;
+    auto take = [&](std::size_t n) -> std::optional<std::uint64_t> {
+        if (at + n > b.size())
+            return std::nullopt;
+        std::uint64_t v = 0;
+        for (std::size_t i = 0; i < n; ++i)
+            v = (v << 8) | b[at++];
+        return v;
+    };
+    auto str = [&](std::string &out) {
+        auto n = take(2);
+        if (!n || at + *n > b.size())
+            return false;
+        out.assign(b.begin() + at, b.begin() + at + *n);
+        at += *n;
+        return true;
+    };
+    GrantFields g;
+    if (b.size() < 16 || take(4) != 0x54574101u || take(1) != 3u)
+        return std::nullopt;
+    g.role = unsigned(*take(1)), g.state = unsigned(*take(1)), g.reason = unsigned(*take(1));
+    g.generation = *take(8);
+    if (!str(g.client_id) || !str(g.user_id) || !str(g.login) || !str(g.access) || !str(g.refresh))
+        return std::nullopt;
+    auto expires = take(8), count = take(2);
+    if (!expires || !count)
+        return std::nullopt;
+    g.expires = *expires;
+    g.scopes.resize(*count);
+    for (auto &scope : g.scopes)
+        if (!str(scope))
+            return std::nullopt;
+    return at == b.size() ? std::optional<GrantFields>(g) : std::nullopt;
+}
+// C333-4: a staged grant equals the expected fields, with expires_utc_ms not asserted.
+inline bool same_grant(const Bytes &staged, GrantFields expected) {
+    auto got = parse_grant(staged);
+    if (!got)
+        return false;
+    expected.expires = got->expires;
+    return grant_bytes(*got) == grant_bytes(expected);
+}
 
 template <class T> bool refused_with(const Outcome<T> &outcome, Refusal expected) {
     return std::holds_alternative<Refusal>(outcome) && std::get<Refusal>(outcome) == expected;
