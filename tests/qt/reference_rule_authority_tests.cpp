@@ -38,6 +38,23 @@ void semantic_failure(Ports &p, Store &d, OriginalApplicationCommand c = command
     require(p.policies == 0 && p.clocks == 0 && p.disclosures == 0,
             "No protected policy/clock/disclosure after failure");
 }
+// API-037 Correction 1 (996.3): a consumer input/result limit is inability. It
+// leaves the check as its original ReferenceInputFailure, never a decision, and
+// the service rolls the attempt back with no response (503).
+bool input_inability(const Ports &p, const ApplicationServiceCompletion &completion) {
+    bool limit = false;
+    if (p.witness) {
+        try {
+            std::rethrow_exception(p.witness);
+        } catch (const ReferenceInputFailure &e) {
+            limit = e.code() == ReferenceInputError::input_limit ||
+                    e.code() == ReferenceInputError::result_limit;
+        } catch (...) {
+        }
+    }
+    return limit && !p.decision && completion.transaction == TransactionOutcome::rolled_back &&
+           completion.work_error == WorkError::work_exception && !completion.response;
+}
 void initial_state(Store &d) {
     d.work([&](const auto &s) {
         ApplicationStateSnapshot head{
@@ -591,12 +608,32 @@ class ReferenceRuleAuthorityTests final : public QObject {
                 Store d;
                 Ports p;
                 p.source.refuse = f;
-                p.attempt(d);
-                require(p.decision &&
+                if (f == ReferenceAuthorityFailure::resource_limit) {
+                    // API-037 Correction 1 (996.2): resource refusal is inability
+                    // (503), never Unknown; the service rolls back with no response.
+                    const auto completion = p.attempt(d, command(), false);
+                    bool resource = false;
+                    try {
+                        if (p.witness)
+                            std::rethrow_exception(p.witness);
+                    } catch (const ReferenceExecutionFailure &e) {
+                        resource = e.code() == ReferenceAuthorityFailure::resource_limit;
+                    } catch (...) {
+                    }
+                    require(!p.decision && resource &&
+                                completion.transaction == TransactionOutcome::rolled_back &&
+                                completion.work_error == WorkError::work_exception &&
+                                !completion.response,
+                            "Resource refusal escapes as inability, not an access decision");
+                } else {
+                    p.attempt(d);
+                    require(
+                        p.decision &&
                             (f == ReferenceAuthorityFailure::denied
                                  ? std::holds_alternative<ApplicationAccessDenied>(*p.decision)
                                  : std::holds_alternative<ApplicationAccessUnknown>(*p.decision)),
                         "Exact nonallow mapping");
+                }
                 require(p.policies == 0 && p.clocks == 0 && p.disclosures == 0,
                         "No protected continuation");
             }
@@ -689,13 +726,11 @@ class ReferenceRuleAuthorityTests final : public QObject {
             p.attempt(d);
             allowed(p);
             p.authority_limits.result_bytes = 2439;
-            p.attempt(d);
-            require(p.decision && std::holds_alternative<ApplicationAccessUnknown>(*p.decision),
+            require(input_inability(p, p.attempt(d, command(), false)),
                     "One-less whole result byte limit");
             p.authority_limits.result_bytes = 2440;
             p.authority_limits.result_items = 130;
-            p.attempt(d);
-            require(p.decision && std::holds_alternative<ApplicationAccessUnknown>(*p.decision),
+            require(input_inability(p, p.attempt(d, command(), false)),
                     "One-less whole result item limit");
             p.authority_limits = {};
             auto r2 = configuration_facts();
@@ -988,17 +1023,15 @@ class ReferenceRuleAuthorityTests final : public QObject {
             p.adapter_limits.value_owned_bytes = value_bytes;
             p.adapter_limits.document_bytes = document_bytes;
             p.adapter_limits.reference_bytes = reference_bytes;
-            p.attempt(d, c);
+            const auto completion = p.attempt(d, c, permit);
             if (permit) {
                 allowed(p);
                 require(p.source.calls == 1 && p.config.loaded == std::vector<std::string>{"C"},
                         "Exact-fit envelope reaches actual fresh current authority");
             } else {
-                require(p.decision &&
-                            std::holds_alternative<ApplicationAccessUnknown>(*p.decision) &&
-                            !p.witness && p.config.loaded.empty() && p.source.calls == 0 &&
-                            !p.source.observed,
-                        "Temporary envelope overage refuses Unknown before source callbacks");
+                require(input_inability(p, completion) && p.config.loaded.empty() &&
+                            p.source.calls == 0 && !p.source.observed,
+                        "Temporary envelope overage is inability before source callbacks");
             }
             require(p.policies == 0 && p.clocks == 0 && p.disclosures == 0,
                     "No protected continuation in this consumer-only fixture");
