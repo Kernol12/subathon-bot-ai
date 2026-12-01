@@ -269,8 +269,11 @@ subdirectory per session.
     time names the exact worktree, the session and the pull request: the
     assignment message in a coordinator's thread, the session's own thread, its
     review receipt or its author handoff. The branch that is checked out in a
-    worktree is not such a record. Keep and report any worktree whose assignment
-    cannot be verified this way.
+    worktree is not such a record. Verify that the worktree registered at that
+    path now is the one the record identifies. If the path was reused, require
+    a record from that time for the current worktree. If you cannot establish
+    which worktree the record identifies, keep and report the current worktree.
+    Keep and report any worktree whose assignment cannot be verified this way.
   - **When a worktree may go.** A review session's worktree may go once the pull
     request it reviewed is merged and read back, its review is posted, and
     neither its latest posted verdict nor a pending review stage requires that
@@ -295,9 +298,9 @@ subdirectory per session.
        a suffix to the new one. Store the list from step 1 in it as
        `SHA256SUMS`, and copy the records, keeping relative paths, into its
        subdirectory `files/`.
-    3. Check that the paths under `files/` are exactly the paths in
-       `SHA256SUMS`, with none missing and none extra, and that every hash
-       matches.
+    3. Check that the relative paths of the regular files under `files/` are
+       exactly the paths in `SHA256SUMS`, with none missing and none extra, and
+       that every hash matches.
 
     If a record is a symbolic link or another special file, if any record
     cannot be copied, or if either check in step 3 fails, keep the worktree and
