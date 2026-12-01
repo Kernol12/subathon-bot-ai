@@ -433,6 +433,9 @@ struct Fixture {
     bool missing_rate{};
     bool awaiting_evidence{};
     bool ordinary_review{};
+    // ACCT-012 S1: settlement admission captured for every item; the default is the
+    // pre-correction state, so existing rows are unchanged.
+    core::SettlementAdmission settlement_admission{};
     int requested_ms{};
     std::optional<intake::ZoneBasis> zone;
     intake::OwnerInputs inputs{
@@ -456,6 +459,7 @@ struct Fixture {
                 true, input.facts.money,
                 missing_rate ? std::nullopt : std::optional<std::string>{valuation}, missing_rate};
             conditions.settlement = core::SettlementGate::clear;
+            conditions.settlement_admission = settlement_admission;
             conditions.evidence_admission = {
                 awaiting_evidence ? core::EvidencePolicy::require_evidence_review
                                   : core::EvidencePolicy::accept_provider_report,

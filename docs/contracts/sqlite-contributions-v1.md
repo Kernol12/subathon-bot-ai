@@ -255,6 +255,10 @@ writers never store it. The growth is additive: existing columns, CHECKs and
 migration statements of the [schema](sqlite-contributions-schema-v1.md) and of the plan
 revision table stay unchanged.
 DDL and the version number belong to the implementation's migration.
+Clarification 1.1 (tests stage, advisor 1046.6 K3): a `create`, `append_observation`
+or `update_state` whose conditions carry `clear` with `refund_coverage_unverified` is
+refused as `SqliteContributionInputError::invalid_state`, like the other state shapes
+in the input table below, and writes nothing.
 
 Policy/decision/actor/verification/resolution references have semantic retained-
 meaning and authorization preconditions in their owning upstream contracts. This

@@ -321,6 +321,18 @@ if(SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
         LABELS "contribution-evidence;acceptance;simulation;server")
 endif()
 
+# ACCT-012 (#1046) tests stage: assessor and evidence-service rows (intentional red).
+if(SUBATHON_BUILD_ACCT_012_STAGE1)
+    if(NOT SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
+        message(FATAL_ERROR "SUBATHON_BUILD_ACCT_012_STAGE1 needs the contribution-evidence suite")
+    endif()
+    add_executable(server_acct_012_settlement_policy acct_012/settlement_policy_tests.cpp)
+    target_link_libraries(server_acct_012_settlement_policy PRIVATE subathon_contribution_evidence GTest::gtest_main)
+    subathon_target_options(server_acct_012_settlement_policy)
+    subathon_discover_gtests(server_acct_012_settlement_policy
+        LABELS "acct-012;acceptance;simulation;server")
+endif()
+
 if(SUBATHON_BUILD_PAUSE_POLICY_TESTS)
     add_executable(core_pause_policy_acceptance acceptance/pause_policy_tests.cpp)
     target_link_libraries(core_pause_policy_acceptance PRIVATE subathon_pause_policy GTest::gtest_main)
