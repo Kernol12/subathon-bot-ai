@@ -119,7 +119,8 @@ evaluate_reference_rule(const ReferenceArrivalCapture &, const ReferenceConfigur
 // The temporary validating ApplicationEnvelope counts format_ref + document bytes
 // against value_owned_bytes (I=0), format_ref against reference_bytes and document
 // against document_bytes. Project all three BEFORE encoder allocation; service
-// defaults apply additionally. An overage returns Unknown before source callbacks.
+// defaults apply additionally. An overage escapes as its input failure (inability,
+// reference-authority-v1 Correction 1) before source callbacks, never Unknown.
 // Decode exactly one SRF1, read SRX1/SRA1/SRC1 with exact key/link/format bindings,
 // load complete captured config through trusted source, admit and derive full amount.
 // Validate all command/principal/installation/source/receipt/CID(including0)/plan/
@@ -135,13 +136,15 @@ evaluate_reference_rule(const ReferenceArrivalCapture &, const ReferenceConfigur
 // never trust source success, union/intersect policies or use cap-limited credit.
 // Re-run revalidate_permission_automation (author USE AND GRANT) and independent
 // evaluate_effective_permission (execution subject USE), using authority.permissions.
-// All missing/unavailable/resource_limit -> Unknown; denied/inactive -> Denied;
+// missing/unavailable -> Unknown; denied/inactive -> Denied; a returned resource_limit
+// -> ReferenceExecutionFailure(resource_limit) and every input/result/allocation limit
+// (permission, reference, service, thrown source resource_limit) escapes unchanged;
 // known contradictory/malformed facts, empty/disagreeing revisions and impossible
 // resolve failures (stale, collision, out-of-range) ->
 // ReferenceExecutionFailure(invalid_data), never a fake RetentionFailure. Valid raw
 // policy non-permit -> Denied; unknown policy -> Unknown; invalid policy -> invalid_data.
 // Allowed returns EXACT freshly supplied permission_revision_ref. No old permit input.
-// Oversized source facts or nested resource refusal -> Unknown, before copies.
+// Oversized source facts or nested resource refusal escape as inability, before copies.
 // Source RefInput/known-format semantic failures -> execution invalid_data; source
 // original SqliteWorkFailure/ApplicationReferenceViewFailure propagate unchanged.
 // Nonallow returns before service protected lookup/policy/clock; whole-unit cleanup
