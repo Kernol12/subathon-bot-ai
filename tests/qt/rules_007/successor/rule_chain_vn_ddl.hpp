@@ -32,6 +32,8 @@
 namespace rules_007_successor {
 
 inline constexpr std::string_view vn_id = "fixture-rule-chain-state-v1";
+// K19 (776.79, 776.83): the reserved ID of the list's v24 copy of the RATES-015 entry.
+inline constexpr std::string_view rates_copy_id = "fixture-rates-v24";
 
 // Insert-only rows (§3); cycle-closing FKs inside one unit are DEFERRABLE INITIALLY DEFERRED.
 inline constexpr std::array<std::string_view, 18> vn_statements{

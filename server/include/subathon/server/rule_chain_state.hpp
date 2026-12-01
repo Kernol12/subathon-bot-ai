@@ -254,7 +254,10 @@ class RuleChainHost {
 
     // §3.4: the vN step through the shared successor mechanism (C15).
     [[nodiscard]] ChainRefusal advance(SuccessorCatalogPort &);
-    // §6: recognize vN, read markers, select and open runnable chains.
+    // §6: recognize vN, read markers, select and open runnable chains. Until RULES-008 (#1026)
+    // it performs step 1 only (776.93): unsupported_version unless the head is the current
+    // RULES-007 head, and unavailable while any chain row, restore marker, clearance or pending
+    // intake exists; it only reads.
     [[nodiscard]] ChainRefusal start();
     // One authoritative queue turn: a pending intake's first unit, a release
     // unit or an event pass in restart order (§6), or idle.

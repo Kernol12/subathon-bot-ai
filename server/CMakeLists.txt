@@ -334,6 +334,13 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         subathon_sqlite_migrations PRIVATE subathon_sqlite_successor_entries
             subathon_sqlite_v23_rebuild_support subathon_sqlite_catalog_inspection)
     subathon_target_options(subathon_sqlite_successor_advance)
+
+    # RULES-007 (#776) part (a): the rule-chain host's advance and startup step 1.
+    add_library(subathon_rule_chain_state STATIC EXCLUDE_FROM_ALL src/rule_chain_host.cpp)
+    target_include_directories(subathon_rule_chain_state PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_rule_chain_state PUBLIC subathon_rule_chain
+        subathon_sqlite_writer subathon_sqlite_successor_advance)
+    subathon_target_options(subathon_rule_chain_state)
 endif()
 
 # Current reference authority and finite selected historical reads.
