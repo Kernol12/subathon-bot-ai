@@ -124,6 +124,25 @@ TEST(SettlementPolicyAcceptance, E10RecordOnlyHoldsClearInputDespiteDecision) {
     EXPECT_EQ(assess(state), (Blockers{B::settlement_record_only}));
 }
 
+// T012P1-1: table row 5, coverage column (l.114), and "a decision under another policy
+// changes nothing" (l.121–122); record_only never replaces the review hold (l.129–131).
+TEST(SettlementPolicyAcceptance, T012P1_1RecordOnlyIgnoresDecisionOnUnresolvedCoverage) {
+    auto state = with_policy(SettlementPolicy::record_only);
+    state.conditions.settlement_admission.review_decision = SettlementReviewDecision{
+        SettlementReviewChoice::accept_labelled_completion, "settlement-decision-r1",
+        "actor-owner"};
+    EXPECT_EQ(assess(state), (Blockers{B::settlement_record_only, B::settlement_review_required}));
+}
+
+// T012P1-2: table row 1, coverage column (l.110); an await_settlement decision under
+// another policy changes nothing (l.121–122).
+TEST(SettlementPolicyAcceptance, T012P1_2AcceptPolicyIgnoresAwaitDecision) {
+    auto state = with_policy(SettlementPolicy::accept_provider_settlement);
+    state.conditions.settlement_admission.review_decision = SettlementReviewDecision{
+        SettlementReviewChoice::await_settlement, "settlement-decision-r1", "actor-owner"};
+    EXPECT_EQ(assess(state), Blockers{});
+}
+
 // E11: the unchanged reversal bullet holds a never-applied reversed input under every policy.
 TEST(SettlementPolicyAcceptance, E11ReversalBeforeApplicationHoldsUnderAcceptPolicy) {
     auto state = with_policy(SettlementPolicy::accept_provider_settlement);
@@ -136,6 +155,17 @@ TEST(SettlementPolicyAcceptance, E12ClearWithCoverageReasonIsRefused) {
     auto state = with_policy(SettlementPolicy::accept_provider_settlement);
     state.conditions.settlement = SettlementGate::clear;
     EXPECT_THROW((void)assess_contribution_eligibility(state), std::invalid_argument);
+}
+
+// T012P1-3 (control): table row 1, clear column, is admitted (l.110); rule 2 refuses only
+// clear with refund_coverage_unverified (l.101–103), so clear + unclassified never throws.
+TEST(SettlementPolicyAcceptance, T012P1_3AcceptPolicyClearUnclassifiedIsAdmitted) {
+    auto state = with_policy(SettlementPolicy::accept_provider_settlement);
+    state.conditions.settlement = SettlementGate::clear;
+    state.conditions.settlement_admission.reason = UnresolvedSettlementReason::unclassified;
+    Blockers blockers{B::review_pending};
+    EXPECT_NO_THROW(blockers = assess(state));
+    EXPECT_EQ(blockers, Blockers{});
 }
 
 // N1: the default for a non-StreamElements source (Ko-fi). The provider is not an assessor
