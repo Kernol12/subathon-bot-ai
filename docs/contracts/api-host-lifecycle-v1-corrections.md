@@ -48,12 +48,13 @@ IO may mark a live peer ordered once, on its IO owner, before that peer's first
 `try_submit`. The mark is irreversible for the peer's lifetime. It refuses
 `wrong_thread` off the owner, `disconnected` for a closed peer, `invalid_completion`
 after a submission or a second mark, `stopping` after the stop fence, and
-`unavailable` without the startup ordered Close (§1.8). A refused mark leaves the
-peer unordered; IO then closes it rather than serve ordered traffic.
+`unavailable` without the startup ordered Close (§1.8), and `resource_limit` if its
+diagnostic reserve cannot be reserved. A refused mark leaves the peer unordered; IO
+then closes it rather than serve ordered traffic.
 
 Each ordered peer owns, from the mark until its owner cleanup: one output FIFO
-(§1.4), one admission fence (§1.6), at most one armed wake (§1.7) and one
-host-issued `ConnectionRef` (§1.3).
+(§1.4), one admission fence (§1.6), at most one armed wake (§1.7), one host-issued
+`ConnectionRef` (§1.3) and one diagnostic reserve of 2048 bytes (§1.5).
 
 ### 1.3 Ordered execution (H3)
 
@@ -101,7 +102,8 @@ the native profile.
 
 **No gap.** If the head is refused (handoff deadline reached, elapsed failure,
 revoked, native `try_send` refused), IO latches cause `missed`, admits nothing later
-and discards the rest. A lease refused by an already latched fence is discarded
+and discards the rest. A native refusal caused by a received peer Close or a closed
+transport instead discards silently, without `missed`; `disconnected` follows. A lease refused by an already latched fence is discarded
 silently, also with its IO callback in flight. Every discard releases its charges
 exactly once.
 
@@ -124,9 +126,16 @@ against `associations` (128) and against the peer's `per_peer` (8), shared with 
 peer's commands; its bytes plus declared overhead against `response_bytes` (1048576)
 and `response_capacity` (8388608); and one `response_slots` entry (128). Checks
 precede the copy; release is exactly once on every terminal path. FIFO capacity is
-`per_peer`, so a charged lease always has a FIFO place. The control/error reserve
-(base l.204–206) stays separate and is not available to push leases; it holds at
-most one fence diagnostic (§1.6). Ordered peers count
+`per_peer`, so a charged lease always has a FIFO place.
+
+**Diagnostic reserve.** Each ordered peer has its own control/error reserve (base
+l.204–206) of 2048 bytes, a contract constant: a ws.v1 `error` is a CommonFailure of
+at most 1024 bytes (wire l.255–256) inside a fixed wrapper, and the rest covers the
+wrapper and envelope members. It is reserved at the mark and returned once at owner
+cleanup; it is never available to push leases. It has one slot: `fence` takes it for
+a diagnostic, and IO returns it once on admission, refusal, discard, stop or owner
+cleanup. The diagnostic reaches the wire through native `try_send` as an
+application message, not through native control capacity. Ordered peers count
 against `peers` (128) like unordered ones. Configuration and its validation are
 unchanged: no new limit field.
 
@@ -153,7 +162,7 @@ side may wait only for the other side's such section, never for its turn or work
 - **Diagnostic.** Before D, on its first turn after a `requested` latch with a
   diagnostic, IO tries once to admit the diagnostic ahead of that cause's Close. A
   refusal drops it silently, latches no `missed`, and the Close is still sent. At or
-  after D it is discarded under §1.9. Its reserve slot is released exactly once.
+  after D it is discarded under §1.9. At stop it is discarded untried (§1.8).
 - **Wake.** A latch or cutoff set by Qt wakes the peer's IO owner; a latch set by IO
   posts a Qt wake. On IO's first turn after the wake IO discards every unadmitted
   lease and starts the native Close for the cause: `requested` uses its body; `stop`
@@ -164,13 +173,15 @@ side may wait only for the other side's such section, never for its turn or work
 - **Qt side.** Qt reads the latch inside the same section in which it decides entry
   of a command or wake command of that peer; with the latch set it cancels without
   entry. A latch cancels the peer's not-entered commands and its wake, and leads to
-  the close notice (§1.3). Later `push`, `fence` and `arm_wake` refuse `disconnected`.
+  the close notice (§1.3). After a latch, `push` and `arm_wake` refuse `disconnected`;
+  `fence` still moves D earlier until the close notice. After the close notice, all
+  three refuse `disconnected`.
 
 `ConnectionRef::fence(close, cutoff_ms, diagnostic)` on Qt, each part optional, is
 the one Qt operation that latches `requested` and sets D, both in one section. D is
 the sampled elapsed instant plus `cutoff_ms`. A Close is valid when its code is in
 the native accepted set and its reason has at most 123 bytes; a diagnostic needs a
-Close and fits the peer's control/error reserve, into which it is copied.
+Close and at most 2048 bytes, and is copied into the peer's reserve (§1.5).
 
 | Result | When | Effect |
 | --- | --- | --- |
@@ -178,8 +189,9 @@ Close and fits the peer's control/error reserve, into which it is copied.
 | `Admitted` | Latch already set | Latch kept (first cause wins); Close and diagnostic ignored; D = min(D, new) |
 | `wrong_thread` | Off the Qt owner | none; no host access |
 | `invalid_options` | Invalid Close, diagnostic without Close, or nothing given | none |
-| `resource_limit` | Diagnostic does not fit the reserve | none |
-| `elapsed_unavailable` | D cannot be sampled or represented | latches `missed` (base §4); no D |
+| `resource_limit` | Diagnostic over 2048 bytes | none |
+| `elapsed_unavailable` | D cannot be sampled or represented; Close given, latch open | Latch `requested` with its body, no diagnostic, no D; base §4 tears the peer down |
+| `elapsed_unavailable` | D cannot be sampled or represented; no Close, or latch set | Latch `missed` if open (first cause wins); no D; base §4 tear-down |
 | `disconnected` | After the close notice or owner cleanup | none (inert) |
 
 The host never judges content: which commit, session or permission change calls
@@ -222,13 +234,14 @@ no code. It is validated like `requested` and is configuration, not client input
 Invalid configuration fails startup. Without it, marking a peer ordered refuses
 `unavailable`.
 
-**Stop.** At the stop fence (base §5) the host latches `stop` on every ordered peer,
+**Stop.** At the stop fence (base §5) the host latches `stop` on every open ordered peer,
 cancels their not-entered commands and wakes, refuses `push`, and runs each close
 notice after that peer's entered command ends, before the dispatcher's owner cleanup.
-IO discards unadmitted leases and starts the base §5 server Close on its first turn
+IO discards unadmitted leases and any untried diagnostic, and starts the Close of
+the latched cause (the base §5 server Close when stop latched it) on its first turn
 after the wake at the fence; the host gives no time bound for that turn. Admitted
-output drains within the unchanged stop network deadline; the force-close and barrier order of base §5 are unchanged. No deadline is reset by
-traffic, wakes or pushes.
+output drains within the unchanged stop network deadline; the base §5 force-close
+and barrier order are unchanged. No deadline is reset by traffic, wakes or pushes.
 
 ### 1.9 Output cutoff at D (H7)
 
