@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// TWITCH-001 (#333) slice 1: installation-owned Twitch application, broadcaster and bot grants.
+// Contract r11 (PR #960 §2, merged at a4a52eaa): this header, the PR body's refusals and
+// examples, docs/contracts/twitch-authorization-state-v1.md (behaviour) and
+// docs/contracts/twitch-authorization-records-v1.md (persisted bytes, see
+// twitch_authorization_records.hpp). The app-token lifecycle and sign-in are #965.
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <subathon/server/connector_lifecycle.hpp>
+#include <subathon/server/session_resolution.hpp>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace subathon::server {
+class SqliteWorkSession;
+}
+
+namespace subathon::server::twitch {
+enum class GrantRole : std::uint8_t { broadcaster = 1, bot = 2 };
+enum class AuthorizationIntent : std::uint8_t { link, replace_account };
+enum class GrantState : std::uint8_t {
+    absent,
+    healthy,
+    unverified,
+    uncertain,
+    reauthorization_required
+};
+enum class ReauthorizationReason : std::uint8_t {
+    rejected = 1,
+    application_changed = 2,
+    refresh_uncertain = 3
+};
+enum class ApplicationState : std::uint8_t { absent, validated };
+enum class Operation : std::uint8_t { configure_application, link_grant, disconnect_grant };
+enum class RevokeResult : std::uint8_t {
+    confirmed,
+    token_invalid,
+    client_unknown,
+    unconfirmed,
+    not_attempted
+};
+// D3 and D5 state no refresh-token effect of a revoke; this is the only value.
+enum class RefreshTokenEffect : std::uint8_t { unconfirmed };
+
+// Exact scope bytes, sorted by unsigned bytewise comparison, unique.
+struct ScopeSet {
+    std::vector<std::string> values;
+};
+
+// The initiating authenticated session, from the host's trusted
+// resolve_current_account_session of the request (G-2). Internal: never logged, returned
+// or sent to Twitch.
+struct SessionBinding {
+    std::string installation_ref;
+    AccountSessionDigest digest{};
+    std::string session_ref;
+    std::string account_ref;
+};
+
+// missing = registered ∖ granted; a non-empty set suggests reauthorization.
+struct GrantHealth {
+    GrantRole role{GrantRole::broadcaster};
+    GrantState state{GrantState::absent};
+    std::optional<ReauthorizationReason> reason;
+    std::optional<std::string> user_id;
+    std::optional<std::string> login;
+    ScopeSet granted;
+    ScopeSet missing;
+    std::uint64_t generation{0};
+};
+
+struct ApplicationGuidance {
+    ApplicationState state{ApplicationState::absent};
+    std::optional<std::string> client_id;
+    std::optional<std::string> callback_url;
+    bool store_available{false};
+};
+
+struct DisconnectReport {
+    GrantHealth health;
+    RevokeResult access_token{RevokeResult::not_attempted};
+    RefreshTokenEffect refresh_token{RefreshTokenEffect::unconfirmed};
+};
+
+struct CallbackQuery {
+    std::string raw_query;
+};
+
+// A qualifying decision names the bound session's account and session_ref, the operation
+// and the role (catalog operations integrations.twitch.application.configure,
+// integrations.twitch.grant.link and integrations.twitch.grant.disconnect).
+struct ManagementDecision {
+    Operation operation{Operation::configure_application};
+    std::optional<GrantRole> role;
+    std::string account_ref;
+    std::string session_ref;
+    std::string decision_ref;
+};
+
+// Move-only owner of secret bytes (client secret, tokens, record plaintext). The
+// implementation keeps them in guarded libsodium memory and erases them on destruction.
+// There are no printers.
+class SecretBytes final {
+  public:
+    SecretBytes() noexcept;
+    [[nodiscard]] static SecretBytes copy_of(std::span<const unsigned char> bytes);
+    ~SecretBytes();
+    SecretBytes(SecretBytes &&) noexcept;
+    SecretBytes &operator=(SecretBytes &&) noexcept;
+    SecretBytes(const SecretBytes &) = delete;
+    SecretBytes &operator=(const SecretBytes &) = delete;
+    [[nodiscard]] std::span<const unsigned char> bytes() const noexcept;
+
+  private:
+    struct Storage;
+    std::unique_ptr<Storage> storage_;
+};
+
+struct TokenLease {
+    SecretBytes access_token;
+    std::uint64_t generation{0};
+    std::string user_id;
+    ScopeSet scopes;
+};
+
+// Closed refusal set; precedence and mappings are PR #960 §4.
+enum class Refusal : std::uint8_t {
+    denied,
+    resource_limit,
+    invalid_input,
+    callback_unconfigured,
+    application_missing,
+    unknown_state,
+    attempt_expired,
+    authorization_not_completed,
+    stale_application,
+    transport,
+    clock_unavailable,
+    provider_unclassified,
+    client_mismatch,
+    account_changed,
+    bot_is_broadcaster,
+    scope_mismatch,
+    grant_unavailable,
+    credential_unreadable,
+    store_failed
+};
+template <class T> using Outcome = std::variant<T, Refusal>;
+
+// not_sent only when the port proves no request byte reached the transport: name
+// resolution failed, connection refused or unreachable, TLS handshake failed before the
+// request write. Everything else, including deadline expiry, reset or cancel after the
+// first write, an over-limit reply, or any doubt, is outcome_unknown. The port never
+// resends, follows redirects or reuses a connection for a POST.
+enum class TransportFailure : std::uint8_t { not_sent, outcome_unknown };
+
+struct HttpRequest {
+    std::string method;
+    std::string url;
+    std::vector<std::pair<std::string, std::string>> headers;
+    std::string form_body; // secrets only here, erased after the call
+    std::chrono::milliseconds deadline{10000};
+    std::size_t max_body_bytes{65536};
+    std::size_t max_header_bytes{16384};
+};
+
+struct HttpResponse {
+    int status{0};
+    std::vector<std::pair<std::string, std::string>> headers;
+    std::string body;
+};
+
+class HttpPort {
+  public:
+    virtual ~HttpPort() = default;
+    virtual std::variant<HttpResponse, TransportFailure> exchange(const HttpRequest &request) = 0;
+};
+
+// utc_ms drives expiry and leasing; elapsed_ms drives the attempt TTL. Either may be unknown.
+class Clock {
+  public:
+    virtual ~Clock() = default;
+    virtual std::optional<std::uint64_t> utc_ms() = 0;
+    virtual std::optional<std::uint64_t> elapsed_ms() = 0;
+};
+
+// 32 random bytes per authorization attempt (the state is their base64url form).
+class StateSource {
+  public:
+    virtual ~StateSource() = default;
+    virtual std::array<unsigned char, 32> next() = 0;
+};
+
+// The three #270 records (records contract "Scope and slots").
+enum class Slot : std::uint8_t { application, broadcaster, bot };
+
+// A guard compares the slot's exact stored plaintext; nullopt means "missing".
+struct SlotGuard {
+    Slot slot{Slot::application};
+    std::optional<std::span<const unsigned char>> bytes;
+};
+struct SlotWrite {
+    Slot slot{Slot::application};
+    std::span<const unsigned char> bytes;
+};
+// Authority for a management unit: the store resolves exactly this binding inside the
+// writer unit through AuthorityPort::in_unit (state §3).
+struct UnitAuthority {
+    SessionBinding binding;
+    Operation operation{Operation::configure_application};
+    std::optional<GrantRole> role;
+    bool require_fresh{false};
+};
+
+enum class StageResult : std::uint8_t {
+    committed,
+    stale,
+    denied,
+    not_started,
+    rolled_back,
+    writer_unavailable,
+    writer_terminal
+};
+// Clarification C333-STAGE (advisor 333.30): the audit fact's decision_ref comes from the
+// in-unit decision (reading R333-P3). `decision` is present exactly when a management unit
+// with an authority check returns `committed`; it is absent for loads, for units without
+// authority, and for every non-`committed` result. A `committed` management unit without a
+// decision is a protocol-error completion and maps to `writer_terminal` (§3 matrix), because
+// the service could not emit a correct audit fact.
+struct StageOutcome {
+    StageResult result{StageResult::writer_terminal};
+    std::optional<ManagementDecision> decision;
+};
+
+struct SlotMissing {};    // #270 CredentialMissing in a clean committed unit
+struct SlotUnreadable {}; // #270 load returned CredentialError for this slot
+using SlotValue = std::variant<SecretBytes, SlotMissing, SlotUnreadable>;
+struct LoadedSlot {
+    Slot slot{Slot::application};
+    SlotValue value;
+};
+// load_failed: the writer was busy or rolled back; writer_unavailable: the writer is
+// closed; writer_terminal: WT09. Mapping: state §3.
+enum class LoadFailure : std::uint8_t { load_failed, writer_unavailable, writer_terminal };
+using LoadResult = std::variant<std::vector<LoadedSlot>, LoadFailure>;
+
+// One writer unit per call (#270 load/stage_put; state §3 "Units" and "Loads").
+class GrantStore {
+  public:
+    virtual ~GrantStore() = default;
+    virtual StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
+                               const std::optional<UnitAuthority> &authority) = 0;
+    virtual LoadResult load(std::span<const Slot> slots) = 0;
+};
+
+// G-1 (#961). current(): the thread pre-check, which only avoids needless I/O.
+// in_unit(): the binding check inside the writer unit: resolves exactly this session
+// (require_fresh as needed), then the §10 resolver (l.348).
+class AuthorityPort {
+  public:
+    virtual ~AuthorityPort() = default;
+    virtual std::optional<ManagementDecision>
+    current(const SessionBinding &, Operation, std::optional<GrantRole>, bool require_fresh) = 0;
+    virtual std::optional<ManagementDecision> in_unit(const SqliteWorkSession &,
+                                                      const SessionBinding &, Operation,
+                                                      std::optional<GrantRole>,
+                                                      bool require_fresh) = 0;
+};
+
+// TWITCH-002/003/004 end every session that uses {role, generation}.
+class GrantObserver {
+  public:
+    virtual ~GrantObserver() = default;
+    virtual void ended(GrantRole, std::uint64_t generation) = 0;
+};
+
+enum class AuditOutcome : std::uint8_t {
+    application_configured,
+    grant_linked,
+    grant_replaced,
+    grant_disconnected
+};
+// Nonsecret facts only; principal_ref is the bound account (G-4: durable storage is #963).
+struct AuditFact {
+    Operation operation{Operation::configure_application};
+    std::string principal_ref;
+    std::string decision_ref;
+    std::optional<GrantRole> role;
+    AuditOutcome outcome{AuditOutcome::application_configured};
+};
+class AuditPort {
+  public:
+    virtual ~AuditPort() = default;
+    virtual void record(const AuditFact &) = 0;
+};
+
+// Lives on one dedicated authorization thread (not the state queue or the writer).
+// Callers reach it by queued calls; HTTP and commit waits run only on its thread.
+class Authorization final {
+  public:
+    Authorization(HttpPort &, Clock &, StateSource &, GrantStore &, AuthorityPort &,
+                  GrantObserver &, AuditPort &);
+    ~Authorization();
+    Authorization(const Authorization &) = delete;
+    Authorization &operator=(const Authorization &) = delete;
+
+    [[nodiscard]] ApplicationGuidance guidance(const ConnectorSetupContext &) const;
+    // Clarification C333-CB (advisor 333.30): the callback URL is read from this context on
+    // each call, never retained from an earlier guidance() call.
+    Outcome<ApplicationGuidance> submit_application(const SessionBinding &,
+                                                    std::string_view client_id,
+                                                    std::span<const unsigned char> secret,
+                                                    const ConnectorSetupContext &);
+    // Returns the authorize URL for the system browser.
+    Outcome<std::string> begin_authorization(const SessionBinding &, GrantRole, AuthorizationIntent,
+                                             const ConnectorSetupContext &);
+    // Uses the attempt's recorded binding.
+    Outcome<GrantHealth> complete_callback(const CallbackQuery &);
+    // Clarification C333-REG (advisor 333.29): a role's registered scopes are the union over
+    // consumers; each consumer's call replaces that consumer's own set.
+    void register_required_scopes(GrantRole, std::string_view consumer, ScopeSet scopes);
+    Outcome<TokenLease> acquire_user_token(GrantRole, const ScopeSet &required);
+    [[nodiscard]] bool lease_current(GrantRole, std::uint64_t generation) const;
+    // A consumer got HTTP 401 for this generation.
+    void report_rejected(GrantRole, std::uint64_t generation);
+    // start: load and classify (state §5). maintain: hourly validation, margin refresh,
+    // expiry and held units; at most one flow per role per turn.
+    void start();
+    void maintain();
+    Outcome<DisconnectReport> disconnect(const SessionBinding &, GrantRole);
+    [[nodiscard]] GrantHealth health(GrantRole) const;
+    // The API-005 projection (PR #960 §3).
+    [[nodiscard]] ConnectorReport report(GrantRole) const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+} // namespace subathon::server::twitch

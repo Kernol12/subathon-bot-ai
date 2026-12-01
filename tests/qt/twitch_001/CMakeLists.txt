@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# TWITCH-001 (#333) tests stage, opt-in (SUBATHON_BUILD_TWITCH_001_STAGE1, default OFF), not in
+# CI. stub.cpp: fail-closed definitions for the declarations, linked into these targets only
+# (see its header); the implementation replaces it with subathon_twitch_authorization.
+function(twitch_001_suite target name source)
+    cmake_parse_arguments(ARG "" "" "LABELS" ${ARGN})
+    subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source} stub.cpp
+        LIBRARIES subathon_connector_lifecycle Qt6::Core Qt6::Sql
+        LABELS "twitch-001;acceptance;qt;server;${ARG_LABELS}")
+endfunction()
+# Fixture control; passes before the implementation.
+twitch_001_suite(server_twitch_001_controls twitch-001.controls controls.cpp)
+# PR1 rows: the writer-outcome table, setup and the authorize URL.
+twitch_001_suite(server_twitch_001_store_outcome twitch-001.store-outcome store_outcome_tests.cpp
+    LABELS intentional-red)
+twitch_001_suite(server_twitch_001_setup twitch-001.setup setup_tests.cpp LABELS intentional-red)
