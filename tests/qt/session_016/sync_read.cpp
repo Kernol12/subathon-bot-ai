@@ -23,8 +23,9 @@ using Row = std::pair<QString, std::function<void()>>;
 
 // The donor through the real private v23 rebuild (rates_016::Bases::build), brought to `base` with
 // the list's own entries outside the writer and advanced to the list's last entry. With
-// `manual`, store B's manual base M2 / B2 / V2 is saved by the shipped save at v23 first, where
-// the rate family routes, so the row's red is its own read at 26.
+// `manual`, store B's manual base M2 / B2 / V2 is saved by the shipped save at the list's v25 head
+// first, where the sync relation holds (as rules007_control.cpp saves it at v25), so the row's
+// red is its own read at 26. Saved at v23, before the relation, X24 could never pass at 26.
 std::unique_ptr<Store> at(const QString &donor, int base, bool manual = false) {
     static std::map<std::pair<int, bool>, s3::DisposableFile> cache;
     const auto [it, fresh] = cache.try_emplace({base, manual});
@@ -44,25 +45,26 @@ std::unique_ptr<Store> at(const QString &donor, int base, bool manual = false) {
                            }),
                            23, 1);
         s3::shutdown_writer(writer);
+        const auto head = manual ? 25 : base;
+        const auto &list = storage_035_fixture::production();
+        for (const auto &e : list.entries)
+            if (e.version <= head)
+                session_016_v26::apply_step(it->second, e.statements, e.version, e.id,
+                                            e.step_sha256_hex);
         if (manual) {
             Store b;
             it->second.copy_to(b.file);
             b.open();
             save(b, rates_016::manual("K2", "E", "B2", "V2", "M2", false), manual_basis);
             b.close();
-            require(QFile::remove(it->second.path()), "Replace the v23 store with store B's");
+            require(QFile::remove(it->second.path()), "Replace the v25 store with store B's");
             b.file.copy_to(it->second);
         }
-        const auto &list = storage_035_fixture::production();
-        for (const auto &e : list.entries)
-            if (e.version <= base)
-                session_016_v26::apply_step(it->second, e.statements, e.version, e.id,
-                                            e.step_sha256_hex);
         const auto top = list.entries.back().version;
         SqliteWriter advance;
         require(advance.open(it->second.path(), s3::setup_profile) == StorageError::none,
                 "Open the store for the advance");
-        s3::expect_current(storage_035_fixture::advance(advance), top, top - base);
+        s3::expect_current(storage_035_fixture::advance(advance), top, top - head);
         s3::shutdown_writer(advance);
     }
     auto store = std::make_unique<Store>();
@@ -85,7 +87,15 @@ RateRevisionResult read(Store &s, std::optional<std::string> ref = {}) {
         return ref ? unit.revision(*ref) : unit.head();
     });
 }
-// The three I016A-1 checks at 26 from `base`, each reported.
+// V730P2B-2 (credential-removal-sql-v1.md:203): the stopped main file's digest and its WAL bytes.
+std::pair<QByteArray, QByteArray> stopped_state(const Store &s) {
+    QFile main(s.file.path()), wal(s.file.path() + "-wal");
+    require(main.open(QIODevice::ReadOnly), "Read the stopped main file");
+    return {QCryptographicHash::hash(main.readAll(), QCryptographicHash::Sha256),
+            wal.open(QIODevice::ReadOnly) ? wal.readAll() : QByteArray{}};
+}
+// The three I016A-1 checks at 26 from `base`, each reported. X24's refusal also leaves the stopped
+// main file and WAL as they were after the specimen was inserted.
 [[maybe_unused]] void sync_read(const QString &donor, int base) {
     QStringList failures;
     const auto check = [&](const char *what, const std::function<QString()> &body) {
@@ -115,15 +125,18 @@ RateRevisionResult read(Store &s, std::optional<std::string> ref = {}) {
                    : "head() is not s1, got " + seen(result);
     });
     check("X24 on store B", [&] {
-        auto s = at(donor, base, true);
+        auto s = at(donor, 25, true); // store B is built at v25 for every row (I016A-1)
         insert_closure(*s, closure_b());
         occurrence("M2", "B2", x24_body)(*s);
+        const auto before = stopped_state(*s);
         s->open();
         const auto result = read(*s, std::string("B2"));
+        s->close();
         const auto *why = std::get_if<RateStoreRefusal>(&result);
-        return why && *why == RateStoreRefusal::invalid_retained_data
-                   ? QString{}
-                   : "revision(B2) is not invalid_retained_data, got " + seen(result);
+        if (!why || *why != RateStoreRefusal::invalid_retained_data)
+            return "revision(B2) is not invalid_retained_data, got " + seen(result);
+        return stopped_state(*s) == before ? QString{}
+                                           : QString("the refusal changed the main file or WAL");
     });
     require(failures.isEmpty(), failures.join(" | "));
 }

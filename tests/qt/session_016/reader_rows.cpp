@@ -7,9 +7,11 @@
 //   verified_v26). R8-R13 check the reviewed STORAGE-036 cells (routed v25 result = reviewed v21
 //   literal, the RULES-007 vN precedent at vn_reader_controls.cpp:7-9; 730.27); full-value
 //   comparison applies to R3, the R7 manual save and the R7 replays.
-//   V730R-9 and V730R-10 ride on these entries: the milestone class checks run in
-//   E3 pending, the delivery-job class checks and fence in E3 stranded (delivery_jobs.cpp:421, via
-//   milestone_sql::catalog()), and the fallback validations in every entry. R7's removal replay
+//   V730R-9 and V730R-10 ride on these entries: the milestone class checks run in E3 pending,
+//   the delivery-job catalog selection in E3 stranded (delivery_jobs.cpp:421, via
+//   milestone_sql::catalog()), and the fallback validations in every entry. V730R-9's per-job
+//   release check in stranded() (:429-433) and the application start fence (:202) have their own
+//   R10 delivery rows below (V730P2B-1). R7's removal replay
 //   expects the reviewed removal receipt; its manual save and replay equal the same inputs on the
 //   v25 baseline.
 // - fixture27 and fixture26other: over-acceptance controls. routed_successor is false at head 27
@@ -271,6 +273,129 @@ struct ManualSave {
     s3::shutdown_writer(writer);
     require(!failure, QString::fromStdString(failure.value_or("")));
 }
+// V730P2B-1: STORAGE-027's milestone application delivery (readers_tests.cpp:864-1032) rebuilt at
+// v21: the original job enrolled in a real grouped application track and its head released; then
+// either dispatched to sending revision 2, or stopped while queued by the exact Stop at v21. The
+// stopped v21 file takes the reader stores' successor path (derive: W1 v22, the private v23), then
+// the #730 list from `base`. The original credit is live::Fixture's, so its timer can finish.
+const DeliveryJobKey delivery_key{finance::original, "original-job"};
+struct DeliveryPorts final : DeliveryDispatchAuthority, DeliveryAdapter {
+    std::vector<DeliveryJob> started;
+    bool allows(const DeliveryJob &) override { return true; }
+    void start(DeliveryJob job) override { started.push_back(std::move(job)); }
+};
+DeliveryDispatchCompletion dispatch(SqliteWriter &writer, std::shared_ptr<DeliveryPorts> ports) {
+    return finance::completed<DeliveryDispatchCompletion>([&](auto done) {
+        return dispatch_delivery_job(writer, delivery_key, 1, ports, ports, std::move(done));
+    });
+}
+const s3::DisposableFile &delivery_store(bool stopped, int base) {
+    static std::map<std::pair<bool, int>, Owned> cache;
+    auto &file = cache[{stopped, base}];
+    if (file)
+        return *file;
+    live::Fixture fin(finance::OriginalCredit{.milestone = true}, {}, false);
+    auto &f = fin.file;
+    report(migrate(*f.writer,
+                   {MigrationMode::advance, connector_intake_repository_manifest(), {}, {}}),
+           CatalogState::current, 20, 20, 1);
+    reopen_financial(f, finance::limits());
+    f.write([&](const auto &s) {
+        require(SqliteAccountSessionUnit(s, {}).insert_installation(
+                    {{"install", "epoch"}, "revision"}) == LifecycleWriteResult::staged,
+                "SETUP: the command installation");
+        const core::MilestoneCompletion completion{"target-35", "milestone-v1", 35000000, 40000000,
+                                                   "ctx"};
+        require(initialize_milestone_track(
+                    s, {edit::track,
+                        "cfg",
+                        "milestone-v1",
+                        "application-prefix",
+                        {{"target-35", 35000000}},
+                        std::vector<MilestoneTrackSeed::Member>{
+                            {completion, finance::original, finance::achievement}}}),
+                "SETUP: the grouped application job");
+    });
+    finance::normal(finance::completed<MilestoneReleaseCompletion>([&](auto done) {
+                        return release_milestone_head(*f.writer, finance::achievement,
+                                                      std::move(done));
+                    }).work);
+    if (!stopped) {
+        const auto sent = dispatch(*f.writer, std::make_shared<DeliveryPorts>());
+        require(sent.result && sent.result->disposition == DeliveryDisposition::changed,
+                "SETUP: the released job is sending at revision 2");
+    }
+    advance_financial(f);
+    if (stopped) {
+        Authority owner;
+        const auto key = stop("stop-application-delivery",
+                              {edit::track, finance::achievement, finance::original},
+                              QueueChoice::continue_queue);
+        f.write([&](const auto &s) {
+            require(stage_command(s, owner, key).disposition == Disposition::committed,
+                    "SETUP: Stop commits the exact application delivery fence");
+        });
+    }
+    // W1 admits a stopped predecessor clock only (sqlite_clock_checkpoint.cpp:180-182), as
+    // build_financial finishes its timer (reader_stores.hpp:722-725).
+    fin.move("finish-for-w1",
+             {core::TimerLifecycle::Finished, core::CountdownPhase::Main, 0, 0, false});
+    file = std::move(derive(snapshot(f.path))[st::S23]);
+    bring(*file, base);
+    return *file;
+}
+// R10 delivery class check (delivery_jobs.cpp:429-433): the sending job's stranded page holds its
+// attempt at revision 2 (readers_tests.cpp:1026-1031); with its group's release removed, the
+// v21-class check finds an unreleased job past revision 1 and the family refuses
+// invalid_stored_data. With `refused` (routing off) both reads take the catalog refusal.
+void delivery_class_row(int base, bool refused) {
+    const auto stranded = [](const SqliteWorkSession &s) {
+        const auto page = SqliteDeliveryJobStore(s).stranded({}, 1);
+        require(page.attempts.size() == 1 && page.attempts[0].sending_revision == 2 &&
+                    page.attempts[0].key.job_ref == delivery_key.job_ref,
+                "stranded() returns the sending attempt at revision 2");
+    };
+    const auto read = [&](bool tampered) {
+        const auto file = copy_of(delivery_store(false, base));
+        if (tampered)
+            alter(*file, "UPDATE subathon_milestone_groups SET released=0");
+        const auto before = file->seal();
+        SqliteWriter writer;
+        require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+                "Open the delivery store");
+        std::optional<std::string> failure;
+        try {
+            tampered || refused ? refuses(writer, stranded) : in_unit(writer, stranded);
+        } catch (const std::exception &e) {
+            failure = e.what();
+        }
+        s3::shutdown_writer(writer);
+        require(!failure, QString("%1: %2").arg(tampered ? "unreleased" : "released",
+                                                QString::fromStdString(failure.value_or(""))));
+        require(file->seal() == before, "The stopped file is unchanged");
+    };
+    read(false);
+    read(true);
+}
+// R10 delivery start fence (delivery_jobs.cpp:202): the stopped queued application job's dispatch
+// is refused by the fence and starts nothing (readers_tests.cpp:1019-1022). With `refused`
+// (routing off) the dispatch does not change the job and starts nothing.
+void delivery_fence_row(int base, bool refused) {
+    const auto file = copy_of(delivery_store(true, base));
+    SqliteWriter writer;
+    require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+            "Open the stopped delivery store");
+    auto ports = std::make_shared<DeliveryPorts>();
+    const auto result = dispatch(writer, ports);
+    s3::shutdown_writer(writer);
+    require(ports->started.empty(), "Dispatch starts nothing");
+    if (refused)
+        require(!(result.result && result.result->disposition == DeliveryDisposition::changed),
+                "Dispatch does not change the stopped job");
+    else
+        require(result.result && result.result->disposition == DeliveryDisposition::refused,
+                "The start fence refuses the stopped application job");
+}
 } // namespace
 
 namespace session_016 {
@@ -284,6 +409,12 @@ std::vector<Row> reader_rows() {
         rows.emplace_back(
             QString("%1 routing off %2 (over-acceptance control)").arg(reader, control_where),
             [reader] { reader_row(reader, 23, true); });
+    rows.emplace_back(QString("R10 delivery class check routing off %1 (over-acceptance control)")
+                          .arg(control_where),
+                      [] { delivery_class_row(23, true); });
+    rows.emplace_back(QString("R10 delivery start fence routing off %1 (over-acceptance control)")
+                          .arg(control_where),
+                      [] { delivery_fence_row(23, true); });
 #else
     for (const int base : {23, 24, 25}) {
         for (const auto *reader : readers)
@@ -295,6 +426,10 @@ std::vector<Row> reader_rows() {
                           [base] { manual_save_row(base); });
         rows.emplace_back(QString("R7 manual replay from v%1").arg(base),
                           [base] { manual_replay_row(base); });
+        rows.emplace_back(QString("R10 delivery class check from v%1").arg(base),
+                          [base] { delivery_class_row(base, false); });
+        rows.emplace_back(QString("R10 delivery start fence from v%1").arg(base),
+                          [base] { delivery_fence_row(base, false); });
     }
 #endif
     return rows;
