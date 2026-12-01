@@ -18,3 +18,6 @@ twitch_001_suite(server_twitch_001_setup twitch-001.setup setup_tests.cpp LABELS
 twitch_001_suite(server_twitch_001_records twitch-001.records records_tests.cpp LABELS intentional-red)
 # PR2b: grant authorization callbacks.
 twitch_001_suite(server_twitch_001_callback twitch-001.callback callback_tests.cpp LABELS intentional-red)
+# PR2c: management against stored grants.
+twitch_001_suite(server_twitch_001_management twitch-001.management management_tests.cpp
+    LABELS intentional-red)

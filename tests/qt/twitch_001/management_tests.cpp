@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// TWITCH-001 PR2c: management against stored grants: credential change (PR #960 ex. 31-33),
+// bounds and unreadable slots (ex. 36), a held service unit (ex. 41, substitute row), terminal
+// writer outcomes (ex. 43) and refusal precedence (E_C5). State §3-§5, §7; PR §4;
+// C333-V11Q. Intended red until the implementation.
+#include "flows.hpp"
+
+using namespace twitch_test;
+
+namespace {
+// A clean client-credentials probe of the submitted pair (state §4 Probe).
+void probe(Harness &h, std::string_view client_id = "\"cid-A\"") {
+    h.http.reply(Endpoint::token, 200, json({{"access_token", "\"app-2\""}}));
+    h.http.reply(Endpoint::validate, 200,
+                 json({{"client_id", client_id},
+                       {"login", "null"},
+                       {"scopes", "[]"},
+                       {"user_id", "null"},
+                       {"expires_in", "5011271"}}));
+}
+Outcome<ApplicationGuidance> change(Harness &h, std::string_view cid, std::string_view secret) {
+    return h.auth->submit_application(binding(), cid, bytes_of(secret), context());
+}
+// Index of the first `name` event at or after `from` (events.size() when none).
+std::size_t first(const Harness &h, std::size_t from, std::string_view name) {
+    while (from < h.events.size() && h.events[from] != name)
+        ++from;
+    return from;
+}
+// The stored loaded `04` (V10-shaped) bot record, and its V11-shaped rewrite targets.
+const GrantFields bot_marker{2, 4, 0, 1, "cid-A", "u-200", "botty", "at-9", "rt-9", 0, {}};
+// A held service unit: a loaded bot `04` whose first V11 staging (C333-V11Q) is rolled back,
+// which state §3 l.113-115 holds and re-stages (ex. 41 substitute for 25e, 333.34 Q2).
+void hold_v11(Harness &h) {
+    h.store.values[Slot::bot] = grant_bytes(bot_marker);
+    h.store.stage_script.push_back({StageResult::rolled_back});
+}
+bool sent_anywhere(const Harness &h, std::string_view value) {
+    for (const auto &s : h.http.seen) {
+        if (s.request.form_body.find(value) != std::string::npos)
+            return true;
+        for (const auto &[name, v] : s.request.headers)
+            if (v.find(value) != std::string::npos)
+                return true;
+    }
+    return false;
+}
+} // namespace
+
+class TwitchManagement : public QObject {
+    Q_OBJECT
+  private slots:
+    // Ex. 31 (333.22; V333-34, V333-37; R333-P4): a same-ID secret change with both grants
+    // healthy, with the bot `03`{rejected}, and with the bot a loaded `04` (C333-V11Q).
+    void EX31_secret_change() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        h.start_healthy(Slot::bot, bot_u200);
+        ready(h);
+        settle(h);
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
+        const auto before = h.store.values;
+        const auto from = h.events.size();
+        const auto requests = h.http.seen.size();
+        probe(h);
+        QVERIFY(std::holds_alternative<ApplicationGuidance>(change(h, "cid-A", "sec-2")));
+        QCOMPARE(h.http.seen.size() - requests, 2u); // only the probe's two calls (§4 l.176)
+        const auto validated = first(h, from, "http:validate"), unit = first(h, from, "stage");
+        QVERIFY(unit < h.events.size());
+        int ended_between = 0; // §4 l.169: after the probe and before the write
+        for (auto i = validated; i < unit; ++i)
+            ended_between += h.events[i] == "ended";
+        QCOMPARE(ended_between, 2);
+        QVERIFY(std::ranges::find(h.observer.ended_calls,
+                                  std::pair{GrantRole::broadcaster, std::uint64_t{1}}) !=
+                h.observer.ended_calls.end());
+        QVERIFY(std::ranges::find(h.observer.ended_calls,
+                                  std::pair{GrantRole::bot, std::uint64_t{1}}) !=
+                h.observer.ended_calls.end());
+        const auto &staged = h.store.staged.back();
+        for (auto slot : {Slot::application, Slot::broadcaster, Slot::bot})
+            QCOMPARE(guard_of(staged, slot),
+                     std::optional<std::optional<Bytes>>(before.at(slot))); // exact bytes
+        QCOMPARE(h.store.values.at(Slot::application), application_bytes("cid-A", "sec-2"));
+        QVERIFY(same_grant(h.store.values.at(Slot::broadcaster),
+                           {1, 3, 2, 2, "cid-A", "u-100", "caster", "", "", 0, {}}));
+        QVERIFY(same_grant(h.store.values.at(Slot::bot),
+                           {2, 3, 2, 2, "cid-A", "u-200", "botty", "", "", 0, {}}));
+        QVERIFY(staged.authority && staged.authority->require_fresh);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).reason,
+                 std::optional<ReauthorizationReason>(ReauthorizationReason::application_changed));
+        QCOMPARE(h.audit.facts.size(), 1u);
+        QCOMPARE(h.audit.facts[0].operation, Operation::configure_application);
+        QVERIFY(!h.audit.facts[0].role);
+        QCOMPARE(h.audit.facts[0].outcome, AuditOutcome::application_configured); // R333-P4
+
+        Harness rejected;
+        rejected.start_healthy(Slot::broadcaster, broadcaster_u100);
+        rejected.store.values[Slot::bot] =
+            grant_bytes({2, 3, 1, 2, "cid-A", "u-200", "botty", "", "", 0, {}});
+        ready(rejected);
+        settle(rejected);
+        probe(rejected);
+        QVERIFY(std::holds_alternative<ApplicationGuidance>(change(rejected, "cid-A", "sec-2")));
+        QVERIFY(same_grant(rejected.store.values.at(Slot::bot),
+                           {2, 3, 2, 3, "cid-A", "u-200", "botty", "", "", 0, {}}));
+
+        Harness marker; // C333-V11Q: start() only queues the V11 rewrite; no maintain turn yet
+        marker.start_healthy(Slot::broadcaster, broadcaster_u100);
+        marker.store.values[Slot::bot] = grant_bytes(bot_marker);
+        const auto marker_bytes = marker.store.values.at(Slot::bot);
+        ready(marker);
+        probe(marker);
+        QVERIFY(std::holds_alternative<ApplicationGuidance>(change(marker, "cid-A", "sec-2")));
+        QVERIFY(same_grant(marker.store.values.at(Slot::bot),
+                           {2, 3, 2, 2, "cid-A", "u-200", "botty", "", "", 0, {}}));
+        settle(marker); // the queued V11 staging now fails its guard and reconciles
+        bool v11_stale = false;
+        for (const auto &s : marker.store.staged)
+            v11_stale = v11_stale || (s.outcome.result == StageResult::stale &&
+                                      guard_of(s, Slot::bot) ==
+                                          std::optional<std::optional<Bytes>>(marker_bytes));
+        QVERIFY(v11_stale);
+        QVERIFY(same_grant(marker.store.values.at(Slot::bot),
+                           {2, 3, 2, 2, "cid-A", "u-200", "botty", "", "", 0, {}}));
+        QCOMPARE(marker.auth->health(GrantRole::bot).reason,
+                 std::optional<ReauthorizationReason>(ReauthorizationReason::application_changed));
+        QVERIFY(!sent_anywhere(marker, "at-9") && !sent_anywhere(marker, "rt-9")); // never sent
+    }
+
+    // Ex. 32 (333.22; V333-27): a new client ID with only the broadcaster linked. V333-39: the
+    // stale branch reconciles through §3 (l.108-128), not "§5".
+    void EX32_client_id_change() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        ready(h);
+        settle(h);
+        probe(h, "\"cid-B\"");
+        QVERIFY(std::holds_alternative<ApplicationGuidance>(change(h, "cid-B", "sec-2")));
+        QCOMPARE(h.store.values.at(Slot::application), application_bytes("cid-B", "sec-2"));
+        QVERIFY(same_grant(h.store.values.at(Slot::broadcaster),
+                           {1, 3, 2, 2, "cid-A", "u-100", "caster", "", "", 0, {}}));
+        QVERIFY(!h.store.values.contains(Slot::bot));
+        QCOMPARE(guard_of(h.store.staged.back(), Slot::bot),
+                 std::optional<std::optional<Bytes>>(std::in_place, std::nullopt));
+
+        for (auto result : {StageResult::rolled_back, StageResult::stale}) {
+            Harness f;
+            f.start_healthy(Slot::broadcaster, broadcaster_u100);
+            ready(f);
+            settle(f);
+            const auto before = f.store.values;
+            const auto from = f.events.size();
+            probe(f, "\"cid-B\"");
+            f.store.stage_script.push_back({result});
+            QVERIFY(refused_with(change(f, "cid-B", "sec-2"), Refusal::store_failed));
+            QCOMPARE(f.store.values, before); // nothing written
+            QCOMPARE(f.auth->health(GrantRole::broadcaster).state, GrantState::uncertain);
+            QVERIFY(!f.auth->lease_current(GrantRole::broadcaster, 1));
+            QCOMPARE(f.audit.facts.size(), 0u);
+            if (result == StageResult::stale) { // §3 l.110: reconcile the guarded slots
+                const auto unit = first(f, from, "stage");
+                QVERIFY(first(f, unit, "load") < f.events.size());
+            }
+            const auto marked = f.store.staged.size();
+            settle(f); // §3 l.127: an ended, unsent `02` refreshes for g + 1 under cid-A
+            QVERIFY(f.store.staged.size() > marked);
+            QVERIFY(same_grant(f.store.staged[marked].writes.at(0).second,
+                               {1, 4, 0, 1, "cid-A", "u-100", "caster", "at-0", "rt-0", 0, {}}));
+            bool refresh_sent = false;
+            for (const auto &s : f.http.seen)
+                refresh_sent =
+                    refresh_sent || (s.endpoint == Endpoint::token &&
+                                     s.request.form_body.find("rt-0") != std::string::npos &&
+                                     s.request.form_body.find("cid-A") != std::string::npos);
+            QVERIFY(refresh_sent);
+        }
+    }
+
+    // Ex. 33 (§4 l.178): the same pair resubmitted: the probe runs, nothing else.
+    void EX33_same_pair() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        ready(h);
+        settle(h);
+        const auto before = h.store.values;
+        const auto ended = h.observer.ended_calls.size();
+        probe(h);
+        QVERIFY(std::holds_alternative<ApplicationGuidance>(change(h, "cid-A", "sec-1")));
+        QCOMPARE(h.http.count(Endpoint::token), 1);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QCOMPARE(h.store.values, before);
+        QCOMPARE(h.audit.facts.size(), 0u);
+        QCOMPARE(h.observer.ended_calls.size(), ended);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
+    }
+
+    // Ex. 36 (PR §4 bounds; §1; #270, #730): an over-long query, an ignored extra field, and an
+    // unreadable slot (C333-1: only the target role's uncertain state is asserted).
+    void EX36_bounds_fields_unreadable() {
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        std::string query = "code=c-1&state=" + state + "&x=";
+        query.append(8193 - query.size(), 'a');
+        QCOMPARE(query.size(), 8193u);
+        QVERIFY(refused_with(h.auth->complete_callback({query}), Refusal::resource_limit));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QVERIFY(refused_with(cb(h, state, "error=e"), Refusal::authorization_not_completed));
+
+        Harness extra;
+        ready(extra);
+        extra.http.reply(Endpoint::token, 200,
+                         json({{"access_token", "\"at-1\""}, {"refresh_token", "\"rt-1\""}}));
+        extra.http.reply(Endpoint::validate, 200,
+                         json({{"client_id", "\"cid-A\""},
+                               {"login", "\"caster\""},
+                               {"scopes", "[\"chat:read\"]"},
+                               {"user_id", "\"u-100\""},
+                               {"expires_in", "5011271"},
+                               {"unknown_field", "\"x\""}}));
+        QVERIFY(
+            std::holds_alternative<GrantHealth>(cb(extra, begin(extra, GrantRole::broadcaster))));
+
+        Harness bad;
+        bad.store.values[Slot::broadcaster] = grant_bytes(broadcaster_u100);
+        bad.store.unreadable.insert(Slot::broadcaster);
+        const auto preserved = bad.store.values.at(Slot::broadcaster);
+        ready(bad);
+        settle(bad);
+        QCOMPARE(bad.auth->health(GrantRole::broadcaster).state, GrantState::uncertain);
+        QVERIFY(refused_with(bad.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                           AuthorizationIntent::replace_account,
+                                                           context()),
+                             Refusal::credential_unreadable));
+        settle(bad);
+        QCOMPARE(bad.store.values.at(Slot::broadcaster), preserved);
+        QCOMPARE(bad.http.count(Endpoint::revoke), 0);
+    }
+
+    // Ex. 41 (V333-28, V333-34), with the held V11 rewrite as its held service unit (333.34 Q2;
+    // 25e itself is I333-EX41-25e in PR3). §4 l.151; §7 l.253.
+    void EX41_held_unit_admission() {
+        Harness h;
+        h.stored_application();
+        hold_v11(h);
+        h.auth->start();
+        const auto state = begin(h, GrantRole::broadcaster); // the V11 rewrite is only queued
+        QVERIFY(!state.empty());
+        h.auth->maintain(); // first staging: rolled back, so the unit is held
+        QCOMPARE(h.store.staged.size(), 1u);
+        const auto requests = h.http.seen.size();
+        QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
+        QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                         AuthorizationIntent::link, context()),
+                             Refusal::store_failed));
+        probe(h);
+        QVERIFY(refused_with(
+            h.auth->submit_application(binding(), "cid-A", bytes_of("sec-2"), context()),
+            Refusal::store_failed));
+        QCOMPARE(h.http.seen.size(), requests); // zero exchange, zero probe
+        QCOMPARE(h.store.staged.size(), 1u);    // zero writes
+        h.http.replies.clear();
+        settle(h); // the re-staged V11 rewrite commits and releases admission
+        link_ok(h, "u-100");
+        auto out = cb(h, state); // within the TTL, the same (unconsumed) attempt
+        auto *g = std::get_if<GrantHealth>(&out);
+        QVERIFY(g);
+        QCOMPARE(g->state, GrantState::healthy);
+    }
+
+    // Ex. 43 (333.23, 333.24): terminal writer outcomes for a link unit and a cleanup load.
+    void EX43_terminal_outcomes_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("committed_work_exception") << 0;
+        QTest::newRow("rolled_back_work_exception") << 1;
+        QTest::newRow("cleanup_load_protocol_error") << 2;
+        QTest::newRow("shutting_down") << 3;
+    }
+    void EX43_terminal_outcomes() {
+        QFETCH(int, variant);
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        if (variant == 2) { // a refused link; its cleanup load ends writer_terminal
+            link_ok(h, "u-100", "[\"bits:read\"]");
+            h.store.load_hook = [&]() -> std::optional<LoadFailure> {
+                if (std::ranges::find(h.events, std::string("http:validate")) != h.events.end())
+                    return LoadFailure::writer_terminal;
+                return std::nullopt;
+            };
+            QVERIFY(refused_with(cb(h, state), Refusal::scope_mismatch));
+        } else {
+            link_ok(h, "u-100", "[\"chat:read\"]");
+            h.store.stage_script.push_back({StageResult::writer_terminal, variant == 0});
+            QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
+        }
+        settle(h);
+        QVERIFY(!h.auth->guidance(context()).store_available);
+        QCOMPARE(h.audit.facts.size(), 0u);
+        QCOMPARE(h.http.count(Endpoint::revoke), 0);
+        h.store.load_hook = nullptr;
+        const auto requests = h.http.seen.size();
+        h.make().start();
+        settle(h);
+        if (variant == 0) { // the landed `02`@1 is validated, never replayed
+            QCOMPARE(h.http.count(Endpoint::token), 1);
+            QVERIFY(h.http.seen.size() > requests);
+            QCOMPARE(h.http.seen.back().endpoint, Endpoint::validate);
+        } else {
+            QVERIFY(!h.store.values.contains(Slot::broadcaster));
+            QCOMPARE(h.http.seen.size(), requests);
+        }
+    }
+
+    // E_C5 (C333-5; PR §4 precedence): with a held unit and no qualifying decision, management
+    // calls refuse denied (precedence before store_failed), with no I/O.
+    void E_C5_denied_before_store_failed() {
+        Harness h;
+        h.stored_application();
+        hold_v11(h);
+        h.auth->start();
+        h.auth->maintain();
+        QCOMPARE(h.store.staged.size(), 1u);
+        h.authority.sessions["S1"].rights.clear();
+        const auto requests = h.http.seen.size();
+        const int loads = h.store.loads;
+        probe(h);
+        QVERIFY(refused_with(change(h, "cid-A", "sec-2"), Refusal::denied));
+        QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                         AuthorizationIntent::link, context()),
+                             Refusal::denied));
+        QVERIFY(refused_with(h.auth->disconnect(binding(), GrantRole::bot), Refusal::denied));
+        QCOMPARE(h.http.seen.size(), requests);
+        QCOMPARE(h.store.loads, loads);
+        QCOMPARE(h.store.staged.size(), 1u);
+    }
+};
+
+QTEST_GUILESS_MAIN(TwitchManagement)
+#include "management_tests.moc"
