@@ -134,6 +134,10 @@ void redelivery_same_key() {
     require(first.payment && second.payment && *first.payment == *second.payment &&
                 *second.payment == key("synthetic-room", "transaction-1"),
             "Delivery ID, update time, moderation and provider label leave the key unchanged");
+    require(second == SupportCapture{key("synthetic-room", "transaction-1"),
+                                     core::PaymentEvidence::confirmed,
+                                     conditions(not_required, accept)},
+            "Pending moderation changes neither evidence nor review");
 }
 
 // AC1: a distinct tip repeating the transaction yields the same key, whatever its label.
@@ -179,7 +183,7 @@ void equal_facts_distinct_payments() {
                 *second.payment == key("synthetic-room", "transaction-9"),
             "Identical donor, amount and time with another transaction are another payment");
     require(second.conditions == first.conditions,
-            "Each independent tip receives its own unlinked capture");
+            "Equal facts yield equal conditions and no shared key");
 }
 
 // AC4: an identical copy under another provider origin is never the same payment.
@@ -188,26 +192,38 @@ void cross_provider_origin() {
     auto copy = attempt;
     copy.receipt.identity.origin = {"synthetic-other-service", "synthetic-room"};
     const auto own = capture_support(attempt, SourceAuthority::authoritative, policy_ref);
-    const auto other = capture_support(copy, SourceAuthority::mirror, policy_ref);
+    const auto other = capture_support(copy, SourceAuthority::authoritative, policy_ref);
     require(own.payment && other.payment && *own.payment != *other.payment &&
                 *other.payment == key("synthetic-room", "transaction-1", "synthetic-other-service"),
             "Equal transaction text, donor, amount and time across providers stay distinct");
 }
 
-// AC5: a conflicting transaction for the same tip keeps both payment references.
+// AC5 at this seam: on one receipt identity, each attempt keeps its own reference
+// (C1 never substitutes the original). Retaining both attempts is the merged
+// receipt-intake-v1 conflict path, not this pure capture.
 void transaction_conflict_diagnostic() {
     const auto original = forwarded(base, accept);
-    const auto first = capture_support(original, SourceAuthority::authoritative, policy_ref);
     auto frame = changed(std::string(base), "delivery-1", "delivery-2");
     frame = changed(std::move(frame), "transaction-1", "transaction-2");
     const auto conflicting = forwarded(frame, accept, route, Status::conflict);
+    require(conflicting.receipt.identity == original.receipt.identity,
+            "Setup: both attempts carry the one receipt identity");
+    const auto first = capture_support(original, SourceAuthority::authoritative, policy_ref);
     const auto second = capture_support(conflicting, SourceAuthority::authoritative, policy_ref);
     require(first.payment && second.payment &&
                 *first.payment == key("synthetic-room", "transaction-1") &&
                 *second.payment == key("synthetic-room", "transaction-2"),
-            "The conflicting attempt keeps its own transaction beside the original one");
-    require(conflicting.receipt.identity == original.receipt.identity,
-            "Both observations stay on the one receipt identity for the conflict record");
+            "Each attempt on one receipt keeps its own transaction in its key");
+}
+
+// C1: a hand-edited attempt without a reference gets no key; nothing else changes.
+void missing_reference() {
+    auto attempt = forwarded(base, accept);
+    attempt.receipt.facts.payment_reference.reset();
+    const auto capture = capture_support(attempt, SourceAuthority::authoritative, policy_ref);
+    require(capture == SupportCapture{std::nullopt, core::PaymentEvidence::confirmed,
+                                      conditions(not_required, accept)},
+            "No reference means no key, never one made from other fields");
 }
 
 // AC2: rejected moderation never lowers documented payment evidence.
@@ -289,6 +305,27 @@ void unselected_review() {
             "Review is pending alongside the later valuation and settlement gates");
 }
 
+// AC3: an unselected source keeps a stricter configured policy; unknown evidence
+// then needs both ordinary review and the evidence review.
+void unselected_evidence_review() {
+    const auto review = core::EvidencePolicy::require_evidence_review;
+    const auto frame = changed(std::string(base), "success", "vendor-future-status");
+    const auto capture =
+        capture_support(forwarded(frame, review), SourceAuthority::unselected, policy_ref);
+    require(capture.conditions.evidence_admission ==
+                    core::EvidenceAdmission{review, std::string{policy_ref}, std::nullopt} &&
+                capture.conditions.review == core::ContributionReview::pending,
+            "An unselected source never relaxes the configured evidence policy");
+    require(capture == SupportCapture{key("synthetic-room", "transaction-1"),
+                                      core::PaymentEvidence::unknown,
+                                      conditions(core::ContributionReview::pending, review)},
+            "Unknown evidence stays unknown on an unselected source");
+    require(blockers(capture) ==
+                std::set{Blocker::review_pending, Blocker::evidence_review_required,
+                         Blocker::valuation_unresolved, Blocker::settlement_review_required},
+            "Ordinary review and evidence review are both required");
+}
+
 // §3.5: the original amount lexeme reaches valuation unchanged.
 void exact_money_lexeme() {
     const auto frame = changed(std::string(base), R"("amount":4.2)", R"("amount":4.20)");
@@ -338,6 +375,10 @@ int main(int argc, char **argv) {
         mirror_record_only();
     else if (row == "unselected-review")
         unselected_review();
+    else if (row == "unselected-evidence-review")
+        unselected_evidence_review();
+    else if (row == "missing-reference")
+        missing_reference();
     else if (row == "exact-money-lexeme")
         exact_money_lexeme();
     else

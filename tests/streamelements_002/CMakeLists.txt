@@ -8,7 +8,7 @@ foreach(row IN ITEMS authoritative-confirmed redelivery-same-key provider-label-
         room-scoped-key equal-facts-distinct-payments cross-provider-origin
         transaction-conflict-diagnostic moderation-rejected-confirmed moderation-allowed-unknown
         unknown-accept-labelled unknown-evidence-review unknown-record-only mirror-record-only
-        unselected-review exact-money-lexeme)
+        unselected-review unselected-evidence-review missing-reference exact-money-lexeme)
     add_test(NAME streamelements_payment.${row} COMMAND payment_contract_tests ${row})
     set_tests_properties(streamelements_payment.${row} PROPERTIES LABELS "streamelements-002;acceptance")
 endforeach()
