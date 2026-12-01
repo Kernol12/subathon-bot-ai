@@ -229,7 +229,8 @@ group. Preserve all of them, exactly as the evidence admission fields, in curren
 contribution state and in support conditions, and carry them in the capture codec
 (`connector_intake_capture.cpp`), the review wire (`contribution_review_wire.hpp`),
 the bundle values (`sqlite_application_bundle_values.hpp`) and the reference values
-(`reference_runtime_internal.hpp`). Appended codes, existing codes unchanged:
+(`reference_runtime_internal.hpp`). New dimension codes, and one appended blocker code;
+existing codes unchanged:
 
 | Dimension | Stored values |
 | --- | --- |
@@ -242,7 +243,9 @@ A row or document stored before this correction reads as require_settlement_revi
 no decision, empty policy_ref and unclassified; that reproduces the earlier gate. An
 unknown stored policy, choice or reason code fails closed as a typed storage failure
 (`invalid_stored_data` here, the matching typed decode failure in the other codecs) and
-is never mapped to a known code. The growth is additive: existing columns, CHECKs and
+is never mapped to a known code. A stored `clear` with `refund_coverage_unverified` is
+likewise `invalid_stored_data` (the matching typed decode failure in the other codecs);
+writers never store it. The growth is additive: existing columns, CHECKs and
 migration statements of the [schema](sqlite-contributions-schema-v1.md) stay unchanged.
 DDL and the version number belong to the implementation's migration.
 

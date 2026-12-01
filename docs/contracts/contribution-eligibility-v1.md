@@ -102,8 +102,8 @@ Fail-closed rules (advisor 1046.3):
    `refund_coverage_unverified` is invalid: the assessor and the evidence service
    refuse it with `std::invalid_argument`, like the other invalid local shapes.
 3. Contradictory evidence, pending refunds, refund policy and any reason the caller
-   cannot classify stay `unclassified` and remain ACCT-006 gates (see below). ACCT-006
-   may add its own codes later; a code this slice does not know stays held.
+   cannot classify stay `unclassified` and remain ACCT-006 gates (see below). Any later
+   code needs its own correction; a code this slice does not know stays held.
 
 | Captured settlement policy | `unresolved` + `refund_coverage_unverified` | `unresolved` + `unclassified` | `clear` (`unclassified`) |
 | --- | --- | --- | --- |
@@ -130,8 +130,14 @@ Under `record_only` it adds to, and intentionally does not replace,
 `settlement_review_required`; do not align this with §14 record-only, since dropping
 an existing hold would hide it. Existing blockers, reversal and caps keep their
 meaning; only a non-default policy or decision changes whether an unresolved gate
-holds. A never-applied input with partial/full reversal still adds
-`settlement_review_required` under every policy, reason and decision. Record-only
+holds. Refund acceptance (advisor 1046.4): an input applied after admission under
+its captured settlement policy or scoped decision (`refund_coverage_unverified` with
+`accept_provider_settlement` or `accept_labelled_completion`) satisfies the settlement
+precondition for refund and reversal acceptance. Its gate stays `unresolved` and is
+never rewritten, and the label is kept. Nothing else qualifies: a never-applied
+`unresolved` input or an `unclassified` reason never does. A never-applied input with
+partial/full reversal still adds `settlement_review_required` under every policy,
+reason and decision (unchanged). Record-only
 stays the captured policy even if settlement or evidence later improves; there is no
 retrospective override (as for §14 above). Storage follows Correction 1 of
 [contribution SQL](sqlite-contributions-v1.md).
