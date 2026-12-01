@@ -134,12 +134,13 @@ class Rates016BoundaryControl final : public QObject {
         row([] {
             auto index = x3_in, duplicate = x3_in, ordinal = x3_in;
             index.edges = {{1, 1}};
-            duplicate.observations = {"O1", "O1"};
+            duplicate.observations = {"O1", "O2", "O1"}; // non-adjacent (T016B-1)
             ordinal.edges = {{0, 4097}};
             const auto index_bytes = edit(x3, 65, hex("00000000"), hex("00000001"));
+            // X3's prefix + Basis P, [O1, O2, O1], [(0, 1)]: 46 + 5 + 22 + 16 = 89 bytes.
             const auto duplicate_bytes =
-                x3.left(46) + hex("00000001 50 00000002 00000002 4f31 00000002 4f31 00000001 "
-                                  "00000000 0000000000000001");
+                x3.left(46) + hex("00000001 50 00000003 00000002 4f31 00000002 4f32 00000002 4f31 "
+                                  "00000001 00000000 0000000000000001");
             const auto ordinal_bytes =
                 edit(x3, 69, hex("0000000000000001"), hex("0000000000001001"));
             const auto proposal = Refusal::invalid_proposal;
@@ -170,6 +171,37 @@ class Rates016BoundaryControl final : public QObject {
             const auto bytes = edit(x3, 69, hex("0000000000000001"), hex("0000000000001000"));
             require(encode_intent(ordinal) == bytes && encode_intent(decode_intent(bytes)) == bytes,
                     "Ordinal 4,096 round-trips");
+        });
+    }
+    // T016B-2: §3 strictly ascending expired indices, refused in both directions, each case on
+    // its own: encode [1, 0] and [0, 0]; decode X5 offsets 53-60 -> [0, 0].
+    void expired_order_refused() {
+        row([] {
+            auto descending = x5_in, repeated = x5_in;
+            descending.expired = {1, 0};
+            repeated.expired = {0, 0};
+            const auto repeated_bytes =
+                edit(x5, 53, hex("00000001 00000000"), hex("00000002 00000000 00000000"));
+            const auto proposal = Refusal::invalid_proposal;
+            all({{"encode [1, 0]",
+                  [&] { throws(proposal, "RSD1", [&] { return encode_decision(descending); }); }},
+                 {"encode [0, 0]",
+                  [&] { throws(proposal, "RSD1", [&] { return encode_decision(repeated); }); }},
+                 {"decode [0, 0]", [&] {
+                      throws(Refusal::invalid_retained_data, "RSD1",
+                             [&] { return decode_decision(repeated_bytes); });
+                  }}});
+        });
+    }
+    // T016B-3: index 1,023 is the last a 1,024-entry RSV1 override vector holds (X5 offset 57).
+    void expired_boundary_control() {
+        row([] {
+            auto last = x5_in;
+            last.expired = {1023};
+            const auto bytes = edit(x5, 57, hex("00000000"), hex("000003ff"));
+            require(encode_decision(last) == bytes &&
+                        encode_decision(decode_decision(bytes)) == bytes,
+                    "Expired index 1,023 round-trips");
         });
     }
     // Control: a key that is not RSK1 syntax stays invalid_proposal (I016A-3).
