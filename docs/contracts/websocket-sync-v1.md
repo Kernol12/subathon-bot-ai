@@ -1,4 +1,4 @@
-# WebSocket synchronization — v1, revision 7
+# WebSocket synchronization — v1, revision 8
 
 CONTRACT-007 ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)), Tier A,
 contract stage. Identity `subathon.ws-sync.v1`; selected protocol `ws.v1`. Authority:
