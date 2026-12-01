@@ -142,7 +142,8 @@ or the other thread, and calls only native `try_send` (nonblocking) inside it.
   validated against the native accepted set and at most 123 reason bytes), `missed`.
 - **Cutoff.** Qt may set D; D only moves earlier (min). D alone does not latch.
 - **Admission.** IO admits a head lease only if the latch is open and its sampled
-  `now < D` (equality refuses). Otherwise the lease is discarded as in §1.4.
+  `now < D` (equality refuses). Otherwise it is discarded as in §1.4; with the
+  latch still open, a head at or after D is a miss and latches `missed`.
 - **Wake.** A latch or cutoff set by Qt wakes the peer's IO owner and Qt's own turn.
   On that IO turn IO discards every unadmitted lease and starts the native Close for
   the cause: `requested` uses its body; `stop` uses the base §5 server Close;
