@@ -14,3 +14,11 @@ endfunction()
 
 add_api_006_suite(policy)
 add_api_006_suite(phase)
+
+# #1002 tests stage: the D1-D11 disjointness rows stay intentional red until the
+# implementation enrols the suite in its CI job (docs/AGENT_WORKFLOW.md).
+option(SUBATHON_BUILD_API_006_DISJOINTNESS_STAGE1
+       "Build the API-006 #1002 disjointness baseline (intentional red)" OFF)
+if(SUBATHON_BUILD_API_006_DISJOINTNESS_STAGE1)
+    add_api_006_suite(disjointness)
+endif()
