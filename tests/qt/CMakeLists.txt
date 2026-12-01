@@ -364,6 +364,18 @@ if(SUBATHON_BUILD_APP_ACCESS_TESTS)
         LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
 endif()
 
+# API-038 (#1029) disclosure unknown-permission suite. Default OFF and outside CI
+# (its own label, not app-access); the implementation stage enrols it in CI.
+if(SUBATHON_BUILD_API_038_STAGE1)
+    if(NOT SUBATHON_BUILD_APP_ACCESS_TESTS)
+        message(FATAL_ERROR "SUBATHON_BUILD_API_038_STAGE1 requires the app-access acceptance selection")
+    endif()
+    subathon_add_qt_suite(server_api_038_disclosure_unknown
+        NAME api-038-disclosure-unknown SOURCES application_access_disclosure_unknown_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "api-038;acceptance;qt;server;intentional-red" TIMEOUT 180)
+endif()
+
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
     if(NOT TARGET subathon_dev_server)
         message(FATAL_ERROR "Development-server acceptance requires the subathon_dev_server target")
