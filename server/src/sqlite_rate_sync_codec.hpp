@@ -10,7 +10,9 @@
 #include <subathon/server/sqlite_rate_overrides.hpp>
 
 #include <QByteArray>
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -109,13 +111,31 @@ inline QByteArray encode_occurrence(const RateSyncOccurrence &value) {
 inline RateSyncOccurrence decode_occurrence(const QByteArray &body) {
     return rate_sql::decode<RateSyncOccurrence>("RSO1", occurrence_bytes, body, occurrence_fields);
 }
+// Encoders refuse content a sync row could never hold (I016A-3) after the §3 limits: an
+// operation key that is not a valid RSK1, or an expired list that is not strictly ascending.
+// Over-limit input keeps its resource_limit from the shared wire writer.
+inline void require_sync_key(std::string_view key) {
+    if (key.size() > key_bytes)
+        return;
+    try {
+        (void)decode_key(rate_sql::blob(key));
+    } catch (RateStoreRefusal) {
+        throw invalid_input;
+    }
+}
 inline QByteArray encode_intent(const RateSyncIntent &value) {
+    require_sync_key(value.operation_key);
     return rate_sql::encode("RSI1", intent_bytes, value, intent_fields, invalid_input);
 }
 inline RateSyncIntent decode_intent(const QByteArray &intent) {
     return rate_sql::decode<RateSyncIntent>("RSI1", intent_bytes, intent, intent_fields);
 }
 inline QByteArray encode_decision(const RateSyncDecision &value) {
+    require_sync_key(value.operation_key);
+    rate_sql::require(value.expired.size() > 1024 ||
+                          std::ranges::adjacent_find(value.expired, std::greater_equal<>()) ==
+                              value.expired.end(),
+                      invalid_input);
     return rate_sql::encode("RSD1", decision_bytes, value, decision_fields, invalid_input);
 }
 inline RateSyncDecision decode_decision(const QByteArray &decision) {
