@@ -1,0 +1,214 @@
+# Authoritative API host lifecycle v1: corrections
+
+Corrects [`api-host-lifecycle-v1.md`](api-host-lifecycle-v1.md) (APICONTRACT-001,
+identity `subathon.api-host-lifecycle.v1`, unchanged). That file is at the 300-line
+limit, so every numbered correction goes here, in order. A correction governs the
+sentences it quotes; all other base text, the [boundary](api-host-lifecycle-boundary-v1.md),
+the [listeners](api-host-listeners-v1.md) and the [native profile](native-websocket-profile-v1.md)
+and its [boundary](native-websocket-boundary-v1.md) stay binding unchanged.
+
+## Correction 1 (API-040, #1020): ordered connections
+
+Base main `963e48ae`. Filed under advisor 159.5 (I159C-3, I159C-5) for
+[ws.v1](https://github.com/Kernol12/subathon-bot-ai/pull/1019) preconditions H1–H6;
+H7 is reported, not specified (§1.9). Document proposal: no header, test or code.
+
+### 1.1 Compatibility
+
+Correction 1 is opt-in per transport connection. A peer that IO never marks ordered
+(§1.2) is an **unordered** peer and keeps every v1 promise unchanged: `connected`,
+`try_submit`, `disconnected`, `CommandHandle`, `ResponseLease`, `Transport::handoff`,
+`Limits`, the §4 numbers, the §5 stop order and examples HL01–HL17. No v1 caller
+observes a new refusal, charge, callback, order or Close. Ordered peers inherit all
+base rules except where a quoted sentence below is amended for them. New dispatcher
+callbacks have no-op defaults, so existing dispatchers compile and behave unchanged.
+
+Amended sentences (old → new):
+
+- §4 table row, l.145. Old: "Admitted command associations, queued plus active plus
+  completing | 128". New: "Admitted command associations, queued plus active plus
+  completing, plus push leases of ordered peers (Correction 1) | 128".
+- §4, l.230–231. Old: "Persistent sockets may carry multiple independent requests,
+  with no promise of reply ordering beyond their correlations." New: "Persistent
+  sockets may carry multiple independent requests, with no promise of reply ordering
+  beyond their correlations, except on an ordered peer (Correction 1), whose commands
+  enter in received order and whose leases reach native admission in FIFO order."
+- §4, l.227–228. Old: "Correlated results are moved to the owning network loop
+  through a once-only bounded lease." New: "Correlated results, and on an ordered
+  peer push leases (Correction 1), are moved to the owning network loop through a
+  once-only bounded lease."
+
+No other base sentence changes. One command stays active at a time across all peers;
+no order is promised between different peers.
+
+### 1.2 Marking a peer ordered
+
+IO may mark a live peer ordered once, on its IO owner, before that peer's first
+`try_submit`. The mark is irreversible for the peer's lifetime. It refuses
+`wrong_thread` off the owner, `disconnected` for a closed peer, `invalid_completion`
+after a submission or a second mark, `stopping` after the stop fence, and
+`unavailable` without the startup ordered Close (§1.8). A refused mark leaves the
+peer unordered; IO then closes it rather than serve ordered traffic.
+
+Each ordered peer owns, from the mark until its owner cleanup: one output FIFO
+(§1.4), one admission fence (§1.6), at most one armed wake (§1.7) and one
+host-issued `ConnectionRef` (§1.3).
+
+### 1.3 Ordered execution (H3)
+
+`try_submit` on an ordered peer stamps a per-peer sequence number inside the same
+admission section that reserves the association. A command of an ordered peer
+enters only when every earlier-stamped command of that peer has ended (finish, end
+without reply or cancellation), including its accepted-unit drain and, when it
+replies, the move of its reply into the FIFO. The global choice among eligible
+commands of different peers is unchanged and promises no order.
+
+An ordered peer never skips a command. If `try_submit` refuses on an ordered peer for
+any reason, or an admitted command of an ordered peer is cancelled before entry for
+queue deadline or elapsed failure, the fence latches cause `missed` (§1.6); every
+later-stamped command of that peer is cancelled without entry, and later
+submissions refuse `disconnected`. Disconnect and stop cancel as in base §4–§5.
+Queue deadlines still run from each command's own admission (base HL03, HL15);
+waiting behind an earlier command of the same peer does not extend them.
+
+`CommandHandle` of an ordered peer's command yields that peer's `ConnectionRef`;
+on an unordered peer it yields none. A `ConnectionRef` is copyable, opaque,
+Qt-owner only and inert once the peer's owner cleanup ran; it carries no account,
+session or installation authority (base §4 last sentence).
+
+**Close notice ("abandon").** After disconnect, latch or stop, once the peer's
+entered command (if any) has ended, the host calls the dispatcher's
+`connection_closed(ConnectionRef)` exactly once on Qt, in that peer's command order.
+It cannot forward or push. No command, push or wake of that peer runs after it.
+
+### 1.4 Push leases and the per-peer FIFO (H1, H2)
+
+`ConnectionRef::push(OwnedReply)` builds an uncorrelated push lease for that peer
+on Qt. It is callable in any Qt turn outside a running writer body: from `execute`,
+a unit completion, a wake command (§1.7) or another peer's command turn. It never waits for IO or the network, never confirms receipt and never blocks
+the queue. Success means the lease is in the FIFO, not that IO admitted it.
+
+Each ordered peer has exactly one FIFO from Qt to its IO owner. Qt appends, in its
+own call order, both push leases and that peer's correlated reply leases at their
+handoff point; nothing else reorders them. IO consumes only the head: it rechecks
+expiry and the fence (§1.6), then calls native `try_send` inside one fence section.
+The FIFO order is the order of native admission and therefore of wire output under
+the native profile.
+
+**No gap.** If the head is refused (handoff deadline reached, elapsed failure,
+revoked, native `try_send` refused), IO latches cause `missed`, admits nothing later
+and discards the rest. A lease refused by an already latched fence is discarded
+silently, also with its IO callback in flight. Every discard releases its charges
+exactly once.
+
+`push` returns:
+
+| Result | When | Fence effect |
+| --- | --- | --- |
+| `Admitted` | Appended to the FIFO; IO woken | none |
+| `wrong_thread` | Called off the Qt owner | none; no host access |
+| `invalid_completion` | Called from a running writer body (provisional state) | latches `missed` |
+| `stopping` | At or after the stop fence | already latched `stop` |
+| `disconnected` | Peer closed, latched or cleaned up | none (already terminal) |
+| `resource_limit` | Any §1.5 budget refuses | latches `missed` |
+| `elapsed_unavailable` | Handoff deadline cannot be sampled or represented | latches `missed` |
+
+### 1.5 Budgets (H4)
+
+A push lease charges, from `push` until IO admits or discards it: one association
+against `associations` (128) and against the peer's `per_peer` (8), shared with that
+peer's commands; its bytes plus declared overhead against `response_bytes` (1048576)
+and `response_capacity` (8388608); and one `response_slots` entry (128). Checks
+precede the copy; release is exactly once on every terminal path. FIFO capacity is
+`per_peer`, so a charged lease always has a FIFO place. The control reserve
+(base §4) stays separate and is not available to push leases. Ordered peers count
+against `peers` (128) like unordered ones. Configuration and its validation are
+unchanged: no new limit field.
+
+The push handoff deadline is the push instant plus `handoff_ms` (5000), in the base
+elapsed domain with the base checked arithmetic and equality-expired rule.
+
+### 1.6 Admission fence (H6)
+
+Each ordered peer has one fence shared by Qt and its IO owner. It holds a latch
+(cause and an optional bounded Close body) and an optional cutoff D in the base
+elapsed domain. Every change and every IO admission decision happens in a short,
+mutually exclusive section that allocates nothing, never waits on the network, SQL
+or the other thread, and calls only native `try_send` (nonblocking) inside it.
+
+- **Latch.** The first cause wins; later causes add nothing. Causes, ranked when
+  one section presents several: `transport` (peer Close or transport failure, from
+  IO), `stop`, `requested` (from Qt, with the consumer's Close code and reason,
+  validated against the native accepted set and at most 123 reason bytes), `missed`.
+- **Cutoff.** Qt may set D; D only moves earlier (min). D alone does not latch.
+- **Admission.** IO admits a head lease only if the latch is open and its sampled
+  `now < D` (equality refuses). Otherwise the lease is discarded as in §1.4.
+- **Wake.** A latch or cutoff set by Qt wakes the peer's IO owner and Qt's own turn.
+  On that IO turn IO discards every unadmitted lease and starts the native Close for
+  the cause: `requested` uses its body; `stop` uses the base §5 server Close;
+  `missed` uses the ordered Close configured at startup (§1.8); `transport` sends
+  none. Admitted output stays ahead of that Close under the unchanged native
+  profile §3.
+- **Qt side.** A latch cancels the peer's not-entered commands, disarms its wake
+  and leads to the close notice (§1.3). Later `push` refuses `disconnected`.
+
+The host never judges content: which commit, session or permission change latches a
+fence and with which `requested` code is the consumer's (ws.v1 §5).
+
+### 1.7 Queue wake (H5)
+
+`ConnectionRef::arm_wake(milliseconds)` on Qt arms that peer's single wake at the
+current elapsed instant plus the duration (checked; failure refuses
+`elapsed_unavailable` and latches nothing). Arming again replaces it; disarm,
+latch, close notice and stop cancel it. When `now >= deadline` the host admits one
+host-originated wake command into that peer's ordered sequence, charged as one
+association with its own queue deadline, and delivers it through the dispatcher's
+`wake(CommandHandle, ConnectionRef)` (default: end without reply). It may forward
+units and push; it has no correlation and no reply. If no association is free at
+the deadline, the wake stays pending until one is, with no extra command.
+
+A wake is a hint only. It never fires before its elapsed deadline and may fire late
+(capacity, scheduling, base §5). The elapsed domain is not session time (base
+l.168–170): the consumer decides expiry from the trusted session clock in that
+command (session-clock l.206). An elapsed failure while a wake is armed or pending
+latches `missed` for that peer (base §4 tears down affected peers); a wake is never
+dropped silently.
+
+### 1.8 Threads, startup and shutdown
+
+| Object | Owner | Others |
+| --- | --- | --- |
+| Ordered mark | Peer's IO owner | none |
+| `ConnectionRef`, `push`, `arm_wake`, close notice, wake command | Qt owner | foreign call refuses `wrong_thread` before host access |
+| FIFO | Qt appends; peer's IO owner consumes | no third thread |
+| Fence | Qt and peer's IO owner, §1.6 sections | none |
+
+Startup takes one ordered Close (code and reason) for cause `missed`, validated like
+`requested`; it is configuration, not a client input. Invalid configuration fails
+startup. Without it, marking a peer ordered refuses `unavailable`.
+
+**Stop.** At the stop fence (base §5) the host latches `stop` on every ordered peer,
+cancels their not-entered commands and wakes, refuses `push`, and runs each close
+notice after that peer's entered command ends, before the dispatcher's owner cleanup.
+IO discards unadmitted leases and starts the base §5 server Close on its first turn
+after the wake. Admitted output drains within the unchanged stop network deadline;
+the force-close and barrier order of base §5 are unchanged. No deadline is reset by
+traffic, wakes or pushes.
+
+### 1.9 Not specified here: H7
+
+H7 asks that superseded output not be **accepted by the kernel** at or after D, even
+if IO pauses between its time check and the write (#1020 comments, advisor 159.13,
+159.15). §1.6 bounds only native admission. Bytes already admitted to the native
+profile before D, their discard at D and Close-first are #1023 (N1). Correction 1
+establishes no kernel-acceptance mechanism and claims none; see the conflict report
+in the API-040 contract PR. #159's implementation stays blocked on H7 as #1020 states.
+
+### 1.10 Remaining gates
+
+Contract review, then the tests stage (one test per PR example row), independent
+test review and observed intended red, then implementation and code review, all
+Tier A. The public header (`api_host.hpp`) is fixed in the tests stage under review;
+names above are contract names, not reviewed signatures. Shipped code at
+`963e48ae` does not meet §1.4: its per-peer mailbox is consumed in slot order, and
+`handoff_peer` drops a lease when no slot is free.
