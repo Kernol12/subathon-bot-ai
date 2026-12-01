@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// RATES-016 (#872 codec stage, #1017) tests stage: the §6 X-row bytes and stores of
-// docs/contracts/rate-sync-codecs-v1.md, named so that #402's writer tests can reuse or
-// replace them (G872-3, advisor 872.38). Every literal is copied from §6, whose field sums
-// the PR body re-derives by hand; none comes from a build. Sources follow §8 (872.29-872.32):
-// manual rows through the shipped save, RSV1/ROB1 documents through the shipped encoders,
-// and literal INSERTs only for the sync closure and refusal inputs, with constraints on.
+// RATES-016 (#872 codec stage, #1017) tests stage: the §6 X-row bytes, inputs and stores of
+// docs/contracts/rate-sync-codecs-v1.md, reusable by #402's writer tests (G872-3, 872.38). Every
+// literal is copied from §6, re-derived by hand in the PR. Sources follow §8 (872.29-872.32):
+// manual rows by the shipped save, RSV1/ROB1 by the shipped encoders, literal INSERTs (constraints
+// on) only for the sync closure and refusal inputs.
 #include "../rates_015/v24_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
+#include "fake_ops02_update_hold.hpp"
 #include "sqlite_rate_override_codec.hpp"
 #include "sqlite_rate_sync_codec.hpp"
 
@@ -77,11 +77,13 @@ inline const RateSyncOccurrence x5o_in{"D2", "S2", "O2"};
 
 // ROB1 sources (quote EUR/USD 1.30) and RSV1 successors, from hand-written inputs whose
 // component potentials are canonical (rate-snapshots-api-v1.md:221-224): EUR 1, USD 13/10.
-inline core::FetchedRateObservationInput observation(std::string ref) {
-    return {{std::move(ref), "p", "c", "q", "e", {}, {}, {}, {}}, {{"EUR", "USD", "1.30"}}};
+inline core::FetchedRateObservationInput observation(std::string ref, std::string rate = "1.30") {
+    return {{std::move(ref), "p", "c", "q", "e", {}, {}, {}, {}},
+            {{"EUR", "USD", std::move(rate)}}};
 }
-inline QByteArray rob(std::string ref) {
-    return rate_sql::encode("ROB1", rate_sql::document_bytes, observation(std::move(ref)),
+inline QByteArray rob(std::string ref, std::string rate = "1.30") {
+    return rate_sql::encode("ROB1", rate_sql::document_bytes,
+                            observation(std::move(ref), std::move(rate)),
                             rate_sql::observation_fields, RateStoreRefusal::invalid_proposal);
 }
 inline core::EffectiveRateSnapshotInput successor(std::string ref, std::string parent,
@@ -133,20 +135,29 @@ struct Store {
         s3::shutdown_writer(*writer);
         writer.reset();
     }
-    // One literal statement on a detached connection with foreign keys enforced (§8).
-    void insert(const QString &sql, const QVariantList &values) const {
+    // One statement on a detached connection with foreign keys enforced (§8); returns the
+    // first column of its first row, if any.
+    QByteArray sql(const QString &statement, const QVariantList &values = {},
+                   bool write = true) const {
         const auto name = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QByteArray value;
         {
             auto db = QSqlDatabase::addDatabase("QSQLITE", name);
             db.setDatabaseName(file.path());
-            require(db.open(), "Open a detached fixture connection");
             QSqlQuery q(db);
-            require(q.exec("PRAGMA foreign_keys=ON") && q.prepare(sql), "Prepare: " + sql);
-            for (const auto &value : values)
-                q.addBindValue(value);
-            require(q.exec() && q.numRowsAffected() == 1, "Exactly one fixture row: " + sql);
+            require(db.open() && q.exec("PRAGMA foreign_keys=ON") && q.prepare(statement),
+                    "Prepare: " + statement);
+            for (const auto &v : values)
+                q.addBindValue(v);
+            require(q.exec() && (write ? q.numRowsAffected() == 1 : q.next()),
+                    "Exactly one fixture row: " + statement);
+            value = write ? QByteArray() : q.value(0).toByteArray();
         }
         QSqlDatabase::removeDatabase(name);
+        return value;
+    }
+    void insert(const QString &statement, const QVariantList &values) const {
+        (void)sql(statement, values);
     }
 };
 
@@ -160,6 +171,7 @@ struct Closure {
     QByteArray occurrence_revision = "S1", occurrence_observation = "O1";
     QByteArray occurrence_format = rso_id, body = x2;
     bool with_decision = true, with_occurrence = true;
+    QByteArray parent{}; // the successor row's parent column; empty means base
 };
 inline Closure closure_b() {
     return {"D2",      x5k,    "B2", "S2",   "O2", rate_fixture::snapshot_bytes(s2),
@@ -169,7 +181,8 @@ inline Closure closure_b() {
 
 inline void insert_closure(const Store &store, const Closure &c) {
     store.insert("INSERT INTO subathon_rate_revisions VALUES(?,?,?,?)",
-                 {c.successor, c.base, rate_fixture::rsv_format, c.revision_document});
+                 {c.successor, c.parent.isEmpty() ? c.base : c.parent, rate_fixture::rsv_format,
+                  c.revision_document});
     store.insert("INSERT INTO subathon_rate_observations VALUES(?,?,?)",
                  {c.observation, rate_fixture::rob_format, c.observation_document});
     if (c.with_decision)
@@ -180,9 +193,9 @@ inline void insert_closure(const Store &store, const Closure &c) {
         store.insert("INSERT INTO subathon_rate_sync_publication_occurrences VALUES(?,?,?,?,?)",
                      {c.decision, c.occurrence_revision, c.occurrence_observation,
                       c.occurrence_format, c.body});
-    // The head move: row slot = H, column revision_ref from the base to the successor.
+    // The head move: row slot = H, column revision_ref from the parent to the successor.
     store.insert("UPDATE subathon_rate_head SET revision_ref=? WHERE slot=X'48' AND revision_ref=?",
-                 {c.successor, c.base});
+                 {c.successor, c.parent.isEmpty() ? c.base : c.parent});
 }
 
 // One committed unit over the open writer; returns the body's value. A 872.36 stub is
@@ -218,4 +231,73 @@ inline void save(Store &store, const RateOverrideEdit &edit, const RateSourceBas
             "The shipped manual save stages a receipt");
     finance::normal(*capture->completion);
 }
+
+using Extra = std::function<void(const Store &)>;
+// An added RSO1 row of store B with accepted observation O2 (X24, X28).
+inline Extra occurrence(QByteArray decision, QByteArray revision, QByteArray body) {
+    return [=](const Store &s) {
+        s.insert("INSERT INTO subathon_rate_sync_publication_occurrences VALUES(?,?,?,?,?)",
+                 {decision, revision, blob("O2"), rso_id, body});
+    };
+}
+
+// The v23 and v24 bases: the STORAGE-021 v22 donor (STORAGE_035_DONOR) through the real v23
+// rebuild, then one successor advance. Every row runs on a fresh copy of its base (§8).
+struct Bases {
+    s3::DisposableFile v23, v24;
+    void build() {
+        namespace sd = subathon::server::detail;
+        require(QFile::copy(qEnvironmentVariable("STORAGE_035_DONOR"), v23.path()),
+                "Copy the stopped STORAGE-021 v22 donor");
+        auto inspected = sd::inspect_v22_pre_open(v23.path(), s3::setup_profile);
+        require(std::holds_alternative<sd::V22PreOpenWitness>(inspected), "Authentic v22 donor");
+        {
+            SqliteWriter writer;
+            require(writer.open(v23.path(), s3::setup_profile) == StorageError::none, "Open donor");
+            s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
+                                   return sd::enqueue_v23_rebuild(
+                                       std::get<sd::V22PreOpenWitness>(inspected),
+                                       sd::testing::FakeOps02UpdateHoldIssuer::issue(),
+                                       sd::V23RebuildAccess::acquire(writer), {}, {},
+                                       std::move(done));
+                               }),
+                               23, 1);
+            s3::shutdown_writer(writer);
+        }
+        v23.copy_to(v24);
+        SqliteWriter writer;
+        require(writer.open(v24.path(), s3::setup_profile) == StorageError::none, "Open v23 copy");
+        s3::expect_current(storage_035_fixture::advance(writer), 24, 1);
+    }
+    std::unique_ptr<Store> fresh(bool on_v23 = false) const {
+        auto store = std::make_unique<Store>();
+        (on_v23 ? v23 : v24).copy_to(store->file);
+        return store;
+    }
+    // Store A, or A23 on the v23 base: the closure, then the writer (§6, I872C-14).
+    std::unique_ptr<Store> store_a(Closure c = {}, Extra pre = {}, Extra post = {},
+                                   bool on_v23 = false) const {
+        auto s = fresh(on_v23);
+        if (pre)
+            pre(*s);
+        insert_closure(*s, c);
+        if (post)
+            post(*s);
+        s->open();
+        return s;
+    }
+    // Store B (B' when pinned): the shipped manual base M2 / B2 / V2, then its closure (§6).
+    std::unique_ptr<Store> store_b(Closure c = closure_b(), Extra post = {},
+                                   bool pinned = false) const {
+        auto s = fresh();
+        s->open();
+        save(*s, manual("K2", "E", "B2", "V2", "M2", pinned), manual_basis);
+        s->close();
+        insert_closure(*s, c);
+        if (post)
+            post(*s);
+        s->open();
+        return s;
+    }
+};
 } // namespace rates_016

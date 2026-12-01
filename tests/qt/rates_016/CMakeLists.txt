@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# RATES-016 (#872 codec stage, #1017): docs/contracts/rate-sync-codecs-v1.md r8 rows on v24
-# stores built from the STORAGE-021 donor. Default OFF until the implementation enrols it.
+# RATES-016 (#872, #1017): rate-sync-codecs-v1.md r8 rows on v24 donor stores; default OFF.
 subathon_add_qt_suite(server_rates_016_codec
     NAME rates-016
     SOURCES tests.cpp ../storage_021/fake_ops02_update_hold.cpp
