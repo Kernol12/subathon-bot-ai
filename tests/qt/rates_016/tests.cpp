@@ -140,6 +140,24 @@ class Rates016Tests final : public QObject {
                    [] { return decode_key(hex("52534b31 000000f9") + QByteArray(249, 'W')); });
         });
     }
+    // §3 on encode (872.39): a field over its limit and a list over its count limit are
+    // resource_limit, for a 257-byte RSO1 ref, 17 RSI1 observations and 1,025 RSD1 indices.
+    void encode_limits() {
+        row([] {
+            using namespace rate_sync;
+            auto intent = x3_in;
+            auto decision = x4_in;
+            intent.observations.assign(17, "O1");
+            decision.expired.assign(1025, 0);
+            const auto limit = [](auto encode) {
+                return [encode] { throws(Refusal::resource_limit, "encode", encode); };
+            };
+            all({{"RSO1",
+                  limit([] { return encode_occurrence({std::string(257, 'D'), "S1", "O1"}); })},
+                 {"RSI1", limit([=] { return encode_intent(intent); })},
+                 {"RSD1", limit([=] { return encode_decision(decision); })}});
+        });
+    }
     // §4 witness: true on the verified v24 store, false on v23.
     void relation_witness() {
         row([this] {
