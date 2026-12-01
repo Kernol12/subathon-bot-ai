@@ -11,11 +11,12 @@
 namespace subathon::server::detail {
 
 // The C1 kind of one guard entry; `conditional` entries report their inner kind.
-enum class GuardKind { id, ref, value, component, document, scalar, bytes };
+// `computed` entries (count, coalesce, CASE, ...) are emitted as is (C3).
+enum class GuardKind { id, ref, value, component, document, scalar, bytes, computed };
 struct ObservedGuardEntry {
-    QString column; // The guarded SQL expression, for example `document`.
+    QString column; // The entry's SQL expression, for example `document` or `count(*)`.
     GuardKind kind{GuardKind::ref};
-    std::optional<qsizetype> bound; // The SQL literal N; none for `scalar`.
+    std::optional<qsizetype> bound; // The SQL literal N; none for `scalar` and `computed`.
 };
 // One executed statement that carries a guard map: its SQL, its actual UTF-8
 // width and the main-equivalent width the writer accounts (C5, 750.17).
