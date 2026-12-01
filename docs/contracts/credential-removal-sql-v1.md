@@ -1,4 +1,4 @@
-# Provider credential removal storage — revision 1
+# Provider credential removal storage — revision 2
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A. Specification v0.45 §10 and §16. This
 contract is the physical SQL boundary of the frozen
@@ -6,19 +6,25 @@ contract is the physical SQL boundary of the frozen
 [credential storage](server-credential-storage-v1.md). Review receipts for this
 revision are PR comments. Earlier receipts are linked under History.
 
-Tags: 02.n, C4, C6 and V872-n name #941's reviewed text
+Tags: C4, C6 and V872-n name #941's reviewed text
 ([rate-sync-publication-v1.md at `d0757603`](https://github.com/Kernol12/subathon-bot-ai/blob/d075760345d8d0ae739e582768f3359339b0745f/docs/contracts/rate-sync-publication-v1.md)) and its counted Codex
-verification. 776.1 is the advisor's next-free-slot rule. Plain 730.n tags are
+verification. L, A, § and E tags name #943's merged
+[successor catalog](sqlite-successor-catalog-v1.md). 776.1 is the advisor's next-free-slot rule. Plain 730.n tags are
 the 26 Nov decisions; the 29 Nov decisions are linked as
 [730.1–730.3 (29 Nov)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7260646138).
+D1–D14 are the v26 re-pin corrections in
+[credential-removal-repin-v26.md](credential-removal-repin-v26.md) (correction 02).
 
-Rebound (correction 01) to protected main `26dc092e`, whose v23 head is
-#609's merge `58512144`. The v23 identity equals the reviewed pin `8fc6dde9`.
+Re-pinned (correction 02) to protected main `28124ac0`, where #943's list holds
+RATES-015's v24 and RULES-007's v25. Rebound earlier (correction 01) to main
+`26dc092e`, whose v23 head is #609's merge `58512144`; the v23 identity equals
+the reviewed pin `8fc6dde9`.
 Frozen logical SHA 71286f02ab044ab12d75a39bc994b3d687e56674257df1c9a389fddd260dd8a2.
-The step is the next free version at slot [776.1]: v25 after RATES-015 (#872)
-if that lands first, otherwise v24. It is one additive entry of
-`sqlite_successor_catalog()` (Catalog binding). No step binds before #943 merges.
-The binding gate on #609 is met by its merge `58512144`.
+The step is v26, the next free version at slot [776.1; L2; board.9]. It is one
+additive entry of `sqlite_successor_catalog()` (Catalog binding). The binding
+gates on #609 and #943 are met by their merges `58512144` and `6b4472e5`. The
+logical contract's sentence that binding "waits on #609" is superseded by
+Catalog binding (D11; 730.2, 29 Nov).
 
 The DDL adds two tables and their two primary-key autoindexes with
 NULL SQL. Existing credential, account, permission and accounting audit
@@ -141,7 +147,7 @@ data. No success claimed from absence alone. No provider operation.
 
 | Case | Expected |
 | --- | --- |
-| Populated predecessor (v23, or v24 after #872), healthy A/B and unsupported-format C, account and audit data | All predecessor objects and rows preserve exact bytes by key/rowid. Two empty relations and two NULL-SQL indexes are added. |
+| Populated predecessor (v25, and the same store at v23 and at built v24, D9), healthy A/B and unsupported-format C, account and audit data | All predecessor objects and rows preserve exact bytes by key/rowid. Two empty relations and two NULL-SQL indexes are added. |
 | Failure after a subset of DDL | Known rollback leaves zero candidate objects and unchanged predecessor. Retry adds exactly the four objects. |
 | Fresh process and exact removal | Independent fixture epochs E1 and E2 yield distinct handles at the same counter. First acceptance adds one intent and audit, A absent and B unchanged. Exact retained replay under E2 leaves B and replacement A2 unchanged. |
 | Known rollback after delete and both inserts | A and B unchanged and neither new evidence row remains. Explicit resubmission is the only path to re-evaluation while original live selection is valid. |
@@ -153,62 +159,67 @@ data. No success claimed from absence alone. No provider operation.
 | Inconsistent retained receipt | Intent without matching audit or conflicting typed disposition fails closed without repair. |
 | Later retention owner removes both resolved rows | An independently prepared image without those rows and without a live handle cannot admit the old intent, even with fresh authority. No purge path is in #730. |
 
-Rebind correction 01 records the actual merged predecessor, exact scope
-decoder, opaque ID domains and bounds, limits and a scratch populated
-projection. Owner-map exclusivity and recovery and historic audit closure
+Rebind correction 01 records the exact scope decoder, opaque ID domains and
+bounds. The v26 re-pin (D3–D5, D14) records the merged predecessor, limits and a
+scratch populated projection. At binding, validate the actual merged
+predecessor, limits, allowance and populated projection against main (D10).
+Owner-map exclusivity and recovery and historic audit closure
 remain gates for the tests and implementation stages. A selected-driver
-fixture must confirm the digest, prefix and limits. No production SQL in
+fixture must confirm the digest, prefix, limits and allowance. No production SQL in
 this stage. No tests ran.
 
 ## Catalog binding
 
-The mechanism owner is [#943](https://github.com/Kernol12/subathon-bot-ai/issues/943) (STORAGE-035). Its reviewed source
-text is #941's Correction 02 (02.1, 02.4, 02.7, 02.9), section "Catalog
-advance and extension point" of [`rate-sync-publication-v1.md`](https://github.com/Kernol12/subathon-bot-ai/blob/d075760345d8d0ae739e582768f3359339b0745f/docs/contracts/rate-sync-publication-v1.md).
-This entry is re-pinned to #943's contract when #943 merges
-([730.3, 29 Nov](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7260646138)). P2 is the position after #872's v24; P1 applies
-only if #730 binds first. Values are provisional (Review packet).
+The mechanism is [#943](https://github.com/Kernol12/subathon-bot-ai/issues/943)'s merged
+[successor catalog](sqlite-successor-catalog-v1.md) (STORAGE-035, r5 with K17–K20). Its
+reviewed source text was #941's Correction 02; 02.4 maps to L1–L4, 02.1 to §4, §5 and
+A1–A5, and 02.7/02.9 to §6–§8 (D2). The 730.3 (29 Nov) criteria hold there (A4, L3, L7, §5).
+Values are provisional and re-derived for v26 (D3–D5, D14).
 
 | Field | Value |
 | --- | --- |
-| version [02.4] | Next free at slot. P2: 25. P1: 24 |
-| id [02.4] | `provider-credential-removal-v1`, 30 UTF-8 bytes |
-| statements [02.4] | Two, in file order: intents (1,401 UTF-8 bytes), then audit (812). Each is a statement of the DDL block without its terminal `;` and newline |
-| projection [02.4] | Full catalog projection: the predecessor plus both tables and `sqlite_autoindex_subathon_credential_removal_intents_1` and `sqlite_autoindex_subathon_credential_removal_audit_1`, both with NULL SQL. P2: 301 objects. P1: 298 |
-| step digest [02.4] | P2 `b0002caf4af1f34d7118e9768c18419fbab5b563e40e5565bb58595f32a965a8`. P1 `3ea7b98ea1be0a6846e035961b2e99d539b9abfc6e3182920b51be7972380f49` |
-| prefix [02.4] | P2 `e19fd9b5e8dfc71fe87b94fb5aba0ffe44374c367a020f3044e22f7a6e27d6d5`. P1 `d1bcf7e27e594d77ebe547e0bcb7fb0c11c11e9692a122056f3c29362397059f` |
-| P2 chain | Over #872's provisional v24 digest `add365e2…8f3a`. A change to #872's entry recomputes P2 mechanically |
-| Compile check [02.4] | Digest and prefix are recomputed at list compilation and compared with these literals. Any mismatch refuses the whole list with `invalid_manifest` |
-| Advance limits [02.1] | P2: versions 25, id_bytes 55, schema_objects 301, manifest_utf8_bytes 2,394,957. P1: 24, 55, 298, 2,235,129. The step adds 4,756 UTF-8 bytes over the predecessor projection: 2,213 statement bytes plus 2,543 projection growth. This entry's change re-seals them [730.3, 29 Nov] |
-| Advance allowance [730.3, 29 Nov] | The advance's session budget is #943's sealed, capped allowance computed from the entry list, not the owner's `StorageLimits`. History appends run once per applied entry, in version order. The packet's scratch trace estimate for P2 is 1,247 rows and 1,412,390 bytes |
-| Recognition [02.1] | Writer charge P2 10/187/1009 and 333/3802/358680, P1 10/187/1009 and 329/3759/355957. The caps 12/187/1322 and 634/7334/693858 are unchanged |
-| Lifecycle [02.7, 02.9] | Nothing entry-specific. Clock exclusions, idle admission, successor fence, post-commit close and authenticated reopen are the mechanism's |
-| Capability sets [C4] | The entry's change appends its version to each exact literal set present at binding: plan and bundle heads (R3) and the rate routing set (R7) |
+| version [L2] | 26: appended last after RULES-007's v25, the highest entry on main (D1) |
+| id [L1] | `provider-credential-removal-v1`, 30 UTF-8 bytes |
+| statements [L1] | Two, in file order: intents (1,401 UTF-8 bytes), then audit (812). Each is a statement of the DDL block without its terminal `;` and newline |
+| projection [L1] | Full catalog projection: the sealed v25 projection (338) plus both tables and `sqlite_autoindex_subathon_credential_removal_intents_1` and `sqlite_autoindex_subathon_credential_removal_audit_1`, both with NULL SQL. 342 objects |
+| step digest [L3] | `bdeed1cfe9817340010c1ec674c89bfbfd8745cad79b0ffa80aa449f1422f742` |
+| prefix [L1, L3] | `482b1541eaa427b60e6a29dc078883f1e1555d037b6427c36df9bbb519a958c4` |
+| Chain | Over the sealed v24 `add365e2…8f3a` and v25 `4a39e8ae…edf2`. A change to either entry recomputes v26 mechanically |
+| Compile check [L3, L4, L7] | Digest and prefix are recomputed at list compilation and compared with these literals. Any mismatch refuses the whole list with `invalid_manifest`, and the shipped-list gate (E01) refuses the merge |
+| Advance limits [§4] | Re-sealed at N = 26: versions 26, id_bytes 55, schema_objects 342, manifest_utf8_bytes 2,607,624. The step adds 4,756 UTF-8 bytes over the predecessor projection: 2,213 statement bytes plus 2,543 projection growth. This entry's change re-seals them [730.3, 29 Nov] |
+| Advance allowance [§5; 730.3, 29 Nov] | The advance's session budget is #943's sealed, capped allowance computed from the entry list, not the owner's `StorageLimits`. History appends run once per applied entry, in version order (A4). Re-sealed at N = 26: statements 39, width 3,564, rows 1,668, value bytes 1,890,755, within the caps |
+| Recognition [L6] | Writer charge at 26: 10/187/1009 and 375/4301/401875. The caps 12/187/1322 and 634/7334/693858 are unchanged |
+| Lifecycle [§6–§8] | Nothing entry-specific. Clock exclusions, idle admission, successor fence, post-commit close and authenticated reopen are the mechanism's |
+| Witness [L5] | `credential_removal_v26_identity` and the exact `CatalogWriterAccess::verified_v26` (D6) |
+| Capability sets [L5; C4] | The entry's change appends `verified_v26` to each exact set that holds at v25: `routed_successor` (R7–R13, R18), the plan and bundle gates (R3) and `rate_sync_relation` once #1030 merges (D7). The RULES-007 host gate is OQ-1 |
 
 ## Catalog readers and upgrade controls
 
-Each control builds a populated store at the protected predecessor, advances
-it through head N (this entry's version) with the successor advance, reopens
-it with a normal writer and calls the reader's normal entry. Refusal cases
+Each control builds a populated store at each predecessor head of D9 (v25,
+built v24, v23), advances it through head N = 26 with the successor advance,
+reopens it with a normal writer and calls the reader's normal entry. Refusal cases
 compare the main-file digest and WAL before and after. R1–R14 follow #941's
-reviewed table at main `26dc092e`.
+reviewed table, re-checked at main `28124ac0` (D8).
 
 | R | Reader (normal entry) | Version or marker check on main | Upgrade control at N |
 | --- | --- | --- | --- |
-| R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Sealed v22+v23, head 22 or 23 | Verified head N, governing policy, a governed batch admitted. A forged row N (correct ID, wrong digest) gives `catalog_mismatch`; one past the highest entry gives `unsupported_version` [02.2]. Neither mutates |
-| R2 | Clock initial staging (`sqlite_application_bundle.cpp:124`) | `verified_v22()` exact | `invalid_statement`, no rows |
-| R3 | Plan finds, bundle audit, hold, reference capture | `verified_v23()` exact | The exact set gains N, never a range [C4]. Legacy and exact revisions read byte-equal to v23 |
+| R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Sealed v22, v23 and list entries, heads 22–25 | Verified head N, governing policy, a governed batch admitted. A forged row N (correct ID, wrong digest) gives `catalog_mismatch`; one past the highest entry gives `unsupported_version` [02.2]. Neither mutates |
+| R2 | Clock initial staging (`sqlite_application_bundle.cpp:106`) | `verified_v22()` exact | `invalid_statement`, no rows |
+| R3 | Plan finds, bundle audit, hold, reference capture | `verified_v23`, `verified_v24` or `verified_rules007` | The exact set gains `verified_v26`, never a range [L5; C4]. Legacy and exact revisions read byte-equal to v25 |
 | R4 | `SqliteMigrationRunner::enqueue` | Caller manifests above v22 refused | Canonical v22 advance `unsupported_version`, inspect refused typed. A caller manifest through N gives `invalid_manifest` before SQL |
 | R5 | Clock pre-open probe (v21 manifest), guarded clock advance (compiled v22) | `clock_predecessor_version` 21 | Both `unsupported_version` from `inspect_store` [V872-3]. File unchanged |
 | R6 | `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` | Exact v22 or v23 manifests | `unsupported_version`; production `inspect_v23_pre_open` keeps `resource_limit` |
-| R7 | `SqliteRateOverrideUnit` (`RateRows`) | Top row v17–v21 | #867's routing gains N only. Manual save, removal and receipt replay match v23 byte-for-byte. Needs #867 |
-| R8–R13 | Modifier, refund, milestone pending, interruption, terminal partition, Contribution Review | v21-bounded checks | Mirror main's v23 result at binding [C6]; today a typed refusal |
-| R14 | API host start (`api_host.cpp:1053`) | v10 manifest exactly current | `operation_refused`/`unavailable`, as at v23 |
-| R15 | Credential repository: connector (`credential_storage.cpp:85–155`) and FX (`rate_credentials.cpp`) | None; exact `subathon_provider_credentials` columns | Get, put, replace and remove for A/B in both families give v23's typed results and bytes. The new relations stay empty |
-| R16 | Account sessions and permission graph over `subathon_account_installation` | None; FK parent of the intents | `insert_installation` and `replace_installation_epoch` (`sqlite_account_sessions.cpp:1056–1094`) behave as at v23 with intent and audit rows present |
+| R7 | `SqliteRateOverrideUnit` (`RateRows`) | Top row v17–v21; `routed_successor` | `routed_successor` gains `verified_v26` only (D7). Manual save, removal and receipt replay match v25 byte-for-byte |
+| R8–R13 | Modifier, refund, milestone pending, interruption, terminal partition, Contribution Review | v21-bounded checks; `routed_successor` | Mirror main's result at v25 through `routed_successor` [C6; D7] |
+| R14 | API host start (`api_host.cpp:1055`) | v10 manifest exactly current | `operation_refused`/`unavailable`, as at v25 |
+| R15 | Credential repository: connector (`credential_storage.cpp:85–155`) and FX (`rate_credentials.cpp`) | None; exact `subathon_provider_credentials` columns | Get, put, replace and remove for A/B in both families give v25's typed results and bytes. The new relations stay empty |
+| R16 | Account sessions and permission graph over `subathon_account_installation` | None; FK parent of the intents | `insert_installation` and `replace_installation_epoch` (`sqlite_account_sessions.cpp:1056–1094`) behave as at v25 with intent and audit rows present |
+| R17 | RULES-007 host `start()` (`rule_chain_host.cpp:56–58`) | `verified_rules007` and the RULES-007 step last | Open: OQ-1 (D13) |
+| R18 | Clock follow `governed_checkpoint` (`sqlite_clock_follow.cpp:224–230`) | `routed_successor`; other governing heads refuse | Same result at 26 as at 25 (D7) |
 
-No other file in `server/src` or `server/dev` reads `subathon_migration_history`,
-calls `verified_v2x` or calls `inspect_store`. Other repositories make schema
+No other file in `server/src` or `server/dev` reads `subathon_migration_history`
+or calls `inspect_store`, a `verified_*` witness or `routed_successor`, apart from
+#943's mechanism and manifest declarations. Other repositories make schema
 assumptions only, and the populated byte-equality oracle covers them.
 
 ## Review packet
@@ -240,3 +251,6 @@ census, the budget arithmetic and the scratch probe.
 - [Advisor decisions 730.1–730.3 (29 Nov)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7260646138) and
   [owner decision 730.4 (29 Nov)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7261089385): rebind accepted;
   installation check, logical contract kept byte-identical, mechanism criteria on #943.
+- Revision 1 frozen at `cc809e08` (PR #947, body `14afc3b2…`, merged `8c48abbf`). Revision 2
+  is the v26 re-pin (correction 02, D1–D14 and OQ-1 to OQ-3 in
+  [credential-removal-repin-v26.md](credential-removal-repin-v26.md); advisor board.9).
