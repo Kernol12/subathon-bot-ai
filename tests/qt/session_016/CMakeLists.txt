@@ -30,6 +30,14 @@ foreach(variant IN LISTS variants)
         target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
         target_include_directories(${target} PRIVATE fixture)
     endif()
+    if(NOT variant MATCHES "^(catalog_host|fixture26host)$")
+        # Tests PR2b: the readers (STORAGE-036 stores) and R7's sync read, each in its own unit.
+        target_sources(${target} PRIVATE reader_rows.cpp sync_read.cpp)
+        # The STORAGE-036 reader suite's libraries (tests/qt/CMakeLists.txt:523-528).
+        target_link_libraries(${target} PRIVATE subathon_sqlite_milestone_target_edits
+            subathon_sqlite_modifier_activations subathon_refund_entitlement
+            subathon_sqlite_account_sessions subathon_reference_intake subathon_credential_storage)
+    endif()
     if(variant STREQUAL "fixture27")
         target_compile_definitions(${target} PRIVATE SESSION_016_FIXTURE_V27=1)
     elseif(variant STREQUAL "fixture26other")
