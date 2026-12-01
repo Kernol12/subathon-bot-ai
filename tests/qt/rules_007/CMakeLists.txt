@@ -28,10 +28,16 @@ set(rules_007_case_libraries subathon_contribution_review subathon_sqlite_receip
 set(rules_007_case_targets)
 foreach(part upgrade chain milestones)
     string(REPLACE "milestones" "milestone" source "${part}")
+    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2); chain and milestones stay
+    # intentional red until RULES-008 (#1026) and RULES-009 (#1027).
+    set(labels "rules-007;acceptance;qt;server")
+    if(NOT part STREQUAL "upgrade")
+        string(APPEND labels ";intentional-red")
+    endif()
     subathon_add_qt_suite(server_rules_007_${part}
         NAME rules-007-${part} SOURCES ${source}_tests.cpp ${rules_007_case_sources}
         LIBRARIES ${rules_007_case_libraries}
-        LABELS "rules-007;acceptance;qt;server;intentional-red" TIMEOUT 300)
+        LABELS "${labels}" TIMEOUT 300)
     list(APPEND rules_007_case_targets server_rules_007_${part})
 endforeach()
 

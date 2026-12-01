@@ -478,7 +478,7 @@ if(SUBATHON_BUILD_RULES_007_STAGE1)
     target_link_libraries(core_rules_007_stage1 PRIVATE subathon_rule_chain GTest::gtest_main)
     subathon_target_options(core_rules_007_stage1)
     subathon_discover_gtests(core_rules_007_stage1
-        LABELS "rules-007;acceptance;core;intentional-red" TIMEOUT 30)
+        LABELS "rules-007;acceptance;core" TIMEOUT 30)
 endif()
 
 if(SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
