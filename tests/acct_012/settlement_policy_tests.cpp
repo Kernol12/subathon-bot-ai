@@ -143,6 +143,14 @@ TEST(SettlementPolicyAcceptance, T012P1_2AcceptPolicyIgnoresAwaitDecision) {
     EXPECT_EQ(assess(state), Blockers{});
 }
 
+// V012P1-2: table row 5, unclassified column (l.114); record_only adds its blocker regardless
+// of the gate and the unresolved gate keeps the review hold (l.129–131).
+TEST(SettlementPolicyAcceptance, V012P1_2RecordOnlyHoldsUnresolvedUnclassified) {
+    auto state = with_policy(SettlementPolicy::record_only);
+    state.conditions.settlement_admission.reason = UnresolvedSettlementReason::unclassified;
+    EXPECT_EQ(assess(state), (Blockers{B::settlement_record_only, B::settlement_review_required}));
+}
+
 // E11: the unchanged reversal bullet holds a never-applied reversed input under every policy.
 TEST(SettlementPolicyAcceptance, E11ReversalBeforeApplicationHoldsUnderAcceptPolicy) {
     auto state = with_policy(SettlementPolicy::accept_provider_settlement);
@@ -196,4 +204,31 @@ TEST(SettlementPolicyAcceptance, E12sEvidenceServiceRefusesClearWithCoverageReas
     EXPECT_THROW((void)service.observe(support), std::invalid_argument);
     EXPECT_TRUE(repository.contributions().empty());
     EXPECT_TRUE(repository.observations().empty());
+}
+
+// V012P1-3: rule 2 (l.101–103) refuses clear with refund_coverage_unverified whatever the
+// captured policy; E12 and E12s pin accept_provider_settlement, these the other two.
+TEST(SettlementPolicyAcceptance, V012P1_3ClearWithCoverageIsRefusedUnderEveryPolicy) {
+    for (const auto policy : {SettlementPolicy::require_settlement_review,
+                              SettlementPolicy::record_only}) {
+        SCOPED_TRACE(static_cast<int>(policy));
+        auto state = with_policy(policy);
+        state.conditions.settlement = SettlementGate::clear;
+        EXPECT_THROW((void)assess_contribution_eligibility(state), std::invalid_argument);
+        const ContributionObservation support{
+            {{302},
+             {{"synthetic.streamelements", "channel-1"}, "synthetic.tip.v1", "tip-302"},
+             {"synthetic.tip.completed", 1, 1'700'000'000'000, {}, "Synthetic Supporter",
+              ReceiptMoney{"4.20", "USD"}, {}, {}},
+             {1'700'000'000'100, "connection-1", "configuration-r1", "modifiers-r1"}},
+            ContributionObservationKind::support,
+            PaymentEvidence::confirmed,
+            {},
+            state.conditions};
+        FakeContributionRepository repository;
+        ContributionEvidenceService service{repository};
+        EXPECT_THROW((void)service.observe(support), std::invalid_argument);
+        EXPECT_TRUE(repository.contributions().empty());
+        EXPECT_TRUE(repository.observations().empty());
+    }
 }

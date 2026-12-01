@@ -183,6 +183,24 @@ class Acct012RefundSettlementTests final : public QObject {
                               SettlementReviewChoice::accept_labelled_completion));
         });
     }
+
+    // V012P1-1 (a) (control): an await_settlement decision never admits (table row 3).
+    void v012p1_1aAwaitDecisionWithCoverageIsRefused() {
+        check([] {
+            refused(admission(SettlementPolicy::require_settlement_review,
+                              UnresolvedSettlementReason::refund_coverage_unverified,
+                              SettlementReviewChoice::await_settlement));
+        });
+    }
+
+    // V012P1-1 (b) (control): no decision ever admits unclassified (rule 1).
+    void v012p1_1bLabelledDecisionWithUnclassifiedIsRefused() {
+        check([] {
+            refused(admission(SettlementPolicy::require_settlement_review,
+                              UnresolvedSettlementReason::unclassified,
+                              SettlementReviewChoice::accept_labelled_completion));
+        });
+    }
 };
 
 QTEST_GUILESS_MAIN(Acct012RefundSettlementTests)
