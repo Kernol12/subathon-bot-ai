@@ -164,8 +164,9 @@ class Api040StopTests final : public QObject {
                 success(ref.arm_wake(5000), "Re-arm while pending, all eight held");
             (void)r.step(p); // IO admits one push: one association frees
             if (mode == 1) {
-                require(owner_sampled(r, t + 5999 * ms) && r.script->woke == 0,
-                        "The replacement is silent at t+5999");
+                require(owner_sampled(r, t + 5999 * ms) &&
+                            r.instance->inspect().associations == 7 && r.script->woke == 0,
+                        "Sampled at t+5999: the replacement neither stamped nor run early");
                 r.elapsed->now = t + 6000 * ms;
             }
             require(woke(r, 1), mode == 1 ? "The replacement fires at t+6000"
@@ -580,25 +581,27 @@ class Api040StopTests final : public QObject {
                 std::function<void()> next;
             };
             const auto g = std::make_shared<Gate>();
-            ORig *rig = &r;
             r.script->on_wake = [g](auto &, auto &) { g->w_after_c1 = g->c1_done; };
-            g->next = [w = std::weak_ptr<Gate>(g), rig] {
-                admitted(rig->script->active->forward(
-                    [](auto c) { return read_installation(c); },
-                    [w, rig](auto) {
-                        rig->script->failures.call([&] {
-                            const auto g = w.lock();
-                            if (!g)
-                                return;
-                            if (!g->open)
-                                return g->next(); // the next held unit keeps C1 active
-                            g->c1_done = true;
-                            success(rig->script->active->finish(), "C1 ends");
-                        });
-                    }));
+            // The pending completion owns the Script (the host's dispatcher shares it), so a
+            // drain in ~Rig after ORig's members are gone still finds it; weak links: no cycle.
+            g->next = [w = std::weak_ptr<Gate>(g), ws = std::weak_ptr<Script>(r.script)] {
+                const auto s = ws.lock();
+                if (!s)
+                    return;
+                admitted(s->active->forward([](auto c) { return read_installation(c); },
+                                            [w, s](auto) {
+                                                s->failures.call([&] {
+                                                    const auto g = w.lock();
+                                                    if (g && !g->open)
+                                                        return g->next(); // next held unit
+                                                    if (g)
+                                                        g->c1_done = true;
+                                                    success(s->active->finish(), "C1 ends");
+                                                });
+                                            }));
             };
-            r.script->on['1'] = [g, rig](host::CommandHandle &) {
-                rig->elapsed->now = t + 1000 * ms; // W's deadline: the §1.20 tick stamps W
+            r.script->on['1'] = [g, e = r.elapsed](host::CommandHandle &) {
+                e->now = t + 1000 * ms; // W's deadline: the §1.20 tick stamps W
                 g->next();
             };
             r.submit_all(p, {"1"});
@@ -610,10 +613,9 @@ class Api040StopTests final : public QObject {
             success(rearmed, "arm_wake while W is stamped");
             const auto w_after_c1 = [&] { return g->w_after_c1; };
             require(woke(r, 1) && w_after_c1(), "W runs in order after C1");
-            pump();
-            r.elapsed->now = t + 1999 * ms;
-            pump();
-            require(r.script->woke == 1, "The new wake is not due before t+2000");
+            require(owner_sampled(r, t + 1999 * ms) && r.instance->inspect().associations == 0 &&
+                        r.script->woke == 1,
+                    "Sampled at t+1999: the new wake neither stamped nor run early");
             r.elapsed->now = t + 2000 * ms;
             require(woke(r, 2), "A new wake armed for t+2000");
             r.stop();
