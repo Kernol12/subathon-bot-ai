@@ -37,7 +37,8 @@ void hold_v11(Harness &h) {
 }
 bool sent_anywhere(const Harness &h, std::string_view value) {
     for (const auto &s : h.http.seen) {
-        if (s.request.form_body.find(value) != std::string::npos)
+        if (s.request.form_body.find(value) != std::string::npos ||
+            s.request.url.find(value) != std::string::npos)
             return true;
         for (const auto &[name, v] : s.request.headers)
             if (v.find(value) != std::string::npos)
@@ -157,6 +158,9 @@ class TwitchManagement : public QObject {
             QCOMPARE(f.store.values, before); // nothing written
             QCOMPARE(f.auth->health(GrantRole::broadcaster).state, GrantState::uncertain);
             QVERIFY(!f.auth->lease_current(GrantRole::broadcaster, 1));
+            QVERIFY(std::ranges::find(f.observer.ended_calls,
+                                      std::pair{GrantRole::broadcaster, std::uint64_t{1}}) !=
+                    f.observer.ended_calls.end()); // ex. 32: "broadcaster ended" (R333C-2)
             QCOMPARE(f.audit.facts.size(), 0u);
             if (result == StageResult::stale) { // §3 l.110: reconcile the guarded slots
                 const auto unit = first(f, from, "stage");
@@ -201,8 +205,12 @@ class TwitchManagement : public QObject {
         Harness h;
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster);
-        std::string query = "code=c-1&state=" + state + "&x=";
-        query.append(8193 - query.size(), 'a');
+        // PR §4: only the query total (8193 > 8192) is over a bound; every parameter value
+        // stays within the 4096-byte parameter bound (R333C-1).
+        std::string query = "code=c-1&state=" + state + "&a=" + std::string(4096, 'a') + "&b=";
+        const auto rest = 8193 - query.size();
+        QVERIFY(rest <= 4096);
+        query.append(rest, 'b');
         QCOMPARE(query.size(), 8193u);
         QVERIFY(refused_with(h.auth->complete_callback({query}), Refusal::resource_limit));
         QCOMPARE(h.http.seen.size(), 0u);
