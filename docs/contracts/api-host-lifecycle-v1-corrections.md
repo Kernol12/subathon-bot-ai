@@ -239,21 +239,25 @@ loop. At or after D, on that check or that wake, IO:
 - discards all unsent native output of the peer, admitted or not;
 - hands an already-started Close to the kernel at most once, and only from a frame
   boundary; it starts no second Close;
-- tears the connection down abortively (force-close) if a frame was only partly
-  handed to the kernel; discarding bytes already in the kernel is not promised
-  (Limitation below).
+- tears the connection down abortively if a frame was only partly handed to the
+  kernel: `SO_LINGER {l_onoff=1, l_linger=0}` on the connection's native socket,
+  then close, which resets the connection and discards unsent bytes in its kernel
+  send queue (1020.4). The native transport owns this step on the IO owner.
 
-**Limitation.** Bytes the kernel accepted before D may still drain. A user-space
+**Limitation.** Except under that abortive teardown, bytes the kernel accepted
+before D may still drain. A user-space
 check followed by a write cannot rule out kernel acceptance after D when IO is
 starved between the two, because base §5 promises no OS scheduling. The host makes
 no numeric bound on that window. This is accepted (1020.1): such bytes passed their
 check before D, like ordinary network delay, and nothing is produced after the fence
-(§1.6). No kernel, BPF or other platform mechanism is used or claimed; it is an
-unknown platform capability.
+(§1.6). No mechanism that stops kernel acceptance after D, such as a kernel hook
+or BPF, is used or claimed; it is an unknown platform capability. The abortive
+close is the documented Linux socket behaviour (1020.4), not such a mechanism.
 
 These bullets restate the native rules that #1023 (N1) owns; they do not define
-them. Discard of admitted native output and Close-first at D change native profile
-§3 l.79–81 and boundary l.396–398 and take effect only with #1023.
+them. Discard of admitted native output, Close-first and the abortive close at D
+change native profile §3 l.79–81 and boundary l.396–398 and take effect only with
+#1023.
 
 ### 1.10 Remaining gates
 
@@ -261,7 +265,7 @@ Contract review, then the tests stage (one test per PR example row), independent
 test review and observed intended red, then implementation and code review, all
 Tier A. The public header (`api_host.hpp`) is fixed in the tests stage under review;
 names above are contract names, not reviewed signatures. Shipped code at
-`963e48ae` misses Correction 1 in six places, all implementation work:
+`963e48ae` misses Correction 1 in seven places, all implementation work:
 
 1. the per-peer mailbox is consumed in slot order, not FIFO (§1.4);
 2. `handoff_peer` drops a lease when no slot is free (§1.4, §1.5);
@@ -270,8 +274,9 @@ names above are contract names, not reviewed signatures. Shipped code at
    with the cause's body;
 5. native output is binary with a 1-byte correlation prefix and closes the peer
    otherwise, so an uncorrelated push lease closes it; ingress is binary only;
-6. command entry selects by id across all peers, where §1.3 needs per-peer order.
+6. command entry selects by id across all peers, where §1.3 needs per-peer order;
+7. no native socket sets `SO_LINGER`; the forced close (`forceClose`) is not abortive.
 
-API-040 owns items 1–4 and 6 and the host side of 5 (a push lease with no
-correlation). The ordered `/ws/v1` text framing and the call site that marks a peer
+Item 7 is the native transport's, with #1023. API-040 owns items 1–4 and 6 and
+the host side of 5 (a push lease with no correlation). The ordered `/ws/v1` text framing and the call site that marks a peer
 ordered belong to #159's implementation stage, the ws.v1 binding.
