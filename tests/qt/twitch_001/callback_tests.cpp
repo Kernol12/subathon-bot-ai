@@ -109,9 +109,10 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.http.seen[1].endpoint, Endpoint::validate);
         QCOMPARE(h.store.staged.size(), 1u);
         const auto &unit = h.store.staged[0];
-        QCOMPARE(guard_of(unit, Slot::broadcaster),
-                 std::optional<std::optional<Bytes>>(std::nullopt));
-        QCOMPARE(guard_of(unit, Slot::bot), std::optional<std::optional<Bytes>>(std::nullopt));
+        // Both grant guards present, each expecting a missing record (§7 l.267-271; C333-7).
+        const std::optional<std::optional<Bytes>> missing(std::in_place, std::nullopt);
+        QCOMPARE(guard_of(unit, Slot::broadcaster), missing);
+        QCOMPARE(guard_of(unit, Slot::bot), missing);
         QCOMPARE(guard_of(unit, Slot::application),
                  std::optional<std::optional<Bytes>>(application_bytes("cid-A", "sec-1")));
         QCOMPARE(unit.writes.size(), 1u);
@@ -237,9 +238,13 @@ class TwitchCallback : public QObject {
         narrow.auth->register_required_scopes(GrantRole::broadcaster, "c1",
                                               ScopeSet{{"bits:read", "chat:read"}});
         const auto from = narrow.events.size();
+        const auto wide = begin(narrow, GrantRole::broadcaster);
+        // Narrowed after begin: the recorded {bits:read, chat:read} still decides (§7 l.241,
+        // l.263).
+        narrow.auth->register_required_scopes(GrantRole::broadcaster, "c1",
+                                              ScopeSet{{"chat:read"}});
         link_ok(narrow, "u-100", "[\"chat:read\"]");
-        QVERIFY(refused_with(cb(narrow, begin(narrow, GrantRole::broadcaster)),
-                             Refusal::scope_mismatch));
+        QVERIFY(refused_with(cb(narrow, wide), Refusal::scope_mismatch));
         settle(narrow);
         QCOMPARE(narrow.store.staged.size(), 0u);
         QVERIFY(revoked_after_clean_load(narrow, from, "http:token", "at-1"));
@@ -251,11 +256,13 @@ class TwitchCallback : public QObject {
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster);
         h.authority.sessions["S1"].rights.erase({Operation::link_grant, 1});
-        const int checks = h.authority.current_calls;
+        const int checks = h.authority.current_calls, loads = h.store.loads;
         QVERIFY(refused_with(cb(h, state, "error=access_denied&error_description=no"),
                              Refusal::authorization_not_completed));
         QCOMPARE(h.authority.current_calls, checks);
         QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.loads, loads); // §7 l.257: no I/O
+        QCOMPARE(h.store.staged.size(), 0u);
         QVERIFY(refused_with(cb(h, state, "error=access_denied"), Refusal::unknown_state));
         QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::absent);
     }
@@ -342,6 +349,7 @@ class TwitchCallback : public QObject {
         h.store.on_unit_entry = nullptr;
         settle(h);
         QCOMPARE(h.store.staged.size(), 1u);
+        QCOMPARE(h.store.staged[0].outcome.result, StageResult::denied);
         QVERIFY(!h.store.values.contains(Slot::broadcaster));
         QCOMPARE(h.audit.facts.size(), 0u);
         QVERIFY(revoked_after_clean_load(h, from, "stage", "at-1"));
@@ -414,6 +422,10 @@ class TwitchCallback : public QObject {
         subathon::server::ConnectorSetupContext moved;
         moved.installation_callback_url = "https://h.example/other/cb";
         QCOMPARE(h.auth->guidance(moved).callback_url, moved.installation_callback_url);
+        // A second, per-role attempt under the changed context while the first is pending
+        // (§7 l.239-242): each attempt records its own redirect_uri.
+        QVERIFY(std::holds_alternative<std::string>(h.auth->begin_authorization(
+            binding(), GrantRole::bot, AuthorizationIntent::link, moved)));
         link_ok(h, "u-100", "[\"chat:read\"]");
         QVERIFY(std::holds_alternative<GrantHealth>(cb(h, state)));
         QCOMPARE(h.http.count(Endpoint::token), 1);
