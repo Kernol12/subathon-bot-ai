@@ -92,7 +92,7 @@ resolves to the retained versioned per-source setting, like the policy and decis
 references in *Independent dimensions and provenance*, and an
 `UnresolvedSettlementReason`: `unclassified` (default) or `refund_coverage_unverified`.
 The policy is a captured local value, not a promise about any provider's refund
-coverage. It decides only an `unresolved` gate; `clear` stays caller-justified.
+coverage. Admission decides only an `unresolved` gate; `clear` stays caller-justified.
 
 Fail-closed rules (advisor 1046.3):
 1. The policy and a scoped settlement decision admit only `refund_coverage_unverified`,
@@ -126,9 +126,10 @@ references. Admission never sets the gate to `clear`. The retained label is the
 policy or decision; surfaces render it as "provider-reported completion, refund
 coverage unverified", never as settled. `settlement_record_only` is a new blocker and,
 like `record_only_policy`, a record-without-progression hold for status projections.
-Under `record_only` it adds to, and intentionally does not replace,
-`settlement_review_required`; do not align this with §14 record-only, since dropping
-an existing hold would hide it. Existing blockers, reversal and caps keep their
+`record_only` adds `settlement_record_only` regardless of the gate, and
+`settlement_review_required` stays wherever the independent rules require it (an
+`unresolved` gate, or reversal before application); `record_only` never replaces it.
+Do not align this with §14 record-only, since dropping an existing hold would hide it. Existing blockers, reversal and caps keep their
 meaning; only a non-default policy or decision changes whether an unresolved gate
 holds. Refund acceptance (advisor 1046.4): an input applied after admission under
 its captured settlement policy or scoped decision (`refund_coverage_unverified` with

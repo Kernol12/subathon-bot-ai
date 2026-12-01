@@ -228,8 +228,14 @@ UnresolvedSettlementReason and an optional decision choice+decision_ref+actor_re
 group. Preserve all of them, exactly as the evidence admission fields, in current
 contribution state and in support conditions, and carry them in the capture codec
 (`connector_intake_capture.cpp`), the review wire (`contribution_review_wire.hpp`),
-the bundle values (`sqlite_application_bundle_values.hpp`) and the reference values
-(`reference_runtime_internal.hpp`). New dimension codes, and one appended blocker code;
+the bundle values and its persisted contribution snapshot
+(`sqlite_application_bundle_values.hpp`), the reference values
+(`reference_runtime_internal.hpp`), the retained plan revision's contribution state
+(`subathon_plan_revisions`: writer `sqlite_application_plans.cpp:528–533`, reader
+`sqlite_plan_reader_p.hpp:262–271`) and the selected-reference SQL projection and its
+budget (`sqlite_reference_capture.cpp:177–195`). Each carrier must round-trip
+non-default values and read legacy rows as below through its normal entry point
+(advisor 1046.1; Codex V012C-1). New dimension codes, and one appended blocker code;
 existing codes unchanged:
 
 | Dimension | Stored values |
@@ -246,7 +252,8 @@ unknown stored policy, choice or reason code fails closed as a typed storage fai
 is never mapped to a known code. A stored `clear` with `refund_coverage_unverified` is
 likewise `invalid_stored_data` (the matching typed decode failure in the other codecs);
 writers never store it. The growth is additive: existing columns, CHECKs and
-migration statements of the [schema](sqlite-contributions-schema-v1.md) stay unchanged.
+migration statements of the [schema](sqlite-contributions-schema-v1.md) and of the plan
+revision table stay unchanged.
 DDL and the version number belong to the implementation's migration.
 
 Policy/decision/actor/verification/resolution references have semantic retained-
