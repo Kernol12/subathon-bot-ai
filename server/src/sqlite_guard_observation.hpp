@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <QList>
+#include <QString>
+#include <functional>
+#include <optional>
+
+// STORAGE-025 (#750) private test-only hooks: contract C9 (floor override) and the
+// tests-stage clarification T1 (advisor 750.38, statement observation). No product
+// code calls them, and both are inert while unset. They carry no site key.
+namespace subathon::server::detail {
+
+// The C1 kind of one guard entry; `conditional` entries report their inner kind.
+enum class GuardKind { id, ref, value, component, document, scalar, bytes };
+struct ObservedGuardEntry {
+    QString column; // The guarded SQL expression, for example `document`.
+    GuardKind kind{GuardKind::ref};
+    std::optional<qsizetype> bound; // The SQL literal N; none for `scalar`.
+};
+// One executed statement that carries a guard map: its SQL, its actual UTF-8
+// width and the main-equivalent width the writer accounts (C5, 750.17).
+struct ObservedGuardedStatement {
+    QString sql;
+    qsizetype real_utf8_bytes{0};
+    qsizetype accounted_utf8_bytes{0};
+    QList<ObservedGuardEntry> entries;
+};
+class GuardObservationAccess final {
+  public:
+    // Called on the writer thread once per guarded statement, before it runs.
+    // An empty function stops observing.
+    using Observer = std::function<void(const ObservedGuardedStatement &)>;
+    static void observe(Observer observer);
+};
+
+// C9: SqliteWriter::open refuses with open_failed below this floor. nullopt
+// restores the product floor 3.43.0.
+struct SqliteVersion {
+    int major{0}, minor{0}, patch{0};
+};
+class SqliteFloorAccess final {
+  public:
+    static void set(std::optional<SqliteVersion> floor);
+};
+
+} // namespace subathon::server::detail
