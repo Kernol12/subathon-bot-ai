@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #834 governed checkpoint follow of the #312 application stage on the routed
-// successor heads (routed_successor: 22, 23 and v24); any other governing head
+// successor heads (routed_successor: 22, 23, v24 and v25); any other governing head
 // refuses.
 // Access::stage checks the selected slot before its writes; after its head CAS
 // the owner appends the kind-0 root, moves the slot by CAS and reads the full

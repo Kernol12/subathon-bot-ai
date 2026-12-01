@@ -1,4 +1,4 @@
-# Guarded SQLite successor catalog — revision 1 (r5, with corrections K17 to K19)
+# Guarded SQLite successor catalog — revision 1 (r5, with corrections K17 to K20)
 
 STORAGE-035 [#943](https://github.com/Kernol12/subathon-bot-ai/issues/943), Tier A (migrations, the single writer, writer lifecycle). Origin: advisor decisions 872.4, 872.13 and 872.14 on [#872](https://github.com/Kernol12/subathon-bot-ai/issues/872), and 943.1–943.3 on #943. This contract reuses the reviewed Correction 02 text of PR [#941](https://github.com/Kernol12/subathon-bot-ai/pull/941) at `d0757603` (02.1, 02.7, 02.9; file SHA-256 `0e93a86d…a7d0`). It resolves the Codex verification blockers V872-1 and V872-2 and nit R872-10. Every change to the reused text is numbered under Corrections (§11), and every change since r1 under §14. Line references are to main `d1155019`; they equal the lines #941 cited at `26dc092e`.
 
@@ -251,6 +251,7 @@ E27's sums, derived from the shipped query literals: 4 pre-queries (79 + 89 + 10
     - the digest half of `verified_rules007` holds by construction: a verified head's entry is the compiled list's entry (L6), see 872.24. It has no row and no helper (776.84 (ii) as settled by 776.87);
     - a row in `server_rules_007_successor_fixture` asserts that the production-side fixture vN identity constant, 64 lowercase hex characters, equals the `.toHex()` of the 32-byte `migration_content_sha256` step digest derived in code from `rule_chain_vn_ddl.hpp` (776.87, V776K-1).
   - The production list rules, K14, E33, E34 and E36 are unchanged. E00 is unchanged by this correction; part (a) updates the at-merge rows (E00, E01, E14, E38) under K17 when it appends production v25. Part (a) also fixes the stale leaf comment at `sqlite_successor_entries.cpp:5` (I776F-4, I776K-9). Moving the RULES-007 rows from v24 to v25 is a revised baseline: test-only, no assertion weakened, independent test review and a fresh red.
+- **K20 (776.86, 776.90; renames K18's named executable, no behaviour change)** The 776.86 pure move splits `server_rules_007_stage1` into `server_rules_007_upgrade`, `server_rules_007_chain` and `server_rules_007_milestones` (`tests/qt/rules_007/`). K18's named executables are therefore those three and `server_rules_007_successor_fixture`. Each compiles the rules_007 fixture list under the same gate, with the same B3 link rules and preconditions; nothing else in K18 or K19 changes.
 
 ## 12. Gates
 
@@ -310,3 +311,6 @@ Replies V943-1…5 and R943-19…23 are recorded in r4 (`44edb35f`).
 
 **After K18 (776.79–776.87)**
 - K19: the rules_007 list carries a `fixture-` copy of rates v24 and places fixture vN at v25; RULES-007 routes its own head through `verified_rules007` (§11).
+
+**After K19 (776.86, 776.90)**
+- K20: K18's named executable `server_rules_007_stage1` becomes `server_rules_007_upgrade`, `server_rules_007_chain` and `server_rules_007_milestones`, under the same gate (§11).

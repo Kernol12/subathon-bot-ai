@@ -271,7 +271,7 @@ using UnitReadback = std::variant<ModeledHistory, UnitIdentity, Unavailable>;
                                      RuleCompletion);
 [[nodiscard]] UnitResult reconcile_unit(Chain &, const std::string &unit, const UnitReadback &);
 
-// RULES-007 (#776) §5, additive: mutates nothing and returns what
+// RULES-007 (#776) §5, additive: may throw; mutates nothing. Returns what
 // finish_unit(committed) would return for the same unit and staged pass, while
 // no other chain operation runs and other_usage is unchanged.
 [[nodiscard]] UnitResult prepare_unit(const Unit &, const std::optional<RuleStagedPass> &);

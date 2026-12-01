@@ -49,7 +49,7 @@ inline MigrationResult migrate(SqliteWriter &writer, MigrationMode mode,
 // #943 stand-in. Revised baseline (776.56: "776.45 superseded by #943 L2"): vN is no longer
 // placed here at v22 on v21. The rules_007 fixture successor list
 // (successor/successor_fixture_entries.inc, K18) holds fixture vN (RULES-007's intended schema
-// plus the synthetic owner tables) at the list's highest version v23 + 1, and advance() runs
+// plus the synthetic owner tables) at v25 on the rates copy (K19, 776.79), and advance() runs
 // the real successor admission from the v23 base. The host's `vn` is not read: the drift gate
 // (successor/README.md) binds the production statements to the list's.
 class FakeSuccessorCatalog final : public SuccessorCatalogPort {
@@ -58,7 +58,7 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
     static MigrationManifest predecessor() {
         return milestone_slot_interruption_repository_manifest();
     }
-    // The compiled fixture list (v1-v23 plus vN) with step N replaced by `vn`: L2's position.
+    // The compiled fixture list (v1-v23, the rates copy and vN) with step N replaced by `vn`.
     static MigrationManifest manifest(const MigrationStep &vn) {
         const auto &compiled = sqlite_detail::compiled_successor_catalog();
         require(std::holds_alternative<sqlite_detail::CompiledSuccessorCatalog>(compiled),
@@ -217,7 +217,7 @@ class FakeActions final : public ActionOwner {
 
 // Fixture seed rows for the FK `_occurrences.occurrence_ref` -> subathon_milestone_groups
 // (776.64, revising 776.61; precedent 288.13). Shipped stage() and the milestone readers do not
-// route a head-24 store, so no owner call is made: complete rows are INSERTed and SQLite
+// route a fixture-vN store, so no owner call is made: complete rows are INSERTed and SQLite
 // enforces every NOT NULL, CHECK and FK. Every value below is synthetic test data.
 // The fixture's retained configuration: arrivals' receipts and the seed app states use it.
 inline constexpr auto arrival_configuration = "arrival-cfg";

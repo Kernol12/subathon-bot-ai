@@ -242,7 +242,9 @@ inline Extra occurrence(QByteArray decision, QByteArray revision, QByteArray bod
 }
 
 // The v23 and v24 bases: the STORAGE-021 v22 donor (STORAGE_035_DONOR) through the real v23
-// rebuild, then one successor advance. Every row runs on a fresh copy of its base (§8).
+// rebuild, then the sealed v24 head built with rates_015::build_v24 (776.100, K17: since
+// RULES-007's v25 the production advance no longer stops at 24) and verified at head 24 through the
+// shipped writer. Every row runs on a fresh copy of its base (§8).
 struct Bases {
     s3::DisposableFile v23, v24;
     void build() {
@@ -265,9 +267,11 @@ struct Bases {
             s3::shutdown_writer(writer);
         }
         v23.copy_to(v24);
+        rates_015::build_v24(v24);
         SqliteWriter writer;
-        require(writer.open(v24.path(), s3::setup_profile) == StorageError::none, "Open v23 copy");
-        s3::expect_current(storage_035_fixture::advance(writer), 24, 1);
+        require(writer.open(v24.path(), s3::setup_profile) == StorageError::none, "Open v24 base");
+        require(storage_035_fixture::head(writer) == 24, "The built v24 base is at head 24");
+        s3::shutdown_writer(writer);
     }
     std::unique_ptr<Store> fresh(bool on_v23 = false) const {
         auto store = std::make_unique<Store>();

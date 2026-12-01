@@ -456,6 +456,7 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_035_STAGE1=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
           -DSUBATHON_BUILD_RATES_016_STAGE1=ON
+          -DSUBATHON_BUILD_RULES_007_STAGE1=ON
           -DSUBATHON_BUILD_ACCT_009_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_SLICE2=ON
@@ -601,6 +602,10 @@ jobs:
           if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
               raise SystemExit("Unexpected Qt warning in rates-016.suite")
           PYTHON
+      - name: Run RULES-007 chain-state upgrade, successor fixture and prepare_unit acceptance
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$'
+          --output-on-failure --no-tests=error
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance

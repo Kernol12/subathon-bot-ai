@@ -13,7 +13,9 @@ namespace subathon::server::detail {
 // here, in its own change. Never a range. It costs no SQL.
 [[nodiscard]] inline bool routed_successor(const SqliteWorkSession &session) {
     return CatalogWriterAccess::verified_v22(session) ||
-           CatalogWriterAccess::verified_v23(session) || CatalogWriterAccess::verified_v24(session);
+           CatalogWriterAccess::verified_v23(session) ||
+           CatalogWriterAccess::verified_v24(session) ||
+           CatalogWriterAccess::verified_rules007(session);
 }
 
 // RATES-016 (rate-sync-codecs-v1.md §4): true exactly when this session's writer verified the

@@ -53,6 +53,9 @@ TEST(Rules007, E1PrepareUnitMutatesNothingAndMatchesCommittedFinish) {
     const auto staged = std::get<RuleStagedPass>(
         owner.consume(unit, binding.event, plan, {{"emit-e1", {e1, "next"}}}));
 
+    // The staged child is unrecorded before prepare_unit (lookup_child reports a child in the
+    // current unit's draft as Unavailable, rule_chain.cpp:792-804; 776.92).
+    EXPECT_TRUE(std::holds_alternative<Unavailable>(lookup_child(opened.chain, e1)));
     UnitResult first = Conflict{};
     ASSERT_NO_THROW(first = prepare_unit(unit, staged)) << "first stop: prepare_unit";
     ASSERT_TRUE(std::holds_alternative<Publication>(first));
@@ -65,8 +68,9 @@ TEST(Rules007, E1PrepareUnitMutatesNothingAndMatchesCommittedFinish) {
     ASSERT_EQ(report.accepted.size(), 2U);
     EXPECT_EQ(std::get<RuleEventLineage>(report.accepted[0].observed), lineage(e1));
     expect_time(report.accepted[1], key("T", "add", 1), 5, 5);
-    // Nothing was published: the child is unrecorded and a repeat gives the same answer.
-    EXPECT_TRUE(std::holds_alternative<NotRecorded>(lookup_child(opened.chain, e1)));
+    // Nothing was published: the child stays staged-but-unrecorded (776.92, revised baseline:
+    // was NotRecorded) and a repeat gives the same answer.
+    EXPECT_TRUE(std::holds_alternative<Unavailable>(lookup_child(opened.chain, e1)));
     const auto again = prepare_unit(unit, staged);
     ASSERT_TRUE(std::holds_alternative<Publication>(again));
     expect_same(std::get<Publication>(again), prepared);

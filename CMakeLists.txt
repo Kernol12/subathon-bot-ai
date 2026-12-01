@@ -17,7 +17,7 @@ option(SUBATHON_BUILD_MILESTONE_006_STAGE1 "Build the opt-in MILESTONE-006 Stage
 option(SUBATHON_BUILD_STREAMELEMENTS_001_STAGE1 "Build offline StreamElements adapter acceptance tests" OFF)
 option(SUBATHON_BUILD_STORAGE_003_STAGE1 "Build the reviewed STORAGE-003 structural baseline" OFF)
 option(SUBATHON_BUILD_API_036_STAGE1 "Build the API-036 acceptance suites" OFF)
-option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 tests-stage suites (intentional red)" OFF)
+option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (chain and milestones stay intentional red until RULES-008/009)" OFF)
 option(SUBATHON_BUILD_STORAGE_021_STAGE1 "Build the inert STORAGE-021 private interface link target" OFF)
 option(SUBATHON_BUILD_STORAGE_027_STAGE1 "Build the STORAGE-027 reviewed acceptance suites" OFF)
 option(SUBATHON_BUILD_RATES_012_STAGE1 "Build the reviewed RATES-012 acceptance suite" OFF)

@@ -79,7 +79,7 @@ struct VnSeeded {
                     "The seeded store advances to fixture vN through the #943 admission");
             expect_rows(
                 read_stopped(file, "SELECT max(version) FROM subathon_migration_history", 1),
-                {{integer(24)}}, "The seeded store is at fixture vN (v23 + 1)");
+                {{integer(25)}}, "The seeded store is at fixture vN (v25, K19)");
         }
     }
 };

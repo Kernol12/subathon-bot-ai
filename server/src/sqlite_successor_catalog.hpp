@@ -41,6 +41,16 @@ struct SuccessorIdentity {
 inline constexpr SuccessorIdentity rates_v24_identity{
     24, "rate-sync-publications-v1",
     "add365e2e34bca62754db656035a1f0599365809f292bb8fea4a8ea9a5bb8f3a"};
+// RULES-007 (#776): the v25 entry, docs/contracts/rule-chain-state-v1.md §3 (776.81).
+inline constexpr SuccessorIdentity rules007_v25_identity{
+    25, "rule-chain-state-v1", "4a39e8ae24b81f7615ba91e151fb6f28d152a2e24bec192491de92ded6e2edf2"};
+// RULES-007 (#776, K19, 776.84, 776.87): the rules_007 fixture vN identity. It can never match
+// in a production build, because check_successor_literals() refuses `fixture-` IDs there (K14,
+// E36). Its digest only checks the seal that the fixture list derives in code (K18); the
+// rules_007 successor fixture's drift row keeps them equal.
+inline constexpr SuccessorIdentity rules007_fixture_vn_identity{
+    25, "fixture-rule-chain-state-v1",
+    "23025f12ccc2e148a47949a1e8e76710aabf5d4900f721d56450b7d5c8b2bbf6"};
 
 // Sealed literals only (sqlite_successor_entries.cpp). A step appends one entry and re-seals
 // `sealed`.

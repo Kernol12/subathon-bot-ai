@@ -471,16 +471,14 @@ if(SUBATHON_BUILD_RULE_CHAIN_TESTS)
         LABELS "rule-chain;acceptance;core" TIMEOUT 30)
 endif()
 
-# RULES-007 tests stage, default OFF: prepare_unit_stub.cpp is removed when the
-# implementation adds prepare_unit to core/src/rule_chain.cpp.
+# RULES-007, default OFF: prepare_unit (core/src/rule_chain.cpp, §5 E1).
 if(SUBATHON_BUILD_RULES_007_STAGE1)
     add_executable(core_rules_007_stage1
-        acceptance/rules_007/prepare_unit_tests.cpp
-        acceptance/rules_007/prepare_unit_stub.cpp)
+        acceptance/rules_007/prepare_unit_tests.cpp)
     target_link_libraries(core_rules_007_stage1 PRIVATE subathon_rule_chain GTest::gtest_main)
     subathon_target_options(core_rules_007_stage1)
     subathon_discover_gtests(core_rules_007_stage1
-        LABELS "rules-007;acceptance;core;intentional-red" TIMEOUT 30)
+        LABELS "rules-007;acceptance;core" TIMEOUT 30)
 endif()
 
 if(SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
