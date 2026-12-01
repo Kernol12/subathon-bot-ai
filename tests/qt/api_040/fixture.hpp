@@ -59,7 +59,10 @@ struct Script {
     std::map<char, std::function<void(host::CommandHandle &)>> on;
     std::optional<host::CommandHandle> active;
     std::optional<host::ConnectionRef> ref;
-    unsigned closed = 0;
+    std::atomic<unsigned> closed{0}, woke{0}; // callbacks may race the test's reads
+    // Wake commands (§1.7) and close notices (§1.3) call these when set.
+    std::function<void(host::CommandHandle &, host::ConnectionRef &)> on_wake;
+    std::function<void()> on_closed;
     CallbackFailure failures;
 };
 class ScriptDispatcher final : public host::CommandDispatcher {
@@ -89,7 +92,18 @@ class ScriptDispatcher final : public host::CommandDispatcher {
                                        }));
         });
     }
-    void connection_closed(host::ConnectionRef) override { ++s_->closed; }
+    void connection_closed(host::ConnectionRef) override {
+        ++s_->closed;
+        if (s_->on_closed)
+            s_->on_closed();
+    }
+    void wake(host::CommandHandle h, host::ConnectionRef ref) override {
+        ++s_->woke;
+        s_->failures.call([&] {
+            if (s_->on_wake)
+                s_->on_wake(h, ref);
+        });
+    }
 
   private:
     std::shared_ptr<Script> s_;
@@ -99,7 +113,10 @@ class ScriptDispatcher final : public host::CommandDispatcher {
 struct ORig : Rig {
     std::shared_ptr<Script> script = std::make_shared<Script>();
     FakeNative native;
-    std::atomic<unsigned> wakes{0};
+    // The OrderedWake context. The host's observer hook co-owns it, so it outlives every
+    // wake the host can post, including at stop in ~Rig after ORig's members are gone.
+    std::shared_ptr<std::atomic<unsigned>> wake_count = std::make_shared<std::atomic<unsigned>>(0);
+    std::atomic<unsigned> &wakes = *wake_count;
     explicit ORig(std::function<void(host::Options &)> configure = {}, bool ordered_close = true) {
         host::Options o;
         o.store_path = store.path.toStdString();
@@ -113,11 +130,15 @@ struct ORig : Rig {
         instance =
             hooks::HostAccess::create(std::move(o), std::make_unique<TransportOwner>(transport),
                                       std::make_unique<ScriptDispatcher>(script),
-                                      {elapsed, [l = log](const auto &e) { l->add(e); }});
+                                      {elapsed, [l = log, w = wake_count](const auto &e) {
+                                           (void)w; // keeps the wake context alive
+                                           l->add(e);
+                                       }});
         script->on['R'] = [](host::CommandHandle &h) { success(h.finish(), "R ends, no reply"); };
     }
     host::OrderedWake wake_binding() {
-        return {&wakes, [](void *c) noexcept { ++*static_cast<std::atomic<unsigned> *>(c); }};
+        return {wake_count.get(),
+                [](void *c) noexcept { ++*static_cast<std::atomic<unsigned> *>(c); }};
     }
     host::Result<host::Admitted> mark(const host::PeerLease &p) {
         return transport->on_io(
