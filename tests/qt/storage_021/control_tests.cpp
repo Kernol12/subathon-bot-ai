@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "owning_port_fixture.hpp"
+#ifdef SUBATHON_RATES_015_V24
+#include "../rules_007/v25_entry.hpp"
+#endif
 
 namespace {
 
@@ -138,12 +141,11 @@ void owning_port_controls(Fixture &f) {
 }
 
 #ifdef SUBATHON_RATES_015_V24
-#include "../rules_007/v25_entry.hpp"
 // RATES-015 (#872) tests stage, contract rate-sync-publication-v1.md r2: controls (1)-(3) and
-// the upgrade controls R1-R6 and R14 on the seeded store, advanced from v23 to v24 through
-// SuccessorAdvanceAccess and reopened by a normal writer. R7-R13 are storage_036's S24
-// cells. Where the flow allows, each row runs its checks shared with v23 first, so until the
-// entry lands the row fails at its first v24-specific check (intended red).
+// the upgrade controls R1-R6 and R14 on the seeded store, reopened by a normal writer. Revised
+// baseline 776.96 (K17, 872.18): since RULES-007's v25 the head-24 rows build the sealed v24
+// head (rates_015::build_v24) and the mechanism rows run the shipped v23 -> v25 advance through
+// SuccessorAdvanceAccess. R7-R13 are storage_036's S24 cells.
 namespace v24 = rates_015;
 namespace v25 = rules_007_v25;
 namespace s35 = storage_035_fixture;

@@ -6,8 +6,9 @@
 // sqlite_successor_entries.cpp); the implementation adds 943.9's direct real-preflight row.
 // E16, E26 and the v1-v22 preflight control pin shipped behaviour. Expected figures come
 // from the author's script over the shipped literals (B5), never from a run.
-// E00, E01, E14 and E38 are the 872.18 revision (#872, contract item 03.11, K17) for the
-// production list holding the v24 entry; #872's implementation replaced the at-merge rows.
+// E00, E01, E14 and E38 are the K17 revisions for the production list: 872.18 (#872, v24)
+// and 776.95 (#776, RULES-007's v25 at N = 25). Since v25 the v24 head is built by
+// rates_015::build_v24 (open_v24) and the production advance runs to 25 (open_v25).
 #include "../rates_015/v24_entry.hpp"
 #include "../rules_007/successor/rule_chain_vn_ddl.hpp"
 #include "../rules_007/v25_entry.hpp"
@@ -124,6 +125,8 @@ class Storage035SuiteTests final : public QObject {
         v23_.copy_to(store->file);
         rates_015::build_v24(store->file);
         store->open();
+        // open() succeeds even when recognition refuses, so the head is required (N776C-1).
+        require(head(store->writer) == 24, "The built v24 store is recognized at head 24");
         return store;
     }
     // K17: the v23 copy advanced once to N = 25, then reopened by the same writer, which the
