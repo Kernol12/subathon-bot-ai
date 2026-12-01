@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // RULES-007 scenario fixture: a disposable real SQLite store at the shipped v23 base,
-// advanced to fixture vN (v23 + 1, 776.56) by the test body through RULES-007's own entry.
+// advanced to fixture vN (v25 on the rates copy, K19) by the test body through RULES-007's own entry.
 // Restart closes the host and the writer and reopens both on the same file.
 #include "../storage_021/fake_ops02_update_hold.hpp"
 #include "../storage_021/owner_checks.hpp"

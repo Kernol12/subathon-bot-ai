@@ -13,7 +13,9 @@ corrected by K18.
 - `successor_fixture_entries.inc` is the list itself. `sqlite_successor_entries.cpp`
   includes it only under `SUBATHON_SUCCESSOR_FIXTURE_CATALOG`. That macro is set only on the
   `rules_007` targets (and on #943's own `server_storage_035_fixture`).
-  - It holds one `fixture-` entry, placed by L2 at v23 + 1.
+  - It holds two `fixture-` entries (K19): `fixture-rates-v24`, a copy of the RATES-015 entry whose
+    statement is `rates_015::statement` and whose digest the drift row checks against the shipped
+    `rates_v24_identity`, then fixture vN at v25 by L2.
   - Its digest, prefix, limits and allowance are derived in code from shipped data. None is
     a handwritten seal.
   - `successor_fixture_tests.cpp` checks the list against the shipped compiler and against

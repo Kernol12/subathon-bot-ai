@@ -25,7 +25,7 @@ void advance_to_vn(const s3::DisposableFile &file) {
             "S23 advances to fixture vN through the #943 admission");
     s3::expect_rows(
         s3::read_stopped(file, "SELECT max(version) FROM subathon_migration_history", 1),
-        {{s3::integer(24)}}, "The populated store is at fixture vN (v23 + 1)");
+        {{s3::integer(25)}}, "The populated store is at fixture vN (v25, K19)");
 }
 
 // Each base's populated stores (STORAGE-036) and its S23 store advanced to fixture vN.

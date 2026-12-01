@@ -26,7 +26,7 @@ class RulesChainState : public QObject {
         QVERIFY(FakeSuccessorCatalog::recognize(s.path() + ".changed", changed.steps.back()) ==
                 MigrationReason::catalog_mismatch);
         // R2: one step above vN. The runner refuses any manifest longer than 22 steps before SQL
-        // (sqlite_migrations.cpp:622-625), so `changed` (24 steps) is refused already.
+        // (sqlite_migrations.cpp:622-625), so `changed` (25 steps) is refused already.
         auto above = changed.steps.back();
         above.version += 1;
         above.id = "above-vn";
@@ -67,8 +67,8 @@ class RulesChainState : public QObject {
 
 // B3 witness (K18, V776F-1). It is defined here, after every frozen case, so no frozen line
 // moves. This executable links the real leaf under SUBATHON_SUCCESSOR_FIXTURE_CATALOG, so the
-// selected list is the rules_007 fixture list: one entry, fixture vN at v23 + 1. The empty
-// production list fails it.
+// selected list is the rules_007 fixture list (K19): the rates copy at v24 and fixture vN at
+// v25. The production list fails it.
 #include "sqlite_successor_catalog.hpp"
 #include "successor/rule_chain_vn_ddl.hpp"
 
@@ -76,9 +76,10 @@ namespace {
 void RulesChainState::b3SelectsTheRules007FixtureList() {
     namespace sd = subathon::server::detail;
     const auto &list = sd::sqlite_successor_catalog();
-    QCOMPARE(list.entries.size(), std::size_t{1});
-    QCOMPARE(list.entries.front().version, sd::sqlite_v23_step_data().version + 1);
-    QVERIFY(list.entries.front().id == rules_007_successor::vn_id);
+    QCOMPARE(list.entries.size(), std::size_t{2});
+    QVERIFY(list.entries.front().id == rules_007_successor::rates_copy_id);
+    QCOMPARE(list.entries.back().version, sd::sqlite_v23_step_data().version + 2);
+    QVERIFY(list.entries.back().id == rules_007_successor::vn_id);
 }
 } // namespace
 
@@ -93,7 +94,7 @@ void RulesChainState::c15UpgradeR1WriterRecognizesVn() {
     Scenario s;
     CHAIN_OK(s.vn());
     s.host.reset();
-    QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(24));
+    QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(25));
     bool v22 = true, v23 = true;
     (void)qt_test_support::run_work(
         *s.writer,
@@ -108,16 +109,16 @@ void RulesChainState::c15UpgradeR1WriterRecognizesVn() {
     (void)s3::owner_pragmas(*s.writer, {{"INSERT INTO rules007_jobs(job) VALUES (X'52')", {}}});
     QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs WHERE job=X'52'"), qint64(1));
     QVERIFY(s.writer->enqueue({{"INSERT INTO main.subathon_migration_history(version,migration_id,"
-                                "content_sha256) VALUES (25,'fixture-rule-chain-above-v1',"
+                                "content_sha256) VALUES (26,'fixture-rule-chain-above-v1',"
                                 "zeroblob(32))",
                                 {}}},
                               [](auto) {}) == StorageError::invalid_batch);
-    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_migration_history WHERE version>24"),
+    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_migration_history WHERE version>25"),
              qint64(0));
     QVERIFY(successor_refuses(
         stopped_copy(s, ".forged",
                      "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
-                     "WHERE version=24"),
+                     "WHERE version=25"),
         {StorageError::invalid_options, MigrationReason::catalog_mismatch}));
 }
 // 776.66b, after #943 E11: a history row vN + 1 beyond the fixture list. The successor
@@ -129,7 +130,7 @@ void RulesChainState::c15UpgradeAboveVnRefusedBySuccessorAdmission() {
     QVERIFY(successor_refuses(
         stopped_copy(s, ".above",
                      "INSERT INTO subathon_migration_history(version,migration_id,content_sha256) "
-                     "VALUES (25,'fixture-rule-chain-above-v1',zeroblob(32))"),
+                     "VALUES (26,'fixture-rule-chain-above-v1',zeroblob(32))"),
         {StorageError::invalid_options, MigrationReason::unsupported_version}));
 }
 // #941 R2: W1's clock initial staging (sqlite_application_bundle.cpp:124) needs verified_v22,
@@ -177,10 +178,12 @@ void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
     auto to_vn = FakeSuccessorCatalog::manifest(std::get<sqlite_detail::CompiledSuccessorCatalog>(
                                                     sqlite_detail::compiled_successor_catalog())
                                                     .manifest.steps.back());
-    QCOMPARE(to_vn.steps.size(), qsizetype(24));
-    auto to_v23 = to_vn;
-    to_v23.steps.removeLast();
-    to_v23.supported_starting_versions.removeLast();
+    QCOMPARE(to_vn.steps.size(), qsizetype(25));
+    auto to_v23 = to_vn; // v1-v23: without the rates copy and vN (K19)
+    for (int i = 0; i < 2; ++i) {
+        to_v23.steps.removeLast();
+        to_v23.supported_starting_versions.removeLast();
+    }
     const auto completions = std::make_shared<int>(0);
     for (const auto mode : {MigrationMode::inspect, MigrationMode::advance}) {
         for (const auto &manifest : {to_vn, to_v23}) {
