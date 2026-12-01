@@ -644,3 +644,13 @@ endif()
 if(SUBATHON_BUILD_API_036_STAGE1)
     add_subdirectory(api_036)
 endif()
+
+# TWITCH-001 (#333) tests stage: fake-port rows over the declarations and a test-only stub
+# (default OFF, not in CI). Configure on a Qt SQL/Test profile such as sqlite-writer-debug.
+option(SUBATHON_BUILD_TWITCH_001_STAGE1 "Build the TWITCH-001 tests (intentional red)" OFF)
+if(SUBATHON_BUILD_TWITCH_001_STAGE1)
+    if(NOT TARGET Qt6::Test OR NOT TARGET Qt6::Sql)
+        message(FATAL_ERROR "TWITCH-001 tests require Qt Sql and Test (for example sqlite-writer-debug)")
+    endif()
+    add_subdirectory(twitch_001)
+endif()

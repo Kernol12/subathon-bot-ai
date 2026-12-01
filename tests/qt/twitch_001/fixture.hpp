@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// TWITCH-001 (#333) tests: fake ports, an independent TWA1 builder and URL/form decoding.
+// Contract r11 at a4a52eaa (PR #960). Synthetic values only; no network, no credentials.
+#include <QUrlQuery>
+#include <QtTest>
+#include <deque>
+#include <map>
+#include <set>
+#include <string>
+#include <subathon/server/sqlite_writer.hpp>
+#include <subathon/server/twitch_authorization_records.hpp>
+#include <vector>
+
+namespace twitch_test {
+using namespace subathon::server::twitch;
+using Bytes = std::vector<unsigned char>;
+
+inline Bytes bytes_of(std::string_view text) { return {text.begin(), text.end()}; }
+inline Bytes bytes_of(std::span<const unsigned char> view) { return {view.begin(), view.end()}; }
+inline std::string text_of(std::span<const unsigned char> view) {
+    return {view.begin(), view.end()};
+}
+
+// Contract hex literals; spaces are layout separators (fromHex skips them).
+inline Bytes from_hex(std::string_view hex) {
+    return bytes_of(
+        QByteArray::fromHex(QByteArray(hex.data(), qsizetype(hex.size()))).toStdString());
+}
+
+// Independent TWA1 builder written from the records contract's layout table: magic `TWA`,
+// version 01, kind, then the fields as unsigned big-endian integers and s16 strings.
+struct Twa1 {
+    Bytes out{0x54, 0x57, 0x41, 0x01};
+    Twa1 &u8(unsigned v) {
+        out.push_back(static_cast<unsigned char>(v));
+        return *this;
+    }
+    Twa1 &u16(unsigned v) { return u8(v >> 8).u8(v & 0xff); }
+    Twa1 &u64(std::uint64_t v) {
+        for (int shift = 56; shift >= 0; shift -= 8)
+            u8(static_cast<unsigned>((v >> shift) & 0xff));
+        return *this;
+    }
+    Twa1 &s16(std::string_view s) {
+        u16(static_cast<unsigned>(s.size()));
+        out.insert(out.end(), s.begin(), s.end());
+        return *this;
+    }
+};
+inline Bytes application_bytes(std::string_view client_id, std::string_view secret) {
+    return Twa1{}.u8(0x01).u8(0x01).s16(client_id).s16(secret).out;
+}
+struct GrantFields {
+    unsigned role = 1, state = 2, reason = 0;
+    std::uint64_t generation = 1;
+    std::string client_id, user_id, login, access, refresh;
+    std::uint64_t expires = 0;
+    std::vector<std::string> scopes;
+};
+inline Bytes grant_bytes(const GrantFields &g) {
+    Twa1 b;
+    b.u8(0x03).u8(g.role).u8(g.state).u8(g.reason).u64(g.generation);
+    b.s16(g.client_id).s16(g.user_id).s16(g.login).s16(g.access).s16(g.refresh).u64(g.expires);
+    b.u16(static_cast<unsigned>(g.scopes.size()));
+    for (const auto &scope : g.scopes)
+        b.s16(scope);
+    return b.out;
+}
+
+// application/x-www-form-urlencoded decoding; accepts both `+` and `%20` for a space.
+using Params = std::vector<std::pair<std::string, std::string>>;
+inline Params decode_params(std::string_view query) {
+    QString text = QString::fromStdString(std::string(query)).replace('+', QStringLiteral("%20"));
+    Params out;
+    for (const auto &[key, value] : QUrlQuery(text).queryItems(QUrl::FullyDecoded))
+        out.emplace_back(key.toStdString(), value.toStdString());
+    return out;
+}
+inline std::optional<std::string> param(const Params &params, std::string_view name) {
+    for (const auto &[key, value] : params)
+        if (key == name)
+            return value;
+    return std::nullopt;
+}
+
+enum class Endpoint { token, validate, revoke, other };
+inline Endpoint endpoint_of(std::string_view url) {
+    url = url.substr(0, url.find('?'));
+    if (url.ends_with("/oauth2/token"))
+        return Endpoint::token;
+    if (url.ends_with("/oauth2/validate"))
+        return Endpoint::validate;
+    if (url.ends_with("/oauth2/revoke"))
+        return Endpoint::revoke;
+    return Endpoint::other;
+}
+
+// Scripted HttpPort: one FIFO of replies per endpoint; an unscripted request is answered
+// not_sent. Every request is recorded with its decoded form body.
+struct FakeHttp final : HttpPort {
+    struct Seen {
+        Endpoint endpoint;
+        HttpRequest request;
+        Params form;
+    };
+    std::map<Endpoint, std::deque<std::variant<HttpResponse, TransportFailure>>> replies;
+    std::vector<Seen> seen;
+    void reply(Endpoint e, int status, std::string body) {
+        replies[e].push_back(HttpResponse{status, {}, std::move(body)});
+    }
+    std::variant<HttpResponse, TransportFailure> exchange(const HttpRequest &request) override {
+        auto e = endpoint_of(request.url);
+        seen.push_back({e, request, decode_params(request.form_body)});
+        auto &queue = replies[e];
+        if (queue.empty())
+            return TransportFailure::not_sent;
+        auto next = queue.front();
+        queue.pop_front();
+        return next;
+    }
+    int count(Endpoint e) const {
+        int n = 0;
+        for (const auto &s : seen)
+            n += s.endpoint == e;
+        return n;
+    }
+};
+
+struct FakeClock final : Clock {
+    std::optional<std::uint64_t> utc{1795000000000}, elapsed{0};
+    std::optional<std::uint64_t> utc_ms() override { return utc; }
+    std::optional<std::uint64_t> elapsed_ms() override { return elapsed; }
+};
+
+struct FakeStateSource final : StateSource {
+    unsigned char next_fill = 0x01;
+    std::vector<std::array<unsigned char, 32>> issued;
+    std::array<unsigned char, 32> next() override {
+        std::array<unsigned char, 32> out;
+        out.fill(next_fill++);
+        issued.push_back(out);
+        return out;
+    }
+};
+
+// Sessions are allowed per operation and role; current() refs are "pre-N", in_unit() refs
+// "unit-N", so a row can tell which check a decision came from.
+struct FakeAuthority final : AuthorityPort {
+    struct Session {
+        std::string account;
+        bool active = true, fresh = true;
+        std::set<std::pair<Operation, int>> rights;
+    };
+    std::map<std::string, Session> sessions;
+    int current_calls = 0, unit_calls = 0;
+    std::optional<ManagementDecision> decide(const SessionBinding &b, Operation op,
+                                             std::optional<GrantRole> role, bool fresh,
+                                             std::string ref) {
+        auto it = sessions.find(b.session_ref);
+        if (it == sessions.end() || !it->second.active || it->second.account != b.account_ref ||
+            (fresh && !it->second.fresh) ||
+            !it->second.rights.contains({op, role ? static_cast<int>(*role) : 0}))
+            return std::nullopt;
+        return ManagementDecision{op, role, b.account_ref, b.session_ref, std::move(ref)};
+    }
+    std::optional<ManagementDecision> current(const SessionBinding &b, Operation op,
+                                              std::optional<GrantRole> role, bool fresh) override {
+        return decide(b, op, role, fresh, "pre-" + std::to_string(++current_calls));
+    }
+    std::optional<ManagementDecision> in_unit(const subathon::server::SqliteWorkSession &,
+                                              const SessionBinding &b, Operation op,
+                                              std::optional<GrantRole> role, bool fresh) override {
+        return decide(b, op, role, fresh, "unit-" + std::to_string(++unit_calls));
+    }
+};
+
+// In-memory GrantStore that behaves as state §3 "Units": guards compared to the exact stored
+// bytes (stale), then the in-unit authority (denied), then the writes.
+struct FakeStore final : GrantStore {
+    struct Staged {
+        std::vector<std::pair<Slot, std::optional<Bytes>>> guards;
+        std::vector<std::pair<Slot, Bytes>> writes;
+        std::optional<UnitAuthority> authority;
+        StageOutcome outcome;
+    };
+    explicit FakeStore(FakeAuthority &a) : authority(a) {}
+    FakeAuthority &authority;
+    std::map<Slot, Bytes> values;
+    std::vector<Staged> staged;
+    StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
+                       const std::optional<UnitAuthority> &unit) override {
+        Staged s;
+        for (const auto &g : guards)
+            s.guards.emplace_back(g.slot, g.bytes ? std::optional<Bytes>(bytes_of(*g.bytes))
+                                                  : std::nullopt);
+        for (const auto &w : writes)
+            s.writes.emplace_back(w.slot, bytes_of(w.bytes));
+        s.authority = unit;
+        s.outcome.result = StageResult::committed;
+        for (const auto &[slot, guard] : s.guards) {
+            auto it = values.find(slot);
+            if ((it == values.end()) != !guard || (guard && it->second != *guard))
+                s.outcome.result = StageResult::stale;
+        }
+        if (s.outcome.result == StageResult::committed && unit) {
+            s.outcome.decision = authority.in_unit({}, unit->binding, unit->operation, unit->role,
+                                                   unit->require_fresh);
+            if (!s.outcome.decision)
+                s.outcome.result = StageResult::denied;
+        }
+        if (s.outcome.result == StageResult::committed)
+            for (const auto &[slot, bytes] : s.writes)
+                values[slot] = bytes;
+        staged.push_back(s);
+        return {s.outcome.result, s.outcome.decision};
+    }
+    LoadResult load(std::span<const Slot> wanted) override {
+        std::vector<LoadedSlot> out;
+        for (auto slot : wanted) {
+            if (auto it = values.find(slot); it != values.end())
+                out.push_back({slot, SecretBytes::copy_of(it->second)});
+            else
+                out.push_back({slot, SlotMissing{}});
+        }
+        return out;
+    }
+};
+
+struct RecordingObserver final : GrantObserver {
+    std::vector<std::pair<GrantRole, std::uint64_t>> ended_calls;
+    void ended(GrantRole role, std::uint64_t g) override { ended_calls.emplace_back(role, g); }
+};
+struct RecordingAudit final : AuditPort {
+    std::vector<AuditFact> facts;
+    void record(const AuditFact &fact) override { facts.push_back(fact); }
+};
+
+// Session S1 of account acct-1 with every right; S2 is a second session of that account.
+inline SessionBinding binding(std::string_view session = "S1") {
+    SessionBinding b;
+    b.installation_ref = "inst-1";
+    b.digest.fill(session == "S1" ? 0x11 : 0x22);
+    b.session_ref = session;
+    b.account_ref = "acct-1";
+    return b;
+}
+inline constexpr auto callback_url = "https://h.example/twitch/cb";
+inline subathon::server::ConnectorSetupContext context(bool with_callback = true) {
+    subathon::server::ConnectorSetupContext c;
+    if (with_callback)
+        c.installation_callback_url = callback_url;
+    return c;
+}
+
+// Raw JSON body from ordered key/raw-value pairs ("null", "[]", "\"x\"", "5011271").
+inline std::string
+json(std::initializer_list<std::pair<std::string_view, std::string_view>> fields) {
+    std::string out = "{";
+    for (const auto &[key, raw] : fields)
+        out += (out.size() > 1 ? "," : "") + std::string("\"") + std::string(key) +
+               "\":" + std::string(raw);
+    return out + "}";
+}
+
+// Owns every fake; `make()` builds a fresh Authorization over the same store (a restart).
+struct Harness {
+    FakeHttp http;
+    FakeClock clock;
+    FakeStateSource states;
+    FakeAuthority authority;
+    FakeStore store{authority};
+    RecordingObserver observer;
+    RecordingAudit audit;
+    std::unique_ptr<Authorization> auth;
+    Harness() {
+        FakeAuthority::Session all;
+        all.account = "acct-1";
+        for (auto op :
+             {Operation::configure_application, Operation::link_grant, Operation::disconnect_grant})
+            for (int role : {0, 1, 2})
+                all.rights.insert({op, role});
+        authority.sessions["S1"] = all;
+        authority.sessions["S2"] = all;
+        make();
+    }
+    Authorization &make() {
+        auth.reset();
+        auth =
+            std::make_unique<Authorization>(http, clock, states, store, authority, observer, audit);
+        return *auth;
+    }
+    // A stored validated application `cid-A`/`sec-1` (records V1), loaded by start().
+    void stored_application() {
+        store.values[Slot::application] = application_bytes("cid-A", "sec-1");
+    }
+};
+
+template <class T> bool refused_with(const Outcome<T> &outcome, Refusal expected) {
+    return std::holds_alternative<Refusal>(outcome) && std::get<Refusal>(outcome) == expected;
+}
+} // namespace twitch_test
