@@ -205,11 +205,14 @@ class TwitchManagement : public QObject {
         Harness h;
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster);
-        // PR §4: only the query total (8193 > 8192) is over a bound; every parameter value
-        // stays within the 4096-byte parameter bound (R333C-1).
-        std::string query = "code=c-1&state=" + state + "&a=" + std::string(4096, 'a') + "&b=";
+        // PR §4: only the query total (8193 > 8192) is over a bound. Every parameter stays clearly
+        // under the 4096-byte parameter bound whether a parameter is measured as its value or as
+        // `name=value` (a = 4065, b = 4064; R333C-1, R333C-7).
+        QCOMPARE(state.size(), 43u); // C333-STATE; the sizes below depend on it
+        std::string query = "code=c-1&state=" + state + "&a=" + std::string(4065, 'a') + "&b=";
         const auto rest = 8193 - query.size();
-        QVERIFY(rest <= 4096);
+        QVERIFY(rest + 2 <= 4094); // `b=` plus its value, with margin
+        QCOMPARE(rest, std::size_t{4064});
         query.append(rest, 'b');
         QCOMPARE(query.size(), 8193u);
         QVERIFY(refused_with(h.auth->complete_callback({query}), Refusal::resource_limit));
