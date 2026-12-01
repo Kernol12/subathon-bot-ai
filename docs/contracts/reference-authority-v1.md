@@ -1,6 +1,6 @@
 # Reference authority registry v1
 
-ACCESS-011, contract revision3 (supplemental selected historical-reader limits), Correction 1.
+ACCESS-011, contract revision3 (supplemental selected historical-reader limits), Corrections 1 and 2.
 Public API detail: `server/include/subathon/server/sqlite_reference_authority.hpp`.
 This is the bounded original-author producer required by CONTRACT-014 section4.
 It does not complete ACCESS-003, login, HTTP, linked identity, UI or delivery.
@@ -154,6 +154,13 @@ collection_limit/owned_byte_limit/result_limit escape unchanged; the service rol
 back with no response (503). No data or HTTP route changes (158.8). At the access
 step, unavailable rule evaluation and missing retained documents stay unknown
 permission (403); readiness ⇒ 503 is the later readiness step (#292).
+**Correction 2 (API-038, #1029; 158.7, 996.6, 996.7, 996.10).** In disclose_application
+and disclose_holds, the authority step (resolve, then consume) maps a THROWN
+ReferenceAuthorityInputFailure missing/unavailable or EffectivePermissionFailure
+facts_unavailable to Unknown, as execution does: disclose_denied (403) or a
+details-free active_hold. It is caught in that step, before any write, and returns
+where a returned refusal does; nothing partial commits. Inability escapes and rolls
+back (503, 996.6). Other thrown codes are unchanged.
 
 ## Finite callback capability
 
