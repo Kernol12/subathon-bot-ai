@@ -86,10 +86,17 @@ needs its own audited contract and is not silently selected by this baseline.
 ## Correction 1 (ACCT-012): settlement policy for unverified refund coverage
 
 Some sources report a completed payment while their refund or settlement coverage
-is unverified (§14 l.496–502). Each input captures a settlement policy reference that
-resolves, as at l.58, to the retained versioned per-source setting. The policy is a
-captured local value, not a promise about any provider's refund coverage. It decides
-only an `unresolved` settlement gate; `clear` stays caller-justified as before:
+is unverified (§14 l.496–502; l.502 read as covering unverified refund coverage under
+advisor decision 371.5, #1046). Each input captures a settlement policy reference that
+resolves to the retained versioned per-source setting, like the policy and decision
+references in *Independent dimensions and provenance*. The policy is a captured local
+value, not a promise about any provider's refund coverage. It decides only an
+`unresolved` settlement gate; `clear` stays caller-justified as before. Caller
+precondition: the policy and decision apply only where the source's unverified refund
+coverage is the sole reason the gate is `unresolved`. A caller holding input-specific
+contradictory evidence, a pending refund or any other ACCT-006 condition must not
+present that input under an admitting policy or decision; those holds stay ACCT-006
+gates. The caller validates this; the pure assessor cannot observe or test it.
 
 | Captured settlement policy | Gate `unresolved` | Gate `clear` |
 | --- | --- | --- |
@@ -100,17 +107,26 @@ only an `unresolved` settlement gate; `clear` stays caller-justified as before:
 | `record_only` | `settlement_record_only` + `settlement_review_required` | `settlement_record_only` |
 
 The default reproduces the earlier unconditional `settlement_review_required`
-exactly. The settlement decision has its own retained decision/actor references;
-neither an ordinary `ContributionReview::accepted` nor the §14 evidence decision is
-that decision, and a decision under another policy changes nothing. Admission never
-sets the gate to `clear`: the input keeps the label "provider-reported completion,
-refund coverage unverified" and is never relabelled as settled. `settlement_record_only`
-is a new blocker. Existing blockers, reversal and caps keep their meaning; only a
-non-default policy or decision changes whether an unresolved gate holds. A never-applied
-input with partial/full reversal still adds `settlement_review_required` under every
-policy and decision, and admission decides none of the refund, contradictory-evidence
-or ACCT-006 gates below. Record-only stays the captured policy even if settlement or
-evidence later improves; there is no retrospective override (as for §14 above).
+exactly. Conditions persisted or captured before Correction 1 read as
+`require_settlement_review`, no decision, with an empty policy reference; that
+reproduces the earlier gate exactly. The settlement decision has its own retained
+decision/actor references; neither an ordinary `ContributionReview::accepted` nor the
+§14 evidence decision is that decision, and a decision under another policy changes
+nothing. `await_settlement` is intentionally indistinguishable by blocker from no
+decision; the decision is visible through its references. Admission never sets the
+gate to `clear`. The retained label is the `unresolved` gate together with the captured
+admitting policy or decision; surfaces render it as "provider-reported completion,
+refund coverage unverified", never as settled. `settlement_record_only` is a new
+blocker and, like `record_only_policy`, a record-without-progression hold for status
+projections. Under `record_only` it adds to, and intentionally does not replace,
+`settlement_review_required`; do not align this with §14 record-only, since dropping
+an existing hold would hide it. Existing blockers, reversal and caps keep their
+meaning; only a non-default policy or decision changes whether an unresolved gate
+holds. A never-applied input with partial/full reversal still adds
+`settlement_review_required` under every policy and decision, and admission decides
+none of the refund, contradictory-evidence or ACCT-006 gates below. Record-only stays
+the captured policy even if settlement or evidence later improves; there is no
+retrospective override (as for §14 above).
 
 ## Assessment result
 
