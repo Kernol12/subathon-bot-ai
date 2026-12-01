@@ -119,6 +119,12 @@ class Rates016Tests final : public QObject {
             exact("X5i", encode_intent(x5i_in), x5i, encode_intent(decode_intent(x5i)));
             exact("X5", encode_decision(x5_in), x5, encode_decision(decode_decision(x5)));
             exact("X5o", encode_occurrence(x5o_in), x5o, encode_occurrence(decode_occurrence(x5o)));
+            // I016T-8: X3 with Basis P, [O1, O2], [(1, 2)]: 46 + (5 + 16 + 16) = 83 bytes.
+            const RateSyncIntent x3b_in{"I",  text(x1), "D1",         "E",     "S1",
+                                        "O1", "P",      {"O1", "O2"}, {{1, 2}}};
+            const auto x3b = x3.left(46) + hex("00000001 50 00000002 00000002 4f31 00000002 4f32 "
+                                               "00000001 00000001 0000000000000002");
+            exact("X3b", encode_intent(x3b_in), x3b, encode_intent(decode_intent(x3b)));
         });
     }
     // G872-4: work_ref 1 and 248 bytes encode (9 and 256 bytes); 249 refuses (X7); a key
