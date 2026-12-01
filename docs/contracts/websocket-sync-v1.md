@@ -1,10 +1,10 @@
-# WebSocket synchronization — v1, revision 2
+# WebSocket synchronization — v1, revision 3
 
 CONTRACT-007 ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)), Tier A,
 contract stage. Identity `subathon.ws-sync.v1`; selected protocol `ws.v1`. Authority:
 specification v0.45 API-01/02/03, §2 (live updates, snapshots, Drogon/Qt bridge),
 §10 (execution-time rights, immediate revocation), §11 (read-only overlays). Revision
-2 is fix round 1 (I159C-1…16, decisions 159.1–159.8). It supplies no schema,
+3 is fix round 1 (I159C-1…16, decisions 159.1–159.8, 159.10). It supplies no schema,
 implementation, running endpoint, topic or supported capability.
 
 Imports (file:line at main `63b210a0`). Unchanged unless marked:
@@ -177,10 +177,11 @@ an earlier connection, closes 4400. Earlier-connection state is stale until then
   `not_authorized` does not tell denied, nonexistent or revoked apart (wire l.263,
   effective-permissions l.284). Permission explanations are never sent.
 
-**Output admitted before the revocation step (open, Q8).** Decision 159.8: no frame
-is sent after a revocation commits. But output admitted to native before that step
-cannot be withdrawn (boundary l.385–398) and Close 4401 queues behind it; I159C-15
-bounds that by the 1000 ms Close deadline. The two differ; this revision does not choose.
+**Output admitted before the revocation step (159.8, 159.10).** No frame is built or
+admitted to native after that step. Output admitted before it holds only earlier
+state (session-resolution l.246–247) and may drain behind Close 4401, bounded by at
+most 1048590 bytes per connection (§7) and the 1000 ms Close deadline that
+`start_close` latches (boundary l.385–398); then the connection is force-closed.
 
 ## 6. Failures
 
@@ -255,7 +256,7 @@ action only if it gets 401 or 403. 4409 and 4422 need user action.
 | H5 | A queue wake facility for the expiry hint of §5 | #1020 |
 | F1 | Foundation §6 statuses for `/ws/v1`, or its revised ones | #1021 |
 | F2 | Projection of Cookie, Authorization, Origin and `X-Subathon-CSRF` at `/ws/v1` through an owned session-transport ingress source with its own budget | #1021 |
-| F3 | Treatment of a `Sec-WebSocket-Extensions` offer: refused today by l.1022–1023; whether supported browsers send one is a browser gate | #1021 |
+| F3 | At `/ws/v1` an extension offer is declined, not refused: the response omits `Sec-WebSocket-Extensions` (RFC 6455 §9.1); today l.1022–1023 refuse it. Whether browsers send one is unverified; ws.v1 depends on neither | #1021 |
 
 They block only the implementation stage of #159.
 
@@ -272,7 +273,8 @@ has `data` `{"remaining_ms":"<Unsigned64>"}` (full replacement) and read permiss
 | S03 | Client has seq `2`; it receives seq `4` (seq `3` lost by a client fault) | Client discards `0a` state, ignores updates, sends resync `0a`. Server sends snapshot seq `n` resync, `n` the next seq after all messages already queued; client resumes at `n+1` |
 | S04 | Connection lost after seq `3` = `58000`. New connection, hello, subscribe `0a` | New subscription: snapshot seq `1` subscribed with the current value. The old `58000` and seq `3` are stale and never sent |
 | S05 | C→ subscribe with an extra member `"after":"3"` | Close 4400 `invalid_primitive`, no `error`, no snapshot |
-| S06 | Subscribed as S01 at seq `2`; update seq `3` handed off, not yet admitted. Commit R revokes the session; then commit E (57000) | In the turn observing R: seq `3` lease revoked, error not_authorized, Close 4401. No message carries E. Output admitted before R: see Q8 |
+| S06 | Subscribed as S01 at seq `2`; update seq `3` handed off, not yet admitted. Commit R revokes the session; then commit E (57000) | In the turn observing R: seq `3` lease revoked, error not_authorized, Close 4401. No message carries E |
+| S23 | Update seq `2` (700 bytes) admitted to native and still pending when the revocation step for commit R runs | No new frame is admitted; seq `2` (pre-R state) may drain, then Close 4401 within 1000 ms of `start_close`, else force-close |
 | S07 | Two subscribers of a topic with a private `note` field; commit P removes X's permission to see `note` but keeps `example.read`; commit F changes `note` and the public value | X: snapshot `authority_changed` without `note` in P's turn, then an update with the public value only. Y: one update with both fields for F. X never receives F's `note` |
 | S08 | Commit removes `example.read` from X | X: `ended` `not_authorized` at the next seq; connection and other subscriptions stay |
 | S09 | Queue hands update seq `5` to IO; the client's Close 1000 is received first | Native echoes Close 1000; `try_send` refuses seq `5`, dropped; on IO's report the queue removes `0a` and destroys the record. Later commits build nothing here |
@@ -292,8 +294,6 @@ has `data` `{"remaining_ms":"<Unsigned64>"}` (full replacement) and read permiss
 
 ## 10. Open questions and follow-ups
 
-Decisions 159.1–159.7 are applied (D1, §1, §4, §7, §8, §3). Of 159.8, revocation
-closes the session's connections in its own queue step (§5) and the record is in
-§2; **Q8 stays open** on output admitted before that step (§5). Follow-ups:
+Decisions 159.1–159.8 and 159.10 are applied (D1, §1–§5, §7, §8); none stays open. Follow-ups:
 `schemas/websocket/v1/` before clients or generated code; API-001/003/016 test-first
 gates. Nothing here is implemented, run or verified. Full release scope remains.
