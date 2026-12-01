@@ -5,6 +5,8 @@
 // for its tests stage. Every body is an explicit stub that throws RateSyncCodecNotImplemented
 // (advisor 872.36); the implementation stage replaces each stub in its own diff. No production
 // source includes this header in the tests stage.
+#include "sqlite_successor_readers.hpp"
+
 #include <subathon/server/sqlite_rate_overrides.hpp>
 
 #include <QByteArray>
@@ -69,8 +71,4 @@ inline RateSyncKeyLookup sync_key_lookup(const SqliteWorkSession &,
 }
 } // namespace rate_sync
 
-namespace detail {
-// §4: true exactly on a verified v24 store (CatalogWriterAccess::verified_v24); no SQL.
-inline bool rate_sync_relation(const SqliteWorkSession &) { rate_sync::unimplemented(); }
-} // namespace detail
 } // namespace subathon::server
