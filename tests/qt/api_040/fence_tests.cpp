@@ -25,6 +25,10 @@ void require_requested(const host::OrderedStep &s, const host::CloseFrame &c, co
     require(s.kind == Kind::close && s.cause == host::LatchCause::requested && same(s.close, c),
             where);
 }
+// A Qt latch or cutoff wakes the peer's IO owner (§1.6 Wake), checked before IO steps.
+void require_woken(ORig &r, unsigned before, const char *where) {
+    require(r.wakes.load() > before, where);
+}
 // A latch-free IO step reports D as given (none: no cutoff).
 void require_open(ORig &r, const host::PeerLease &p, std::optional<std::uint64_t> d,
                   const char *where) {
@@ -78,10 +82,15 @@ class Api040FenceTests final : public QObject {
             success(ref.push(reply("M2")), "Push M2");
             if (io_first)
                 require(r.step(p).kind == Kind::admitted, "IO section first admits M2");
+            else
+                r.native.refuse_next = 1; // a native attempt after the latch would show
+            const unsigned woken = r.wakes;
             success(ref.fence(c4401, std::nullopt, std::nullopt), "fence 4401");
-            const auto steps = until_close(r, p);
-            require_requested(steps.back(), c4401, "requested Close 4401, never missed");
-            require(!steps.back().cutoff, "A fence without cutoff sets no D");
+            require_woken(r, woken, "fence wakes IO");
+            const auto first = r.step(p); // IO's first turn after the wake
+            require_requested(first, c4401, "First turn: requested Close 4401, never missed");
+            require(!first.cutoff, "A fence without cutoff sets no D");
+            require(io_first || r.native.attempts.empty(), "Head never tried after the latch");
             require(r.native.items ==
                         (io_first ? std::vector<Item>{push_item("M2")} : std::vector<Item>{}),
                     io_first ? "M2 admitted before the Close" : "M2 discarded silently");
@@ -94,8 +103,8 @@ class Api040FenceTests final : public QObject {
             auto [p, ref] = ordered(r);
             success(ref.fence(c4401, std::nullopt, std::nullopt), "fence 4401");
             r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
-            const auto first = until_close(r, p).back();
-            require_requested(first, c4401, "requested stays first");
+            const auto first = r.step(p);
+            require_requested(first, c4401, "First turn: requested stays first");
             require(!first.cutoff, "A fence without cutoff sets no D");
             const auto again = r.step(p);
             require(again.kind == Kind::closed && !again.close, "No second Close");
@@ -120,7 +129,9 @@ class Api040FenceTests final : public QObject {
         scenario([] {
             ORig r;
             auto [p, ref] = ordered(r);
+            const unsigned woken = r.wakes;
             success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
+            require_woken(r, woken, "A cutoff-only fence wakes IO");
             success(ref.fence(std::nullopt, 1500, std::nullopt), "D' = t+1500");
             require_open(r, p, t + 1000 * ms, "D stays t+1000 and latches nothing");
             success(ref.fence(std::nullopt, 500, std::nullopt), "D'' = t+500");
@@ -146,11 +157,14 @@ class Api040FenceTests final : public QObject {
                 ref.fence(variant == 2 ? std::optional(c4401) : std::nullopt, 1000, std::nullopt),
                 "fence with D = t+1000");
             r.elapsed->now = t + 1000 * ms - (variant == 0 ? 1 : 0);
+            if (variant)
+                r.native.refuse_next = 1; // a native attempt at D would show
             const auto steps = until_close(r, p);
             if (variant == 0) {
                 require(r.native.items == std::vector<Item>{push_item("M")}, "Admitted at D-1");
             } else {
-                require(r.native.items.empty(), "Head discarded at D");
+                require(r.native.items.empty() && r.native.attempts.empty(),
+                        "Head discarded at D, never tried");
                 if (variant == 1)
                     require_missed(steps, "At D with the latch open: missed");
                 else
@@ -159,15 +173,31 @@ class Api040FenceTests final : public QObject {
             r.stop();
         });
     }
+    // at_D is OC39's host half (1020.15): E never attempted at D and Close 4409 starts;
+    // OC39's kernel-handoff half stays in PR3.
+    void OC37_diagnostic_ahead_of_close_data() {
+        QTest::addColumn<bool>("at_d");
+        QTest::newRow("before_D") << false;
+        QTest::newRow("at_D") << true;
+    }
     void OC37_diagnostic_ahead_of_close() {
-        scenario([] {
+        QFETCH(bool, at_d);
+        scenario([&] {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.fence(c4409, 1000, bytes("E")), "fence 4409 with E");
-            const auto steps = until_close(r, p);
-            require(r.native.items == std::vector<Item>{{host::OutputKind::diagnostic, "", "E"}},
-                    "E admitted ahead of the Close");
-            require_requested(steps.back(), c4409, "Then Close 4409");
+            if (at_d) {
+                r.elapsed->now = t + 1000 * ms;
+                require_requested(r.step(p), c4409, "First turn at D: Close 4409");
+                require(r.native.attempts.empty(), "E never attempted at D");
+                return r.stop();
+            }
+            const auto diagnostic = r.step(p); // IO's first turn after the latch
+            require(diagnostic.kind == Kind::admitted &&
+                        r.native.items ==
+                            std::vector<Item>{{host::OutputKind::diagnostic, "", "E"}},
+                    "First turn: E admitted ahead of the Close");
+            require_requested(r.step(p), c4409, "Then Close 4409");
             r.stop();
         });
     }
@@ -218,9 +248,11 @@ class Api040FenceTests final : public QObject {
         scenario([] {
             ORig r;
             auto [p, ref] = ordered(r);
+            const unsigned woken = r.wakes;
             success(ref.fence(c4401, 1000, std::nullopt), "fence 4401, cutoff 1000");
-            const auto s = until_close(r, p).back();
-            require_requested(s, c4401, "requested latched");
+            require_woken(r, woken, "fence wakes IO");
+            const auto s = r.step(p);
+            require_requested(s, c4401, "First turn: requested latched");
             require(s.cutoff == t + 1000 * ms, "D seen with the latch");
             r.stop();
         });
@@ -278,11 +310,13 @@ class Api040FenceTests final : public QObject {
         scenario([] {
             ORig r;
             auto [p, ref] = ordered(r);
-            failure(qt_without_time(r, [&] { return ref.fence(c4401, 1000, std::nullopt); }),
+            success(ref.fence(std::nullopt, 3000, std::nullopt), "Existing D = t+3000");
+            failure(qt_without_time(r, [&] { return ref.fence(c4401, 1000, bytes("E")); }),
                     host::Failure::elapsed_unavailable, "Qt cannot sample");
-            const auto s = until_close(r, p).back();
-            require_requested(s, c4401, "requested 4401, not missed; Close starts");
-            require(!s.cutoff, "No D");
+            const auto s = r.step(p);
+            require_requested(s, c4401, "First turn: requested 4401, not missed; Close starts");
+            require(s.cutoff == t + 3000 * ms, "Existing D survives");
+            require(r.native.attempts.empty(), "No diagnostic kept: E never attempted");
             r.stop();
         });
     }
@@ -383,6 +417,14 @@ class Api040FenceTests final : public QObject {
             require(s.kind == (latched ? Kind::closed : Kind::idle) && !s.cutoff &&
                         (!latched || s.cause == host::LatchCause::missed),
                     "Latch and D unchanged");
+            if (!latched) { // 41 x U+20AC: a complete 123-byte UTF-8 reason
+                std::string euro;
+                for (int i = 0; i < 41; ++i)
+                    euro += "\xe2\x82\xac";
+                const host::CloseFrame multibyte{4000, euro};
+                success(ref.fence(multibyte, std::nullopt, std::nullopt), "123-byte UTF-8 reason");
+                require_requested(r.step(p), multibyte, "Exact code and multibyte reason");
+            }
             r.stop();
         });
     }

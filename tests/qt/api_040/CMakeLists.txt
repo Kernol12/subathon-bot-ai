@@ -38,7 +38,8 @@ api_040_suite(server_api_040_fence fence_tests.cpp ""
     OC16_fence_against_inflight_head:io_first OC16_fence_against_inflight_head:qt_first
     OC17_first_cause_wins OC18_transport_outranks_missed OC19_cutoff_only_moves_earlier
     OC20_head_at_cutoff:before OC20_head_at_cutoff:at OC20_head_at_cutoff:latched
-    OC37_diagnostic_ahead_of_close OC38_refused_diagnostic_dropped OC40_fence_off_owner
+    OC37_diagnostic_ahead_of_close:before_D
+    OC37_diagnostic_ahead_of_close:at_D OC38_refused_diagnostic_dropped OC40_fence_off_owner
     OC41_fence_invalid_options OC42_latch_and_cutoff_in_one_section
     OC43_fence_on_missed_latch OC44_later_fence_keeps_earlier_cutoff
     OC45_diagnostic_reserve_size OC46a_fence_close_without_time
