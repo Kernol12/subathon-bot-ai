@@ -25,6 +25,8 @@ struct Item {
 // #1023 seams N-b and N-d as preconditions (corrections-2 §1.14, §1.18): the step
 // copies into native output or refuses and never writes. Pending output is bounded
 // by bytes (native profile §4 l.149: 1048590), never by one pending message.
+// Two simplifications, enough for PR1 and left to PR3: it counts payload bytes
+// only, not frame-header wire bytes, and pending output never drains.
 struct FakeNative final : host::NativeAdmission {
     std::vector<Item> items;
     std::uint64_t pending = 0, bound = 1048590;
@@ -168,6 +170,31 @@ struct ORig : Rig {
         });
     }
 };
+// A refusal check that names the step that failed.
+template <class T>
+void failure(const host::Result<T> &result, host::Failure expected, const char *where) {
+    require(std::holds_alternative<host::Failure>(result) &&
+                std::get<host::Failure>(result) == expected,
+            where);
+}
+// A payload whose retained capacity equals its size, so a host charging capacity
+// charges exactly the payload bytes (the fixture checks this, not the host).
+inline host::OwnedReply exact(std::string_view s) {
+    auto r = reply(s);
+    r.bytes.shrink_to_fit();
+    require(r.bytes.capacity() == r.bytes.size(), "Payload capacity equals its size");
+    return r;
+}
+// Waits until no association or response copy is charged, then checks it stays so.
+inline void require_released(Rig &r, const char *where) {
+    const auto clear = [&] {
+        const auto s = r.instance->inspect();
+        return s.associations == 0 && s.response.capacity == 0 && s.response.copies == 0;
+    };
+    require(QTest::qWaitFor(clear, wait_ms), where);
+    QCoreApplication::processEvents();
+    require(clear(), where);
+}
 inline void require_missed(const std::vector<host::OrderedStep> &steps, const char *where) {
     const auto &s = steps.back();
     require(s.kind == Kind::close && s.cause == host::LatchCause::missed && s.close &&

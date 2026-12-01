@@ -16,7 +16,8 @@ set(api_040_cases ${api_040_controls}
     OC05_hello_reply_precedes_subscribe OC06_no_cross_peer_order
     OC07_queue_deadline_latches_missed OC08_per_peer_refusal_latches_missed
     OC09_fifo_order_of_push_and_reply OC10_push_from_writer_body OC11_push_off_owner
-    OC12_push_shares_per_peer OC13_push_budget_refusals
+    OC12_push_shares_per_peer OC13_push_budget_refusals:bytes
+    OC13_push_budget_refusals:capacity OC13_push_budget_refusals:slots
     OC14_push_handoff_deadline:4999 OC14_push_handoff_deadline:5000
     OC15_native_refusal_latches_missed OC54_reserve_fault_refuses_mark
     OC64_retiring_reserve_still_counted OC72_pushes_occupy_shared_pool:ordered)
