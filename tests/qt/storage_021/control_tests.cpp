@@ -138,12 +138,14 @@ void owning_port_controls(Fixture &f) {
 }
 
 #ifdef SUBATHON_RATES_015_V24
+#include "../rules_007/v25_entry.hpp"
 // RATES-015 (#872) tests stage, contract rate-sync-publication-v1.md r2: controls (1)-(3) and
 // the upgrade controls R1-R6 and R14 on the seeded store, advanced from v23 to v24 through
 // SuccessorAdvanceAccess and reopened by a normal writer. R7-R13 are storage_036's S24
 // cells. Where the flow allows, each row runs its checks shared with v23 first, so until the
 // entry lands the row fails at its first v24-specific check (intended red).
 namespace v24 = rates_015;
+namespace v25 = rules_007_v25;
 namespace s35 = storage_035_fixture;
 using RecognitionCharge = std::array<qsizetype, 5>;
 
@@ -153,16 +155,31 @@ void release(SqliteWriter &writer) {
         shutdown_writer(writer);
 }
 
-// Commits f's v23 rebuild, then runs the successor advance on f's writer.
-MigrationResult to_v24(Fixture &f) {
+// Revised baseline (776.96, K17, 872.18): since RULES-007's v25 entry the production advance
+// from v23 applies v24 and v25. The head-24 rows build the sealed v24 head on the stopped v23
+// store (rates_015::build_v24) and keep their v24 history assertion; only the report of an
+// advance that stopped at 24 is gone. The mechanism rows run the shipped v23 -> v25 advance.
+void build_head24(Fixture &f) {
+    commit_v23(f);
+    shutdown_writer(f.writer);
+    v24::build_v24(f.file);
+}
+
+// Commits f's v23 rebuild, then runs the successor advance on f's writer (v23 -> v25).
+MigrationResult to_v25(Fixture &f) {
     commit_v23(f);
     return s35::advance(f.writer);
 }
 
-void require_v24(const DisposableFile &file, const MigrationResult &advanced) {
-    expect_current(advanced, 24, 1);
+void require_v24(const DisposableFile &file) {
     expect_rows(read_stopped(file, select_history, 25), v24::history24(),
                 "History gains exactly (24, rate-sync-publications-v1, digest)");
+}
+
+void require_v25(const DisposableFile &file, const MigrationResult &advanced) {
+    expect_current(advanced, 25, 2);
+    expect_rows(read_stopped(file, select_history, 26), v25::history25(),
+                "History gains exactly the v24 and v25 rows");
 }
 
 // Every table's rows by name, and the schema as (type, name, tbl_name, sql).
@@ -285,8 +302,12 @@ void populated_advance(Fixture &f) {
     const auto relation = after.find(table);
     const bool empty = relation != after.end() && relation->second.isEmpty();
     SqlRows schema;
-    qsizetype added = 0;
+    qsizetype added = 0, added_v25 = 0;
     for (const auto &row : after.at("sqlite_schema")) {
+        if (v25::v25_table(row[2].toString())) {
+            ++added_v25;
+            continue;
+        }
         if (row[2].toString() != table) {
             schema.append(row);
             continue;
@@ -297,6 +318,14 @@ void populated_advance(Fixture &f) {
                 "The table keeps the step's SQL; its autoindexes have NULL SQL");
     }
     expect_rows(schema, before.at("sqlite_schema"), "Every earlier schema object is unchanged");
+    for (auto it = after.begin(); it != after.end();) {
+        if (!v25::v25_table(it->first)) {
+            ++it;
+            continue;
+        }
+        require(it->second.isEmpty(), "Every v25 table is empty");
+        it = after.erase(it);
+    }
     for (auto *rows : {&before, &after})
         for (const auto &name :
              {QString("sqlite_schema"), QString("subathon_migration_history"), table})
@@ -312,7 +341,8 @@ void populated_advance(Fixture &f) {
     owning_ports[2].refuse(reader, hold_port, 2, false);
     shutdown_writer(reader);
     require(empty && added == 3, "The step adds one empty table and its two autoindexes");
-    require_v24(f.file, advanced);
+    require(added_v25 == v25::objects, "v25 adds its 41 schema objects");
+    require_v25(f.file, advanced);
 }
 
 // Populated-upgrade oracle row 2 on the production entry (I872T-8; #943 E18 is the mechanism
@@ -345,24 +375,25 @@ void precommit_retry(Fixture &f) {
     const auto table = v24::qtext(v24::table);
     SqlRows schema;
     for (const auto &row : after.at("sqlite_schema"))
-        if (row[2].toString() != table)
+        if (row[2].toString() != table && !v25::v25_table(row[2].toString()))
             schema.append(row);
-    require(after.at("sqlite_schema").size() == schema.size() + 3 && after.contains(table) &&
-                after.at(table).isEmpty(),
-            "The retry creates the empty table and its two autoindexes exactly once");
+    require(after.at("sqlite_schema").size() == schema.size() + 3 + v25::objects &&
+                after.contains(table) && after.at(table).isEmpty(),
+            "The retry creates the empty table, its two autoindexes and the 41 v25 objects "
+            "exactly once");
     expect_rows(schema, before.at("sqlite_schema"), "Every earlier schema object is unchanged");
-    require_v24(f.file, retried);
+    require_v25(f.file, retried);
 }
 
 // Control (2), R2 and R3's gate: after the completion returns, the same SqliteWriter reopens
-// the store through the normal open path, verifies head 24, reads plans through the {23, 24}
-// gate and refuses W1 staging without writing.
+// the store through the normal open path, verifies head 25, reads plans through the
+// {23, 24, 25} gate and refuses W1 staging without writing.
 void same_writer_reopen(Fixture &f) {
     seed_owning_ports(f);
-    const auto advanced = to_v24(f);
+    const auto advanced = to_v25(f);
     require(f.writer.open(f.file.path(), setup_profile) == StorageError::none,
             "The writer that ran the advance reopens the store");
-    require(s35::head(f.writer) == 24, "The reopened writer verifies head 24");
+    require(s35::head(f.writer) == 25, "The reopened writer verifies head 25");
     committed_work(f.writer, [](auto s) { plan_port(s, 3, false); });
     const auto before = f.file_state();
     const auto staged = attempt_w1(f.writer);
@@ -370,16 +401,15 @@ void same_writer_reopen(Fixture &f) {
     shutdown_writer(f.writer);
     require(std::get_if<WorkError>(&staged) &&
                 std::get<WorkError>(staged) == WorkError::invalid_statement,
-            "R2: clock initial staging returns invalid_statement at v24");
-    require_v24(f.file, advanced);
+            "R2: clock initial staging returns invalid_statement at v25");
+    require_v25(f.file, advanced);
 }
 
 // R1: a normal open recognizes head 24 as governing, admits a batch and charges the
 // contract's v24 recognition {10, 1,009, 328, 3,747, 352,983} (v23's E27 charge plus three
 // schema rows and one history row, derived in the PR body).
 void recognition(Fixture &f) {
-    const auto advanced = to_v24(f);
-    release(f.writer);
+    build_head24(f);
     SqliteWriter owner;
     f.open(owner);
     const auto head = s35::head(owner);
@@ -389,7 +419,7 @@ void recognition(Fixture &f) {
     require(head == 24, "R1: head 24, governing");
     require(charge == RecognitionCharge{10, 1009, 328, 3747, 352'983},
             "R1: the v24 recognition charge");
-    require_v24(f.file, advanced);
+    require_v24(f.file);
 }
 
 // R1: the v24 ID with a wrong digest is a forged known head (catalog_mismatch, 02.2).
@@ -403,8 +433,7 @@ void forged_head(Fixture &f) {
 
 // R4, R14 and control (3) on the upgraded store; none of them mutates it.
 void runner_entries(Fixture &f) {
-    const auto advanced = to_v24(f);
-    release(f.writer);
+    build_head24(f);
     const auto before = f.file.seal();
     SqliteWriter owner;
     f.open(owner);
@@ -441,15 +470,14 @@ void runner_entries(Fixture &f) {
             "R14: the API host's v10 inspection is not current (operation_refused/unavailable)");
     expect_admission(gate, {StorageError::invalid_options, MigrationReason::resource_limit});
     require(*calls == 0 && f.file.seal() == before, "No completion; the store is unchanged");
-    require_v24(f.file, advanced);
+    require_v24(f.file);
 }
 
 // R5 and R6 on the stopped upgraded store: clock pre-open, guarded clock advance and the
 // private v22/v23 inspections all refuse unsupported_version without mutation; production
 // inspect_v23_pre_open keeps resource_limit.
 void clock_and_private(Fixture &f) {
-    const auto advanced = to_v24(f);
-    release(f.writer);
+    build_head24(f);
     const auto before = f.file.seal();
     const auto probe = probe_stopped(f.file, setup_profile);
     SqliteWriter owner;
@@ -472,7 +500,7 @@ void clock_and_private(Fixture &f) {
                 f.file.seal() == before,
             "R6: v22 pre-open unsupported_version, production v23 resource_limit, no mutation");
     expect_v23_inspection(f.file, MigrationReason::unsupported_version);
-    require_v24(f.file, advanced);
+    require_v24(f.file);
 }
 
 // I872T-1, R3: the owning_port_controls reads whose result depends on the {23, 24} plan gate,
@@ -482,8 +510,7 @@ void clock_and_private(Fixture &f) {
 // legacy read runs before any exact row.
 void exact_ports(Fixture &f) {
     seed_owning_ports(f);
-    const auto advanced = to_v24(f);
-    release(f.writer);
+    build_head24(f);
     const auto tags = [](const DisposableFile &file, const char *expected) {
         expect_rows(read_stopped(file,
                                  "SELECT group_concat(valuation_format,'') FROM (SELECT "
@@ -517,7 +544,7 @@ void exact_ports(Fixture &f) {
     read(reference_exact,
          [](auto &w) { committed_work(w, [](auto s) { plan_port(s, 2, false); }); });
     read(reference_exact, [](auto &w) { owning_ports[3].refuse(w, capture_port, 1, false); });
-    require_v24(f.file, advanced);
+    require_v24(f.file);
 }
 
 void full_find_budget(Fixture &f) {
@@ -529,8 +556,9 @@ void full_find_budget(Fixture &f) {
     f.open(owner);
     const auto advanced = s35::advance(owner);
     release(owner);
-    full_find_at(f.file, "v24");
-    require_v24(f.file, advanced);
+    // The plan gate now holds at the RULES-007 head too (verified heads {23, 24, 25}, K19).
+    full_find_at(f.file, "v25");
+    require_v25(f.file, advanced);
 }
 
 void v24_controls(auto run) {

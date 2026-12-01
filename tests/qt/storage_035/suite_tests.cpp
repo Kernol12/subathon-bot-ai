@@ -10,6 +10,7 @@
 // production list holding the v24 entry; #872's implementation replaced the at-merge rows.
 #include "../rates_015/v24_entry.hpp"
 #include "../rules_007/successor/rule_chain_vn_ddl.hpp"
+#include "../rules_007/v25_entry.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
@@ -33,24 +34,7 @@ constexpr MigrationAdmission unsupported{StorageError::invalid_options,
 // (PR body): limits {24, 55, 297, 2,073,591 + 812 + 157,899} and allowance {6 + 3 + 6,
 // max(187, 812, 188), 320 + 297 + 324, 350,156 + 349,062 + 352,879}, both at h = 23.
 constexpr sd::SealedSuccessorLimits v24_seal{{24, 55, 297, 2'232'302}, {15, 812, 941, 1'052'097}};
-// K17 (776.95) at N = 25 with RULES-007's v25 entry, derived independently of the build by the
-// author's script (PR #1022 body) from the shipped v23 projection and the §3 DDL; the same
-// method reproduces the v24 digest, prefix and v24_seal above.
-namespace v25 {
-inline constexpr std::string_view id = "rule-chain-state-v1";
-inline constexpr std::string_view digest =
-    "4a39e8ae24b81f7615ba91e151fb6f28d152a2e24bec192491de92ded6e2edf2";
-inline constexpr std::string_view prefix =
-    "06ebb0f084f1ee6cc5af7480e7590ab1015cfd37378fc9f5940895f51fa5351d";
-constexpr sd::SealedSuccessorLimits seal{{25, 55, 338, 2'425'738}, {35, 3'564, 1'321, 1'487'408}};
-SqlRows history25() {
-    auto rows = rates_015::history24();
-    rows.append(
-        {s3::integer(25), rates_015::qtext(id),
-         s3::blob(QByteArray::fromHex(QByteArray(digest.data(), qsizetype(digest.size()))))});
-    return rows;
-}
-} // namespace v25
+namespace v25 = rules_007_v25;
 
 // The shipped v1-v22 manifest plus the sealed v23 step, as a caller would supply it.
 MigrationManifest manifest_v23() {
