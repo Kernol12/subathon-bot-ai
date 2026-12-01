@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# API-040 (#1020) tests stage PR1: ordered peers, push leases and budgets. Opt-in
-# through SUBATHON_BUILD_API_040_STAGE1 (default OFF) and not enrolled in CI.
-# stub.cpp defines the Correction 1 declarations inertly for this target only, so
-# every intended-red row fails on its own assertion; it never links into production.
+# API-040 (#1020) tests PR1, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF), not in
+# CI. stub.cpp: inert Correction 1 definitions for this target only (see its header).
 add_executable(server_api_040_ordered tests.cpp stub.cpp)
 set_target_properties(server_api_040_ordered PROPERTIES AUTOMOC ON)
 target_link_libraries(server_api_040_ordered PRIVATE
@@ -21,7 +19,7 @@ set(api_040_cases ${api_040_controls}
     OC14_push_handoff_deadline:4999 OC14_push_handoff_deadline:5000
     OC15_native_refusal_latches_missed OC54_reserve_fault_refuses_mark
     OC72_pushes_occupy_shared_pool:ordered
-    OC72_pushes_occupy_shared_pool:response)
+    OC72_pushes_occupy_shared_pool:response OC72_pushes_occupy_shared_pool:capacity)
 foreach(api_040_case IN LISTS api_040_cases)
     set(api_040_labels "api-040;acceptance;qt;server")
     if(NOT api_040_case IN_LIST api_040_controls)

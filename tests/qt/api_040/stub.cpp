@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// API-040 tests stage only: inert definitions of the Correction 1 declarations,
-// compiled into this test target and never into subathon_api_host. Each operation
-// reports success and changes nothing, so every row reaches its own oracle and
-// fails there (intended red), not at a link error or an abort. The implementation
-// stage deletes this file.
+// API-040 tests only: inert Correction 1 definitions, linked into this test target and
+// never into subathon_api_host. Each operation reports success and changes nothing, so
+// every row fails at its own oracle (intended red), not at link or abort. The
+// implementation stage deletes this file.
 #include <subathon/server/api_host.hpp>
 #include <subathon/server/testing/api_host_observers.hpp>
 

@@ -442,18 +442,21 @@ class Api040Tests final : public QObject {
     }
     void OC72_pushes_occupy_shared_pool_data() {
         QTest::addColumn<bool>("ordered");
-        QTest::addColumn<bool>("response");
-        QTest::newRow("ordered") << true << false;
-        QTest::newRow("unordered_control") << false << false; // baseline-passing HL01 control
-        QTest::newRow("response") << true << true; // response_slots 2, association headroom
+        QTest::addColumn<int>("pool"); // 0 associations, 1 response slots, 2 response capacity
+        QTest::newRow("ordered") << true << 0;
+        QTest::newRow("unordered_control") << false << 0; // baseline-passing HL01 control
+        QTest::newRow("response") << true << 1;           // response_slots 2, other headroom
+        QTest::newRow("capacity") << true << 2;           // response_capacity 4, other headroom
     }
     void OC72_pushes_occupy_shared_pool() {
         QFETCH(bool, ordered);
-        QFETCH(bool, response);
+        QFETCH(int, pool);
         scenario([&] {
             ORig r([&](host::Options &o) {
-                if (response)
+                if (pool == 1)
                     o.limits.response_slots = 2;
+                else if (pool == 2)
+                    o.limits.response_bytes = o.limits.response_capacity = 4;
                 else
                     o.limits.associations = o.limits.per_peer = 2;
             });
@@ -474,19 +477,20 @@ class Api040Tests final : public QObject {
             auto ref = r.ref_of(p);
             success(ref.push(exact("M1")), "M1");
             success(ref.push(exact("M2")), "M2");
-            if (response) {
+            if (pool) { // M1 and M2 (2 bytes each) fill the slots or the capacity
                 std::optional<host::Result<host::Admitted>> u_reply;
                 r.script->on['U'] = [&](auto &h) { u_reply = h.finish(reply("U")); };
                 success(r.submit(u, "U"), "U admitted: association headroom");
                 r.resolved(2);
                 failure(*u_reply, host::Failure::resource_limit,
-                        "Pushes occupy the shared response slots");
+                        pool == 1 ? "Pushes occupy the shared response slots"
+                                  : "Pushes occupy the shared response capacity");
                 require(r.step(p).kind == Kind::admitted, "IO admits M1 only");
                 require(QTest::qWaitFor(
                             [&] {
                                 const auto s = r.instance->inspect();
                                 return s.associations == 1 && s.response.copies == 1 &&
-                                       s.response.capacity == 2;
+                                       s.response.capacity == 2 && s.response.metadata == 128;
                             },
                             wait_ms),
                         "M1's charge clears; pending M2 stays charged");

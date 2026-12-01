@@ -195,11 +195,12 @@ inline host::OwnedReply exact(std::string_view s) {
     require(r.bytes.capacity() == r.bytes.size(), "Payload capacity equals its size");
     return r;
 }
-// Waits until no association or response copy is charged, then checks it stays so.
+// Waits until no association or response charge remains, then checks it stays so.
 inline void require_released(Rig &r, const char *where) {
     const auto clear = [&] {
         const auto s = r.instance->inspect();
-        return s.associations == 0 && s.response.capacity == 0 && s.response.copies == 0;
+        return s.associations == 0 && s.response.capacity == 0 && s.response.copies == 0 &&
+               s.response.metadata == 0;
     };
     require(QTest::qWaitFor(clear, wait_ms), where);
     QCoreApplication::processEvents();
