@@ -139,11 +139,11 @@ point 2 gives the reason.
 
 ## Security-blocked tasks
 
-For a refused review-session build clean under "Temporary files" in
-[the workflow](AGENT_WORKFLOW.md), apply the checkpoint's review-session
-build-clean provision in place of the procedure below. Stop the cleanup and
-escalate the refusal under the digest rules. The reviewed task may continue if
-it is otherwise authorized to proceed.
+For a refused review-session build clean, worktree removal or branch deletion
+under "Temporary files" in [the workflow](AGENT_WORKFLOW.md), apply the
+checkpoint's cleanup provision in place of the procedure below. Stop the cleanup
+and escalate the refusal under the digest rules. The task is not parked for it
+and may continue if it is otherwise authorized to proceed.
 
 While the Claude trial under "Roles and providers" in
 [the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused
@@ -155,7 +155,8 @@ review after a filter-refused Codex review" when its conditions are met: one
 fresh Claude review then takes the place of that Codex review, and the task is
 not parked for it. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
-refusals by either provider. For those refusals, the trial supersedes steps 2 to
+refusals by either provider, except a refused cleanup under the cleanup
+provision. For those refusals, the trial supersedes steps 2 to
 4 below. Escalate under the digest rules and assign the refused step to no Claude
 track or Junie run. List every refusal covered by "Plain second attempt" and
 every review replaced under "Claude review after a filter-refused Codex review"

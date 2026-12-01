@@ -70,14 +70,6 @@ In progress task can continue and no eligible Ready task can start. Blocked task
 prerequisite issue and use neither limit. Update the board at every start, park,
 block and merge. Process or tooling work needs an owner decision per task.
 
-Until the evening of 30 November 2026 the owner allows five In progress and fifteen
-Parked in place of three and eight
-([ADR-0014](docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2). Every
-other rule in the paragraph above applies unchanged. When the limits drop, nothing
-is interrupted and no task is moved back: tasks above a limit finish, wait or stay
-Parked as they are, and no task starts, resumes or parks into a count that is at or
-above its limit.
-
 After parking a task, start the next eligible Ready task in the same turn when
 the active limits allow it. A Parked task without an open question resumes when
 a slot is available or returns to Ready. Starting the next test stage does not
@@ -212,11 +204,17 @@ in `docs/AGENT_WORKFLOW.md` applies unchanged: the coordinator deletes a branch 
 when all its commits are in `main`, no worktree or session uses it and no open or
 parked PR or pending stage needs it, removes a worktree only when no session or
 pending stage uses it and it holds no uncommitted or unpushed work, and never forces
-a deletion or a removal. A worktree also stays when it holds unmerged work, when an
-open or parked PR or a pending stage needs it, or when it holds material that the
-checkpoint or the workflow requires to be kept. What does not meet these conditions
-stays and is reported. The `main` branch and the primary checkout are never removed.
-Any other deletion still needs my own request, and this grants nothing else.
+a deletion or a removal. A worktree also stays when it holds unmerged work or when
+an open or parked PR or a pending stage needs it. It stays when the checkpoint, the
+advisor page or an open escalation requires the worktree itself to be kept. It
+also stays while it holds material that the workflow, the checkpoint, the advisor
+page or an open escalation requires to be kept, until that material and the
+session records have been saved and checked as "Removing a session's worktree" in
+the workflow says. What does not meet these conditions stays and is reported. The
+`main` branch and the primary checkout are never removed. By my decision of 2026-12-01 ("folders rule yes"), this request also
+covers a worktree that an earlier coordinator assigned to a merged pull request,
+under "Older pull requests" in that workflow item. Any other deletion still needs
+my own request, and this grants nothing else.
 
 ## Commands
 

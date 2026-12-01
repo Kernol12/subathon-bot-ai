@@ -245,26 +245,106 @@ subdirectory per session.
     leave the tree in place, stop and follow "Refused steps" in
     [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
     owner. A clean command deletes files and is excluded from "Plain second
-    attempt". The checkpoint's review-session build-clean provision governs the
-    scope of this stop. No session retries or takes over the refused command.
+    attempt". The checkpoint's cleanup provision governs the scope of this stop.
+    No session retries or takes over the refused command.
 
   Treat this as the owner's request for each such cleaning. It applies only to
   the thread listed as coordinator under "Current coordinator and advisor
   threads" in the checkpoint on `main`, and it grants no other deletion.
-- After the merge read-back the coordinator deletes the task directory and removes the
-  worktrees it assigned to the task's sessions. It removes a worktree only when no
-  session or pending stage uses it and it holds no uncommitted or unpushed work.
-  Otherwise it keeps the worktree and reports it; it never forces a removal.
+- After each merge read-back the coordinator checks the worktrees it assigned to
+  that pull request under "Removing a session's worktree" below. It removes a
+  worktree only when no session or pending stage uses it and it holds no
+  uncommitted or unpushed work. Otherwise it keeps the worktree and reports it; it
+  never forces a removal. It keeps the shared task directory while any session or
+  pending stage needs it, and before deleting it saves the records it holds under
+  the evidence rules above.
+- **Removing a session's worktree (owner decision, 2026-12-01, "folders rule
+  yes").** This item says how the coordinator applies the item above to each
+  worktree.
+  - **Older pull requests.** By the same owner decision, the coordinator uses
+    these checks for a pull request that merged before the decision, including
+    one whose worktrees an earlier coordinator assigned. It does this as a
+    backlog pass, task by task, and reads back the pull request's merge commit
+    first. A worktree belongs to that pull request only when a record from that
+    time names the exact worktree, the session and the pull request: the
+    assignment message in a coordinator's thread, the session's own thread, its
+    review receipt or its author handoff. The branch that is checked out in a
+    worktree is not such a record. Verify that the worktree registered at that
+    path now is the one the record identifies. If the path was reused, require
+    a record from that time for the current worktree. If you cannot establish
+    which worktree the record identifies, keep and report the current worktree.
+    Keep and report any worktree whose assignment cannot be verified this way.
+  - **When a worktree may go.** A review session's worktree may go once the pull
+    request it reviewed is merged and read back, its review is posted, and
+    neither its latest posted verdict nor a pending review stage requires that
+    session to re-check. This holds while the task stays open for a later pull
+    request, because a later stage gets fresh review sessions. An author
+    session's worktree may go once its pull request is merged and read back and
+    no later stage of the task will use that session. When the coordinator
+    cannot tell, the worktree goes when the task's issue is closed.
+  - **Save the records first.** `git worktree remove` deletes ignored files
+    without a warning. The records are every ignored file in the worktree that
+    is not a regenerable build product: the session's logs, test results,
+    red-run records, checksums, notes and raw evidence, under `build/` or
+    elsewhere. They also include every file that the workflow, the checkpoint,
+    the advisor page or an open escalation requires to be kept, even when it is
+    regenerable. If you cannot tell whether a file is a regenerable build
+    product, treat it as a record.
+    1. List the records in the worktree and write the path and the SHA-256 hash
+       of each regular file, taken from the worktree, into a list.
+    2. Make a new directory `build/evidence/TASK-ID/<worktree directory name>/`
+       in the primary checkout. `build/` there is ignored and is never
+       committed. If a directory of that name exists, leave it as it is and add
+       a suffix to the new one. Store the list from step 1 in it as
+       `SHA256SUMS`, and copy the records, keeping relative paths, into its
+       subdirectory `files/`.
+    3. Check that the relative paths of the regular files under `files/` are
+       exactly the paths in `SHA256SUMS`, with none missing and none extra, and
+       that every hash matches.
+
+    If a record is a symbolic link or another special file, if any record
+    cannot be copied, or if either check in step 3 fails, keep the worktree and
+    report why.
+  - **What stays.** A worktree stays, and is reported, in each of these cases:
+    it holds uncommitted or unpushed work, including an untracked file; a
+    running session uses it; it contains another registered worktree; it
+    cannot be matched to a merged pull request; its task is security-blocked or
+    is handled on the advisor's Claude track; it holds material that must be
+    kept and that has not been saved and checked as above; or the checkpoint,
+    the advisor page or an open escalation requires the worktree itself to be
+    kept. The coordinator's own
+    worktree and the primary checkout are never removed.
+  - **How.** Remove with `git worktree remove` and the exact path, one worktree
+    per command, with no glob and no force option. Do not delete a worktree's
+    directory or files in it with `rm` or a similar command.
+  - **Record.** Keep one line per checked worktree in
+    `build/evidence/TASK-ID/removed-worktrees.md` in the primary checkout.
+    For each checked worktree, write the exact path, its branch or detached
+    HEAD, and its last commit before deciding whether to attempt a removal.
+    Then write the outcome and the reason, also when no removal is attempted:
+    removed, or kept and why. Write where the records were saved, that there
+    were none to save, or why they could not be saved. Post one comment on the
+    task's issue with the number removed and the number kept.
+  - **Refusal.** Run each removal through the same permission check. If it is
+    refused, leave the worktree in place, stop the cleanup and follow "Refused
+    steps" in [the checkpoint](../progress/coordinator-checkpoint.md) for
+    escalation to the owner. A removal deletes files and is excluded from "Plain
+    second attempt". The checkpoint's cleanup provision governs the scope of
+    this stop. No session retries or takes over the refused command. The same
+    holds for a refused branch deletion under the next item.
 - After the merge read-back the coordinator also deletes the task's local and remote
-  branches. It deletes a branch only when all its commits are in `main`, no worktree
-  or session uses it and no open or parked PR or pending stage needs it. Otherwise
-  it keeps the branch and reports it; it never forces a deletion.
+  branches. During the backlog pass for older pull requests it checks, after
+  each merge read-back, that pull request's local and remote head branches under
+  the same conditions. It deletes a branch only when all its commits are in
+  `main`, no worktree or session uses it and no open or parked PR or pending stage
+  needs it. Otherwise it keeps the branch and reports it; it never forces a
+  deletion.
 - When a task stops without a merge, the coordinator applies the same checks and
   deletes only what no pending stage needs.
 - Delete only the task's own directory and worktrees. Never clear a shared temporary
   location or the files of another live session.
-- Apply this cleanup after every merge and include the available space on `/home`
-  in each morning coordination report.
+- Apply this cleanup after every merge and include the available space on the
+  volume that holds the worktrees in each morning coordination report.
 
 ## Continuous integration
 

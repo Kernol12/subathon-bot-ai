@@ -259,12 +259,14 @@ and providers — default restored" and "Codex model") wherever they differ from
   exact step,
   preserves the evidence and parks the task, as step 1 of "Security-blocked tasks"
   in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
-  to the owner under its digest rules. If the refused step is a review-session
-  build clean under "Temporary files" in
+  to the owner under its digest rules. For cleanups, the cleanup provision
+  applies in place of parking: if the refused step is a review-session build
+  clean, a worktree removal or a branch deletion under "Temporary files" in
   [the workflow](../docs/AGENT_WORKFLOW.md), the coordinator stops that cleanup,
-  leaves the tree in place, records the exact step and preserves the evidence.
-  The advisor escalates the refusal to the owner under the digest rules. The
-  reviewed task may continue if it is otherwise authorized to proceed. A refused
+  leaves the tree, worktree or branch in place, records the exact step and
+  preserves the evidence. The advisor escalates the refusal to the owner under
+  the digest rules. The task is not parked for it and may continue if it is
+  otherwise authorized to proceed. A refused
   step is not a usage limit and is
   never resumed by the hourly attempt. A refused Codex review leaves its gate
   pending like one at a usage limit, unless "Claude review after a filter-refused
@@ -377,9 +379,13 @@ and providers — default restored" and "Codex model") wherever they differ from
   checkpoint if its conditions are met. Otherwise apply the checkpoint's standing
   rules and any stop carried forward from the trial. Follow the numbered steps
   below where those rules permit."
-  Before removing this paragraph, move the review-session build-clean provision
-  into a standing checkpoint section titled "Refused review-session build
-  cleans". Update the workflow and advisor page to point to that section.
+  Before removing this paragraph, move the cleanup provision into a standing
+  checkpoint section titled "Refused cleanups". That section keeps the rule that
+  no session retries or takes over a refused cleanup. Keep the cleanup exception
+  at the head of "Security-blocked tasks" in the advisor page and link it to that
+  section. In both cleanup items under "Temporary files" in the workflow, replace
+  the references to "Refused steps" and "Plain second attempt" with a link to
+  "Refused cleanups", and keep the instruction to stop without retrying.
   Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
