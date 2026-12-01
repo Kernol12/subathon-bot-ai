@@ -5,13 +5,14 @@ identity `subathon.api-host-lifecycle.v1`, unchanged). That file is at the 300-l
 limit, so every numbered correction goes here, in order. A correction governs the
 sentences it quotes; all other base text, the [boundary](api-host-lifecycle-boundary-v1.md),
 the [listeners](api-host-listeners-v1.md) and the [native profile](native-websocket-profile-v1.md)
-and its [boundary](native-websocket-boundary-v1.md) stay binding unchanged.
+and its [boundary](native-websocket-boundary-v1.md) stay binding unchanged; §1.9
+depends on #1023 for its native changes.
 
 ## Correction 1 (API-040, #1020): ordered connections
 
 Base main `963e48ae`. Filed under advisor 159.5 (I159C-3, I159C-5) for
-[ws.v1](https://github.com/Kernol12/subathon-bot-ai/pull/1019) preconditions H1–H6;
-H7 is reported, not specified (§1.9). Document proposal: no header, test or code.
+[ws.v1](https://github.com/Kernol12/subathon-bot-ai/pull/1019) preconditions H1–H7;
+revision 2 applies advisor 1020.1–1020.3. Document proposal: no header, test or code.
 
 ### 1.1 Compatibility
 
@@ -145,11 +146,12 @@ or the other thread, and calls only native `try_send` (nonblocking) inside it.
   `now < D` (equality refuses). Otherwise it is discarded as in §1.4; with the
   latch still open, a head at or after D is a miss and latches `missed`.
 - **Wake.** A latch or cutoff set by Qt wakes the peer's IO owner and Qt's own turn.
-  On that IO turn IO discards every unadmitted lease and starts the native Close for
-  the cause: `requested` uses its body; `stop` uses the base §5 server Close;
-  `missed` uses the ordered Close configured at startup (§1.8); `transport` sends
-  none. Admitted output stays ahead of that Close under the unchanged native
-  profile §3.
+  On IO's first turn after that wake IO discards every unadmitted lease and starts
+  the native Close for the cause: `requested` uses its body; `stop` uses the base §5
+  server Close; `missed` uses the ordered Close supplied at host start (§1.8);
+  `transport` sends none. The host promises that turn, not a time bound for it (base
+  §5). Before D, admitted output stays ahead of that Close (native profile §3); at
+  or after D, §1.9 applies.
 - **Qt side.** A latch cancels the peer's not-entered commands, disarms its wake
   and leads to the close notice (§1.3). Later `push` refuses `disconnected`.
 
@@ -184,26 +186,43 @@ dropped silently.
 | FIFO | Qt appends; peer's IO owner consumes | no third thread |
 | Fence | Qt and peer's IO owner, §1.6 sections | none |
 
-Startup takes one ordered Close (code and reason) for cause `missed`, validated like
-`requested`; it is configuration, not a client input. Invalid configuration fails
-startup. Without it, marking a peer ordered refuses `unavailable`.
+The protocol layer supplies, at host start, one ordered Close (code and reason) for
+cause `missed`, including a command cancelled before entry (§1.3); the host defines
+no code. It is validated like `requested` and is configuration, not client input.
+Invalid configuration fails startup. Without it, marking a peer ordered refuses
+`unavailable`.
 
 **Stop.** At the stop fence (base §5) the host latches `stop` on every ordered peer,
 cancels their not-entered commands and wakes, refuses `push`, and runs each close
 notice after that peer's entered command ends, before the dispatcher's owner cleanup.
 IO discards unadmitted leases and starts the base §5 server Close on its first turn
-after the wake. Admitted output drains within the unchanged stop network deadline;
+after the wake at the fence; the host gives no time bound for that turn. Admitted output drains within the unchanged stop network deadline;
 the force-close and barrier order of base §5 are unchanged. No deadline is reset by
 traffic, wakes or pushes.
 
-### 1.9 Not specified here: H7
+### 1.9 Output cutoff at D (H7)
 
-H7 asks that superseded output not be **accepted by the kernel** at or after D, even
-if IO pauses between its time check and the write (#1020 comments, advisor 159.13,
-159.15). §1.6 bounds only native admission. Bytes already admitted to the native
-profile before D, their discard at D and Close-first are #1023 (N1). Correction 1
-establishes no kernel-acceptance mechanism and claims none; see the conflict report
-in the API-040 contract PR. #159's implementation stays blocked on H7 as #1020 states.
+On an ordered peer with a cutoff D, IO checks `now < D` immediately before each
+handoff of bytes to the kernel (each socket write), and arms a wake at D on its own
+loop. At or after D, on that check or that wake, IO:
+
+- discards all unsent native output of the peer, admitted or not;
+- hands an already-started Close to the kernel at most once, and only from a frame
+  boundary; it starts no second Close;
+- tears the connection down abortively, discarding its kernel send queue, if a frame
+  was only partly handed to the kernel.
+
+**Limitation.** Bytes the kernel accepted before D may still drain. A user-space
+check followed by a write cannot rule out kernel acceptance after D when IO is
+starved between the two, because base §5 promises no OS scheduling. The host makes
+no numeric bound on that window. This is accepted (1020.1): such bytes passed their
+check before D, like ordinary network delay, and nothing is produced after the fence
+(§1.6). No kernel, BPF or other platform mechanism is used or claimed; it is an
+unknown platform capability.
+
+Discard of admitted native output and Close-first at D change native profile §3
+l.79–81 and boundary l.396–398; they take effect only with #1023 (N1), on which this
+section depends.
 
 ### 1.10 Remaining gates
 
