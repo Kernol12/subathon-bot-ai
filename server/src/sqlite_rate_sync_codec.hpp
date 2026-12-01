@@ -66,6 +66,12 @@ inline constexpr auto invalid_input = RateStoreRefusal::invalid_proposal;
 
 // RSK1 B(work_ref), work_ref 1-248 bytes (§3, Q1).
 inline constexpr auto key_fields = [](auto &wire, auto &work_ref) { wire.bounded(work_ref, 248); };
+// RSO1 B(decision) B(successor) B(observation) (§3).
+inline constexpr auto occurrence_fields = [](auto &wire, auto &value) {
+    wire.bounded(value.decision, 256);
+    wire.bounded(value.successor, 256);
+    wire.bounded(value.observation, 256);
+};
 
 // Encoders and decoders throw the §3 RateStoreRefusal class: resource_limit over an envelope
 // cap, field limit or count limit; invalid_retained_data for any other malformed read.
@@ -75,8 +81,12 @@ inline QByteArray encode_key(std::string_view work_ref) {
 inline std::string decode_key(const QByteArray &key) {
     return rate_sql::decode<std::string>("RSK1", key_bytes, key, key_fields);
 }
-inline QByteArray encode_occurrence(const RateSyncOccurrence &) { unimplemented(); }
-inline RateSyncOccurrence decode_occurrence(const QByteArray &) { unimplemented(); }
+inline QByteArray encode_occurrence(const RateSyncOccurrence &value) {
+    return rate_sql::encode("RSO1", occurrence_bytes, value, occurrence_fields, invalid_input);
+}
+inline RateSyncOccurrence decode_occurrence(const QByteArray &body) {
+    return rate_sql::decode<RateSyncOccurrence>("RSO1", occurrence_bytes, body, occurrence_fields);
+}
 inline QByteArray encode_intent(const RateSyncIntent &) { unimplemented(); }
 inline RateSyncIntent decode_intent(const QByteArray &) { unimplemented(); }
 inline QByteArray encode_decision(const RateSyncDecision &) { unimplemented(); }
