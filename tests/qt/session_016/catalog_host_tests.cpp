@@ -12,6 +12,7 @@
 #include <subathon/server/rule_chain_state.hpp>
 #include <subathon/server/sqlite_reference_authority.hpp>
 
+#include <QSqlError>
 #include <map>
 
 #ifdef SESSION_016_API_HOST
@@ -502,14 +503,87 @@ QString witness_at(Fixture &f, int head, bool expected) {
                 expected, "History gains exactly one row per applied entry through 26 (A4)");
 }
 
+// T730P2A-2: the contract's "Independent populated cases" row 1 data on top of the populated base,
+// as raw SQL outside the writer, with foreign keys on and checked: one installation, provider
+// credential rows A and B (the "SCR1" record magic, credential_record.cpp:29) and C (an
+// unsupported "SCR9" format), an account, and one application operation with its audit row. Every
+// byte is a fake pattern: no scope, record or reference is real or decryptable.
+void seed_populated_case(const DisposableFile &file) {
+    const auto name = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+    const auto remove = qScopeGuard([&] {
+        db = {};
+        QSqlDatabase::removeDatabase(name);
+    });
+    db.setDatabaseName(file.path());
+    require(db.open(), "Open the stopped store for the populated case");
+    QSqlQuery q(db);
+    const auto exec = [&q](const QString &sql) {
+        require(q.exec(sql), "Populated case: " + sql + ": " + q.lastError().text());
+    };
+    exec("PRAGMA foreign_keys=ON");
+    require(db.transaction(), "Populated case transaction");
+    QStringList columns;
+    exec("SELECT name FROM pragma_table_info('subathon_app_states') ORDER BY cid");
+    while (q.next())
+        columns << q.value(0).toString();
+    // A BLOB literal; `||` would yield TEXT, which the typeof() CHECKs refuse.
+    const auto hex = [](const QByteArray &b) {
+        return "X'" + QString::fromLatin1(b.toHex()) + "'";
+    };
+    const auto fake = [&hex](const char *text) { return hex(text); };
+    const auto record = [&hex](const char *magic, const char *text) {
+        return hex(QByteArray(magic) + QByteArray(16, '\0') + text);
+    };
+    const auto inst = fake("s016-fake-installation");
+    for (const auto &sql : QStringList{
+             "INSERT INTO subathon_account_installation VALUES(1," + inst + "," +
+                 fake("s016-fake-epoch") + "," + fake("s016-fake-revision") + ")",
+             "INSERT INTO subathon_accounts VALUES(" + inst + "," + fake("s016-fake-account") +
+                 ",1," + fake("s016-fake-epoch") + "," + fake("s016-fake-revision") + ")",
+             "INSERT INTO subathon_provider_credentials VALUES(" + fake("s016-fake-scope-A") + "," +
+                 record("SCR1", "s016-fake-record-A") + ")",
+             "INSERT INTO subathon_provider_credentials VALUES(" + fake("s016-fake-scope-B") + "," +
+                 record("SCR1", "s016-fake-record-B") + ")",
+             "INSERT INTO subathon_provider_credentials VALUES(" + fake("s016-fake-scope-C") + "," +
+                 record("SCR9", "s016-fake-unsupported-C") + ")",
+             "INSERT INTO subathon_app_states(" + columns.join(',') + ") SELECT " +
+                 fake("s016-fake-after") + "," + columns.mid(1).join(',') +
+                 " FROM subathon_app_states WHERE token=X'41'",
+             "INSERT INTO subathon_app_operations(operation_scope,operation_ref,operation_kind,"
+             "subject_kind,receipt_id,plan_ref,plan_revision,head_token,before_token,after_token,"
+             "advance_explanation,choices_format_ref,choices_document) SELECT " +
+                 fake("s016-fake-scope") + "," + fake("s016-fake-operation") +
+                 ",0,1,(SELECT receipt_id FROM subathon_receipts LIMIT 1),X'50',revision,X'41',"
+                 "X'41'," +
+                 fake("s016-fake-after") + ",X''," + fake("s016-fake-choices") +
+                 ",X'' FROM subathon_plan_revisions WHERE plan_ref=X'50' ORDER BY revision LIMIT 1",
+             "INSERT INTO subathon_app_audit VALUES(" + fake("s016-fake-scope") + "," +
+                 fake("s016-fake-operation") + "," + fake("s016-fake-actor") + ",NULL,NULL," +
+                 fake("s016-fake-format") + "," + fake("s016-fake-document") + ")"})
+        exec(sql);
+    exec("SELECT count(*) FROM pragma_foreign_key_check");
+    require(q.next() && q.value(0).toInt() == 0, "Populated case keeps every foreign key");
+    require(db.commit(), "Populated case commits");
+}
+
 // R1 and D9: the populated base at `base` advances to 26, applying every entry above it, and the
-// owner reopens at 26 (#943 §8 row 1). Every earlier table keeps every row byte for byte, every
+// owner reopens at 26 (#943 §8 row 1). Every earlier table keeps every row byte for byte (with the
+// populated case's seeded rows), history at or below `base` is unchanged, every
 // earlier schema object stays, and the advance adds exactly the applied entries' objects: v24 3,
 // v25 41 (rules_007_v25::objects; the fixture vN adds its 4 synthetic tables, which have no
 // autoindexes: rule_chain_vn_ddl.hpp:158), v26 its two tables and two NULL-SQL autoindexes (D3).
 [[maybe_unused]] void populated_advance(Fixture &f, int base) {
     build_base(f, base);
+    seed_populated_case(f.file);
     const auto before = dump(f.file);
+    for (const auto *table : {"subathon_account_installation", "subathon_accounts",
+                              "subathon_provider_credentials", "subathon_app_audit"})
+        require(!before.at(table).isEmpty(), QtStr("%1 holds the seeded rows").arg(table));
+    const auto history_select =
+        QtStr("SELECT * FROM subathon_migration_history WHERE version<=%1 ORDER BY version")
+            .arg(base);
+    const auto history_before = read_stopped(f.file, history_select, 32);
     const auto schema_before = schema_rows(f.file);
     SqliteWriter writer;
     open_at(f, writer, base);
@@ -524,6 +598,8 @@ QString witness_at(Fixture &f, int head, bool expected) {
     require_head(writer, 26);
     shutdown_writer(writer);
     require_appended(f.file, base);
+    require(read_stopped(f.file, history_select, 32) == history_before,
+            QtStr("History rows at or below v%1 are unchanged").arg(base));
     const auto after = dump(f.file);
     for (const auto &[table, rows] : before)
         if (table != "subathon_migration_history")
@@ -580,15 +656,18 @@ QString witness_at(Fixture &f, int head, bool expected) {
             "advance() reaches the shared mechanism and returns none");
     expect_current(*port.last, 26, 26 - base);
     require_appended(f.file, base);
-    require(head == 26 && started == rc::ChainRefusal::none, "Head 26; start() returns none");
+    require(head == 26 && started == rc::ChainRefusal::none,
+            QtStr("Head 26; start() returns none (head %1, start() %2)")
+                .arg(head)
+                .arg(static_cast<int>(started)));
 }
 
-// R4, R14 and R730-5 at 26: a caller manifest through the list head is invalid_manifest before
-// SQL; the canonical v22 inspect and advance and the v10 inspect (API host) complete with
-// unsupported_version; the dev main's generic v10 advance (server/dev/main.cpp:133-134) is
-// refused invalid_manifest at admission on the governed head (sqlite_migrations.cpp:240-242,
-// sqlite_writer.cpp:1446-1448); the production successor gate keeps resource_limit (#943 §8).
-// Nothing is written.
+// R4 and R14 at 26: a caller manifest through the list head is invalid_manifest before SQL; the
+// canonical v22 inspect and advance and the v10 inspect (API host) complete with
+// unsupported_version; the production successor gate keeps resource_limit (#943 §8). R730-5: as R4
+// coverage of dev main's manifest, its generic v10 advance (server/dev/main.cpp:133-134, issued
+// only for a new file) is refused invalid_manifest at admission on a governed head (#943 E26;
+// sqlite_migrations.cpp:240-242); dev main's existing-store path is R1's open. Nothing is written.
 [[maybe_unused]] void runner_entries(Fixture &f) {
     build_base(f, 26);
     const auto before = f.file_state();
@@ -617,7 +696,7 @@ QString witness_at(Fixture &f, int head, bool expected) {
     require(at_host.reason == MigrationReason::unsupported_version &&
                 !(at_host.report && at_host.report->state == CatalogState::current),
             "R14: the API host's v10 inspection is not current");
-    expect_admission(at_dev, invalid); // R730-5: the dev main's v10 advance
+    expect_admission(at_dev, invalid); // R730-5: R4 coverage of dev main's v10 manifest
     expect_admission(gate, {StorageError::invalid_options, MigrationReason::resource_limit});
     require(*calls == 0, "No successor completion");
     f.require_unchanged(before);
@@ -703,7 +782,7 @@ class CountingPort final : public rc::SuccessorCatalogPort {
 
 // R3 (D7): RULES-007's vn_owning_ports.cpp sequence (776.72) at fixture v26. Each read of
 // owning_port_controls (storage_021/control_tests.cpp) expects its reviewed v23 outcome on the
-// same seeded store and exact revisions ("010", "011", "100"), advanced from v23 to 26.
+// same seeded store and exact revisions ("010", "011", "100"), advanced to 26 from each D9 head.
 enum R3Store { legacy, e010, e011, e100, r3_store_count };
 struct R3Step {
     const char *stage;
@@ -711,9 +790,26 @@ struct R3Step {
     std::function<void(SqliteWriter &)> body;
     std::function<void(const DisposableFile &)> on_file = {}; // opens its own writers
 };
+// T730P2A-7: an owning port's typed refusal names its reason in the read's failure.
+template <class Failure> [[noreturn]] void typed(const Failure &e, const char *port) {
+    throw std::runtime_error(QtStr("%1 (%2 reason %3)")
+                                 .arg(QString::fromUtf8(e.what()), QString::fromUtf8(port))
+                                 .arg(static_cast<int>(e.reason()))
+                                 .toStdString());
+}
 template <class Read> auto reads(Read read, std::uint64_t rev, bool chain = false) {
     return [read, rev, chain](SqliteWriter &w) {
-        committed_work(w, [&](auto s) { read(s, rev, chain); });
+        try {
+            committed_work(w, [&](auto s) { read(s, rev, chain); });
+        } catch (const SqlitePlanStorageFailure &e) {
+            typed(e, "plan");
+        } catch (const SqliteBundleStorageFailure &e) {
+            typed(e, "bundle");
+        } catch (const SqliteHoldStorageFailure &e) {
+            typed(e, "hold");
+        } catch (const ReferenceCaptureStorageFailure &e) {
+            typed(e, "reference capture");
+        }
     };
 }
 auto refuses(std::size_t port, Port read, std::uint64_t rev, bool chain = false) {
@@ -721,7 +817,8 @@ auto refuses(std::size_t port, Port read, std::uint64_t rev, bool chain = false)
         owning_ports[port].refuse(w, read, rev, chain);
     };
 }
-[[maybe_unused]] const std::pair<const char *, std::vector<R3Step>> r3_rows[] = {
+using R3Row = std::pair<const char *, std::vector<R3Step>>;
+[[maybe_unused]] const R3Row r3_rows[] = {
     {"R3 plan",
      {{"legacy", legacy, reads(plan_port, 3)},
       // The plan gate at sqlite_application_plans.cpp:446-449 through V872T-1's budget (7,444).
@@ -742,11 +839,28 @@ auto refuses(std::size_t port, Port read, std::uint64_t rev, bool chain = false)
      {{"legacy", legacy, reads(capture_port, 3)},
       {"exact-dependent initial revision", e100, refuses(3, capture_port, 1)}}},
 };
-// The seeded v23 store and its exact variants, as owning_port_controls builds them, each advanced
-// to 26 through the guarded mechanism over the #730 fixture list.
-const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor) {
-    static std::array<DisposableFile, r3_store_count> files;
-    static const bool built = [&] {
+// T730P2A-1 over-acceptance controls (L5, D7): where v26 must not route (head 27, or another
+// fixture identity at 26) the plan `targeted` gate (sqlite_application_plans.cpp:477) and the
+// bundle `audit` gate (sqlite_application_bundle_access.cpp:196) are off, so each reads the
+// v22-schema columns. An exact revision then decodes as a legacy row with valuation_state 2
+// (resolved) and a NULL historical_resolution_ref (install_exact, verify_exact), which the
+// decoder refuses: string() on a non-blob (sqlite_row_values_p.hpp:73-79) from scalar()
+// (sqlite_plan_reader_p.hpp:271-274), so invalid_stored_data. A range or version-only gate takes
+// the v23 path, reads the exact revision as an anchor or as chain metadata, and these rows go red.
+[[maybe_unused]] const R3Row r3_gate_off_rows[] = {
+    {"R3 plan targeted gate off",
+     {{"legacy with exact anchor refuses invalid_stored_data", e100, refuses(0, plan_port, 2)}}},
+    {"R3 bundle audit gate off",
+     {{"mixed refuses invalid_stored_data", e010, refuses(1, bundle_port, 3)}}},
+};
+// The seeded v23 store and its exact variants, as owning_port_controls builds them, brought to
+// `base` with the list's own entries outside the writer (776.95), then advanced to the list's last
+// entry through the guarded mechanism over the #730 fixture list (T730P2A-3).
+const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor, int base) {
+    static std::map<int, std::array<DisposableFile, r3_store_count>> cache;
+    const auto [it, fresh] = cache.try_emplace(base);
+    auto &files = it->second;
+    if (fresh) {
         Fixture f(donor);
         seed_owning_ports(f);
         commit_v23(f);
@@ -761,24 +875,26 @@ const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor
         files[e010].copy_to(files[e011]);
         install_exact(files[e011], 3, false);
         verify_exact(files[e011], "011");
+        const auto top = s35::production().entries.back().version;
         for (const auto &file : files) {
+            for (const auto &e : s35::production().entries)
+                if (e.version <= base)
+                    v26::apply_step(file, e.statements, e.version, e.id, e.step_sha256_hex);
             SqliteWriter writer;
             require(writer.open(file.path(), setup_profile) == StorageError::none,
-                    "Open the seeded v23 store");
-            expect_current(s35::advance(writer), 26, 3);
+                    "Open the seeded store");
+            expect_current(s35::advance(writer), top, top - base);
             shutdown_writer(writer);
         }
-        return true;
-    }();
-    static_cast<void>(built);
+    }
     return files;
 }
 // Every read of the row runs on a fresh copy; each failing read is reported.
-[[maybe_unused]] void r3_row(const QString &donor, std::size_t index) {
+[[maybe_unused]] void r3_row(const R3Row &row, const QString &donor, int base) {
     QStringList failures;
-    for (const auto &step : r3_rows[index].second) {
+    for (const auto &step : row.second) {
         DisposableFile file;
-        r3_seeded(donor)[step.store].copy_to(file);
+        r3_seeded(donor, base)[step.store].copy_to(file);
         const FileState before{main_digest(file.path()), wal_bytes(file.path())};
         try {
             if (step.on_file) {
@@ -786,7 +902,7 @@ const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor
             } else {
                 SqliteWriter writer;
                 require(writer.open(file.path(), setup_profile) == StorageError::none,
-                        "Normal reopen at 26");
+                        "Normal reopen at the list head");
                 std::optional<std::string> failure;
                 try {
                     step.body(writer);
@@ -872,9 +988,15 @@ int main(int argc, char **argv) {
     run("C730P1-1 another fixture identity at 26: governing, verified_v26 false",
         other_identity_at_26);
     run("R3 plan gate off under another identity at 26", r3_unrouted);
+    for (const auto &row : r3_gate_off_rows)
+        run(QtStr("%1 under another identity at 26").arg(row.first),
+            [&args, &row](Fixture &) { r3_row(row, args[1], 23); });
 #elif SESSION_016_FIXTURE_V27
     run("V730P1-2 v26 not last: start() refuses; witness false at 27", v27_last_entry);
     run("R3 plan gate off at head 27", r3_unrouted);
+    for (const auto &row : r3_gate_off_rows)
+        run(QtStr("%1 at head 27").arg(row.first),
+            [&args, &row](Fixture &) { r3_row(row, args[1], 23); });
 #elif SESSION_016_API_HOST
     run("R14/V730P1-5 API Host::start() at 26", api_host_start);
 #else
@@ -884,10 +1006,12 @@ int main(int argc, char **argv) {
         run(QtStr("T730-4%1 advance() from v%2").arg(QLatin1Char(char('a' + base - 23))).arg(base),
             [base](Fixture &f) { t730_4(f, base); });
     }
-    run("R4/R14/R730-5 runner entries at 26", runner_entries);
+    run("R4/R14 runner entries at 26 (R730-5: dev main's manifest)", runner_entries);
     run("R5/R6 clock and private inspections at 26", clock_and_private);
-    for (std::size_t i = 0; i < std::size(r3_rows); ++i)
-        run(r3_rows[i].first, [&args, i](Fixture &) { r3_row(args[1], i); });
+    for (const int base : {23, 24, 25})
+        for (const auto &row : r3_rows)
+            run(QtStr("%1 from v%2").arg(row.first).arg(base),
+                [&args, &row, base](Fixture &) { r3_row(row, args[1], base); });
     run("R1 history row 27 past the list", past_list_27);
     run("V730R-11 reserved history target at 26", reserved_target);
     run("R2 clock initial staging at 26", clock_staging);
