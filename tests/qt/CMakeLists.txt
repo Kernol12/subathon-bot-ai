@@ -31,6 +31,10 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
             ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
     endforeach()
 
+    if(SUBATHON_BUILD_API_040_STAGE1)
+        add_subdirectory(api_040)
+    endif()
+
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)
     set_target_properties(server_session_clock_acceptance PROPERTIES AUTOMOC ON)
     target_link_libraries(server_session_clock_acceptance PRIVATE
