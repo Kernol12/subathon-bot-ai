@@ -562,3 +562,7 @@ endif()
 if(SUBATHON_BUILD_STREAMELEMENTS_001_STAGE1)
     add_subdirectory(streamelements_001)
 endif()
+
+if(SUBATHON_BUILD_STREAMELEMENTS_002_STAGE1)
+    add_subdirectory(streamelements_002)
+endif()

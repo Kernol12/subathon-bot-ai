@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// STREAMELEMENTS-002 (#371) contract revision 1. Each row runs synthetic
+// channel.tips frames through the merged #369 ingest seam and checks the
+// capture against values derived from spec v0.45 §3.2-3.3 and §14, advisor
+// decisions 369.1-369.5 and docs/contracts/contribution-eligibility-v1.md.
+// #882 owns the repeated-reference hold; no row exercises it.
+#include "payment_contract_api.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+using namespace payment_fixture;
+namespace core = subathon::core;
+using Blocker = core::ContributionBlocker;
+
+constexpr std::string_view base = R"json({
+  "id":"delivery-1", "ts":"2026-01-02T03:04:06Z",
+  "type":"message", "topic":"channel.tips", "room":"synthetic-room",
+  "data":{
+    "_id":"tip-1", "channel":"synthetic-room", "transactionId":"transaction-1",
+    "provider":"synthetic-payment-provider", "status":"success", "approved":"allowed",
+    "createdAt":"2026-01-02T04:04:05.123+01:00", "updatedAt":"2026-01-02T03:04:06Z",
+    "donation":{"amount":4.2, "currency":"USD",
+                "user":{"username":"Synthetic Donor"}}
+  }
+})json";
+
+constexpr AcknowledgedRoute route{"synthetic-room", 1, "installation-1", "stream-1"};
+constexpr AcknowledgedRoute other_room{"synthetic-room-2", 1, "installation-1", "stream-1"};
+const core::ReceiptArrival arrival{1767323050100, "connection-1", "configuration-1", "modifiers-1"};
+constexpr std::string_view policy_ref = "synthetic-policy-r1";
+
+void require(bool ok, const char *message) {
+    if (!ok) {
+        std::cerr << message << '\n';
+        std::exit(EXIT_FAILURE);
+    }
+}
+
+class RecordingOwner final : public HoldOwner, public CoverageJournal {
+  public:
+    explicit RecordingOwner(Status verdict) : verdict_(verdict) {}
+    Status submit(Attempt attempt) override {
+        calls.push_back(std::move(attempt));
+        return verdict_;
+    }
+    Status retain_overflow(NumericOverflow) override { return Status::held; }
+    void record(Gap) override { ++gaps; }
+
+    std::vector<Attempt> calls;
+    int gaps{};
+
+  private:
+    Status verdict_;
+};
+
+std::string changed(std::string input, std::string_view old, std::string_view replacement) {
+    const auto index = input.find(old);
+    require(index != std::string::npos && input.find(old, index + old.size()) == std::string::npos,
+            "Fixture patch must match exactly once");
+    input.replace(index, old.size(), replacement);
+    return input;
+}
+
+// Setup through the merged #369 seam: one frame, one forwarded attempt.
+Attempt forwarded(std::string_view frame, core::EvidencePolicy policy,
+                  const AcknowledgedRoute &at = route, Status verdict = Status::admitted) {
+    RecordingOwner owner(verdict);
+    require(ingest(frame, at.generation, at, arrival, policy, owner, owner) == verdict &&
+                owner.calls.size() == 1 && owner.gaps == 0,
+            "Setup: the synthetic frame reaches the owner exactly once");
+    return owner.calls.front();
+}
+
+// Independently written expectations.
+PaymentKey key(std::string_view room, std::string_view transaction,
+               std::string_view provider = "streamelements") {
+    return {{std::string{provider}, std::string{room}},
+            {"streamelements.transaction", std::string{transaction}}};
+}
+
+core::ContributionConditions conditions(core::ContributionReview review,
+                                        core::EvidencePolicy policy,
+                                        std::string_view amount = "4.2") {
+    core::ContributionConditions c;
+    c.valuation = {true, core::ReceiptMoney{std::string{amount}, "USD"}, std::nullopt, false};
+    c.review = review;
+    c.evidence_admission = {policy, std::string{policy_ref}, std::nullopt};
+    c.application = core::ContributionApplication::not_applied;
+    c.reversal = core::ContributionReversal::none;
+    c.settlement = core::SettlementGate::unresolved;
+    return c;
+}
+
+std::set<Blocker> blockers(const SupportCapture &capture) {
+    return core::assess_contribution_eligibility({capture.evidence, capture.conditions}).blockers;
+}
+
+const auto accept = core::EvidencePolicy::accept_provider_report;
+const auto not_required = core::ContributionReview::not_required;
+
+// AC1/AC2: complete documented tip on the selected source.
+void authoritative_confirmed() {
+    const auto capture =
+        capture_support(forwarded(base, accept), SourceAuthority::authoritative, policy_ref);
+    require(capture.payment == key("synthetic-room", "transaction-1"),
+            "The payment key is the exact origin plus the transaction reference");
+    require(
+        capture == SupportCapture{key("synthetic-room", "transaction-1"),
+                                  core::PaymentEvidence::confirmed,
+                                  conditions(not_required, accept)},
+        "Documented success is confirmed evidence; the selected source needs no ordinary review");
+    require(blockers(capture) ==
+                std::set{Blocker::valuation_unresolved, Blocker::settlement_review_required},
+            "Only the later valuation and settlement gates remain");
+}
+
+// AC1: redelivery with changed attempt metadata keeps one stable key.
+void redelivery_same_key() {
+    const auto first =
+        capture_support(forwarded(base, accept), SourceAuthority::authoritative, policy_ref);
+    auto next = changed(std::string(base), "delivery-1", "delivery-2");
+    next = changed(std::move(next), R"("approved":"allowed")", R"("approved":"pending")");
+    next = changed(std::move(next), R"("updatedAt":"2026-01-02T03:04:06Z")",
+                   R"("updatedAt":"2026-01-02T03:04:10Z")");
+    next = changed(std::move(next), "synthetic-payment-provider", "synthetic-relabelled-provider");
+    const auto second =
+        capture_support(forwarded(next, accept), SourceAuthority::authoritative, policy_ref);
+    require(first.payment && second.payment && *first.payment == *second.payment &&
+                *second.payment == key("synthetic-room", "transaction-1"),
+            "Delivery ID, update time, moderation and provider label leave the key unchanged");
+}
+
+// AC1: a distinct tip repeating the transaction yields the same key, whatever its label.
+void provider_label_excluded() {
+    const auto first =
+        capture_support(forwarded(base, accept), SourceAuthority::authoritative, policy_ref);
+    auto next = changed(std::string(base), R"("_id":"tip-1")", R"("_id":"tip-2")");
+    next = changed(std::move(next), "synthetic-payment-provider", "synthetic-other-label");
+    const auto attempt = forwarded(next, accept);
+    const auto second = capture_support(attempt, SourceAuthority::authoritative, policy_ref);
+    require(first.payment && second.payment && *first.payment == *second.payment,
+            "The provider label never splits one scoped transaction into two keys");
+    require(attempt.receipt.identity.opaque_id == "tip-2" &&
+                *second.payment == key("synthetic-room", "transaction-1"),
+            "The key does not absorb the distinct receipt identity");
+}
+
+// AC1/AC4: the same transaction ID in another canonical room is another payment.
+void room_scoped_key() {
+    const auto here =
+        capture_support(forwarded(base, accept), SourceAuthority::authoritative, policy_ref);
+    auto frame =
+        changed(std::string(base), R"("room":"synthetic-room")", R"("room":"synthetic-room-2")");
+    frame = changed(std::move(frame), R"("channel":"synthetic-room")",
+                    R"("channel":"synthetic-room-2")");
+    const auto there = capture_support(forwarded(frame, accept, other_room),
+                                       SourceAuthority::authoritative, policy_ref);
+    require(here.payment && there.payment && *here.payment != *there.payment &&
+                *there.payment == key("synthetic-room-2", "transaction-1"),
+            "Equal transaction IDs under different origins stay distinct keys");
+}
+
+// AC4: equal name, amount, currency and source time never merge two payments.
+void equal_facts_distinct_payments() {
+    const auto first =
+        capture_support(forwarded(base, accept), SourceAuthority::authoritative, policy_ref);
+    auto frame = changed(std::string(base), R"("_id":"tip-1")", R"("_id":"tip-9")");
+    frame = changed(std::move(frame), "transaction-1", "transaction-9");
+    frame = changed(std::move(frame), "delivery-1", "delivery-9");
+    const auto attempt = forwarded(frame, accept);
+    const auto second = capture_support(attempt, SourceAuthority::authoritative, policy_ref);
+    require(first.payment && second.payment && *first.payment != *second.payment &&
+                *second.payment == key("synthetic-room", "transaction-9"),
+            "Identical donor, amount and time with another transaction are another payment");
+    require(second.conditions == first.conditions,
+            "Each independent tip receives its own unlinked capture");
+}
+
+// AC4: an identical copy under another provider origin is never the same payment.
+void cross_provider_origin() {
+    const auto attempt = forwarded(base, accept);
+    auto copy = attempt;
+    copy.receipt.identity.origin = {"synthetic-other-service", "synthetic-room"};
+    const auto own = capture_support(attempt, SourceAuthority::authoritative, policy_ref);
+    const auto other = capture_support(copy, SourceAuthority::mirror, policy_ref);
+    require(own.payment && other.payment && *own.payment != *other.payment &&
+                *other.payment == key("synthetic-room", "transaction-1", "synthetic-other-service"),
+            "Equal transaction text, donor, amount and time across providers stay distinct");
+}
+
+// AC5: a conflicting transaction for the same tip keeps both payment references.
+void transaction_conflict_diagnostic() {
+    const auto original = forwarded(base, accept);
+    const auto first = capture_support(original, SourceAuthority::authoritative, policy_ref);
+    auto frame = changed(std::string(base), "delivery-1", "delivery-2");
+    frame = changed(std::move(frame), "transaction-1", "transaction-2");
+    const auto conflicting = forwarded(frame, accept, route, Status::conflict);
+    const auto second = capture_support(conflicting, SourceAuthority::authoritative, policy_ref);
+    require(first.payment && second.payment &&
+                *first.payment == key("synthetic-room", "transaction-1") &&
+                *second.payment == key("synthetic-room", "transaction-2"),
+            "The conflicting attempt keeps its own transaction beside the original one");
+    require(conflicting.receipt.identity == original.receipt.identity,
+            "Both observations stay on the one receipt identity for the conflict record");
+}
+
+// AC2: rejected moderation never lowers documented payment evidence.
+void moderation_rejected_confirmed() {
+    const auto frame =
+        changed(std::string(base), R"("approved":"allowed")", R"("approved":"rejected")");
+    const auto capture =
+        capture_support(forwarded(frame, accept), SourceAuthority::authoritative, policy_ref);
+    require(capture.evidence == core::PaymentEvidence::confirmed,
+            "Payment evidence follows status alone, not rejected moderation");
+    require(capture == SupportCapture{key("synthetic-room", "transaction-1"),
+                                      core::PaymentEvidence::confirmed,
+                                      conditions(not_required, accept)},
+            "Rejected moderation neither rejects review nor changes any other dimension");
+}
+
+// AC2: allowed moderation never stands in for missing payment evidence.
+void moderation_allowed_unknown() {
+    const auto frame = changed(std::string(base), R"("status":"success", )", "");
+    const auto capture =
+        capture_support(forwarded(frame, accept), SourceAuthority::authoritative, policy_ref);
+    require(capture.evidence == core::PaymentEvidence::unknown &&
+                capture.conditions.review == not_required &&
+                !capture.conditions.evidence_admission.review_decision,
+            "Allowed moderation is neither payment evidence nor a review decision");
+    require(capture == SupportCapture{key("synthetic-room", "transaction-1"),
+                                      core::PaymentEvidence::unknown,
+                                      conditions(not_required, accept)},
+            "Absent status stays unknown in the capture");
+}
+
+// AC3: unknown status reaches each configured §14 policy with its label.
+void unknown_policy(core::EvidencePolicy policy, std::set<Blocker> expected) {
+    const auto frame = changed(std::string(base), "success", "vendor-future-status");
+    const auto capture =
+        capture_support(forwarded(frame, policy), SourceAuthority::authoritative, policy_ref);
+    require(capture.conditions.evidence_admission ==
+                core::EvidenceAdmission{policy, std::string{policy_ref}, std::nullopt},
+            "The configured evidence policy and its reference are captured unchanged");
+    require(capture == SupportCapture{key("synthetic-room", "transaction-1"),
+                                      core::PaymentEvidence::unknown,
+                                      conditions(not_required, policy)},
+            "Unknown status stays unknown under every policy");
+    require(blockers(capture) == expected,
+            "Eligibility follows the contribution-eligibility table");
+}
+
+// AC3: a mirrored source is recorded without progression and keeps its evidence.
+void mirror_record_only() {
+    const auto capture =
+        capture_support(forwarded(base, accept), SourceAuthority::mirror, policy_ref);
+    require(capture.conditions.evidence_admission ==
+                core::EvidenceAdmission{core::EvidencePolicy::record_only, std::string{policy_ref},
+                                        std::nullopt},
+            "A non-selected mirror is recorded without credit");
+    require(capture == SupportCapture{key("synthetic-room", "transaction-1"),
+                                      core::PaymentEvidence::confirmed,
+                                      conditions(not_required, core::EvidencePolicy::record_only)},
+            "The mirror keeps its payment key and confirmed label for diagnostics");
+    require(blockers(capture) == std::set{Blocker::record_only_policy,
+                                          Blocker::valuation_unresolved,
+                                          Blocker::settlement_review_required},
+            "Record-only blocks progression even with confirmed evidence");
+}
+
+// AC3: with no selected source the input is exposed to ordinary review.
+void unselected_review() {
+    const auto capture =
+        capture_support(forwarded(base, accept), SourceAuthority::unselected, policy_ref);
+    require(capture.conditions.review == core::ContributionReview::pending &&
+                capture.conditions.evidence_admission.policy == accept,
+            "An unselected source goes to review and keeps the configured evidence policy");
+    require(capture == SupportCapture{key("synthetic-room", "transaction-1"),
+                                      core::PaymentEvidence::confirmed,
+                                      conditions(core::ContributionReview::pending, accept)},
+            "Only the review dimension reflects the missing source selection");
+    require(blockers(capture) == std::set{Blocker::review_pending, Blocker::valuation_unresolved,
+                                          Blocker::settlement_review_required},
+            "Review is pending alongside the later valuation and settlement gates");
+}
+
+// §3.5: the original amount lexeme reaches valuation unchanged.
+void exact_money_lexeme() {
+    const auto frame = changed(std::string(base), R"("amount":4.2)", R"("amount":4.20)");
+    const auto capture =
+        capture_support(forwarded(frame, accept), SourceAuthority::authoritative, policy_ref);
+    require(capture.conditions.valuation ==
+                core::ContributionValuation{true, core::ReceiptMoney{"4.20", "USD"}, std::nullopt,
+                                            false},
+            "Valuation keeps the exact source lexeme, needs a rate and records no resolution");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc != 2)
+        return 2;
+    const std::string_view row(argv[1]);
+    const auto gates = std::set{Blocker::valuation_unresolved, Blocker::settlement_review_required};
+    if (row == "authoritative-confirmed")
+        authoritative_confirmed();
+    else if (row == "redelivery-same-key")
+        redelivery_same_key();
+    else if (row == "provider-label-excluded")
+        provider_label_excluded();
+    else if (row == "room-scoped-key")
+        room_scoped_key();
+    else if (row == "equal-facts-distinct-payments")
+        equal_facts_distinct_payments();
+    else if (row == "cross-provider-origin")
+        cross_provider_origin();
+    else if (row == "transaction-conflict-diagnostic")
+        transaction_conflict_diagnostic();
+    else if (row == "moderation-rejected-confirmed")
+        moderation_rejected_confirmed();
+    else if (row == "moderation-allowed-unknown")
+        moderation_allowed_unknown();
+    else if (row == "unknown-accept-labelled")
+        unknown_policy(accept, gates);
+    else if (row == "unknown-evidence-review")
+        unknown_policy(core::EvidencePolicy::require_evidence_review,
+                       std::set{Blocker::evidence_review_required, Blocker::valuation_unresolved,
+                                Blocker::settlement_review_required});
+    else if (row == "unknown-record-only")
+        unknown_policy(core::EvidencePolicy::record_only,
+                       std::set{Blocker::record_only_policy, Blocker::valuation_unresolved,
+                                Blocker::settlement_review_required});
+    else if (row == "mirror-record-only")
+        mirror_record_only();
+    else if (row == "unselected-review")
+        unselected_review();
+    else if (row == "exact-money-lexeme")
+        exact_money_lexeme();
+    else
+        return 2;
+    return EXIT_SUCCESS;
+}
