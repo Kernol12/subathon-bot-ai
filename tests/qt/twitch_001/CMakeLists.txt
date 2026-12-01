@@ -8,8 +8,9 @@ function(twitch_001_suite target name source)
         LIBRARIES subathon_connector_lifecycle Qt6::Core Qt6::Sql
         LABELS "twitch-001;acceptance;qt;server;${ARG_LABELS}")
 endfunction()
-# The test-side TWA1 builder against the records contract; passes before the implementation.
+# Fixture control; passes before the implementation.
 twitch_001_suite(server_twitch_001_controls twitch-001.controls controls.cpp)
-# PR1 rows: codec vectors, the writer-outcome table, setup and the authorize URL.
-twitch_001_suite(server_twitch_001_records twitch-001.records records_tests.cpp LABELS intentional-red)
+# PR1 rows: the writer-outcome table, setup and the authorize URL.
+twitch_001_suite(server_twitch_001_store_outcome twitch-001.store-outcome store_outcome_tests.cpp
+    LABELS intentional-red)
 twitch_001_suite(server_twitch_001_setup twitch-001.setup setup_tests.cpp LABELS intentional-red)

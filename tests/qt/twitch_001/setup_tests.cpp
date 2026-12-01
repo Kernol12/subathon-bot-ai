@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TWITCH-001 PR1: first setup and the authorize URL (PR #960 ex. 2 and 6, the
-// C333-REG, R333-P3, C333-CB and C333-STAGE rows; state §§3-4, §7; PR §3). Intended red.
+// TWITCH-001 PR1: first setup and the authorize URL (PR #960 ex. 2 with reading R333-P3, ex. 6,
+// and the C333-REG, C333-CB and C333-STAGE rows; state §§3-4, §7; PR §3). Intended red.
 // Ex. 1, 3, 4, 5 and 7 are PR2 rows (800-line cap).
 #include "fixture.hpp"
 #include <QByteArray>
@@ -55,7 +55,8 @@ class TwitchSetup : public QObject {
     Q_OBJECT
   private slots:
     // Ex. 2 (l.486; D2, D3; V333-29): probe, one unit guarded as missing, audit (V333-39 part:
-    // application_configured, not "confirmed").
+    // application_configured, not "confirmed"). Includes reading R333-P3 (advisor 333.29): the
+    // audit decision_ref is the in-unit decision's ("unit-N"), not the pre-check's ("pre-N").
     void EX02_first_setup_data() {
         QTest::addColumn<QString>("scopes");
         QTest::newRow("scopes_empty") << QStringLiteral("[]");
@@ -101,10 +102,14 @@ class TwitchSetup : public QObject {
         QCOMPARE(h.audit.facts[0].principal_ref, std::string("acct-1"));
         QVERIFY(!h.audit.facts[0].role);
         QCOMPARE(h.audit.facts[0].outcome, AuditOutcome::application_configured);
+        QVERIFY(h.authority.current_calls >= 1); // the pre-check count is not contracted
+        QCOMPARE(h.authority.unit_calls, 1);
+        QCOMPARE(h.audit.facts[0].decision_ref, std::string("unit-1"));
 
         auto after = h.auth->guidance(context());
         QCOMPARE(after.state, ApplicationState::validated);
         QCOMPARE(after.client_id, std::optional<std::string>("cid-A"));
+        QVERIFY(after.store_available);
         QVERIFY(after.client_id != std::optional<std::string>("sec-1") &&
                 after.callback_url != std::optional<std::string>("sec-1"));
     }
@@ -125,6 +130,7 @@ class TwitchSetup : public QObject {
     void STG01_committed_without_decision() {
         Harness h;
         h.auth->start();
+        QVERIFY(h.auth->guidance(context()).store_available); // healthy before the unit
         script_probe(h);
         h.store.drop_decision = true;
         QVERIFY(refused_with(submit(h), Refusal::store_failed));
@@ -135,25 +141,14 @@ class TwitchSetup : public QObject {
         QVERIFY(!h.auth->guidance(context()).store_available);
     }
 
-    // Reading R333-P3 (advisor 333.29): the audit decision_ref is the in-unit decision's.
-    void RP3_audit_decision_ref_from_unit() {
-        Harness h;
-        h.auth->start();
-        script_probe(h);
-        QVERIFY(std::holds_alternative<ApplicationGuidance>(submit(h)));
-        QVERIFY(h.authority.current_calls >= 1);
-        QCOMPARE(h.authority.unit_calls, 1);
-        QCOMPARE(h.audit.facts.size(), 1u);
-        QCOMPARE(h.audit.facts[0].decision_ref, std::string("unit-1"));
-    }
-
     // Ex. 6 (D2; 333.3; PR §3 authorize URL): exactly the six parameters.
     void EX06_authorize_url_parameters() {
         Harness h;
         h.stored_application();
         h.auth->start();
+        // Registered in ex. 6's order; the URL carries the sorted bytes.
         h.auth->register_required_scopes(GrantRole::broadcaster, "eventsub",
-                                         ScopeSet{{"bits:read", "chat:read"}});
+                                         ScopeSet{{"chat:read", "bits:read"}});
         auto params = authorize_params(h.auth->begin_authorization(
             binding(), GrantRole::broadcaster, AuthorizationIntent::link, context()));
         std::multiset<std::string> names;
@@ -182,14 +177,16 @@ class TwitchSetup : public QObject {
         Harness h;
         h.stored_application();
         h.auth->start();
+        // Consumer-order concatenation is unsorted in both steps, so the sort is pinned too.
         h.auth->register_required_scopes(GrantRole::broadcaster, "c1",
-                                         ScopeSet{{"bits:read", "chat:read"}});
-        h.auth->register_required_scopes(GrantRole::broadcaster, "c2",
                                          ScopeSet{{"chat:read", "user:read:chat"}});
+        h.auth->register_required_scopes(GrantRole::broadcaster, "c2", ScopeSet{{"bits:read"}});
         QCOMPARE(scope_of(h, GrantRole::broadcaster),
                  std::string("bits:read chat:read user:read:chat"));
-        h.auth->register_required_scopes(GrantRole::broadcaster, "c1", ScopeSet{});
-        QCOMPARE(scope_of(h, GrantRole::broadcaster), std::string("chat:read user:read:chat"));
+        h.auth->register_required_scopes(GrantRole::broadcaster, "c1",
+                                         ScopeSet{{"moderator:read:chatters"}});
+        QCOMPARE(scope_of(h, GrantRole::broadcaster),
+                 std::string("bits:read moderator:read:chatters"));
         QCOMPARE(scope_of(h, GrantRole::bot), std::string(""));
     }
 };

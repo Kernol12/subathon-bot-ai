@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// TWITCH-001 (#333) tests: fake ports, an independent TWA1 builder and URL/form decoding.
+// TWITCH-001 (#333) tests: fake ports, an independent TWA1 application builder and URL/form
+// decoding.
 // Contract r11 at a4a52eaa (PR #960). Synthetic values only; no network, no credentials.
 #include <QUrlQuery>
 #include <QtTest>
@@ -18,16 +19,6 @@ using Bytes = std::vector<unsigned char>;
 
 inline Bytes bytes_of(std::string_view text) { return {text.begin(), text.end()}; }
 inline Bytes bytes_of(std::span<const unsigned char> view) { return {view.begin(), view.end()}; }
-inline std::string text_of(std::span<const unsigned char> view) {
-    return {view.begin(), view.end()};
-}
-
-// Contract hex literals; spaces are layout separators (fromHex skips them).
-inline Bytes from_hex(std::string_view hex) {
-    return bytes_of(
-        QByteArray::fromHex(QByteArray(hex.data(), qsizetype(hex.size()))).toStdString());
-}
-
 // Independent TWA1 builder written from the records contract's layout table: magic `TWA`,
 // version 01, kind, then the fields as unsigned big-endian integers and s16 strings.
 struct Twa1 {
@@ -50,22 +41,6 @@ struct Twa1 {
 };
 inline Bytes application_bytes(std::string_view client_id, std::string_view secret) {
     return Twa1{}.u8(0x01).u8(0x01).s16(client_id).s16(secret).out;
-}
-struct GrantFields {
-    unsigned role = 1, state = 2, reason = 0;
-    std::uint64_t generation = 1;
-    std::string client_id, user_id, login, access, refresh;
-    std::uint64_t expires = 0;
-    std::vector<std::string> scopes;
-};
-inline Bytes grant_bytes(const GrantFields &g) {
-    Twa1 b;
-    b.u8(0x03).u8(g.role).u8(g.state).u8(g.reason).u64(g.generation);
-    b.s16(g.client_id).s16(g.user_id).s16(g.login).s16(g.access).s16(g.refresh).u64(g.expires);
-    b.u16(static_cast<unsigned>(g.scopes.size()));
-    for (const auto &scope : g.scopes)
-        b.s16(scope);
-    return b.out;
 }
 
 // application/x-www-form-urlencoded decoding; accepts both `+` and `%20` for a space.
