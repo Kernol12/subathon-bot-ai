@@ -65,6 +65,17 @@ bool owner_sampled(ORig &r, std::uint64_t at) {
         },
         wait_ms);
 }
+// Runs every owner turn already queued, e.g. the follow-up turn the host posts after a
+// command ends (Engine::wake): a marker queued later on the Qt owner runs after them.
+// Twice, in case one of them queues one more turn.
+void drain_owner() {
+    for (int i = 0; i < 2; ++i) {
+        QObject context; // cancels the marker if the wait fails
+        bool reached = false;
+        QMetaObject::invokeMethod(&context, [&] { reached = true; }, Qt::QueuedConnection);
+        require(QTest::qWaitFor([&] { return reached; }, wait_ms), "Owner turns drained");
+    }
+}
 // Releases the held fake network once the host has handed the barrier over.
 void release_network(ORig &r) {
     require(QTest::qWaitFor([&] { return bool(r.transport->barrier); }, wait_ms),
@@ -324,7 +335,7 @@ class Api040StopTests final : public QObject {
             r.resolved(3);
             require_woken(r, woken, "The missed latch wakes IO");
             require_missed({r.step(p)}, "First turn: the supplied ordered Close 4500");
-            require(r.native.attempts.empty(), "C1's reply never tried after the latch");
+            require(r.native.attempts.empty(), "Nothing tried after the latch");
             require(r.script->entered.back() == "1", "C2 cancelled before entry");
             r.stop();
         });
@@ -382,7 +393,8 @@ class Api040StopTests final : public QObject {
             auto [p, ref] = ordered(r);
             success(ref.push(reply("M")), "Head M");
             r.native.refuse_next = 1;
-            if (!queued) { // §1.6 Wake: a latch set by IO posts a Qt wake
+            if (!queued) {     // §1.6 Wake: a latch set by IO posts a Qt wake
+                drain_owner(); // no setup turn left to deliver the notice
                 require_missed(r.turn(p), "IO latches missed");
                 require(QTest::qWaitFor([&] { return r.script->closed == 1; }, wait_ms),
                         "IO's latch posts a Qt wake: close notice");
