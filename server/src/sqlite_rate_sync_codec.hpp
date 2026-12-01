@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// RATES-016 (#872 codec stage, #1017): declarations of docs/contracts/rate-sync-codecs-v1.md
-// for its tests stage. Every body is an explicit stub that throws RateSyncCodecNotImplemented
-// (advisor 872.36); the implementation stage replaces each stub in its own diff. No production
-// source includes this header in the tests stage.
+// RATES-016 (#872 codec stage, #1017): the typed sync codecs of
+// docs/contracts/rate-sync-codecs-v1.md (RSK1, RSO1, RSI1, RSD1) and the sync-side key probe.
+// The v24 witness detail::rate_sync_relation lives in sqlite_successor_readers.hpp.
 #include "sqlite_rate_override_codec.hpp"
 #include "sqlite_successor_readers.hpp"
 
@@ -20,6 +19,8 @@
 #include <vector>
 
 namespace subathon::server {
+// The 872.36 tests-stage stub exception. No production code throws it; the reviewed
+// rates_016 fixture still names it, so it stays until that fixture changes.
 class RateSyncCodecNotImplemented final : public std::logic_error {
   public:
     RateSyncCodecNotImplemented()
@@ -51,7 +52,6 @@ using RateSyncKeyLookup = std::variant<RateSyncKeyOutcome, RateStoreRefusal>;
 
 namespace rate_sync {
 using namespace std::string_view_literals;
-[[noreturn]] inline void unimplemented() { throw RateSyncCodecNotImplemented(); }
 
 // §2 format IDs and §3 envelope caps, including the magic.
 inline constexpr auto intent_format = "subathon.internal.rate-sync-intent.v1"sv;
@@ -122,13 +122,13 @@ inline RateSyncDecision decode_decision(const QByteArray &decision) {
     return rate_sql::decode<RateSyncDecision>("RSD1", decision_bytes, decision, decision_fields);
 }
 
-// §5: the installation-scoped probe of RSK1(work_ref) inside the caller's writer unit. An
-// over-cap work_ref is resource_limit before any SQL.
-inline RateSyncKeyLookup sync_key_lookup(const SqliteWorkSession &,
-                                         std::string_view /*installation*/,
-                                         std::string_view /*work_ref*/) {
-    unimplemented();
-}
+// §5 (correction T1): the installation-scoped probe of RSK1(work_ref) inside the caller's
+// writer unit. A found record is verified first: absent, sync or other_kind (a manual record,
+// on which the owner re-mints), else the read refusal. An over-cap work_ref is resource_limit
+// before any SQL. Defined in sqlite_rate_overrides.cpp.
+[[nodiscard]] RateSyncKeyLookup sync_key_lookup(const SqliteWorkSession &session,
+                                                std::string_view installation,
+                                                std::string_view work_ref);
 } // namespace rate_sync
 
 } // namespace subathon::server

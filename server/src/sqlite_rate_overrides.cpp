@@ -1389,6 +1389,27 @@ RateRemovalReceiptSelection retry(const RateRows &rows, const RateOverrideRemova
 }
 } // namespace
 
+RateSyncKeyLookup rate_sync::sync_key_lookup(const SqliteWorkSession &session,
+                                             std::string_view installation,
+                                             std::string_view work_ref) {
+    return rate_result<RateSyncKeyLookup>(
+        Refusal::invalid_retained_data, [&]() -> RateSyncKeyLookup {
+            const auto key = encode_key(work_ref);
+            const RateRows rows(session);
+            auto keys = RateRows::key(installation);
+            keys.append(RateRows::key(view(key)));
+            const auto row = rows.decision(RateRows::key_filter("installation_ref") + " AND " +
+                                               RateRows::key_match("operation_key"),
+                                           keys);
+            if (!row)
+                return RateSyncKeyOutcome::absent;
+            const auto record = read_decision(rows, *row);
+            (void)verify_operation(rows, record);
+            return std::holds_alternative<StoredSync>(record) ? RateSyncKeyOutcome::sync
+                                                              : RateSyncKeyOutcome::other_kind;
+        });
+}
+
 RateRevisionResult SqliteRateOverrideUnit::head() const {
     return rate_result<RateRevisionResult>(Refusal::invalid_retained_data, [&] {
         return active_revision(RateRows(session_)).snapshot;
