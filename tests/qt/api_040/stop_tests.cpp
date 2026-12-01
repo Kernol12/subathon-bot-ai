@@ -68,8 +68,8 @@ Peer ordered(ORig &r) {
     return {std::move(p), std::move(ref)};
 }
 } // namespace
-// Wake rows assume the host rechecks a due wake on its owner turns (its 10 ms owner
-// timer), so advancing the fake elapsed source makes the wake fire within wait_ms.
+// Wake rows rely on §1.20 (advisor 1020.16): while a wake is armed or pending, the
+// owner's 10 ms tick samples the elapsed source, so a due wake fires within wait_ms.
 class Api040StopTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -135,12 +135,16 @@ class Api040StopTests final : public QObject {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.arm_wake(1), "Wake armed");
+            const unsigned woken = r.wakes;
             r.elapsed->available = false;
             pump();
             r.elapsed->available = true;
+            require_woken(r, woken, "The missed latch wakes IO");
             require_missed({r.step(p)}, "Elapsed failure with a wake armed: missed");
+            r.elapsed->now = t + 2 * ms; // past the wake's deadline
+            pump();
             require(r.script->woke == 0, "The wake is not run after the failure");
-            r.stop(true);
+            r.stop();
         });
     }
     void OC25_wake_command_pushes() {
@@ -228,7 +232,10 @@ class Api040StopTests final : public QObject {
             failure(ref.fence(std::nullopt, 1000, std::nullopt), host::Failure::disconnected,
                     "fence after cleanup");
             r.instance.reset();
-            require(std::holds_alternative<host::Failure>(ref.push(reply("N"))),
+            require(std::holds_alternative<host::Failure>(ref.push(reply("N"))) &&
+                        std::holds_alternative<host::Failure>(ref.arm_wake(1)) &&
+                        std::holds_alternative<host::Failure>(
+                            ref.fence(std::nullopt, 1000, std::nullopt)),
                     "Inert after the host is gone");
         });
     }
@@ -245,6 +252,7 @@ class Api040StopTests final : public QObject {
             r.resolved(3);
             require_woken(r, woken, "The missed latch wakes IO");
             require_missed({r.step(p)}, "First turn: the supplied ordered Close 4500");
+            require(r.native.attempts.empty(), "C1's reply never tried after the latch");
             require(r.script->entered.back() == "1", "C2 cancelled before entry");
             r.stop();
         });
@@ -306,7 +314,9 @@ class Api040StopTests final : public QObject {
             settled(r);
             require(r.script->entered.back() == "R", "Qt cancels C2 without entry");
             require(QTest::qWaitFor([&] { return r.script->closed == 1; }, wait_ms),
-                    "Close notice once");
+                    "Close notice");
+            pump();
+            require(r.script->closed == 1, "Close notice once");
             r.stop();
         });
     }
@@ -373,25 +383,29 @@ class Api040StopTests final : public QObject {
         });
     }
     void OC51_wake_without_deadline_data() {
-        QTest::addColumn<bool>("overflow");
-        QTest::newRow("overflow") << true;
-        QTest::newRow("unavailable") << false;
+        QTest::addColumn<int>("kind"); // 0 ms->ns product, 1 t + d sum, 2 no sample
+        QTest::newRow("overflow") << 0;
+        QTest::newRow("addition") << 1;
+        QTest::newRow("unavailable") << 2;
     }
     void OC51_wake_without_deadline() {
-        QFETCH(bool, overflow);
+        QFETCH(int, kind);
         scenario([&] {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.arm_wake(1000), "W1 armed");
+            if (kind == 1) // t + d*1e6 = 18446744073709000000 still fits
+                success(ref.arm_wake(18446744072709), "Largest representable deadline");
             const unsigned woken = r.wakes;
-            failure(overflow ? ref.arm_wake(std::numeric_limits<std::uint64_t>::max())
-                             : qt_without_time(r, [&] { return ref.arm_wake(1000); }),
+            failure(kind == 0   ? ref.arm_wake(std::numeric_limits<std::uint64_t>::max())
+                    : kind == 1 ? ref.arm_wake(18446744072710) // product fits, sum overflows
+                                : qt_without_time(r, [&] { return ref.arm_wake(1000); }),
                     host::Failure::elapsed_unavailable, "Deadline not representable or sampled");
             require_woken(r, woken, "The missed latch wakes IO");
             require_missed({r.step(p)}, "First turn: missed");
             r.elapsed->now = t + 2000 * ms;
             pump();
-            require(r.script->woke == 0, "W1 cancelled");
+            require(r.script->woke == 0, "Earlier wake cancelled");
             r.stop();
         });
     }
@@ -400,12 +414,17 @@ class Api040StopTests final : public QObject {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.arm_wake(1000), "W armed");
-            failure(r.transport->on_io([&] { return ref.arm_wake(1000); }),
+            failure(r.transport->on_io([&] { return ref.arm_wake(1); }),
                     host::Failure::wrong_thread, "Off owner");
+            r.elapsed->now = t + 1 * ms;
+            pump();
+            require(r.script->woke == 0, "The off-owner call changed nothing");
             success(ref.fence(c4401, std::nullopt, std::nullopt), "Latch");
             failure(r.transport->on_io([&] { return ref.arm_wake(1); }),
                     host::Failure::wrong_thread, "wrong_thread precedes disconnected");
             failure(ref.arm_wake(1), host::Failure::disconnected, "After a latch");
+            failure(qt_without_time(r, [&] { return ref.arm_wake(1); }),
+                    host::Failure::disconnected, "disconnected precedes elapsed_unavailable");
             r.elapsed->now = t + 2000 * ms;
             pump();
             require(r.script->woke == 0, "The latch cancelled W");
@@ -420,6 +439,12 @@ class Api040StopTests final : public QObject {
             stop_fence(r);
             require_requested(r.step(p), c4409, "First turn: the 4409 Close, not stop's");
             require(r.native.attempts.empty(), "E discarded untried");
+            r.transport->acknowledge(); // release the held network barrier
+            require(QTest::qWaitFor([&] { return r.instance->inspect().owner_cleanup; }, wait_ms),
+                    "Owner cleanup after stop");
+            require(r.instance->inspect().diagnostic_reserves == 0, "Reserve returned at stop");
+            pump();
+            require(r.instance->inspect().diagnostic_reserves == 0, "Returned once");
         });
     }
     void OC58_reserve_returned_at_cleanup_data() {
@@ -500,6 +525,8 @@ class Api040StopTests final : public QObject {
             };
             r.submit_all(p, {"1"});
             require(woke(r, 1) && w_after_c1, "W runs in order after C1");
+            pump();
+            require(r.script->woke == 1, "The new wake is not due before t+2000");
             r.elapsed->now = t + 2000 * ms;
             require(woke(r, 2), "A new wake armed for t+2000");
             r.stop();
