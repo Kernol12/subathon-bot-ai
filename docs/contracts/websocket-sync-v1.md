@@ -1,10 +1,10 @@
-# WebSocket synchronization — v1, revision 9
+# WebSocket synchronization — v1, revision 10
 
 CONTRACT-007 ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)), Tier A,
 contract stage. Identity `subathon.ws-sync.v1`; selected protocol `ws.v1`. Authority:
 specification v0.45 API-01/02/03, §2 (live updates, snapshots, Drogon/Qt bridge),
 §10 (execution-time rights, immediate revocation), §11 (read-only overlays).
-Rulings: #159 decisions 159.1–159.15; history in PR #1019.
+Rulings: #159 decisions 159.1–159.16, owner "159 round 6", 1020.1–1020.3, 1020.7; history in PR #1019.
 It supplies no schema, implementation, running endpoint, topic or capability.
 
 Imports (file:line at main `63b210a0`), unchanged unless marked:
@@ -18,8 +18,8 @@ replaces step 5 at `/ws/v1` only, as l.29–34 delegate this here. **Not unchang
 [host lifecycle v1](api-host-lifecycle-v1.md) needs H1–H6 (§8, API-003,
 [#1020](https://github.com/Kernol12/subathon-bot-ai/issues/1020)); [bounded HTTP
 foundation v1](bounded-http-foundation-v1.md) §6 needs F1–F4 (§8, [#1021](https://github.com/Kernol12/subathon-bot-ai/issues/1021)).
-Not unchanged: native profile §3 l.79–81 and boundary l.396–398 at D (N1, owner
-[#1023](https://github.com/Kernol12/subathon-bot-ai/issues/1023)); H7 keeps the kernel mechanism.
+Not unchanged: native profile §3 l.79–81 and boundary l.396–398 at D (N1, owner [#1023](https://github.com/Kernol12/subathon-bot-ai/issues/1023)).
+H7 is the host promise of Correction 1 (API-040, #1020, at main `eb45a7ec`): §1.3–§1.9 in [part 1](https://github.com/Kernol12/subathon-bot-ai/blob/eb45a7ec3ed9e81a7c56c818d37af46ad525429d/docs/contracts/api-host-lifecycle-v1-corrections.md), §1.17 in [part 2](https://github.com/Kernol12/subathon-bot-ai/blob/eb45a7ec3ed9e81a7c56c818d37af46ad525429d/docs/contracts/api-host-lifecycle-v1-corrections-2.md).
 
 ## 1. Scope and roles
 
@@ -147,19 +147,18 @@ resource_limit with that `seq`.
 **Snapshot cut.** One queue turn, exactly the commits whose normal completion was
 observed before it; never provisional or unknown-outcome state (ARCHITECTURE).
 
-**Updates.** In the turn that observes a commit's normal completion, the queue
-builds one `update` per subscription whose projection changed, in commit order, so
-each visible change is in the snapshot or exactly one later update. Updates `k+1..n`
-applied to snapshot `k` equal the projection at update `n`. An invisible commit
-produces no message and no `seq` step. A fresh snapshot may repeat earlier values.
+**Updates.** In the turn that observes a commit's normal completion, the queue builds, per
+subscription whose projection changed and in commit order, exactly one message at the next `seq`:
+an `update`, or instead, only when the topic's pinned update shape cannot express the change, a
+`snapshot` `stream_reset` with the projection after that commit. So each visible change is in the
+snapshot or exactly one later message; messages `k+1..n` applied to snapshot `k`, each snapshot
+replacing state, equal the projection at message `n`. An invisible commit produces no message and
+no `seq` step. A fresh snapshot may repeat earlier values. **Snapshot reasons:** `subscribed`,
+`resync`, `stream_reset`; every snapshot replaces the client's state.
 
 Server messages of one connection go from the queue to IO as push leases (H1)
 through one FIFO (H2), and on the wire in that order. Terminal requests are not
 leases; they travel by the fence (§5).
-
-**Snapshot reasons.** `subscribed`, `resync`, `stream_reset`. When a committed
-discontinuity cannot be expressed as updates, the server sends `snapshot`
-`stream_reset` at the next `seq`, and the client replaces its state.
 
 **Gaps and reconnects.** On a `seq` other than last plus 1, or an unusable update,
 the client discards that subscription's state, sends `resync` and ignores its
@@ -178,24 +177,24 @@ A terminal request is a latch set by the queue or IO, which wakes IO (H6), not a
 lease. A lease refused by the fence is dropped silently, even with its IO callback
 in flight: no 4413, no wire output.
 
-**Authority fence (159.10, 159.13).** In the queue turn that observes a commit
-that makes a connection's session not current (revocation, expiry, §5 below) or
-reduces a read permission or a projection-class right of one of its subscriptions,
-one fence section latches
-the cause if none is latched, so a Close starts or is kept, and sets D =
-min(D, step + 1000 ms) in the host elapsed domain (host l.163). D only moves
-earlier. The Close code follows the terminal-cause precedence (§7), never D. A
-started Close is never sent twice. Nothing is built for the connection after it.
+**Authority fence (159.10, 159.13).** In the queue turn that observes a commit that makes a
+connection's session not current (revocation, expiry, §5 below) or reduces a read permission or a
+projection-class right of one of its subscriptions, one fence section latches the cause if none is
+latched, so a Close starts or is kept, and sets D = min(D, step + 1000 ms) in the host elapsed
+domain (host l.163). D only moves earlier. The Close code follows the terminal-cause precedence
+(§7), never D. A started Close is never sent twice. Nothing is built for the connection after it.
 
-**Cutoff at D (H7).** No application-output byte is handed to the kernel at or
-after D, even if IO pauses after its time check. **Close exception (CX):** exactly
-one Close frame may reach the kernel at or after D, started on a valid frame
-boundary, and only if the native Close state permits it (native profile §3). When
-IO runs at or after D it discards all unsent application output, keeping a started
-Close, and hands that Close (or the latched cause's) from the control reserve under
-CX unless the kernel already has it (discard and Close-first at D: #1023); if a
-frame is partly handed to the kernel, it force-closes instead. Application bytes the kernel accepted before D may still
-drain, also while IO is starved (host §5). The native Close deadline awaits the reply.
+**Cutoff at D (H7; Correction 1 §1.9, §1.17).** IO checks `now < D` immediately before each
+handoff of bytes to the kernel, and wakes at D. At its first check or wake at or after D, a frame
+(application or Close, also a peer echo) partly handed to the kernel makes IO abort (reset).
+Otherwise IO discards all unsent application output, admitted or not, and exactly one outcome
+follows: an eligible Close (native Close state permits it; ours or the echo not yet handed off at
+all, or the latched cause's) is handed off once, from the frame boundary, as the **Close exception
+(CX)**, the only frame after D, a partial write continuing that frame; a Close already fully handed
+off is not sent again and native teardown follows; with neither, IO aborts. **Limitation:** bytes
+the kernel accepted before D may drain, also while IO is starved, and the host promises no OS
+scheduling (host §5), so a write after a passed check may still reach the kernel after D (1020.1).
+The native Close deadline awaits the reply.
 
 - **Current at production.** Session and read permission are resolved in the turn
   building each `snapshot`, `update` or `ended`; nothing earlier grants anything.
@@ -215,11 +214,11 @@ drain, also while IO is starved (host §5). The native Close deadline awaits the
   projection-class right of one of its subscriptions gives the connection an
   authority fence with cause 4413 (159.13). The client reconnects and re-snapshots
   under its new permissions (spec l.65).
-- **Exposure bound (159.8, 159.10, 159.13).** No application output is built or
-  admitted after an authority fence, and none is handed to the kernel at or after D,
-  at most 1000 ms after the earliest fence step; the only later frame is CX. Output admitted before it holds only earlier state
-  (session-resolution l.246–247), at most 1048590 bytes (§7). The 5000 ms handoff
-  and native Close deadlines never extend D.
+- **Exposure bound (159.8, 159.10, 159.13).** No application output is built or admitted after an
+  authority fence, and none passes IO's handoff check at or after D, at most 1000 ms after the
+  earliest fence step; the only later frame is CX. Output admitted before it holds only earlier
+  state (session-resolution l.246–247), at most 1048590 bytes (§7); kernel-accepted bytes drain
+  under the H7 limitation. The 5000 ms handoff and native Close deadlines never extend D.
 - **Projection classes.** Per subscriber from current authority, never a superset.
 - **No disclosure in failures.** `ended` and `error` carry only the codes of §6.
   `not_authorized` does not tell denied, nonexistent or revoked apart (wire l.263,
@@ -246,7 +245,7 @@ profile l.102–107); the reason is the word shown, or empty:
 
 | Code | Reason | When |
 | --- | --- | --- |
-| echo | per native | Reply to a client Close: echo per native profile §3 (l.112–118) |
+| echo | per native | Reply to a client Close: echo per native profile §3 (l.112–118); at D, per §5 (a partly handed-off echo aborts) |
 | 1001 | empty | Host stop |
 | 1002, 1007 | per native | Framing or UTF-8 failure |
 | 1003 | empty | Binary message |
@@ -255,7 +254,7 @@ profile l.102–107); the reason is the word shown, or empty:
 | 4401 | `not_authorized` | Session not current (§5) |
 | 4408 | empty | No `hello` within 5000 ms |
 | 4409 | `incompatible_version` | No mutual version |
-| 4413 | `resource_limit` | A current lease missed native admission; association budget full; read permission reduced (§5, 159.13) |
+| 4413 | `resource_limit` | A current lease missed native admission; a client command refused at submission (association budget full) or cancelled before it runs; read permission reduced (§5, 159.13) |
 | 4422 | `unsupported_capability` | Required capability not enabled |
 | 4503 | `unavailable` | Session supplier or trusted clock unavailable, or ingress-policy revision changed |
 
@@ -263,24 +262,25 @@ profile l.102–107); the reason is the word shown, or empty:
 `error`. Same-section rank: peer Close or transport failure (native rules, no Close
 of ours after transport failure); stop (1001); a requested close; 4413.
 
-**Slow subscribers (bound).** Commits never wait for a subscriber. A current lease
-(open latch) must reach native admission within: at most 8
-push leases and client commands outstanding per connection, 128 associations and
-8388608 lease bytes in total (H4), 1048590 pending output bytes per connection
-(native profile l.149), and the 5000 ms handoff deadline (host l.152). If a current
-lease misses admission through a refused reservation, a refused `try_send`, handoff
-expiry or an elapsed-time failure, IO latches cause 4413, starts Close 4413 and
-sends nothing later. The queue is never blocked and no message is skipped while
-the stream continues. The client reconnects into snapshots.
+**Slow subscribers (bound).** Commits never wait for a subscriber. A current lease (open latch)
+must reach native admission within: at most 8 push leases and client commands outstanding per
+connection, 128 associations and 8388608 lease bytes in total (H4), 1048590 pending output bytes
+per connection (native profile l.149), and the 5000 ms handoff deadline (host l.152). If a current
+lease misses admission through a refused reservation, a refused `try_send`, handoff expiry or an
+elapsed-time failure, IO latches cause 4413, starts Close 4413 and sends nothing later. The queue
+is never blocked and no message is skipped while the stream continues. The client reconnects into
+snapshots. Close 4413 is also the ordered Close ws.v1 supplies at host start for cause `missed`
+(Correction 1 §1.8, 1020.3).
 
 **Closes and races.** After a peer Close no data is sent (native profile l.63,
 l.80–81); IO latches it and reports it, and the queue removes subscriptions, the
 record and waiting commands (host §4). Nothing is retried; handoff proves no receipt.
 
 **Shutdown.** At the host stop fence (host §5) the queue builds no message, runs no
-client command, destroys every record and latches every fence with 1001. IO starts
-Close 1001 in its first turn and by 3500 ms after the fence, so the 1000 ms Close
-deadline ends 500 ms before the 5000 ms stop deadline force-closes remaining peers.
+client command, destroys every record and latches every fence with 1001. IO starts Close 1001
+on its first turn after the wake at the fence (Correction 1 §1.8), which the host does not bound
+in time (host §5). Under normal scheduling that is by 3500 ms after the fence, so the 1000 ms Close
+deadline ends 500 ms before the 5000 ms stop deadline force-closes remaining peers, Close or not.
 
 **Client reaction.** Backoff after 1001, 4408, 4413, 4503 or loss: first retry after
 1000 ms, doubling to at most 60000 ms, reset after a `welcome`. 4409 and 4422 need
@@ -294,6 +294,6 @@ reports the defect and does not reconnect automatically.
 ## 8. Preconditions, examples and follow-ups
 
 Preconditions H1–H7, F1–F4, B1 and N1 are in [websocket-sync-v1-preconditions.md](websocket-sync-v1-preconditions.md);
-they block only #159's implementation stage. Examples S01–S30 are in the PR #1019
-body (`docs/AGENT_WORKFLOW.md` "Contracts"). Follow-ups: `schemas/websocket/v1/`;
-API-001/003/016 test-first gates. Nothing is implemented or verified; full scope remains.
+they block only #159's implementation stage. Examples S01–S31 are in the PR #1019 body
+(`docs/AGENT_WORKFLOW.md` "Contracts"). Follow-ups: `schemas/websocket/v1/`; API-001/003/016
+test-first gates. Nothing is implemented or verified; full scope remains.

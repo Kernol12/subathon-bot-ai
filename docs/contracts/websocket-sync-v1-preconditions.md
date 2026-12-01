@@ -12,7 +12,7 @@ Precondition table of [ws.v1](websocket-sync-v1.md) §8, CONTRACT-007
 | H4 | Push leases charged against the 128 associations, 8 per connection and 8388608 lease bytes | #1020 |
 | H5 | A queue wake facility for the expiry hint of §5 | #1020 |
 | H6 | The per-connection admission fence of §5, shared by queue and IO, whose changes wake IO | #1020 |
-| H7 | The §5 cutoff at the actual kernel handoff: no application byte accepted by the kernel at or after D, even if IO pauses after its time check; discard of unsent output keeping a started Close; Close from the control reserve or force-close | #1020 (kernel mechanism); #1023 (native discard and Close-first at D) |
+| H7 | The §5 cutoff as the host promises it (Correction 1 §1.9, §1.17; 1020.1): IO checks D immediately before each kernel handoff; at or after D it discards unsent application output, hands one eligible Close (already started, or the latched cause's) at most once (CX) and aborts on a partly handed-off frame or when no Close is eligible or fully handed off. Limitation: bytes the kernel accepted before D may drain, and there is no OS scheduling promise, so no mechanism stops kernel acceptance after D | #1020 (check, discard, Close states); #1023 (native discard, Close-first and abort at D) |
 | F1 | Foundation §6 statuses for `/ws/v1`, or its revised ones | #1021 |
 | F2 | Projection of Cookie, Authorization, Origin and `X-Subathon-CSRF` at `/ws/v1` through an owned session-transport ingress source with its own budget | #1021 |
 | F3 | At `/ws/v1` an extension offer is declined, not refused: the response omits `Sec-WebSocket-Extensions` (RFC 6455 §9.1); today l.1022–1023 refuse it. Whether browsers send one is unverified; ws.v1 depends on neither | #1021 |
