@@ -118,5 +118,7 @@ class HostAccess final {
     static Result<Connected> before_writer_open(Host &, std::function<void()>);
     // Owner: whether the owner timer is registered and how often it was.
     static OwnerTimerObservation owner_timer(const Host &);
+    // API-040 OC54, owner: the next ordered mark finds no diagnostic reserve (§1.15).
+    static Result<Connected> refuse_next_diagnostic_reserve(Host &);
 };
 } // namespace subathon::server::api_host::testing
