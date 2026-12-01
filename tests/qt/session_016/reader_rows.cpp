@@ -4,7 +4,10 @@
 // apart from the storage_021 fixture (RULES-007 precedent, rules_007/vn_reader_controls.cpp).
 // - fixture26: each STORAGE-036 normal entry on its populated store advanced to 26 from v23, a
 //   built v24 and a built v25 expects its reviewed v21 literal (D7: routed_successor gains
-//   verified_v26). V730R-9 and V730R-10 ride on these entries: the milestone class checks run in
+//   verified_v26). R8-R13 check the reviewed STORAGE-036 cells (routed v25 result = reviewed v21
+//   literal, the RULES-007 vN precedent at vn_reader_controls.cpp:7-9; 730.27); full-value
+//   comparison applies to R3, the R7 manual save and the R7 replays.
+//   V730R-9 and V730R-10 ride on these entries: the milestone class checks run in
 //   E3 pending, the delivery-job class checks and fence in E3 stranded (delivery_jobs.cpp:421, via
 //   milestone_sql::catalog()), and the fallback validations in every entry. R7's removal replay
 //   expects the reviewed removal receipt; its manual save and replay equal the same inputs on the
