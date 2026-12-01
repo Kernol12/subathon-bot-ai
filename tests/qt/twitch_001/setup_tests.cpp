@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR1: first setup and the authorize URL (PR #960 ex. 2 with reading R333-P3, ex. 6,
-// and the C333-REG, C333-CB and C333-STAGE rows; state §§3-4, §7; PR §3). Intended red.
+// and the C333-REG, C333-CB, C333-STAGE and C333-STATE rows; state §§3-4, §7; PR §3). Intended red.
 // Ex. 1, 3, 4, 5 and 7 are PR2 rows (800-line cap).
 #include "fixture.hpp"
 #include <QByteArray>
@@ -120,7 +120,9 @@ class TwitchSetup : public QObject {
         h.auth->start();
         QVERIFY(h.auth->guidance(context()).callback_url);
         script_probe(h);
+        const int loads = h.store.loads; // the startup load stays outside
         QVERIFY(refused_with(submit(h, false), Refusal::callback_unconfigured));
+        QCOMPARE(h.store.loads, loads);
         QCOMPARE(h.http.seen.size(), 0u);
         QCOMPARE(h.store.staged.size(), 0u);
     }
@@ -161,14 +163,33 @@ class TwitchSetup : public QObject {
         QCOMPARE(param(params, "redirect_uri"), std::optional<std::string>(callback_url));
         QCOMPARE(param(params, "response_type"), std::optional<std::string>("code"));
         QCOMPARE(param(params, "scope"), std::optional<std::string>("bits:read chat:read"));
-        // State §7: base64url of the attempt's 32 random bytes (padding not contracted).
+        // C333-STATE: unpadded base64url of the attempt's 32 bytes, exactly 43 characters.
         QCOMPARE(h.states.issued.size(), 1u);
-        auto state = QByteArray::fromStdString(param(params, "state").value_or(""));
-        while (state.endsWith('='))
-            state.chop(1);
-        auto raw = QByteArray(reinterpret_cast<const char *>(h.states.issued[0].data()), 32);
-        QCOMPARE(state,
-                 raw.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+        QCOMPARE(param(params, "state"), std::optional<std::string>(state_fe_url));
+        QCOMPARE(h.http.seen.size(), 0u);
+    }
+
+    // C333-STATE and state §7 step 4: a padded or standard-Base64 variant of the recorded state
+    // matches no attempt: unknown_state, nothing consumed, no exchange, no write. The exact
+    // state then still finds the attempt (step 8: authorization_not_completed, no I/O).
+    void STATE01_encoding_variant_is_mismatch() {
+        Harness h;
+        h.stored_application();
+        h.auth->start();
+        QVERIFY(std::holds_alternative<std::string>(h.auth->begin_authorization(
+            binding(), GrantRole::broadcaster, AuthorizationIntent::link, context())));
+        const std::string padded = std::string(state_fe_url) + "%3D";
+        const std::string standard =
+            "%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B"
+            "%2Fv7%2B%2Fv7%2B%2Fv4";
+        for (const auto &variant : {padded, standard})
+            QVERIFY(refused_with(h.auth->complete_callback({"code=c-1&state=" + variant}),
+                                 Refusal::unknown_state));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QVERIFY(refused_with(
+            h.auth->complete_callback({"error=access_denied&state=" + std::string(state_fe_url)}),
+            Refusal::authorization_not_completed));
         QCOMPARE(h.http.seen.size(), 0u);
     }
 
@@ -178,15 +199,17 @@ class TwitchSetup : public QObject {
         h.stored_application();
         h.auth->start();
         // Consumer-order concatenation is unsorted in both steps, so the sort is pinned too.
+        // chat:read is shared: it appears once, and survives c1's replace because c2 holds it.
         h.auth->register_required_scopes(GrantRole::broadcaster, "c1",
                                          ScopeSet{{"chat:read", "user:read:chat"}});
-        h.auth->register_required_scopes(GrantRole::broadcaster, "c2", ScopeSet{{"bits:read"}});
+        h.auth->register_required_scopes(GrantRole::broadcaster, "c2",
+                                         ScopeSet{{"bits:read", "chat:read"}});
         QCOMPARE(scope_of(h, GrantRole::broadcaster),
                  std::string("bits:read chat:read user:read:chat"));
         h.auth->register_required_scopes(GrantRole::broadcaster, "c1",
                                          ScopeSet{{"moderator:read:chatters"}});
         QCOMPARE(scope_of(h, GrantRole::broadcaster),
-                 std::string("bits:read moderator:read:chatters"));
+                 std::string("bits:read chat:read moderator:read:chatters"));
         QCOMPARE(scope_of(h, GrantRole::bot), std::string(""));
     }
 };

@@ -60,13 +60,14 @@ inline std::optional<std::string> param(const Params &params, std::string_view n
 }
 
 enum class Endpoint { token, validate, revoke, other };
+// The complete parsed path must match (§0 names paths only; the host stays open).
 inline Endpoint endpoint_of(std::string_view url) {
-    url = url.substr(0, url.find('?'));
-    if (url.ends_with("/oauth2/token"))
+    const auto path = QUrl(QString::fromStdString(std::string(url))).path();
+    if (path == QLatin1String("/oauth2/token"))
         return Endpoint::token;
-    if (url.ends_with("/oauth2/validate"))
+    if (path == QLatin1String("/oauth2/validate"))
         return Endpoint::validate;
-    if (url.ends_with("/oauth2/revoke"))
+    if (path == QLatin1String("/oauth2/revoke"))
         return Endpoint::revoke;
     return Endpoint::other;
 }
@@ -108,12 +109,15 @@ struct FakeClock final : Clock {
     std::optional<std::uint64_t> elapsed_ms() override { return elapsed; }
 };
 
+// The first attempt's bytes are 32 x 0xFE, whose standard Base64 and base64url forms differ
+// (state_fe_url below); later attempts count down from 0xFD.
+inline constexpr auto state_fe_url = "_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v4";
 struct FakeStateSource final : StateSource {
-    unsigned char next_fill = 0x01;
+    unsigned char next_fill = 0xFE;
     std::vector<std::array<unsigned char, 32>> issued;
     std::array<unsigned char, 32> next() override {
         std::array<unsigned char, 32> out;
-        out.fill(next_fill++);
+        out.fill(next_fill--);
         issued.push_back(out);
         return out;
     }
@@ -163,6 +167,7 @@ struct FakeStore final : GrantStore {
     FakeAuthority &authority;
     std::map<Slot, Bytes> values;
     std::vector<Staged> staged;
+    int loads = 0;
     // C333-STAGE row: a committed unit whose outcome carries no decision.
     bool drop_decision = false;
     StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
@@ -195,6 +200,7 @@ struct FakeStore final : GrantStore {
         return {s.outcome.result, s.outcome.decision};
     }
     LoadResult load(std::span<const Slot> wanted) override {
+        ++loads;
         std::vector<LoadedSlot> out;
         for (auto slot : wanted) {
             if (auto it = values.find(slot); it != values.end())
