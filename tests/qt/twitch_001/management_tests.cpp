@@ -47,6 +47,16 @@ bool reloads_after(const Harness &h, std::size_t after, Slot slot) {
     }
     return false;
 }
+// The credential in a request header value: after the scheme and one space, up to the end or a
+// delimiter. The header's name and scheme stay open (tolerance); the token is compared whole.
+std::string credential_token(std::string_view value) {
+    const auto space = value.find(' ');
+    if (space == std::string_view::npos)
+        return {};
+    value.remove_prefix(space + 1);
+    const auto end = value.find_first_of(" ,;\t");
+    return std::string(value.substr(0, end));
+}
 // The V11 rewrite of the loaded bot `04`: `03`{refresh_uncertain} at g + 1, identities kept.
 const GrantFields bot_v11{2, 3, 3, 2, "cid-A", "u-200", "botty", "", "", 0, {}};
 // The stored loaded `04` (V10-shaped) bot record, and its V11-shaped rewrite targets.
@@ -365,7 +375,7 @@ class TwitchManagement : public QObject {
             for (auto i = requests; i < h.http.seen.size(); ++i)
                 for (const auto &[name, value] : h.http.seen[i].request.headers)
                     validated = validated || (h.http.seen[i].endpoint == Endpoint::validate &&
-                                              value.find("at-1") != std::string::npos);
+                                              credential_token(value) == "at-1"); // V1087-5
             QVERIFY(validated); // restart validates the landed record's access token
         } else {
             QVERIFY(!h.store.values.contains(Slot::broadcaster));
@@ -382,9 +392,13 @@ class TwitchManagement : public QObject {
         h.auth->start();
         h.auth->maintain();
         QCOMPARE(h.store.staged.size(), 1u);
-        QCOMPARE(h.store.staged[0].outcome.result, StageResult::rolled_back); // the held V11 write
-        QVERIFY(!h.store.staged[0].writes.empty() &&
-                same_grant(h.store.staged[0].writes[0].second, bot_v11)); // (V1087-1)
+        const auto &held = h.store.staged[0]; // the held V11 write, as in EX41 (V1087-1, V1087-6)
+        QCOMPARE(held.outcome.result, StageResult::rolled_back);
+        QCOMPARE(guard_of(held, Slot::bot),
+                 std::optional<std::optional<Bytes>>(grant_bytes(bot_marker)));
+        QCOMPARE(held.writes.size(), 1u);
+        QCOMPARE(held.writes[0].first, Slot::bot);
+        QVERIFY(same_grant(held.writes[0].second, bot_v11));
         h.authority.sessions["S1"].rights.clear();
         const auto requests = h.http.seen.size();
         const int loads = h.store.loads;
