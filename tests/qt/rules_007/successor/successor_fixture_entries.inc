@@ -5,12 +5,17 @@
 // tests/qt/rules_007/CMakeLists.txt sets it only on the rules_007 targets; #943's own list
 // is server_storage_035_fixture's.
 //
-// One entry, fixture vN: the intended RULES-007 schema plus four test-only synthetic owner
-// tables (rule_chain_vn_ddl.hpp). Its version follows L2 (the highest version, v23, plus one).
-// Nothing here is a handwritten seal: the step digest is the shipped migration_content_sha256,
-// the prefix chains the shipped v1-v23 digests, and the limits and allowance follow the §4/§5
-// rules over the shipped compiled v1-v23 manifest. The rules_007 successor test checks the
+// Two entries (K19; revised baseline 776.79, superseding K18's v23 + 1 placement):
+// - v24, `fixture-rates-v24`: a copy of the production RATES-015 entry. Its statement is the
+//   reviewed test literal rates_015::statement; the drift row checks its step digest against
+//   the shipped rates_v24_identity.
+// - v25, fixture vN: the intended RULES-007 schema plus four test-only synthetic owner tables
+//   (rule_chain_vn_ddl.hpp), appended by L2 on v24.
+// Nothing here is a handwritten seal: each step digest is the shipped migration_content_sha256,
+// the prefix chains the shipped v1-v23 digests and the entries, and the limits and allowance
+// follow the §4/§5 rules over the compiled v1-v25 manifest. The rules_007 successor test checks the
 // result against the shipped compile_successor_catalog() and against SQLite's own schema.
+#include "../../rates_015/v24_statement.hpp"
 #include "rule_chain_vn_ddl.hpp"
 
 #include <QCryptographicHash>
@@ -25,12 +30,14 @@ namespace {
 namespace r7 = rules_007_successor;
 
 struct Rules007Fixture {
+    std::vector<std::string_view> rates_statements;
+    std::vector<V23SchemaObject> rates_projection;
     std::vector<std::string_view> statements;
     std::vector<std::string> names; // autoindex names; reserved, so views stay valid
     std::vector<V23SchemaObject> projection;
-    std::string digest_hex;
-    std::string prefix_hex;
-    SuccessorEntry entry{};
+    std::array<std::string, 2> digest_hex;
+    std::array<std::string, 2> prefix_hex;
+    std::array<SuccessorEntry, 2> entries{};
     SuccessorCatalog catalog{};
 };
 
@@ -39,6 +46,27 @@ QString fixture_text(std::string_view value) {
 }
 
 qsizetype fixture_utf8(const QString &value) { return value.toUtf8().size(); }
+
+// The canonical projection order (L4).
+void canonical(std::vector<V23SchemaObject> &projection) {
+    std::ranges::sort(projection, {}, [](const V23SchemaObject &o) {
+        return std::tuple{o.type, o.name, o.table_name, o.sql.has_value(),
+                          o.sql.value_or(std::string_view{})};
+    });
+}
+
+MigrationStep fixture_step(int version, std::string_view id,
+                           const std::vector<std::string_view> &statements,
+                           const std::vector<V23SchemaObject> &projection) {
+    MigrationStep step{version, fixture_text(id), {}, {}};
+    for (const auto sql : statements)
+        step.sql.append(fixture_text(sql));
+    for (const auto &o : projection)
+        step.expected_schema.append({fixture_text(o.type), fixture_text(o.name),
+                                     fixture_text(o.table_name),
+                                     o.sql ? std::optional{fixture_text(*o.sql)} : std::nullopt});
+    return step;
+}
 
 // §4: limits computed from the compiled manifest v1..vN.
 MigrationLimits fixture_limits(const MigrationManifest &manifest) {
@@ -108,14 +136,27 @@ SuccessorAllowance fixture_allowance(const MigrationManifest &manifest, qint32 f
 
 // Fills `f` in place: the entry and the catalog view f's own storage, so `f` never moves.
 void fill_rules_007_fixture(Rules007Fixture &f) {
+    // v24: the sealed v23 projection plus the rate table and its two autoindexes, as SQLite
+    // records them (the leaf's v24_objects shape).
+    const auto base = sqlite_v23_step_data().projection;
+    f.rates_statements = {rates_015::statement};
+    f.rates_projection.assign(base.begin(), base.end());
+    f.rates_projection.push_back(
+        {"table", rates_015::table, rates_015::table, rates_015::statement});
+    f.names.reserve(64);
+    for (int k = 1; k <= 2; ++k) {
+        f.names.push_back("sqlite_autoindex_" + std::string(rates_015::table) + "_" +
+                          std::to_string(k));
+        f.rates_projection.push_back({"index", f.names.back(), rates_015::table, std::nullopt});
+    }
+    canonical(f.rates_projection);
+
     f.statements.assign(r7::vn_statements.begin(), r7::vn_statements.end());
     f.statements.insert(f.statements.end(), r7::synthetic_statements.begin(),
                         r7::synthetic_statements.end());
 
-    // Projection: the sealed v23 projection plus every vN object, in canonical order.
-    const auto base = sqlite_v23_step_data().projection;
-    f.projection.assign(base.begin(), base.end());
-    f.names.reserve(32);
+    // Projection: the full v24 projection plus every vN object, in canonical order.
+    f.projection = f.rates_projection;
     std::size_t table = 0, index = 0;
     for (const auto sql : f.statements) {
         if (sql.starts_with("CREATE TABLE")) {
@@ -131,38 +172,31 @@ void fill_rules_007_fixture(Rules007Fixture &f) {
             f.projection.push_back({"index", i.name, i.table, sql});
         }
     }
-    std::ranges::sort(f.projection, {}, [](const V23SchemaObject &o) {
-        return std::tuple{o.type, o.name, o.table_name, o.sql.has_value(),
-                          o.sql.value_or(std::string_view{})};
-    });
+    canonical(f.projection);
 
-    // L2: the highest version on the list (v23; no production entry in a fixture build) plus one.
+    // L2: v24 after the highest shipped version (v23), then vN at v25 on it.
     const auto &compiled = std::get<CompiledV23>(compiled_v23());
-    const auto version = static_cast<int>(compiled.manifest.steps.size()) + 1;
-    MigrationStep step{version, fixture_text(r7::vn_id), {}, {}};
-    for (const auto sql : f.statements)
-        step.sql.append(fixture_text(sql));
-    for (const auto &o : f.projection)
-        step.expected_schema.append({fixture_text(o.type), fixture_text(o.name),
-                                     fixture_text(o.table_name),
-                                     o.sql ? std::optional{fixture_text(*o.sql)} : std::nullopt});
-
-    const auto digest = migration_content_sha256(step);
+    const auto first_head = static_cast<qint32>(compiled.manifest.steps.size());
+    const std::array steps{
+        fixture_step(first_head + 1, r7::rates_copy_id, f.rates_statements, f.rates_projection),
+        fixture_step(first_head + 2, r7::vn_id, f.statements, f.projection)};
     QCryptographicHash prefix(QCryptographicHash::Sha256);
     for (const auto &hash : compiled.hashes)
         prefix.addData(hash);
-    prefix.addData(digest);
-    f.digest_hex = digest.toHex().toStdString();
-    f.prefix_hex = prefix.result().toHex().toStdString();
-
     auto manifest = compiled.manifest;
-    manifest.steps.append(step);
-    manifest.supported_starting_versions.append(version);
-    const auto first_head = static_cast<qint32>(compiled.manifest.steps.size());
-
-    f.entry = {version, r7::vn_id, f.statements, f.projection, f.digest_hex, f.prefix_hex};
-    f.catalog = {{&f.entry, 1},
-                 {fixture_limits(manifest), fixture_allowance(manifest, first_head)}};
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const auto digest = migration_content_sha256(steps[i]);
+        prefix.addData(digest);
+        f.digest_hex[i] = digest.toHex().toStdString();
+        f.prefix_hex[i] = prefix.result().toHex().toStdString();
+        manifest.steps.append(steps[i]);
+        manifest.supported_starting_versions.append(steps[i].version);
+    }
+    f.entries[0] = {steps[0].version,   r7::rates_copy_id, f.rates_statements,
+                    f.rates_projection, f.digest_hex[0],   f.prefix_hex[0]};
+    f.entries[1] = {steps[1].version, r7::vn_id,       f.statements,
+                    f.projection,     f.digest_hex[1], f.prefix_hex[1]};
+    f.catalog = {f.entries, {fixture_limits(manifest), fixture_allowance(manifest, first_head)}};
 }
 
 const SuccessorCatalog &fixture_successor_catalog() noexcept {

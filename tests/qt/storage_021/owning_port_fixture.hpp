@@ -623,7 +623,8 @@ const PortCase owning_ports[] = {
 };
 
 // V872T-1: the full find of plan P (three legacy revisions) at an exact result-byte budget,
-// so the {23, 24} gate at sqlite_application_plans.cpp:446 is observable. With the gate each
+// so the {23, 24, 25} gate at sqlite_application_plans.cpp:446 is observable (25: the RULES-007
+// head, K19). With the gate each
 // revision row also returns valuation_format, typeof and length: 8 + (8 + 7) + 8 = 31 bytes,
 // 93 for three. The author's replay of the shipped full-find queries over this store with
 // the shipped per-value charge (PR body) gives 7,444 bytes; without the gate 7,351.

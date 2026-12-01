@@ -1,21 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tests-stage placeholder compiled only into the RULES-007 test runner. Every
-// entry answers its typed not_implemented. The implementation stage replaces
-// this file with server/src definitions and removes it from the test target.
-// rule_configuration_document_limit() is API-036's (#944) server/src definition.
+// Test-only placeholders for parts (b) RULES-008 and (c) RULES-009 (776.86, 776.93), compiled
+// only into the RULES-007 test targets. Every entry answers its typed not_implemented. Part (a)'s
+// members (the state, advance and start) are server/src/rule_chain_host.cpp; parts (b) and (c)
+// replace the rest and remove this file. rule_configuration_document_limit() is API-036's (#944).
 #include "fakes.hpp"
 
 #include <subathon/server/testing/rule_chain_state_access.hpp>
 
 namespace subathon::server::rule_chain_state {
-struct RuleChainHost::State {};
-
-RuleChainHost::RuleChainHost(SqliteWriter &, std::string, HostPorts, ChainStoreLimits) {}
-RuleChainHost::~RuleChainHost() = default;
-ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &) {
-    return ChainRefusal::not_implemented;
-}
-ChainRefusal RuleChainHost::start() { return ChainRefusal::not_implemented; }
 Turn RuleChainHost::step() { return {TurnOutcome::stopped, {}, {}}; }
 chain::OwnerSelection RuleChainHost::select(core::ReceiptId) const { return chain::Unavailable{}; }
 std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &) const { return {}; }

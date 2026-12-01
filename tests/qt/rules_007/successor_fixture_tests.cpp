@@ -30,11 +30,12 @@ QString text(std::string_view value) {
 using namespace rules_007;
 
 // Fixture vN as the compiled rules_007 list holds it.
-MigrationStep fixture_vn() {
+MigrationStep fixture_step(qsizetype version) {
     const auto &compiled = sd::compiled_successor_catalog();
     require(std::holds_alternative<sd::CompiledSuccessorCatalog>(compiled), "List compiles");
-    return std::get<sd::CompiledSuccessorCatalog>(compiled).manifest.steps.back();
+    return std::get<sd::CompiledSuccessorCatalog>(compiled).manifest.steps.at(version - 1);
 }
+MigrationStep fixture_vn() { return fixture_step(25); }
 
 qint64 head(Scenario &s) { return s.scalar("SELECT max(version) FROM subathon_migration_history"); }
 
@@ -46,27 +47,50 @@ void at_vn(Scenario &s) {
     if (head(s) == 23)
         require(s.successor.advance(*s.writer, {}) == ChainRefusal::none,
                 "The fake's L2 advance from v23 succeeds");
-    require(head(s) == 24, "The store is at fixture vN (head 24) with the writer reopened");
+    require(head(s) == 25, "The store is at fixture vN (head 25) with the writer reopened");
 }
 
 class Rules007SuccessorFixture : public QObject {
     Q_OBJECT
   private slots:
-    // L2 and L1: one entry at the highest version (v23) plus one, under the reserved prefix,
-    // accepted by the shipped literal check of the fixture build.
-    void listIsOneFixtureEntryAfterV23() {
+    // K19 (revised baseline 776.79): the rates copy at v24, then vN at v25 by L2, both under the
+    // reserved prefix, accepted by the shipped literal check of the fixture build.
+    void listIsRatesCopyThenVn() {
         const auto &list = sd::sqlite_successor_catalog();
-        QCOMPARE(list.entries.size(), std::size_t{1});
-        const auto &entry = list.entries.front();
-        QCOMPARE(entry.version, sd::sqlite_v23_step_data().version + 1);
-        QVERIFY(entry.id == r7::vn_id && entry.id.starts_with("fixture-"));
+        QCOMPARE(list.entries.size(), std::size_t{2});
+        QCOMPARE(list.entries[0].version, sd::sqlite_v23_step_data().version + 1);
+        QVERIFY(list.entries[0].id == r7::rates_copy_id);
+        QCOMPARE(list.entries[1].version, sd::sqlite_v23_step_data().version + 2);
+        QVERIFY(list.entries[1].id == r7::vn_id && list.entries[1].id.starts_with("fixture-"));
         QVERIFY(sd::check_successor_literals(list));
+    }
+    // K19 drift row (V776K-1): the v24 copy under the shipped rates ID, with its full projection,
+    // has the shipped rates v24 step digest, so its statement and projection equal the
+    // production entry byte for byte.
+    void ratesCopyMatchesShippedRatesV24() {
+        auto step = fixture_step(24);
+        QCOMPARE(step.expected_schema.size(), qsizetype{297});
+        step.id = text(sd::rates_v24_identity.id);
+        QCOMPARE(subathon::server::migration_content_sha256(step).toHex(),
+                 QByteArray(sd::rates_v24_identity.step_sha256_hex.data(), 64));
+    }
+    // K19 drift row (776.84, 776.87, 776.89): the production-side fixture vN identity constant
+    // equals the compiled fixture vN entry: version, ID, and the .toHex() of the step digest
+    // derived in code. Red while the constant is the tests-stage stub.
+    void fixtureVnIdentityConstantMatchesDerivedSeal() {
+        const auto &identity = sd::rules007_fixture_vn_identity;
+        const auto vn = fixture_vn();
+        QCOMPARE(identity.version, vn.version);
+        QCOMPARE(text(identity.id), vn.id);
+        QCOMPARE(
+            QByteArray(identity.step_sha256_hex.data(), qsizetype(identity.step_sha256_hex.size())),
+            subathon::server::migration_content_sha256(vn).toHex());
     }
     // The drift gate's reference: the intended RULES-007 statements come first, then the four
     // synthetic owner tables, and nothing else.
     void statementsAreVnThenSyntheticOwners() {
-        QCOMPARE(sd::sqlite_successor_catalog().entries.size(), std::size_t{1});
-        const auto statements = sd::sqlite_successor_catalog().entries.front().statements;
+        QCOMPARE(sd::sqlite_successor_catalog().entries.size(), std::size_t{2});
+        const auto statements = sd::sqlite_successor_catalog().entries.back().statements;
         QCOMPARE(statements.size(), r7::vn_statements.size() + r7::synthetic_statements.size());
         QVERIFY(std::ranges::equal(statements.first(r7::vn_statements.size()), r7::vn_statements));
         QVERIFY(std::ranges::equal(statements.last(r7::synthetic_statements.size()),
@@ -78,15 +102,24 @@ class Rules007SuccessorFixture : public QObject {
         QVERIFY2(std::holds_alternative<sd::CompiledSuccessorCatalog>(compiled),
                  "compile_successor_catalog refused the rules_007 fixture list");
         const auto &manifest = std::get<sd::CompiledSuccessorCatalog>(compiled).manifest;
-        QCOMPARE(manifest.steps.size(), qsizetype{24});
+        QCOMPARE(manifest.steps.size(), qsizetype{25});
         QCOMPARE(manifest.steps.back().id, text(r7::vn_id));
     }
-    // The projection beyond v23 is exactly what SQLite records for the vN statements.
+    // Each entry's projection beyond its predecessor's is exactly what SQLite records for that
+    // entry's statements (I776K-11 for the v24 copy).
+    void projectionMatchesSqliteSchema_data() {
+        QTest::addColumn<int>("entry");
+        QTest::newRow("v24 rates copy") << 0;
+        QTest::newRow("v25 vN") << 1;
+    }
     void projectionMatchesSqliteSchema() {
-        QCOMPARE(sd::sqlite_successor_catalog().entries.size(), std::size_t{1});
+        QFETCH(int, entry);
+        const auto &entries = sd::sqlite_successor_catalog().entries;
+        QCOMPARE(entries.size(), std::size_t{2});
         std::vector<Object> expected;
-        const auto base = sd::sqlite_v23_step_data().projection;
-        for (const auto &o : sd::sqlite_successor_catalog().entries.front().projection) {
+        const auto base =
+            entry == 0 ? sd::sqlite_v23_step_data().projection : entries[0].projection;
+        for (const auto &o : entries[std::size_t(entry)].projection) {
             const bool in_base = std::ranges::any_of(base, [&](const sd::V23SchemaObject &b) {
                 return b.type == o.type && b.name == o.name && b.table_name == o.table_name &&
                        b.sql == o.sql;
@@ -101,7 +134,7 @@ class Rules007SuccessorFixture : public QObject {
             db.setDatabaseName(":memory:");
             QVERIFY(db.open());
             QSqlQuery query(db);
-            for (const auto sql : sd::sqlite_successor_catalog().entries.front().statements)
+            for (const auto sql : entries[std::size_t(entry)].statements)
                 QVERIFY2(query.exec(text(sql)), qPrintable(query.lastError().text()));
             QVERIFY(query.exec("SELECT type,name,tbl_name,sql FROM sqlite_schema"));
             while (query.next())
@@ -116,11 +149,11 @@ class Rules007SuccessorFixture : public QObject {
         QVERIFY(actual == expected);
     }
     // L2 advance from the v23 base, and the owner's reopen through the hook vn() wires.
-    void advanceReachesV24AndReopens() {
+    void advanceReachesV25AndReopens() {
         Scenario s;
         QCOMPARE(head(s), qint64(23));
         at_vn(s);
-        QCOMPARE(head(s), qint64(24));
+        QCOMPARE(head(s), qint64(25));
     }
     // 776.64: staged groups get complete seed rows that satisfy every FK, and reset() by
     // milestone marks only that milestone's group.
@@ -155,7 +188,7 @@ class Rules007SuccessorFixture : public QObject {
         Scenario s;
         at_vn(s);
         const auto vn = fixture_vn();
-        QCOMPARE(vn.version, 24);
+        QCOMPARE(vn.version, 25);
         const auto copy = [&](const char *suffix) {
             const auto path = s.path() + suffix;
             s.copy_store(s.path(), path);

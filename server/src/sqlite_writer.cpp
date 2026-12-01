@@ -1484,6 +1484,15 @@ bool detail::CatalogWriterAccess::verified_v24(const SqliteWorkSession &session)
                           rates_v24_identity);
 }
 
+// RULES-007 (K19, 776.84): the verified head's list entry carries the ID and step digest of the
+// production v25 entry or of the rules_007 fixture vN; the fixture identity can never match in a
+// production build (K14, E36).
+bool detail::CatalogWriterAccess::verified_rules007(const SqliteWorkSession &session) {
+    const auto head = live_work_state(session.state_)->verified_catalog_head();
+    return verified_entry(head, rules007_v25_identity) ||
+           verified_entry(head, rules007_fixture_vn_identity);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

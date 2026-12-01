@@ -1192,58 +1192,69 @@ bool readback_matches(const Work &work, const Publication &readback) {
 
 } // namespace
 
+namespace {
+
+// finish_unit's decision on `chain` and its current `work`. finish_unit runs it on the live
+// state; prepare_unit runs it on copies, so both return the same result (RULES-007 §5).
+UnitResult finish(Context &chain, Work &work, const std::optional<RuleStagedPass> &staged,
+                  RuleCompletion completion) {
+    if (work.finished)
+        return work.block ? held(*work.block) : UnitResult{Conflict{}};
+
+    work.finished = true;
+    const bool uncertain = completion == RuleCompletion::outcome_unknown ||
+                           completion == RuleCompletion::abnormal_completion;
+    if (!work.block &&
+        (completion == RuleCompletion::rolled_back || (work.rollback_only && !uncertain)))
+        return rollback(chain);
+    if (work.rollback_only && uncertain && !work.block)
+        return block(work, BlockReason::unresolved);
+    // Preflight the report before copying it. Contested reservations stay
+    // held even if its report cannot be retained within the available space.
+    if (staged && work.capture) {
+        auto space = growth(chain, work);
+        if (!space || !space->payloads(*staged)) {
+            if (work.block || uncertain)
+                return block(work, work.block.value_or(BlockReason::unresolved));
+            return rollback(chain);
+        }
+        work.draft.pass = publish_rule_pass(*staged, RuleCompletion::committed);
+    }
+    if (work.block)
+        return held(*work.block);
+    if (work.awaiting_named)
+        return block(work, BlockReason::unresolved);
+    if (work.capture.has_value() != work.draft.pass.has_value() || (!work.capture && staged))
+        return block(work, BlockReason::conflict);
+    if (work.capture &&
+        !valid_pass(work.draft, *work.capture, work.selected, current_cutoff(chain, work)))
+        return block(work, BlockReason::conflict);
+    if (uncertain)
+        return block(work, BlockReason::unresolved);
+    if (completion != RuleCompletion::committed)
+        return block(work, BlockReason::conflict);
+
+    const auto other = other_use(chain);
+    auto space = capacity(chain.runtime, other, chain.pending + work.draft.children.size());
+    if (!space || !space->take(chain.retained_bytes))
+        return rollback(chain);
+    const auto before = space->remaining();
+    if (!space->entry(work.draft) || !space->take(work.child_capture_bytes) ||
+        (work.draft.cutoff && !space->payloads(*work.draft.cutoff)) ||
+        !std::ranges::all_of(work.draft.children,
+                             [&](const AdmittedEvent &event) { return space->entry(event); }))
+        return rollback(chain);
+    return commit(chain, work, before - space->remaining());
+}
+
+} // namespace
+
 UnitResult finish_unit(Unit &&unit, const std::optional<RuleStagedPass> &staged,
                        RuleCompletion completion) try {
     const auto [chain, work] = ChainOperations::lock(unit);
     if (!chain || !work)
         return Conflict{};
-    if (work->finished)
-        return work->block ? held(*work->block) : UnitResult{Conflict{}};
-
-    work->finished = true;
-    const bool uncertain = completion == RuleCompletion::outcome_unknown ||
-                           completion == RuleCompletion::abnormal_completion;
-    if (!work->block &&
-        (completion == RuleCompletion::rolled_back || (work->rollback_only && !uncertain)))
-        return rollback(*chain);
-    if (work->rollback_only && uncertain && !work->block)
-        return block(*work, BlockReason::unresolved);
-    // Preflight the report before copying it. Contested reservations stay
-    // held even if its report cannot be retained within the available space.
-    if (staged && work->capture) {
-        auto space = growth(*chain, *work);
-        if (!space || !space->payloads(*staged)) {
-            if (work->block || uncertain)
-                return block(*work, work->block.value_or(BlockReason::unresolved));
-            return rollback(*chain);
-        }
-        work->draft.pass = publish_rule_pass(*staged, RuleCompletion::committed);
-    }
-    if (work->block)
-        return held(*work->block);
-    if (work->awaiting_named)
-        return block(*work, BlockReason::unresolved);
-    if (work->capture.has_value() != work->draft.pass.has_value() || (!work->capture && staged))
-        return block(*work, BlockReason::conflict);
-    if (work->capture &&
-        !valid_pass(work->draft, *work->capture, work->selected, current_cutoff(*chain, *work)))
-        return block(*work, BlockReason::conflict);
-    if (uncertain)
-        return block(*work, BlockReason::unresolved);
-    if (completion != RuleCompletion::committed)
-        return block(*work, BlockReason::conflict);
-
-    const auto other = other_use(*chain);
-    auto space = capacity(chain->runtime, other, chain->pending + work->draft.children.size());
-    if (!space || !space->take(chain->retained_bytes))
-        return rollback(*chain);
-    const auto before = space->remaining();
-    if (!space->entry(work->draft) || !space->take(work->child_capture_bytes) ||
-        (work->draft.cutoff && !space->payloads(*work->draft.cutoff)) ||
-        !std::ranges::all_of(work->draft.children,
-                             [&](const AdmittedEvent &event) { return space->entry(event); }))
-        return rollback(*chain);
-    return commit(*chain, *work, before - space->remaining());
+    return finish(*chain, *work, staged, completion);
 } catch (...) {
     const auto [chain, work] = ChainOperations::lock(unit);
     if (work && !work->block)
@@ -1298,6 +1309,17 @@ UnitResult reconcile_unit(Chain &handle, const std::string &unit, const UnitRead
     chain.pending = pending;
     chain.current.reset();
     return result;
+}
+
+UnitResult prepare_unit(const Unit &unit, const std::optional<RuleStagedPass> &staged) {
+    const auto [chain, work] = ChainOperations::lock(unit);
+    if (!chain || !work)
+        return Conflict{};
+    // The same decision on copies of the chain and its work: nothing live is mutated.
+    Context context = *chain;
+    auto copy = std::make_shared<Work>(*work);
+    context.current = copy;
+    return finish(context, *copy, staged, RuleCompletion::committed);
 }
 
 } // namespace subathon::core::rule_chain
