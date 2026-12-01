@@ -12,7 +12,7 @@ depends on #1023 for its native changes.
 
 Base main `963e48ae`. Filed under advisor 159.5 (I159C-3, I159C-5) for
 [ws.v1](https://github.com/Kernol12/subathon-bot-ai/pull/1019) preconditions H1–H7;
-revision 2 applies advisor 1020.1–1020.3. Document proposal: no header, test or code.
+r6 continues in [part 2](api-host-lifecycle-v1-corrections-2.md) (§1.11–§1.18).
 
 ### 1.1 Compatibility
 
@@ -20,7 +20,8 @@ Correction 1 is opt-in per transport connection. A peer that IO never marks orde
 (§1.2) is an **unordered** peer and keeps every v1 promise unchanged: `connected`,
 `try_submit`, `disconnected`, `CommandHandle`, `ResponseLease`, `Transport::handoff`,
 `Limits`, the §4 numbers, the §5 stop order and examples HL01–HL17. No v1 caller
-observes a new refusal, charge, callback, order or Close. Ordered peers inherit all
+observes a new refusal kind, callback, order or Close; pushes add shared-pool
+occupancy (§1.11). Ordered peers inherit all
 base rules except where a quoted sentence below is amended for them. New dispatcher
 callbacks have no-op defaults, so existing dispatchers compile and behave unchanged.
 
@@ -49,8 +50,7 @@ IO may mark a live peer ordered once, on its IO owner, before that peer's first
 `wrong_thread` off the owner, `disconnected` for a closed peer, `invalid_completion`
 after a submission or a second mark, `stopping` after the stop fence, and
 `unavailable` without the startup ordered Close (§1.8), and `resource_limit` if its
-diagnostic reserve cannot be reserved. A refused mark leaves the peer unordered; IO
-then closes it rather than serve ordered traffic.
+diagnostic reserve cannot be reserved. Refusal order and effects: §1.12.
 
 Each ordered peer owns, from the mark until its owner cleanup: one output FIFO
 (§1.4), one admission fence (§1.6), at most one armed wake (§1.7), one host-issued
@@ -96,14 +96,14 @@ the queue. Success means the lease is in the FIFO, not that IO admitted it.
 Each ordered peer has exactly one FIFO from Qt to its IO owner. Qt appends, in its
 own call order, both push leases and that peer's correlated reply leases at their
 handoff point; nothing else reorders them. IO consumes only the head: it rechecks
-expiry and the fence (§1.6), then calls native `try_send` inside one fence section.
+expiry and the fence (§1.6), then makes the admission-only native step (§1.14).
 The FIFO order is the order of native admission and therefore of wire output under
 the native profile.
 
 **No gap.** If the head is refused (handoff deadline reached, elapsed failure,
 revoked, native `try_send` refused), IO latches cause `missed`, admits nothing later
-and discards the rest. A native refusal caused by a received peer Close or a closed
-transport instead discards silently, without `missed`; `disconnected` follows. A lease refused by an already latched fence is discarded
+and discards the rest. A valid peer Close latches `transport` first (§1.13). A
+lease refused by an already latched fence is discarded
 silently, also with its IO callback in flight. Every discard releases its charges
 exactly once.
 
@@ -148,13 +148,13 @@ Each ordered peer has one fence shared by Qt and its IO owner. It holds a latch
 (cause, optional Close body, optional diagnostic) and an optional cutoff D in the
 base elapsed domain. Every change and every IO admission decision happens in one
 short, mutually exclusive section that allocates nothing and never waits on the
-network or SQL; IO calls at most one nonblocking native `try_send` inside it. Each
+network or SQL; IO makes at most one admission-only native step (§1.14) in it. Each
 side may wait only for the other side's such section, never for its turn or work.
 
 - **Latch.** The first cause wins; later causes add nothing. Causes, ranked when
   one section presents several: `transport`, `stop`, `requested`, `missed`. IO sets
-  `transport` only through the base `disconnected` call, exactly once per peer;
-  that call keeps its base effects. IO also sets `missed` (§1.4).
+  `transport` once, at the first of a valid peer Close, a transport failure or the
+  base `disconnected` call (§1.13). IO also sets `missed` (§1.4).
 - **Cutoff.** D only moves earlier (min). D alone does not latch.
 - **Admission.** IO admits a head lease only if the latch is open and its sampled
   `now < D` (equality refuses). Otherwise it is discarded as in §1.4; with the
@@ -162,7 +162,7 @@ side may wait only for the other side's such section, never for its turn or work
 - **Diagnostic.** Before D, on its first turn after a `requested` latch with a
   diagnostic, IO tries once to admit the diagnostic ahead of that cause's Close. A
   refusal drops it silently, latches no `missed`, and the Close is still sent. At or
-  after D it is discarded under §1.9. At stop it is discarded untried (§1.8).
+  after D it is discarded under §1.9. Its race with stop follows §1.15.
 - **Wake.** A latch or cutoff set by Qt wakes the peer's IO owner; a latch set by IO
   posts a Qt wake. On IO's first turn after the wake IO discards every unadmitted
   lease and starts the native Close for the cause: `requested` uses its body; `stop`
@@ -173,14 +173,13 @@ side may wait only for the other side's such section, never for its turn or work
 - **Qt side.** Qt reads the latch inside the same section in which it decides entry
   of a command or wake command of that peer; with the latch set it cancels without
   entry. A latch cancels the peer's not-entered commands and its wake, and leads to
-  the close notice (§1.3). After a latch, `push` and `arm_wake` refuse `disconnected`;
-  `fence` still moves D earlier until the close notice. After the close notice, all
-  three refuse `disconnected`.
+  the close notice (§1.3). After a latch, `push` and `arm_wake` refuse (order:
+  §1.12); `fence` still moves D earlier until owner cleanup (§1.16).
 
 `ConnectionRef::fence(close, cutoff_ms, diagnostic)` on Qt, each part optional, is
 the one Qt operation that latches `requested` and sets D, both in one section. D is
-the sampled elapsed instant plus `cutoff_ms`. A Close is valid when its code is in
-the native accepted set and its reason has at most 123 bytes; a diagnostic needs a
+the sampled elapsed instant plus `cutoff_ms`. A Close is valid under the native
+server Close predicate (§1.12); a diagnostic needs a
 Close and at most 2048 bytes, and is copied into the peer's reserve (§1.5).
 
 | Result | When | Effect |
@@ -190,9 +189,9 @@ Close and at most 2048 bytes, and is copied into the peer's reserve (§1.5).
 | `wrong_thread` | Off the Qt owner | none; no host access |
 | `invalid_options` | Invalid Close, diagnostic without Close, or nothing given | none |
 | `resource_limit` | Diagnostic over 2048 bytes | none |
-| `elapsed_unavailable` | D cannot be sampled or represented; Close given, latch open | Latch `requested` with its body, no diagnostic, no D; IO starts the latched Close on its first turn after the wake; if IO itself cannot obtain time, it force-closes (base §4) |
-| `elapsed_unavailable` | D cannot be sampled or represented; no Close, or latch set | Latch `missed` if open (first cause wins); no D; base §4 tear-down |
-| `disconnected` | After the close notice or owner cleanup | none (inert) |
+| `elapsed_unavailable` | D cannot be sampled or represented; Close given, latch open | Latch `requested` with its body, no diagnostic; existing D unchanged; IO starts the latched Close on its first turn after the wake; if IO itself cannot obtain time, it force-closes (base §4) |
+| `elapsed_unavailable` | D cannot be sampled or represented; no Close, or latch set | Latch `missed` if open (first cause wins); existing D unchanged; base §4 tear-down |
+| `disconnected` | After owner cleanup (§1.16) | none (inert) |
 
 The host never judges content: which commit, session or permission change calls
 `fence`, with which code, is the consumer's (ws.v1 §5).
@@ -201,7 +200,7 @@ The host never judges content: which commit, session or permission change calls
 
 `ConnectionRef::arm_wake(milliseconds)` on Qt arms that peer's single wake at the
 sampled elapsed instant plus the duration, with checked arithmetic. Arming again
-replaces it; latch, close notice and stop cancel it. There is no disarm. It refuses
+replaces it until it is stamped (§1.12); latch, close notice and stop cancel it. There is no disarm. It refuses
 `wrong_thread` with no host access, and `disconnected` once latched or closed, with
 nothing changed. If the instant cannot be sampled or the deadline represented, it
 refuses `elapsed_unavailable`, cancels any previous wake and latches `missed`
@@ -255,8 +254,7 @@ loop. At or after D, on that check or that wake, IO:
 - tears the connection down abortively if a frame was only partly handed to the
   kernel: on the loop thread, `SO_LINGER {l_onoff=1, l_linger=0}` on the fd the
   native transport retained from its last `read`/`write` (invalid after `closed()`),
-  then its single close path, `forceClose` → `closeNativeProfile`, never a second
-  `::close()`. This resets the connection and discards unsent bytes in its kernel
+  then its single close path (§1.17), never a second `::close()`. This resets the connection and discards unsent bytes in its kernel
   send queue (1020.4). The native transport owns this step.
 
 **Limitation.** Except under that abortive teardown, bytes the kernel accepted
@@ -283,13 +281,13 @@ names above are contract names, not reviewed signatures. Shipped code at
 `963e48ae` misses Correction 1 in seven places, all implementation work:
 
 1. the per-peer mailbox is consumed in slot order, not FIFO (§1.4);
-2. `handoff_peer` drops a lease when no slot is free (§1.4, §1.5);
+2. `handoff_peer` drops a lease when no slot is free (as corrected in §1.18);
 3. `ready` keeps admitting after a refused `try_send` (§1.4 no gap);
 4. IO's close path carries no Close body, where §1.6 needs native `start_close`
    with the cause's body;
 5. native output is binary with a 1-byte correlation prefix and closes the peer
    otherwise, so an uncorrelated push lease closes it; ingress is binary only;
-6. command entry selects by id across all peers, where §1.3 needs per-peer order;
+6. ordered-peer refusal latch missing (as corrected in §1.18);
 7. no native socket sets `SO_LINGER`; the forced close (`forceClose`) is not abortive.
 
 Item 7 is the native transport's, with #1023. API-040 owns items 1–4 and 6 and
