@@ -95,11 +95,42 @@ intake::Item history_item() {
     return input;
 }
 
-QVariant entry_contribution(Fixture &f, const QByteArray &key) {
+// The retained intake entry of a key: its attempt locator, settlement phase and contribution.
+struct Retained {
+    intake::AttemptLocator attempt;
+    qint64 phase;
+    std::optional<core::ContributionId> contribution;
+};
+Retained retained(Fixture &f, const QByteArray &key) {
+    const auto rows = f.store.db.rows("SELECT receipt_id,attempt_ordinal,phase,contribution_id "
+                                      "FROM main.subathon_intake_entries WHERE intake_ref=?",
+                                      {key});
+    require(rows.size() == 1 && !rows.front()[0].isNull(),
+            "The item has exactly one retained intake entry with its attempt");
+    const auto be64 = [](const QVariant &value) {
+        return qFromBigEndian<quint64>(value.toByteArray().constData());
+    };
+    const auto &row = rows.front();
+    return {{{be64(row[0])}, row[1].toLongLong()},
+            row[2].toLongLong(),
+            row[3].isNull() ? std::nullopt : std::optional{core::ContributionId{be64(row[3])}}};
+}
+
+// V1085-2: an observed-only (audit) settlement is a finished entry without a contribution.
+// Phase 2 with no CID is the reviewed STORAGE-026 encoding of that terminal disposition
+// (frozen precedent phase_tests.cpp:262-268); an unfinished entry (phase below 2) fails.
+void settled_observed_only(Fixture &f, const QByteArray &key, const char *message) {
+    const auto entry = retained(f, key);
+    require(entry.phase == 2 && !entry.contribution, message);
+}
+
+qint64 arrival_of(Fixture &f, const intake::AttemptLocator &attempt) {
     const auto rows = f.store.db.rows(
-        "SELECT contribution_id FROM main.subathon_intake_entries WHERE intake_ref=?", {key});
-    require(rows.size() == 1, "The item has exactly one retained intake entry");
-    return rows.front().front();
+        "SELECT server_timestamp_utc_ms FROM main.subathon_receipt_attempts "
+        "WHERE receipt_id=? AND ordinal=?",
+        {blob8(attempt.receipt.value), attempt.ordinal});
+    require(rows.size() == 1, "The retained attempt exists");
+    return rows.front().front().toLongLong();
 }
 } // namespace
 
@@ -204,9 +235,9 @@ class Api006DisjointnessTests final : public QObject {
             auto page = catch_up(f);
             f.slot_overlap = intake::Overlap::unresolved;
             page.items = {history_item()};
-            (void)f.submit(page, live_source(f));
-            require(entry_contribution(f, "H").isNull() && contributions(f) == 0,
-                    "D7: the unresolved slot is retained audit only, with no contribution");
+            (void)f.submit(page, live_source(f)); // the page status stays unconstrained
+            settled_observed_only(f, "H", "D7: the unresolved slot settles audit only");
+            require(contributions(f) == 0, "D7: no contribution");
             require(f.disjointness_calls == 0, "D7: the live hook is not consulted");
         });
     }
@@ -221,7 +252,7 @@ class Api006DisjointnessTests final : public QObject {
             page.items = {history_item()};
             expect(f.submit(page, live_source(f)), S::committed,
                    "D8: the qualified disjoint member slot is admitted");
-            require(!entry_contribution(f, "H").isNull() && contributions(f) == 1,
+            require(retained(f, "H").contribution && contributions(f) == 1,
                     "D8: the admitted slot creates its contribution");
             require(f.disjointness_calls == 0, "D8: the live hook is not consulted");
         });
@@ -238,27 +269,23 @@ class Api006DisjointnessTests final : public QObject {
             configure(f);
             const auto input = live(f, "L", "proved-partition");
             expect(f.submit(input, live_source(f)), S::committed, "D9: D4 admits under r1");
+            // V1085-1: the original locator and contribution, captured under r1.
+            const auto original = retained(f, input.key);
+            require(original.contribution.has_value(), "D9: the r1 admission has a contribution");
             move_to(f, "r2");
             const auto calls = f.disjointness_calls;
-            expect(f.submit(input, live_source(f)), S::exact_replay,
+            const auto retry = f.submit(input, live_source(f));
+            expect(retry, S::exact_replay,
                    "D9: the exact retry under r2 replays the retained admission");
-            const auto retained = f.store.db.rows(
-                "SELECT receipt_id,attempt_ordinal,contribution_id "
-                "FROM main.subathon_intake_entries WHERE intake_ref=?",
-                {input.key});
-            require(retained.size() == 1 && !retained.front()[2].isNull(),
-                    "D9: the key keeps its admitted entry and contribution");
-            const auto be64 = [](const QVariant &value) {
-                return qFromBigEndian<quint64>(value.toByteArray().constData());
-            };
+            require(retry.attempt == original.attempt &&
+                        retry.contribution == original.contribution,
+                    "D9: the retry returns the original locator and contribution");
             const auto closure = Fixture::result(
                 f.phase(input.key, intake::Phase::reconcile, {}, {}, {}, live_source(f)),
                 S::exact_replay, "D9: reconcile replays the key under the current fence");
-            require(closure.attempt ==
-                            intake::AttemptLocator{{be64(retained.front()[0])},
-                                                   retained.front()[1].toLongLong()} &&
-                        closure.contribution == core::ContributionId{be64(retained.front()[2])},
-                    "D9: reconcile returns the retained locator and contribution");
+            require(closure.attempt == original.attempt &&
+                        closure.contribution == original.contribution,
+                    "D9: reconcile returns the original locator and contribution");
             require(contributions(f) == 1 && f.disjointness_calls == calls,
                     "D9: still one contribution, and the validator is not called again");
         });
@@ -292,18 +319,23 @@ class Api006DisjointnessTests final : public QObject {
             configure(f);
             auto input = live(f, "L", "proved-partition");
             expect(f.submit(input, live_source(f)), S::committed, "D10: D4 admits under r1");
+            // V1085-3: the original attempt, identified by its retained locator.
+            const auto original = retained(f, input.key).attempt;
+            const auto arrival = arrival_of(f, original);
             move_to(f, "r2");
             input.key = "repeat";
             f.arrival = 9000;
             expect(f.submit(input, live_source(f)), S::exact_replay,
                    "D10: the same receipt under a new key replays");
-            require(contributions(f) == 1 && entry_contribution(f, "repeat").isNull(),
-                    "D10: the new attempt settles observed only; one contribution");
-            require(f.store.db.rows("SELECT count(*),min(server_timestamp_utc_ms) "
-                                    "FROM main.subathon_receipt_attempts") == SqlRows{{2, 8000}} &&
+            settled_observed_only(f, "repeat", "D10: the new attempt settles observed only");
+            require(contributions(f) == 1, "D10: still exactly one contribution");
+            require(retained(f, "L").attempt == original &&
+                        arrival_of(f, original) == arrival &&
+                        f.store.db.rows("SELECT count(*) FROM main.subathon_receipt_attempts") ==
+                            SqlRows{{2}} &&
                         f.store.db.rows("SELECT count(*) FROM main.subathon_receipts") ==
                             SqlRows{{1}},
-                    "D10: one receipt keeps its original arrival beside the new attempt");
+                    "D10: one receipt keeps its original attempt and arrival beside the new one");
         });
     }
 
@@ -322,10 +354,11 @@ class Api006DisjointnessTests final : public QObject {
             f.arrival = 9000;
             expect(f.submit(input, live_source(f)), S::exact_replay,
                    "D11: the same receipt under a new key replays");
-            require(contributions(f) == 0 && entry_contribution(f, "repeat").isNull() &&
+            settled_observed_only(f, "repeat", "D11: the new attempt settles observed only");
+            require(contributions(f) == 0 &&
                         f.store.db.rows("SELECT count(*) FROM main.subathon_receipts") ==
                             SqlRows{{1}},
-                    "D11: the new attempt settles observed only; no candidate exists");
+                    "D11: no candidate exists");
         });
     }
 };
