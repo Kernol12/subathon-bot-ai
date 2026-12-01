@@ -263,7 +263,9 @@ class Api040FenceTests final : public QObject {
             ORig r;
             auto [p, ref] = ordered(r);
             latch_missed(r, p, ref);
+            const unsigned woken = r.wakes;
             success(ref.fence(c4401, 1000, bytes("E")), "Admitted on a latched peer");
+            require_woken(r, woken, "A cutoff on a latched peer wakes IO");
             const auto s = r.step(p);
             require(s.kind == Kind::closed && s.cause == host::LatchCause::missed &&
                         s.cutoff == t + 1000 * ms,
@@ -312,8 +314,10 @@ class Api040FenceTests final : public QObject {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.fence(std::nullopt, 3000, std::nullopt), "Existing D = t+3000");
+            const unsigned woken = r.wakes;
             failure(qt_without_time(r, [&] { return ref.fence(c4401, 1000, bytes("E")); }),
                     host::Failure::elapsed_unavailable, "Qt cannot sample");
+            require_woken(r, woken, "The requested latch wakes IO");
             const auto s = r.step(p);
             require_requested(s, c4401, "First turn: requested 4401, not missed; Close starts");
             require(s.cutoff == t + 3000 * ms, "Existing D survives");
@@ -326,11 +330,13 @@ class Api040FenceTests final : public QObject {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.fence(std::nullopt, 2000, std::nullopt), "Existing D = t+2000");
+            const unsigned woken = r.wakes;
             failure(qt_without_time(r, [&] { return ref.fence(std::nullopt, 1000, std::nullopt); }),
                     host::Failure::elapsed_unavailable, "Qt cannot sample");
-            const auto steps = until_close(r, p);
-            require_missed(steps, "missed latches");
-            require(steps.back().cutoff == t + 2000 * ms, "Existing D survives");
+            require_woken(r, woken, "The missed latch wakes IO");
+            const auto first = r.step(p); // IO's first turn after the wake
+            require_missed({first}, "First turn: missed and the ordered Close 4500");
+            require(first.cutoff == t + 2000 * ms, "Existing D survives");
             r.stop();
         });
     }
@@ -357,7 +363,9 @@ class Api040FenceTests final : public QObject {
             require(r.script->closed == 0, "Before the close notice");
             failure(ref.push(reply("N")), host::Failure::disconnected, "push on a latched peer");
             failure(ref.arm_wake(1000), host::Failure::disconnected, "arm_wake on a latched peer");
+            const unsigned woken = r.wakes;
             success(ref.fence(std::nullopt, 1000, std::nullopt), "fence still sets D");
+            require_woken(r, woken, "A cutoff on a latched peer wakes IO");
             const auto s = r.step(p);
             require(s.kind == Kind::closed && s.cause == host::LatchCause::missed &&
                         s.cutoff == t + 1000 * ms,
@@ -402,12 +410,21 @@ class Api040FenceTests final : public QObject {
             auto [p, ref] = ordered(r);
             if (latched)
                 latch_missed(r, p, ref);
-            const host::CloseFrame invalid[] = {{1010, "x"}, {4000, "\xff"},    {1005, "x"},
-                                                {1004, "x"}, {1006, "x"},       {1015, "x"},
-                                                {5000, "x"}, {4000, "\xe2\x82"}};
+            const host::CloseFrame invalid[] = {{1010, "x"},
+                                                {4000, "\xff"},
+                                                {1005, "x"},
+                                                {1004, "x"},
+                                                {1006, "x"},
+                                                {1015, "x"},
+                                                {5000, "x"},
+                                                {4000, "\xe2\x82"},
+                                                {999, "x"},
+                                                {0, "x"},
+                                                {4000, "\xed\xa0\x80"},
+                                                {4000, "\xc0\xaf"}};
             for (const auto &c : invalid)
                 failure(ref.fence(c, 1000, std::nullopt), host::Failure::invalid_options,
-                        "Invalid Close: 1004-1006, 1010, 1015, 5000 or bad UTF-8");
+                        "Invalid Close: 0, 999, 1004-1006, 1010, 1015, 5000 or bad UTF-8");
             const host::CloseFrame valid[] = {
                 {std::nullopt, ""}, {1000, "x"}, {1003, "x"}, {1007, "x"},
                 {1014, "x"},        {3000, "x"}, {4999, "x"}, {4000, std::string(123, 'r')}};
