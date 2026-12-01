@@ -356,7 +356,11 @@ void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
 void RulesChainState::c21eIntakeRetryOnInternalReceiptRefused() {
     Scenario s;
     CHAIN_OK(s.vn());
-    const auto input = Scenario::receipt("Z", reserved);
+    // The §3.3 internal identity: {subathon.internal, installation I}, namespace
+    // rule-chain.event, the 64-character lowercase hex 776.50 digest (N776D-1).
+    auto input = Scenario::receipt("Z", reserved);
+    input.identity = internal("rule-chain.event", "Z", "E1");
+    QVERIFY(input.identity.opaque_id.size() == 64);
     const auto seeded = qt_test_support::run_work(
         *s.writer,
         [&](SqliteWorkContext ctx) {
