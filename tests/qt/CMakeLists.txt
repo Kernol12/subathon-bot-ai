@@ -618,6 +618,15 @@ if(SUBATHON_BUILD_SESSION_016_STAGE1)
     add_subdirectory(session_016)
 endif()
 
+# STORAGE-025 (#750) tests stage: guarded shared-reader rows (default OFF, not in CI).
+option(SUBATHON_BUILD_STORAGE_025_STAGE1 "Build the STORAGE-025 tests (intentional red)" OFF)
+if(SUBATHON_BUILD_STORAGE_025_STAGE1)
+    if(NOT TARGET subathon_sqlite_application_holds)
+        message(FATAL_ERROR "STORAGE-025 tests need the Qt SQL storage libraries (for example sqlite-hold-debug)")
+    endif()
+    add_subdirectory(storage_025)
+endif()
+
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
     add_subdirectory(milestone_006)
 endif()

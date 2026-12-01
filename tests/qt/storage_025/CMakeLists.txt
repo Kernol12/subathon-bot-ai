@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# STORAGE-025 (#750) tests stage, opt-in (SUBATHON_BUILD_STORAGE_025_STAGE1, default OFF),
+# not in CI. stub.cpp holds inert definitions of the private hooks declared in
+# server/src/sqlite_guard_observation.hpp; the implementation defines them in
+# subathon_sqlite_writer, removes the stub and enrols these suites in the qt job.
+function(storage_025_suite target name source)
+    cmake_parse_arguments(ARG "" "" "LABELS" ${ARGN})
+    subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source} stub.cpp
+        LIBRARIES subathon_sqlite_application_holds subathon_sqlite_application_bundle
+            subathon_sqlite_receipts subathon_sqlite_retained_context Qt6::Sql
+        LABELS "storage-025;acceptance;qt;server;${ARG_LABELS}" TIMEOUT 300)
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+endfunction()
+# PR1: writer floor, observation, retained and row-reader rows (W1-W14, W16).
+storage_025_suite(server_storage_025_writer storage-025-writer writer_tests.cpp
+    LABELS intentional-red)
+# C1: the C9 functional check on the runner's Qt SQLite plugin (passes before the implementation).
+storage_025_suite(server_storage_025_large_value storage-025-large-value large_value_tests.cpp)
+# M1: the 750.15 memory witness; standalone because hard_heap_limit is process-wide.
+storage_025_suite(server_storage_025_heap_witness storage-025-heap-witness heap_witness_tests.cpp
+    LABELS intentional-red)
