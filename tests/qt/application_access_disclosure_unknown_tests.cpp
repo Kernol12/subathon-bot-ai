@@ -16,13 +16,16 @@ using Step = std::function<ReferenceAuthorityResolution(
     Scripted &, const ApplicationReferenceReadView &, const ReferenceAuthorityRequest &)>;
 
 // The authority source port. Call n runs steps[n]; a missing or empty step
-// delegates to the actual source over the same read view.
+// delegates to the actual source over the same read view. `holds` records each
+// request's historical hold reference, in call order.
 struct Scripted final : ReferenceAuthoritySource {
     SqliteReferenceAuthoritySource actual;
     std::vector<Step> steps;
+    std::vector<std::optional<std::string>> holds;
     unsigned calls = 0;
     ReferenceAuthorityResolution resolve(const ApplicationReferenceReadView &v,
                                          const ReferenceAuthorityRequest &r) override {
+        holds.push_back(r.historical_hold);
         const auto n = calls++;
         if (n < steps.size() && steps[n])
             return steps[n](*this, v, r);
@@ -53,18 +56,21 @@ Step consume_unknown() {
 }
 
 // The service's access port: the real execution check over its own source, and
-// the real disclosure adapters over the scripted source. The witness keeps the
-// exception that left the disclosure adapter.
+// the real disclosure adapters over the scripted source. `decision` keeps the
+// execution adapter's decision; the witness keeps the exception that left the
+// disclosure adapter.
 struct Access final : ExecutionAccess {
     ReferenceApplicationAdapters &checker;
     ReferenceApplicationAdapters &reader;
     Witness witness;
+    std::optional<AccessDecision> decision;
     unsigned disclosures = 0;
     Access(ReferenceApplicationAdapters &c, ReferenceApplicationAdapters &r)
         : checker(c), reader(r) {}
     AccessDecision check(const ApplicationReferenceReadView &v,
                          const OriginalApplicationCommand &c) override {
-        return checker.check(v, c);
+        decision = checker.check(v, c);
+        return *decision;
     }
     bool disclose_application(const ApplicationReferenceReadView &v,
                               const OriginalApplicationCommand &c,
@@ -84,6 +90,8 @@ struct Attempt {
     unsigned reader_calls = 0;
     std::exception_ptr escaped;
     qsizetype operations = 0;
+    std::vector<std::optional<std::string>> reader_holds;
+    std::optional<AccessDecision> decision;
 };
 // A second current hold of the same subject and historical command, independent
 // of the fixture's "hold" (its own hold, mutation and version refs).
@@ -137,7 +145,8 @@ Attempt attempt(Read read, std::vector<Step> reader, bool second_hold = false,
                 StorageError::none,
             "Service admits the command");
     require(QTest::qWaitFor([&] { return result.has_value(); }, 10000), "Service completes");
-    Attempt out{*result, access.disclosures, read_source.calls, access.witness.error, 0};
+    Attempt out{*result, access.disclosures, read_source.calls, access.witness.error,
+                0,       read_source.holds,  access.decision};
     db.work([&](const auto &s) {
         out.operations =
             s.execute({"SELECT count(*) FROM subathon_app_operations", {}})[0][0].toLongLong();
@@ -326,7 +335,10 @@ class ApplicationAccessDisclosureUnknownTests final : public QObject {
         scenario([] {
             const auto a = attempt(
                 Read::holds, {throws(EffectivePermissionFailure(P::facts_unavailable)), {}}, true);
-            require(a.reader_calls == 2, "Every current hold member is read");
+            // Active holds are read in hold_ref order; each member exactly once.
+            const std::vector<std::optional<std::string>> members{"hold", "hold2"};
+            require(a.reader_calls == 2 && a.reader_holds == members,
+                    "Every current hold member is read: hold, then hold2");
             requireUndisclosed(a, Read::holds);
         });
     }
@@ -341,7 +353,9 @@ class ApplicationAccessDisclosureUnknownTests final : public QObject {
                                    {throws(EffectivePermissionFailure(P::facts_unavailable)),
                                     throws(ReferenceAuthorityInputFailure(F::resource_limit))},
                                    true);
-            require(a.reader_calls == 2, "(a) The second hold member's authority was read");
+            const std::vector<std::optional<std::string>> members{"hold", "hold2"};
+            require(a.reader_calls == 2 && a.reader_holds == members,
+                    "(a) The second hold member (hold2) was read, after hold");
             require(escaped(a) == "authority-input:resource_limit",
                     "(b) The escaping failure is the second member's resource_limit");
             require(a.completion.transaction == TransactionOutcome::rolled_back &&
@@ -358,6 +372,8 @@ class ApplicationAccessDisclosureUnknownTests final : public QObject {
         scenario([] {
             const auto a = attempt(Read::application, {}, false,
                                    {throws(EffectivePermissionFailure(P::facts_unavailable))});
+            require(a.decision && std::holds_alternative<ApplicationAccessUnknown>(*a.decision),
+                    "The execution adapter decides Unknown, not Denied");
             require(a.disclosures == 0 && a.reader_calls == 0, "No disclosure after the check");
             const auto &c = a.completion;
             require(c.transaction == TransactionOutcome::committed &&
