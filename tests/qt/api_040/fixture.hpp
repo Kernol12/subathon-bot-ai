@@ -113,7 +113,10 @@ class ScriptDispatcher final : public host::CommandDispatcher {
 struct ORig : Rig {
     std::shared_ptr<Script> script = std::make_shared<Script>();
     FakeNative native;
-    std::atomic<unsigned> wakes{0};
+    // The OrderedWake context. The host's observer hook co-owns it, so it outlives every
+    // wake the host can post, including at stop in ~Rig after ORig's members are gone.
+    std::shared_ptr<std::atomic<unsigned>> wake_count = std::make_shared<std::atomic<unsigned>>(0);
+    std::atomic<unsigned> &wakes = *wake_count;
     explicit ORig(std::function<void(host::Options &)> configure = {}, bool ordered_close = true) {
         host::Options o;
         o.store_path = store.path.toStdString();
@@ -127,11 +130,15 @@ struct ORig : Rig {
         instance =
             hooks::HostAccess::create(std::move(o), std::make_unique<TransportOwner>(transport),
                                       std::make_unique<ScriptDispatcher>(script),
-                                      {elapsed, [l = log](const auto &e) { l->add(e); }});
+                                      {elapsed, [l = log, w = wake_count](const auto &e) {
+                                           (void)w; // keeps the wake context alive
+                                           l->add(e);
+                                       }});
         script->on['R'] = [](host::CommandHandle &h) { success(h.finish(), "R ends, no reply"); };
     }
     host::OrderedWake wake_binding() {
-        return {&wakes, [](void *c) noexcept { ++*static_cast<std::atomic<unsigned> *>(c); }};
+        return {wake_count.get(),
+                [](void *c) noexcept { ++*static_cast<std::atomic<unsigned> *>(c); }};
     }
     host::Result<host::Admitted> mark(const host::PeerLease &p) {
         return transport->on_io(
