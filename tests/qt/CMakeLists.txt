@@ -352,6 +352,41 @@ if(SUBATHON_BUILD_REFERENCE_RULE_TESTS)
         LABELS "reference-rule;acceptance;qt;server" TIMEOUT 180)
 endif()
 
+if(SUBATHON_BUILD_APP_ACCESS_TESTS)
+    # #996 tests stage: opt-in until its implementation enrols the suite in CI.
+    subathon_add_qt_suite(server_application_access_inability_acceptance
+        NAME app-access SOURCES application_access_inability_tests.cpp
+        LIBRARIES subathon_reference_application
+        LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
+    subathon_add_qt_suite(server_application_access_disclosure_acceptance
+        NAME app-access-disclosure SOURCES application_access_disclosure_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
+endif()
+
+# API-037 (#996) revised baselines, dual compile (996.9; 867.6 precedent). The
+# required reference-rule-authority and reference-application-adapters runners keep
+# the frozen assertions under #else. These default-OFF copies compile the revised
+# assertions (SUBATHON_API_037_INABILITY) until the implementation replaces them.
+if(SUBATHON_BUILD_API_037_STAGE1)
+    if(NOT TARGET subathon_reference_intake)
+        message(FATAL_ERROR "API-037 runners require the reference-rule acceptance selection")
+    endif()
+    subathon_add_qt_suite(server_api_037_reference_rule_authority
+        NAME api-037-reference-rule-authority SOURCES reference_rule_authority_tests.cpp
+        LIBRARIES subathon_reference_application
+        LABELS "app-access;acceptance;qt;server;intentional-red" TIMEOUT 180)
+    target_compile_definitions(server_api_037_reference_rule_authority PRIVATE
+        SUBATHON_API_037_INABILITY)
+    subathon_add_qt_suite(server_api_037_reference_application_adapters
+        NAME api-037-reference-application-adapters
+        SOURCES reference_application_adapter_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "app-access;acceptance;qt;server;intentional-red" TIMEOUT 180)
+    target_compile_definitions(server_api_037_reference_application_adapters PRIVATE
+        SUBATHON_API_037_INABILITY)
+endif()
+
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
     if(NOT TARGET subathon_dev_server)
         message(FATAL_ERROR "Development-server acceptance requires the subathon_dev_server target")
