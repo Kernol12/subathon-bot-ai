@@ -147,17 +147,20 @@ class Api040Tests final : public QObject {
             r.start();
             auto p = r.peer();
             success(r.mark(p), "Mark P");
-            std::vector<Item> at_s; // native admission by one IO turn at S's entry
-            r.script->on['S'] = [&](host::CommandHandle &h) {
+            // Native admission by one IO turn at S's entry (owned: I1020-LIFE-15).
+            const auto at_s = std::make_shared<std::vector<Item>>();
+            r.script->on['S'] = [&r, &p, at_s](host::CommandHandle &h) {
                 r.turn(p);
-                at_s = r.native.items;
-                admitted(
-                    h.forward([](auto c) { return read_installation(c); },
-                              [&](auto) { success(r.script->active->finish(reply("S")), "S"); }));
+                *at_s = r.native.items;
+                admitted(h.forward([](auto c) { return read_installation(c); },
+                                   [ws = std::weak_ptr<Script>(r.script)](auto) {
+                                       if (const auto s = ws.lock())
+                                           success(s->active->finish(reply("S")), "S");
+                                   }));
             };
             r.submit_all(p, {"H", "S"});
             r.resolved(2);
-            require(at_s == std::vector<Item>{reply_item("H")},
+            require(*at_s == std::vector<Item>{reply_item("H")},
                     "H's reply in the FIFO at S's entry");
             r.turn(p);
             require_items(r, {reply_item("H"), reply_item("S")}, "H's reply on the wire first");
@@ -198,8 +201,8 @@ class Api040Tests final : public QObject {
             r.start();
             auto p = r.peer();
             success(r.mark(p), "Mark P");
-            r.script->on['1'] = [&](host::CommandHandle &h) {
-                r.elapsed->now = 5000000000; // C2 admitted at 0 reaches its deadline
+            r.script->on['1'] = [e = r.elapsed](host::CommandHandle &h) {
+                e->now = 5000000000; // C2 admitted at 0 reaches its deadline
                 success(h.finish(reply("1")), "C1 replies");
             };
             r.submit_all(p, {"1", "2"});
@@ -257,21 +260,26 @@ class Api040Tests final : public QObject {
             r.start();
             auto p = r.peer();
             success(r.mark(p), "Mark P");
-            std::optional<host::Result<host::Admitted>> inside;
-            r.script->on['1'] = [&](host::CommandHandle &h) {
+            // Owned: the body and completion may run in a teardown drain (I1020-LIFE-15).
+            const auto inside = std::make_shared<std::optional<host::Result<host::Admitted>>>();
+            r.script->on['1'] = [inside,
+                                 ws = std::weak_ptr<Script>(r.script)](host::CommandHandle &h) {
                 auto ref = h.connection();
                 require(ref.has_value(), "Ordered command yields its ConnectionRef");
                 admitted(h.forward(
-                    [&, ref](auto c) mutable -> QVariant {
-                        inside = ref->push(reply("X"));
+                    [inside, ref](auto c) mutable -> QVariant {
+                        *inside = ref->push(reply("X"));
                         return read_installation(c);
                     },
-                    [&](auto) { success(r.script->active->finish(), "C1 ends"); }));
+                    [ws](auto) {
+                        if (const auto s = ws.lock())
+                            success(s->active->finish(), "C1 ends");
+                    }));
             };
             r.submit_all(p, {"1"});
             r.resolved(1);
-            require(inside.has_value(), "Body ran");
-            failure(*inside, host::Failure::invalid_completion, "Push from writer body");
+            require(inside->has_value(), "Body ran");
+            failure(**inside, host::Failure::invalid_completion, "Push from writer body");
             const auto steps = r.turn(p);
             require_missed(steps, "missed latches");
             require(r.native.items.empty(), "Nothing queued");
@@ -477,12 +485,13 @@ class Api040Tests final : public QObject {
             auto ref = r.ref_of(p);
             success(ref.push(exact("M1")), "M1");
             success(ref.push(exact("M2")), "M2");
-            if (pool) { // M1 and M2 (2 bytes each) fill the slots or the capacity
-                std::optional<host::Result<host::Admitted>> u_reply;
-                r.script->on['U'] = [&](auto &h) { u_reply = h.finish(reply("U")); };
+            if (pool) {              // M1 and M2 (2 bytes each) fill the slots or the capacity
+                const auto u_reply = // owned (I1020-LIFE-15)
+                    std::make_shared<std::optional<host::Result<host::Admitted>>>();
+                r.script->on['U'] = [u_reply](auto &h) { *u_reply = h.finish(reply("U")); };
                 success(r.submit(u, "U"), "U admitted: association headroom");
                 r.resolved(2);
-                failure(*u_reply, host::Failure::resource_limit,
+                failure(**u_reply, host::Failure::resource_limit,
                         pool == 1 ? "Pushes occupy the shared response slots"
                                   : "Pushes occupy the shared response capacity");
                 require(r.step(p).kind == Kind::admitted, "IO admits M1 only");
