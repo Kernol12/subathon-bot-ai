@@ -129,18 +129,18 @@ like `record_only_policy`, a record-without-progression hold for status projecti
 `record_only` adds `settlement_record_only` regardless of the gate, and
 `settlement_review_required` stays wherever the independent rules require it (an
 `unresolved` gate, or reversal before application); `record_only` never replaces it.
-Do not align this with §14 record-only, since dropping an existing hold would hide it. Existing blockers, reversal and caps keep their
-meaning; only a non-default policy or decision changes whether an unresolved gate
-holds. Refund acceptance (advisor 1046.4): an input applied after admission under
-its captured settlement policy or scoped decision (`refund_coverage_unverified` with
-`accept_provider_settlement` or `accept_labelled_completion`) satisfies the settlement
-precondition for refund and reversal acceptance. Its gate stays `unresolved` and is
-never rewritten, and the label is kept. Nothing else with an `unresolved` gate
-qualifies. A never-applied input with
+Do not align this with §14 record-only, since dropping an existing hold would hide it.
+Existing blockers, reversal and caps keep their meaning; only a non-default policy or
+decision changes whether an unresolved gate holds. Refund acceptance (advisor 1046.4):
+an input applied after admission under its captured settlement policy or scoped
+decision (`refund_coverage_unverified` with `accept_provider_settlement` or
+`accept_labelled_completion`) satisfies the settlement precondition for refund and
+reversal acceptance. Its gate stays `unresolved` and is never rewritten, and the label
+is kept. Nothing else with an `unresolved` gate qualifies. A never-applied input with
 partial/full reversal still adds `settlement_review_required` under every policy,
-reason and decision (unchanged). Record-only
-stays the captured policy even if settlement or evidence later improves; there is no
-retrospective override (as for §14 above). Storage follows Correction 1 of
+reason and decision (unchanged). Record-only stays the captured policy even if
+settlement or evidence later improves; there is no retrospective override (as for §14
+above). Storage follows Correction 1 of
 [contribution SQL](sqlite-contributions-v1.md).
 
 ## Assessment result
