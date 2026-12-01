@@ -123,8 +123,8 @@ exactly once.
 
 A push lease charges, from `push` until IO admits or discards it: one association
 against `associations` (128) and against the peer's `per_peer` (8), shared with that
-peer's commands; its bytes plus declared overhead against `response_bytes` (1048576)
-and `response_capacity` (8388608); and one `response_slots` entry (128). Checks
+peer's commands; its bytes plus declared overhead (§1.19) against `response_bytes`
+(1048576) and `response_capacity` (8388608); and one `response_slots` entry (128). Checks
 precede the copy; release is exactly once on every terminal path. FIFO capacity is
 `per_peer`, so a charged lease always has a FIFO place.
 

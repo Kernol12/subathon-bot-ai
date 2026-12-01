@@ -2,7 +2,8 @@
 
 Continues Correction 1 of [`api-host-lifecycle-v1-corrections.md`](api-host-lifecycle-v1-corrections.md)
 (API-040, #1020), whose file is at the 300-line limit. Sections §1.11–§1.18 are
-contract r6 to r8 (Codex fix rounds 1 to 3). Where a part-1 sentence points
+contract r6 to r8 (Codex fix rounds 1 to 3); §1.19 is a tests-stage clarification
+(advisor 1020.12). Where a part-1 sentence points
 here, this text governs. All other rules of Correction 1 and the base contract stay binding.
 
 ### 1.11 Shared pools (V040C-7)
@@ -162,3 +163,13 @@ relies on them:
   already states (1048590), not by one pending application message.
 
 API-040 owns gaps 9 and 10.
+
+### 1.19 Push charge clarification (advisor 1020.12, C040P1-3)
+
+Clarifies §1.5's "its bytes plus declared overhead against `response_bytes` (1048576)
+and `response_capacity` (8388608)" without changing its meaning. The declared
+overhead is the one 128-byte metadata slot per copy that the boundary declares
+([boundary](api-host-lifecycle-boundary-v1.md) l.200–201). It is charged as copy
+metadata with the copy's `response_slots` entry, not to `response_capacity`, which
+is charged the copy's allocated usable capacity C (payload length ≤ C), as the
+boundary states. `response_bytes` compares the payload length only.

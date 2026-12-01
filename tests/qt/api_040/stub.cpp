@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// API-040 tests only: inert Correction 1 definitions, linked into this test target and
+// API-040 tests only: inert Correction 1 definitions, linked into the API-040 test targets and
 // never into subathon_api_host. Each operation reports success and changes nothing, so
 // every row fails at its own oracle (intended red), not at link or abort. The
 // implementation stage deletes this file.
