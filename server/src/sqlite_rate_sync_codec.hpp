@@ -81,6 +81,14 @@ inline constexpr auto shared_fields = [](auto &wire, auto &value) {
     wire.bounded(value.successor, 256);
     wire.bounded(value.accepted_observation, 256);
 };
+// RSD1: the shared refs, the attempt evidence, at most 1,024 expired base override indices and
+// the receipt UTC (§3, logic contract correction 01).
+inline constexpr auto decision_fields = [](auto &wire, auto &value) {
+    shared_fields(wire, value);
+    wire.bounded(value.attempt_evidence, 256);
+    wire.list(value.expired, 1024, [&](auto &index) { wire.index(index); });
+    wire.instant(value.accepted_at_utc_ms);
+};
 // RSI1: the shared refs, then #727's Basis.
 inline constexpr auto intent_fields = [](auto &wire, auto &value) {
     shared_fields(wire, value);
@@ -107,8 +115,12 @@ inline QByteArray encode_intent(const RateSyncIntent &value) {
 inline RateSyncIntent decode_intent(const QByteArray &intent) {
     return rate_sql::decode<RateSyncIntent>("RSI1", intent_bytes, intent, intent_fields);
 }
-inline QByteArray encode_decision(const RateSyncDecision &) { unimplemented(); }
-inline RateSyncDecision decode_decision(const QByteArray &) { unimplemented(); }
+inline QByteArray encode_decision(const RateSyncDecision &value) {
+    return rate_sql::encode("RSD1", decision_bytes, value, decision_fields, invalid_input);
+}
+inline RateSyncDecision decode_decision(const QByteArray &decision) {
+    return rate_sql::decode<RateSyncDecision>("RSD1", decision_bytes, decision, decision_fields);
+}
 
 // §5: the installation-scoped probe of RSK1(work_ref) inside the caller's writer unit. An
 // over-cap work_ref is resource_limit before any SQL.
