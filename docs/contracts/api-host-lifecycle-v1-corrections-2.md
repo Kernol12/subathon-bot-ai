@@ -2,7 +2,7 @@
 
 Continues Correction 1 of [`api-host-lifecycle-v1-corrections.md`](api-host-lifecycle-v1-corrections.md)
 (API-040, #1020), whose file is at the 300-line limit. Sections §1.11–§1.18 are
-contract r6 and r7 (Codex fix rounds 1 and 2). Where a part-1 sentence points
+contract r6 to r8 (Codex fix rounds 1 to 3). Where a part-1 sentence points
 here, this text governs. All other rules of Correction 1 and the base contract stay binding.
 
 ### 1.11 Shared pools (V040C-7)
@@ -47,9 +47,9 @@ IO latches `transport` exactly once, in a fence section, at the first of:
 native receipt of a valid peer Close, a transport failure, or the base
 `disconnected` call. Qt's entry decision reads the latch in its own section
 (§1.6), so a command not yet entered when the latch is set never enters. The latch
-posts a Qt wake; the close notice follows under §1.3. The native Close echo is
-unaffected: it is native output, not a lease, and drains or times out under the
-native profile (§3). Retirement has two later, separate steps. First, fd removal:
+posts a Qt wake; the close notice follows under §1.3. Before D the native Close
+echo is unaffected: it is native output, not a lease, and drains or times out under
+the native profile (§3). At or after D, §1.17 governs it. Retirement has two later, separate steps. First, fd removal:
 `boundedRemove` → `closeNativeProfile` → native `closed()`; the reset of §1.17
 reaches the peer here. Then the foundation `removed` hook, which runs only after
 `socket_gone`, `sdk_gone`, pending deletes and native retirement
@@ -102,15 +102,26 @@ authority change to that draining peer is consumer bookkeeping, owned by #159.
 These rules restate #1023's native rules and take precedence over §1.9's bullets.
 
 - **Cutoff point.** IO's first check or wake at or after D. If any frame
-  (application or Close) is then partly handed to the kernel, §1.9 bullet 3 aborts.
-  Otherwise IO is on a frame boundary: it discards unsent application output and
-  hands the one Close of the exception (ws.v1 CX): the Close already requested, or
-  else the latched cause's Close, also when this is IO's first turn after the latch.
-- **After the cutoff point,** the exception's Close is the only frame. A complete
-  write ends output; IO awaits the native Close deadline. A zero-byte refusal (would
-  block) keeps it for the next write readiness. A partial write of it continues that
-  same frame only; it is not a §1.9 abort. The native Close deadline ends in
-  force-close, and no second Close is started.
+  (application or Close, including a peer echo) is then partly handed to the
+  kernel, §1.9 bullet 3 aborts. Otherwise IO is on a frame boundary and discards
+  unsent application output. Exactly one outcome follows (ws.v1 CX: exactly one
+  Close frame at or after D, on a frame boundary, if native Close state permits):
+  - **Eligible Close.** A Close is eligible when native Close state permits it and
+    it is either requested and not yet handed off at all (ours or the native echo)
+    or carried by the latched cause (`requested`, `stop`, `missed`). IO hands that
+    one Close, also on its first turn after the latch.
+  - **No eligible Close** (for example D set alone with the latch open, or a
+    transport failure): nothing is handed to the kernel at or after D, and IO
+    aborts per §1.9 bullet 3 (1020.4).
+  - **Close already fully handed off** before the cutoff point: no second Close.
+    Teardown follows the native profile (§3): once Close is exchanged and output
+    drained, or at its Close deadline.
+- **After the cutoff point,** the exception's Close is the only frame. A zero-byte
+  refusal (would block) keeps it for the next write readiness. A partial write of
+  it continues that same frame only; it is not a §1.9 abort. Once it is fully
+  handed off, teardown follows the native profile as above. No second Close is
+  started. Where native profile §3 or boundary l.396–398 conflict with these
+  outcomes at D, the precondition is #1023's (N1, 1020.6).
 - **Deployed close path.** Under the bounded SDK, the abort (#1023 precondition) sets
   `SO_LINGER {l_onoff=1, l_linger=0}` on the retained fd on the loop thread, then
   calls `forceClose`, which runs `shutdown` → `close`: the connection is marked
