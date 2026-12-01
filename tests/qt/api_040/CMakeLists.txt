@@ -50,7 +50,8 @@ api_040_suite(server_api_040_fence fence_tests.cpp ""
 # PR2b: wake, stop and close notice, plus the inherited C040P1-1 and C040P1-2.
 api_040_suite(server_api_040_stop stop_tests.cpp ""
     OC21_wake_in_elapsed_domain OC22_rearm_and_latch:replace OC22_rearm_and_latch:latch
-    OC23_wake_pending_for_association OC24_elapsed_failure_with_armed_wake
+    OC23_wake_pending_for_association:free OC23_wake_pending_for_association:rearm
+    OC23_wake_pending_for_association:elapsed OC24_elapsed_failure_with_armed_wake
     OC25_wake_command_pushes OC26_disconnect_close_notice OC27_stop_with_output_and_wake
     OC28_ref_after_host_cleanup OC35_missed_close_from_queue_deadline
     OC36_stop_close_on_first_turn OC47_refs_after_cleanup:before_stop
