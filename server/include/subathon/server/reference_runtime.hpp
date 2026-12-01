@@ -113,7 +113,9 @@ struct ReferenceRuntimeLimits {
 // USE+GRANT and separate execution USE, full captured request including actual0.
 // Empty/default active hold sets are invalid_shape, never known empty.
 // disclose_application re-resolves ACTUAL record; disclose_holds resolves EVERY
-// actual member, no partial output or prior execute-permit reuse. Preserve original
+// actual member, no partial output or prior execute-permit reuse. A thrown authority
+// missing/unavailable or permission facts_unavailable answers false like a returned
+// refusal (Correction 2); inability and other thrown codes escape. Preserve original
 // callback/view/writer/ReferenceExecutionFailure and service cleanup ownership.
 // resolve loads complete captured+CURRENT head config, echoes every binding and
 // exact current cap/TimerConfig/policy; captured amount/rule stay immutable.
