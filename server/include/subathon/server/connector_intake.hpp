@@ -180,11 +180,23 @@ struct ZoneBasis {
     QList<ZoneTransition> transitions;
 };
 
+// The registered provider profile's verdict on a live item's opaque disjointness proof
+// (#1002; r3 L71-73, C-13). Raw IDs or equal names, amounts and times are never proof.
+enum class DisjointnessVerdict { proved, unproved };
+// Classification consults it only for a new live observation of primary individual support
+// without a verified activity link and with non-empty proof bytes. The owner composes it
+// from the profile currently registered for the selection's scope, so a later revision
+// decides from then on. Only `proved` admits; `unproved` or a null validator holds the
+// item as audit only (r3 S8). An exact retry or recovery returns the retained disposition
+// without calling it again.
+using DisjointnessValidator = std::function<DisjointnessVerdict(const Selection &, const Item &)>;
+
 struct OwnerInputs {
     CurrentAuthority current_authority;
     ConnectorHistoryAdapter &history;
     std::function<CapturedSupport(const Item &)> capture;
     std::function<std::optional<ZoneBasis>(const QByteArray &, const QByteArray &, QDate)> zone;
+    DisjointnessValidator disjointness{};
 };
 
 // One selected intake phase inside the caller's writer unit. It begins and ends its own
