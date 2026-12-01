@@ -50,8 +50,7 @@ using DecodedRecord = std::variant<ApplicationRecord, GrantRecord, RecordUnreada
 
 // Accepts exactly the contract layouts for that slot.
 [[nodiscard]] DecodedRecord decode_record(Slot slot, std::span<const unsigned char> bytes);
-// Canonical encoding. A record that violates a layout bound or grant rule encodes to
-// empty bytes, which no decoder accepts.
+// Canonical encoding (records contract "Decoding": decode(encode(r)) == r).
 [[nodiscard]] SecretBytes encode_record(const ApplicationRecord &record);
 [[nodiscard]] SecretBytes encode_record(const GrantRecord &record);
 } // namespace subathon::server::twitch
