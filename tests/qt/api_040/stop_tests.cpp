@@ -55,6 +55,16 @@ void stop_fence(ORig &r) {
     require(QTest::qWaitFor([&] { return r.log->count(K::stop_consumed) == 1; }, wait_ms),
             "Stop fence");
 }
+// Moves elapsed to `at` and waits for an owner (Qt) sample of exactly `at` (§1.20 tick).
+bool owner_sampled(ORig &r, std::uint64_t at) {
+    const auto before = r.elapsed->owner_reads.load();
+    r.elapsed->now = at;
+    return QTest::qWaitFor(
+        [&] {
+            return r.elapsed->owner_reads.load() > before && r.elapsed->owner_last.load() == at;
+        },
+        wait_ms);
+}
 // Releases the held fake network once the host has handed the barrier over.
 void release_network(ORig &r) {
     require(QTest::qWaitFor([&] { return bool(r.transport->barrier); }, wait_ms),
@@ -135,27 +145,27 @@ class Api040StopTests final : public QObject {
             success(ref.arm_wake(1000), "Wake at t+1000");
             for (int i = 0; i < 8; ++i)
                 success(ref.push(reply("M")), "Pushes hold P's 8 associations");
-            r.elapsed->now = t + 1000 * ms;
-            pump();
-            require(r.script->woke == 0, "Wake pending while P holds 8");
-            if (mode == 2) { // all eight associations still held
+            require(owner_sampled(r, t + 1000 * ms), "Owner tick samples the old deadline (§1.20)");
+            require(r.instance->inspect().associations == 8 && r.script->woke == 0,
+                    "Wake pending while P holds all 8");
+            if (mode == 2) { // failure stays injected until IO's wake is observed
                 const unsigned woken = r.wakes;
                 r.elapsed->available = false;
-                pump();
+                const bool io_woken = QTest::qWaitFor([&] { return r.wakes > woken; }, wait_ms);
                 r.elapsed->available = true;
-                require_woken(r, woken, "Elapsed failure while pending wakes IO");
+                require(io_woken, "Elapsed failure while pending wakes IO");
                 require_missed({r.step(p)}, "Elapsed failure while pending: missed");
                 r.elapsed->now = t + 2000 * ms;
                 pump();
                 require(r.script->woke == 0, "The pending wake never runs");
                 return r.stop();
             }
-            if (mode == 1) // replaces the pending wake: deadline t+1000+5000
+            if (mode == 1) // replaces the pending wake: deadline (t+1000)+5000
                 success(ref.arm_wake(5000), "Re-arm while pending, all eight held");
             (void)r.step(p); // IO admits one push: one association frees
             if (mode == 1) {
-                pump();
-                require(r.script->woke == 0, "The replaced pending wake does not run");
+                require(owner_sampled(r, t + 5999 * ms) && r.script->woke == 0,
+                        "The replacement is silent at t+5999");
                 r.elapsed->now = t + 6000 * ms;
             }
             require(woke(r, 1), mode == 1 ? "The replacement fires at t+6000"
@@ -206,28 +216,41 @@ class Api040StopTests final : public QObject {
         scenario([] {
             ORig r;
             auto [p, ref] = ordered(r);
-            unsigned during = 1;
-            std::size_t ended_at_notice = 0;
-            bool notice_on_owner = false;
-            const auto owner = std::this_thread::get_id();
-            r.script->on_closed = [&] {
-                ended_at_notice = r.log->count(K::command_ended);
-                notice_on_owner = std::this_thread::get_id() == owner;
+            struct Notice { // owned, synchronized: outlives this frame if a late notice comes
+                std::mutex m;
+                unsigned count = 0, during = 1;
+                std::size_t ended = 0;
+                bool on_owner = false;
             };
-            r.script->on['1'] = [&](host::CommandHandle &h) {
+            const auto n = std::make_shared<Notice>();
+            r.script->on_closed = [n, log = r.log, owner = std::this_thread::get_id()] {
+                std::lock_guard lock(n->m);
+                ++n->count;
+                n->ended = log->count(K::command_ended);
+                n->on_owner = std::this_thread::get_id() == owner;
+            };
+            const auto seen = [n] {
+                std::lock_guard lock(n->m);
+                return std::tuple(n->count, n->during, n->ended, n->on_owner);
+            };
+            r.script->on['1'] = [&r, &p, n](host::CommandHandle &h) {
                 r.disconnect(p);
-                during = r.script->closed;
+                {
+                    std::lock_guard lock(n->m);
+                    n->during = n->count;
+                }
                 success(h.finish(), "C1 ends");
             };
             r.submit_all(p, {"1", "2"});
             r.resolved(2); // R and C1 ended
-            require(QTest::qWaitFor([&] { return r.script->closed == 1; }, wait_ms),
+            require(QTest::qWaitFor([&] { return std::get<0>(seen()) == 1; }, wait_ms),
                     "Close notice after C1 ended");
-            require(during == 0 && ended_at_notice == 2 && notice_on_owner,
+            const auto [count, during, ended, on_owner] = seen();
+            require(during == 0 && ended == 2 && on_owner,
                     "Notice after C1's actual end (R and C1 ended), on the Qt owner");
             require(r.script->entered.back() == "1", "C2 cancelled");
             pump();
-            require(r.script->closed == 1, "Exactly once");
+            require(std::get<0>(seen()) == 1, "Exactly once");
             failure(ref.push(reply("N")), host::Failure::disconnected, "Later push");
             require(QTest::qWaitFor([&] { return r.instance->inspect().diagnostic_reserves == 0; },
                                     wait_ms),
@@ -552,32 +575,41 @@ class Api040StopTests final : public QObject {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.arm_wake(1000), "W at t+1000");
-            bool c1_done = false, w_after_c1 = false, stamped = false;
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-            r.script->on_wake = [&](auto &, auto &) { w_after_c1 = c1_done; };
-            std::function<void(int)> chain = [&](int n) { // keeps C1 active until W is stamped
-                admitted(r.script->active->forward(
+            struct Gate { // owned: one accepted unit stays pending until the test opens it
+                bool open = false, c1_done = false, w_after_c1 = false;
+                std::function<void()> next;
+            };
+            const auto g = std::make_shared<Gate>();
+            ORig *rig = &r;
+            r.script->on_wake = [g](auto &, auto &) { g->w_after_c1 = g->c1_done; };
+            g->next = [w = std::weak_ptr<Gate>(g), rig] {
+                admitted(rig->script->active->forward(
                     [](auto c) { return read_installation(c); },
-                    [&, n](auto) {
-                        r.script->failures.call([&] {
-                            stamped = r.instance->inspect().associations >= 2; // W is a command
-                            if (!stamped && std::chrono::steady_clock::now() < until)
-                                return chain(n + 1);
-                            if (stamped)
-                                success(ref.arm_wake(1000), "arm_wake while W is stamped");
-                            c1_done = true;
-                            success(r.script->active->finish(), "C1 ends");
+                    [w, rig](auto) {
+                        rig->script->failures.call([&] {
+                            const auto g = w.lock();
+                            if (!g)
+                                return;
+                            if (!g->open)
+                                return g->next(); // the next held unit keeps C1 active
+                            g->c1_done = true;
+                            success(rig->script->active->finish(), "C1 ends");
                         });
                     }));
             };
-            r.script->on['1'] = [&](host::CommandHandle &) {
-                r.elapsed->now = t + 1000 * ms;
-                chain(0);
+            r.script->on['1'] = [g, rig](host::CommandHandle &) {
+                rig->elapsed->now = t + 1000 * ms; // W's deadline: the §1.20 tick stamps W
+                g->next();
             };
             r.submit_all(p, {"1"});
-            require(QTest::qWaitFor([&] { return c1_done; }, wait_ms) && stamped,
-                    "W stamped behind active C1 before the re-arm");
-            require(woke(r, 1) && w_after_c1, "W runs in order after C1");
+            const bool stamped = QTest::qWaitFor(
+                [&] { return r.instance->inspect().associations >= 2; }, wait_ms); // C1 + W
+            const auto rearmed = ref.arm_wake(1000);
+            g->open = true; // release the held unit: C1 ends
+            require(stamped, "W stamped behind active C1 before the re-arm");
+            success(rearmed, "arm_wake while W is stamped");
+            const auto w_after_c1 = [&] { return g->w_after_c1; };
+            require(woke(r, 1) && w_after_c1(), "W runs in order after C1");
             pump();
             r.elapsed->now = t + 1999 * ms;
             pump();

@@ -59,7 +59,7 @@ struct Script {
     std::map<char, std::function<void(host::CommandHandle &)>> on;
     std::optional<host::CommandHandle> active;
     std::optional<host::ConnectionRef> ref;
-    unsigned closed = 0, woke = 0;
+    std::atomic<unsigned> closed{0}, woke{0}; // callbacks may race the test's reads
     // Wake commands (§1.7) and close notices (§1.3) call these when set.
     std::function<void(host::CommandHandle &, host::ConnectionRef &)> on_wake;
     std::function<void()> on_closed;
