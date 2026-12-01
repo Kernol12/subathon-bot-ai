@@ -7,6 +7,7 @@
 #include "sqlite_guard_observation.hpp"
 #include "sqlite_receipt_read.hpp"
 #include "sqlite_selected_record_read.hpp"
+#include <QRegularExpression>
 #include <QTest>
 
 using namespace storage_025;
@@ -27,10 +28,14 @@ std::unique_ptr<Store> retained_store() {
             "seed retained rows");
     return s;
 }
-Outcome find_context(SqliteWriter &w, RetainedLimits limits = {}) {
-    return attempt(w, [limits](SqliteWorkContext c) {
+// Reads context "ctx"; `found`, when given, receives the returned record.
+Outcome find_context(SqliteWriter &w, RetainedLimits limits = {},
+                     std::optional<RetainedDocument> *found = nullptr) {
+    return attempt(w, [limits, found](SqliteWorkContext c) {
         const auto s = c.begin();
-        (void)SqliteRetainedContextStore(s, limits).find({RetainedKind::arrival_context, "ctx"});
+        auto r = SqliteRetainedContextStore(s, limits).find({RetainedKind::arrival_context, "ctx"});
+        if (found)
+            *found = std::move(r);
         s.commit();
     });
 }
@@ -51,11 +56,15 @@ void set_fact(Store &s, const QString &column, const QVariant &value) {
     s.set("subathon_receipts", column, value);
     s.set("subathon_receipt_attempts", column, value);
 }
-Outcome find_receipt(SqliteWriter &w, SqliteReceiptLimits limits = {}) {
-    return attempt(w, [limits](SqliteWorkContext c) {
+// Finds the stored receipt; `found`, when given, receives the returned record.
+Outcome find_receipt(SqliteWriter &w, SqliteReceiptLimits limits = {},
+                     std::optional<ReceiptRecord> *found = nullptr) {
+    return attempt(w, [limits, found](SqliteWorkContext c) {
         SqliteReceiptRepository repository(c, limits);
         auto tx = repository.begin();
-        (void)tx->find(input().identity);
+        auto r = tx->find(input().identity);
+        if (found)
+            *found = std::move(r);
         tx->commit();
     });
 }
@@ -120,12 +129,19 @@ struct Observed {
             [this](const d::ObservedGuardedStatement &s) { statements.append(s); });
     }
     ~Observed() { d::GuardObservationAccess::observe({}); }
+    // The C3 predicate `length(<column>)<=<N>` with N as the complete numeric token,
+    // so <=40910 does not match 4091 (`octet_length(...)` contains it too).
+    static QRegularExpression literal(const QString &column, qsizetype bound) {
+        return QRegularExpression(QString("length\\(%1\\)<=%2(?![0-9])")
+                                      .arg(QRegularExpression::escape(column))
+                                      .arg(bound));
+    }
     // An entry for this column with this kind and SQL literal, spelled as C3 does.
     bool has(const QString &column, d::GuardKind kind, qsizetype bound) const {
         for (const auto &s : statements)
             for (const auto &e : s.entries)
                 if (e.column == column && e.kind == kind && e.bound == bound &&
-                    s.sql.contains(QString("length(%1)<=%2").arg(column).arg(bound)))
+                    s.sql.contains(literal(column, bound)))
                     return true;
         return false;
     }
@@ -166,13 +182,13 @@ class Storage025WriterTests final : public QObject {
         QVERIFY(!QFile::exists(missing));
     }
     // W3 (C9 control): after a refused open, the default floor opens; no lease kept.
+    // While the refused writer is still alive, a second writer opens the same path at
+    // the default floor, so the refusal kept no writer lease (C9 :422).
     void floorRefusalKeepsNoLease() {
         const auto store = retained_store();
         d::SqliteFloorAccess::set(d::SqliteVersion{999, 0, 0});
-        {
-            SqliteWriter refused;
-            (void)refused.open(store->path);
-        }
+        SqliteWriter refused;
+        QCOMPARE(refused.open(store->path), StorageError::open_failed);
         d::SqliteFloorAccess::set(std::nullopt);
         SqliteWriter writer;
         QCOMPARE(writer.open(store->path), StorageError::none);
@@ -233,11 +249,21 @@ class Storage025WriterTests final : public QObject {
         store->set("subathon_retained_contexts", column, bytes(size, 'r'));
         SqliteWriter w;
         QCOMPARE(w.open(store->path), StorageError::none);
-        const auto o = find_context(w);
+        std::optional<RetainedDocument> found;
+        const auto o = find_context(w, {}, &found);
         if (refused) {
             EXPECT(o, of(RetentionError::result_limit));
-        } else {
+        } else { // At N the seeded record returns with its boundary field intact.
             QVERIFY2(ok(o), qPrintable(o.caught.text()));
+            QVERIFY(found.has_value());
+            QCOMPARE(found->key.reference, std::string("ctx"));
+            if (column == "configuration_ref") {
+                QVERIFY(found->configuration.has_value());
+                QCOMPARE(found->configuration->reference, std::string(size_t(size), 'r'));
+                QCOMPARE(found->document, QByteArray("c"));
+            } else {
+                QCOMPARE(found->document, bytes(size, 'r'));
+            }
         }
     }
     // W7 (C6): a wrong link type refuses before the oversized payload's size.
@@ -276,9 +302,20 @@ class Storage025WriterTests final : public QObject {
         const auto before = store->side->snapshot();
         SqliteWriter w;
         QCOMPARE(w.open(store->path), StorageError::none);
-        const auto o = find_receipt(w);
-        if (reason < 0) {
+        std::optional<ReceiptRecord> found;
+        const auto o = find_receipt(w, {}, &found);
+        if (reason < 0) { // At N the seeded receipt returns with its boundary field intact.
             QVERIFY2(ok(o), qPrintable(o.caught.text()));
+            QVERIFY(found.has_value());
+            QCOMPARE(found->id.value, std::uint64_t(1));
+            const auto &facts = found->original_facts;
+            const auto boundary = value.toByteArray();
+            if (column == "payment_opaque_id") {
+                QVERIFY(facts.payment_reference.has_value());
+                QCOMPARE(facts.payment_reference->opaque_id, opaque(boundary));
+            } else {
+                QCOMPARE(facts.event_type, opaque(boundary));
+            }
         } else {
             EXPECT(o, of(SqliteReceiptStorageReason(reason)));
         }
