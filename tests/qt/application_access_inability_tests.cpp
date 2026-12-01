@@ -22,13 +22,15 @@ enum class Row {
     reference_input_limit,
     service_collection_limit,
     service_owned_byte_limit,
-    service_result_limit
+    service_result_limit,
+    source_input_resource_limit
 };
-constexpr Row inability_rows[] = {Row::permission_input_limit,        Row::permission_result_limit,
-                                  Row::permission_allocation_failure, Row::source_resource_limit,
-                                  Row::reference_result_limit,        Row::reference_input_limit,
-                                  Row::service_collection_limit,      Row::service_owned_byte_limit,
-                                  Row::service_result_limit};
+constexpr Row inability_rows[] = {
+    Row::permission_input_limit,        Row::permission_result_limit,
+    Row::permission_allocation_failure, Row::source_resource_limit,
+    Row::reference_result_limit,        Row::reference_input_limit,
+    Row::service_collection_limit,      Row::service_owned_byte_limit,
+    Row::service_result_limit,          Row::source_input_resource_limit};
 
 // Makes one attempt end the way the row names.
 // Real code paths where this composition reaches them:
@@ -39,7 +41,9 @@ constexpr Row inability_rows[] = {Row::permission_input_limit,        Row::permi
 // - source resource_limit: the actual source's own kernel result bound, which the
 //   source reports as a resource refusal;
 // - reference result_limit: the consumer's whole-input preflight, which shadows
-//   every kernel input bound.
+//   every kernel input bound;
+// - source input resource_limit: the actual source's own request preflight, which
+//   throws ReferenceAuthorityInputFailure(resource_limit) for its tighter input bound.
 // The rest are raised from the authority source port: no allocator hook exists
 // in this process, and the service encodes the command with the same limits
 // before the check, so these failures cannot otherwise reach the check.
@@ -83,11 +87,15 @@ void provoke(Ports &p, Row row) {
             ApplicationServiceInputFailure(ApplicationServiceInputError::owned_byte_limit));
     case Row::service_result_limit:
         return inject(ApplicationServiceInputFailure(ApplicationServiceInputError::result_limit));
+    case Row::source_input_resource_limit: {
+        ReferenceAuthorityLimits limits;
+        limits.input_bytes = 64;
+        p.source.actual = SqliteReferenceAuthoritySource(limits);
+        return;
+    }
     }
 }
 // The typed failure that left the access check, as "kind:code"; empty if none.
-// A consumer input limit is checked as a class: Correction 1 lets either
-// input_limit or result_limit escape and pins no code per bound.
 QString escaped(const Ports &p) {
     if (!p.witness)
         return {};
@@ -107,11 +115,19 @@ QString escaped(const Ports &p) {
     } catch (const ReferenceExecutionFailure &e) {
         return e.code() == ReferenceAuthorityFailure::resource_limit ? "execution:resource_limit"
                                                                      : "execution:other";
+    } catch (const ReferenceAuthorityInputFailure &e) {
+        return e.code() == ReferenceAuthorityFailure::resource_limit
+                   ? "authority-input:resource_limit"
+                   : "authority-input:other";
     } catch (const ReferenceInputFailure &e) {
-        return e.code() == ReferenceInputError::input_limit ||
-                       e.code() == ReferenceInputError::result_limit
-                   ? "reference-input:limit"
-                   : "reference-input:other";
+        switch (e.code()) {
+        case ReferenceInputError::input_limit:
+            return "reference-input:input_limit";
+        case ReferenceInputError::result_limit:
+            return "reference-input:result_limit";
+        default:
+            return "reference-input:other";
+        }
     } catch (const ApplicationServiceInputFailure &e) {
         switch (e.error()) {
         case ApplicationServiceInputError::collection_limit:
@@ -145,7 +161,7 @@ class ApplicationAccessInabilityTests final : public QObject {
     void initTestCase() { qt_test_support::fail_on_sql_warnings(); }
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
-    // Examples rows E1-E5 and E7-E12. `escape` names the inability failure for a
+    // Examples rows E1-E5, E7-E12 and E15. `escape` names the inability failure for a
     // 503 row; an empty `escape` marks a 403 row.
     void permissionResultReachesItsContractDisposition_data() {
         QTest::addColumn<Row>("row");
@@ -163,13 +179,15 @@ class ApplicationAccessInabilityTests final : public QObject {
         QTest::newRow("E8 reference result_limit")
             << Row::reference_result_limit << QString("reference-input:limit");
         QTest::newRow("E9 reference input_limit")
-            << Row::reference_input_limit << QString("reference-input:limit");
+            << Row::reference_input_limit << QString("reference-input:input_limit");
         QTest::newRow("E10 service collection_limit")
             << Row::service_collection_limit << QString("service-input:collection_limit");
         QTest::newRow("E11 service owned_byte_limit")
             << Row::service_owned_byte_limit << QString("service-input:owned_byte_limit");
         QTest::newRow("E12 service result_limit")
             << Row::service_result_limit << QString("service-input:result_limit");
+        QTest::newRow("E15 source input resource_limit")
+            << Row::source_input_resource_limit << QString("authority-input:resource_limit");
     }
     void permissionResultReachesItsContractDisposition() {
         QFETCH(Row, row);
@@ -184,7 +202,13 @@ class ApplicationAccessInabilityTests final : public QObject {
             if (!escape.isEmpty()) {
                 // Reference seam: inability is neither Allowed, Denied nor Unknown
                 // but leaves the check as its own typed failure.
-                const bool check_seam = !p.decision && escaped(p) == escape;
+                // E8 checks a class: Correction 1 pins no code per consumer bound.
+                const auto actual = escaped(p);
+                const bool code = escape == "reference-input:limit"
+                                      ? actual == "reference-input:input_limit" ||
+                                            actual == "reference-input:result_limit"
+                                      : actual == escape;
+                const bool check_seam = !p.decision && code;
                 // Service seam: no normal response, known whole rollback (503).
                 const bool service_seam =
                     completion.transaction == TransactionOutcome::rolled_back &&
