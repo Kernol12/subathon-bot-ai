@@ -406,6 +406,9 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
             fail(SqliteReceiptStorageReason::missing_reference);
         if (stored->id != receipt)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
+        // §3.3 (a), I776A-1: no intake or connector attempt lands on an internal receipt, also
+        // when an intake retry finds the existing receipt by identity.
+        refuse_reserved_origin(stored->identity);
         const auto ordinal =
             qualified_ordinal ? *qualified_ordinal : next_ordinal(receipt.value, encoded);
         resolve(attempt.arrival);
