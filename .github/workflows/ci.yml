@@ -888,6 +888,31 @@ jobs:
               if totals != [(str(expected[case.get("name")]), "0", "0", "0")]:
                   raise SystemExit("Application access must pass every reviewed invocation and both hooks")
           PYTHON
+      - name: Run disclosure unknown-permission acceptance
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^api-038$'
+          --no-tests=error --verbose --test-output-size-passed 1048576
+          --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/api-038-results.xml"
+      - name: Verify disclosure unknown-permission results without skips
+        run: |
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+          # API-038 (#1029): 27 reviewed invocations and both hooks.
+          expected = {"api-038-disclosure-unknown.suite": 29}
+          cases = ET.parse("build/sqlite-reference-capture-debug/api-038-results.xml").getroot().findall("testcase")
+          if len(cases) != 1 or {c.get("name") for c in cases} != set(expected):
+              raise SystemExit("Missing unfiltered disclosure unknown-permission runtime results")
+          for case in cases:
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit("Disclosure unknown-permission acceptance failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(str(expected[case.get("name")]), "0", "0", "0")]:
+                  raise SystemExit("Disclosure unknown-permission must pass every reviewed invocation and both hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit("Unexpected Qt warning in disclosure unknown-permission acceptance")
+          PYTHON
       - name: Run reviewed installation-epoch acceptance
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^session-installation-epoch$'

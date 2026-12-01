@@ -362,18 +362,12 @@ if(SUBATHON_BUILD_APP_ACCESS_TESTS)
         NAME app-access-disclosure SOURCES application_access_disclosure_tests.cpp
         LIBRARIES subathon_reference_intake
         LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
-endif()
-
-# API-038 (#1029) disclosure unknown-permission suite. Default OFF and outside CI
-# (its own label, not app-access); the implementation stage enrols it in CI.
-if(SUBATHON_BUILD_API_038_STAGE1)
-    if(NOT SUBATHON_BUILD_APP_ACCESS_TESTS)
-        message(FATAL_ERROR "SUBATHON_BUILD_API_038_STAGE1 requires the app-access acceptance selection")
-    endif()
+    # API-038 (#1029) disclosure unknown-permission suite. Its own api-038 label
+    # keeps the app-access selection and its pinned counts unchanged.
     subathon_add_qt_suite(server_api_038_disclosure_unknown
         NAME api-038-disclosure-unknown SOURCES application_access_disclosure_unknown_tests.cpp
         LIBRARIES subathon_reference_intake
-        LABELS "api-038;acceptance;qt;server;intentional-red" TIMEOUT 180)
+        LABELS "api-038;acceptance;qt;server" TIMEOUT 180)
 endif()
 
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
