@@ -1181,9 +1181,16 @@ class ReferenceApplicationAdapterTests final : public QObject {
             --l.authority.result_bytes;
             Rig limited("standard", l);
             limited.probe([&](const auto &v, const auto &c) {
-                require(
-                    std::holds_alternative<ApplicationAccessUnknown>(limited.adapters.check(v, c)),
-                    "Nested whole2440 does not fit2439; never partial grant");
+                // API-037 Correction 1 (996.8): the overage is inability. It escapes as
+                // its input/result limit with no access decision.
+                bool escaped = false;
+                try {
+                    (void)limited.adapters.check(v, c);
+                } catch (const ReferenceInputFailure &e) {
+                    escaped = e.code() == ReferenceInputError::input_limit ||
+                              e.code() == ReferenceInputError::result_limit;
+                }
+                require(escaped, "Nested whole2440 does not fit2439; never partial grant");
             });
         });
     }
