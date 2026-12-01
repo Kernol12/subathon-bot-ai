@@ -2,8 +2,8 @@
 
 Continues Correction 1 of [`api-host-lifecycle-v1-corrections.md`](api-host-lifecycle-v1-corrections.md)
 (API-040, #1020), whose file is at the 300-line limit. Sections §1.11–§1.18 are
-contract r6 (Codex fix round 1). Where a part-1 sentence points here, this text
-governs. All other rules of Correction 1 and the base contract stay binding.
+contract r6 and r7 (Codex fix rounds 1 and 2). Where a part-1 sentence points
+here, this text governs. All other rules of Correction 1 and the base contract stay binding.
 
 ### 1.11 Shared pools (V040C-7)
 
@@ -49,8 +49,12 @@ native receipt of a valid peer Close, a transport failure, or the base
 (§1.6), so a command not yet entered when the latch is set never enters. The latch
 posts a Qt wake; the close notice follows under §1.3. The native Close echo is
 unaffected: it is native output, not a lease, and drains or times out under the
-native profile (§3). Socket retirement is separate: the base `disconnected` runs
-once, at actual socket removal, with its base effects; when `transport` is already
+native profile (§3). Retirement has two later, separate steps. First, fd removal:
+`boundedRemove` → `closeNativeProfile` → native `closed()`; the reset of §1.17
+reaches the peer here. Then the foundation `removed` hook, which runs only after
+`socket_gone`, `sdk_gone`, pending deletes and native retirement
+(`bounded_http_sdk_adapter.cpp` l.1164), calls the base `disconnected` once
+(`api_host_drogon.cpp` l.256) with its base effects; with `transport` already
 latched it latches nothing new.
 
 ### 1.14 Admission-only native step (V040C-3)
@@ -59,9 +63,13 @@ Inside the fence section IO makes one bounded admission-only native step: it
 validates and copies the head lease into native output, or refuses, and never
 writes to the socket or enters the write path. The step's result and the latch
 check are one atomic decision: a lease admitted in the section stays admitted, a
-refusal latches `missed` in the same section (or discards per §1.13). IO requests
-the write only after releasing the section. The write path reads D in its own
-fence section and never runs inside an admission section.
+refusal latches `missed` in the same section (or discards per §1.13). Both the
+success and the refusal path satisfy the §1.6 wait bound and cause no transport side
+effect inside the section; `want_write`, a `guard()` → `forceClose` and any other
+side effect run only after release. Shipped hazards: the shared profile mutex in
+owner lookup and region acquisition, and `guard()` → `forceClose` on refusal.
+IO requests the write only after releasing the section. The write path reads D in
+its own fence section and never runs inside an admission section.
 
 ### 1.15 Diagnostic reserve lifetime (V040C-4)
 
@@ -76,13 +84,14 @@ fence section and never runs inside an admission section.
   frees a held slot (discard). Owner cleanup frees a held slot. Whichever section
   runs first decides; the slot is freed exactly once.
 - **Backing store.** The reserve returns to the pool only at owner cleanup, after
-  the barrier that native retirement is complete: `closed()` has run for the peer
-  and no IO section for it can start.
+  the barrier that native retirement is complete: `closed()` has run for the peer,
+  the `removed` hook's `disconnected` has run (§1.13), and no IO section for it can
+  start.
 
 ### 1.16 Cutoff updates through native retirement (V040C-1)
 
 The close notice does not end cutoff updates. Until the peer's owner cleanup,
-which runs only after native retirement (§1.15), `fence` keeps setting
+which runs only after the barrier of §1.15, `fence` keeps setting
 D = min(D, new); an existing latch is kept. So a peer whose notice ran while its
 native output still drains can still be cut off at D. After owner cleanup
 `fence` refuses `disconnected`. Keeping the reference and mapping a later
@@ -90,19 +99,19 @@ authority change to that draining peer is consumer bookkeeping, owned by #159.
 
 ### 1.17 Close at D and the deployed close path (V040C-5)
 
-These rules restate #1023's native rules (§1.9).
+These rules restate #1023's native rules and take precedence over §1.9's bullets.
 
-- **Close exception at D.** If IO's first turn after a latch is already at or after
-  D, the latched cause's Close still gets the one-Close exception (ws.v1 CX): from a
-  frame boundary, unsent application output is discarded and that Close is the only
-  frame handed to the kernel. If a frame is partly handed off, §1.9 bullet 3 applies
-  instead.
-- **Close write outcomes at or after D.** A complete write ends output; IO awaits the
-  native Close deadline. A zero-byte refusal (would block) keeps the same Close for the
-  next write readiness, still the only frame. A partial Close write continues that same
-  frame only. In every case the native Close deadline ends in force-close, and no
-  second Close frame is started.
-- **Deployed close path.** Under the bounded SDK, the abort sets
+- **Cutoff point.** IO's first check or wake at or after D. If any frame
+  (application or Close) is then partly handed to the kernel, §1.9 bullet 3 aborts.
+  Otherwise IO is on a frame boundary: it discards unsent application output and
+  hands the one Close of the exception (ws.v1 CX): the Close already requested, or
+  else the latched cause's Close, also when this is IO's first turn after the latch.
+- **After the cutoff point,** the exception's Close is the only frame. A complete
+  write ends output; IO awaits the native Close deadline. A zero-byte refusal (would
+  block) keeps it for the next write readiness. A partial write of it continues that
+  same frame only; it is not a §1.9 abort. The native Close deadline ends in
+  force-close, and no second Close is started.
+- **Deployed close path.** Under the bounded SDK, the abort (#1023 precondition) sets
   `SO_LINGER {l_onoff=1, l_linger=0}` on the retained fd on the loop thread, then
   calls `forceClose`, which runs `shutdown` → `close`: the connection is marked
   closing and its IO disabled. The single `::close()` happens later, in
@@ -112,8 +121,9 @@ These rules restate #1023's native rules (§1.9).
 ### 1.18 Shipped-code gaps, continued
 
 Gap 2 of §1.10, corrected: the mailbox has `per_peer` slots, so normal correlated
-traffic does not fill it, but `handoff_peer` has no defined handling for a full
-mailbox and drops silently; implementation must define it. Gap 6, corrected:
+traffic cannot overflow it, though it can occupy every slot; `handoff_peer` has no
+defined handling for a full mailbox and drops silently; implementation must define
+it. Gap 6, corrected:
 global ID selection is not an ordering violation (IDs are assigned under the
 admission lock and `turn` picks the lowest); the missing behaviour is the
 ordered-peer refusal latch, since the bridge keeps the connection open after
@@ -125,4 +135,12 @@ enter. Further gaps:
 9. no fence latches `transport` at native peer-Close receipt (§1.13);
 10. no reserve pool counted across retiring peers (§1.15).
 
-Gap 8 is a native transport seam, with #1023 like gap 7. API-040 owns gaps 9 and 10.
+**#1023 preconditions (advisor 1020.6).** #1023 owns gaps 7 and 8; API-040's
+implementation does not implement them and relies on them:
+
+- N-a (gap 7): the abort of §1.9 bullet 3 and §1.17: `SO_LINGER {1,0}` on the
+  retained fd on the loop thread, then the single close path.
+- N-b (gap 8): the admission-only native step of §1.14, with bounded success and
+  refusal paths and every transport side effect after the section.
+
+API-040 owns gaps 9 and 10.

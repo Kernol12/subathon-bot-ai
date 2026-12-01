@@ -134,8 +134,8 @@ at most 1024 bytes (wire l.255–256) inside a fixed wrapper, and the rest cover
 wrapper and envelope members. It is reserved at the mark and returned once at owner
 cleanup; it is never available to push leases. It has one slot: `fence` takes it for
 a diagnostic, and IO returns it once on admission, refusal, discard, stop or owner
-cleanup. The diagnostic reaches the wire through native `try_send` as an
-application message, not through native control capacity. Ordered peers count
+cleanup. The diagnostic reaches the wire through the admission-only native step
+(§1.14) as an application message, not through native control capacity. Ordered peers count
 against `peers` (128) like unordered ones. Configuration and its validation are
 unchanged: no new limit field.
 
@@ -246,7 +246,8 @@ and barrier order are unchanged. No deadline is reset by traffic, wakes or pushe
 
 On an ordered peer with a cutoff D, IO checks `now < D` immediately before each
 handoff of bytes to the kernel (each socket write), and arms a wake at D on its own
-loop. At or after D, on that check or that wake, IO:
+loop. At or after D, on that check or that wake, IO does the following; where §1.17
+says otherwise, §1.17 takes precedence:
 
 - discards all unsent native output of the peer, admitted or not;
 - hands an already-started Close to the kernel at most once, and only from a frame
@@ -254,8 +255,9 @@ loop. At or after D, on that check or that wake, IO:
 - tears the connection down abortively if a frame was only partly handed to the
   kernel: on the loop thread, `SO_LINGER {l_onoff=1, l_linger=0}` on the fd the
   native transport retained from its last `read`/`write` (invalid after `closed()`),
-  then its single close path (§1.17), never a second `::close()`. This resets the connection and discards unsent bytes in its kernel
-  send queue (1020.4). The native transport owns this step.
+  then its single close path (§1.17), never a second `::close()`. This resets the
+  connection and discards unsent bytes in its kernel send queue (1020.4). #1023
+  owns this step; API-040 relies on it as a precondition (1020.6, §1.18).
 
 **Limitation.** Except under that abortive teardown, bytes the kernel accepted
 before D may still drain. A user-space
@@ -290,6 +292,7 @@ names above are contract names, not reviewed signatures. Shipped code at
 6. ordered-peer refusal latch missing (as corrected in §1.18);
 7. no native socket sets `SO_LINGER`; the forced close (`forceClose`) is not abortive.
 
-Item 7 is the native transport's, with #1023. API-040 owns items 1–4 and 6 and
-the host side of 5 (a push lease with no correlation). The ordered `/ws/v1` text framing and the call site that marks a peer
-ordered belong to #159's implementation stage, the ws.v1 binding.
+Item 7 is #1023's, a precondition here (1020.6, §1.18). API-040 owns items 1–4
+and 6 and the host side of 5 (a push lease with no correlation). The ordered
+`/ws/v1` text framing and the call site that marks a peer ordered belong to #159's
+implementation stage, the ws.v1 binding.
