@@ -59,6 +59,7 @@ class RulesChainState : public QObject {
     void c21bManagedReceiptWriteRefusesReservedOrigin();
     void c21cReferenceIntakeRefusesReservedOrigin();
     void c21dAstroAdapterSubmitsNoReservedOrigin();
+    void c21eIntakeRetryOnInternalReceiptRefused();
     // Tests PR 2b (776.68), defined below.
     void c15UpgradeR3R7ToR13Readers_data();
     void c15UpgradeR3R7ToR13Readers();
@@ -347,6 +348,91 @@ void RulesChainState::c21dAstroAdapterSubmitsNoReservedOrigin() {
     QVERIFY(std::ranges::none_of(internal_room.calls, [](const astro::Attempt &a) {
         return a.receipt.identity.origin.provider == reserved;
     }));
+}
+// I776A-1 (§3.3 (a)): an intake retry of an existing internal receipt is refused too. The
+// internal receipt is seeded by SQL as one complete, constraint-checked receipt with its first
+// attempt and the allocator advanced to it (288.13 pattern); ingesting the same identity must
+// throw invalid_identity and add no attempt and no receipt.
+void RulesChainState::c21eIntakeRetryOnInternalReceiptRefused() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto input = Scenario::receipt("Z", reserved);
+    const auto seeded = qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            const auto last =
+                session.execute({"SELECT last_allocated FROM subathon_receipt_allocator", {}})
+                    .at(0)
+                    .at(0)
+                    .toByteArray();
+            std::uint64_t value = 0;
+            for (const auto byte : last)
+                value = (value << 8) | static_cast<unsigned char>(byte);
+            const auto id = encode_receipt_uint64(value + 1);
+            const auto b = [](const std::string &text) { return QByteArray::fromStdString(text); };
+            const auto &facts = input.facts;
+            const auto &arrival = input.arrival;
+            const QList<QVariant> tail{b(arrival.connection_ref), b(arrival.configuration_ref),
+                                       b(arrival.modifier_context_ref)};
+            QList<QVariant> receipt{id,
+                                    b(input.identity.origin.provider),
+                                    b(input.identity.origin.source_account),
+                                    b(input.identity.identifier_namespace),
+                                    b(input.identity.opaque_id),
+                                    b(facts.event_type),
+                                    qint64(facts.schema_version),
+                                    QVariant(),
+                                    QVariant(),
+                                    QVariant(),
+                                    QVariant(),
+                                    QVariant(),
+                                    QVariant(),
+                                    QVariant(),
+                                    QVariant(),
+                                    QVariant(),
+                                    qint64(arrival.server_timestamp_utc_ms)};
+            receipt.append(tail);
+            QList<QVariant> attempt{id, qint64(1), b(facts.event_type),
+                                    qint64(facts.schema_version)};
+            for (int i = 0; i < 9; ++i)
+                attempt.append(QVariant());
+            attempt.append(qint64(arrival.server_timestamp_utc_ms));
+            attempt.append(tail);
+            attempt.append(qint64(0));
+            (void)session.execute({"INSERT INTO subathon_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,"
+                                   "?,?,?,?,?,?,?)",
+                                   receipt});
+            (void)session.execute({"INSERT INTO subathon_receipt_attempts VALUES(?,?,?,?,?,?,?,?,"
+                                   "?,?,?,?,?,?,?,?,?,?)",
+                                   attempt});
+            (void)session.execute(
+                {"UPDATE subathon_receipt_allocator SET last_allocated=? WHERE singleton=1", {id}});
+            session.commit();
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(seeded.transaction == TransactionOutcome::committed && seeded.error == WorkError::none);
+    const auto counts = [&s] {
+        return std::pair{s.scalar("SELECT count(*) FROM subathon_receipts"),
+                         s.scalar("SELECT count(*) FROM subathon_receipt_attempts")};
+    };
+    const auto before = counts();
+    std::optional<SqliteReceiptInputError> refused;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            SqliteReceiptRepository repository(ctx);
+            try {
+                (void)ReceiptIntake(repository).ingest(input);
+            } catch (const SqliteReceiptInputFailure &failure) {
+                refused = failure.error();
+            }
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+    QVERIFY(counts() == before);
 }
 } // namespace
 
