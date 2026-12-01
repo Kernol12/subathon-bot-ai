@@ -18,12 +18,14 @@ namespace subathon::server::detail {
            CatalogWriterAccess::verified_rules007(session);
 }
 
-// RATES-016 (rate-sync-codecs-v1.md §4): true exactly when this session's writer verified the
-// sealed v24 entry, whose step adds subathon_rate_sync_publication_occurrences. Below it the
-// sync format IDs stay unknown. A later step that keeps the relation appends its own exact
-// head here, in its own change. Never a range. It costs no SQL.
+// RATES-016 (rate-sync-codecs-v1.md §4): true exactly when this session's writer verified a
+// sealed head that holds subathon_rate_sync_publication_occurrences: the v24 entry that adds it
+// and the RULES-007 entry (v25), which keeps it (I016A-1). Below them the sync format IDs stay
+// unknown. A later step that keeps the relation appends its own exact head here, in its own
+// change. Never a range. It costs no SQL.
 [[nodiscard]] inline bool rate_sync_relation(const SqliteWorkSession &session) {
-    return CatalogWriterAccess::verified_v24(session);
+    return CatalogWriterAccess::verified_v24(session) ||
+           CatalogWriterAccess::verified_rules007(session);
 }
 
 } // namespace subathon::server::detail
