@@ -219,6 +219,7 @@ struct FakeStore final : GrantStore {
     // freshness lapses after every pre-check, however many the service makes).
     std::function<void()> on_unit_entry;
     int loads = 0;
+    std::vector<std::vector<Slot>> load_slots; // the slots of each load, in order
     std::vector<std::string> *log = nullptr;
     // C333-STAGE row: a committed unit whose outcome carries no decision.
     bool drop_decision = false;
@@ -269,6 +270,7 @@ struct FakeStore final : GrantStore {
     }
     LoadResult load(std::span<const Slot> wanted) override {
         ++loads;
+        load_slots.emplace_back(wanted.begin(), wanted.end());
         if (log)
             log->push_back("load");
         std::vector<LoadedSlot> out;

@@ -2,6 +2,7 @@
 // TWITCH-001 PR2b: grant authorization callbacks (PR #960 ex. 8-19 with 17a-d, ex. 42; state §7
 // l.237-282, §3 l.83-143; PR §4 callback mapping). Intended red until the implementation.
 #include "fixture.hpp"
+#include <algorithm>
 
 using namespace twitch_test;
 
@@ -40,22 +41,34 @@ void settle(Harness &h) {
     for (int i = 0; i < 4; ++i)
         h.auth->maintain();
 }
-// §3 token cleanup: after event index `from`, a clean load precedes a revoke of `token`
-// whose form carries D5's client_id and token. The loaded slots are not asserted.
-bool revoked_after_clean_load(const Harness &h, std::size_t from, const std::string &token) {
-    bool loaded = false;
-    std::size_t revokes = 0;
-    for (std::size_t i = from; i < h.events.size(); ++i) {
-        loaded = loaded || h.events[i] == "load";
-        if (h.events[i] == "http:revoke" && !loaded)
-            return false;
+// §3 l.139 token cleanup: after the event that handed the service the token (`anchor`, the
+// first one at or after event index `from`), a load that includes both grant slots comes
+// strictly before a revoke of `token`, whose form carries D5's client_id and token.
+bool revoked_after_clean_load(const Harness &h, std::size_t from, std::string_view anchor,
+                              const std::string &token) {
+    std::size_t at = from, loads_before = 0;
+    while (at < h.events.size() && h.events[at] != anchor)
+        ++at;
+    for (std::size_t i = 0; i < at && i < h.events.size(); ++i)
+        loads_before += h.events[i] == "load";
+    bool clean = false;
+    std::size_t load_index = loads_before;
+    for (std::size_t i = at + 1; i < h.events.size(); ++i) {
+        if (h.events[i] == "load") {
+            const auto &read = h.store.load_slots.at(load_index++);
+            clean = clean || (std::ranges::find(read, Slot::broadcaster) != read.end() &&
+                              std::ranges::find(read, Slot::bot) != read.end());
+        }
+        if (h.events[i] == "http:revoke")
+            break;
     }
+    std::size_t revokes = 0;
     for (const auto &s : h.http.seen)
         if (s.endpoint == Endpoint::revoke && s.request.method == "POST" &&
             param(s.form, "client_id") == std::optional<std::string>("cid-A") &&
             param(s.form, "token") == std::optional<std::string>(token))
             ++revokes;
-    return loaded && revokes == 1;
+    return at < h.events.size() && clean && revokes == 1;
 }
 std::optional<std::optional<Bytes>> guard_of(const FakeStore::Staged &unit, Slot slot) {
     for (const auto &[s, bytes] : unit.guards)
@@ -116,6 +129,7 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.audit.facts[0].role, std::optional<GrantRole>(GrantRole::broadcaster));
         QCOMPARE(h.audit.facts[0].principal_ref, std::string("acct-1"));
         QCOMPARE(h.audit.facts[0].outcome, AuditOutcome::grant_linked);
+        QCOMPARE(h.audit.facts[0].decision_ref, std::string("unit-1")); // C333-STAGE, R333-P3
         QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
     }
 
@@ -133,7 +147,7 @@ class TwitchCallback : public QObject {
         settle(h);
         QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::absent);
         QVERIFY(!h.store.values.contains(Slot::bot));
-        QVERIFY(revoked_after_clean_load(h, from, "at-1"));
+        QVERIFY(revoked_after_clean_load(h, from, "http:token", "at-1"));
 
         Harness ok;
         ok.start_healthy(Slot::broadcaster, broadcaster_u100);
@@ -228,7 +242,7 @@ class TwitchCallback : public QObject {
                              Refusal::scope_mismatch));
         settle(narrow);
         QCOMPARE(narrow.store.staged.size(), 0u);
-        QVERIFY(revoked_after_clean_load(narrow, from, "at-1"));
+        QVERIFY(revoked_after_clean_load(narrow, from, "http:token", "at-1"));
     }
 
     // Ex. 14 (D2; §7 step 8): error is uninterpreted, consumes the attempt and does no I/O.
@@ -268,6 +282,12 @@ class TwitchCallback : public QObject {
     // Ex. 16 (333.8): TTL expiry consumes the attempt. 600001 ms: the contract does not fix
     // whether exactly 600000 ms has expired (tolerant).
     void EX16_attempt_expired() {
+        Harness early; // §7 l.239-240: 600000 ms TTL, so 599999 ms has not expired
+        ready(early);
+        const auto fresh = begin(early, GrantRole::broadcaster);
+        early.clock.elapsed = 599999;
+        QVERIFY(refused_with(cb(early, fresh, "error=e"), Refusal::authorization_not_completed));
+
         Harness h;
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster);
@@ -305,7 +325,7 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.store.staged[0].outcome.result, StageResult::denied);
         QVERIFY(!h.store.values.contains(Slot::broadcaster));
         QCOMPARE(h.audit.facts.size(), 0u);
-        QVERIFY(revoked_after_clean_load(h, from, "at-1"));
+        QVERIFY(revoked_after_clean_load(h, from, "stage", "at-1"));
     }
 
     // Ex. 17c: S1's link right revoked after the last pre-check: as 17b.
@@ -324,7 +344,7 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.store.staged.size(), 1u);
         QVERIFY(!h.store.values.contains(Slot::broadcaster));
         QCOMPARE(h.audit.facts.size(), 0u);
-        QVERIFY(revoked_after_clean_load(h, from, "at-1"));
+        QVERIFY(revoked_after_clean_load(h, from, "stage", "at-1"));
     }
 
     // Ex. 17d (l.345): a decision for the bot role does not authorize a broadcaster begin.
@@ -369,7 +389,7 @@ class TwitchCallback : public QObject {
             refused_with(cb(h, begin(h, GrantRole::broadcaster)), Refusal::provider_unclassified));
         settle(h);
         QCOMPARE(h.http.count(Endpoint::validate), 0);
-        QVERIFY(revoked_after_clean_load(h, from, "at-1"));
+        QVERIFY(revoked_after_clean_load(h, from, "http:token", "at-1"));
 
         Harness status;
         ready(status);
