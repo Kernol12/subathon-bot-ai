@@ -24,6 +24,7 @@ Rows reader_rows();
 Rows sync_rows(const QString &donor);
 void release_reader_stores();
 Rows pr2c_rows(const QString &donor); // tests PR2c: pr2c_rows.cpp, fixture26 only
+Rows pr2d_rows(); // tests PR2d: pr2d_rows.cpp
 } // namespace session_016
 #endif
 #ifdef SESSION_016_API_HOST
@@ -1251,6 +1252,8 @@ int main(int argc, char **argv) {
         for (const auto &[name, check] : rows)
             run(name, [&check](Fixture &) { check(); });
     session_016::release_reader_stores();
+    for (const auto &[name, check] : session_016::pr2d_rows())
+        run(name, [&check](Fixture &) { check(); });
 #endif
 #if SESSION_016_PR2C
     for (const auto &[name, check] : session_016::pr2c_rows(args[1]))
