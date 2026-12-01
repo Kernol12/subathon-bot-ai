@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TWITCH-001 PR1: the writer-outcome table (state contract §3, r11) through the internal seam.
-// Intended red until the implementation. The TWA1 codec rows are PR2 rows (800-line cap).
+// TWITCH-001: the writer-outcome table (state contract §3, r11, with C333-WB and C333-ADM)
+// through the internal seam. Intended red until the implementation.
 #include "fixture.hpp"
 #include <subathon/server/detail/twitch_store_outcome.hpp>
 
@@ -38,6 +38,11 @@ class TwitchStoreOutcome : public QObject {
         row("M02_not_started_work_exception", T::not_started, E::work_exception, not_started,
             failed, false);
         row("M03_not_started_busy", T::not_started, E::busy, not_started, failed, false);
+        // C333-WB: a failing non-busy BEGIN is the "unit never began" row.
+        row("M03_not_started_begin_failure:sql_failure", T::not_started, E::sql_failure,
+            not_started, failed, false);
+        row("M03_not_started_begin_failure:result_limit", T::not_started, E::result_limit,
+            not_started, failed, false);
         row("M04_not_started_missing_transaction", T::not_started, E::missing_transaction,
             not_started, failed, false);
         row("M05_rolled_back_not_committed", T::rolled_back, E::not_committed, rolled_back, failed,
@@ -93,11 +98,32 @@ class TwitchStoreOutcome : public QObject {
             QCOMPARE(got.store_unavailable, unavailable);
         }
     }
-    void M13_admission_shutting_down() {
-        auto got = detail::classify_admission_refusal(StorageError::shutting_down);
-        QCOMPARE(int(got.stage), int(StageResult::writer_terminal));
-        QCOMPARE(got.load ? int(*got.load) : -1, int(LoadFailure::writer_terminal));
-        QVERIFY(got.store_unavailable);
+    // Writer admission refusals: state §3 (shutting_down) and C333-ADM (the others).
+    void M13_admission_refusal_data() {
+        QTest::addColumn<int>("refusal");
+        QTest::addColumn<int>("stage");
+        QTest::addColumn<int>("load");
+        QTest::addColumn<bool>("unavailable");
+        using S = StorageError;
+        const int wt = int(StageResult::writer_terminal),
+                  terminal = int(LoadFailure::writer_terminal);
+        QTest::newRow("shutting_down") << int(S::shutting_down) << wt << terminal << true;
+        QTest::newRow("queue_full") << int(S::queue_full) << int(StageResult::not_started)
+                                    << int(LoadFailure::load_failed) << false;
+        QTest::newRow("not_open") << int(S::not_open) << int(StageResult::writer_unavailable)
+                                  << int(LoadFailure::writer_unavailable) << true;
+        QTest::newRow("wrong_thread") << int(S::wrong_thread) << wt << terminal << true;
+        QTest::newRow("invalid_work") << int(S::invalid_work) << wt << terminal << true;
+    }
+    void M13_admission_refusal() {
+        QFETCH(int, refusal);
+        QFETCH(int, stage);
+        QFETCH(int, load);
+        QFETCH(bool, unavailable);
+        auto got = detail::classify_admission_refusal(static_cast<StorageError>(refusal));
+        QCOMPARE(int(got.stage), stage);
+        QCOMPARE(got.load ? int(*got.load) : -1, load);
+        QCOMPARE(got.store_unavailable, unavailable);
     }
 };
 

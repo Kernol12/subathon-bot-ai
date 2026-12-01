@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TWITCH-001 PR1: first setup and the authorize URL (PR #960 ex. 2 with reading R333-P3, ex. 6,
-// and the C333-REG, C333-CB, C333-STAGE and C333-STATE rows; state §§3-4, §7; PR §3). Intended red.
-// Ex. 1, 3, 4, 5 and 7 are PR2 rows (800-line cap).
+// TWITCH-001: guidance, setup and the authorize URL (PR #960 ex. 1-7 with reading R333-P3, and the
+// C333-REG, C333-CB, C333-STAGE, C333-STATE, C333-WB and C333-ADM rows; state §§3-4, §7;
+// PR §3-§4). Intended red until the implementation.
 #include "fixture.hpp"
 #include <QByteArray>
 
@@ -182,8 +182,12 @@ class TwitchSetup : public QObject {
         const std::string standard =
             "%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B"
             "%2Fv7%2B%2Fv7%2B%2Fv4";
-        // C333-STATE's other forms: padded base64url, unpadded standard, padded standard.
-        for (const auto &variant : {padded, standard, standard + "%3D"})
+        // C333-STATE's other forms: padded base64url, unpadded standard, padded standard, and
+        // a case-flipped base64url (C333P1-2).
+        std::string flipped = state_fe_url;
+        for (auto &c : flipped)
+            c = c == 'v' ? 'V' : c;
+        for (const auto &variant : {padded, standard, standard + "%3D", flipped})
             QVERIFY(refused_with(h.auth->complete_callback({"code=c-1&state=" + variant}),
                                  Refusal::unknown_state));
         QCOMPARE(h.http.seen.size(), 0u);
@@ -192,6 +196,188 @@ class TwitchSetup : public QObject {
             h.auth->complete_callback({"error=access_denied&state=" + std::string(state_fe_url)}),
             Refusal::authorization_not_completed));
         QCOMPARE(h.http.seen.size(), 0u);
+    }
+
+    // Ex. 1 (l.486; state §4 Callback URL).
+    void EX01_guidance_echoes_callback() {
+        Harness h;
+        h.auth->start();
+        auto g = h.auth->guidance(context());
+        QCOMPARE(g.callback_url, std::optional<std::string>(callback_url));
+        QCOMPARE(g.state, ApplicationState::absent);
+        QVERIFY(!g.client_id);
+        QVERIFY(g.store_available);
+
+        Harness none;
+        none.auth->start();
+        QVERIFY(!none.auth->guidance(context(false)).callback_url);
+        script_probe(none);
+        QVERIFY(refused_with(submit(none, false), Refusal::callback_unconfigured));
+        QCOMPARE(none.http.seen.size(), 0u);
+        QCOMPARE(none.store.staged.size(), 0u);
+    }
+
+    // Ex. 7 (333.16): no registered scope gives `scope=` present and empty; the begin proceeds.
+    void EX07_empty_scope_present() {
+        Harness h;
+        h.stored_application();
+        h.auth->start();
+        auto out = h.auth->begin_authorization(binding(), GrantRole::bot, AuthorizationIntent::link,
+                                               context());
+        auto *url = std::get_if<std::string>(&out);
+        QVERIFY(url);
+        const auto query = url->substr(url->find('?') + 1);
+        QVERIFY(("&" + query + "&").find("&scope=&") != std::string::npos);
+        QCOMPARE(param(decode_params(query), "scope"), std::optional<std::string>(""));
+    }
+
+    // Ex. 3 (V333-29, V333-30; PR §4 probe mapping; state §3 writer outcomes and restart).
+    void EX03_probe_and_unit_failures_data() {
+        QTest::addColumn<QString>("variant");
+        for (auto v :
+             {"cc_no_token", "cc_empty_token", "cc_number_token", "cc_oversized_token", "cc_401",
+              "validate_scopes_string", "validate_scopes_missing", "validate_cid_b",
+              "unit_rolled_back", "terminal_restart_missing", "terminal_restart_landed"})
+            QTest::newRow(v) << QString::fromLatin1(v);
+    }
+    void EX03_probe_and_unit_failures() {
+        QFETCH(QString, variant);
+        const auto v = variant.toStdString();
+        Harness h;
+        h.auth->start();
+        Refusal expected = Refusal::provider_unclassified;
+        int validates = 1, stages = 0;
+        if (v.starts_with("cc_")) {
+            validates = 0;
+            if (v == "cc_401")
+                h.http.reply(Endpoint::token, 401, "{}");
+            else
+                h.http.reply(Endpoint::token, 200,
+                             v == "cc_no_token"      ? json({{"token_type", "\"bearer\""}})
+                             : v == "cc_empty_token" ? json({{"access_token", "\"\""}})
+                             : v == "cc_number_token"
+                                 ? json({{"access_token", "7"}})
+                                 : json({{"access_token", "\"" + std::string(4097, 'a') + "\""}}));
+        } else if (v == "validate_scopes_string") {
+            script_probe(h, "\"x\"");
+        } else if (v == "validate_scopes_missing") {
+            h.http.reply(Endpoint::token, 200, json({{"access_token", "\"app-1\""}}));
+            h.http.reply(Endpoint::validate, 200,
+                         json({{"client_id", "\"cid-A\""},
+                               {"login", "null"},
+                               {"user_id", "null"},
+                               {"expires_in", "5011271"}}));
+        } else if (v == "validate_cid_b") {
+            script_probe(h, "[]", "\"cid-B\"");
+            expected = Refusal::client_mismatch;
+        } else {
+            script_probe(h);
+            stages = 1;
+            expected = Refusal::store_failed;
+            h.store.stage_script.push_back(
+                v == "unit_rolled_back" ? FakeStore::Scripted{StageResult::rolled_back}
+                                        : FakeStore::Scripted{StageResult::writer_terminal,
+                                                              v == "terminal_restart_landed"});
+        }
+        QVERIFY(refused_with(submit(h), expected));
+        QCOMPARE(h.http.count(Endpoint::token), 1);
+        QCOMPARE(h.http.count(Endpoint::validate), validates);
+        QCOMPARE(static_cast<int>(h.store.staged.size()), stages);
+        QCOMPARE(h.audit.facts.size(), 0u);
+        if (!v.starts_with("terminal_")) {
+            QVERIFY(!h.store.values.contains(Slot::application));
+            QVERIFY(h.auth->guidance(context()).store_available);
+            return;
+        }
+        QVERIFY(!h.auth->guidance(context()).store_available); // store-unavailable (WT09)
+        const auto requests = h.http.seen.size();
+        h.make().start();
+        auto g = h.auth->guidance(context());
+        QVERIFY(g.store_available);
+        QCOMPARE(g.state, v == "terminal_restart_landed" ? ApplicationState::validated
+                                                         : ApplicationState::absent);
+        QCOMPARE(h.http.seen.size(), requests); // nothing replayed
+        QCOMPARE(h.store.staged.size(), 1u);
+        QCOMPARE(h.audit.facts.size(), 0u);
+    }
+
+    // Ex. 4 (333.10; l.347, l.348): fresh authentication at the pre-check and in the unit.
+    void EX04_fresh_authentication() {
+        Harness h;
+        h.auth->start();
+        const int loads = h.store.loads;
+        h.authority.sessions["S1"].fresh = false;
+        script_probe(h);
+        QVERIFY(refused_with(submit(h), Refusal::denied));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QCOMPARE(h.store.loads, loads);
+
+        Harness lapse;
+        lapse.auth->start();
+        lapse.authority.after_current = [&] { lapse.authority.sessions["S1"].fresh = false; };
+        script_probe(lapse);
+        QVERIFY(refused_with(submit(lapse), Refusal::denied));
+        QCOMPARE(lapse.http.seen.size(), 2u);
+        QCOMPARE(lapse.store.staged.size(), 1u);
+        QCOMPARE(lapse.store.staged[0].outcome.result, StageResult::denied);
+        QVERIFY(!lapse.store.values.contains(Slot::application));
+        QCOMPARE(lapse.audit.facts.size(), 0u);
+    }
+
+    // Ex. 5 (l.486; PR §4).
+    void EX05_begin_preconditions() {
+        Harness h;
+        h.stored_application();
+        h.auth->start();
+        QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                         AuthorizationIntent::link, context(false)),
+                             Refusal::callback_unconfigured));
+        Harness bare;
+        bare.auth->start();
+        QVERIFY(refused_with(bare.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                            AuthorizationIntent::link, context()),
+                             Refusal::application_missing));
+        QCOMPARE(h.http.seen.size() + bare.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size() + bare.store.staged.size(), 0u);
+    }
+
+    // C333-WB (333.31): a not_started unit is recoverable and leaves the service admitted; a
+    // closed writer is reported by the next unit (writer_unavailable: store-unavailable, after
+    // which management calls refuse before any I/O). The seam half is M03 in store_outcome_tests.
+    void WB01_begin_failure_then_closed_writer() {
+        Harness h;
+        h.auth->start();
+        script_probe(h);
+        h.store.stage_script.push_back({StageResult::not_started});
+        QVERIFY(refused_with(submit(h), Refusal::store_failed));
+        QVERIFY(h.auth->guidance(context()).store_available);
+        script_probe(h);
+        h.store.stage_script.push_back({StageResult::writer_unavailable});
+        QVERIFY(refused_with(submit(h), Refusal::store_failed));
+        QCOMPARE(h.http.seen.size(), 4u); // still admitted: the second submit probed again
+        QCOMPARE(h.store.staged.size(), 2u);
+        QVERIFY(!h.auth->guidance(context()).store_available);
+        script_probe(h);
+        QVERIFY(refused_with(submit(h), Refusal::store_failed));
+        QCOMPARE(h.http.seen.size(), 4u);
+        QCOMPARE(h.store.staged.size(), 2u);
+        QCOMPARE(h.audit.facts.size(), 0u);
+    }
+
+    // C333-ADM (333.33): a not_started unit (queue_full) is never retried inside the same call
+    // (state §3: management units are "never held or retried"). An internal retry would reach
+    // the fake's default commit. The seam half is M13 in store_outcome_tests.
+    void ADM01_queue_full_not_retried() {
+        Harness h;
+        h.auth->start();
+        script_probe(h);
+        h.store.stage_script.push_back({StageResult::not_started});
+        QVERIFY(refused_with(submit(h), Refusal::store_failed));
+        QCOMPARE(h.store.staged.size(), 1u);
+        QCOMPARE(h.http.seen.size(), 2u);
+        QVERIFY(!h.store.values.contains(Slot::application));
+        QCOMPARE(h.audit.facts.size(), 0u);
     }
 
     // Clarification C333-REG: per-role union over consumers; a consumer's call replaces its set.
