@@ -9,7 +9,7 @@ and TWITCH-004 depend on §2. **Related texts:** the PR body owns the public hea
 authorize URL, projection, budget, examples and gates; the persisted bytes are in
 [twitch-authorization-records-v1.md](twitch-authorization-records-v1.md). **Evidence:** every Twitch fact is
 *documented, not observed*; D1–D5 are cited as in the PR body §0.
-**Clarifications** C333-STAGE and C333-CB: [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md).
+**Clarifications** C333-STAGE, C333-CB and C333-STATE: [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md).
 
 ## 1. Validation classifier
 

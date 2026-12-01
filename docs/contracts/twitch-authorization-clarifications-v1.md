@@ -2,7 +2,7 @@
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, tests stage
 ([PR #1075](https://github.com/Kernol12/subathon-bot-ai/pull/1075)). Numbered clarifications of contract
-r11 (PR #960 §2 and [the state contract](twitch-authorization-state-v1.md)), decided by advisor 333.30.
+r11 (PR #960 §2 and [the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.30 and 333.32.
 They add no behaviour beyond r11; each one makes an implied header entry explicit.
 
 ## C333-STAGE: the stage result carries the in-unit decision
@@ -19,3 +19,9 @@ R333-P3, advisor 333.29; state §3: the pre-check "only avoids needless I/O").
 It reads the configured `installation_callback_url` from that context on each call, never a URL retained
 from an earlier `guidance` call. Basis: state §4 "Callback URL" ("Without one, `submit_application` and
 `begin_authorization` refuse `callback_unconfigured`").
+
+## C333-STATE: the authorization `state` encoding
+
+Decided by advisor 333.32. State §7 fixes "32 random bytes, base64url" without fixing the padding.
+
+`state` is the unpadded base64url encoding (RFC 4648 §5, no `=`) of 32 random bytes: exactly 43 characters from `[A-Za-z0-9_-]`. The callback compares the received `state` byte for byte with the recorded value; any other form, including a padded or standard-Base64 variant of the same bytes, is a mismatch (D2: ignored).
