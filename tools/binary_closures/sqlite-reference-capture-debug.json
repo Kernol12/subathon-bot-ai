@@ -145,6 +145,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006_slice5/server_milestone_006_slice5_replace": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006_slice6/server_milestone_006_slice6_hold": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/rates_012/rates_012_stage1": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/rates_016/server_rates_016_codec": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_application_service_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_connector_lifecycle_acceptance": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_contribution_review_acceptance": "qt-sql-test",
