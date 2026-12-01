@@ -131,13 +131,16 @@ inline bool edges_possible(const RateSyncIntent &value) {
 
 // Encoders run the shared wire encoder first, so an envelope, field or count over its §3 limit
 // keeps its resource_limit; impossible content then refuses as a proposal (I016A-3, V016I-2).
+// The operation key decodes as RSK1 (§4). Its nested work_ref over 248 bytes is a field limit,
+// which stays resource_limit (§3 "Limits and refusal classes", V016I-3); only malformed key
+// syntax becomes the proposal refusal.
 inline void require_sync_key(std::string_view key) {
     if (key.size() > key_bytes)
         return;
     try {
         (void)decode_key(rate_sql::blob(key));
-    } catch (RateStoreRefusal) {
-        throw invalid_input;
+    } catch (RateStoreRefusal why) {
+        throw why == RateStoreRefusal::resource_limit ? why : invalid_input;
     }
 }
 inline QByteArray encode_intent(const RateSyncIntent &value) {
