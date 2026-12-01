@@ -62,6 +62,7 @@ class RulesChainState : public QObject {
     // Tests PR 2b (776.68), defined below.
     void c15UpgradeR3R7ToR13Readers_data();
     void c15UpgradeR3R7ToR13Readers();
+    void k19VerifiedV24FalseAtFixtureHeads();
 };
 } // namespace
 
@@ -374,6 +375,59 @@ void RulesChainState::c15UpgradeR3R7ToR13Readers() {
     } catch (const std::exception &failure) {
         QFAIL(failure.what());
     }
+}
+} // namespace
+
+// K19 control (776.79, 776.83): verified_v24 binds the sealed rates identity, so it is false at
+// the list's fixture-rates-v24 head (24) and at the RULES-007 head (25). At 24 the reader
+// routing also stays false, since verified_rules007 binds only the RULES-007 entry.
+#include "../rates_015/v24_statement.hpp"
+#include "sqlite_successor_readers.hpp"
+
+namespace {
+// verified_v24 and routed_successor in one session on `writer`.
+std::pair<bool, bool> witnesses(SqliteWriter &writer) {
+    std::pair<bool, bool> out{true, true};
+    (void)qt_test_support::run_work(
+        writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            out = {sqlite_detail::CatalogWriterAccess::verified_v24(session),
+                   sqlite_detail::routed_successor(session)};
+            return QVariant(1);
+        },
+        10000);
+    return out;
+}
+void RulesChainState::k19VerifiedV24FalseAtFixtureHeads() {
+    Scenario s; // the v23 base
+    const auto v24 = s.path() + ".v24";
+    s.copy_store(s.path(), v24);
+    {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", "rules007_k19_v24");
+        db.setDatabaseName(v24);
+        QSqlQuery query(db);
+        const auto &copy = sqlite_detail::sqlite_successor_catalog().entries.front();
+        require(db.open() && query.exec(QString::fromUtf8(rates_015::statement.data(),
+                                                          qsizetype(rates_015::statement.size()))),
+                "Apply the rates copy's statement");
+        query.prepare("INSERT INTO subathon_migration_history(version,migration_id,"
+                      "content_sha256) VALUES (24,?,?)");
+        query.addBindValue(QString::fromUtf8(copy.id.data(), qsizetype(copy.id.size())));
+        query.addBindValue(QByteArray::fromHex(QByteArray(copy.step_sha256_hex.data(), 64)));
+        require(query.exec(), "Append the rates copy's history row");
+    }
+    QSqlDatabase::removeDatabase("rules007_k19_v24");
+    {
+        SqliteWriter writer;
+        QVERIFY(writer.open(v24, {}) == StorageError::none);
+        QVERIFY(witnesses(writer) == std::pair(false, false));
+    }
+    (void)s.vn(); // at implementation the host advances; at stage 1 the fake does it below
+    if (s.scalar("SELECT max(version) FROM subathon_migration_history") == 23)
+        QVERIFY(s.successor.advance(*s.writer, {}) == ChainRefusal::none);
+    QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(25));
+    QVERIFY(!witnesses(*s.writer).first);
 }
 } // namespace
 

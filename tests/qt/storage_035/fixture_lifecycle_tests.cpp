@@ -309,6 +309,23 @@ class Storage035FixtureLifecycleTests final : public QObject {
         });
     }
 
+    // RULES-007 (#776) K19, I776K-4: E13's advanced fixture v25 store is governing at head 25,
+    // but its entry is fixture_b_id, not the RULES-007 identity, so the reader routing stays
+    // false. Part (a) adds verified_rules007 to routed_successor; a head-only witness
+    // (head == 25) would route this store and fail the row.
+    void rules_007_fixture_v25_is_not_routed() {
+        row([this] {
+            const auto s = store(24);
+            s3::expect_current(advance(s->writer), 25, 1);
+            s->open();
+            require(head(s->writer) == 25, "The advanced fixture store is governing at head 25");
+            bool routed = true;
+            in_session(s->writer,
+                       [&](const auto &session) { routed = sd::routed_successor(session); });
+            require(!routed, "routed_successor is false for the fixture identity at 25");
+        });
+    }
+
     void e14_verify_only_at_fixture_v25() {
         row([this] {
             const auto s = store(25);

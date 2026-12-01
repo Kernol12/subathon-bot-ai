@@ -8,15 +8,17 @@
 // from the author's script over the shipped literals (B5), never from a run.
 // E00, E01, E14 and E38 are the 872.18 revision (#872, contract item 03.11, K17) for the
 // production list holding the v24 entry; #872's implementation replaced the at-merge rows.
+#include "../rates_015/v24_entry.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
-#include "../rates_015/v24_entry.hpp"
 
 #include "contribution_review_writer_access.hpp"
 #include "sqlite_migration_inspection.hpp"
 
 #include <QSet>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <thread>
 
 namespace {
@@ -441,6 +443,43 @@ class Storage035SuiteTests final : public QObject {
             require(inside == false, "Review acquire refuses inside the skipped completion");
             require(writer.enqueue(probe_batch, [](auto) {}) == StorageError::shutting_down,
                     "After the completion, enqueue gets shutting_down");
+        });
+    }
+
+    // RULES-007 (#776) control (i) (K19, 776.84 (i), 776.87, V776K-2, C776K-2): a verified
+    // production rates-v24 store plus one test-seeded v25 history row carrying the rules_007
+    // fixture vN ID and a 32-byte BLOB digest. Recognition must refuse it: catalog_mismatch,
+    // "a forged row" (§7 item 6; E10, E31). Before part (a) the list ends at v24, so the
+    // refusal is unsupported_version, "a head past the list": the intended red.
+    void k19_rules_007_fixture_vn_row_refused() {
+        row([this] {
+            const auto s = open_v24();
+            s3::shutdown_writer(s->writer);
+            {
+                auto db = QSqlDatabase::addDatabase("QSQLITE", "k19_fixture_vn_row");
+                db.setDatabaseName(s->path());
+                require(db.open(), "Open the stopped v24 store");
+                QSqlQuery query(db);
+                query.prepare("INSERT INTO subathon_migration_history(version,migration_id,"
+                              "content_sha256) VALUES (25,?,?)");
+                query.addBindValue(
+                    QStringLiteral("fixture-rule-chain-state-v1")); // rules_007 vn_id
+                query.addBindValue(QByteArray(32, '\x5a'));
+                require(query.exec(), "Seed the v25 history row");
+                require(query.exec("SELECT typeof(content_sha256),length(content_sha256) FROM "
+                                   "subathon_migration_history WHERE version=25") &&
+                            query.next() && query.value(0).toString() == "blob" &&
+                            query.value(1).toInt() == 32,
+                        "The seeded digest is a 32-byte BLOB");
+            }
+            QSqlDatabase::removeDatabase("k19_fixture_vn_row");
+            // A fresh writer with default options, as #776's above-vN row opens its store.
+            SqliteWriter writer;
+            require(writer.open(s->path(), {}) == StorageError::none,
+                    "The writer opens the seeded store");
+            refuse(s->path(), {StorageError::invalid_options, MigrationReason::catalog_mismatch},
+                   [&](auto done) { return Fixture::enqueue(writer, {}, done); });
+            s3::shutdown_writer(writer);
         });
     }
 };

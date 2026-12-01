@@ -64,3 +64,5 @@ foreach(target ${rules_007_case_targets})
 endforeach()
 set_tests_properties(rules-007-upgrade.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
     ENVIRONMENT "STORAGE_021_DONOR=${CMAKE_CURRENT_BINARY_DIR}/../storage-021-donors/v22-1024.sqlite")
+# G776-2's notice read-back goes through the shipped job owner (contract [63]).
+target_link_libraries(server_rules_007_chain PRIVATE subathon_sqlite_delivery_jobs)

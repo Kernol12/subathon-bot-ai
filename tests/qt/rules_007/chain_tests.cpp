@@ -450,6 +450,7 @@ class RulesChainState : public QObject {
         QVERIFY(has(s.host->audits(), AuditKind::decision));
     }
     void c36BoundedInternalReceiptIdentity();
+    void c63OperationScopeAndKeysFollowTheContract();
 };
 } // namespace
 
@@ -539,6 +540,82 @@ void RulesChainState::c36BoundedInternalReceiptIdentity() {
     QVERIFY(found == child.receipt);
     CHAIN_OK(s.corrupt(root, event, Corruption::foreign_digest));
     QVERIFY(s.step().outcome == TurnOutcome::conflict);
+}
+} // namespace
+
+// G776-2 pins, contract [63] (776.80, 776.85, 776.88). Keys derived here, not by the codec: the
+// namespace and each byte-string field through Encode::b (u32 big-endian length, then bytes),
+// an integer field through Encode::u32 alone; lowercase hex SHA-256.
+#include <subathon/server/delivery_jobs.hpp>
+
+namespace {
+QByteArray be32(quint32 value) {
+    QByteArray bytes;
+    for (int shift = 24; shift >= 0; shift -= 8)
+        bytes.append(char((value >> shift) & 0xff));
+    return bytes;
+}
+QByteArray field(std::string_view value) {
+    return be32(quint32(value.size())) + QByteArray(value.data(), qsizetype(value.size()));
+}
+std::string key63(std::string_view ns, std::string_view root, const QByteArray &last) {
+    return QCryptographicHash::hash(field(ns) + field(root) + last, QCryptographicHash::Sha256)
+        .toHex()
+        .toStdString();
+}
+std::string operation_key(std::string_view root, std::string_view unit) {
+    return key63("rule-chain.operation", root, field(unit));
+}
+std::string notice_key(std::string_view root, quint32 ordinal) {
+    return key63("rule-chain.cutoff-notice", root, be32(ordinal));
+}
+
+// Every unit of C12's chain, the root's first unit included, has operation scope I (the
+// installation) and the [63] operation ref; the cutoff unit's operation carries the notice job,
+// read back through the shipped job owner (SqliteDeliveryJobStore::lookup).
+void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
+    // Oracle self-check against the contract's worked examples, byte for byte.
+    QCOMPARE(operation_key("root-1", "unit-2"),
+             std::string("7e59367fb05390bc3c850f3b97da46a649b22a89279c3b9871a255d33c198c34"));
+    QCOMPARE(notice_key("root-1", 3),
+             std::string("27458e150565f685abbffb471d343b601b9390d36076c42ca0309aa359445861"));
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R",
+             configure({2, 256}, {rule("S", Kind::cheer, {}, {spawn("a", "a"), spawn("b", "b")}),
+                                  rule("A", Kind::named_event, "a", {spawn("a2", "a2")}),
+                                  rule("B", Kind::named_event, "b", {spawn("b2", "b2")})}));
+    s.run();
+    const auto r = s.rows("R");
+    QVERIFY(r.cutoff && r.cutoff->last.ordinal == 3 && !r.units.empty());
+    for (const auto &u : r.units) {
+        QCOMPARE(u.operation_ref, operation_key("R", u.unit));
+        QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_units WHERE "
+                          "installation_ref=? AND root_ref=? AND unit_ref=? AND "
+                          "operation_scope=? AND operation_ref=?",
+                          {QByteArray("I"), QByteArray("R"), QByteArray::fromStdString(u.unit),
+                           QByteArray("I"), QByteArray::fromStdString(u.operation_ref)}),
+                 qint64(1));
+    }
+    bool found = false;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            const auto unit = session.execute(
+                {"SELECT unit_ref FROM subathon_rule_chain_cutoffs WHERE installation_ref=? AND "
+                 "root_ref=?",
+                 {QByteArray("I"), QByteArray("R")}});
+            if (unit.size() == 1) {
+                const auto ref = unit[0][0].toByteArray().toStdString();
+                found = SqliteDeliveryJobStore(session)
+                            .lookup({{"I", operation_key("R", ref)}, notice_key("R", 3)})
+                            .has_value();
+            }
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(found);
 }
 } // namespace
 
