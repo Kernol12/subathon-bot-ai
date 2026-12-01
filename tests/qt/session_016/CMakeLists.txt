@@ -39,7 +39,7 @@ foreach(variant IN LISTS variants)
         target_compile_definitions(${target} PRIVATE SESSION_016_API_HOST=1)
         target_link_libraries(${target} PRIVATE subathon_api_host)
     endif()
-    target_link_libraries(${target} PRIVATE subathon_rule_chain_state
+    target_link_libraries(${target} PRIVATE subathon_rule_chain_state subathon_credential_record
         subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild subathon_contribution_review
         subathon_sqlite_rate_overrides subathon_sqlite_reference_authority subathon_test_fixtures
         Qt6::Sql Qt6::Test)

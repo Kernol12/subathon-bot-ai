@@ -6,6 +6,8 @@
 // identity at 26 (SESSION_016_FIXTURE_OTHER_V26). A plain main() over the pinned storage_021 v22
 // donor, as rates-015.controls: each row fails alone, nothing aborts. Expected values come from
 // the contract and the author's probe, never from a run.
+#include "../../fixtures/credential_vectors.hpp"
+#include "credential_record.hpp"
 #include "owning_port_fixture.hpp"
 #include "v26_entry.hpp"
 
@@ -456,14 +458,19 @@ QString witness_at(Fixture &f, int head, bool expected) {
 
 // ---- Tests PR2a (730.22): the populated upgrade path, the runner and host entries, R3 ----
 
-// Every table's rows as typed cell bytes, sorted, and the schema rows.
+// Every table's rows as typed cell bytes, sorted, and the schema rows. A table with a rowid leads
+// each row with it (V730P2A-1), so preservation is by key and rowid.
 [[maybe_unused]] std::map<QString, QList<QByteArray>> dump(const DisposableFile &file) {
     std::map<QString, QList<QByteArray>> out;
     for (const auto &table :
-         read_stopped(file, "SELECT name FROM sqlite_schema WHERE type='table'", 512)) {
+         read_stopped(file,
+                      "SELECT name,instr(upper(sql),'WITHOUT ROWID')=0 FROM sqlite_schema "
+                      "WHERE type='table'",
+                      512)) {
         QList<QByteArray> keys;
-        for (const auto &row :
-             read_stopped(file, "SELECT * FROM \"" + table[0].toString() + "\"", 4096)) {
+        const auto columns = table[1].toBool() ? "rowid,*" : "*";
+        for (const auto &row : read_stopped(
+                 file, QtStr("SELECT %1 FROM \"%2\"").arg(columns, table[0].toString()), 4096)) {
             QByteArray key;
             for (const auto &cell : row)
                 key += QByteArray(cell.isNull() ? "NULL" : cell.typeName()) + ':' +
@@ -505,10 +512,43 @@ QString witness_at(Fixture &f, int head, bool expected) {
 
 // T730P2A-2: the contract's "Independent populated cases" row 1 data on top of the populated base,
 // as raw SQL outside the writer, with foreign keys on and checked: one installation, provider
-// credential rows A and B (the "SCR1" record magic, credential_record.cpp:29) and C (an
-// unsupported "SCR9" format), an account, and one application operation with its audit row. Every
-// byte is a fake pattern: no scope, record or reference is real or decryptable.
+// credential rows, an account, and one application operation with its audit row (V730P2A-2):
+// - A: the public synthetic sealed record of tests/fixtures/credential_vectors.hpp under its scope;
+// - B: sealed by the shipped seal_record over a second scope (account "B") with the same fake key;
+// - C: sealed the same way over a third scope (account "C"), then only its magic changed to "SCR9",
+//   so its framing is valid.
+// Before seeding, A and B open and C is refused invalid_record by the magic check
+// (credential_record.cpp:194-195). Every other byte is a fake pattern; nothing is real.
 void seed_populated_case(const DisposableFile &file) {
+    namespace cv = credential_vectors;
+    using namespace subathon::server::credential_detail;
+    const auto bytes = [](std::span<const unsigned char> b) {
+        return QByteArray(reinterpret_cast<const char *>(b.data()), qsizetype(b.size()));
+    };
+    // A scope for `account` and a record sealed over it with the public synthetic key.
+    const auto sealed = [](const char *account) {
+        auto exact = cv::exact;
+        exact.subject = subathon::server::AccountSubject{account};
+        const auto scope = std::get<RecordBytes>(encode_scope(exact));
+        const std::string_view secret = "s016-fake-secret";
+        const RecordBytes plaintext(secret.begin(), secret.end());
+        return std::pair{scope,
+                         std::get<RecordBytes>(seal_record(scope, plaintext, cv::id, cv::key))};
+    };
+    const auto [scope_b, record_b] = sealed("B");
+    const auto [scope_c, sealed_c] = sealed("C");
+    auto record_c = sealed_c;
+    record_c[3] = '9';
+    const auto opens = [&](std::span<const unsigned char> scope, const RecordBytes &record) {
+        const auto opened = open_record(scope, record, cv::id, cv::key);
+        return std::holds_alternative<subathon::server::CredentialValue>(opened)
+                   ? std::optional<subathon::server::CredentialError>{}
+                   : std::optional{std::get<subathon::server::CredentialError>(opened)};
+    };
+    require(!opens(cv::scope, RecordBytes(cv::record.begin(), cv::record.end())) &&
+                !opens(scope_b, record_b) && !opens(scope_c, sealed_c) &&
+                opens(scope_c, record_c) == subathon::server::CredentialError::invalid_record,
+            "A and B open; C opens with SCR1 and is refused invalid_record with SCR9");
     const auto name = QUuid::createUuid().toString(QUuid::WithoutBraces);
     auto db = QSqlDatabase::addDatabase("QSQLITE", name);
     const auto remove = qScopeGuard([&] {
@@ -532,21 +572,18 @@ void seed_populated_case(const DisposableFile &file) {
         return "X'" + QString::fromLatin1(b.toHex()) + "'";
     };
     const auto fake = [&hex](const char *text) { return hex(text); };
-    const auto record = [&hex](const char *magic, const char *text) {
-        return hex(QByteArray(magic) + QByteArray(16, '\0') + text);
-    };
     const auto inst = fake("s016-fake-installation");
     for (const auto &sql : QStringList{
              "INSERT INTO subathon_account_installation VALUES(1," + inst + "," +
                  fake("s016-fake-epoch") + "," + fake("s016-fake-revision") + ")",
              "INSERT INTO subathon_accounts VALUES(" + inst + "," + fake("s016-fake-account") +
                  ",1," + fake("s016-fake-epoch") + "," + fake("s016-fake-revision") + ")",
-             "INSERT INTO subathon_provider_credentials VALUES(" + fake("s016-fake-scope-A") + "," +
-                 record("SCR1", "s016-fake-record-A") + ")",
-             "INSERT INTO subathon_provider_credentials VALUES(" + fake("s016-fake-scope-B") + "," +
-                 record("SCR1", "s016-fake-record-B") + ")",
-             "INSERT INTO subathon_provider_credentials VALUES(" + fake("s016-fake-scope-C") + "," +
-                 record("SCR9", "s016-fake-unsupported-C") + ")",
+             "INSERT INTO subathon_provider_credentials VALUES(" + hex(bytes(cv::scope)) + "," +
+                 hex(bytes(cv::record)) + ")",
+             "INSERT INTO subathon_provider_credentials VALUES(" + hex(bytes(scope_b)) + "," +
+                 hex(bytes(record_b)) + ")",
+             "INSERT INTO subathon_provider_credentials VALUES(" + hex(bytes(scope_c)) + "," +
+                 hex(bytes(record_c)) + ")",
              "INSERT INTO subathon_app_states(" + columns.join(',') + ") SELECT " +
                  fake("s016-fake-after") + "," + columns.mid(1).join(',') +
                  " FROM subathon_app_states WHERE token=X'41'",
@@ -782,12 +819,14 @@ class CountingPort final : public rc::SuccessorCatalogPort {
 
 // R3 (D7): RULES-007's vn_owning_ports.cpp sequence (776.72) at fixture v26. Each read of
 // owning_port_controls (storage_021/control_tests.cpp) expects its reviewed v23 outcome on the
-// same seeded store and exact revisions ("010", "011", "100"), advanced to 26 from each D9 head.
+// same seeded store and exact revisions ("010", "011", "100"), advanced to 26 from each D9 head;
+// each successful read's complete value equals the same read on the v25 baseline (V730P2A-3).
+// R3 hold moved to PR2b under 730.16 (line cap, Codex fix round 1).
 enum R3Store { legacy, e010, e011, e100, r3_store_count };
 struct R3Step {
     const char *stage;
     R3Store store;
-    std::function<void(SqliteWriter &)> body;
+    std::function<void(SqliteWriter &, SqliteWriter &)> body; // (store at 26, v25 baseline)
     std::function<void(const DisposableFile &)> on_file = {}; // opens its own writers
 };
 // T730P2A-7: an owning port's typed refusal names its reason in the read's failure.
@@ -797,46 +836,102 @@ template <class Failure> [[noreturn]] void typed(const Failure &e, const char *p
                                  .arg(static_cast<int>(e.reason()))
                                  .toStdString());
 }
-template <class Read> auto reads(Read read, std::uint64_t rev, bool chain = false) {
-    return [read, rev, chain](SqliteWriter &w) {
-        try {
-            committed_work(w, [&](auto s) { read(s, rev, chain); });
-        } catch (const SqlitePlanStorageFailure &e) {
-            typed(e, "plan");
-        } catch (const SqliteBundleStorageFailure &e) {
-            typed(e, "bundle");
-        } catch (const SqliteHoldStorageFailure &e) {
-            typed(e, "hold");
-        } catch (const ReferenceCaptureStorageFailure &e) {
-            typed(e, "reference capture");
-        }
+template <class Work> void typed_work(SqliteWriter &w, Work work) {
+    try {
+        committed_work(w, work);
+    } catch (const SqlitePlanStorageFailure &e) {
+        typed(e, "plan");
+    } catch (const SqliteBundleStorageFailure &e) {
+        typed(e, "bundle");
+    } catch (const ReferenceCaptureStorageFailure &e) {
+        typed(e, "reference capture");
+    }
+}
+// The complete successful values (V730P2A-3): the plan snapshot by its own ==, the bundle inputs
+// and the reference capture field by field.
+auto plan_value(const SqliteWorkSession &s, std::uint64_t rev) {
+    return SqliteApplicationPlanStore(s).find_revision("P", rev);
+}
+auto bundle_value(const SqliteWorkSession &s, std::uint64_t rev) {
+    return SqliteApplicationBundleStore(s).read_inputs({"P", rev},
+                                                       ApplicationSubjectKind::contribution);
+}
+auto capture_value(const SqliteWorkSession &s, std::uint64_t) {
+    return SqliteReferenceCaptureStore(s).find(capture.key);
+}
+bool same(const std::optional<SqlitePlanRevisionSnapshot> &a,
+          const std::optional<SqlitePlanRevisionSnapshot> &b) {
+    return a == b;
+}
+bool same(const ApplicationPlanKey &a, const ApplicationPlanKey &b) {
+    return std::tie(a.plan_ref, a.revision) == std::tie(b.plan_ref, b.revision);
+}
+bool same(const ApplicationBundleInputResult &a, const ApplicationBundleInputResult &b) {
+    if (a.disposition != b.disposition || a.inputs.has_value() != b.inputs.has_value())
+        return false;
+    if (!a.inputs)
+        return true;
+    const auto &x = *a.inputs, &y = *b.inputs;
+    const auto &s = x.current_state, &t = y.current_state;
+    const auto timer = [](const subathon::core::TimerState &v) {
+        return std::tie(v.lifecycle, v.phase, v.main_remaining_ms, v.grace_remaining_ms,
+                        v.awaiting_confirmation);
+    };
+    const auto balance = [](const ApplicationBalance &p, const ApplicationBalance &q) {
+        return std::tie(p.kind, p.target_ref, p.units) == std::tie(q.kind, q.target_ref, q.units);
+    };
+    const auto &c = x.current_contribution, &d = y.current_contribution;
+    return x.subject_kind == y.subject_kind && same(x.plan, y.plan) &&
+           x.actual_plan_head == y.actual_plan_head && x.selected_plan == y.selected_plan &&
+           s.token == t.token && s.envelope.format_ref == t.envelope.format_ref &&
+           s.envelope.document == t.envelope.document &&
+           s.configuration_ref == t.configuration_ref && timer(s.timer) == timer(t.timer) &&
+           s.time_debt_ms == t.time_debt_ms &&
+           std::ranges::equal(s.balances, t.balances, balance) && c.has_value() == d.has_value() &&
+           (!c || (c->contribution == d->contribution && c->support_anchor == d->support_anchor));
+}
+bool same(const std::optional<ReferenceInitialCapture> &a,
+          const std::optional<ReferenceInitialCapture> &b) {
+    const auto fields = [](const ReferenceInitialCapture &v) {
+        return std::tie(v.key.installation_ref, v.key.source, v.receipt_id, v.contribution_id,
+                        v.configuration_ref, v.arrival_context_ref, v.event_ref, v.plan.plan_ref,
+                        v.plan.revision, v.execution_context_ref);
+    };
+    return a.has_value() == b.has_value() && (!a || fields(*a) == fields(*b));
+}
+// A successful read: the port's reviewed outcome at 26, and its complete value equal to the same
+// read on the v25 baseline store.
+template <class Read, class Value> auto reads(Read read, Value value, std::uint64_t rev) {
+    return [read, value, rev](SqliteWriter &w, SqliteWriter &v25) {
+        std::optional<decltype(value(std::declval<const SqliteWorkSession &>(), rev))> at26, at25;
+        typed_work(w, [&](auto s) {
+            read(s, rev, false);
+            at26 = value(s, rev);
+        });
+        typed_work(v25, [&](auto s) { at25 = value(s, rev); });
+        require(same(*at26, *at25), "The complete value equals the read on the v25 baseline");
     };
 }
 auto refuses(std::size_t port, Port read, std::uint64_t rev, bool chain = false) {
-    return [port, read, rev, chain](SqliteWriter &w) {
+    return [port, read, rev, chain](SqliteWriter &w, SqliteWriter &) {
         owning_ports[port].refuse(w, read, rev, chain);
     };
 }
 using R3Row = std::pair<const char *, std::vector<R3Step>>;
 [[maybe_unused]] const R3Row r3_rows[] = {
     {"R3 plan",
-     {{"legacy", legacy, reads(plan_port, 3)},
+     {{"legacy", legacy, reads(plan_port, plan_value, 3)},
       // The plan gate at sqlite_application_plans.cpp:446-449 through V872T-1's budget (7,444).
       {"full-find budget", legacy, {}, [](const DisposableFile &f) { full_find_at(f, "v26"); }},
-      {"mixed", e010, reads(plan_port, 3)},
+      {"mixed", e010, reads(plan_port, plan_value, 3)},
       {"exact-dependent complete history", e010, refuses(0, plan_port, 2, true)},
-      {"legacy with exact anchor", e100, reads(plan_port, 2)}}},
+      {"legacy with exact anchor", e100, reads(plan_port, plan_value, 2)}}},
     {"R3 bundle",
-     {{"legacy", legacy, reads(bundle_port, 3)},
-      {"mixed", e010, reads(bundle_port, 3)},
+     {{"legacy", legacy, reads(bundle_port, bundle_value, 3)},
+      {"mixed", e010, reads(bundle_port, bundle_value, 3)},
       {"exact-dependent current revision", e011, refuses(1, bundle_port, 3)}}},
-    {"R3 hold",
-     {{"legacy", legacy, reads(hold_port, 3)},
-      {"legacy before exact", e010, reads(hold_port, 1)},
-      {"mixed", e010, reads(hold_port, 3)},
-      {"exact-dependent captured revision", e010, refuses(2, hold_port, 2)}}},
     {"R3 reference capture",
-     {{"legacy", legacy, reads(capture_port, 3)},
+     {{"legacy", legacy, reads(capture_port, capture_value, 3)},
       {"exact-dependent initial revision", e100, refuses(3, capture_port, 1)}}},
 };
 // T730P2A-1 over-acceptance controls (L5, D7): where v26 must not route (head 27, or another
@@ -855,10 +950,12 @@ using R3Row = std::pair<const char *, std::vector<R3Step>>;
 };
 // The seeded v23 store and its exact variants, as owning_port_controls builds them, brought to
 // `base` with the list's own entries outside the writer (776.95), then advanced to the list's last
-// entry through the guarded mechanism over the #730 fixture list (T730P2A-3).
-const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor, int base) {
-    static std::map<int, std::array<DisposableFile, r3_store_count>> cache;
-    const auto [it, fresh] = cache.try_emplace(base);
+// entry through the guarded mechanism over the #730 fixture list (T730P2A-3). With `advance`
+// false the stores stay at `base`: at 25 they are the v25 baseline of V730P2A-3.
+const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor, int base,
+                                                            bool advance = true) {
+    static std::map<std::pair<int, bool>, std::array<DisposableFile, r3_store_count>> cache;
+    const auto [it, fresh] = cache.try_emplace({base, advance});
     auto &files = it->second;
     if (fresh) {
         Fixture f(donor);
@@ -880,6 +977,8 @@ const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor
             for (const auto &e : s35::production().entries)
                 if (e.version <= base)
                     v26::apply_step(file, e.statements, e.version, e.id, e.step_sha256_hex);
+            if (!advance)
+                continue;
             SqliteWriter writer;
             require(writer.open(file.path(), setup_profile) == StorageError::none,
                     "Open the seeded store");
@@ -893,23 +992,27 @@ const std::array<DisposableFile, r3_store_count> &r3_seeded(const QString &donor
 [[maybe_unused]] void r3_row(const R3Row &row, const QString &donor, int base) {
     QStringList failures;
     for (const auto &step : row.second) {
-        DisposableFile file;
+        DisposableFile file, baseline;
         r3_seeded(donor, base)[step.store].copy_to(file);
+        r3_seeded(donor, 25, false)[step.store].copy_to(baseline);
         const FileState before{main_digest(file.path()), wal_bytes(file.path())};
         try {
             if (step.on_file) {
                 step.on_file(file);
             } else {
-                SqliteWriter writer;
-                require(writer.open(file.path(), setup_profile) == StorageError::none,
-                        "Normal reopen at the list head");
+                SqliteWriter writer, v25;
+                require(writer.open(file.path(), setup_profile) == StorageError::none &&
+                            v25.open(baseline.path(), setup_profile) == StorageError::none,
+                        "Normal reopen at the list head and of the v25 baseline");
+                require_head(v25, 25);
                 std::optional<std::string> failure;
                 try {
-                    step.body(writer);
+                    step.body(writer, v25);
                 } catch (const std::exception &e) {
                     failure = e.what();
                 }
                 shutdown_writer(writer);
+                shutdown_writer(v25);
                 require(!failure, QString::fromStdString(failure.value_or("")));
                 require(FileState{main_digest(file.path()), wal_bytes(file.path())} == before,
                         "Main and WAL bytes are unchanged");
