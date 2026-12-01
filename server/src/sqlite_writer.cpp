@@ -5,6 +5,7 @@
 #include "intake_recovery_writer_access.hpp"
 #include "sqlite_connection.hpp"
 #include "sqlite_migration_inspection.hpp"
+#include "sqlite_successor_catalog.hpp"
 #include "sqlite_v22_catalog.hpp"
 #include "sqlite_v23_rebuild.hpp"
 #include "v23_executor/step_data.hpp"
@@ -20,6 +21,7 @@
 #include <QSqlRecord>
 #include <QThread>
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <limits>
 #include <mutex>
@@ -464,8 +466,9 @@ ReadResult statement_result(Connection &connection, const SqlStatement &statemen
     return {StorageError::none, std::move(rows)};
 }
 
-// A recognized protected head is 22 or 23. Both heads use the governing SQL
-// policy; only head 22 satisfies consumers that require the exact v22 catalog.
+// A recognized protected head is 22, 23 or a successor entry (contract r5 L5).
+// Every such head uses the governing SQL policy; only head 22 satisfies
+// consumers that require the exact v22 catalog.
 struct CatalogMode {
     qint32 head{0};
     MigrationReason refusal{MigrationReason::none};
@@ -487,14 +490,23 @@ MigrationReason recognition_error(StorageError error) {
     }
 }
 
-CatalogMode inspect_writer_catalog(Connection &connection) {
+// Recognition's fixed allowance: {attempts, SQL bytes, rows, cells, value bytes}.
+constexpr std::array<qsizetype, 5> recognition_allowance{12, 1322, 634, 7334, 693858};
+
+// `charge` receives the consumed allowance, read only by the STORAGE-035 testing friend.
+CatalogMode inspect_writer_catalog(Connection &connection, std::array<qsizetype, 5> &charge) {
+    qsizetype attempts = recognition_allowance[0];
+    qsizetype sql_bytes = recognition_allowance[1];
+    qsizetype rows = recognition_allowance[2];
+    qsizetype values = recognition_allowance[4];
+    // Reuse the statement executor with an independent fixed allowance.
+    ReviewSqlAllowance allowance{0, recognition_allowance[3]};
+    const auto record = qScopeGuard([&] {
+        const auto &a = recognition_allowance;
+        charge = {a[0] - attempts, a[1] - sql_bytes, a[2] - rows, a[3] - allowance.result_cells,
+                  a[4] - values};
+    });
     try {
-        qsizetype attempts = 12;
-        qsizetype sql_bytes = 1322;
-        qsizetype rows = 634;
-        qsizetype values = 693858;
-        // Reuse the statement executor with an independent fixed allowance.
-        ReviewSqlAllowance allowance{0, 7334};
         const auto run = [&](const QString &sql) {
             const auto size = sql.toUtf8().size();
             if (size > 187 || !consume(attempts, 1) || !consume(sql_bytes, size))
@@ -533,9 +545,16 @@ CatalogMode inspect_writer_catalog(Connection &connection) {
             throw MigrationFailure(MigrationReason::inspection_failed);
         if (count.front()[0].toLongLong() < 22)
             return {};
+        // L4/L6: the successor literals are checked once per process, and only
+        // where the expected chain below would use them.
+        static const bool successor_literals =
+            detail::check_successor_literals(detail::sqlite_successor_catalog());
+        if (!successor_literals)
+            throw MigrationFailure(MigrationReason::invalid_manifest);
 
         // Sealed identities only: v22 step digests and projection, then the
-        // v23 step digest and its witnessed projection. Earlier heads have no
+        // v23 step digest and its witnessed projection, then each successor
+        // entry's literal ID, digest and projection. Earlier heads have no
         // projection here and therefore cannot match.
         static const auto expected = [] {
             MigrationManifest manifest;
@@ -563,6 +582,13 @@ CatalogMode inspect_writer_catalog(Connection &connection) {
             hashes.append(hash(v23.step_sha256_hex));
             for (const auto &sealed : v23.projection)
                 manifest.steps.back().expected_schema.append(object(sealed));
+            for (const auto &entry : detail::sqlite_successor_catalog().entries) {
+                manifest.steps.append({entry.version, catalog_text(entry.id), {}, {}});
+                manifest.supported_starting_versions.append(entry.version);
+                hashes.append(hash(entry.step_sha256_hex));
+                for (const auto &sealed : entry.projection)
+                    manifest.steps.back().expected_schema.append(object(sealed));
+            }
             return std::pair{std::move(manifest), std::move(hashes)};
         }();
         const auto query = [&](detail::ClockProbeQuery, const QString &sql) { return run(sql); };
@@ -604,12 +630,14 @@ class SqliteWorkState final {
   public:
     SqliteWorkState(Connection &connection, StorageLimits limits,
                     std::function<WorkControlReply(WorkControl)> control,
-                    std::function<void()> fail_close, qint32 verified_catalog_head)
+                    std::function<void()> fail_close, qint32 verified_catalog_head,
+                    std::optional<qint32> successor_head = std::nullopt)
         : owner_(QThread::currentThread()), connection_(&connection), control_(std::move(control)),
           fail_close_(std::move(fail_close)), limits_(limits),
           statements_left_(limits.statements_per_batch), bindings_left_(limits.bound_value_bytes),
           rows_left_(limits.result_rows), values_left_(limits.result_value_bytes),
-          verified_catalog_head_(verified_catalog_head) {}
+          verified_catalog_head_(verified_catalog_head), successor_head_(successor_head),
+          successor_next_(successor_head.value_or(0) + 1) {}
 
     bool on_owner() const noexcept { return QThread::currentThread() == owner_; }
     void require_live() const {
@@ -625,7 +653,55 @@ class SqliteWorkState final {
     }
     qint32 verified_catalog_head() { require_active(); return verified_catalog_head_; }
     void verified_advance() { require_active(); verified_advance_ = true; }
+    // Contradictory governed data: the writer's own SQL-failure path, so known
+    // rollback settles {rolled_back, sql_failure} with no owner detail.
+    [[noreturn]] void refuse_closure() {
+        require_active();
+        fail(WorkError::sql_failure);
+    }
+    // Governed counter exhaustion: the writer's own resource_limit path, known
+    // rollback before any owner write.
+    [[noreturn]] void refuse_limit() {
+        require_active();
+        fail(WorkError::resource_limit);
+    }
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+    // Acceptance-only W2–W4 writer variant: the storage error of the unit's
+    // failed statement or control, whether its rollback was acknowledged, and
+    // the connection it runs on. The ordinary writer object has neither.
+    std::pair<StorageError, bool> settlement() const {
+        require_live();
+        return {failed_storage_, phase_ == WorkPhase::rolled_back};
+    }
+    const void *connection_identity() const {
+        require_live();
+        return connection_;
+    }
+#endif
     bool advanced() const { return verified_advance_ && phase_ == WorkPhase::committed; }
+
+    // Successor sessions only (contract r5 §6): the admitted head, the drift and applied
+    // flags read by the writer's disposition (§8), and the meter reading (A6).
+    bool successor() const noexcept { return successor_head_.has_value(); }
+    bool successor_applied() const noexcept { return successor_applied_; }
+    bool successor_drift() const noexcept { return successor_drift_; }
+    qint32 successor_head() {
+        require_successor();
+        return *successor_head_;
+    }
+    void mark_successor_drift() {
+        require_successor();
+        successor_drift_ = true;
+    }
+    void mark_successor_applied() {
+        require_successor();
+        successor_applied_ = true;
+    }
+    SuccessorMeterReading successor_reading() {
+        require_successor();
+        return {statements_left_, bindings_left_, rows_left_, values_left_,
+                limits_.statement_utf8_bytes};
+    }
     void begin() {
         require_live();
         if (begin_attempted_)
@@ -692,6 +768,15 @@ class SqliteWorkState final {
     friend SqlRows execute_compiled_migration_sql(const CompiledMigrationSqlKey &,
                                                   const std::weak_ptr<SqliteWorkState> &ticket,
                                                   const QString &sql, const QString &compiled);
+    friend SqlRows append_successor_history(const CompiledMigrationSqlKey &,
+                                            const std::weak_ptr<SqliteWorkState> &ticket,
+                                            qint32 ordinal);
+
+    void require_successor() {
+        require_active();
+        if (!successor_head_)
+            fail(WorkError::protocol_error);
+    }
 
     template <typename CheckSql>
     SqlRows execute_metered(const SqlStatement &statement, ClockStatementLedger *clock,
@@ -727,8 +812,10 @@ class SqliteWorkState final {
                       : std::nullopt;
             auto result = statement_result(*connection_, snapshot.front(), rows_left_, values_left_,
                                            review_ ? &*review_ : nullptr, authority, observation);
-            if (result.error != StorageError::none)
+            if (result.error != StorageError::none) {
+                failed_storage_ = result.error;
                 fail(work_error(result.error));
+            }
             return std::move(result.rows);
         } catch (const SqliteWorkFailure &) {
             throw;
@@ -747,8 +834,10 @@ class SqliteWorkState final {
             make_unknown();
             throw SqliteWorkFailure(WorkError::uncertain_outcome);
         }
-        if (reply.error != StorageError::none)
+        if (reply.error != StorageError::none) {
+            failed_storage_ = reply.error;
             fail(work_error(reply.error));
+        }
         phase_ = WorkPhase::committed;
     }
     void rollback() {
@@ -801,8 +890,13 @@ class SqliteWorkState final {
     bool in_retained_authority_{};
     qint32 verified_catalog_head_;
     bool verified_advance_{};
+    const std::optional<qint32> successor_head_;
+    qint32 successor_next_;
+    bool successor_applied_{};
+    bool successor_drift_{};
     WorkPhase phase_{WorkPhase::not_started};
     WorkError first_error_{WorkError::none};
+    StorageError failed_storage_{StorageError::none};
     bool valid_{true};
     bool begin_attempted_{false};
 
@@ -903,6 +997,32 @@ SqlRows execute_compiled_migration_sql(const CompiledMigrationSqlKey &,
             state->fail(WorkError::invalid_statement);
     });
 }
+
+// A4 (V872-1): the metered history append of a successor session. Version, ID and digest come
+// from the sealed leaf entry; the ordinal must be the next version above the admitted head.
+// The ID is an SQLite string literal with every ' doubled; the text is concatenated, never
+// rescanned by chained arg() calls. Ordinary SQL policy is not consulted and stays unchanged.
+SqlRows append_successor_history(const CompiledMigrationSqlKey &,
+                                 const std::weak_ptr<SqliteWorkState> &ticket, qint32 ordinal) {
+    auto state = live_work_state(ticket);
+    state->require_successor();
+    const auto entries = sqlite_successor_catalog().entries;
+    const qint32 first = sqlite_v23_step_data().version + 1;
+    if (ordinal != state->successor_next_ || ordinal < first ||
+        ordinal - first >= static_cast<qint32>(entries.size()))
+        state->fail(WorkError::protocol_error);
+    const auto &entry = entries[static_cast<std::size_t>(ordinal - first)];
+    auto id = catalog_text(entry.id);
+    id.replace(u'\'', QStringLiteral("''"));
+    const QString sql = QStringLiteral("INSERT INTO main.subathon_migration_history"
+                                       "(version,migration_id,content_sha256) VALUES (") +
+                        QString::number(ordinal) + QStringLiteral(",'") + id +
+                        QStringLiteral("',X'") + catalog_text(entry.step_sha256_hex) +
+                        QStringLiteral("')");
+    auto rows = state->execute_metered({sql, {}}, nullptr, [] {});
+    ++state->successor_next_;
+    return rows;
+}
 } // namespace detail
 
 SqliteWorkSession SqliteWorkContext::begin() const {
@@ -932,6 +1052,7 @@ class SqliteWriter::Impl {
     friend class detail::ContributionReviewWriterAccess;
     friend class detail::IntakeRecoveryWriterAccess;
     friend class detail::CatalogWriterAccess;
+    friend class detail::SuccessorAdvanceAccess;
     bool review_active_ = false;
 
   public:
@@ -969,8 +1090,9 @@ class SqliteWriter::Impl {
             return StorageError::open_failed;
         }
         const auto begun = control(connection_, "BEGIN");
+        recognition_charge_ = {};
         if (begun == StorageError::none) {
-            catalog_ = inspect_writer_catalog(connection_);
+            catalog_ = inspect_writer_catalog(connection_, recognition_charge_);
             if (control(connection_, "ROLLBACK") != StorageError::none) {
                 close();
                 return StorageError::open_failed;
@@ -984,7 +1106,7 @@ class SqliteWriter::Impl {
     StorageError enqueue(const WriteBatch &batch, Completion completion) {
         if (!on_owner())
             return StorageError::wrong_thread;
-        if (!v23_reservation_.expired())
+        if (fenced())
             return StorageError::busy;
         if (stopping_)
             return StorageError::shutting_down;
@@ -1004,7 +1126,7 @@ class SqliteWriter::Impl {
                               detail::CatalogWriterAccess::DequeueCheck migration_check = {}) {
         if (!on_owner())
             return StorageError::wrong_thread;
-        if (!v23_reservation_.expired())
+        if (fenced())
             return StorageError::busy;
         if (stopping_)
             return StorageError::shutting_down;
@@ -1029,7 +1151,7 @@ class SqliteWriter::Impl {
             return {TransactionOutcome::not_started, WorkError::busy, {}};
         if (!work)
             return {TransactionOutcome::not_started, WorkError::protocol_error, {}};
-        if (catalog_.refusal != MigrationReason::none || !v23_reservation_.expired())
+        if (catalog_.refusal != MigrationReason::none || fenced())
             return {TransactionOutcome::not_started, WorkError::protocol_error, {}};
         active_ = true;
         const auto finish = qScopeGuard([&] {
@@ -1067,6 +1189,7 @@ class SqliteWriter::Impl {
     }
 
   private:
+    struct SuccessorFence {};
     struct Pending {
         WriteBatch batch;
         Completion completion;
@@ -1078,6 +1201,12 @@ class SqliteWriter::Impl {
         detail::V23OwnerJob v23_job{};
         std::shared_ptr<const detail::V23StoppedWriterLease::Reservation> v23_fence{};
         std::function<void()> v23_deliver{};
+        // Successor advance (contract r5 §7): the pending entry owns the fence until it is
+        // destroyed after its completion returns (F2), and records the admitted head and the
+        // session allowance.
+        std::shared_ptr<const SuccessorFence> successor_fence{};
+        qint32 successor_head{};
+        StorageLimits successor_limits{};
     };
     // The fenced job's only view of the owned connection.
     class V23Port final : public detail::V23OwnerConnection {
@@ -1118,6 +1247,11 @@ class SqliteWriter::Impl {
     std::optional<testing::WorkControlFault> control_fault_;
     std::shared_ptr<const detail::V23StoppedWriterLease::Generation> v23_generation_;
     std::weak_ptr<const detail::V23StoppedWriterLease::Reservation> v23_reservation_;
+    // Separate from v23_reservation_: close() and shutdown() never clear it (F2).
+    std::weak_ptr<const SuccessorFence> successor_fence_;
+    std::array<qsizetype, 5> recognition_charge_{};
+
+    bool fenced() const { return !v23_reservation_.expired() || !successor_fence_.expired(); }
 
     void close() {
         v23_generation_.reset();
@@ -1188,17 +1322,17 @@ class SqliteWriter::Impl {
             control_fault_.reset();
         return {StorageError::none, !lose_ack};
     }
-    SqliteWorkResult execute_work(const Work &work) {
+    SqliteWorkResult execute_work(const Work &work, const Pending *successor = nullptr) {
         if (!connection_.is_open())
             return {TransactionOutcome::not_started, WorkError::writer_unavailable, std::nullopt};
         auto state = std::make_shared<detail::SqliteWorkState>(
-            connection_, limits_,
+            connection_, successor ? successor->successor_limits : limits_,
             [this](detail::WorkControl operation) { return work_control(operation); },
             [this] {
                 stopping_ = true;
                 close();
             },
-            catalog_.head);
+            catalog_.head, successor ? std::optional{successor->successor_head} : std::nullopt);
         QVariant value;
         bool body_exception = false;
         try {
@@ -1207,6 +1341,8 @@ class SqliteWriter::Impl {
             body_exception = true;
         }
         auto result = state->finish(body_exception, std::move(value));
+        if (state->successor())
+            settle_successor(*state, result);
         if (state->advanced()) {
             if (result.error == WorkError::none && result.value)
                 catalog_ = {22, MigrationReason::none};
@@ -1216,6 +1352,21 @@ class SqliteWriter::Impl {
             }
         }
         return result;
+    }
+    // Contract r5 §8: the writer never holds a head that open-time recognition did not produce.
+    // An outcome-unknown session has already stopped and closed through fail_close_.
+    void settle_successor(const detail::SqliteWorkState &state, const SqliteWorkResult &result) {
+        if (result.transaction == TransactionOutcome::committed) {
+            if (result.error != WorkError::none || !result.value) {
+                stopping_ = true;
+                close();
+            } else if (state.successor_applied()) {
+                close(); // the owner reopens through the authenticated open()
+            }
+        } else if (result.transaction == TransactionOutcome::rolled_back &&
+                   state.successor_drift()) {
+            close(); // A3 drift: the reopen re-authenticates the changed file
+        }
     }
     void dispatch() {
         Q_ASSERT(on_owner());
@@ -1248,8 +1399,16 @@ class SqliteWriter::Impl {
             }
             if (pending.work) {
                 SqliteWorkResult result;
-                if (!pending.migration_check || pending.migration_check(catalog_.head))
+                if (pending.successor_fence) {
+                    // F3: a stop requested before dispatch skips the advance.
+                    if (stopping_ || !connection_.is_open())
+                        result = {TransactionOutcome::not_started, WorkError::writer_unavailable,
+                                  std::nullopt};
+                    else
+                        result = execute_work(pending.work, &pending);
+                } else if (!pending.migration_check || pending.migration_check(catalog_.head)) {
                     result = execute_work(pending.work);
+                }
                 active_ = false;
                 if (!queue_.empty() || (stopping_ && !shutdown_completions_.empty()))
                     schedule();
@@ -1304,6 +1463,145 @@ bool detail::CatalogWriterAccess::verified_v23(const SqliteWorkSession &session)
     return live_work_state(session.state_)->verified_catalog_head() == 23;
 }
 
+namespace {
+// A per-head successor witness (L5, 872.23). Recognition authenticated the store's history
+// against the compiled list's entry at the verified head (L6), so the head is `identity` only
+// when that entry carries exactly its literal ID and step digest. Fixture or other identities
+// at the same version are not this head.
+bool verified_entry(qint32 head, const detail::SuccessorIdentity &identity) {
+    if (head != identity.version)
+        return false;
+    const auto entries = detail::sqlite_successor_catalog().entries;
+    const auto entry =
+        std::ranges::find(entries, identity.version, &detail::SuccessorEntry::version);
+    return entry != entries.end() && entry->id == identity.id &&
+           entry->step_sha256_hex == identity.step_sha256_hex;
+}
+} // namespace
+
+bool detail::CatalogWriterAccess::verified_v24(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          rates_v24_identity);
+}
+
+// RULES-007 (K19, 776.84): the verified head's list entry carries the ID and step digest of the
+// production v25 entry or of the rules_007 fixture vN; the fixture identity can never match in a
+// production build (K14, E36).
+bool detail::CatalogWriterAccess::verified_rules007(const SqliteWorkSession &session) {
+    const auto head = live_work_state(session.state_)->verified_catalog_head();
+    return verified_entry(head, rules007_v25_identity) ||
+           verified_entry(head, rules007_fixture_vn_identity);
+}
+
+bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->verified_catalog_head() != 0;
+}
+
+SqlRows detail::CatalogWriterAccess::metered(const SqliteWorkSession &session,
+                                             const SqlStatement &statement,
+                                             ClockStatementLedger &ledger) {
+    return session.execute_clock_preflight(statement, ledger);
+}
+
+void detail::CatalogWriterAccess::refuse_closure(const SqliteWorkSession &session) {
+    live_work_state(session.state_)->refuse_closure();
+}
+
+void detail::CatalogWriterAccess::refuse_limit(const SqliteWorkSession &session) {
+    live_work_state(session.state_)->refuse_limit();
+}
+
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+// Defined only in the acceptance-only W2–W4 writer variant (no ordinary symbol).
+detail::CatalogWriterAccess::Settlement
+detail::CatalogWriterAccess::settlement(const SqliteWorkSession &session) {
+    const auto [failure, rolled_back] = live_work_state(session.state_)->settlement();
+    return {failure, rolled_back};
+}
+
+const void *detail::CatalogWriterAccess::identity(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->connection_identity();
+}
+
+const void *detail::CatalogWriterAccess::identity(const SqliteWriter &writer) {
+    return &writer.impl_->connection_;
+}
+
+bool detail::CatalogWriterAccess::idle(const SqliteWriter &writer) {
+    const auto &impl = *writer.impl_;
+    return impl.on_owner() && impl.connection_.is_open() && !impl.stopping_ && !impl.active_ &&
+           impl.queue_.empty();
+}
+#endif
+
+MigrationAdmission detail::CatalogWriterAccess::successor_precheck(SqliteWriter &writer) {
+    auto &impl = *writer.impl_;
+    if (!impl.on_owner())
+        return {StorageError::wrong_thread, MigrationReason::none};
+    if (impl.fenced())
+        return {StorageError::busy, MigrationReason::busy};
+    if (impl.stopping_)
+        return {StorageError::shutting_down, MigrationReason::none};
+    if (!impl.connection_.is_open())
+        return {StorageError::not_open, MigrationReason::none};
+    if (impl.active_ || impl.scheduled_ || impl.review_active_ || !impl.queue_.empty())
+        return {StorageError::busy, MigrationReason::busy};
+    return {};
+}
+
+MigrationAdmission
+detail::CatalogWriterAccess::enqueue_successor(SqliteWriter &writer, StorageLimits session,
+                                               SqliteWriter::Work work,
+                                               SqliteWriter::WorkCompletion done) {
+    if (const auto refused = successor_precheck(writer); refused.error != StorageError::none)
+        return refused;
+    auto &impl = *writer.impl_;
+    if (impl.catalog_.refusal != MigrationReason::none)
+        return {StorageError::invalid_options, impl.catalog_.refusal};
+    // L5: admitted heads are exactly {23} plus each entry version; v22 stays with #609's owner.
+    const auto head = impl.catalog_.head;
+    const auto entries = sqlite_successor_catalog().entries;
+    if (head != sqlite_v23_step_data().version &&
+        std::ranges::none_of(entries, [head](const auto &e) { return e.version == head; }))
+        return {StorageError::invalid_options, MigrationReason::unsupported_version};
+    if (!work || !done)
+        return {StorageError::invalid_work, MigrationReason::none};
+    // Pushed directly onto the empty queue, not through enqueue_work (K12).
+    auto fence = std::make_shared<const SqliteWriter::Impl::SuccessorFence>();
+    impl.successor_fence_ = fence;
+    SqliteWriter::Impl::Pending pending{};
+    pending.work = std::move(work);
+    pending.work_completion = std::move(done);
+    pending.successor_fence = std::move(fence);
+    pending.successor_head = head;
+    pending.successor_limits = session;
+    impl.queue_.push_back(std::move(pending));
+    impl.schedule();
+    return {};
+}
+
+qint32 detail::CatalogWriterAccess::successor_head(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->successor_head();
+}
+
+void detail::CatalogWriterAccess::successor_drift(const SqliteWorkSession &session) {
+    live_work_state(session.state_)->mark_successor_drift();
+}
+
+void detail::CatalogWriterAccess::successor_applied(const SqliteWorkSession &session) {
+    live_work_state(session.state_)->mark_successor_applied();
+}
+
+detail::SuccessorMeterReading
+detail::CatalogWriterAccess::successor_reading(const SqliteWorkSession &session) {
+    return live_work_state(session.state_)->successor_reading();
+}
+
+std::array<qsizetype, 5>
+detail::SuccessorAdvanceAccess::recognition_charge(const SqliteWriter &writer) {
+    return writer.impl_->recognition_charge_;
+}
+
 SqliteWriter::SqliteWriter(QObject *parent)
     : QObject(parent), impl_(std::make_unique<Impl>(this)) {}
 SqliteWriter::~SqliteWriter() = default;
@@ -1311,8 +1609,7 @@ SqliteWriter::~SqliteWriter() = default;
 detail::V23StoppedWriterLease detail::V23RebuildAccess::acquire(SqliteWriter &writer) {
     auto &impl = *writer.impl_;
     if (!impl.on_owner() || !impl.connection_.is_open() || impl.stopping_ || impl.active_ ||
-        impl.scheduled_ || impl.review_active_ || !impl.queue_.empty() ||
-        !impl.v23_reservation_.expired())
+        impl.scheduled_ || impl.review_active_ || !impl.queue_.empty() || impl.fenced())
         return {};
 
     V23StoppedWriterLease lease;
@@ -1368,7 +1665,7 @@ StorageLimits detail::ContributionReviewWriterAccess::limits(const SqliteWriter 
 
 bool detail::ContributionReviewWriterAccess::acquire(SqliteWriter &writer) {
     auto &impl = *writer.impl_;
-    if (!impl.on_owner() || impl.review_active_ || !impl.v23_reservation_.expired())
+    if (!impl.on_owner() || impl.review_active_ || impl.fenced())
         return false;
     impl.review_active_ = true;
     return true;

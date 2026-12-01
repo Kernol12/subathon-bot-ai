@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "sqlite_application_bundle_access_p.hpp"
 #include "contribution_review_writer_access.hpp"
+#include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_application_bundle_values.hpp"
+#include "sqlite_clock_follow_p.hpp"
 #include "sqlite_financial_catalog.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_selected_record_read.hpp"
@@ -191,7 +192,10 @@ Access::selected_scalar(const std::string &ref, std::uint64_t revision, const He
 std::optional<CapturedPlanRevision> Access::audit(const std::string &ref, const Header &h,
                                                   std::uint64_t wanted, bool owning_read) {
     summary(ref, h);
-    const bool v23 = owning_read && detail::CatalogWriterAccess::verified_v23(session_);
+    // The v23 plan schema, at exactly the authenticated heads {23, 24, 25} (C4, 872.6, K19).
+    const bool v23 = owning_read && (detail::CatalogWriterAccess::verified_v23(session_) ||
+                                     detail::CatalogWriterAccess::verified_v24(session_) ||
+                                     detail::CatalogWriterAccess::verified_rules007(session_));
     auto columns = revision_columns;
     if (v23)
         columns.append("valuation_format");
@@ -1429,7 +1433,8 @@ bool Access::head_relation(const ApplicationStateSnapshot &head,
     return true;
 }
 
-ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, bool financial) {
+ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, bool financial,
+                                           std::optional<ClockFollow> *caller_follow) {
     const auto &i = b.intent;
     const auto typed_catalog = !financial && financial_sql::selected(session_);
     if (typed_catalog && (one("subathon_financial_resolutions", {"operation_ref"},
@@ -1578,6 +1583,8 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
             previous.position + 1, link.cumulative, link.cumulative_fraction, link.full_refund,
             ApplicationReversalOccurrenceKey{i.operation, link.request_ordinal, link.original}};
     }
+    // The governed checkpoint basis is selected and checked before any write.
+    auto follow = financial ? std::nullopt : clock_follow_basis(*this, *head, b);
     // Every statement, binding and returned disposition is allocated before
     // writing; the outer guard still covers allocations inside the real writer.
     std::vector<SqlStatement> out;
@@ -1718,6 +1725,13 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
                    {bytes(b.after.token), bytes(head->token)}});
     const SqlStatement changed_query{"SELECT changes()", {}};
     write(std::move(out));
+    if (follow) {
+        if (caller_follow)
+            *caller_follow = std::move(follow);
+        else
+            (void)clock_follow(*this, *follow, b);
+        return {SD::staged, {}};
+    }
     auto changed = execute(changed_query);
     if (changed.size() != 1 || changed.front().size() != 1 ||
         changed.front().front().toLongLong() != 1)

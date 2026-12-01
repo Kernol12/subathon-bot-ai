@@ -116,11 +116,20 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
     target_link_libraries(subathon_sqlite_catalog_inspection PRIVATE Qt6::Sql)
     subathon_target_options(subathon_sqlite_catalog_inspection)
 
+    # Sealed successor literals (STORAGE-035, contract r5 §8 B1). Its only external
+    # definitions are sqlite_successor_catalog() and check_successor_literals(); only
+    # the test executable server_storage_035_fixture compiles it with the fixture macro.
+    add_library(subathon_sqlite_successor_entries STATIC src/sqlite_successor_entries.cpp)
+    target_include_directories(subathon_sqlite_successor_entries PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_sqlite_successor_entries PRIVATE subathon_sqlite_v22_catalog
+        subathon_sqlite_v23_step subathon_sqlite_catalog_inspection Qt6::Core)
+    subathon_target_options(subathon_sqlite_successor_entries)
+
     add_library(subathon_sqlite_writer STATIC src/sqlite_writer.cpp)
     target_include_directories(subathon_sqlite_writer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_writer PUBLIC Qt6::Core Qt6::Sql
-        PRIVATE subathon_sqlite_v22_catalog subathon_sqlite_v23_step
-            subathon_sqlite_catalog_inspection)
+        PRIVATE subathon_sqlite_successor_entries subathon_sqlite_v22_catalog
+            subathon_sqlite_v23_step subathon_sqlite_catalog_inspection)
     subathon_target_options(subathon_sqlite_writer)
 
     if(TARGET subathon_credential_record)
@@ -169,7 +178,8 @@ if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
 
     add_library(subathon_sqlite_application_bundle STATIC
         src/sqlite_application_bundle.cpp
-        src/sqlite_application_bundle_access.cpp)
+        src/sqlite_application_bundle_access.cpp
+        src/sqlite_clock_follow.cpp)
     target_include_directories(subathon_sqlite_application_bundle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_sqlite_application_bundle PUBLIC subathon_sqlite_application_plans Qt6::Core)
     subathon_target_options(subathon_sqlite_application_bundle)
@@ -279,9 +289,17 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
             subathon_sqlite_modifier_activations)
     subathon_target_options(subathon_sqlite_milestone_target_edits)
 
+    # API-036 (#944): the RCF1 arrival rule configuration codec and resolver live
+    # with the intake entry points that record and check it.
     add_library(subathon_contribution_review STATIC EXCLUDE_FROM_ALL
+        src/arrival_rule_configuration.cpp
+        src/arrival_rule_configuration_resolve.cpp
         src/connector_intake_start.cpp
         src/connector_history_profile.cpp
+        src/connector_intake_capture.cpp
+        src/connector_intake_history.cpp
+        src/connector_intake_live.cpp
+        src/connector_intake_owner.cpp
         src/contribution_review.cpp
         src/sqlite_milestone_interruption.cpp
         src/sqlite_milestone_playback.cpp
@@ -293,6 +311,7 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         src/sqlite_connector_intake_recovery.cpp
         src/intake_recovery_codec.cpp)
     target_link_libraries(subathon_contribution_review PUBLIC subathon_sqlite_milestone_target_edits
+        subathon_rule_definition
         PRIVATE subathon_reference_capture_values subathon_modifier_capture)
     subathon_target_options(subathon_contribution_review)
 
@@ -307,6 +326,21 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
     add_library(subathon_sqlite_v23_rebuild STATIC EXCLUDE_FROM_ALL src/sqlite_v23_rebuild.cpp)
     target_link_libraries(subathon_sqlite_v23_rebuild PRIVATE subathon_sqlite_v23_rebuild_support)
     subathon_target_options(subathon_sqlite_v23_rebuild)
+
+    # The successor compiler and its private entry points (STORAGE-035, contract r5 §8 B1).
+    add_library(subathon_sqlite_successor_advance STATIC EXCLUDE_FROM_ALL
+        src/sqlite_successor_catalog.cpp)
+    target_link_libraries(subathon_sqlite_successor_advance PUBLIC subathon_sqlite_v23_rebuild
+        subathon_sqlite_migrations PRIVATE subathon_sqlite_successor_entries
+            subathon_sqlite_v23_rebuild_support subathon_sqlite_catalog_inspection)
+    subathon_target_options(subathon_sqlite_successor_advance)
+
+    # RULES-007 (#776) part (a): the rule-chain host's advance and startup step 1.
+    add_library(subathon_rule_chain_state STATIC EXCLUDE_FROM_ALL src/rule_chain_host.cpp)
+    target_include_directories(subathon_rule_chain_state PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_rule_chain_state PUBLIC subathon_rule_chain
+        subathon_sqlite_writer subathon_sqlite_successor_advance)
+    subathon_target_options(subathon_rule_chain_state)
 endif()
 
 # Current reference authority and finite selected historical reads.

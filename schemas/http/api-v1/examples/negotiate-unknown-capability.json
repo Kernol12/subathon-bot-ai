@@ -1,0 +1,4 @@
+{
+  "supported_versions": ["api.v1"],
+  "required_capabilities": ["example.unregistered.v1"]
+}

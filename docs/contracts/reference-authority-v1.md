@@ -1,6 +1,6 @@
 # Reference authority registry v1
 
-ACCESS-011, contract revision3 (supplemental selected historical-reader limits).
+ACCESS-011, contract revision3 (supplemental selected historical-reader limits), Correction 1.
 Public API detail: `server/include/subathon/server/sqlite_reference_authority.hpp`.
 This is the bounded original-author producer required by CONTRACT-014 section4.
 It does not complete ACCESS-003, login, HTTP, linked identity, UI or delivery.
@@ -140,10 +140,20 @@ both historical fields; application disclosure forbids historical_hold. Missing
 required historical keys are invalid input, never an empty disclosure permit.
 requested_operation identifies today's request; it never replaces historical keys.
 No read discloses details before its separate authorization has succeeded.
-Consumer mapping: denied -> ApplicationAccessDenied; missing/unavailable/resource
-refusal -> ApplicationAccessUnknown. invalid_data is a known-semantic failure
+Consumer mapping: denied -> ApplicationAccessDenied; missing/unavailable refusal ->
+ApplicationAccessUnknown (403). invalid_data is a known-semantic failure
 requiring existing whole-unit failure handling, never a convenient unknown/deny.
 stale/collision are mutation-only, never valid successful resolve alternatives.
+**Correction 1 (API-037, #996; 996.2/996.3/996.6/996.7/996.8; 158.7).** Revision 3's
+resource refusal → Unknown contradicted reference-http-v1 phase 6 and http-api-v1
+§4.1 l.138 (inability ⇒ 503). Inability never permits: a resource_limit result
+becomes ReferenceExecutionFailure(resource_limit); a thrown
+ReferenceAuthorityInputFailure(resource_limit), permission and ReferenceInputFailure
+input_limit/result_limit/allocation_failure and ApplicationServiceInputFailure
+collection_limit/owned_byte_limit/result_limit escape unchanged; the service rolls
+back with no response (503). No data or HTTP route changes (158.8). At the access
+step, unavailable rule evaluation and missing retained documents stay unknown
+permission (403); readiness ⇒ 503 is the later readiness step (#292).
 
 ## Finite callback capability
 
@@ -204,18 +214,17 @@ Automation revision is `RAA1` + SHA-256 of this canonical preimage:
 `RAA1` + B(installation)+u64(head)+B(capability)+
 u64(created)+u64(latest event)+u8(state)+B(original author)+B(execution account).
 Combined permission revision is `RAR1` + SHA-256 of this canonical preimage:
-`RAR1` + B(installation)+u64(graph head)+
-B(catalog revision)+B(current owner)+B(installation epoch)+B(installation revision)+
-u32(account count)+each account in unsigned byte identity order:
-B(account)+B(epoch)+B(revision)+u8(enabled), then B(automation revision).
-Fingerprints are36 raw bytes (4-byte tag plus32-byte digest), not hex or permits.
-Stream canonical preimages through the selected SHA-256; no unbounded buffer.
-All graph accounts are included, not only the author/subject. Counters never wrap.
-Both input snapshots equal combined permission revision. Catalog remains the ACTUAL
-current catalog. Valid catalog/head/owner/account/install changes must invalidate
-combined revisions; even a restored identical policy has a new head. Catalog byte
-changes require the graph/catalog owner's versioned trust migration, not an
-ACCESS-011 alternate catalog. Unknown/stale catalog never becomes supported.
+`RAR1` + B(installation)+u64(graph head)+ B(catalog revision)+B(current
+owner)+B(installation epoch)+B(installation revision)+ u32(account count)+each
+account in unsigned byte identity order: B(account)+B(epoch)+B(revision)+u8(enabled),
+then B(automation revision). Fingerprints are36 raw bytes (4-byte tag plus32-byte
+digest), not hex or permits. Stream canonical preimages through the selected SHA-256;
+no unbounded buffer. All graph accounts are included, not only the author/subject.
+Counters never wrap. Both input snapshots equal combined permission revision. Catalog
+remains the ACTUAL current catalog. Valid catalog/head/owner/account/install changes
+must invalidate combined revisions; even a restored identical policy has a new head.
+Catalog byte changes require the graph/catalog owner's versioned trust migration, not
+an ACCESS-011 alternate catalog. Unknown/stale catalog never becomes supported.
 Neither revision claims authenticated client session authority at execution.
 
 ## Resource and failure obligations

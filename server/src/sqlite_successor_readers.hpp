@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "sqlite_migration_inspection.hpp"
+
+namespace subathon::server::detail {
+
+// True when this session's writer verified a sealed successor head whose
+// reader-visible schema is the v21 schema plus additive objects. The readers
+// that know only steps up to 21 (STORAGE-036, #867) then take their v21 branch
+// and skip only their head-dependent history reads; every probe and schema
+// check of that branch still runs. A step appends only its own exact head
+// here, in its own change. Never a range. It costs no SQL.
+[[nodiscard]] inline bool routed_successor(const SqliteWorkSession &session) {
+    return CatalogWriterAccess::verified_v22(session) ||
+           CatalogWriterAccess::verified_v23(session) ||
+           CatalogWriterAccess::verified_v24(session) ||
+           CatalogWriterAccess::verified_rules007(session);
+}
+
+} // namespace subathon::server::detail

@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// Test-only fakes for the owners RULES-007 consumes. Each is an implementation-stage
+// gate: #943 (successor), #944 and intake (arrivals), #867 and MILE-07 (milestones,
+// reset), the restore owner (marker), and the application owners (actions).
+#include "../storage_035/successor_support.hpp"
+#include "../support/sqlite_test_support.hpp"
+#include "sqlite_successor_catalog.hpp"
+
+#include <QSet>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <algorithm>
+#include <functional>
+#include <map>
+#include <subathon/server/rule_chain_state.hpp>
+#include <subathon/server/sqlite_migrations.hpp>
+#include <subathon/server/sqlite_milestone_interruption.hpp>
+
+// The successor admission's declared testing friend (sqlite_successor_catalog.hpp:58-68) is
+// storage_035/successor_support.hpp's: one definition per program, since the STORAGE-036 reader
+// stores (vn_reader_controls.cpp) include it too after #872.
+
+namespace rules_007 {
+namespace sqlite_detail = subathon::server::detail;
+using namespace subathon::server;
+using namespace subathon::server::rule_chain_state;
+namespace core = subathon::core;
+using qt_test_support::require;
+
+inline MigrationResult migrate(SqliteWriter &writer, MigrationMode mode,
+                               MigrationManifest manifest) {
+    auto state = std::make_shared<std::optional<MigrationResult>>();
+    MigrationLimits limits; // As storage_003's predecessor fixture: the full projected schema.
+    limits.schema_objects =
+        std::max<qsizetype>(limits.schema_objects, manifest.steps.back().expected_schema.size());
+    const auto admitted =
+        SqliteMigrationRunner::enqueue(writer, {mode, std::move(manifest), limits, {}},
+                                       [state](MigrationResult r) { *state = std::move(r); });
+    if (admitted.error != StorageError::none || admitted.reason != MigrationReason::none)
+        return {{},
+                admitted.reason == MigrationReason::none ? MigrationReason::inspection_failed
+                                                         : admitted.reason,
+                {}};
+    require(QTest::qWaitFor([state] { return state->has_value(); }, 60000), "Migration completes");
+    return std::move(**state);
+}
+
+// #943 stand-in. Revised baseline (776.56: "776.45 superseded by #943 L2"): vN is no longer
+// placed here at v22 on v21. The rules_007 fixture successor list
+// (successor/successor_fixture_entries.inc, K18) holds fixture vN (RULES-007's intended schema
+// plus the synthetic owner tables) at v25 on the rates copy (K19, 776.79), and advance() runs
+// the real successor admission from the v23 base. The host's `vn` is not read: the drift gate
+// (successor/README.md) binds the production statements to the list's.
+class FakeSuccessorCatalog final : public SuccessorCatalogPort {
+  public:
+    // The last caller manifest the shipped runner accepts (v21); C15's "old" inspection.
+    static MigrationManifest predecessor() {
+        return milestone_slot_interruption_repository_manifest();
+    }
+    // The compiled fixture list (v1-v23, the rates copy and vN) with step N replaced by `vn`.
+    static MigrationManifest manifest(const MigrationStep &vn) {
+        const auto &compiled = sqlite_detail::compiled_successor_catalog();
+        require(std::holds_alternative<sqlite_detail::CompiledSuccessorCatalog>(compiled),
+                "The rules_007 fixture list compiles");
+        auto result = std::get<sqlite_detail::CompiledSuccessorCatalog>(compiled).manifest;
+        auto &step = result.steps.back();
+        step = {step.version, vn.id, vn.sql, vn.expected_schema};
+        return result;
+    }
+    ChainRefusal advance(SqliteWriter &writer, const MigrationStep &) override {
+        auto state = std::make_shared<std::optional<MigrationResult>>();
+        const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
+            writer, {}, [state](MigrationResult r) { *state = std::move(r); });
+        if (admitted.error != StorageError::none || admitted.reason != MigrationReason::none)
+            return ChainRefusal::conflict;
+        require(QTest::qWaitFor([state] { return state->has_value(); }, 60000),
+                "Successor advance completes");
+        const auto &r = **state;
+        // Contract r5 §8 row 1: only an applied commit (>= 1 entry) closes the writer, and its
+        // owner reopens. A verify-only run (applied 0) leaves it open, so nothing reopens.
+        if (reopen && r.reason == MigrationReason::none && r.report && r.report->applied > 0)
+            reopen();
+        return r.reason == MigrationReason::none && r.report ? ChainRefusal::none
+                                                             : ChainRefusal::conflict;
+    }
+    std::function<void()> reopen; // The writer owner's authenticated reopen (Scenario).
+    // Presents `changed` to successor recognition (776.65, as #943 E31/E10): the stopped copy's
+    // vN history row is rewritten to the changed step's ID and digest outside the writer, and
+    // the successor reason on a writer opened on the copy is returned: the admission's refusal,
+    // or the accepted (verify-only) run's completion reason.
+    static MigrationReason recognize(const QString &stopped_copy, const MigrationStep &changed) {
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "rules007_changed_vn");
+            db.setDatabaseName(stopped_copy);
+            require(db.open(), "Open the stopped copy");
+            QSqlQuery query(db);
+            query.prepare("UPDATE subathon_migration_history SET migration_id=?, "
+                          "content_sha256=? WHERE version=?");
+            query.addBindValue(changed.id);
+            query.addBindValue(migration_content_sha256(changed));
+            query.addBindValue(changed.version);
+            require(query.exec() && query.numRowsAffected() == 1, "Rewrite the vN history row");
+        }
+        QSqlDatabase::removeDatabase("rules007_changed_vn");
+        SqliteWriter writer;
+        require(writer.open(stopped_copy, {}) == StorageError::none, "Open the changed copy");
+        auto result = std::make_shared<std::optional<MigrationResult>>();
+        const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
+            writer, {}, [result](MigrationResult r) { *result = std::move(r); });
+        if (admitted.reason != MigrationReason::none) // Refused at admission: no completion.
+            return admitted.reason;
+        require(admitted.error == StorageError::none, "Successor admission without a reason");
+        // Accepted: the copy is at the list head, so the run is verify-only; wait for it.
+        require(QTest::qWaitFor([result] { return result->has_value(); }, 60000),
+                "The verify-only successor run completes");
+        const auto &r = **result;
+        if (r.reason != MigrationReason::none)
+            return r.reason;
+        // `none` only with the committed verify-only report at the copy's head (V776FR-2).
+        require(r.work.transaction == TransactionOutcome::committed &&
+                    r.work.error == WorkError::none && r.report &&
+                    r.report->state == CatalogState::current &&
+                    r.report->version == changed.version &&
+                    r.report->target_version == changed.version && r.report->applied == 0,
+                "The accepted successor run commits a verify-only current report");
+        return MigrationReason::none;
+    }
+};
+
+class FakeArrivals final : public ArrivalPort {
+  public:
+    struct Seed {
+        Arrival arrival;
+        std::optional<RootCapture> capture; // nullopt: none resolves (C27)
+    };
+    std::vector<Seed> seeds;
+    // #944 activation limit (944.9); replaced by #944 r5's rule_configuration_document_limit().
+    static constexpr std::size_t activation_limit = 32768;
+    // Stand-in for the size of #944's encode_rule_configuration, per #944 r5 rule 7
+    // (F = 46, 944.10). Sizes unconditional, action-free rules only.
+    static std::size_t encoded_bytes(const core::RuleConfigurationInput &c) {
+        std::size_t n = 4 + 4 + c.configuration_ref.size() + 4 + 4 + 4; // magic, ref, limits, count
+        for (const auto &r : c.rules) {
+            require(
+                r.common_condition.empty() && r.actions.empty() && r.excluded_rule_refs.empty() &&
+                    !r.exclusive_group_ref &&
+                    std::ranges::all_of(r.triggers, [](auto &t) { return t.condition.empty(); }),
+                "Stand-in sizes only unconditional, action-free rules");
+            n += 4 * 4 + r.rule_ref.size() + r.version_ref.size() + r.name.size() +
+                 r.description.size() + 1 + 8 + 1 + 4 + 4 + 4 + 5 * r.triggers.size() + 4;
+        }
+        return n;
+    }
+    std::optional<RootCapture> active; // The configuration in force.
+    std::optional<RootCapture> in_force(const SqliteWorkSession &) override { return active; }
+    std::vector<Arrival> pending(const SqliteWorkSession &) override {
+        std::vector<Arrival> out;
+        for (const auto &s : seeds)
+            out.push_back(s.arrival);
+        return out;
+    }
+    // Gate #944: replaced by resolve_arrival_rule_configuration. Then each receipt names
+    // its cfg-N with RCF1(cfg-N) retained and a valid MCA1 for its context (T776-18).
+    Resolved resolve(const SqliteWorkSession &, core::ReceiptId id) override {
+        for (const auto &s : seeds)
+            if (s.arrival.receipt == id)
+                return {s.capture ? Resolution::resolved : Resolution::none_resolves, s.capture};
+        return {Resolution::not_implemented, {}}; // Unseeded: fail loudly.
+    }
+};
+
+// Credits 60000 ms x 2 per "M" in the event's retained context (spec l.257/l.260),
+// activates modifiers and queues chat jobs, all inside the unit's session.
+class FakeActions final : public ActionOwner {
+  public:
+    bool oversized_context = false; // Context over 262144 bytes (C26, C34).
+    bool refuse_chat = false;       // Chat actions refused by their owner (C30).
+    bool bad_observation = false;   // A lineage observed for a delta action (C17 conflict).
+    std::vector<std::string> dispatched;
+    core::RuleOwnerResult apply(const SqliteWorkSession &s, const ActionRequest &r) override {
+        const auto unit = QByteArray::fromStdString(r.event.event);
+        if (std::exchange(bad_observation, false))
+            return core::RuleOwnerAcceptance{
+                core::RuleEventLineage{r.event.event, {}, r.event.chain.root, {}}};
+        if (refuse_chat && std::holds_alternative<core::RuleChatAction>(r.payload))
+            return core::RuleOwnerRefusal{"declined"};
+        if (const auto *delta = std::get_if<core::RuleDeltaAction>(&r.payload)) {
+            auto ms = std::stoll(std::get<core::RuleFixedDelta>(delta->delta).original_decimal);
+            for (const auto &m : r.context_modifiers)
+                ms *= m == "M" ? 2 : 1;
+            (void)s.execute({"INSERT INTO rules007_effects VALUES(?,?,?)",
+                             {QByteArray::fromStdString(r.key.rule_ref), unit, qint64(ms)}});
+            return core::RuleOwnerAcceptance{core::RuleEffectObservation{
+                r.key.action_ref, core::RuleTimeObservation{ms, ms, 0, 0, ms}}};
+        }
+        if (const auto *m = std::get_if<core::RuleActivateModifier>(&r.payload)) {
+            (void)s.execute({"INSERT INTO rules007_modifiers VALUES(?,1)",
+                             {QByteArray::fromStdString(m->definition_version_ref)}});
+            return core::RuleOwnerAcceptance{std::monostate{}};
+        }
+        const auto job = r.event.event + "/" + r.key.action_ref;
+        (void)s.execute({"INSERT INTO rules007_jobs VALUES(?)", {QByteArray::fromStdString(job)}});
+        return core::RuleOwnerAcceptance{
+            core::RuleDeliveryObservation{job, core::RuleDeliveryState::queued, 1, {}, {}}};
+    }
+    std::vector<std::string> modifiers(const SqliteWorkSession &s) override {
+        std::vector<std::string> out(oversized_context ? 65 : 0, std::string(4096, 'z'));
+        for (const auto &row : s.execute({"SELECT CAST(name AS TEXT) FROM rules007_modifiers "
+                                          "WHERE active=1 ORDER BY rowid",
+                                          {}}))
+            out.push_back(row.at(0).toString().toStdString());
+        return out;
+    }
+    void dispatch(const std::string &job) override { dispatched.push_back(job); }
+};
+
+// Fixture seed rows for the FK `_occurrences.occurrence_ref` -> subathon_milestone_groups
+// (776.64, revising 776.61; precedent 288.13). Shipped stage() and the milestone readers do not
+// route a fixture-vN store, so no owner call is made: complete rows are INSERTed and SQLite
+// enforces every NOT NULL, CHECK and FK. Every value below is synthetic test data.
+// The fixture's retained configuration: arrivals' receipts and the seed app states use it.
+inline constexpr auto arrival_configuration = "arrival-cfg";
+
+namespace seed {
+inline constexpr auto receipt_root = "seed-origin";      // The origin's receipt (its owner) ...
+inline constexpr auto receipt_provider = "seed";         // ... under a provider no arrival uses.
+inline constexpr auto operation_scope = "rules007-seed"; // subathon_app_operations key
+inline constexpr auto operation_ref = "seed-origin-operation";
+inline constexpr qint64 operation_kind = 0; // original: CHECK requires reversal_ref NULL
+inline constexpr qint64 subject_kind = 1;   // receipt: CHECK requires contribution_id NULL
+inline constexpr auto advance_explanation = "";
+inline constexpr auto choices_format = "seed-choices";
+inline constexpr auto choices_document = "";
+inline constexpr auto plan_ref = "seed-plan"; // subathon_plan_headers/_revisions
+// Revision 1: CHECK requires no parent and no override fields.
+inline const QByteArray plan_revision = QByteArray::fromHex("0000000000000001");
+inline constexpr auto policy_ref = "seed-policy";
+// payment_evidence, monetary, missing_rate, review, evidence_policy, application, reversal,
+// settlement and valuation_state; valuation_format takes its DEFAULT 0.
+inline constexpr qint64 plan_enum = 0;
+inline constexpr auto before_token = "seed-before"; // subathon_app_states (head, before)
+inline constexpr auto after_token = "seed-after";   // subathon_app_states (after)
+inline constexpr auto state_format = "seed-state";
+inline constexpr auto state_document = "seed-state-document";
+// lifecycle, phase, main_remaining_ms, grace_remaining_ms, awaiting_confirmation, time_debt_ms
+// and balance_count.
+inline constexpr qint64 state_number = 0;
+inline constexpr auto definition_revision = "seed-definition"; // subathon_milestone_groups
+inline constexpr qint64 target_micro_points = 1000000;
+inline constexpr qint64 score_micro_points = 1000000;
+inline constexpr auto completion_context = "seed-completion";
+inline constexpr qint64 presentation_ms = 5000;
+inline constexpr qint64 gap_ms = 0;
+inline constexpr qint64 released = 0; // Unreleased.
+
+inline QByteArray b(const char *text) { return QByteArray(text); }
+
+// The origin operation and its FK parents, in one setup session after the receipt exists.
+inline void origin(const SqliteWorkSession &s) {
+    const auto receipts = s.execute({"SELECT receipt_id FROM main.subathon_receipts", {}});
+    require(receipts.size() == 1, "The seed receipt is the store's only receipt");
+    const auto receipt = receipts.at(0).at(0).toByteArray();
+    (void)s.execute({"INSERT INTO main.subathon_plan_headers(plan_ref,event_ref,parent_event_ref,"
+                     "root_event_ref,receipt_id,contribution_id,head_revision) "
+                     "VALUES(?,?,NULL,?,?,NULL,?)",
+                     {b(plan_ref), b(receipt_root), b(receipt_root), receipt, plan_revision}});
+    (void)s.execute({"INSERT INTO main.subathon_plan_revisions(plan_ref,revision,parent_revision,"
+                     "payment_evidence,monetary,missing_rate,review,evidence_policy,policy_ref,"
+                     "application,reversal,settlement,valuation_state) "
+                     "VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?,?)",
+                     {b(plan_ref), plan_revision, plan_enum, plan_enum, plan_enum, plan_enum,
+                      plan_enum, b(policy_ref), plan_enum, plan_enum, plan_enum, plan_enum}});
+    for (const auto *token : {before_token, after_token})
+        (void)s.execute(
+            {"INSERT INTO main.subathon_app_states(token,format_ref,document,"
+             "configuration_ref,lifecycle,phase,main_remaining_ms,grace_remaining_ms,"
+             "awaiting_confirmation,time_debt_ms,balance_count) "
+             "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+             {b(token), b(state_format), b(state_document), b(arrival_configuration), state_number,
+              state_number, state_number, state_number, state_number, state_number, state_number}});
+    (void)s.execute(
+        {"INSERT INTO main.subathon_app_operations(operation_scope,operation_ref,"
+         "operation_kind,subject_kind,receipt_id,contribution_id,plan_ref,plan_revision,"
+         "head_token,before_token,after_token,advance_explanation,choices_format_ref,"
+         "choices_document,reversal_ref) VALUES(?,?,?,?,?,NULL,?,?,?,?,?,?,?,?,NULL)",
+         {b(operation_scope), b(operation_ref), operation_kind, subject_kind, receipt, b(plan_ref),
+          plan_revision, b(before_token), b(before_token), b(after_token), b(advance_explanation),
+          b(choices_format), b(choices_document)}});
+}
+
+// One unreleased group row under the origin operation, at the next queue position.
+inline void group(const SqliteWorkSession &s, const StagedGroup &g) {
+    (void)s.execute(
+        {"INSERT INTO main.subathon_milestone_groups(occurrence_ref,operation_scope,operation_ref,"
+         "queue_order,milestone_ref,definition_revision_ref,target_micro_points,"
+         "score_micro_points,completion_context_ref,presentation_ms,gap_ms,released) "
+         "SELECT ?,?,?,coalesce(max(queue_order),0)+1,?,?,?,?,?,?,?,? "
+         "FROM main.subathon_milestone_groups",
+         {QByteArray::fromStdString(g.occurrence_ref), b(operation_scope), b(operation_ref),
+          QByteArray::fromStdString(g.milestone_ref), b(definition_revision), target_micro_points,
+          score_micro_points, b(completion_context), presentation_ms, gap_ms, released}});
+}
+} // namespace seed
+
+// #867 and MILE-07 stand-in: the groups each source event stages, and their state. Each staged
+// group gets its seed row in subathon_milestone_groups (776.64) inside the unit's session, so it
+// commits or rolls back with the unit; rules007_groups holds only the fake's own state.
+class FakeMilestones final : public MilestonePort {
+  public:
+    std::map<std::string, std::vector<StagedGroup>> plan; // By source event ref.
+    std::vector<StagedGroup> stage(const SqliteWorkSession &s,
+                                   const chain::EventBinding &source) override {
+        const auto found = plan.find(source.event);
+        if (found == plan.end())
+            return {};
+        for (const auto &g : found->second) {
+            seed::group(s, g);
+            (void)s.execute({"INSERT INTO rules007_groups VALUES(?,?,?,0)",
+                             {QByteArray::fromStdString(source.event),
+                              QByteArray::fromStdString(g.occurrence_ref), qint64(g.queue_order)}});
+        }
+        return found->second;
+    }
+    std::optional<GroupState> state(const SqliteWorkSession &s,
+                                    const std::string &occurrence) override {
+        const auto rows = s.execute({"SELECT state FROM rules007_groups WHERE occurrence=?",
+                                     {QByteArray::fromStdString(occurrence)}});
+        if (rows.isEmpty())
+            return {};
+        return GroupState(rows.at(0).at(0).toInt());
+    }
+};
+
+// Restore owner and reset owner stand-ins write their rows through RULES-007.
+struct FakeRestoreOwner {
+    static ChainRefusal write_marker(RuleChainHost &host, const std::string &ref) {
+        return host.record_marker(ref);
+    }
+};
+struct FakeResetOwner {
+    static ChainRefusal reset(RuleChainHost &host, ResetDecision decision) {
+        return host.record_reset(decision);
+    }
+    static ChainRefusal authorize_replay(RuleChainHost &host, const std::string &milestone,
+                                         const std::string &reset_ref) {
+        return host.record_replay(milestone, reset_ref, {"replay-" + reset_ref, "operator"});
+    }
+};
+} // namespace rules_007

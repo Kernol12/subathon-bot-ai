@@ -288,12 +288,14 @@ class CatalogFile {
         finance::normal(result);
     }
 
+    // The live database file, for detached snapshots of committed state.
+    QString path() const { return directory_.filePath("contribution-review.sqlite"); }
+
   private:
     void open(StorageLimits limits) {
         writer_ = std::make_unique<SqliteWriter>();
-        const auto path = directory_.filePath("contribution-review.sqlite");
-        require(writer().open(path, limits) == StorageError::none, "Single real writer opens");
-        require(reader_.open(path) == StorageError::none, "Read-only observer opens");
+        require(writer().open(path(), limits) == StorageError::none, "Single real writer opens");
+        require(reader_.open(path()) == StorageError::none, "Read-only observer opens");
     }
 
     QTemporaryDir directory_;

@@ -443,18 +443,25 @@ jobs:
       - name: Configure reviewed SQL suites
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
-          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034"
+          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006"
           -DSUBATHON_BUILD_REFERENCE_INTAKE_BASELINE=ON
           -DSUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE=ON
           -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON
+          -DSUBATHON_BUILD_STORAGE_003_W2_W5=ON
           -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_033_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_026_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_027_STAGE1=ON
+          -DSUBATHON_BUILD_STORAGE_036_STAGE1=ON
+          -DSUBATHON_BUILD_STORAGE_035_STAGE1=ON
+          -DSUBATHON_BUILD_RATES_015_STAGE1=ON
+          -DSUBATHON_BUILD_RULES_007_STAGE1=ON
+          -DSUBATHON_BUILD_ACCT_009_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_SLICE2=ON
           -DSUBATHON_BUILD_MILESTONE_006_SLICE3=ON
           -DSUBATHON_BUILD_RATE_CATALOG_ENROLLMENT_STAGE1=ON
+          -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
@@ -529,10 +536,10 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-financial-refunds$' --no-tests=error
       - name: Run live financial refund and timer resolution acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^live-financial-refunds$' --no-tests=error
-      - name: Run and verify reviewed STORAGE-003 W1 and STORAGE-033 suites
+      - name: Run and verify reviewed STORAGE-003 W1–W4 and STORAGE-033 suites
         run: |
           ctest --preset sqlite-reference-capture-debug \
-            -R '^(storage-003-(catalog|w1-writer|w1-open-admission|w1-admission-supplement)|storage-033-stage1)\.suite$' \
+            -R '^(storage-003-(catalog|w1-writer|w1-open-admission|w1-admission-supplement|w2-w4|w2-w4-probes)|storage-033-stage1)\.suite$' \
             --no-tests=error --verbose --test-output-size-passed 1048576 \
             --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/storage-003-w1-results.xml"
           python3 - <<'PYTHON'
@@ -544,12 +551,14 @@ jobs:
               "storage-003-w1-writer.suite": "8",
               "storage-003-w1-open-admission.suite": "9",
               "storage-003-w1-admission-supplement.suite": "4",
+              "storage-003-w2-w4.suite": "14",
+              "storage-003-w2-w4-probes.suite": "10",
               "storage-033-stage1.suite": "53",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/storage-003-w1-results.xml").getroot()
           cases = root.findall("testcase")
           if len(cases) != len(expected) or {case.get("name") for case in cases} != expected.keys():
-              raise SystemExit("Expected all five unfiltered STORAGE-003 W1 and STORAGE-033 suites")
+              raise SystemExit("Expected all seven unfiltered STORAGE-003 W1–W4 and STORAGE-033 suites")
           for case in cases:
               name = case.get("name")
               if case.find("failure") is not None or case.find("skipped") is not None:
@@ -563,8 +572,20 @@ jobs:
           PYTHON
       - name: Run STORAGE-021 fixture acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-021(-hosted)?$' --output-on-failure --no-tests=error
+      - name: Run catalog reader routing acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
+      - name: Run guarded successor catalog acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+      - name: Run rate sync publication catalog controls
+        run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
+      - name: Run RULES-007 chain-state upgrade, successor fixture and prepare_unit acceptance
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$'
+          --output-on-failure --no-tests=error
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
+      - name: Run command-bound award port acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^acct-009$' --output-on-failure --no-tests=error
       - name: Run connector intake startup and first checkpoint acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-031$' --output-on-failure --no-tests=error
       - name: Run trusted connector history profile acceptance
@@ -573,6 +594,10 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^api-030$' --output-on-failure --no-tests=error
       - name: Run later connector enrollment acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-034$' --output-on-failure --no-tests=error
+      - name: Run connector intake owner acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^api-006$' --output-on-failure --no-tests=error
+      - name: Run arrival-time rule configuration acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^api-036$' --output-on-failure --no-tests=error
       - name: Run all reviewed milestone interruption storage suites
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-027$' \

@@ -352,6 +352,41 @@ if(SUBATHON_BUILD_REFERENCE_RULE_TESTS)
         LABELS "reference-rule;acceptance;qt;server" TIMEOUT 180)
 endif()
 
+if(SUBATHON_BUILD_APP_ACCESS_TESTS)
+    # #996 tests stage: opt-in until its implementation enrols the suite in CI.
+    subathon_add_qt_suite(server_application_access_inability_acceptance
+        NAME app-access SOURCES application_access_inability_tests.cpp
+        LIBRARIES subathon_reference_application
+        LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
+    subathon_add_qt_suite(server_application_access_disclosure_acceptance
+        NAME app-access-disclosure SOURCES application_access_disclosure_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
+endif()
+
+# API-037 (#996) revised baselines, dual compile (996.9; 867.6 precedent). The
+# required reference-rule-authority and reference-application-adapters runners keep
+# the frozen assertions under #else. These default-OFF copies compile the revised
+# assertions (SUBATHON_API_037_INABILITY) until the implementation replaces them.
+if(SUBATHON_BUILD_API_037_STAGE1)
+    if(NOT TARGET subathon_reference_intake)
+        message(FATAL_ERROR "API-037 runners require the reference-rule acceptance selection")
+    endif()
+    subathon_add_qt_suite(server_api_037_reference_rule_authority
+        NAME api-037-reference-rule-authority SOURCES reference_rule_authority_tests.cpp
+        LIBRARIES subathon_reference_application
+        LABELS "app-access;acceptance;qt;server;intentional-red" TIMEOUT 180)
+    target_compile_definitions(server_api_037_reference_rule_authority PRIVATE
+        SUBATHON_API_037_INABILITY)
+    subathon_add_qt_suite(server_api_037_reference_application_adapters
+        NAME api-037-reference-application-adapters
+        SOURCES reference_application_adapter_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "app-access;acceptance;qt;server;intentional-red" TIMEOUT 180)
+    target_compile_definitions(server_api_037_reference_application_adapters PRIVATE
+        SUBATHON_API_037_INABILITY)
+endif()
+
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
     if(NOT TARGET subathon_dev_server)
         message(FATAL_ERROR "Development-server acceptance requires the subathon_dev_server target")
@@ -374,6 +409,15 @@ if(SUBATHON_BUILD_STORAGE_003_STAGE1)
     add_subdirectory(storage_003)
 endif()
 
+option(SUBATHON_BUILD_ACCT_009_STAGE1 "Build the ACCT-009 award-port acceptance suite" OFF)
+if(SUBATHON_BUILD_ACCT_009_STAGE1)
+    add_subdirectory(acct_009)
+endif()
+
+if(SUBATHON_BUILD_RULES_007_STAGE1)
+    add_subdirectory(rules_007)
+endif()
+
 option(SUBATHON_BUILD_API_031_STAGE1 "Build the API-031 startup acceptance baseline" OFF)
 if(SUBATHON_BUILD_API_031_TESTS OR SUBATHON_BUILD_API_031_STAGE1)
     add_subdirectory(api_031)
@@ -381,6 +425,10 @@ endif()
 
 if(SUBATHON_BUILD_API_034_TESTS)
     add_subdirectory(api_034)
+endif()
+
+if(SUBATHON_BUILD_API_006_TESTS)
+    add_subdirectory(api_006)
 endif()
 
 if(SUBATHON_BUILD_STORAGE_027_STAGE1)
@@ -472,6 +520,104 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
         PROPERTIES FIXTURES_REQUIRED storage_021_donor LABELS "storage-021" TIMEOUT 180)
 endif()
 
+# STORAGE-036 (#867), run by the required qt CI job: the routed reader suite
+# (E1-E8, E1b, AC1). The §4a revised reader baseline (T1-T6) runs in
+# storage-021.controls (867.14).
+option(SUBATHON_BUILD_STORAGE_036_STAGE1 "Build the STORAGE-036 reader routing suites" OFF)
+if(SUBATHON_BUILD_STORAGE_036_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1 OR NOT SUBATHON_BUILD_STORAGE_027_STAGE1)
+        message(FATAL_ERROR "STORAGE-036 requires the STORAGE-021 and STORAGE-027 stage options")
+    endif()
+    subathon_add_qt_suite(server_storage_036_readers
+        NAME storage-036-readers
+        SOURCES storage_036/reader_routing_tests.cpp storage_021/fake_ops02_update_hold.cpp
+            storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_contribution_review
+            subathon_sqlite_reference_authority subathon_sqlite_milestone_target_edits
+            subathon_sqlite_modifier_activations subathon_sqlite_rate_overrides
+            subathon_refund_entitlement subathon_sqlite_account_sessions
+            subathon_reference_intake subathon_credential_storage
+        LABELS "storage-036;acceptance;qt;server" TIMEOUT 900)
+    target_include_directories(server_storage_036_readers PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+endif()
+
+# STORAGE-035 (#943), run by the required qt CI job: the production-list rows of
+# contract r5 §10 (E01 is the L7 shipped-list gate) and the fixture-list rows.
+option(SUBATHON_BUILD_STORAGE_035_STAGE1 "Build the STORAGE-035 successor catalog suites" OFF)
+if(SUBATHON_BUILD_STORAGE_035_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
+        message(FATAL_ERROR "STORAGE-035 requires the STORAGE-021 stage option (v22 donor)")
+    endif()
+    subathon_add_qt_suite(server_storage_035_suite
+        NAME storage-035
+        SOURCES storage_035/suite_tests.cpp
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_include_directories(server_storage_035_suite PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    set_tests_properties(storage-035.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+    # The fixture list (N = 25). Only this executable defines the macro for #943's list (943.2;
+    # K18 lets the rules_007 targets define it for their own list). It compiles
+    # the real leaf itself, ahead of the archives, so the production leaf member is never
+    # linked (B3, the 943.5 real-leaf link check): no stub, whole-archive or allow-multiple.
+    subathon_add_qt_suite(server_storage_035_fixture
+        NAME storage-035-fixture
+        SOURCES storage_035/fixture_main.cpp storage_035/fixture_list_tests.cpp
+            storage_035/fixture_lifecycle_tests.cpp
+            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_fixture PRIVATE
+        SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(server_storage_035_fixture PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
+    # The writer-lifecycle rows build their populated v23 store from the donor.
+    set_tests_properties(storage-035-fixture.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+endif()
+
+# RATES-015 (#872): the STORAGE-021 controls with the v24 controls (1)-(3), R1-R6 and R14
+# (SUBATHON_RATES_015_V24). The S24 reader cells (R7-R13) run in storage-036-readers and the
+# 872.18 rows in storage-035, which compile the v24 rows unconditionally.
+option(SUBATHON_BUILD_RATES_015_STAGE1 "Build the RATES-015 v24 controls" OFF)
+if(SUBATHON_BUILD_RATES_015_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_035_STAGE1 OR NOT SUBATHON_BUILD_STORAGE_036_STAGE1)
+        message(FATAL_ERROR "RATES-015 requires the STORAGE-035 and STORAGE-036 stage options")
+    endif()
+    add_executable(server_rates_015_controls storage_021/control_tests.cpp
+        storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp)
+    target_include_directories(server_rates_015_controls PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_compile_definitions(server_rates_015_controls PRIVATE SUBATHON_RATES_015_V24
+        STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json")
+    target_link_libraries(server_rates_015_controls PRIVATE subathon_sqlite_successor_advance
+        subathon_sqlite_v23_rebuild subathon_contribution_review subathon_sqlite_rate_overrides
+        subathon_sqlite_reference_authority subathon_test_fixtures Qt6::Sql Qt6::Test)
+    subathon_target_options(server_rates_015_controls)
+    add_test(NAME rates-015.controls COMMAND server_rates_015_controls
+        "${storage_021_donors}/v22-1024.sqlite")
+    # A plain main() with the donor as its argument, registered like storage-021.controls:
+    # not a QtTest runner, so it carries no `qt` label (the qt job's Qt-suite guard).
+    set_tests_properties(rates-015.controls PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        LABELS "rates-015;acceptance;server" TIMEOUT 300)
+endif()
+
+# RATES-016 (#872 codec stage, #1017) tests stage: the codec contract rows (default OFF).
+option(SUBATHON_BUILD_RATES_016_STAGE1 "Build the RATES-016 codec rows" OFF)
+if(SUBATHON_BUILD_RATES_016_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_035_STAGE1)
+        message(FATAL_ERROR "RATES-016 requires the STORAGE-035 stage options")
+    endif()
+    add_subdirectory(rates_016)
+endif()
+
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
     add_subdirectory(milestone_006)
 endif()
@@ -493,4 +639,8 @@ endif()
 
 if(SUBATHON_BUILD_API_030_TESTS OR SUBATHON_BUILD_API_030_STAGE1)
     add_subdirectory(api_030)
+endif()
+
+if(SUBATHON_BUILD_API_036_STAGE1)
+    add_subdirectory(api_036)
 endif()

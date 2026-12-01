@@ -1,0 +1,683 @@
+{
+  "openapi": "3.1.1",
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "info": {
+    "title": "Subathon HTTP API v1",
+    "version": "1.0.0",
+    "description": "CONTRACT-006 http-api-v1 revision 2; authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "license": {
+      "name": "GPL-3.0-or-later",
+      "identifier": "GPL-3.0-or-later"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The actual configured canonical HTTPS origin; never a request-supplied trust policy."
+    }
+  ],
+  "paths": {
+    "/api/v1/negotiate": {
+      "post": {
+        "operationId": "negotiateApiV1",
+        "summary": "Select the public api.v1 profile and required capabilities",
+        "description": "Public and nonsecret. Envelope, limits and failure order of the reference.v1 negotiate route apply unchanged, with the substitutions in http-api-v1 section 3. No account resolution, session or authority.",
+        "security": [],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/NegotiateRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Selected api.v1 and the registered, implemented and enabled api.v1 capabilities (http-api-v1 §3/§6); no authority or existence grant.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/NegotiateResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {
+            "description": "Only POST is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowPost"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/IncompatibleVersion"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/UnsupportedCapability"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/timer/editorial-commands": {
+      "post": {
+        "operationId": "submitTimerEditorialCommand",
+        "summary": "Submit one timer editorial command (adjust, cap, deadline or first-Start deadline check)",
+        "description": "Protected command route, capability api.timer-editorial.v1. Binds timer-editorial-commands-api-v1 unchanged; rules in docs/contracts/http-api-timer-commands-v1.md. No route here requires fresh authentication. Authorization per http-api-v1 section 4.1, at execution.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/TimerEditorialCommandRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The command was evaluated against current state under current authority. Only disposition accepted means the host actually committed the change; every other disposition changed nothing.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TimerEditorialResult"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {
+            "description": "Only POST is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowPost"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ProtocolIdentifier": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_.-]{0,63}(?![\\s\\S])",
+        "description": "Common ProtocolIdentifier/CapabilityIdentifier bounded vocabulary, never a permission."
+      },
+      "CorrelationReference": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 512,
+        "pattern": "^(?:[0-9a-f]{2}){1,256}(?![\\s\\S])",
+        "description": "Nonempty common CorrelationReference, 1..256 decoded bytes."
+      },
+      "NegotiateRequest": {
+        "type": "object",
+        "description": "Public version/capability offer. Unknown valid identifiers remain structurally valid; compatibility is a runtime decision.",
+        "properties": {
+          "supported_versions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/ProtocolIdentifier"}
+          },
+          "required_capabilities": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/ProtocolIdentifier"}
+          }
+        },
+        "required": ["supported_versions", "required_capabilities"],
+        "additionalProperties": false
+      },
+      "NegotiateResponse": {
+        "type": "object",
+        "description": "A server lists only registered, implemented and enabled capabilities (http-api-v1 section 6). Clients ignore identifiers they do not understand. An empty list is valid; this schema announces no running support.",
+        "properties": {
+          "selected_version": {"type": "string", "const": "api.v1"},
+          "capabilities": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/ProtocolIdentifier"}
+          }
+        },
+        "required": ["selected_version", "capabilities"],
+        "additionalProperties": false
+      },
+      "CommonFailure": {
+        "type": "object",
+        "description": "Unchanged common failure object, complete encoded body <=1024 UTF-8 bytes. No diagnostics or private details.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_encoding",
+              "invalid_json",
+              "invalid_primitive",
+              "resource_limit",
+              "incompatible_version",
+              "unsupported_capability",
+              "not_authorized",
+              "conflict",
+              "unavailable",
+              "outcome_unknown"
+            ]
+          },
+          "correlation_id": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/CorrelationReference"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["code", "correlation_id"],
+        "additionalProperties": false
+      },
+      "InvalidRequestFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["invalid_encoding", "invalid_json", "invalid_primitive"]}}}
+        ],
+        "description": "400: closed common envelope with this status-specific code subset."
+      },
+      "InvalidPrimitiveFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["invalid_primitive"]}}}
+        ],
+        "description": "404/405/406/415: closed common envelope with this status-specific code subset."
+      },
+      "ResourceLimitFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["resource_limit"]}}}
+        ],
+        "description": "413/431: closed common envelope with this status-specific code subset."
+      },
+      "NotAuthorizedFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["not_authorized"]}}}
+        ],
+        "description": "403 public Origin/marker refusal: closed common envelope with this status-specific code subset."
+      },
+      "IncompatibleVersionFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["incompatible_version"]}}}
+        ],
+        "description": "409 on negotiate: closed common envelope with this status-specific code subset."
+      },
+      "UnsupportedCapabilityFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["unsupported_capability"]}}}
+        ],
+        "description": "422: closed common envelope with this status-specific code subset."
+      },
+      "UnavailableFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["unavailable"]}}}
+        ],
+        "description": "503 on negotiate and reads: closed common envelope with this status-specific code subset."
+      },
+      "ConflictFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["conflict"]}}}
+        ],
+        "description": "409 on a command: the owning family's conflict (for example a stale expected revision). Discloses no current state."
+      },
+      "CommandUnavailableFailure": {
+        "allOf": [
+          {"$ref": "#/components/schemas/CommonFailure"},
+          {"type": "object", "properties": {"code": {"type": "string", "enum": ["unavailable", "outcome_unknown"]}}}
+        ],
+        "description": "503 on a command: neither code proves rollback or success. outcome_unknown states that the outcome is not known."
+      },
+      "BearerChallengeValue": {
+        "type": "string",
+        "const": "Bearer realm=\"subathon\"",
+        "description": "Exact WWW-Authenticate value on every 401 (session-transport-v1 section 4). No credential diagnosis."
+      },
+      "ReauthenticateValue": {
+        "type": "string",
+        "const": "1",
+        "description": "Exact X-Subathon-Reauthenticate value, only after actual current valid-session resolution that lacks required freshness."
+      },
+      "TimerReference": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 512,
+        "pattern": "^(?:[0-9a-f]{2}){1,256}(?![\\s\\S])",
+        "description": "Nonempty opaque bytes as even lowercase hex, 1..256 decoded bytes: domain reference_bytes configured exactly 256 for operation_id, expected_revision and the preview revision (http-api-timer-commands-v1 section 2, advisor 158.9 and 158.10)."
+      },
+      "TimerReason": {
+        "type": "string",
+        "maxLength": 512,
+        "pattern": "^(?:[0-9a-f]{2}){0,256}(?![\\s\\S])",
+        "description": "Opaque reason bytes as even lowercase hex, 0..256 decoded bytes (domain reference_bytes configured exactly 256; 158.9, 158.10). Present-empty differs from an absent member."
+      },
+      "TimerNonnegativeMilliseconds": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 19,
+        "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)(?![\\s\\S])",
+        "description": "Canonical nonnegative Signed64 milliseconds: 0..9223372036854775807, exact string."
+      },
+      "TimerSignedMilliseconds": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20,
+        "anyOf": [
+          {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+          {"type": "string", "pattern": "^-(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-7]|9223372036854775808)(?![\\s\\S])"}
+        ],
+        "description": "Canonical Signed64 milliseconds or UTC instant: -9223372036854775808..9223372036854775807. No numeric coercion."
+      },
+      "TimerEditorialCommandRequest": {
+        "type": "object",
+        "description": "One timer editorial command. The host supplies current state, access, clock observations and actor; the client never does.",
+        "properties": {
+          "operation_id": {"$ref": "#/components/schemas/TimerReference"},
+          "expected_revision": {"$ref": "#/components/schemas/TimerReference"},
+          "reason": {"$ref": "#/components/schemas/TimerReason"},
+          "payload": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerSignedDeltaPayload"},
+              {"$ref": "#/components/schemas/TimerCapReplacementPayload"},
+              {"$ref": "#/components/schemas/TimerDeadlineReplacementPayload"},
+              {"$ref": "#/components/schemas/TimerFirstStartDeadlineCheckPayload"}
+            ]
+          }
+        },
+        "required": ["operation_id", "expected_revision", "payload"],
+        "additionalProperties": false
+      },
+      "TimerSignedDeltaPayload": {
+        "type": "object",
+        "description": "Signed Main adjustment. negative_policy is allowed only with a negative requested_ms; its absence there is honest unresolved policy (policy_not_ready).",
+        "properties": {
+          "kind": {"type": "string", "const": "signed_delta"},
+          "requested_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+          "negative_policy": {"type": "string", "enum": ["stop_at_zero", "carry_time_debt", "require_review"]}
+        },
+        "required": ["kind", "requested_ms"],
+        "additionalProperties": false,
+        "if": {"properties": {"requested_ms": {"type": "string", "pattern": "^-"}}},
+        "then": true,
+        "else": {"not": {"required": ["negative_policy"]}}
+      },
+      "TimerCapReplacementPayload": {
+        "type": "object",
+        "description": "Replace the remaining-time cap. null removes the cap; then warning_preview is absent and choice is absent or abort.",
+        "properties": {
+          "kind": {"type": "string", "const": "cap_replacement"},
+          "maximum_remaining_ms": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+              {"type": "null"}
+            ]
+          },
+          "choice": {"type": "string", "enum": ["keep", "reduce", "abort"]},
+          "warning_preview": {"$ref": "#/components/schemas/TimerCapWarningPreview"}
+        },
+        "required": ["kind", "maximum_remaining_ms"],
+        "additionalProperties": false,
+        "if": {"properties": {"maximum_remaining_ms": {"type": "null"}}},
+        "then": {
+          "not": {"required": ["warning_preview"]},
+          "properties": {"choice": {"const": "abort"}}
+        },
+        "else": true
+      },
+      "TimerCapWarningPreview": {
+        "type": "object",
+        "description": "Client-supplied preview history. It does not establish that any warning was displayed. The domain checks it against current state; it never substitutes for current state.",
+        "properties": {
+          "revision": {"$ref": "#/components/schemas/TimerReference"},
+          "main_remaining_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+          "old_cap_ms": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+              {"type": "null"}
+            ]
+          },
+          "proposed_cap_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"}
+        },
+        "required": ["revision", "main_remaining_ms", "old_cap_ms", "proposed_cap_ms"],
+        "additionalProperties": false
+      },
+      "TimerDeadlineReplacementPayload": {
+        "type": "object",
+        "description": "Replace the hard end. null disables it.",
+        "properties": {
+          "kind": {"type": "string", "const": "deadline_replacement"},
+          "hard_end_utc_ms": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["kind", "hard_end_utc_ms"],
+        "additionalProperties": false
+      },
+      "TimerFirstStartDeadlineCheckPayload": {
+        "type": "object",
+        "description": "Check only the resolved deadline admission on Ready. Not Start, absolute-Main setting, setup validation or reopening.",
+        "properties": {
+          "kind": {"type": "string", "const": "first_start_deadline_check"}
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+      },
+      "TimerEditorialResult": {
+        "type": "object",
+        "description": "Evaluated outcome. Current timer values and the new revision are read through the timer read path, not returned here.",
+        "properties": {
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "cap_choice_required",
+              "aborted",
+              "prerequisite_not_ready",
+              "policy_not_ready",
+              "timer_review_required",
+              "numeric_overflow_review",
+              "start_deadline_blocked",
+              "start_deadline_clear"
+            ]
+          },
+          "prerequisite": {"type": "string", "enum": ["none", "first_start_absolute_main", "finished_policy"]},
+          "adjustment": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerEditorialAdjustment"},
+              {"type": "null"}
+            ]
+          },
+          "warning": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerCapWarning"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["disposition", "prerequisite", "adjustment", "warning"],
+        "additionalProperties": false
+      },
+      "TimerEditorialAdjustment": {
+        "type": "object",
+        "description": "The six exact components of timer-editorial-commands-api-v1 section 4.",
+        "properties": {
+          "requested_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+          "main_adjustment_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+          "debt_repaid_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+          "debt_added_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+          "cap_limited_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+          "unapplied_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"}
+        },
+        "required": ["requested_ms", "main_adjustment_ms", "debt_repaid_ms", "debt_added_ms", "cap_limited_ms", "unapplied_ms"],
+        "additionalProperties": false
+      },
+      "TimerCapWarning": {
+        "type": "object",
+        "description": "Recorded warning: observed Main, current old cap, requested cap and the reduction.",
+        "properties": {
+          "main_remaining_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+          "old_cap_ms": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+              {"type": "null"}
+            ]
+          },
+          "proposed_cap_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+          "reduction_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"}
+        },
+        "required": ["main_remaining_ms", "old_cap_ms", "proposed_cap_ms", "reduction_ms"],
+        "additionalProperties": false
+      }
+    },
+    "parameters": {
+      "CorrelationId": {
+        "name": "X-Subathon-Correlation-Id",
+        "in": "header",
+        "required": false,
+        "description": "At most one raw field; canonical even lowercase hex after HTTP OWS. Duplicate/invalid =>400 with null correlation.",
+        "schema": {"$ref": "#/components/schemas/CorrelationReference"}
+      },
+      "BrowserMarker": {
+        "name": "X-Subathon-CSRF",
+        "in": "header",
+        "required": false,
+        "description": "Optional on public POST, where a duplicate or non-1 value is 403 (reference-http-v1 section 4 phase 4). On a protected route: exactly one value 1 REQUIRED with the browser cookie, FORBIDDEN with desktop Bearer (session-transport-v1 section 2). Security alternatives alone do not enforce this.",
+        "schema": {"type": "string", "const": "1"}
+      },
+      "Origin": {
+        "name": "Origin",
+        "in": "header",
+        "required": false,
+        "description": "If present: exactly one exact canonical configured HTTPS origin, <=1024 bytes. Public POST may omit it. On a protected route: required for browser unsafe methods, optional for browser GET, FORBIDDEN with desktop Bearer (session-transport-v1 section 2). No CORS permission.",
+        "schema": {"type": "string", "minLength": 1, "maxLength": 1024}
+      }
+    },
+    "headers": {
+      "CacheControl": {
+        "description": "Required exact cache policy on all api.v1 responses.",
+        "schema": {"type": "string", "const": "no-store"}
+      },
+      "NoSniff": {
+        "description": "Required exact X-Content-Type-Options.",
+        "schema": {"type": "string", "const": "nosniff"}
+      },
+      "CorrelationId": {
+        "description": "Present only when a request correlation was safely admitted; echoes it exactly on success. Failure correlation is in the body.",
+        "schema": {"$ref": "#/components/schemas/CorrelationReference"}
+      },
+      "UpgradeGuidance": {
+        "description": "Required on 409 incompatible_version and 422: the client localizes the explanation and instructs use of a mutually supported client/server release.",
+        "schema": {"type": "string", "const": "compatible-client-or-server"}
+      },
+      "AllowPost": {
+        "description": "Required Allow value for unsupported methods on negotiate.",
+        "schema": {"type": "string", "const": "POST"}
+      },
+      "BearerChallenge": {
+        "description": "Required on every 401; no detailed credential diagnosis.",
+        "schema": {"$ref": "#/components/schemas/BearerChallengeValue"}
+      },
+      "Reauthenticate": {
+        "description": "Required on the freshness 403 only; absent on every other 403.",
+        "schema": {"$ref": "#/components/schemas/ReauthenticateValue"}
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "400: closed request/JSON/primitive failure; no protected state lookup.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequestFailure"}}}
+      },
+      "Forbidden": {
+        "description": "403: public Origin/marker refusal. Account authorization results belong to http-api-v1 revision 2 (K2).",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
+      },
+      "NotFound": {
+        "description": "404: no api.v1 handler for this exact path.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}}}
+      },
+      "NotAcceptable": {
+        "description": "406: unsupported Accept representation.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}}}
+      },
+      "IncompatibleVersion": {
+        "description": "409: no mutual version; tested before required capabilities. No account lookup.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "X-Subathon-Upgrade": {"$ref": "#/components/headers/UpgradeGuidance"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IncompatibleVersionFailure"}}}
+      },
+      "PayloadTooLarge": {
+        "description": "413: application body/JSON resource limit, never a fitting prefix.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ResourceLimitFailure"}}}
+      },
+      "UnsupportedMediaType": {
+        "description": "415: missing, duplicate or unsupported Content-Type or Content-Encoding.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}}}
+      },
+      "UnsupportedCapability": {
+        "description": "422: a required capability is unknown or not enabled for api.v1.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "X-Subathon-Upgrade": {"$ref": "#/components/headers/UpgradeGuidance"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UnsupportedCapabilityFailure"}}}
+      },
+      "HeaderTooLarge": {
+        "description": "431: header or complete semantic request projection exceeds its bound.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ResourceLimitFailure"}}}
+      },
+      "Unavailable": {
+        "description": "503: unknown ingress/policy/readiness/output ability. No guessed rollback, Retry-After or success.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UnavailableFailure"}}}
+      },
+      "Conflict": {
+        "description": "409 on a command: the owning family's conflict, such as a stale expected revision.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ConflictFailure"}}}
+      },
+      "CommandUnavailable": {
+        "description": "503 on a command: unavailable or outcome_unknown. Neither proves rollback; retry keeps the same operation_id.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandUnavailableFailure"}}}
+      },
+      "NotAuthenticated": {
+        "description": "401: account credential missing, malformed, duplicate or mixed, or the supplier reports missing, revoked, expired or invalid_input. No reason is distinguished.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "WWW-Authenticate": {"$ref": "#/components/headers/BearerChallenge"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
+      },
+      "AccountForbidden": {
+        "description": "403 on a protected route: Origin or CSRF marker refused, or the current permission result is outcome deny or error facts_unavailable (http-api-v1 section 4.1; an unknown fact never permits). No reason is distinguished.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
+      },
+      "ReauthenticationRequired": {
+        "description": "403: valid current session without the freshness this route requires. The client asks the user to sign in again; no automatic redirect.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "X-Subathon-Reauthenticate": {"$ref": "#/components/headers/Reauthenticate"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
+      }
+    },
+    "securitySchemes": {
+      "DesktopAccountSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "One Authorization field: case-insensitive Bearer, one or more SP, exactly 64 lowercase hex token characters after outer OWS. No Origin or browser marker; no cookie fallback (session-transport-v1 section 2). Not an OAuth access token."
+      },
+      "BrowserAccountSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-subathon_session",
+        "description": "Exactly one unquoted 64 lowercase hex account cookie plus exactly one X-Subathon-CSRF: 1; Origin rules per session-transport-v1 section 2. Cookie flags are issuance obligations, not input evidence."
+      }
+    }
+  }
+}

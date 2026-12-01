@@ -233,8 +233,14 @@ and providers — default restored" and "Codex model") wherever they differ from
   the fixes. In tier A the closing review goes to a separate fresh session. A
   tier A proof lists under `authors` every session that wrote any part of the
   stage, including the coordinator thread when it wrote part of it.
-- **Models.** Tier B reviews use `gpt-6.2-astra`. Tier A verifications keep
-  `gpt-6.2-sol`, as "Codex model" above says. The owner has named no Claude model.
+- **Models.** Starting with the owner's decision of 2026-11-30 ("Sol for all
+  reviews", after the review-cost test of five review pairs), every new Codex
+  review assignment uses `gpt-6.2-sol`, as "Codex model" above says. This covers
+  tier B reviews and tier A verifications. A review that started on
+  `gpt-6.2-astra` before that decision stays valid and needs no rerun because of
+  the model change alone. When such a review still owes a re-check, the same
+  reviewer session does it on its original model. The owner has named no Claude
+  model.
   The coordinator thread was created on `claude-opus-5-5`, and the coordinator
   records the actual provider and model of every author and reviewer session, as
   before.
@@ -247,19 +253,98 @@ and providers — default restored" and "Codex model") wherever they differ from
 - **Refused steps.** One rule covers both providers and every role. When a
   provider's safeguard, approval review or permission check refuses an otherwise
   authorized step, no session retries it, rewords it, works around it or moves it
-  to another provider or session. The coordinator records the exact step,
+  to another provider or session. The only exceptions are the two items after this
+  one: "Plain second attempt" and "Claude review after a filter-refused Codex
+  review". When this rule requires a stop, the coordinator records the
+  exact step,
   preserves the evidence and parks the task, as step 1 of "Security-blocked tasks"
   in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
-  to the owner under its digest rules. A refused step is not a usage limit and is
+  to the owner under its digest rules. If the refused step is a review-session
+  build clean under "Temporary files" in
+  [the workflow](../docs/AGENT_WORKFLOW.md), the coordinator stops that cleanup,
+  leaves the tree in place, records the exact step and preserves the evidence.
+  The advisor escalates the refusal to the owner under the digest rules. The
+  reviewed task may continue if it is otherwise authorized to proceed. A refused
+  step is not a usage limit and is
   never resumed by the hourly attempt. A refused Codex review leaves its gate
-  pending like one at a usage limit. While the trial stands, for a refused step
+  pending like one at a usage limit, unless "Claude review after a filter-refused
+  Codex review" applies to it. While the trial stands, for a refused step
   this rule takes the place of steps 2 to 4 of "Security-blocked tasks" and of the
   sentence in point 2 of
   [ADR-0014](../docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) by which
   the advisor starts a Claude track: no Claude track and no Junie run is assigned
-  a refused step. Restricted material that no provider has refused is outside this
-  rule. The trial changes nothing for it: steps 1 and 2 of "Security-blocked
-  tasks" apply as before, with the evidence limits of step 2.
+  a refused step, apart from the one Claude review that item allows. For
+  restricted material that no provider has refused, follow
+  the pre-refusal procedure in "Security-blocked tasks" in the advisor page,
+  including the evidence limits in step 2 and escalation to the owner if the
+  Claude track's safeguards prevent the step from proceeding.
+- **Plain second attempt (owner decision, 2026-11-29, "perm rule yes").** This
+  item applies only when the permission check of a Claude session's runner refuses
+  a command, either its automatic check or its built-in command guard. It never
+  applies when Claude, Codex or a provider's safeguard refuses the content of a
+  task, and never to the Codex approval review. The session that received the
+  refusal may try the same authorized step once more, under all of these
+  conditions:
+  - It first states in its thread each action it will take and what that action
+    acts on.
+  - It runs one action per command. Each action must have the same target and
+    intended effect as that action in the original command. Leave out the actions
+    listed below and any action that depends on one of them. Add no substitute
+    actions.
+  - Every command goes through the same permission check. The session uses no
+    other tool, session, provider, permission mode or setting to get past the
+    check, and it disguises nothing.
+  - It leaves out every action that deletes, uses a force option, performs a
+    merge, touches credentials or live services, or uses real providers, real
+    chat or real payments. Any further attempt at an excluded action requires a
+    separate owner decision.
+
+  If the task requires an excluded action, apply "Refused steps" at once to that
+  action, whether it was the whole command or part of it. If the task can continue
+  without it, leave it undone and continue with any remaining eligible actions. If
+  no eligible action remains, there is no second attempt. If any command on the
+  second attempt is refused, stop the attempt immediately, run none of its
+  remaining commands, and apply "Refused steps" to the action refused again.
+  Record which actions had already completed. The session reports each refusal
+  covered by this item to the coordinator, including whether it retried, left an
+  action undone or stopped. Include the time, task, kind of command, trigger if
+  known, outcome or current status, and any wait so far. The coordinator forwards
+  each report to the advisor, who includes it in the owner's next digest and
+  follows the existing escalation rules for any step that remains blocked.
+- **Claude review after a filter-refused Codex review (owner decision,
+  2026-11-30, "codex claude").** This item applies only when OpenAI's content
+  filter refuses an otherwise authorized Codex review after the owner gave this
+  decision (2026-11-30, 16:03 CET). It also applies to the refused tier A
+  verification of #834 (PR #1003), the case that the owner decided on with these
+  words. Every other earlier refusal stays under the existing escalation rules.
+  The review can be a tier B
+  review, a tier A verification or a re-check of either. The item never applies
+  to a usage limit, to a refusal by the Codex approval review, a sandbox or a
+  permission check, or to any step that is not a review. One Claude review then
+  takes the place of that Codex review, under all of these conditions:
+  - No session retries the Codex review, and no session rewords its brief.
+  - The coordinator records the refused Codex attempt in a comment on the task's
+    issue: the time, the session, the reviewed commit and the provider's message
+    word for word. The same comment quotes this owner decision.
+  - The coordinator starts exactly one fresh Claude session for the review. That
+    session is not the coordinator thread, and it has taken no other part in the
+    task: it did not author, fix or review any part of it.
+  - The session gets the refused brief word for word and applies the same pass
+    and fail rules. Its review names its actual provider and model.
+  - When its review requests changes, the same session re-checks the fixes. No
+    Codex attempt is made for those re-checks.
+  - In tier A the closing review stays. It goes to a separate fresh Claude
+    session, as "Independence" says.
+  - The replacement review's receipt on the pull request links the issue comment
+    named above. In tier A, the proof records the replacement review and each of
+    its re-checks under the phase `verification` with the provider `claude` and
+    the URL of that issue comment in `owner_authorization`.
+
+  The task is not parked as security-blocked because of the refused Codex review.
+  If a safeguard also refuses the Claude session, "Refused steps" applies to that
+  refusal and the step goes to the owner. The coordinator reports each case to
+  the advisor, who lists it in the owner's next digest with the task, the
+  refused review and the outcome of the Claude review.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
@@ -270,12 +355,32 @@ and providers — default restored" and "Codex model") wherever they differ from
   that point to it: in "Roles" of [the workflow](../docs/AGENT_WORKFLOW.md), at the
   head of "Security-blocked tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) and in
   point 2 of ADR-0014. It also lists the coordinator the owner then names. The
-  three paragraphs above then apply again in full. Before removing the trial
+  three paragraphs above apply again. Before removing the trial
   paragraph, carry forward the stop in each still-open escalation for a step
   refused during the trial. Keep the exact refused step stopped across sessions,
   providers, Claude tracks and Junie runs. Record the owner's disposition before
   returning a task to Ready, and resume only work that can proceed without
-  repeating or working around the refused step. Keep the other edits of #936.
+  repeating or working around the refused step. Before removing the trial
+  paragraph, also move "Claude review after a filter-refused Codex review" into
+  the standing rules and move its advisor cross-reference outside the passage
+  being removed, unless the owner explicitly ends the replacement rule. For
+  reviews still assigned to Codex, apply the replacement rule first. When its
+  conditions are met, it takes precedence over the restored stop and
+  no-substitution rules and over the numbered steps in "Security-blocked tasks".
+  When carrying the rule forward, replace its sentence about a Claude refusal
+  with "If a safeguard also refuses the Claude session, stop without retrying,
+  rewording or switching sessions or providers. Preserve the evidence, park or
+  hold the task under Step 1, and escalate directly to the owner under Step 3 of
+  'Security-blocked tasks'." Put this pointer immediately before Step 1 in the
+  advisor page: "When OpenAI's content filter refuses a Codex review, apply the
+  standing rule 'Claude review after a filter-refused Codex review' in the
+  checkpoint if its conditions are met. Otherwise apply the checkpoint's standing
+  rules and any stop carried forward from the trial. Follow the numbered steps
+  below where those rules permit."
+  Before removing this paragraph, move the review-session build-clean provision
+  into a standing checkpoint section titled "Refused review-session build
+  cleans". Update the workflow and advisor page to point to that section.
+  Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)
 

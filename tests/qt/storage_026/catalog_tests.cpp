@@ -553,7 +553,7 @@ class Storage026CatalogTests final : public QObject {
                     [&](auto ctx) {
                         SqliteContributionRepository repo(ctx);
                         auto unit = repo.begin();
-                        const auto row = unit->find_activity(input.activity.identity);
+                        const auto row = unit->find_activity(input.activity->identity);
                         const auto link = unit->find_receipt(id);
                         require(row && link && row->id == core::ContributionId{0} &&
                                     row->original_receipt_id == id &&

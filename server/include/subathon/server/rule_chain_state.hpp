@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <subathon/core/rule_chain.hpp>
+#include <subathon/server/sqlite_migration_manifest.hpp>
+#include <subathon/server/sqlite_writer.hpp>
+#include <vector>
+
+namespace subathon::server {
+// Gate #944 (API-036 r5 rule 6): the RCF1 configuration document limit, derived in
+// code and never a literal. Defined by API-036 in arrival_rule_configuration.cpp.
+[[nodiscard]] qsizetype rule_configuration_document_limit() noexcept; // As #944 r5.
+} // namespace subathon::server
+
+// RULES-007 (#776): durable rule-chain state and host recovery. Contract
+// docs/contracts/rule-chain-state-v1.md with corrections [1]-[62] (PR #938) and
+// 776.33-776.36. The host composes this owner on its single writer (API-009 #294).
+namespace subathon::server::rule_chain_state {
+namespace chain = core::rule_chain;
+
+enum class ChainRefusal {
+    none,
+    not_implemented, // Tests-stage stubs only.
+    conflict,
+    resource_limit,
+    history_unavailable,
+    capacity_hold,
+    unavailable,
+    unsupported_version,
+    invalid_manifest,
+    not_offered,
+};
+
+// Compiled host profile and notice ceilings (776.5, 776.33-776.43). _configurations
+// stores the receipt's RCF1 bytes, capped at rule_configuration_document_limit() (944.9).
+// The captures bound is S + F*E + 2048*4100 (S = 262144, the captured input's string
+// budget; F = 46, fixed by #944 r5 rule 7 and 944.10, 776.41). Each notice ceiling
+// gives one audited notice when usage exceeds it, and enforces nothing (§4).
+inline constexpr std::size_t capture_bound = 262144 + 46 * 4096 + 2048 * 4100;
+struct ChainStoreLimits {
+    chain::ChainProfile profile{{64, 1024}, 64, 65600, std::size_t{1} << 29};
+    std::uint32_t held_pending_events = 65600;     // Notice only.
+    std::size_t held_bytes = std::size_t{1} << 27; // Durable bytes; notice only.
+    std::uint32_t closure_rows = 32;               // Per chain; notice only.
+    std::size_t configuration_bytes = std::size_t(rule_configuration_document_limit());
+    std::size_t capture_bytes = capture_bound;
+    std::size_t pass_bytes = std::size_t{1} << 29; // pass_document; equals owned_bytes.
+};
+
+// One enum per table, so "kind 0" never needs its table named (C776-3).
+enum class ClosureKind { rolled_back = 0, resumed = 1, abandoned = 2 };
+enum class EndKind { operator_end = 0, capture_limit = 1 };
+enum class CancellationKind { applied = 0, pending = 1, voided = 2 };
+enum class OccurrenceDisposition { admitted = 0, skipped = 1, cutoff = 2, retained_policy = 3 };
+
+// ---- Ports owned elsewhere. Tests supply test-only fakes. ----
+
+// #943: guarded successor advance from the exactly authenticated predecessor head.
+class SuccessorCatalogPort {
+  public:
+    virtual ~SuccessorCatalogPort() = default;
+    [[nodiscard]] virtual ChainRefusal advance(SqliteWriter &, const MigrationStep &vn) = 0;
+};
+
+// Receipt intake plus #944: pending intakes and the arrival-time configuration.
+struct Arrival {
+    core::ReceiptId receipt;
+    std::string root_ref;
+    std::string normalized_occurrence;
+    core::RuleTriggerKind kind;
+    std::vector<core::RuleCapturedFact> facts;
+    // The root's arrival-time modifier context, decoded by its owner (MODIFIER-005).
+    std::vector<std::string> context_modifiers = {};
+};
+struct RootCapture {
+    core::RuleConfiguration configuration;
+    std::vector<std::string> authors;
+};
+// #944 r5 rule 5: missing_receipt maps to history_unavailable. A stored document that
+// fails to read (invalid_stored_data) is thrown by the resolver and is not a C27 hold.
+enum class Resolution { resolved, none_resolves, missing_receipt, not_implemented };
+struct Resolved {
+    Resolution status;
+    std::optional<RootCapture> capture; // Present only when resolved.
+};
+class ArrivalPort {
+  public:
+    virtual ~ArrivalPort() = default;
+    // Intakes their owner has not ended. It may list one whose first unit already
+    // committed; RULES-007 applies the §6 VerifiedNew rule to each.
+    [[nodiscard]] virtual std::vector<Arrival> pending(const SqliteWorkSession &) = 0;
+    [[nodiscard]] virtual Resolved resolve(const SqliteWorkSession &, core::ReceiptId) = 0;
+    // The configuration in force at a child or release-unit admission ([16], [53]).
+    [[nodiscard]] virtual std::optional<RootCapture> in_force(const SqliteWorkSession &) = 0;
+};
+
+// Application owners: apply one non-named action inside the unit's transaction,
+// and report the modifier context at the authoritative cut of the turn [53].
+struct ActionRequest {
+    chain::EventBinding event;
+    core::RuleActionKey key;
+    core::RuleActionPayload payload;
+    std::vector<std::string> context_modifiers; // The event receipt's retained context.
+};
+class ActionOwner {
+  public:
+    virtual ~ActionOwner() = default;
+    [[nodiscard]] virtual core::RuleOwnerResult apply(const SqliteWorkSession &,
+                                                      const ActionRequest &) = 0;
+    [[nodiscard]] virtual std::vector<std::string> modifiers(const SqliteWorkSession &) = 0;
+    // Outbound dispatch of a committed job; held under a restore marker [29].
+    virtual void dispatch(const std::string &job_ref) = 0;
+};
+
+// Milestone owners (#867 groups, MILE-07 reset): groups a source unit staged and
+// their current decision state (milestone_group_decisions.cpp:88-114).
+enum class GroupState { pending, released, skip, review, defer, stopped, reset };
+struct StagedGroup {
+    std::string occurrence_ref;
+    std::string milestone_ref;
+    std::uint32_t queue_order;
+};
+class MilestonePort {
+  public:
+    virtual ~MilestonePort() = default;
+    [[nodiscard]] virtual std::vector<StagedGroup> stage(const SqliteWorkSession &,
+                                                         const chain::EventBinding &source) = 0;
+    [[nodiscard]] virtual std::optional<GroupState> state(const SqliteWorkSession &,
+                                                          const std::string &occurrence) = 0;
+};
+
+// ---- Durable read-back (Recovery review projection and tests). ----
+
+struct UnitRow {
+    std::string unit;
+    std::uint32_t sequence;
+    chain::UnitPurpose purpose;
+    std::string anchor;
+    core::ReceiptId receipt;
+    std::string operation_ref;
+    std::optional<core::RuleCommittedPass> pass; // Decoded pass_document (purpose 0).
+};
+struct AttemptRow {
+    std::string unit;
+    std::string anchor;
+    std::optional<core::ReceiptId> receipt;
+};
+struct ClosureRow {
+    std::string unit;
+    ClosureKind kind;
+    std::optional<std::string> decision;
+};
+struct EndRow {
+    EndKind kind;
+    std::optional<std::string> decision;
+};
+struct CancellationRow {
+    std::string event;
+    CancellationKind kind;
+    std::optional<std::string> unit;
+};
+struct OccurrenceRow {
+    chain::MilestoneOccurrence occurrence;
+    OccurrenceDisposition disposition;
+    std::optional<std::string> event;
+};
+struct EventRow {
+    chain::AdmittedEvent event;
+    core::ReceiptId receipt;
+    std::vector<std::string> context_modifiers;
+};
+struct ChainRows {
+    chain::ChainKey key;
+    chain::ChainProfile admitted_profile;
+    core::RuleGenerationLimits limits;
+    std::vector<EventRow> events; // Ordinal order.
+    std::vector<UnitRow> units;   // Sequence order.
+    std::vector<AttemptRow> attempts;
+    std::vector<ClosureRow> closures;
+    std::vector<EndRow> ends;
+    std::vector<CancellationRow> cancellations;
+    std::vector<OccurrenceRow> occurrences;
+    std::optional<chain::Cutoff> cutoff;
+    bool terminal = false;
+};
+
+enum class HoldReason {
+    open_attempt,
+    restore_marker,
+    first_unit,
+    no_root_capture,
+    pending_cancellation
+};
+enum class Offer { resume, end_chain, apply_reset_cancellation };
+struct HeldItem {
+    std::optional<chain::ChainKey> chain; // Absent for a first unit without a roots row.
+    std::optional<core::ReceiptId> receipt;
+    HoldReason reason;
+    std::vector<Offer> offers; // In Offer declaration order.
+    std::string attempt_unit;
+    std::vector<std::string> pending_events; // Held pending work by ordinal (§6 step 2).
+};
+enum class NoticeKind { cutoff, held_work_ceiling, closure_ceiling };
+struct Notice {
+    NoticeKind kind;
+    std::optional<chain::ChainKey> chain;
+    std::uint32_t ordinal = 0;
+};
+enum class AuditKind { cutoff, conflict, capture_limit, decision, late_replay, reset_cancellation };
+struct Audit {
+    AuditKind kind;
+    std::optional<chain::ChainKey> chain;
+    std::string ref;
+};
+
+struct Decision {
+    std::string decision_ref;
+    std::string principal;
+};
+struct ResetDecision {
+    std::vector<std::string> milestones;
+    std::string reset_ref;
+    Decision decision;
+    bool authorize_replay = false;
+};
+
+enum class TurnOutcome { idle, committed, rolled_back, conflict, held, stopped };
+struct Turn {
+    TurnOutcome outcome;
+    std::optional<chain::ChainKey> chain;
+    std::string anchor;
+    chain::UnitPurpose purpose = chain::UnitPurpose::event_pass;
+    bool reconciled = false; // Whether reconcile_unit was called (§5 step 4).
+};
+
+struct HostPorts {
+    ArrivalPort &arrivals;
+    ActionOwner &actions;
+    MilestonePort &milestones;
+};
+
+// Composes the core chain, the vN repository and the ports on one writer. All
+// calls run on the writer's owner thread, one queue turn at a time.
+class RuleChainHost {
+  public:
+    RuleChainHost(SqliteWriter &, std::string installation_ref, HostPorts, ChainStoreLimits = {});
+    ~RuleChainHost();
+    RuleChainHost(const RuleChainHost &) = delete;
+    RuleChainHost &operator=(const RuleChainHost &) = delete;
+
+    // §3.4: the vN step through the shared successor mechanism (C15).
+    [[nodiscard]] ChainRefusal advance(SuccessorCatalogPort &);
+    // §6: recognize vN, read markers, select and open runnable chains. Until RULES-008 (#1026)
+    // it performs step 1 only (776.93): unsupported_version unless the head is the current
+    // RULES-007 head, and unavailable while any chain row, restore marker, clearance or pending
+    // intake exists; it only reads.
+    [[nodiscard]] ChainRefusal start();
+    // One authoritative queue turn: a pending intake's first unit, a release
+    // unit or an event pass in restart order (§6), or idle.
+    [[nodiscard]] Turn step();
+
+    [[nodiscard]] chain::OwnerSelection select(core::ReceiptId) const;
+    // Rows of a chain, including attempts and closures of a first unit without a roots row.
+    [[nodiscard]] std::optional<ChainRows> rows(const chain::ChainKey &) const;
+    // Preflighted read of one chain into the core (§4 Reads): none when it opens.
+    [[nodiscard]] ChainRefusal load(const chain::ChainKey &) const;
+    [[nodiscard]] std::vector<chain::ChainKey> open_chains() const;
+    [[nodiscard]] std::vector<HeldItem> review() const;
+    [[nodiscard]] std::vector<Notice> notices() const;
+    [[nodiscard]] std::vector<Audit> audits() const;
+    // Core view of one chain for duplicate and capacity checks (C38b, C40).
+    [[nodiscard]] chain::BeginDisposition begin_disposition(const chain::ChainKey &,
+                                                            const std::string &event) const;
+
+    // Permissioned, audited operator decisions (§6, [21], [40], [43], [60]).
+    [[nodiscard]] ChainRefusal resume(const std::string &attempt_unit, const Decision &);
+    [[nodiscard]] ChainRefusal end_chains(std::span<const chain::ChainKey>, const Decision &);
+    [[nodiscard]] ChainRefusal apply_reset_cancellation(const chain::ChainKey &,
+                                                        const std::string &event, const Decision &);
+    [[nodiscard]] ChainRefusal clear_marker(const std::string &marker_ref, const Decision &);
+    // The owner reports capacity: one 153B retry per held chain (C18).
+    void capacity_reported();
+
+    // Rows the restore and reset owners write through this repository.
+    [[nodiscard]] ChainRefusal record_marker(const std::string &marker_ref);
+    [[nodiscard]] ChainRefusal record_reset(const ResetDecision &);
+    [[nodiscard]] ChainRefusal record_replay(const std::string &milestone,
+                                             const std::string &reset_ref, const Decision &);
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+} // namespace subathon::server::rule_chain_state

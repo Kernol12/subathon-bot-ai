@@ -208,11 +208,49 @@ Build directories and scratch files of a task are disposable. They go under one
 directory named after the task, for example `${TMPDIR:-/tmp}/TASK-ID/`, with one
 subdirectory per session.
 
-- A delegated author or reviewer deletes its own subdirectory before it reports. This
-  does not break a reviewer's read-only role, which covers repository content.
+- A delegated author deletes its own subdirectory before it reports. For review
+  sessions, follow the build cleanup rule below and retain the session's records.
 - Before deleting, the session writes the commands and results it relies on into its
   handoff or review comment. Raw evidence that must be kept moves to ignored private
   storage outside the task directory, and the comment says where it is.
+- **Build output of a review session (owner decision, 2026-11-30, "build rule
+  yes").** When a review session has posted its review and owes no re-check, the
+  coordinator cleans the build-system output directories that the session left,
+  for example a CMake build tree. It does not wait for the merge.
+  - Clean only a build-system output directory in the worktree assigned to that
+    reviewer for the same task. The output directory may be
+    `build/TASK-ID/<session>/` itself or a directory beneath it. Before cleaning
+    it, check its contents and preserve all session records, including logs, test
+    results, checksums, notes and raw evidence, under the evidence rules above.
+  - Clean with the build tool's own clean command (owner decision, 2026-11-30,
+    "build clean"). For a Ninja tree, set `build_tree` to the exact path and run
+    `ninja -C "$build_tree" -t clean`. Do not delete the directory or files in
+    it with `rm` or a similar command. When a tree has no such clean command,
+    leave it in place and report it.
+  - Before running the clean command, verify that every path it would remove is
+    a regenerable build product inside the exact build tree and that the command
+    preserves the tree's configuration and all required session records. For a
+    Ninja tree, the dry run `ninja -C "$build_tree" -n -t clean` lists those
+    paths and removes nothing. If you cannot verify this, leave the tree in
+    place and report it.
+  - Keep the review session's build trees while its latest posted verdict or a
+    pending review stage requires that same session to re-check. Clean up once
+    its review is posted and neither requires another re-check from that session.
+  - The coordinator cleans one exact build tree per command, with no glob and no
+    force option.
+  - It cleans nothing that the checkpoint, the advisor page or an open
+    escalation requires to be kept, nothing of a task that is parked as
+    security-blocked, and nothing of an author session.
+  - Run each clean command through the same permission check. If it is refused,
+    leave the tree in place, stop and follow "Refused steps" in
+    [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
+    owner. A clean command deletes files and is excluded from "Plain second
+    attempt". The checkpoint's review-session build-clean provision governs the
+    scope of this stop. No session retries or takes over the refused command.
+
+  Treat this as the owner's request for each such cleaning. It applies only to
+  the thread listed as coordinator under "Current coordinator and advisor
+  threads" in the checkpoint on `main`, and it grants no other deletion.
 - After the merge read-back the coordinator deletes the task directory and removes the
   worktrees it assigned to the task's sessions. It removes a worktree only when no
   session or pending stage uses it and it holds no uncommitted or unpushed work.

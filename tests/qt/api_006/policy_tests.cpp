@@ -7,8 +7,6 @@ namespace {
 using S = intake::IntakeStatus;
 using M = intake::CatchUpMode;
 
-const intake::Selection unopened{source.scope, {0, 0, 0, "g3"}, "history-v1"};
-
 void expect(const intake::IntakeResult &result, S expected, const char *message) {
     require(result.status == expected, message);
 }
@@ -26,7 +24,7 @@ intake::Selection live_source(Fixture &f, const intake::Scope &scope = source.sc
 }
 
 void configure(Fixture &f, M mode = M::review) {
-    expect(f.submit(baseline(mode), unopened), S::committed,
+    expect(f.activate(baseline(mode)), S::committed, // C-4 (288.6)
            "Qualified first-connect cut commits on a fresh installed store");
     require(f.history.cuts == 1 &&
                 f.store.db.rows("SELECT baseline_state FROM main.subathon_intake_sources") ==
@@ -41,22 +39,24 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
         f.requested_ms = 5000;
         auto already_applied = item("11", "11");
         already_applied.activity->identity.opaque_id = "already-applied";
+        f.arm_award(already_applied, 5000); // F6: the original service applies item 11
         expect(f.submit(already_applied, live_source(f)), S::applied,
                "Old authoritative scope has a committed award before the gap");
         f.store.head(85000, 0, 90);
+        f.checkpoint({already_applied}); // F5: #811 closes (10,11], which holds item 11
+    } else {
+        f.checkpoint(); // F5: #811 closes the empty (11,11]
     }
+    f.history.upper = "14";
+    f.gap_observed = 7000;
     expect(f.submit(intake::OpenGap{"G", 7000}, live_source(f)), S::committed,
            "Gap commits at last contiguous live point");
-    f.history.upper = "14";
     expect(f.submit(
                intake::BeginHistory{
                    "O", intake::HistoryPurpose::catch_up, QByteArray("G"), {}, {}, {}},
                live_source(f)),
            S::committed, "Separately qualified history can recover an open replay gap");
-    auto first_page = page();
-    first_page.request.source = live_source(f);
-    first_page.request.continuation.reset();
-    return first_page;
+    return f.catch_up_page(); // F2: rebound from the authorized O and source
 }
 
 auto disclosed(Fixture &f) {
@@ -76,6 +76,124 @@ void assert_time_award(Fixture &f) {
 }
 } // namespace
 
+// 288.26 single-field mutation tables. Each row changes exactly one field of an admitted
+// command or Item and resubmits it under the same key; no row may return exact_replay.
+// Expected results are quoted from frozen r3 (fix2/contract.md) or 175 A at each slot.
+namespace mutation {
+const QList<const char *> item_fields{"role",
+                                      "identifier_namespace",
+                                      "identifier",
+                                      "facts.event_type",
+                                      "facts.schema",
+                                      "facts.source_time",
+                                      "facts.actor_id",
+                                      "facts.actor_name",
+                                      "facts.money",
+                                      "facts.payment_ref",
+                                      "facts.activity_ref",
+                                      "position",
+                                      "membership",
+                                      "disjointness",
+                                      "activity.id",
+                                      "activity.removed",
+                                      "source_time",
+                                      "evidence",
+                                      "kind",
+                                      "award_class",
+                                      "aggregate_metric",
+                                      "normalized"};
+
+void rows() {
+    QTest::addColumn<QByteArray>("field");
+    for (const auto *field : item_fields)
+        QTest::newRow(field) << QByteArray(field);
+}
+
+// Exactly one Item field differs from `base`.
+intake::Item changed(intake::Item base, const QByteArray &field) {
+    auto &facts = base.facts;
+    if (field == "role")
+        base.role = "event";
+    else if (field == "identifier_namespace")
+        base.identifier_namespace = "N2";
+    else if (field == "identifier")
+        base.identifier = QByteArray("other-identifier");
+    else if (field == "facts.event_type")
+        facts.event_type = "support-2";
+    else if (field == "facts.schema")
+        facts.schema_version = 2;
+    else if (field == "facts.source_time")
+        facts.source_timestamp_utc_ms = 1001;
+    else if (field == "facts.actor_id")
+        facts.actor_id = "actor";
+    else if (field == "facts.actor_name")
+        facts.actor_display_name = "Name";
+    else if (field == "facts.money")
+        facts.money = core::ReceiptMoney{"12.35", "CHF"};
+    else if (field == "facts.payment_ref")
+        facts.payment_reference = core::ReceiptLinkReference{"payments", "p"};
+    else if (field == "facts.activity_ref")
+        facts.activity_reference = core::ReceiptLinkReference{"activities", "a"};
+    else if (field == "position")
+        base.position = base.position + "5";
+    else if (field == "membership")
+        base.membership_proof = "other-membership";
+    else if (field == "disjointness")
+        base.disjointness_proof = "proved-partition";
+    else if (field == "activity.id")
+        base.activity->identity.opaque_id = "other-activity";
+    else if (field == "activity.removed")
+        base.activity.reset();
+    else if (field == "source_time")
+        base.source_time = intake::SourceTimeQuality::unreliable;
+    else if (field == "evidence")
+        base.evidence = core::PaymentEvidence::unconfirmed;
+    else if (field == "kind")
+        base.kind = ContributionObservationKind::confirmation;
+    else if (field == "award_class")
+        base.award_class = "aggregate";
+    else if (field == "aggregate_metric")
+        base.aggregate_metric = "qualified-cumulative-support";
+    else if (field == "normalized")
+        base.normalized = storage::normalized_item(19);
+    return base;
+}
+
+// Exactly one page-request field differs.
+void change_request(intake::HistoryRequest &request, const QByteArray &field) {
+    if (field == "request.continuation")
+        request.continuation = QByteArray("T-other");
+    else if (field == "request.frontier")
+        request.frontier = QByteArray("12");
+    else if (field == "request.interval.start")
+        request.interval.start = intake::Endpoint::inclusive;
+    else if (field == "request.interval.end")
+        request.interval.end = intake::Endpoint::exclusive;
+    else if (field == "request.interval.membership_basis")
+        request.interval.membership_basis = "other-membership";
+    else if (field == "request.interval.order_basis")
+        request.interval.order_basis = "other-order";
+    else if (field == "request.upper.format")
+        request.upper.format = "key-v2";
+    else if (field == "request.upper.namespace")
+        request.upper.position_namespace = "S/other";
+    else if (field == "request.upper.position")
+        request.upper.position = QByteArray("15");
+    else if (field == "request.upper.qualified_generation")
+        request.upper.qualified_generation = "g9";
+    else if (field == "request.upper.proof")
+        request.upper.proof = "other-proof";
+    else if (field == "request.resolved_start_ms")
+        request.resolved_start_ms = 1795219200000LL;
+    else if (field == "request.source.profile")
+        request.source.profile = "history-v2";
+}
+
+std::string named(const char *message, const QByteArray &field) {
+    return std::string(message) + ": " + field.toStdString();
+}
+} // namespace mutation
+
 class Api006PolicyTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -86,12 +204,12 @@ class Api006PolicyTests final : public QObject {
             Fixture f;
             f.history.available = false;
             expect(
-                f.submit(baseline(), unopened), S::unproved,
+                f.activate(baseline()), S::unproved, // C-4 (288.6)
                 "Unknown capability leaves default baseline pending, even with current authority");
             require(f.history.cuts == 1 && f.attempts().isEmpty(),
                     "An unproved cut cannot fabricate an anchor");
             f.history.available = true;
-            expect(f.submit(baseline(M::automatic), unopened), S::committed,
+            expect(f.activate(baseline(M::automatic)), S::committed, // C-4 (288.6)
                    "Qualified baseline commits through position 10 inclusive");
             f.store.db.reopen(work_profile);
             auto old = item("past", "9");
@@ -125,7 +243,8 @@ class Api006PolicyTests final : public QObject {
             request.request.continuation.reset();
             request.request.resolved_start_ms = start;
             request.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
-                                        "date-membership", "ordered-key"};
+                                        "date-membership", "position-order"};
+            f.rebind_import(request.request); // F1
             request.request.upper.position = "11";
             expect(f.submit(request, live_source(f)), S::committed,
                    "Explicit import admits qualified history and holds unknown membership");
@@ -210,6 +329,8 @@ class Api006PolicyTests final : public QObject {
                                  ? core::PaymentEvidence::unconfirmed
                                  : core::PaymentEvidence::confirmed;
             first.items = {input};
+            if (mode == int(M::automatic) && !missingRate)
+                f.arm_award(input, 120000); // F6: the original service applies item H
             expect(f.submit(first, live_source(f)), S::committed,
                    "Recovered support uses retained policy basis and original capture");
             const auto saved = disclosed(f);
@@ -234,6 +355,7 @@ class Api006PolicyTests final : public QObject {
             if (mode == int(M::review)) {
                 require(saved.last()[2].toInt() == 0, "Review sets only ordinary pending state");
                 const auto selected = *reported.projection;
+                f.store.db.reopen(review_profile); // C-3
                 auto service = f.store.service();
                 ReviewEntryIntent intent;
                 intent.selector = {selected.contribution, selected.original};
@@ -281,7 +403,7 @@ class Api006PolicyTests final : public QObject {
             auto mirror = source.scope;
             mirror.account = "B";
             policy.members.append({mirror, "individual", "main", "overlap", false, "mirror"});
-            expect(f.submit(policy, unopened), S::committed,
+            expect(f.activate(policy), S::committed, // C-4 (288.6)
                    "One exact primary and one configured mirror share an overlap set");
             auto primary = item("primary", "11");
             primary.identifier = QByteArray::fromHex("410062");
@@ -355,23 +477,25 @@ class Api006PolicyTests final : public QObject {
         check([] {
             Fixture f;
             auto policy = baseline();
-            policy.members.append({source.scope, "aggregate", "progression", "aggregate-disjoint",
+            auto aggregate = source.scope; // C-5 (288.7): the aggregate lane has its own scope
+            aggregate.account = "B";
+            policy.members.append({aggregate, "aggregate", "progression", "aggregate-disjoint",
                                    true, "aggregate-only"});
-            expect(f.submit(policy, unopened), S::committed,
+            expect(f.activate(policy), S::committed, // C-4 (288.6)
                    "Explicitly disjoint aggregate lane owns its own progression path");
             auto total = item("total-100", "11");
             total.activity.reset();
             total.facts.money = core::ReceiptMoney{"100.00", "CHF"};
             total.award_class = "aggregate";
             total.aggregate_metric = "qualified-cumulative-support";
-            const auto start = f.submit(total, live_source(f));
+            const auto start = f.submit(total, live_source(f, aggregate));
             require(start.status == S::baseline_only && !start.aggregate_delta,
                     "First qualified comparable total establishes an aggregate baseline");
             total.key = "total-112";
             total.identifier = total.key;
             total.position = "12";
             total.facts.money = core::ReceiptMoney{"112.34", "CHF"};
-            const auto advanced = f.submit(total, live_source(f));
+            const auto advanced = f.submit(total, live_source(f, aggregate));
             require(advanced.status == S::committed &&
                         advanced.aggregate_delta == core::ReceiptMoney{"12.34", "CHF"} &&
                         !advanced.contribution && disclosed(f).isEmpty(),
@@ -383,7 +507,7 @@ class Api006PolicyTests final : public QObject {
                     "A separately authorized aggregate delta writes no individual operation "
                     "or claim");
             const auto before = storage::protected_data(f.store.db);
-            expect(f.submit(total, live_source(f)), S::exact_replay,
+            expect(f.submit(total, live_source(f, aggregate)), S::exact_replay,
                    "Stable aggregate observation identity deduplicates the delta");
             require(storage::protected_data(f.store.db) == before,
                     "Exact aggregate replay creates no second accounting operation");
@@ -445,7 +569,7 @@ class Api006PolicyTests final : public QObject {
     void revokedExecutionLeavesGapAndDoesNotAuthorizeReview() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             const auto pending = f.store.seed(
                 "manual-review", {storage::finance::request(core::RequestedUnit::milliseconds,
                                                             30000, "main")});
@@ -485,7 +609,10 @@ class Api006PolicyTests final : public QObject {
                     "Revocation preserves the open gap and exact retained work for later recovery");
 
             f.store.facts.batch_allowed = false;
-            const auto denied = f.store.execute(review, command);
+            // C-3: the reopen retires `review`, so execution uses a service on the new writer.
+            f.store.db.reopen(review_profile);
+            auto execution = f.store.service();
+            const auto denied = f.store.execute(execution, command);
             require(std::get_if<ReviewRefusal>(&denied) &&
                         std::get<ReviewRefusal>(denied) == ReviewRefusal::denied &&
                         storage::protected_data(f.store.db) == before &&
@@ -724,7 +851,7 @@ class Api006PolicyTests final : public QObject {
     void productRefusesOversizeProtectedPageBeforeItemWork() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             auto request = page({}, intake::RangeProof{intake::Coverage::contiguous, "11", "14",
                                                         "qualified-retrieval", {}});
             QList<QByteArray> documents;
@@ -787,7 +914,7 @@ class Api006PolicyTests final : public QObject {
     void operationPageCapAdmitsOrdinal256() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db, 256, 0);
+            f.seed_catch_up(256, 0); // C-6 (288.8)
             storage::completed_prefix(f.store.db, 255, 0);
             require(f.cursors() == SqlRows{{256, QByteArray("T"), QByteArray("11"), 0}} &&
                         f.store.db.rows("SELECT count(*),max(ordinal),sum(item_count) "
@@ -814,7 +941,7 @@ class Api006PolicyTests final : public QObject {
     void operationPageCapRejectsOrdinal257() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db, 257, 0);
+            f.seed_catch_up(257, 0); // C-6 (288.8)
             storage::completed_prefix(f.store.db, 256, 0);
             const auto before = f.cursors();
             require(before == SqlRows{{257, QByteArray("T"), QByteArray("11"), 0}} &&
@@ -850,15 +977,17 @@ class Api006PolicyTests final : public QObject {
             intent.selector = {projected.projection->contribution, projected.projection->original};
             intent.milestones = std::vector<MilestoneAcceptanceChoice>{};
             const std::vector entries{intent};
+            f.store.db.reopen(review_profile); // C-3
             auto review = f.store.service();
             const auto preview = f.store.preview(review, entries);
             using B = core::ContributionBlocker;
-            require(
-                preview.size() == 1 && preview.front().facts &&
-                    std::set(preview.front().facts->blockers.begin(),
-                             preview.front().facts->blockers.end()) ==
-                        std::set{B::payment_evidence_required, B::missing_rate, B::review_pending},
-                "Real ordinary Review sees all three independently derived blockers");
+            require(preview.size() == 1 && preview.front().facts &&
+                        preview.front().facts->may_decide &&
+                        std::set(preview.front().facts->blockers.begin(),
+                                 preview.front().facts->blockers.end()) ==
+                            std::set{B::payment_evidence_required, B::missing_rate},
+                    "Real ordinary Review may decide the pending review, and its application sees "
+                    "the two independently derived blockers");
             const auto command = f.store.bind("accept-held", entries, preview);
             const auto accepted = f.store.execute(review, command);
             const auto &reply = f.store.reply(accepted);
@@ -869,6 +998,7 @@ class Api006PolicyTests final : public QObject {
                                  reply.rows.front().outcome->facts->blockers.end()) ==
                             std::set{B::payment_evidence_required, B::missing_rate},
                     "Acceptance clears only ordinary Review");
+            f.store.db.reopen(work_profile); // C-3: intake resumes on the narrow profile
             auto confirmation = original;
             confirmation.key = "evidence-H";
             confirmation.identifier = confirmation.key;
@@ -894,12 +1024,11 @@ class Api006PolicyTests final : public QObject {
                    "Old source owns exact pending original");
             const auto original = f.submit(intake::Inspect{QByteArray("H")}, live_source(f));
             require(original.projection.has_value(), "Old original has the retained capture");
-            const auto previous = live_source(f);
-            const auto facts = storage::protected_data(f.store.db);
             auto next = source.scope;
             next.account = "B";
-            const intake::Selection target{
-                next, {0, 0, previous.fence.policy_revision, "g4"}, source.profile};
+            const auto target = f.enroll(next);   // F4: B's read-back head after #815 enrollment
+            const auto previous = live_source(f); // A re-read after enrollment (#815 :42)
+            const auto facts = storage::protected_data(f.store.db);
             intake::Baseline handoff{
                 intake::CutPurpose::new_only_handoff,
                 {{previous.scope, "individual", "main", "overlap", false, "old-primary"},
@@ -922,6 +1051,7 @@ class Api006PolicyTests final : public QObject {
                         SqlRows{{1}},
                     "No new claim follows the switch itself");
             f.store.head(85000, 0, 90);
+            f.store.db.reopen(review_profile); // C-3
             auto review = f.store.service();
             ReviewEntryIntent selected;
             selected.selector = {original.projection->contribution, original.projection->original};
@@ -950,19 +1080,24 @@ class Api006PolicyTests final : public QObject {
             auto adoption = baseline(M::automatic);
             adoption.purpose = intake::CutPurpose::legacy_adoption;
             f.history.available = false;
-            expect(f.submit(adoption, unopened), S::unproved,
+            expect(f.adopt(adoption), S::unproved, // C-4 (288.6, F4)
                    "Legacy missing cursor leaves adoption pending without new-only proof");
             const auto legacy_facts = disclosed(f);
             require(legacy_facts.size() == 1 && f.attempts().size() == 1,
                     "Legacy committed accounting stays visible during pending adoption");
             f.history.available = true;
             f.history.proof = "new-only-beyond-legacy-award-envelope";
-            expect(f.submit(adoption, unopened), S::committed, "Qualified legacy baseline commits");
+            expect(f.adopt(adoption), S::committed, // C-4 (288.6, F4)
+                   "Qualified legacy baseline commits");
             auto post_cut = item("new", "11");
             post_cut.activity->identity.opaque_id = "new-only";
+            f.arm_award(post_cut, 60000); // F6: the original service applies item 11
             const auto post = f.submit(post_cut, live_source(f));
+            // C-2 (937.6): the legacy original took the store's first ContributionId 0 and
+            // the adoption baselines admit no item (consistent with all.size() == 3 below),
+            // so the next allocation (last + 1) is 1. ID 0 is valid; never test nonzero.
             require(post.status == S::applied && post.contribution &&
-                        post.contribution != core::ContributionId{0},
+                        *post.contribution == core::ContributionId{1},
                     "Only proved post-cut support follows ordinary live application");
 
             const auto import = history_import({2026, 11, 21});
@@ -982,7 +1117,8 @@ class Api006PolicyTests final : public QObject {
             historic.request.continuation.reset();
             historic.request.resolved_start_ms = opened.resolved_utc_start;
             historic.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
-                                         "date-membership", "ordered-key"};
+                                         "date-membership", "position-order"};
+            f.rebind_import(historic.request); // F1
             historic.request.upper.position = "10";
             expect(f.submit(historic, live_source(f)), S::committed,
                    "Legacy import separates qualified reviewable input from unproved historical "
@@ -999,7 +1135,7 @@ class Api006PolicyTests final : public QObject {
     void quotaPreflightHoldsWholePageUntilResolution() {
         check([] {
             Fixture f(true, false);
-            storage::catchup(f.store.db);
+            f.seed_catch_up(); // C-6 (288.8)
             const auto normalized = storage::normalized_item(18);
             f.store.db.write([&](const auto &s) {
                 (void)s.execute(
@@ -1094,6 +1230,379 @@ class Api006PolicyTests final : public QObject {
             const auto exact = f.submit(input);
             require(exact.status == S::exact_replay && exact.resolved_utc_start == expected,
                     "Exact retry reuses persisted UTC and retained zone basis");
+        });
+    }
+
+    // r3 L285: "Changing a single immutable fact is a conflict with no new award"; r3
+    // L252-253: "changed bound intent/accepted-page bytes return `Conflict`".
+    void mutationLiveIdentified_data() { mutation::rows(); }
+    void mutationLiveIdentified() {
+        QFETCH(QByteArray, field);
+        check([&] {
+            Fixture f;
+            configure(f);
+            const auto base = item("base", "11");
+            expect(f.submit(base, live_source(f)), S::committed, "Identified live item admitted");
+            expect(f.submit(mutation::changed(base, field), live_source(f)), S::conflict,
+                   mutation::named("Changed identified live field conflicts", field).c_str());
+        });
+    }
+
+    // r3 L131: "Quarantine under a local intake locator, known facts and reason"; r3 L248:
+    // "An exact replay of a durable intake key consumes no extra quota"; r3 L285 as above.
+    void mutationLiveUnidentified_data() { mutation::rows(); }
+    void mutationLiveUnidentified() {
+        QFETCH(QByteArray, field);
+        check([&] {
+            Fixture f;
+            configure(f);
+            auto base = item("unidentified", "11");
+            base.identifier.reset();
+            expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
+            expect(f.submit(mutation::changed(base, field), live_source(f)), S::conflict,
+                   mutation::named("Changed quarantined live field conflicts", field).c_str());
+        });
+    }
+
+    // r3 L63-64: "Retain an immutable binding to the exact page once item processing starts.
+    // An exact committed page retry returns the existing disposition"; r3 L252-253.
+    void mutationPage_data() {
+        mutation::rows();
+        for (const auto *field : {"next", "coverage.meaning", "coverage.lower", "coverage.upper",
+                                  "coverage.proof", "coverage.loss_reason"})
+            QTest::newRow(field) << QByteArray(field);
+        // V288I-15 (288.28-288.30): the page request fields of the bound page. Page-route
+        // order after authorization (288.30): shape -> InvalidInput, then comparison with the
+        // retained bound intent and page bytes -> Conflict or exact replay, then environment
+        // basis -> Stale, then freshly supplied proofs -> InvalidInput. Each row's class is
+        // set in mutationPage below.
+        for (const auto *field :
+             {"request.continuation", "request.frontier", "request.interval.start",
+              "request.interval.end", "request.interval.membership_basis",
+              "request.interval.order_basis", "request.upper.format", "request.upper.namespace",
+              "request.upper.position", "request.upper.qualified_generation", "request.upper.proof",
+              "request.resolved_start_ms", "request.source.profile"})
+            QTest::newRow(field) << QByteArray(field);
+    }
+    void mutationPage() {
+        QFETCH(QByteArray, field);
+        check([&] {
+            Fixture f;
+            auto request = gap(f, M::review);
+            request.items = {item("H", "12")};
+            request.coverage = intake::RangeProof{
+                intake::Coverage::contiguous, "11", "14", "qualified-retrieval", {}};
+            expect(f.submit(request, live_source(f)), S::committed, "Page committed");
+            auto changed = request;
+            if (field == "next")
+                changed.next = QByteArray("token-2");
+            else if (field == "coverage.meaning")
+                changed.coverage->meaning = intake::Coverage::recovered;
+            else if (field == "coverage.lower")
+                changed.coverage->lower = "12";
+            else if (field == "coverage.upper")
+                changed.coverage->upper = "13";
+            else if (field == "coverage.proof")
+                changed.coverage->proof = "other-proof";
+            else if (field == "coverage.loss_reason")
+                changed.coverage->loss_reason = "other-reason";
+            else if (field.startsWith("request."))
+                mutation::change_request(changed.request, field);
+            else
+                changed.items[0] = mutation::changed(changed.items[0], field);
+            // r3 L251 "invalid shape ... returns `InvalidInput`": catch-up endpoint kinds are
+            // fixed (exclusive start, inclusive end) and the exact UTC start is import-only
+            // (r3 L178). Every other row, the whole request.upper included, changes the
+            // request bound from the retained operation intent (175 A L192-194, 288.30):
+            // r3 L252-253 "changed bound intent/accepted-page bytes return `Conflict`".
+            const auto expected = field == "request.interval.start" ||
+                                          field == "request.interval.end" ||
+                                          field == "request.resolved_start_ms"
+                                      ? S::invalid_input
+                                      : S::conflict;
+            expect(f.submit(changed, live_source(f)), expected,
+                   mutation::named("Changed accepted page field refuses", field).c_str());
+        });
+    }
+
+    void mutationImport_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<int>("expected");
+        // r3 S7 (L293) and L66-67: "A changed intent conflicts".
+        QTest::newRow("local_date") << QByteArray("local_date") << int(S::conflict);
+        QTest::newRow("zone_id") << QByteArray("zone_id") << int(S::conflict);
+        QTest::newRow("zone_basis") << QByteArray("zone_basis") << int(S::conflict);
+        // r3 L178: the gap ref belongs to catch-up; r3 L251: "invalid shape ... InvalidInput".
+        QTest::newRow("gap") << QByteArray("gap") << int(S::invalid_input);
+        // A single-field purpose change yields a catch-up without a gap: this row tests the
+        // shape refusal (r3 L251), not a purpose-intent conflict.
+        QTest::newRow("purpose-shape") << QByteArray("purpose") << int(S::invalid_input);
+    }
+    void mutationImport() {
+        QFETCH(QByteArray, field);
+        QFETCH(int, expected);
+        check([&] {
+            Fixture f;
+            configure(f);
+            f.history.upper = "11";
+            const auto base = history_import({2026, 11, 21});
+            expect(f.submit(base, live_source(f)), S::committed, "Import committed");
+            auto changed = base;
+            if (field == "local_date")
+                changed.local_date = QDate(2026, 11, 22);
+            else if (field == "zone_id")
+                changed.zone_id = "Synthetic/Frozen";
+            else if (field == "zone_basis")
+                changed.zone_basis = "other-rules";
+            else if (field == "gap")
+                changed.gap = QByteArray("G");
+            else
+                changed.purpose = intake::HistoryPurpose::catch_up;
+            expect(f.submit(changed, live_source(f)), S(expected),
+                   mutation::named("Changed import field refuses", field).c_str());
+        });
+    }
+
+    void mutationCatchUp_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<int>("expected");
+        // r3 L66-67: "A changed intent conflicts".
+        QTest::newRow("gap") << QByteArray("gap") << int(S::conflict);
+        // r3 L178: local date and zone are used by import only; r3 L251: invalid shape.
+        QTest::newRow("local_date") << QByteArray("local_date") << int(S::invalid_input);
+        QTest::newRow("zone_id") << QByteArray("zone_id") << int(S::invalid_input);
+        QTest::newRow("zone_basis") << QByteArray("zone_basis") << int(S::invalid_input);
+        // A single-field purpose change yields an import carrying a gap: this row tests the
+        // shape refusal (r3 L251), not a purpose-intent conflict.
+        QTest::newRow("purpose-shape") << QByteArray("purpose") << int(S::invalid_input);
+    }
+    void mutationCatchUp() {
+        QFETCH(QByteArray, field);
+        QFETCH(int, expected);
+        check([&] {
+            Fixture f;
+            (void)gap(f, M::review);
+            intake::BeginHistory changed{
+                "O", intake::HistoryPurpose::catch_up, QByteArray("G"), {}, {}, {}};
+            if (field == "gap")
+                changed.gap = QByteArray("G2");
+            else if (field == "local_date")
+                changed.local_date = QDate(2026, 1, 1);
+            else if (field == "zone_id")
+                changed.zone_id = "Europe/Zurich";
+            else if (field == "zone_basis")
+                changed.zone_basis = "frozen-zone-rules";
+            else
+                changed.purpose = intake::HistoryPurpose::import;
+            expect(f.submit(changed, live_source(f)), S(expected),
+                   mutation::named("Changed catch-up field refuses", field).c_str());
+        });
+    }
+
+    void mutationGap_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<int>("expected");
+        // No replay path. The same OpenGap repeated under a fresh selection: G stays bound to
+        // its before-fence; r3 L50 "Never overwrite an old gap"; r3 L252-253 conflict.
+        QTest::newRow("fresh-selection-repeat") << QByteArray("repeat") << int(S::conflict);
+        // 175 A L183: "Retain observed_utc_ms=7000 only via the independent gap-observation
+        // producer matching that echo"; r3 L251: an invalid supplied proof is InvalidInput.
+        QTest::newRow("observed_utc_ms") << QByteArray("observed_utc_ms") << int(S::invalid_input);
+    }
+    void mutationGap() {
+        QFETCH(QByteArray, field);
+        QFETCH(int, expected);
+        check([&] {
+            Fixture f;
+            (void)gap(f, M::review);
+            const intake::OpenGap changed{"G", field == "observed_utc_ms" ? 7001 : 7000};
+            expect(f.submit(changed, live_source(f)), S(expected),
+                   mutation::named("Repeated OpenGap never replays", field).c_str());
+        });
+    }
+
+    void mutationHandoff_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<int>("expected");
+        // No replay path: a committed handoff moves both fences, so each repeat under the old
+        // target selection pins "no replay -> stale" (r3 L252: "a stale basis returns
+        // `Stale`"), not the binding of its field.
+        for (const auto *field : {"repeat", "members", "mode", "purpose"})
+            QTest::newRow((QByteArray("no-replay-") + field).constData())
+                << QByteArray(field) << int(S::stale);
+        // r3 L251: a handoff without its previous source is invalid shape.
+        QTest::newRow("previous-shape") << QByteArray("previous") << int(S::invalid_input);
+    }
+    void mutationHandoff() {
+        QFETCH(QByteArray, field);
+        QFETCH(int, expected);
+        check([&] {
+            Fixture f;
+            auto request = gap(f, M::review, true);
+            f.requested_ms = 60000;
+            request.items = {item("H")};
+            expect(f.submit(request, live_source(f)), S::committed, "Old source original");
+            auto next = source.scope;
+            next.account = "B";
+            const auto target = f.enroll(next);
+            const auto previous = live_source(f);
+            intake::Baseline handoff{
+                intake::CutPurpose::new_only_handoff,
+                {{previous.scope, "individual", "main", "overlap", false, "old-primary"},
+                 {next, "individual", "main", "overlap", true, "new-primary"}},
+                M::automatic,
+                previous};
+            f.history.proof = "proved-new-only-including-old-pending-envelope";
+            f.history.upper = "14";
+            expect(f.submit(handoff, target), S::committed, "Handoff committed");
+            auto changed = handoff;
+            if (field == "members")
+                changed.members.removeLast();
+            else if (field == "mode")
+                changed.mode = M::review;
+            else if (field == "purpose")
+                changed.purpose = intake::CutPurpose::legacy_adoption;
+            else if (field == "previous")
+                changed.previous.reset();
+            expect(f.submit(changed, target), S(expected),
+                   mutation::named("Repeated handoff never replays", field).c_str());
+        });
+    }
+
+    // V288I-20 (288.34): a bound live key resubmitted with the same Item under a different
+    // Selection.profile. 175 A L37: "The owner revalidates the current scope, action
+    // authority, full fence, registry and applicable immutable intent"; r3 L252: "a stale
+    // basis returns `Stale`". The resumed row also expects no contribution and no claim.
+    void boundKeyUnderOtherProfile_data() {
+        QTest::addColumn<QByteArray>("bound");
+        for (const auto *bound : {"identified", "unidentified", "resumed-after-receipt"})
+            QTest::newRow(bound) << QByteArray(bound);
+    }
+    void boundKeyUnderOtherProfile() {
+        QFETCH(QByteArray, bound);
+        check([&] {
+            Fixture f;
+            configure(f);
+            auto base = item("base", "11");
+            if (bound == "unidentified")
+                base.identifier.reset();
+            if (bound == "resumed-after-receipt") {
+                // Interrupt after the receipt: the fourth live check is the evidence unit's.
+                const auto authority = f.inputs.current_authority;
+                int checks = 0;
+                f.inputs.current_authority = [&](auto action, const auto &scope) {
+                    if (action == intake::Action::live && ++checks == 4)
+                        return intake::Authorization::denied;
+                    return authority(action, scope);
+                };
+                expect(f.submit(base, live_source(f)), S::denied, "Interrupted after receipt");
+                f.inputs.current_authority = authority;
+                require(f.attempts().size() == 1 && disclosed(f).isEmpty(),
+                        "The receipt is committed and no contribution exists yet");
+                f.arm_award(base, 60000);
+            } else {
+                expect(f.submit(base, live_source(f)),
+                       bound == "identified" ? S::committed : S::held, "Live key bound");
+            }
+            auto other = live_source(f);
+            other.profile = "wrong-profile";
+            expect(f.submit(base, other), S::stale,
+                   mutation::named("Bound key under another profile is stale", bound).c_str());
+            require(bound != "resumed-after-receipt" ||
+                        (disclosed(f).isEmpty() &&
+                         f.store.db.rows("SELECT count(*) FROM main.subathon_app_claims") ==
+                             SqlRows{{0}}),
+                    "A stale resumption creates no contribution and no claim");
+        });
+    }
+
+    // V288I-21 (288.34): two fields shift a NUL byte between them on a quarantined key. r3
+    // L285 (P2) treats bytes `41 00 62` as an opaque identifier, so NUL is valid input; r3
+    // L252-253: "changed bound intent/accepted-page bytes return `Conflict`".
+    void quarantineNulShiftConflicts() {
+        check([] {
+            Fixture f;
+            configure(f);
+            auto base = item("nul-shift", "11");
+            base.identifier.reset();
+            base.activity->identity.opaque_id = std::string("K\0x", 3);
+            base.activity->verification_ref = "v";
+            expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
+            auto shifted = base;
+            shifted.activity->identity.opaque_id = "K";
+            shifted.activity->verification_ref = std::string("x\0v", 3);
+            expect(f.submit(shifted, live_source(f)), S::conflict,
+                   "Two fields shifting a NUL byte are a changed input");
+        });
+    }
+
+    // V288I-25 (288.35): one NUL-shift row per remaining joined site on a quarantined key.
+    // r3 L285 (P2: bytes `41 00 62` are an opaque identifier, so NUL is valid input); r3
+    // L252-253: "changed bound intent/accepted-page bytes return `Conflict`".
+    void quarantineNulShiftSites_data() {
+        QTest::addColumn<QByteArray>("site");
+        for (const auto *site : {"payment_reference", "activity_reference"})
+            QTest::newRow(site) << QByteArray(site);
+    }
+    void quarantineNulShiftSites() {
+        QFETCH(QByteArray, site);
+        check([&] {
+            Fixture f;
+            configure(f);
+            auto base = item("nul-shift-" + site, "11");
+            base.identifier.reset();
+            auto shifted = base;
+            auto &a = base.facts;
+            auto &b = shifted.facts;
+            auto &x = site == "payment_reference" ? a.payment_reference : a.activity_reference;
+            auto &y = site == "payment_reference" ? b.payment_reference : b.activity_reference;
+            x = core::ReceiptLinkReference{std::string("ns\0A", 4), "b"};
+            y = core::ReceiptLinkReference{"ns", std::string("A\0b", 3)};
+            expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
+            expect(f.submit(shifted, live_source(f)), S::conflict,
+                   mutation::named("Two fields shifting a NUL byte are a changed input", site)
+                       .c_str());
+        });
+    }
+
+    // V288I-23/V288I-24 (288.34, 288.35): unchanged request, retained qualification not
+    // reconstructible (simulated by clearing it; registry revision unchanged) -> `stale`.
+    // The rule is cause-independent: r3 L252 "a stale basis returns `Stale`" (288.30 step 4).
+    void movedRegistryPageReplayIsStale() {
+        check([] {
+            Fixture f;
+            auto request = gap(f, M::review);
+            request.items = {item("H", "12")};
+            request.coverage = intake::RangeProof{
+                intake::Coverage::contiguous, "11", "14", "qualified-retrieval", {}};
+            expect(f.submit(request, live_source(f)), S::committed, "Page committed");
+            // Simulated by clearing the retained qualification; the registry revision is unchanged.
+            f.qualified_pages.clear();
+            expect(
+                f.submit(request, live_source(f)), S::stale,
+                "An unchanged page whose retained qualification cannot be reconstructed is stale");
+        });
+    }
+
+    // V288I-30 (288.37): a null and an empty byte field are the same Item value (QByteArray
+    // == treats them as equal, as the identified AIC1 path does), so a quarantined key
+    // resubmitted with only that swap is an exact repeat: r3 L248 "An exact replay of a
+    // durable intake key consumes no extra quota".
+    void quarantineNullEqualsEmpty() {
+        check([] {
+            Fixture f;
+            configure(f);
+            auto base = item("null-empty", "11");
+            base.identifier.reset();
+            base.disjointness_proof = QByteArray{};
+            expect(f.submit(base, live_source(f)), S::held, "Unidentified live item quarantined");
+            auto same = base;
+            same.disjointness_proof = QByteArray("");
+            require(same.disjointness_proof.isEmpty() && !same.disjointness_proof.isNull() &&
+                        base.disjointness_proof.isNull(),
+                    "The resubmission differs only in null versus empty bytes");
+            expect(f.submit(same, live_source(f)), S::exact_replay,
+                   "Null and empty byte fields are the same quarantined input");
         });
     }
 };

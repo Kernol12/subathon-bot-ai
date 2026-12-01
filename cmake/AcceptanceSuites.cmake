@@ -13,7 +13,8 @@ set(subathon_acceptance_suites
     sqlite-account-sessions native-websocket-profile api-host api-host-native
     bounded-http-foundation account-capture sqlite-permission-graph sqlite-reference-authority reference-rule dev-server
     chat-commands scheduled-pause milestone-target-edit sqlite-milestone-target-edits downtime-recovery finished-timer rule-actions rule-chain rule-simulator
-    frankfurter-rates exchange-rate-api open-exchange-rates api-031 api-029 api-030 api-034)
+    frankfurter-rates exchange-rate-api open-exchange-rates api-031 api-029 api-030 api-034
+    api-006 app-access)
 
 # Test guards stay private derived variables; callers select the
 # logical suites above instead of maintaining another set of cache switches.
@@ -85,7 +86,8 @@ function(subathon_resolve_acceptance_suites output)
         elseif(suite STREQUAL "session-installation-epoch")
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions
                 rate-snapshot rate-override valuation-snapshot-codec "${suite}")
-        elseif(suite STREQUAL "reference-rule" OR suite STREQUAL "dev-server")
+        elseif(suite STREQUAL "reference-rule" OR suite STREQUAL "dev-server"
+               OR suite STREQUAL "app-access")
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph sqlite-reference-authority reference-rule "${suite}")
         elseif(suite STREQUAL "sqlite-reference-authority")
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph sqlite-reference-authority)

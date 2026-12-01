@@ -175,6 +175,7 @@ class Api006PhaseTests final : public QObject {
                     "Captured plan uses the bound side's request, rule and modifier at original "
                     "arrival");
 
+            f.store.db.reopen(review_profile); // C-3
             auto review = f.store.service();
             ReviewEntryIntent selected;
             selected.selector = {{0}, {1}};
@@ -303,8 +304,7 @@ class Api006PhaseTests final : public QObject {
             mirror.account = "B";
             auto policy = baseline();
             policy.members.append({mirror, "individual", "main", "overlap", false, "mirror"});
-            require(f.submit(policy, {source.scope, {0, 0, 0, "g3"}, source.profile}).status ==
-                        S::committed,
+            require(f.activate(policy).status == S::committed, // C-4 (288.6)
                     "First connect configures the primary and mirror without a recovery gap");
             const QVariantList scope{mirror.installation, mirror.provider, mirror.account,
                                      mirror.stream};

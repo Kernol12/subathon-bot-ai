@@ -2,6 +2,7 @@
 #pragma once
 
 #include <subathon/core/application_plan.hpp>
+#include <subathon/server/application_service.hpp>
 #include <subathon/server/sqlite_connector_intake.hpp>
 
 #include <QDate>
@@ -186,20 +187,58 @@ struct OwnerInputs {
     std::function<std::optional<ZoneBasis>(const QByteArray &, const QByteArray &, QDate)> zone;
 };
 
-// Stage 1 seams. The owner queue supplies current producers and selects each
-// separate writer unit. Results from an active unit are tentative until normal
-// writer completion. No phase publishes, recovers authority, or advances a
-// suffix following an uncertain or abnormal completion.
-[[nodiscard]] inline IntakeResult submit(SqliteWriter &, const OwnerInputs &, const Selection &,
-                                         const Command &) {
-    return {};
-}
-// A fixture may veto the owning transaction immediately before COMMIT.
-[[nodiscard]] inline IntakeResult run_phase(const SqliteWorkContext &context, const OwnerInputs &,
-                                            const PhaseRequest &,
-                                            const std::function<bool()> & = {}) {
-    context.begin().rollback();
-    return {};
-}
+// One selected intake phase inside the caller's writer unit. It begins and ends its own
+// transaction; its result is tentative until normal writer completion, and no phase
+// publishes, recovers authority, or advances a suffix after an uncertain or abnormal
+// completion. A fixture may veto the owning transaction immediately before COMMIT.
+[[nodiscard]] IntakeResult run_phase(const SqliteWorkContext &, const OwnerInputs &,
+                                     const PhaseRequest &, const std::function<bool()> & = {});
+
+// Owner decision 175 A amended owner entry (connector_intake_owner.cpp). #811 owns
+// StartupOwner and ActivateRequest, #780 the profile and witness types.
+class StartupOwner;
+struct ActivateRequest;
+struct HistoryProfile;
+struct GapInvocation;
+struct GapEvidence;
+struct HandoffValidators;
+
+// Owner composition for one admitted writer. It borrows the #811 startup owner (registry,
+// configuration, startup authority and binding), the scoped intake producers, the selected
+// #780 profiles and witnesses, and the original application service ports with the
+// configured execution principal. Requests carry no authority, clock or witness handle.
+// Rebuild it against the newly admitted writer after every reopen.
+struct IntakeOwner {
+    SqliteWriter &writer;
+    StartupOwner &startup;
+    const OwnerInputs &inputs;
+    // The registered #780 profile for the scope's current binding, or null.
+    std::function<const HistoryProfile *(const Scope &)> history;
+    // The approved successor generation for a transition from this source fence, if any.
+    std::function<std::optional<QByteArray>(const Scope &, const Fence &)> successor;
+    std::function<std::optional<GapEvidence>(const GapInvocation &)> gap;
+    std::function<bool(quint64, const CutObservation &)> cut;
+    const HandoffValidators &handoff;
+    ApplicationServicePorts &application;
+    ApplicationPrincipalBinding execution;
+};
+
+// The terminal unit of an accepted chain: a writer turn or the application service.
+using IntakeTerminal = std::variant<SqliteWorkResult, ApplicationServiceCompletion>;
+struct IntakeOutcome {
+    StorageError admission{StorageError::none};
+    std::optional<IntakeTerminal> completion{};
+    std::optional<IntakeResult> result{};
+};
+// Called exactly once on the owner thread for an accepted submission.
+using IntakeCompletion = std::function<void(IntakeOutcome)>;
+
+// First-connect activation through #811. Registration and checkpoint stay separate #811
+// calls; the observable baseline result comes from Activate.
+[[nodiscard]] StorageError submit(IntakeOwner &, ActivateRequest, IntakeCompletion);
+// Every other command, including handoff and adoption. Selection and command are echoes:
+// the owner revalidates scope, authority, the full fence and the retained intent. A
+// first-connect Baseline here is invalid input.
+[[nodiscard]] StorageError submit(IntakeOwner &, Selection, Command, IntakeCompletion);
 
 } // namespace subathon::server::connector_intake
