@@ -82,9 +82,9 @@ RateRecoveryResult retry_x1(Store &s) {
                                                   {input, manual_basis, {}});
     });
 }
-RateSyncKeyLookup lookup(Store &s, std::string work_ref) {
+RateSyncKeyLookup lookup(Store &s, std::string work_ref, std::string installation = "I") {
     return call<RateSyncKeyLookup>(
-        s, [&](const auto &ss) { return rate_sync::sync_key_lookup(ss, "I", work_ref); });
+        s, [&](const auto &ss) { return rate_sync::sync_key_lookup(ss, installation, work_ref); });
 }
 void outcome(const RateSyncKeyLookup &result, RateSyncKeyOutcome want, const char *what) {
     const auto *got = std::get_if<RateSyncKeyOutcome>(&result);
@@ -125,6 +125,13 @@ class Rates016Tests final : public QObject {
             const auto x3b = x3.left(46) + hex("00000001 50 00000002 00000002 4f31 00000002 4f32 "
                                                "00000001 00000001 0000000000000002");
             exact("X3b", encode_intent(x3b_in), x3b, encode_intent(decode_intent(x3b)));
+            // V016T-3: accepted O9 outside the Basis, policy Q, edge (0, 3): 46 + 5 + 10 + 16 = 77.
+            const RateSyncIntent x3c_in{"I",  text(x1), "D1",   "E",     "S1",
+                                        "O9", "Q",      {"O1"}, {{0, 3}}};
+            const auto x3c =
+                edit(x3, 45, hex("31"), hex("39")).left(46) +
+                hex("00000001 51 00000001 00000002 4f31 00000001 00000000 0000000000000003");
+            exact("X3c", encode_intent(x3c_in), x3c, encode_intent(decode_intent(x3c)));
         });
     }
     // G872-4: work_ref 1 and 248 bytes encode (9 and 256 bytes); 249 refuses (X7); a key
@@ -133,17 +140,30 @@ class Rates016Tests final : public QObject {
         row([] {
             using namespace rate_sync;
             const std::string one(1, 'W'), max(248, 'W'), over(249, 'W');
-            require(encode_key(one) == hex("52534b31 00000001 57") &&
-                        decode_key(encode_key(one)) == one,
-                    "One-byte work_ref");
             const auto key = hex("52534b31 000000f8") + QByteArray(248, 'W');
-            require(key.size() == 256 && encode_key(max) == key && decode_key(key) == max,
-                    "248-byte work_ref");
-            throws(Refusal::resource_limit, "X7 encode", [&] { return encode_key(over); });
-            throws(Refusal::invalid_retained_data, "Empty work_ref",
-                   [] { return decode_key(hex("52534b31 00000000")); });
-            throws(Refusal::resource_limit, "249-byte field",
-                   [] { return decode_key(hex("52534b31 000000f9") + QByteArray(249, 'W')); });
+            all({{"1 byte",
+                  [&] {
+                      require(encode_key(one) == hex("52534b31 00000001 57") &&
+                                  decode_key(encode_key(one)) == one,
+                              "One-byte work_ref");
+                  }},
+                 {"248 bytes",
+                  [&] {
+                      require(key.size() == 256 && encode_key(max) == key && decode_key(key) == max,
+                              "248-byte work_ref");
+                  }},
+                 {"249 on encode",
+                  [&] { throws(Refusal::resource_limit, "X7", [&] { return encode_key(over); }); }},
+                 {"0 on decode",
+                  [] {
+                      throws(Refusal::invalid_retained_data, "Empty",
+                             [] { return decode_key(hex("52534b31 00000000")); });
+                  }},
+                 {"249 on decode", [] {
+                      throws(Refusal::resource_limit, "249", [] {
+                          return decode_key(hex("52534b31 000000f9") + QByteArray(249, 'W'));
+                      });
+                  }}});
         });
     }
     // §3 on encode (872.39): a field over its limit and a list over its count limit are
@@ -167,14 +187,18 @@ class Rates016Tests final : public QObject {
     // §4 witness: true on the verified v24 store, false on v23.
     void relation_witness() {
         row([this] {
-            for (const bool v23 : {false, true}) {
-                auto s = b_.fresh(v23);
-                s->open();
-                require(
-                    call<bool>(*s, [](const auto &ss) { return detail::rate_sync_relation(ss); }) ==
-                        !v23,
-                    "rate_sync_relation holds exactly at v24");
-            }
+            const auto witness = [this](bool v23) {
+                return [this, v23] {
+                    auto s = b_.fresh(v23);
+                    s->open();
+                    require(call<bool>(*s,
+                                       [](const auto &ss) {
+                                           return detail::rate_sync_relation(ss);
+                                       }) == !v23,
+                            "rate_sync_relation holds exactly at v24");
+                };
+            };
+            all({{"v24", witness(false)}, {"v23", witness(true)}});
         });
     }
 
@@ -182,19 +206,20 @@ class Rates016Tests final : public QObject {
     void store_a_reads() {
         row([this] {
             auto s = b_.store_a();
-            snapshot_is(head(*s), s1, "Store A head");
-            snapshot_is(revision(*s, "S1"), s1, "Store A revision S1");
+            all({{"head", [&] { snapshot_is(head(*s), s1, "Store A head"); }},
+                 {"revision", [&] { snapshot_is(revision(*s, "S1"), s1, "Store A S1"); }}});
         });
     }
     void store_b_reads() {
         row([this] {
             auto s = b_.store_b();
-            snapshot_is(head(*s), s2, "Store B head");
-            snapshot_is(revision(*s, "S2"), s2, "Store B revision S2");
+            all({{"head", [&] { snapshot_is(head(*s), s2, "Store B head"); }},
+                 {"revision", [&] { snapshot_is(revision(*s, "S2"), s2, "Store B S2"); }}});
         });
     }
 
-    // §4 decode check base != successor: X3 and X4 offset 29, base E -> S1.
+    // §4 decode check base != successor: X3 and X4 offset 29, base E -> S1. The decisions
+    // CHECK(base_ref<>successor_ref) means the column agreement check always co-fires.
     void decode_base_equals_successor() {
         row([this] {
             Closure c;
@@ -216,20 +241,40 @@ class Rates016Tests final : public QObject {
             refused(head(*b_.store_b(c)), Refusal::invalid_retained_data, "Parent is not the base");
         });
     }
-    // §4 step 4: the O1 row differs from the source S1 embeds, or does not decode as ROB1.
-    void step4_observation_bytes() {
+    // §4 step 4: the O1 row differs from the source S1 embeds (co-fires with step 5).
+    void step4_embedded_source() {
         row([this] {
-            all({{"Embedded source differs",
-                  [this] {
-                      Closure c;
-                      c.observation_document = rob("O1", "1.31");
-                      refused(head(*b_.store_a(c)), Refusal::invalid_retained_data, "1.31");
-                  }},
-                 {"Not ROB1", [this] {
-                      Closure c;
-                      c.observation_document = rob("O1") + zeros(1);
-                      refused(head(*b_.store_a(c)), Refusal::invalid_retained_data, "Trailing");
+            Closure c;
+            c.observation_document = rob("O1", "1.31");
+            refused(head(*b_.store_a(c)), Refusal::invalid_retained_data, "1.31");
+        });
+    }
+    // §4 step 4 (V016T-1): a Basis-only O3 (X3 Basis [O1, O3], edge (0, 1), 83 bytes) is valid;
+    // its row with one trailing byte does not decode as ROB1.
+    void step4_basis_only_observation() {
+        row([this] {
+            const auto basis = [this](QByteArray o3) {
+                Closure c;
+                c.intent = x3.left(46) + hex("00000001 50 00000002 00000002 4f31 00000002 4f33 "
+                                             "00000001 00000000 0000000000000001");
+                const Extra o3_row = [o3](const Store &s) {
+                    s.insert("INSERT INTO subathon_rate_observations VALUES(?,?,?)",
+                             {blob("O3"), rate_fixture::rob_format, o3});
+                };
+                return head(*b_.store_a(c, o3_row));
+            };
+            all({{"Valid", [&] { snapshot_is(basis(rob("O3")), s1, "Basis-only O3"); }},
+                 {"Malformed", [&] {
+                      refused(basis(rob("O3") + zeros(1)), Refusal::invalid_retained_data, "O3");
                   }}});
+        });
+    }
+    // V016T-2(i): RSI1's accepted observation only, X3 offset 45 O1 -> O9.
+    void shared_field_mismatch() {
+        row([this] {
+            Closure c;
+            c.intent = edit(x3, 45, hex("31"), hex("39"));
+            refused(head(*b_.store_a(c)), Refusal::invalid_retained_data, "RSI1 vs RSD1");
         });
     }
     // §3 preflight: a 206,441-byte RSI1 (X3 + 206,364 x 00) under the v24 witness.
@@ -453,6 +498,18 @@ class Rates016Tests final : public QObject {
     }
     void x26_lookup_absent() {
         row([this] { outcome(lookup(*b_.store_a(), "W9"), RateSyncKeyOutcome::absent, "X26"); });
+    }
+    // V016T-2(ii): §5 "runs the same installation and key select": key X1 under J is absent.
+    void lookup_other_installation() {
+        row([this] { outcome(lookup(*b_.store_a(), "W1", "J"), RateSyncKeyOutcome::absent, "J"); });
+    }
+    // V016T-2(iii): the found record is malformed (X13's tag 02); the read refusal propagates.
+    void lookup_malformed_record() {
+        row([this] {
+            Closure c;
+            c.decision_body = edit(x4, 56, hex("00"), hex("02"));
+            refused(lookup(*b_.store_a(c), "W1"), Refusal::invalid_retained_data, "Malformed");
+        });
     }
     void x27_lookup_other_kind() {
         row([this] {
