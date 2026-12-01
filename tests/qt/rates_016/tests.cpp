@@ -269,12 +269,20 @@ class Rates016Tests final : public QObject {
                   }}});
         });
     }
-    // V016T-2(i): RSI1's accepted observation only, X3 offset 45 O1 -> O9.
+    // V016T-2(i), V016T-5: store A plus a valid O9 ROB1 row with O1's quote reads S1; then only
+    // RSI1's accepted observation changes (X3 offset 45, O1 -> O9).
     void shared_field_mismatch() {
         row([this] {
+            const Extra o9 = [](const Store &s) {
+                s.insert("INSERT INTO subathon_rate_observations VALUES(?,?,?)",
+                         {blob("O9"), rate_fixture::rob_format, rob("O9")});
+            };
             Closure c;
-            c.intent = edit(x3, 45, hex("31"), hex("39"));
-            refused(head(*b_.store_a(c)), Refusal::invalid_retained_data, "RSI1 vs RSD1");
+            all({{"Control", [&] { snapshot_is(head(*b_.store_a(c, o9)), s1, "With O9"); }},
+                 {"RSI1 accepted O9", [&] {
+                      c.intent = edit(x3, 45, hex("31"), hex("39"));
+                      refused(head(*b_.store_a(c, o9)), Refusal::invalid_retained_data, "RSI1");
+                  }}});
         });
     }
     // §3 preflight: a 206,441-byte RSI1 (X3 + 206,364 x 00) under the v24 witness.
