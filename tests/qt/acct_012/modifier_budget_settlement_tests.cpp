@@ -76,7 +76,9 @@ void change(core::ContributionConditions &c, bool settlement, int k) {
         policy = over_reference;
     else if (settlement)
         c.settlement_admission.review_decision = core::SettlementReviewDecision{
-            core::SettlementReviewChoice::accept_labelled_completion, decision, actor};
+            k == decision_over ? core::SettlementReviewChoice::await_settlement // as at 2c57cf50
+                               : core::SettlementReviewChoice::accept_labelled_completion,
+            decision, actor};
     else
         c.evidence_admission.review_decision = core::EvidenceReviewDecision{
             core::EvidenceReviewChoice::accept_labelled_report, decision, actor};
@@ -103,9 +105,8 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
         }
     }
 
-    // Evidence rows are controls. Settlement rows (intended red) are charged and refused exactly
-    // as the evidence ones (Correction 1 "exactly as the evidence admission fields"; I1046-C1;
-    // C1046-K-W for the empty decision references, V3 is both-empty).
+    // Evidence rows: controls. Settlement rows (intended red): refused as the evidence ones
+    // (Correction 1 "exactly as the evidence admission fields"; I1046-C1; C1046-K-W).
     void referenceBudget() {
         QFETCH(bool, settlement);
         QFETCH(int, change);

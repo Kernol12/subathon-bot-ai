@@ -251,13 +251,14 @@ class Acct012CodecSettlementTests final : public QObject {
             const bool policy = QByteArray(QTest::currentDataTag()).endsWith("policy-empty");
             auto c = conditions(acct_012::with_policy_ref(
                 acct_012::vectors()[policy ? 4 : 2], policy ? "" : "sp-3"));
-            if (!settlement) {
-                c.settlement_admission = {};
-                c.evidence_admission.review_decision = core::EvidenceReviewDecision{
-                    core::EvidenceReviewChoice::accept_labelled_report, decision.toStdString(),
-                    actor.toStdString()};
+            if (!settlement) { // as at 2c57cf50: legacy default, gate clear, policy-empty undecided
+                c = legacy_default(core::SettlementGate::clear);
                 if (policy)
                     c.evidence_admission.policy_ref.clear();
+                else
+                    c.evidence_admission.review_decision = core::EvidenceReviewDecision{
+                        core::EvidenceReviewChoice::accept_labelled_report, decision.toStdString(),
+                        actor.toStdString()};
             } else if (!policy) {
                 c.settlement_admission.review_decision->decision_ref = decision.toStdString();
                 c.settlement_admission.review_decision->actor_ref = actor.toStdString();
