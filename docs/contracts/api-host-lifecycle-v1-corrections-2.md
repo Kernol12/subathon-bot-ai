@@ -2,8 +2,8 @@
 
 Continues Correction 1 of [`api-host-lifecycle-v1-corrections.md`](api-host-lifecycle-v1-corrections.md)
 (API-040, #1020), whose file is at the 300-line limit. Sections §1.11–§1.18 are
-contract r6 to r8 (Codex fix rounds 1 to 3); §1.19 is a tests-stage clarification
-(advisor 1020.12). Where a part-1 sentence points
+contract r6 to r8 (Codex fix rounds 1 to 3); §1.19 and §1.20 are tests-stage
+clarifications (advisors 1020.12 and 1020.16). Where a part-1 sentence points
 here, this text governs. All other rules of Correction 1 and the base contract stay binding.
 
 ### 1.11 Shared pools (V040C-7)
@@ -173,3 +173,11 @@ overhead is the one 128-byte metadata slot per copy that the boundary declares
 metadata with the copy's `response_slots` entry, not to `response_capacity`, which
 is charged the copy's allocated usable capacity C (payload length ≤ C), as the
 boundary states. `response_bytes` compares the payload length only.
+
+### 1.20 Wake sampling clarification (advisor 1020.16, T040P2B-1)
+
+Clarifies §1.7 and base l.188–190 for an armed or pending wake. While a wake is armed
+or pending, the owner's existing 10 ms tick samples the elapsed source and runs the
+same deadline/continuation check used by IO and timer callbacks. An idle tick with no
+armed or pending wake still does no lifecycle work. A tick never extends a deadline
+and supplies no caller time.
