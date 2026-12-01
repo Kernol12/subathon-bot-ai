@@ -182,7 +182,8 @@ class TwitchSetup : public QObject {
         const std::string standard =
             "%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B%2Fv7%2B"
             "%2Fv7%2B%2Fv7%2B%2Fv4";
-        for (const auto &variant : {padded, standard})
+        // C333-STATE's other forms: padded base64url, unpadded standard, padded standard.
+        for (const auto &variant : {padded, standard, standard + "%3D"})
             QVERIFY(refused_with(h.auth->complete_callback({"code=c-1&state=" + variant}),
                                  Refusal::unknown_state));
         QCOMPARE(h.http.seen.size(), 0u);
