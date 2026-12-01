@@ -401,6 +401,10 @@ if(SUBATHON_BUILD_ACCT_009_STAGE1)
     add_subdirectory(acct_009)
 endif()
 
+if(SUBATHON_BUILD_ACCT_012_STAGE1)
+    add_subdirectory(acct_012)
+endif()
+
 if(SUBATHON_BUILD_RULES_007_STAGE1)
     add_subdirectory(rules_007)
 endif()
