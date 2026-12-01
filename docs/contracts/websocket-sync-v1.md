@@ -1,89 +1,88 @@
-# WebSocket synchronization — v1, revision 1
+# WebSocket synchronization — v1, revision 2
 
 CONTRACT-007 ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)), Tier A,
 contract stage. Identity `subathon.ws-sync.v1`; selected protocol `ws.v1`. Authority:
-specification v0.45 API-01, API-02, API-03, §2 (live updates, snapshots, Drogon/Qt
-bridge), §10 (execution-time rights, revocable sessions) and §11 (read-only overlay
-scope). This document defines wire messages and required behaviour. It supplies no
-schema file, implementation, running endpoint, topic or supported capability.
+specification v0.45 API-01/02/03, §2 (live updates, snapshots, Drogon/Qt bridge),
+§10 (execution-time rights, immediate revocation), §11 (read-only overlays). Revision
+2 is fix round 1 (I159C-1…16, decisions 159.1–159.8). It supplies no schema,
+implementation, running endpoint, topic or supported capability.
 
-Imports, all unchanged (file:line at main `63b210a0`):
+Imports (file:line at main `63b210a0`). Unchanged unless marked:
 
-- [Common wire v1](wire-primitives-v1.md): primitives (§1, l.32–42), presence states
-  (§3, l.141–157), correlation and revisions (§4), version and capability rules
-  (§5, l.192–215), finite profiles and CommonFailure (§6, l.224–271).
-- [HTTP API v1 R3](http-api-v1.md): failure statuses (§4, l.95–108), account
-  credential results (§4.1, l.127–138), command conventions (§5, l.161–185). §8
-  l.289 assigns live state and resynchronization to this contract.
-- [Account transport v1 R2](session-transport-v1.md): credential forms and Origin
-  (§2, l.316–387) and priority (§3, l.389–436). l.29–34 leave WebSocket handshake
-  authentication and message-time authority to this contract.
-- [Session resolution v1](session-resolution-v1.md) §3 (l.240–247) and
-  [effective permissions v1](effective-permissions-v1.md) §1 (l.35–39), §6 (l.284–298).
-- [Host lifecycle v1](api-host-lifecycle-v1.md): owners (§1, l.29–33), bridge limits
-  and elapsed domain (§4, l.142–163), stop order (§5, l.235–249).
-- [Native WebSocket profile v1](native-websocket-profile-v1.md) (framing, Close, limits
-  l.140–154, codes l.102–107) and its [boundary](native-websocket-boundary-v1.md)
+- [Common wire v1](wire-primitives-v1.md) §1, §3–§6 (l.32–271);
+  [HTTP API v1 R3](http-api-v1.md) §4–§5 (l.95–185), §8 l.289 assigns live state here.
+- [Account transport v1 R2](session-transport-v1.md): forms and Origin (§2,
+  l.316–387), priority (§3, l.389–436). **Deviation D1** (§2) replaces step 5 at
+  `/ws/v1` only, as l.29–34 delegate WebSocket handshake authentication here.
+- [Session resolution v1](session-resolution-v1.md) §3 (l.225–247), [session clock
+  v1](session-clock-v1.md) l.206, [effective permissions v1](effective-permissions-v1.md) §1, §6.
+- [Host lifecycle v1](api-host-lifecycle-v1.md) (§1, l.29–33; §4, l.142–231; §5,
+  l.235–249). **Not unchanged**: ws.v1 needs preconditions H1–H5 (§8), owned by
+  its compatible growth in API-003, [#1020](https://github.com/Kernol12/subathon-bot-ai/issues/1020).
+- [Bounded HTTP foundation v1](bounded-http-foundation-v1.md) §6 (l.1016–1028,
+  l.843–845). **Not unchanged**: authenticated Upgrade needs preconditions F1–F3
+  (§8), owned by its revision, [#1021](https://github.com/Kernol12/subathon-bot-ai/issues/1021).
+- [Native WebSocket profile v1](native-websocket-profile-v1.md) (limits l.140–154,
+  codes l.102–107, Close §3) and its [boundary](native-websocket-boundary-v1.md)
   (`try_send`/`start_close`, l.385–402). ws.v1 sits on top and changes neither.
 
 ## 1. Scope and roles
 
-ws.v1 carries server-to-client projections of authoritative state and has no domain
-command. Commands and configuration stay on api.v1 HTTP; a later ws revision that
-adds one reuses http-api §5 unchanged.
-
-IO validates the envelope of each client message (§3) and submits it as a bounded
-owned command to the authoritative Qt queue under the host association budgets
-(host §4 l.145–146). Session resolution, permission checks, snapshots and updates
-all run on that queue. IO never reads state or SQL, and the queue never waits for a
-network callback (host l.32).
+ws.v1 carries projections of authoritative state and no domain command; commands
+stay on api.v1 HTTP (a later ws command reuses http-api §5). IO checks each client
+message's envelope (§3) and submits it as a bounded command to the authoritative Qt
+queue (H3), where sessions, permissions, snapshots and updates are resolved. IO never
+reads state or SQL; the queue never waits for the network (host l.32).
+Overlay and viewer links: not covered; owned by C1 (#982/#984).
 
 ## 2. Connection, Upgrade and credentials
 
 The endpoint is `GET /ws/v1` on the native-profile listener, exact path, no query.
-The server selects no subprotocol and negotiates no extension (native profile §2).
-Before `101 Switching Protocols`, IO checks in this order and refuses with a bounded
-non-101 response carrying the closed CommonFailure body of http-api §4:
+The server selects no subprotocol and no extension (native profile §2). Before 101:
 
-1. The native and listener handshake checks (their own contracts).
-2. Path other than exactly `/ws/v1`, or any query: 404/invalid_primitive.
-   A `Sec-WebSocket-Protocol` field: 400/invalid_primitive.
-3. session-transport §3 steps 1–6 with purpose protected_access, mapped by the
-   http-api §4.1 table: 431, 400, 401, 403 or 503.
+1. Foundation §6 checks (l.1018–1028), with its statuses: target, query, Protocol
+   field and malformed handshake get the fixed 66-byte 400 then close; Host length
+   257 gets 431. These stand until #1021 defines others (F1).
+2. session-transport §3 steps 1–4 and 6, purpose protected_access, with step 5
+   replaced by D1. Results map through the http-api §4.1 table (431, 400, 401, 403,
+   503) with the closed CommonFailure body. Needs F2.
 
-Credential forms (session-transport §2), with one substitution for browsers:
+**D1, step 5 at `/ws/v1`.** Checked before token crypto or session lookup:
 
-| Client | Upgrade must carry | Must not carry |
+| Form | Accepted only when | Otherwise |
 | --- | --- | --- |
-| Desktop | One `Authorization: Bearer` field | Origin, `X-Subathon-CSRF`, account cookie |
-| Browser management | One `__Host-subathon_session` cookie and exactly one Origin equal to configured_origin | Authorization |
+| Browser (account cookie) | Exactly one Origin, byte-equal to a configured public origin (scheme, host, port), and no `X-Subathon-CSRF` field | 403 origin_or_csrf_rejected: Origin missing, repeated, `null`, list or different; or marker present |
+| Desktop (Bearer) | Unchanged: no Origin and no marker | 403 origin_or_csrf_rejected |
 
-Browsers cannot set the `X-Subathon-CSRF` marker on a WebSocket handshake
-(session-transport l.29–31). For ws.v1 the browser form therefore replaces the
-marker with a mandatory exact Origin match, the server-side Origin check of
-[RFC 6455 §10.2](https://www.rfc-editor.org/rfc/rfc6455.html#section-10.2). An absent
-Origin with a cookie is 403, never treated as same-origin. This substitution applies
-only to `/ws/v1` and is open question Q1. Whether a desktop client library can set
-the Authorization field on its handshake is a desktop task gate, not established here.
+Browser WebSockets cannot send the marker (session-transport l.29–31) but always
+send an Origin that page scripts cannot set ([RFC 6455 §4.1, §10.2](https://www.rfc-editor.org/rfc/rfc6455.html#section-10.2)).
+A cookie Upgrade with the marker is refused: no browser sends it, and disjoint forms
+leave no alternative to choose (session-transport l.342–343). Public origins are
+installation configuration, never derived from Host or `X-Forwarded-*`; Origin is
+used only as the admitted edge delivers it (session-transport §1.1), and forwarded
+fields are trusted only from configured proxies (spec l.530). Whether a desktop
+library can set Authorization and omit Origin is a desktop task gate. A missing
+credential is 401: only account principals are admitted.
 
-Revision 1 admits only account principals. A missing credential is 401. Overlay and
-viewer link credentials are not account credentials (http-api l.158–159) and are
-not accepted until gap C1 (#982, #984) is decided; see Q2.
-
-After 101, IO keeps the prepared digest, credential mode and ingress-policy revision
-as private connection state for the connection's lifetime. It is never sent, logged
-or accepted from a message. Every queue execution for the connection re-resolves the
-session from that digest and requires the same current ingress-policy revision
-(session-transport l.426–436); a changed revision closes 4503 (§7). See Q8.
+**Connection record.** At 101 IO moves the prepared digest, credential mode and
+ingress-policy revision once, in a bounded registration command (H3), into a record
+the queue owns, and wipes its copy; IO keeps only the connection handle. The record
+is never serialized, logged or sent. The queue destroys it on IO's close report or
+at the stop fence, whichever is first. Each turn building a message for the
+connection re-resolves the session from it under session-transport l.426–427: "At
+authoritative execution, require the SAME current ingress-policy revision; otherwise
+reject503/unavailable and retry only a fresh actual client request". A changed
+revision closes 4503.
 
 ## 3. Messages
 
-Every message is one complete Text WebSocket message holding one JSON object (wire
-§6): UTF-8, no BOM, no duplicate keys, closed members. All counters are Unsigned64
-strings; no JSON number appears. A Binary message closes 1003. A client message over
-4096 bytes closes 1009. Client messages:
+Each message is one Text WebSocket message holding one closed JSON object (wire §6):
+no BOM, duplicate key or JSON number; counters are Unsigned64 strings. Binary closes
+1003. A client message over 4096 bytes, depth 4 or 64 members and elements in total
+closes 1009, checked before decoding; `params` of a topic that is not enabled is
+scanned within these bounds but not decoded.
 
-| `type` | Other members (all required) | Meaning |
+| Client `type` | Other members (all required) | Meaning |
 | --- | --- | --- |
 | `hello` | `versions`: 1–16 unique ProtocolIdentifiers; `required_capabilities`: 0–16 unique CapabilityIdentifiers | First and only once |
 | `subscribe` | `subscription`: SubscriptionId; `topic`: CapabilityIdentifier; `params`: object pinned by the topic (`{}` when none) | Open a subscription |
@@ -91,97 +90,97 @@ strings; no JSON number appears. A Binary message closes 1003. A client message 
 | `resync` | `subscription` | Ask for a fresh snapshot |
 
 SubscriptionId is OpaqueBytes, 1–16 decoded bytes, chosen by the client, unique
-among the connection's active subscriptions. Server messages:
+among the connection's active subscriptions.
 
-| `type` | Other members (all required) |
+| Server `type` | Other members (all required) |
 | --- | --- |
 | `welcome` | `selected_version`: `ws.v1`; `capabilities`: 0–64 unique CapabilityIdentifiers |
 | `snapshot` | `subscription`, `seq`, `reason` (§4), `data`: the topic's snapshot projection |
 | `update` | `subscription`, `seq`, `data`: the topic's update projection |
 | `ended` | `subscription`, `seq`, `reason`: `unsubscribed` or a CommonFailure code from §6 |
-| `error` | `failure`: CommonFailure with `correlation_id` null. Sent at most once, just before a 4xxx Close |
+| `error` | `failure`: CommonFailure, `correlation_id` null. Only before Close 4401, 4409, 4422 or 4503 (§7) |
 
-A server message is at most 1048576 bytes, the native message bound. The `hello` and
-`error` shapes and the §7 close codes are version-independent: a later ws version
-keeps them, so any ws server can refuse any later client with incompatible_version.
+A server message is at most 1048576 bytes. `hello`, `error` and the §7 codes are
+version-independent, so any ws server can refuse a later client with
+incompatible_version. ws.v1 sends no upgrade guidance; on 4409 or 4422 the client
+shows its localized text as for `/api/v1/negotiate` (http-api §3).
 
-Each topic's owning family pins `params`, both `data` shapes, its byte bound within
-1048576, the read permission it requires and its projection classes (§5). The
-topic registry is empty in this revision; a family adds a topic only through its own
-reviewed revision, exactly as http-api §6 registers capabilities. A topic identifier
-is also its capability identifier and appears in `welcome` only once implemented
-and enabled.
+Each topic's owning feature pins `params`, both `data` shapes, its byte bound within
+1048576 bytes, its read permission and its projection classes (§5). The topic
+registry is empty; a feature adds a topic only in its own reviewed revision, as
+http-api §6 registers capabilities. A topic identifier is also its capability
+identifier, listed in `welcome` only once implemented and enabled. There is no
+paging: a projection over its bound gets `ended` resource_limit, never truncation.
 
 ## 4. Hello, snapshot cut and ordered updates
 
-**Hello.** The client sends `hello` first, within 5000 ms of 101 in the host elapsed
-domain (host §4 l.163); otherwise Close 4408. Any other first message closes 4400.
-The server selects the first entry of its preference list `[ws.v1]` that the client
-offers (wire §5). Order: envelope, then version (4409), then required capabilities
-(4422), then current session resolution (4401 or 4503). Only then is `welcome` sent.
-A `subscribe` sent after `hello` runs after `welcome`; a second `hello` closes 4400.
+**Hello.** `hello` comes first, within 5000 ms of 101 in the host elapsed domain
+(host l.163), else Close 4408; another first message closes 4400. The server picks
+the first entry of `[ws.v1]` that the client offers (wire §5). Order: envelope,
+version (4409), required capabilities (4422), session resolution (4401 or 4503),
+then `welcome`. Client messages run in received order (H3), so a `subscribe` sent
+after `hello` runs after `welcome`. A second `hello` closes 4400.
 
 **Sequence.** Each subscription has its own `seq`. Its first server message is `1`
-and every later message for it adds exactly 1. `seq` is never reused or reset within
-a subscription and has no meaning outside it. A new subscription, including one with
-a reused SubscriptionId after `ended`, starts again at `1`.
+and every later one adds exactly 1, never reused or reset within the subscription.
+A new subscription, also one with a SubscriptionId reused after `ended`, starts at
+`1`. A message that would take `seq` 18446744073709551615 is replaced by `ended`
+resource_limit with that `seq`.
 
-**Snapshot cut.** The queue builds a snapshot in one queue turn from committed state
-only: every commit whose normal work completion the queue has observed before that
-turn is in it, and no other. Provisional, active-transaction and unknown-outcome
-state is never projected (ARCHITECTURE "Thread and transaction boundary").
+**Snapshot cut.** A snapshot is built in one queue turn from exactly the commits
+whose normal completion the queue observed before that turn; provisional or
+unknown-outcome state is never projected (ARCHITECTURE "Thread and transaction boundary").
 
-**Updates.** A commit affects a stream at the queue turn in which its normal
-completion is observed. In that turn the queue projects one `update` for each
-subscription whose current projection changed, in commit order. Each visible change
-is thus in the snapshot or in exactly one later update, never both, never neither. Applying updates `k+1..n` in order to snapshot `k` must equal the projection
-at the turn of update `n`; the family's update shape must make this true. A commit
-that changes nothing a subscriber may see produces no message and no `seq` step.
+**Updates.** In the turn that observes a commit's normal completion, the queue
+builds one `update` per subscription whose projection changed, in commit order, so
+each visible change is in the snapshot or exactly one later update. Updates `k+1..n`
+applied to snapshot `k` equal the projection at update `n`. An invisible commit
+produces no message and no `seq` step.
 
-**Order.** All server messages of one connection pass from the queue to IO through
-one FIFO and go on the wire in that order. Host §4 promises no ordering of request
-replies (l.231); ws.v1 requires it for its own messages (Q5).
+All server messages of one connection go from the queue to IO as push leases
+(H1) through one FIFO (H2), and on the wire in that order.
 
-**Snapshot reasons.** `subscribed` (answer to subscribe), `resync` (answer to
-resync), `authority_changed` (§5) and `stream_reset` (server-side discontinuity,
-such as restoration or projection rebuild, where updates cannot carry the change).
+**Snapshot reasons.** `subscribed`, `resync`, `authority_changed` (§5), `stream_reset`
+(a server-side discontinuity such as restoration that updates cannot carry).
 
 **Gaps and reconnects.** A client that receives a `seq` other than its last plus 1,
 or an update it cannot apply, discards that subscription's state, ignores its
-`update` messages and sends `resync`. A `snapshot` always replaces the client's
-state. There is no replay and no client cursor in v1: a reconnecting client
-subscribes again and receives a new snapshot (Q3). A client never sends a cursor or
-revision from an earlier connection; a `subscribe` with any extra member closes 4400.
-State held from an earlier connection is stale until that snapshot arrives.
+updates and sends `resync`. A `snapshot` always replaces the client's state. There
+is no replay and no client cursor: a reconnecting client subscribes again and gets a
+new snapshot (spec l.65). A `subscribe` with any extra member, such as a cursor from
+an earlier connection, closes 4400. Earlier-connection state is stale until then.
 
 ## 5. Authorization, revocation and private projections
 
 - **Current at production.** The queue resolves the session and the topic's read
-  permission in the same turn that builds each `snapshot`, `update` or `ended`. A
-  message built in a turn ordered after a revocation commit is never built for the
-  revoked principal (session-resolution l.240–247). An open connection, an earlier
-  `welcome` or an active subscription grants nothing.
-- **Session no longer current** (missing, revoked, expired, account disabled, epoch
-  change, token rotation): in that turn every subscription of the connection stops,
-  the server sends `error` not_authorized and Close 4401. A queue deadline at the
-  session's `expires` instant does the same for an idle connection. No ws.v1
-  operation requires fresh authentication.
-- **Read permission denied** for one subscription: `ended` with `not_authorized` in
-  the same turn as the permission commit; the connection stays.
-- **Projection narrowed** but still permitted: `snapshot` with `authority_changed`,
-  in the same turn as the commit, before any later update. The client replaces its
-  state and drops the private data it held.
-- **Projection classes.** A topic declares each class it serves, for example public
-  and permission-scoped. The queue builds each subscriber's projection from that
-  subscriber's current authority. It never sends a superset for clients to filter,
-  and shares one serialized message only between subscriptions whose projections are
-  identical by construction.
+  permission in the same turn that builds each `snapshot`, `update` or `ended`. An
+  open connection, earlier `welcome` or active subscription grants nothing.
+- **Revocation step.** In the queue turn that observes a commit which revokes a
+  session, disables an account, changes a session, account or installation epoch,
+  or rotates a token, the queue checks every connection whose record resolves to an
+  affected session or account. For each one no longer current it builds nothing
+  more, revokes its push leases not yet admitted to native output (H1), sends
+  `error` not_authorized and Close 4401, all in that turn. Its record is then inert.
+- **Session expiry.** The queue arms a wake (H5) for the session's expiry, as a
+  hint only: the elapsed domain is not session time (host l.168–170). On wake it
+  re-resolves with the trusted session clock (session-clock l.206): expired →
+  `error` not_authorized and Close 4401; not yet expired → re-arm; clock
+  unavailable → Close 4503. No ws.v1 operation requires fresh authentication.
+- **Read permission denied** for one subscription: `ended` not_authorized in the
+  turn that observes the permission commit; the connection stays.
+- **Projection narrowed** but permitted: `snapshot` `authority_changed` in that
+  same turn, before any later update. The client drops the private data it held.
+- **Projection classes.** Each subscriber's projection is built from its own current
+  authority, never a superset for clients to filter; a serialized message is shared
+  only between subscriptions whose projections are identical by construction.
 - **No disclosure in failures.** `ended` and `error` carry only the codes of §6.
   `not_authorized` does not tell denied, nonexistent or revoked apart (wire l.263,
-  effective-permissions l.284). Permission explanations are never sent on ws.v1.
+  effective-permissions l.284). Permission explanations are never sent.
 
-Messages handed to IO before a revocation turn may still reach the wire; they hold
-only state ordered before it. Nothing committed after it reaches that principal.
+**Output admitted before the revocation step (open, Q8).** Decision 159.8: no frame
+is sent after a revocation commits. But output admitted to native before that step
+cannot be withdrawn (boundary l.385–398) and Close 4401 queues behind it; I159C-15
+bounds that by the 1000 ms Close deadline. The two differ; this revision does not choose.
 
 ## 6. Failures
 
@@ -190,108 +189,111 @@ only state ordered before it. Nothing committed after it reaches that principal.
 | Subscription | Topic unknown, not enabled, or disabled at runtime | `ended` unsupported_capability |
 | Subscription | Read permission denied or unknown | `ended` not_authorized |
 | Subscription | `params` invalid for the topic | `ended` invalid_primitive |
-| Subscription | SubscriptionId already active; more than 16 active | `ended` invalid_primitive; `ended` resource_limit |
-| Subscription | Snapshot over the topic or message bound | `ended` resource_limit |
+| Subscription | More than 16 active; snapshot or update over its bound; `seq` exhausted (§4) | `ended` resource_limit |
 | Subscription | Committed state not established; writer unavailable; permission facts invalid or result inability (http-api l.137–138) | `ended` unavailable |
 | Subscription | `unsubscribe` or `resync` for an id that is not active | Ignored, no reply |
-| Connection | Any other client-message failure | Close per §7 |
+| Connection | `subscribe` with an already active SubscriptionId; any other client-message failure | Close 4400 invalid_primitive; Close per §7 |
 
 An `ended` before any snapshot has `seq` `1`. Nothing follows `ended`.
 
 ## 7. Close, slow subscribers and shutdown
 
-The client closes with 1000. The server uses these codes, all in the native accepted
-set (native profile l.102–107). The reason is the code word shown, or empty.
+The client closes with 1000. Server codes, all in the native accepted set (native
+profile l.102–107); the reason is the word shown, or empty:
 
 | Code | Reason | When |
 | --- | --- | --- |
-| 1000 | empty | Reply to a client Close (native profile §3) |
-| 1001 | empty | Host stop (§7 below) |
-| 1002, 1007 | per native | Framing or UTF-8 failure (native profile) |
+| echo | per native | Reply to a client Close: echo per native profile §3 (l.112–118) |
+| 1001 | empty | Host stop |
+| 1002, 1007 | per native | Framing or UTF-8 failure |
 | 1003 | empty | Binary message |
-| 1009 | empty | Client message over 4096 bytes, or native resource refusal |
-| 4400 | `invalid_json` or `invalid_primitive` | Bad JSON, envelope, message order or duplicate hello |
+| 1009 | empty | Client message over its §3 bounds, or native resource refusal |
+| 4400 | `invalid_json` or `invalid_primitive` | Bad JSON or envelope, message order, duplicate hello or active SubscriptionId |
 | 4401 | `not_authorized` | Session not current (§5) |
 | 4408 | empty | No `hello` within 5000 ms |
 | 4409 | `incompatible_version` | No mutual version |
-| 4413 | `resource_limit` | Slow subscriber, or connection association budget full |
+| 4413 | `resource_limit` | A built message did not reach native admission; association budget full |
 | 4422 | `unsupported_capability` | Required capability not enabled |
-| 4503 | `unavailable` | Session supplier unavailable, or ingress-policy revision changed |
+| 4503 | `unavailable` | Session supplier or trusted clock unavailable, or ingress-policy revision changed |
 
-For 4401, 4409, 4422 and 4503 `error` precedes Close when output admits it.
+`error` precedes Close only for 4401, 4409, 4422 and 4503, when output admits it.
 
-**Slow subscribers.** Commits never wait for a subscriber. Each message reserves
-bridge response capacity (host §4) and then native output admission (`try_send`,
-pending output 1048590 bytes per connection, native profile l.149). If either
-refuses, the server drops that message, sends no later message on the connection
-and closes 4413. It never blocks the queue, grows a list or skips a message while
-continuing the stream. The client reconnects and gets snapshots (Q4).
+**Slow subscribers (bound).** Commits never wait for a subscriber. A built message
+must reach native admission within these numbers (H4): at most 8 push leases and
+client commands outstanding per connection, 128 associations and 8388608 lease
+bytes in total, 1048590 pending output bytes per connection (native profile
+l.149), and the host handoff deadline of 5000 ms (host l.152). Any built message
+that does not reach native admission ends the connection: a refused reservation,
+a refused `try_send`, handoff expiry, a lease revoked other than by §5's revocation
+step (which closes 4401), or an elapsed-time failure.
+The server sends no later message on it and closes 4413. It never blocks the queue
+or skips a message while the stream continues. The client reconnects into snapshots.
 
-**Client close and races.** After a peer Close, the native profile sends no data
-(native profile l.63, l.80–81). Messages the queue built before it learned of the
-close are refused by `try_send` and dropped. IO reports the close to the queue as a
-bounded command; the queue removes the connection's subscriptions and cancels its
-waiting sync-control commands (host §4). An update is never retried on another
-connection. Delivery to IO or the kernel is never proof of receipt.
+**Closes and races.** After a peer Close the native profile sends no data (native
+profile l.63, l.80–81); `try_send` refuses later messages, which are dropped. IO
+reports the close; the queue removes the subscriptions, destroys the record and
+cancels waiting commands (host §4). After a server Close starts, nothing more is
+admitted (boundary l.385–395). No message is retried, and handoff never proves receipt.
 
-**Server close.** After any server Close starts, no message is admitted (boundary
-l.385–395); admitted output goes first, so a client may see a last update or not.
+**Shutdown.** No queue turn after the host stop fence (host §5) builds a message or
+runs a client command; the queue destroys every record. Messages handed to IO before
+the fence drain within the 5000 ms stop deadline, then IO starts Close 1001 (1000 ms
+Close deadline); remaining peers are force-closed at the stop deadline.
 
-**Shutdown.** At the host stop fence (host §5) the queue builds no new ws.v1
-message and admits no sync-control command. Messages already handed to IO may drain
-within the stop network deadline (5000 ms); IO starts Close 1001 behind them under
-the native 1000 ms Close deadline, and remaining peers are force-closed at the stop
-deadline. A client treats 1001, loss without Close and 4503 as reconnectable with its
-own bounded backoff, and 4401, 4409 and 4422 as needing user action.
+**Client reaction.** Reconnect with bounded backoff after 1001, 4408, 4413, 4503 or
+loss without Close. After 4401, one fresh Upgrade with the current credential; user
+action only if it gets 401 or 403. 4409 and 4422 need user action.
 
-## 8. Examples (acceptance oracles)
+## 8. Preconditions owned elsewhere
 
-Hand-authored, not executed; `example.*` names are synthetic (wire l.219–220).
-Topic `example.timer.v1` has `data` `{"remaining_ms":"<Unsigned64>"}` in both
-shapes (full replacement) and read permission `example.read`. `C→` client, `S→` server.
-JSON is abbreviated by omitting `"type":` keys; each row's messages are in order.
+| ID | Precondition | Owner |
+| --- | --- | --- |
+| H1 | Server-initiated, uncorrelated push lease for queue-built messages, revocable by the queue | #1020 |
+| H2 | One FIFO per connection from the queue to IO, kept on the wire | #1020 |
+| H3 | Each connection's client commands, including registration, run in received order | #1020 |
+| H4 | Push leases charged against the 128 associations, 8 per connection and 8388608 lease bytes | #1020 |
+| H5 | A queue wake facility for the expiry hint of §5 | #1020 |
+| F1 | Foundation §6 statuses for `/ws/v1`, or its revised ones | #1021 |
+| F2 | Projection of Cookie, Authorization, Origin and `X-Subathon-CSRF` at `/ws/v1` through an owned session-transport ingress source with its own budget | #1021 |
+| F3 | Treatment of a `Sec-WebSocket-Extensions` offer: refused today by l.1022–1023; whether supported browsers send one is a browser gate | #1021 |
+
+They block only the implementation stage of #159.
+
+## 9. Examples (acceptance oracles)
+
+Hand-authored, not executed; `example.*` names are synthetic. Topic `example.timer.v1`
+has `data` `{"remaining_ms":"<Unsigned64>"}` (full replacement) and read permission
+`example.read`. `C→` client, `S→` server; `"type":` omitted; rows are in order.
 
 | ID | Condition and trace | Required result |
 | --- | --- | --- |
-| S01 | Desktop Upgrade with valid Bearer, no Origin → 101. C→ hello `versions:["ws.v1"]`, `required_capabilities:[]`. S→ welcome `ws.v1`, caps `["example.timer.v1"]`. C→ subscribe `"0a"`, `example.timer.v1`, `{}`. Commits A (remaining 60000) observed before the subscribe turn, then B (59000), then C (58000) | S→ snapshot `0a` seq `1` subscribed `{"remaining_ms":"60000"}`; update seq `2` `59000`; update seq `3` `58000`. A is in the snapshot only; B and C each in one update |
-| S02 | As S01; commit D is observed in the same queue turn that is ordered just before the subscribe turn | D is in the snapshot and produces no update for `0a` |
-| S03 | Client has seq `2`; it receives seq `4` (seq `3` lost by a client fault) | Client discards `0a` state, ignores updates, sends resync `0a`. Server sends snapshot seq `n` resync, where `n` is the next seq after all messages already queued; client applies it and resumes at `n+1` |
-| S04 | Connection lost after seq `3` = `58000`. New connection, hello, subscribe `0a` | New subscription: snapshot seq `1` subscribed with the current value. The old `58000` and seq `3` are stale and never sent to the server |
-| S05 | C→ subscribe with an extra member `"after":"3"` | Close 4400 `invalid_primitive`; no snapshot |
-| S06 | Subscribed as S01 at seq `2`. Commit R revokes the session; then commit E (57000) | In R's turn: error not_authorized, Close 4401. No message carries E. An update built before R and already handed to IO may still arrive before Close |
-| S07 | Two subscribers of a synthetic topic with a private `note` field; commit P removes subscriber X's permission to see `note` but keeps `example.read`; commit F changes `note` and the public value | X: snapshot `authority_changed` without `note` in P's turn, then an update with the public value only. Y (still permitted): one update with both fields for F. X never receives F's `note` |
-| S08 | Commit removes `example.read` from X | X: `ended` `not_authorized` at the next seq; connection stays; other subscriptions continue |
-| S09 | Queue hands update seq `5` to IO; the client's Close 1000 is received first | Native replies Close 1000, `try_send` refuses seq `5` as closed, it is dropped; queue removes `0a` on IO's report. Later commits build nothing for this connection |
-| S10 | Host stop while update seq `6` is admitted to native output and seq `7` is being built | Seq `7` is never built after the fence. Client receives seq `6` then Close 1001, or Close 1001 only if transport fails first. Neither proves receipt |
-| S11 | Native output holds 1048000 pending bytes; the next update needs 700 bytes | Update dropped, Close 4413 `resource_limit`; the commit is unaffected; no later message on this connection |
-| S12 | C→ hello `versions:["ws.v2"]` | S→ error `incompatible_version`; Close 4409. No session resolution, no welcome |
-| S13 | C→ hello `versions:["ws.v1"]`, `required_capabilities:["example.future.v1"]` (not enabled) | S→ error `unsupported_capability`; Close 4422. Version selection succeeded first; no session resolution |
-| S14 | After welcome, C→ subscribe `"0b"` to `example.future.v1` (not enabled) | S→ ended `0b` seq `1` `unsupported_capability`; connection and other subscriptions stay |
-| S15 | Browser Upgrade with valid cookie and no Origin; same with Origin `https://evil.invalid` | Both 403/not_authorized before 101, before token crypto or account lookup |
-| S16 | Upgrade with Bearer and an account cookie | 401/not_authorized, `WWW-Authenticate: Bearer realm="subathon"`; no fallback |
-| S17 | Upgrade with no credential | 401; v1 has no anonymous or link principal |
-| S18 | 101, then subscribe before hello; separately, nothing for 5000 ms | Close 4400 `invalid_primitive`; Close 4408 |
-| S19 | Binary message `82 81 …`; Text message of 4097 bytes | Close 1003; Close 1009 |
-| S20 | Session `expires` passes while the connection is idle | Queue deadline in the host elapsed domain fires: error not_authorized, Close 4401 |
-| S21 | Ingress-policy revision changes after 101; next queue execution for the connection | error unavailable, Close 4503; the client reconnects with a fresh Upgrade |
+| S01 | Desktop Upgrade with valid Bearer, no Origin → 101. C→ hello `["ws.v1"]`, `[]`. S→ welcome `ws.v1`, `["example.timer.v1"]`. C→ subscribe `"0a"`, `example.timer.v1`, `{}`. Commit A (60000) observed before the subscribe turn, then B (59000), then C (58000) | S→ snapshot `0a` seq `1` subscribed `{"remaining_ms":"60000"}`; update seq `2` `59000`; update seq `3` `58000`. A is in the snapshot only; B and C each in one update |
+| S02 | As S01; commit D is observed in the turn just before the subscribe turn | D is in the snapshot and produces no update for `0a` |
+| S03 | Client has seq `2`; it receives seq `4` (seq `3` lost by a client fault) | Client discards `0a` state, ignores updates, sends resync `0a`. Server sends snapshot seq `n` resync, `n` the next seq after all messages already queued; client resumes at `n+1` |
+| S04 | Connection lost after seq `3` = `58000`. New connection, hello, subscribe `0a` | New subscription: snapshot seq `1` subscribed with the current value. The old `58000` and seq `3` are stale and never sent |
+| S05 | C→ subscribe with an extra member `"after":"3"` | Close 4400 `invalid_primitive`, no `error`, no snapshot |
+| S06 | Subscribed as S01 at seq `2`; update seq `3` handed off, not yet admitted. Commit R revokes the session; then commit E (57000) | In the turn observing R: seq `3` lease revoked, error not_authorized, Close 4401. No message carries E. Output admitted before R: see Q8 |
+| S07 | Two subscribers of a topic with a private `note` field; commit P removes X's permission to see `note` but keeps `example.read`; commit F changes `note` and the public value | X: snapshot `authority_changed` without `note` in P's turn, then an update with the public value only. Y: one update with both fields for F. X never receives F's `note` |
+| S08 | Commit removes `example.read` from X | X: `ended` `not_authorized` at the next seq; connection and other subscriptions stay |
+| S09 | Queue hands update seq `5` to IO; the client's Close 1000 is received first | Native echoes Close 1000; `try_send` refuses seq `5`, dropped; on IO's report the queue removes `0a` and destroys the record. Later commits build nothing here |
+| S10 | Update seq `6` handed off before the stop fence; the commit for seq `7` is observed after the fence | Seq `7` is never built. Seq `6` may drain, then Close 1001; or Close only if transport fails first. Neither proves receipt |
+| S11 | Native output holds 1048000 pending bytes; the next update needs 700 bytes | 1048700 > 1048590: update dropped, Close 4413; the commit is unaffected; nothing later sent |
+| S12 | Update seq `4` handed off; IO does not admit it within 5000 ms (lease expires) | Seq `4` dropped, Close 4413; seq `5` is never sent, so no silent gap |
+| S13 | C→ hello `["ws.v2"]` | S→ error `incompatible_version`; Close 4409. No session resolution, no welcome |
+| S14 | C→ hello `["ws.v1"]`, required `["example.future.v1"]` (not enabled) | S→ error `unsupported_capability`; Close 4422, after version selection, before session resolution |
+| S15 | After welcome, C→ subscribe `"0b"` to `example.future.v1` (not enabled) | S→ ended `0b` seq `1` `unsupported_capability`; connection stays |
+| S16 | C→ subscribe `"0a"` while `0a` is active | Close 4400 `invalid_primitive`; no `ended` for `0a` |
+| S17 | Browser Upgrade with valid cookie and: no Origin; Origin `null`; Origin `https://evil.invalid`; matching Origin plus `X-Subathon-CSRF: 1` | Each 403/not_authorized before 101, token crypto or session lookup |
+| S18 | Upgrade with Bearer and an account cookie; Upgrade with no credential | 401/not_authorized with `WWW-Authenticate: Bearer realm="subathon"`, no fallback; 401 |
+| S19 | 101, then subscribe before hello; separately, nothing for 5000 ms | Close 4400 `invalid_primitive`; Close 4408 |
+| S20 | Expiry wake fires; trusted clock: (a) at or after `expires`; (b) before it (clock slewed); (c) unavailable | (a) error not_authorized, Close 4401; (b) re-arm, nothing sent; (c) error unavailable, Close 4503 |
+| S21 | Ingress-policy revision changes after 101; next turn building for the connection | error unavailable, Close 4503; client reconnects with a fresh Upgrade |
+| S22 | Routine token rotation; connection closed 4401 | Client tries one fresh Upgrade with the new token: 101 and new snapshots, no user prompt |
 
-## 9. Open questions
+## 10. Open questions and follow-ups
 
-| ID | Question | Options | Recommendation |
-| --- | --- | --- | --- |
-| Q1 | Browser handshake CSRF defense | (a) exact Origin instead of the marker (§2); (b) a single-use ticket from a new HTTP route, sent in the first message; (c) both | (a): no new route or secret; Origin is mandatory on browser handshakes (RFC 6455 §4.1). Tier A review must confirm |
-| Q2 | Overlay and viewer link principals | (a) wait for gap C1 (#982, #984) and add a `link` principal in revision 2; (b) define link credentials here | (a). RENDER-003 (#451, mvp) needs overlay access, so C1 must be decided before RENDER-003 starts |
-| Q3 | Replay after reconnect | (a) always a fresh snapshot; (b) bounded replay log with cursor | (a): simpler, no retention; projections fit 1 MiB |
-| Q4 | Slow subscriber | (a) close 4413 and reconnect; (b) pause the subscription and send a fresh snapshot after drain | (a): needs no drain signal from IO to the queue |
-| Q5 | Per-connection FIFO from queue to wire | Required here; host §4 promises no reply order | API-003 provides one FIFO per ws connection |
-| Q6 | Topic projection over 1048576 bytes | (a) the family keeps it within the bound; (b) a paging scheme here | (a), until a family shows a need |
-| Q7 | Initial topics for the MVP | Register here; or in each family's revision | Each family (timer #988, milestones #980, overlay #982) in its own revision |
-| Q8 | Keeping the prepared digest for the connection lifetime | (a) as §2, with re-resolution on every queue execution; (b) re-authenticate periodically in-band | (a); the connection is the request. Tier A review must confirm against session-transport l.426–427 |
-
-## 10. Follow-ups and limits of this revision
-
-`schemas/websocket/` holds only a planning README; the JSON Schema package
-(`schemas/websocket/v1/`) is follow-up work before clients or generated code.
-Authenticated Upgrade on the native listener, Caddy routing, queue/IO ordering,
-privacy enforcement and performance remain API-001, API-003 and API-016 test-first
+Decisions 159.1–159.7 are applied (D1, §1, §4, §7, §8, §3). Of 159.8, revocation
+closes the session's connections in its own queue step (§5) and the record is in
+§2; **Q8 stays open** on output admitted before that step (§5). Follow-ups:
+`schemas/websocket/v1/` before clients or generated code; API-001/003/016 test-first
 gates. Nothing here is implemented, run or verified. Full release scope remains.
