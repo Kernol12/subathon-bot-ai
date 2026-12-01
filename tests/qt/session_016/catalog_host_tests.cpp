@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SESSION-016 (#730) tests PR1 and PR2a: credential-removal-sql-v1.md r2 at 0e8ef2e9, correction
-// 03 and [65]. One source, four executables (730.16, 730.19; rows per build in main()): the
-// production list, the #730 fixture list ending at 26 (fixture/successor_fixture_entries.inc),
+// SESSION-016 (#730) tests PR1, PR2a and PR2b: credential-removal-sql-v1.md r2 at 0e8ef2e9,
+// correction 03 and [65]. One source, four executables (730.16, 730.19; rows per build in main()):
+// the production list, the #730 fixture list ending at 26 (fixture/successor_fixture_entries.inc),
 // the same list plus synthetic v27 (SESSION_016_FIXTURE_V27) and the list with another fixture
 // identity at 26 (SESSION_016_FIXTURE_OTHER_V26). A plain main() over the pinned storage_021 v22
 // donor, as rates-015.controls: each row fails alone, nothing aborts. Expected values come from
@@ -17,6 +17,14 @@
 #include <QSqlError>
 #include <map>
 
+#if defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG) && !defined(SESSION_016_API_HOST)
+namespace session_016 { // tests PR2b: reader_rows.cpp and sync_read.cpp
+using Rows = std::vector<std::pair<QString, std::function<void()>>>;
+Rows reader_rows();
+Rows sync_rows(const QString &donor);
+void release_reader_stores();
+} // namespace session_016
+#endif
 #ifdef SESSION_016_API_HOST
 namespace session_016 { // api_host_start.cpp
 void require_api_host_refuses(const QString &path, const subathon::server::StorageLimits &limits);
@@ -821,7 +829,7 @@ class CountingPort final : public rc::SuccessorCatalogPort {
 // owning_port_controls (storage_021/control_tests.cpp) expects its reviewed v23 outcome on the
 // same seeded store and exact revisions ("010", "011", "100"), advanced to 26 from each D9 head;
 // each successful read's complete value equals the same read on the v25 baseline (V730P2A-3).
-// R3 hold moved to PR2b under 730.16 (line cap, Codex fix round 1).
+// R3 hold came back in tests PR2b (730.16 move), with its hold view compared field by field.
 enum R3Store { legacy, e010, e011, e100, r3_store_count };
 struct R3Step {
     const char *stage;
@@ -845,6 +853,8 @@ template <class Work> void typed_work(SqliteWriter &w, Work work) {
         typed(e, "bundle");
     } catch (const ReferenceCaptureStorageFailure &e) {
         typed(e, "reference capture");
+    } catch (const SqliteHoldStorageFailure &e) {
+        typed(e, "hold");
     }
 }
 // The complete successful values (V730P2A-3): the plan snapshot by its own ==, the bundle inputs
@@ -899,6 +909,113 @@ bool same(const std::optional<ReferenceInitialCapture> &a,
     };
     return a.has_value() == b.has_value() && (!a || fields(*a) == fields(*b));
 }
+// R3 hold (V730P2A-3): every field of the hold view. Each `fields` ties one struct's members;
+// `same` compares them recursively, through optionals, vectors and variants.
+auto hold_value(const SqliteWorkSession &s, std::uint64_t rev) {
+    return SqliteApplicationHoldStore(s).find("hold-" + std::to_string(rev));
+}
+auto fields(const ApplicationEnvelope &v) { return std::tie(v.format_ref, v.document); }
+auto fields(const ApplicationOperationKey &v) {
+    return std::tie(v.operation_scope, v.operation_ref);
+}
+auto fields(const ApplicationPlanKey &v) { return std::tie(v.plan_ref, v.revision); }
+auto fields(const ApplicationHoldSubject &v) { return std::tie(v.id); }
+auto fields(const ApplicationHoldSource &v) {
+    return std::tie(v.subject, v.receipt_id, v.event_ref, v.parent_event_ref, v.root_event_ref,
+                    v.configuration_ref, v.arrival_context_ref);
+}
+auto fields(const ApplicationHoldCommand &v) { return std::tie(v.operation, v.intent); }
+auto fields(const ApplicationHoldObservation &v) {
+    return std::tie(v.persisted_state_token, v.annotation, v.policy_revision_ref,
+                    v.permission_revision_ref, v.actor_ref, v.decision_ref, v.observed_utc_ms,
+                    v.elapsed_ms);
+}
+auto fields(const ApplicationHoldProposedOccurrence &v) {
+    return std::tie(v.ordinal, v.action_ref, v.action_version_ref, v.rule_ref, v.target_ref, v.unit,
+                    v.attempted_units, v.finalized_units, v.explanation);
+}
+auto fields(const ApplicationHoldPlanEvidence &v) {
+    return std::tie(v.kind, v.plan, v.extent, v.stopped_for, v.failed_capture, v.occurrences);
+}
+auto fields(const ApplicationHoldFailureEvidence &v) {
+    return std::tie(v.stage, v.failing_ordinal, v.failing_target_ref, v.attempted_units,
+                    v.annotation);
+}
+auto fields(const ApplicationHoldAssociatedApplication &v) {
+    return std::tie(v.operation, v.request_ordinal);
+}
+auto fields(const ApplicationHoldTimerEvidence &v) {
+    return std::tie(v.request_ordinal, v.component_kind, v.request_units, v.deficit_policy,
+                    v.deficit_disposition, v.unapplied_units, v.composition, v.composition_decision,
+                    v.associated);
+}
+auto fields(const ApplicationHoldCause &v) {
+    return std::tie(v.hold_ref, v.source, v.command, v.first_observation, v.plan_evidence, v.kind,
+                    v.failure, v.timer, v.missing_policy_reason, v.supersedes_hold_ref);
+}
+auto fields(const ApplicationHoldDetectionData &v) {
+    return std::tie(v.mutation_ref, v.expected_version_ref, v.proposed_version_ref, v.observation,
+                    v.audit);
+}
+auto fields(const ApplicationHoldDetection &v) { return std::tie(v.cause, v.request); }
+auto fields(const ApplicationHoldVersionLocator &v) { return std::tie(v.hold_ref, v.version_ref); }
+auto fields(const ApplicationHoldReplacementLocator &v) {
+    return std::tie(v.hold_ref, v.detection_ref);
+}
+auto fields(const ApplicationHoldVersion &v) {
+    return std::tie(v.locator, v.position, v.parent_version_ref, v.state, v.producer_mutation_ref,
+                    v.replacement);
+}
+auto fields(const ApplicationHoldHeldOrigin &v) {
+    return std::tie(v.version, v.request_ordinal, v.component_kind, v.remaining_units);
+}
+auto fields(const ApplicationHoldApplicationLink &v) {
+    return std::tie(v.kind, v.operation, v.receipt_id, v.plan, v.held_origin);
+}
+auto fields(const ApplicationHoldResolutionEntry &v) {
+    return std::tie(v.hold_ref, v.expected_version_ref, v.proposed_version_ref, v.decision,
+                    v.replacement);
+}
+auto fields(const ApplicationHoldResolutionBatch &v) {
+    return std::tie(v.mutation_ref, v.subject, v.expected_active, v.entries, v.actor_ref,
+                    v.decision_ref, v.reason, v.options, v.application);
+}
+auto fields(const ApplicationHoldRecordedResolution &v) {
+    return std::tie(v.request, v.produced_versions);
+}
+auto fields(const ApplicationHoldView &v) {
+    return std::tie(v.cause, v.first_detection, v.first_version, v.current_version,
+                    v.current_event);
+}
+template <class T> bool deep(const T &a, const T &b);
+template <class... T> bool deep(const std::tuple<T...> &a, const std::tuple<T...> &b) {
+    return [&]<std::size_t... I>(std::index_sequence<I...>) {
+        return (deep(std::get<I>(a), std::get<I>(b)) && ...);
+    }(std::index_sequence_for<T...>{});
+}
+template <class T> bool deep(const T &a, const T &b) {
+    if constexpr (requires { fields(a); })
+        return deep(fields(a), fields(b));
+    else if constexpr (requires {
+                           a.has_value();
+                           *a;
+                       })
+        return a.has_value() == b.has_value() && (!a || deep(*a, *b));
+    else if constexpr (requires { a.index(); })
+        return a.index() == b.index() &&
+               std::visit(
+                   [&](const auto &x) { return deep(x, std::get<std::decay_t<decltype(x)>>(b)); },
+                   a);
+    else if constexpr (requires { a.begin(); } && !std::is_same_v<T, std::string> &&
+                       !std::is_same_v<T, QByteArray>)
+        return std::ranges::equal(a, b, [](const auto &x, const auto &y) { return deep(x, y); });
+    else
+        return a == b;
+}
+bool same(const std::optional<ApplicationHoldView> &a,
+          const std::optional<ApplicationHoldView> &b) {
+    return deep(a, b);
+}
 // A successful read: the port's reviewed outcome at 26, and its complete value equal to the same
 // read on the v25 baseline store.
 template <class Read, class Value> auto reads(Read read, Value value, std::uint64_t rev) {
@@ -930,6 +1047,11 @@ using R3Row = std::pair<const char *, std::vector<R3Step>>;
      {{"legacy", legacy, reads(bundle_port, bundle_value, 3)},
       {"mixed", e010, reads(bundle_port, bundle_value, 3)},
       {"exact-dependent current revision", e011, refuses(1, bundle_port, 3)}}},
+    {"R3 hold",
+     {{"legacy", legacy, reads(hold_port, hold_value, 3)},
+      {"legacy before exact", e010, reads(hold_port, hold_value, 1)},
+      {"mixed", e010, reads(hold_port, hold_value, 3)},
+      {"exact-dependent captured revision", e010, refuses(2, hold_port, 2)}}},
     {"R3 reference capture",
      {{"legacy", legacy, reads(capture_port, capture_value, 3)},
       {"exact-dependent initial revision", e100, refuses(3, capture_port, 1)}}},
@@ -1122,6 +1244,12 @@ int main(int argc, char **argv) {
     run("T730-1 start() at head 26", t730_1);
     run("T730-3 start() with a chain at head 26", t730_3);
     run("T730-4d advance() at head 26", t730_4d);
+#endif
+#if defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG) && !defined(SESSION_016_API_HOST)
+    for (const auto &rows : {session_016::reader_rows(), session_016::sync_rows(args[1])})
+        for (const auto &[name, check] : rows)
+            run(name, [&check](Fixture &) { check(); });
+    session_016::release_reader_stores();
 #endif
     qInfo("%d row(s) failed", failed);
     return failed ? 1 : 0;
