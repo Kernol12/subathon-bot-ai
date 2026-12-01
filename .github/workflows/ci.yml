@@ -591,7 +591,7 @@ jobs:
           # The codec suite, the RULES-007 control and the boundary control: each exactly once,
           # with its reviewed totals (slots plus both Qt hooks) and no Qt warning.
           expected = {"rates-016.suite": "44", "rates-016-rules007.suite": "5",
-                      "rates-016-boundary.suite": "6"}
+                      "rates-016-boundary.suite": "10"}
           cases = ET.parse("build/sqlite-reference-capture-debug/rates-016-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           for name in expected:
