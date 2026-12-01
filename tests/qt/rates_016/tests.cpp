@@ -102,8 +102,8 @@ class Rates016Tests final : public QObject {
         row([this] { b_.build(); });
     }
 
-    // §8 encoder rows: encode(X-row inputs) equals the literal bytes, and decode inverts it.
-    // Encoding is injective (§3), so encode(decode(bytes)) == bytes pins every decoded field.
+    // §8 encoder rows: encode(X-row inputs) equals the literal bytes, and decode inverts it. That
+    // pins each field non-default in some row; X12 [1] covers the zero expired index (C016T-6).
     void x_rows_round_trip() {
         row([] {
             using namespace rate_sync;
@@ -254,9 +254,9 @@ class Rates016Tests final : public QObject {
     void step4_basis_only_observation() {
         row([this] {
             const auto basis = [this](QByteArray o3) {
-                Closure c;
-                c.intent = x3.left(46) + hex("00000001 50 00000002 00000002 4f31 00000002 4f33 "
-                                             "00000001 00000000 0000000000000001");
+                Closure c; // T2: the encoder's RSI1 for Basis [O1, O3], edge (0, 1)
+                c.intent = rate_sync::encode_intent(
+                    {"I", text(x1), "D1", "E", "S1", "O1", "P", {"O1", "O3"}, {{0, 1}}});
                 const Extra o3_row = [o3](const Store &s) {
                     s.insert("INSERT INTO subathon_rate_observations VALUES(?,?,?)",
                              {blob("O3"), rate_fixture::rob_format, o3});
@@ -269,8 +269,8 @@ class Rates016Tests final : public QObject {
                   }}});
         });
     }
-    // V016T-2(i), V016T-5: store A plus a valid O9 ROB1 row with O1's quote reads S1; then only
-    // RSI1's accepted observation changes (X3 offset 45, O1 -> O9).
+    // V016T-2(i), V016T-5, C016T-1: A plus a valid O9 row reads S1; then only RSI1's accepted
+    // ref (X3 offset 45) or only both envelopes' installation (X3, X4 offset 8; column I) changes.
     void shared_field_mismatch() {
         row([this] {
             const Extra o9 = [](const Store &s) {
@@ -279,9 +279,16 @@ class Rates016Tests final : public QObject {
             };
             Closure c;
             all({{"Control", [&] { snapshot_is(head(*b_.store_a(c, o9)), s1, "With O9"); }},
-                 {"RSI1 accepted O9", [&] {
+                 {"RSI1 accepted O9",
+                  [&] {
                       c.intent = edit(x3, 45, hex("31"), hex("39"));
                       refused(head(*b_.store_a(c, o9)), Refusal::invalid_retained_data, "RSI1");
+                  }},
+                 {"Installation J", [&] {
+                      Closure d;
+                      d.intent = edit(x3, 8, hex("49"), hex("4a"));
+                      d.decision_body = edit(x4, 8, hex("49"), hex("4a"));
+                      refused(head(*b_.store_a(d, o9)), Refusal::invalid_retained_data, "Column");
                   }}});
         });
     }
@@ -321,7 +328,16 @@ class Rates016Tests final : public QObject {
     }
     void x8_trailing_byte_or_magic() {
         row([this] {
-            all({{"Trailing byte",
+            const auto bad = Refusal::invalid_retained_data;
+            all({{"RSI1 trailing",
+                  [&] {
+                      throws(bad, "RSI1", [] { return rate_sync::decode_intent(x3 + zeros(1)); });
+                  }},
+                 {"RSD1 trailing",
+                  [&] {
+                      throws(bad, "RSD1", [] { return rate_sync::decode_decision(x4 + zeros(1)); });
+                  }},
+                 {"Trailing byte",
                   [this] {
                       Closure c;
                       c.body = x2 + zeros(1);
