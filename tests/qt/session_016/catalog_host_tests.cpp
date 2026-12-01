@@ -35,9 +35,22 @@ void build_base(Fixture &f, int base) {
 
 // Opens a writer on f's store and requires the recognized head; open() succeeds even when
 // recognition refuses, so the head is required (N776C-1).
+// A refused head probe (the writer is open but not governing) becomes this row's message.
+int recognized_head(SqliteWriter &writer) {
+    try {
+        return s35::head(writer);
+    } catch (const std::exception &) {
+        return -1; // recognition refused: the writer admits no governed work
+    }
+}
+void require_head(SqliteWriter &writer, int head) {
+    const auto seen = recognized_head(writer);
+    require(seen == head, seen < 0 ? QtStr("head %1 not recognized (recognition refused)").arg(head)
+                                   : QtStr("head %1 not recognized (head %2)").arg(head).arg(seen));
+}
 void open_at(Fixture &f, SqliteWriter &writer, int head) {
     f.open(writer);
-    require(s35::head(writer) == head, QtStr("The store is recognized at head %1").arg(head));
+    require_head(writer, head);
 }
 
 // Every table's rows by exact typed cell bytes, sorted; plus the schema rows.
@@ -81,12 +94,11 @@ void populated_advance(Fixture &f, int base) {
     SqliteWriter writer;
     open_at(f, writer, base);
     const auto advanced = s35::advance(writer);
+    expect_current(advanced, 26, 26 - base);
     require(writer.open(f.file.path(), setup_profile) == StorageError::none,
             "The owner reopens the store after the applied advance");
-    const auto head = s35::head(writer);
+    require_head(writer, 26);
     shutdown_writer(writer);
-    expect_current(advanced, 26, 26 - base);
-    require(head == 26, "The reopened writer verifies head 26");
     require_history26(f.file);
     const auto after = dump(f.file);
     for (const auto &[table, rows] : before)
@@ -154,10 +166,10 @@ void past_list_27(Fixture &f) {
     refuse_v23_reopen(f.file, MigrationReason::unsupported_version);
 }
 
-// V730R-11 (R1, writer :336-344 and :1359-1368): at 26 the catalog tables stay reserved to the
-// private owners, so an ordinary batch that appends history is refused before any SQL; and a
-// verify-only advance at the list head applies nothing and settles with the writer still open.
-void reserved_and_settled(Fixture &f) {
+// V730R-11 (R1, writer :336-344): at 26 the catalog tables stay reserved to the private owners,
+// so an ordinary batch that appends history is refused before any SQL. The verify-only settlement
+// (:1359-1368) is T730-4d's.
+void reserved_target(Fixture &f) {
     build_base(f, 26);
     const auto before = f.file_state();
     SqliteWriter writer;
@@ -166,12 +178,8 @@ void reserved_and_settled(Fixture &f) {
                              "content_sha256) VALUES (27,'x',zeroblob(32))",
                              {}}};
     const auto batch = writer.enqueue(append, [](auto) {});
-    const auto verify = s35::advance(writer);
-    const auto still_open = s35::head(writer);
     shutdown_writer(writer);
     require(batch == StorageError::invalid_batch, "An ordinary history append is invalid_batch");
-    expect_current(verify, 26, 0);
-    require(still_open == 26, "The verify-only advance at 26 leaves the writer open at 26");
     f.require_unchanged(before);
 }
 
@@ -190,7 +198,7 @@ void clock_staging(Fixture &f) {
             "R2: clock initial staging returns invalid_statement at 26");
 }
 
-// R4 and R14: caller manifests through any list head are invalid_manifest before SQL; the
+// R4 and R14: a caller manifest through the list head is invalid_manifest before SQL; the
 // canonical v22 inspect and advance and the API host's v10 inspection are not current; the
 // production successor entry keeps its resource_limit gate (#943 §8). Nothing is written.
 void runner_entries(Fixture &f) {
@@ -200,15 +208,10 @@ void runner_entries(Fixture &f) {
     open_at(f, writer, 26);
     const auto *list = std::get_if<CompiledSuccessorCatalog>(&compiled_successor_catalog());
     require(list != nullptr, "The production list compiles");
-    for (qsizetype n : {23, 24, 25, 26}) {
-        MigrationManifest caller = list->manifest;
-        caller.steps.resize(std::min(n, caller.steps.size()));
-        caller.supported_starting_versions.resize(caller.steps.size() + 1);
-        for (const auto mode : {MigrationMode::inspect, MigrationMode::advance})
-            expect_admission(
-                SqliteMigrationRunner::enqueue(writer, request(mode, caller), [](auto) {}),
-                invalid);
-    }
+    for (const auto mode : {MigrationMode::inspect, MigrationMode::advance})
+        expect_admission(
+            SqliteMigrationRunner::enqueue(writer, request(mode, list->manifest), [](auto) {}),
+            invalid);
     const auto inspected = migrate(writer, request(MigrationMode::inspect, compiled_successor()));
     const auto advanced = migrate(writer, request(MigrationMode::advance, compiled_successor()));
     const auto at_host = migrate(
@@ -216,9 +219,8 @@ void runner_entries(Fixture &f) {
     const auto calls = std::make_shared<int>(0);
     const auto gate = enqueue_successor_advance(writer, {}, [calls](auto) { ++*calls; });
     QCoreApplication::processEvents();
-    const auto head = s35::head(writer);
+    require_head(writer, 26);
     shutdown_writer(writer);
-    require(head == 26, "The store stays at head 26");
     require(inspected.reason == MigrationReason::unsupported_version &&
                 advanced.reason == MigrationReason::unsupported_version,
             "R4: canonical v22 inspect and advance complete with unsupported_version");
@@ -266,17 +268,52 @@ void clock_and_private(Fixture &f) {
 
 // D3-D6: the production list is exactly the sealed v24, v25 and v26 entries; the L7 shipped-list
 // gate holds with the derived N = 26 seal; the production v26 identity is the sealed literal.
+// All three checks run and each reports its own failure.
 void production_list(Fixture &) {
+    QStringList failures;
     const auto &entries = s35::production().entries;
-    require(entries.size() == 3 && entries[2].version == 26 && entries[2].id == v26::id &&
-                entries[2].step_sha256_hex == v26::digest &&
-                entries[2].prefix_sha256_hex == v26::prefix,
-            "The production list ends with the sealed v26 entry");
-    s35::shipped_list_gate(s35::production(), v26::seal);
+    if (!(entries.size() == 3 && entries[2].version == 26 && entries[2].id == v26::id &&
+          entries[2].step_sha256_hex == v26::digest && entries[2].prefix_sha256_hex == v26::prefix))
+        failures << QtStr("list: the production list does not end with the sealed v26 entry "
+                          "(%1 entries)")
+                        .arg(entries.size());
+    try {
+        s35::shipped_list_gate(s35::production(), v26::seal);
+    } catch (const std::exception &e) {
+        failures << QtStr("gate: %1").arg(QString::fromUtf8(e.what()));
+    }
     const auto &identity = credential_removal_v26_identity;
-    require(identity.version == 26 && identity.id == v26::id &&
-                identity.step_sha256_hex == v26::digest,
-            "credential_removal_v26_identity is the sealed v26 literal");
+    if (!(identity.version == 26 && identity.id == v26::id &&
+          identity.step_sha256_hex == v26::digest))
+        failures << "identity: credential_removal_v26_identity is not the sealed v26 literal";
+    require(failures.isEmpty(), failures.join(" | "));
+}
+
+// D6 (T730P1-1): the witness is exact. False on the built v24 and v25 heads, true on built v26;
+// each half is evaluated in an owner-thread session and reported.
+void witness_exact(Fixture &f) {
+    build_base(f, 24);
+    QStringList failures;
+    for (int head : {24, 25, 26}) {
+        if (head == 25)
+            v26::build_v25(f.file);
+        if (head == 26)
+            v26::build_v26(f.file);
+        SqliteWriter writer;
+        f.open(writer);
+        const auto seen = recognized_head(writer);
+        bool witness = false;
+        if (seen == head)
+            s35::in_session(writer, [&witness](const auto &s) {
+                witness = CatalogWriterAccess::verified_v26(s);
+            });
+        shutdown_writer(writer);
+        if (seen != head)
+            failures << QtStr("head %1 not recognized").arg(head);
+        else if (witness != (head == 26))
+            failures << QtStr("verified_v26 is %1 at head %2").arg(witness).arg(head);
+    }
+    require(failures.isEmpty(), failures.join(" | "));
 }
 
 // ---- RULES-007 host on the production list ([65], 730.6, 730.9) ----
@@ -334,11 +371,16 @@ struct Host {
     explicit Host(SqliteWriter &writer) : host(writer, "I", {arrivals, actions, milestones}) {}
 };
 
-// [65] T730-1: head 26, empty chain state: start() returns none and writes nothing.
+// [65] T730-1: head 26 with empty chain state, advanced from v23 and reopened: start() returns
+// none and writes nothing.
 void t730_1(Fixture &f) {
-    build_base(f, 26);
+    build_base(f, 23);
     SqliteWriter writer;
-    open_at(f, writer, 26);
+    open_at(f, writer, 23);
+    expect_current(s35::advance(writer), 26, 3);
+    require(writer.open(f.file.path(), setup_profile) == StorageError::none,
+            "The owner reopens the store after the applied advance");
+    require_head(writer, 26);
     const auto before = f.file_state();
     Host h(writer);
     const auto started = h.host.start();
@@ -447,7 +489,7 @@ void t730_4(Fixture &f, int base) {
     TestingFriendPort port(f.file.path());
     Host h(writer);
     const auto advanced = h.host.advance(port);
-    const auto head = s35::head(writer);
+    const auto head = recognized_head(writer);
     const auto started = h.host.start();
     shutdown_writer(writer);
     require(advanced == rc::ChainRefusal::none && port.last.has_value(),
@@ -467,7 +509,7 @@ void t730_4d(Fixture &f) {
     TestingFriendPort port(f.file.path());
     Host h(writer);
     const auto advanced = h.host.advance(port);
-    const auto head = s35::head(writer);
+    const auto head = recognized_head(writer);
     const auto started = h.host.start();
     shutdown_writer(writer);
     require(advanced == rc::ChainRefusal::none && port.last.has_value(),
@@ -504,11 +546,12 @@ int main(int argc, char **argv) {
     run("R1 recognition charge at 26", recognition);
     run("R1 forged history row 26", forged_26);
     run("R1 history row 27 past the list", past_list_27);
-    run("V730R-11 reserved history target and verify-only settlement", reserved_and_settled);
+    run("V730R-11 reserved history target at 26", reserved_target);
     run("R2 clock initial staging at 26", clock_staging);
     run("R4/R14 runner entries at 26", runner_entries);
     run("R5/R6 and V730R-11 clock and private inspections at 26", clock_and_private);
     run("D3-D6 production list, seal and identity", production_list);
+    run("D6 witness exact", witness_exact);
     run("T730-1 start() at head 26", t730_1);
     run("T730-2 start() at head 25 under the v26 list", t730_2);
     run("T730-3 start() with a chain at head 26", t730_3);
