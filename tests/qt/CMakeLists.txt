@@ -609,6 +609,15 @@ if(SUBATHON_BUILD_RATES_015_STAGE1)
         LABELS "rates-015;acceptance;server" TIMEOUT 300)
 endif()
 
+# RATES-016 (#872 codec stage, #1017) tests stage: the codec contract rows (default OFF).
+option(SUBATHON_BUILD_RATES_016_STAGE1 "Build the RATES-016 codec rows" OFF)
+if(SUBATHON_BUILD_RATES_016_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_035_STAGE1)
+        message(FATAL_ERROR "RATES-016 requires the STORAGE-035 stage options")
+    endif()
+    add_subdirectory(rates_016)
+endif()
+
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
     add_subdirectory(milestone_006)
 endif()
