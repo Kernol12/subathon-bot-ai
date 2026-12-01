@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SESSION-016 (#730) tests PR2d: R18, the clock follow through a staged bundle
-// (credential-removal-sql-v1.md r2 l.223; D7, D9; I834I-6; advisor 730.30). Its own translation
-// unit, so STORAGE-003's W2–W4 fixture stays apart from the others.
-// The store is E12's shape (W1's clock checkpoint and evidence at v22, then the private v23
-// rebuild; R18-R2, preconditions asserted by each row) on STORAGE-003's W2–W4 seed, whose fixed
-// fact ports (w2_w4_fixture.hpp) drive one real non-financial S/Q application through the shipped
+// (credential-removal-sql-v1.md r2 l.223 with R18-C1/R18-R2; D7, D9; advisors 730.30, 730.32). Its
+// own translation unit, so STORAGE-003's W2–W4 fixture stays apart from the others. The store is
+// E12's shape (W1's clock checkpoint and evidence at v22, then the private v23 rebuild; R18-R2,
+// preconditions asserted by each row) on STORAGE-003's W2–W4 seed, whose fixed fact ports
+// (w2_w4_fixture.hpp) drive one real non-financial S/Q application through the shipped
 // OriginalApplicationService and SqliteApplicationBundleStore::stage. It is brought to 23, 24 or 25
 // with the #730 list's own entries and advanced to the list's last entry; the v25 baseline is the
 // list's v25, not advanced.
@@ -194,9 +194,18 @@ QString seen(const Outcome &o) {
     QStringList trace;
     for (const auto &port : o.trace)
         trace << QString::fromStdString(port);
-    return QString("transaction %1, work error %2, response %3, ports [%4]")
+    QString failure = "none";
+    if (c.failure) {
+        const auto *bundle = std::get_if<SqliteBundleStorageReason>(&c.failure->reason);
+        failure = QString("source %1 reason %2/%3")
+                      .arg(int(c.failure->source))
+                      .arg(c.failure->reason.index())
+                      .arg(bundle ? int(*bundle) : -1);
+    }
+    return QString("transaction %1, work error %2, failure %3, response %4, ports [%5]")
         .arg(int(c.transaction))
         .arg(int(c.work_error))
+        .arg(failure)
         .arg(c.response ? int(c.response->disposition) : -1)
         .arg(trace.join(","));
 }
@@ -233,14 +242,16 @@ std::map<QString, SqlRows> rows(const DisposableFile &file) {
             .toLongLong();
     };
     const auto roots_before = root_count(at26);
+    // The v25 baseline first, on its own copy (T730P2D-3): the run shows it commits on this seed.
+    const auto baseline = attempt(v25);
+    require(baseline.trace == fresh_path && baseline.completion.response &&
+                baseline.completion.response->disposition == D::applied,
+            "The S/Q application commits `applied` at v25 on the fresh path, got " +
+                seen(baseline));
     const auto applied = attempt(at26);
     require(applied.trace == fresh_path && applied.completion.response &&
                 applied.completion.response->disposition == D::applied,
             "The S/Q application commits `applied` at 26 on the fresh path, got " + seen(applied));
-    const auto baseline = attempt(v25);
-    require(baseline.trace == fresh_path && baseline.completion.response &&
-                baseline.completion.response->disposition == D::applied,
-            "SETUP: the same S/Q application commits `applied` at v25, got " + seen(baseline));
     QStringList failures;
     auto after = rows(at26), expected = rows(v25);
     // Exactly one new clock evidence root row (ordinal 0, kind 0); every earlier one unchanged.
@@ -270,8 +281,6 @@ std::map<QString, SqlRows> rows(const DisposableFile &file) {
     require(failures.isEmpty(), failures.join(" | "));
 }
 
-// Over-acceptance control: where v26 must not route, the writer refuses the same application
-// (I834I-6) after the fresh port path and the stopped file is unchanged (l.203).
 // The stopped main file's digest and its WAL bytes.
 std::pair<QByteArray, QByteArray> stopped_state(const DisposableFile &file) {
     QFile main(file.path()), wal(file.path() + "-wal");
@@ -279,6 +288,9 @@ std::pair<QByteArray, QByteArray> stopped_state(const DisposableFile &file) {
     return {QCryptographicHash::hash(main.readAll(), QCryptographicHash::Sha256),
             wal.open(QIODevice::ReadOnly) ? wal.readAll() : QByteArray{}};
 }
+// Over-acceptance control: where v26 must not route, the same application is refused at its first
+// routed check, the financial history class (R18-C1), after the fresh port path, and the stopped
+// file is unchanged (l.203).
 [[maybe_unused]] void r18_refused() {
     const auto top = s35::production().entries.back().version;
     DisposableFile file;
@@ -288,9 +300,13 @@ std::pair<QByteArray, QByteArray> stopped_state(const DisposableFile &file) {
     const auto &c = refused.completion;
     // R18-C1: the first routed check, the financial history class, refuses the unit.
     require(refused.trace == fresh_path && c.transaction == TransactionOutcome::rolled_back &&
-                c.work_error == WorkError::work_exception && !c.response,
-            QString("At head %1 the unit is rolled back with work_exception and no response after "
-                    "the fresh port path, got ")
+                c.work_error == WorkError::work_exception && !c.response && c.failure &&
+                c.failure->source == ApplicationServiceFailureSource::bundle &&
+                c.failure->reason ==
+                    ApplicationServiceFailureReason{SqliteBundleStorageReason::invalid_stored_data},
+            QString("At head %1 the financial history class refuses the unit (bundle "
+                    "invalid_stored_data): rolled back, work_exception, no response, after the "
+                    "fresh port path, got ")
                     .arg(top) +
                 seen(refused));
     require(stopped_state(file) == before,
