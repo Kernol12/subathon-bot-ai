@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ACCT-012 (#1046) PR2, I1046-C1: the rule-simulator owned-byte budget charges settlement
-// references "exactly as the evidence admission fields" (Correction 1).
+// ACCT-012 (#1046) PR2, I1046-C1: the rule-simulator owned-byte budget (Correction 1).
 #include "../acceptance/rules_005/fixture.hpp"
 
 namespace {
@@ -49,4 +48,15 @@ TEST(Acct012SimulatorBudget, SettlementDecisionRefOverBudgetHolds) {
                                  std::string(limits.owned_bytes + 1, 'd'), "actor"};
     EXPECT_EQ(inspect_simulation(replay("acct012-decision", in), limits).completion,
               Completion::resource_hold);
+}
+
+// Control: a non-default admission within the budget completes (eligibility unchanged).
+TEST(Acct012SimulatorBudget, NonDefaultAdmissionWithinBudgetCompletes) {
+    auto in = payment(root(), "");
+    in.captures[0].eligibility.conditions.settlement_admission = {
+        SettlementPolicy::accept_provider_settlement, "settlement-policy-1",
+        UnresolvedSettlementReason::unclassified,
+        SettlementReviewDecision{SettlementReviewChoice::await_settlement, "decision", "actor"}};
+    EXPECT_EQ(inspect_simulation(replay("acct012-within", in), limits).completion,
+              Completion::complete);
 }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ACCT-012 (#1046) PR2 T1: settlement admission round trips through the SQL carriers of
-// sqlite-contributions-v1.md Correction 1 (current state, support conditions, plan revision,
-// bundle values and snapshot): "Each carrier must round-trip non-default values".
+// Correction 1: "Each carrier must round-trip non-default values".
 #include "../support/sqlite_financial_refunds_fixture.hpp"
 #include "settlement_vectors.hpp"
 #include <subathon/server/contribution_evidence.hpp>
@@ -75,9 +74,8 @@ class Acct012StorageSettlementTests final : public QObject {
             QTest::newRow(acct_012::vectors()[size_t(i)].name) << i;
     }
 
-    // T1 (intended red): current contribution state and support conditions (Correction 1).
-    // V3 round-trips its empty decision references and empty policy_ref (C1046-K-W): it mirrors
-    // the evidence row SC08, sqlite_contributions_tests.cpp:568–572.
+    // T1 (intended red): current state and support conditions. V3 mirrors the evidence row
+    // SC08, sqlite_contributions_tests.cpp:568–572 (C1046-K-W).
     void t1SqlCurrentStateAndSupportConditions() {
         QFETCH(int, vector);
         check([&] {
@@ -128,9 +126,7 @@ class Acct012StorageSettlementTests final : public QObject {
         });
     }
 
-    // T1 (intended red): the retained plan revision's contribution state (Correction 1:
-    // writer sqlite_application_plans.cpp, reader sqlite_plan_reader_p.hpp). V3 mirrors the
-    // control above.
+    // T1 (intended red): plan revision contribution state; V3 mirrors the control above.
     void t1RetainedPlanRevision() {
         QFETCH(int, vector);
         check([&] {
@@ -159,9 +155,8 @@ class Acct012StorageSettlementTests final : public QObject {
         QTest::newRow("V5-ref") << 4;
     }
 
-    // T1 (intended red): the refund bundle's intent and contribution snapshot. Each input is
-    // refundable once applied (paraphrase of eligibility Correction 1 l.133–139: applied clear
-    // inputs, V1 admitted by policy, V3 by its scoped decision).
+    // T1 (intended red): refund bundle intent and snapshot; each input is refundable once
+    // applied (paraphrase of eligibility Correction 1 l.133–139).
     void t1BundleContributionSnapshot() {
         QFETCH(int, vector);
         check([&] {
@@ -207,8 +202,7 @@ class Acct012StorageSettlementTests final : public QObject {
     }
 
   private:
-    // The first-quarter entitlement of PR1's E13 rows (sqlite-refund-entitlements-v1.md
-    // l.86–93): F = 1/4, Main -75000, restore 0, score -10000000, count 0 (exact 7/4).
+    // PR1 E13 first quarter (refund entitlements l.86–93): Main -75000, score -10000000.
     static FinancialEntitlement quarter() {
         const auto q = fraction(1, 4);
         FinancialEntitlement p{fraction(0), fraction(5), q, false,

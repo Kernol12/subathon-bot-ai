@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// ACCT-012 (#1046) T1 vectors: every policy, choice and reason; absent and empty-reference
-// decisions; empty and non-empty policy_ref (PR #1047 T1, Correction 1).
+// ACCT-012 (#1046) T1 vectors (PR #1047 T1): all policies, choices, reasons, ref shapes.
 #include <array>
 #include <subathon/core/contribution.hpp>
 

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ACCT-012 (#1046) PR2: T1/T2 for the capture codec and the review wire, TB for the review
-// journal codec (sqlite-contributions-v1.md Correction 1 and C1046-K-W).
+// ACCT-012 (#1046) PR2: T1/T2 capture codec and review wire, TB journal codec (Correction 1).
 #include "../../../server/src/connector_intake_owner_p.hpp"
 #include "../../../server/src/contribution_review_journal.hpp"
 #include "../support/sqlite_test_support.hpp"
@@ -48,8 +47,7 @@ owner::RetainedCapture capture(const core::ContributionConditions &c) {
     return value;
 }
 
-// Shipped AIC1 layout at origin/main 004e76aa (connector_intake_capture.cpp encode_capture),
-// written literally: a capture stored before Correction 1.
+// A capture stored before Correction 1, written literally in the AIC1 layout of main 004e76aa.
 QByteArray legacy_capture() {
     QByteArray b("AIC1\2");
     const auto tag = [&](int v) { b.append(char(v)); };
@@ -133,8 +131,7 @@ core::ContributionConditions legacy_default(core::SettlementGate gate) {
     return c;
 }
 
-// A one-entry SRW1 manifest encoded by shipped main 004e76aa (manifest(command(c)) with
-// legacy_default(clear)): a review command stored before Correction 1.
+// SRW1 manifest of command(legacy_default(clear)) encoded by shipped main 004e76aa.
 QByteArray legacy_manifest() {
     return QByteArray::fromHex(
         "5352573100000007696e7374616c6c00000006726576696577000000087265766965772d3100"
@@ -188,8 +185,7 @@ class Acct012CodecSettlementTests final : public QObject {
         });
     }
 
-    // T2 (control): a capture stored before Correction 1 reads as require_settlement_review,
-    // no decision, empty policy_ref and unclassified (Correction 1, legacy reading).
+    // T2 (control): a pre-correction capture reads the default admission (legacy reading).
     void t2LegacyCaptureReadsAsDefault() {
         check([] {
             const auto decoded = owner::decode_capture(legacy_capture());
@@ -210,8 +206,7 @@ class Acct012CodecSettlementTests final : public QObject {
         QTest::newRow("V5-ref") << 5; // V5's labelled completion with a non-empty policy_ref
     }
 
-    // T1 (intended red): the review wire carries the proposal's contribution state. V3 and V5
-    // are refused (C1046-K-W); V5-ref round-trips accept_labelled_completion.
+    // T1 (intended red): V3/V5 are refused (C1046-K-W); V5-ref round-trips a labelled decision.
     void t1ReviewWire() {
         QFETCH(int, vector);
         check([&] {
@@ -240,9 +235,8 @@ class Acct012CodecSettlementTests final : public QObject {
         }
     }
 
-    // Evidence rows are controls (Encode::ref requires each reference non-empty). Settlement
-    // rows (intended red) are refused alike (C1046-K-W): both-empty is V3 with policy_ref sp-3,
-    // so only the decision references can refuse it; policy-empty is V5 (record_only).
+    // Evidence rows: controls (Encode::ref). Settlement rows (intended red), C1046-K-W: both-empty
+    // is V3 with policy_ref sp-3, so only its decision refs can refuse; policy-empty is V5.
     void wireRefusesEmptyReferences() {
         QFETCH(bool, settlement);
         QFETCH(QByteArray, decision);
@@ -290,8 +284,7 @@ class Acct012CodecSettlementTests final : public QObject {
         });
     }
 
-    // TB (intended red): the journal codec keeps settlement_record_only after
-    // settlement_review_required (Correction 1 code table).
+    // TB (intended red): settlement_record_only follows settlement_review_required.
     void tbJournalBlockerCodec() {
         check([] {
             using B = core::ContributionBlocker;

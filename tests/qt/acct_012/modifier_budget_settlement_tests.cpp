@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ACCT-012 (#1046) PR2, I1046-C1: the modifier-capture reference budget charges settlement
-// references "exactly as the evidence admission fields" (Correction 1, C1046-K-W).
+// ACCT-012 (#1046) PR2, I1046-C1 and C1046-K-W: the modifier-capture reference budget.
 #include "../modifier_005/fixture.hpp"
+#include "settlement_vectors.hpp"
 
 namespace {
 using namespace modifier_005_fixture;
@@ -14,8 +14,7 @@ template <class Test> void scenario(Test test) {
     }
 }
 
-// The modifier_005 override case (capture_tests.cpp OverrideCase): an original plan-A
-// revision 1 and an independently calculated authorized override candidate.
+// The modifier_005 OverrideCase: plan-A revision 1 and an authorized override candidate.
 struct Override {
     Case c;
     ModifierArrivalInput input = arrival_a();
@@ -62,17 +61,20 @@ struct Override {
 
 const std::string over_reference(limits.reference_bytes + 1, 'r');
 
-// One reference change on the evidence admission (controls) or the settlement admission.
-// request_input charges evidence references with refs(): an over-bound reference is
-// resource_limit, and each empty decision reference alone is invalid (required = true).
-enum Case { policy_over, decision_over, both_empty, decision_empty, actor_empty };
+// One reference change on the evidence (controls) or settlement admission. refs() makes an
+// over-bound reference resource_limit and each empty decision reference invalid.
+enum Case { policy_over, decision_over, both_empty, decision_empty, actor_empty, v1, v5 };
 void change(core::ContributionConditions &c, bool settlement, int k) {
     const std::string decision = k == decision_over                       ? over_reference
                                  : k == both_empty || k == decision_empty ? ""
                                                                           : "decision";
     const std::string actor = k == both_empty || k == actor_empty ? "" : "actor";
     auto &policy = settlement ? c.settlement_admission.policy_ref : c.evidence_admission.policy_ref;
-    if (k == policy_over)
+    if (k == v1 || k == v5) { // valid admissions: V5's empty policy_ref is charged required=false
+        const auto &v = acct_012::vectors()[k == v1 ? 0 : 4];
+        c.settlement = v.gate;
+        c.settlement_admission = v.admission;
+    } else if (k == policy_over)
         policy = over_reference;
     else if (settlement)
         c.settlement_admission.review_decision = core::SettlementReviewDecision{
@@ -103,10 +105,11 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
             QTest::newRow(side + "decision-empty") << settlement << int(decision_empty) << invalid;
             QTest::newRow(side + "actor-empty") << settlement << int(actor_empty) << invalid;
         }
+        QTest::newRow("settlement-accepts-V1") << true << int(v1) << -1; // control
+        QTest::newRow("settlement-accepts-V5") << true << int(v5) << -1; // control
     }
 
-    // Evidence rows: controls. Settlement rows (intended red): refused as the evidence ones
-    // (Correction 1 "exactly as the evidence admission fields"; I1046-C1; C1046-K-W).
+    // Evidence rows: controls. Settlement rows: refused or accepted as the evidence ones.
     void referenceBudget() {
         QFETCH(bool, settlement);
         QFETCH(int, change);
@@ -115,7 +118,8 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
             Override x;
             auto next = x.candidate();
             ::change(next.captured.contribution_state.conditions, settlement, change);
-            require(x.retain(next) == Failure(expected),
+            const auto want = expected < 0 ? ModifierRecalculationResult{} : Failure(expected);
+            require(x.retain(next) == want,
                     "The reference is charged and refused as the evidence equivalent is");
         });
     }
