@@ -5,6 +5,7 @@
 // for its tests stage. Every body is an explicit stub that throws RateSyncCodecNotImplemented
 // (advisor 872.36); the implementation stage replaces each stub in its own diff. No production
 // source includes this header in the tests stage.
+#include "sqlite_rate_override_codec.hpp"
 #include "sqlite_successor_readers.hpp"
 
 #include <subathon/server/sqlite_rate_overrides.hpp>
@@ -49,12 +50,31 @@ enum class RateSyncKeyOutcome { absent, sync, other_kind };
 using RateSyncKeyLookup = std::variant<RateSyncKeyOutcome, RateStoreRefusal>;
 
 namespace rate_sync {
+using namespace std::string_view_literals;
 [[noreturn]] inline void unimplemented() { throw RateSyncCodecNotImplemented(); }
+
+// §2 format IDs and §3 envelope caps, including the magic.
+inline constexpr auto intent_format = "subathon.internal.rate-sync-intent.v1"sv;
+inline constexpr auto decision_format = "subathon.internal.rate-sync-decision.v1"sv;
+inline constexpr auto occurrence_format = "subathon.internal.rate-sync-occurrence.v1"sv;
+inline constexpr std::size_t key_bytes = 256;
+inline constexpr std::size_t occurrence_bytes = 784;
+inline constexpr std::size_t intent_bytes = 206440;
+inline constexpr std::size_t decision_bytes = 9773;
+// Encoding malformed caller input (an empty required ref) refuses like other proposals.
+inline constexpr auto invalid_input = RateStoreRefusal::invalid_proposal;
+
+// RSK1 B(work_ref), work_ref 1-248 bytes (§3, Q1).
+inline constexpr auto key_fields = [](auto &wire, auto &work_ref) { wire.bounded(work_ref, 248); };
 
 // Encoders and decoders throw the §3 RateStoreRefusal class: resource_limit over an envelope
 // cap, field limit or count limit; invalid_retained_data for any other malformed read.
-inline QByteArray encode_key(std::string_view /*work_ref*/) { unimplemented(); }
-inline std::string decode_key(const QByteArray &) { unimplemented(); }
+inline QByteArray encode_key(std::string_view work_ref) {
+    return rate_sql::encode("RSK1", key_bytes, work_ref, key_fields, invalid_input);
+}
+inline std::string decode_key(const QByteArray &key) {
+    return rate_sql::decode<std::string>("RSK1", key_bytes, key, key_fields);
+}
 inline QByteArray encode_occurrence(const RateSyncOccurrence &) { unimplemented(); }
 inline RateSyncOccurrence decode_occurrence(const QByteArray &) { unimplemented(); }
 inline QByteArray encode_intent(const RateSyncIntent &) { unimplemented(); }
