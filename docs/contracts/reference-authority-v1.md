@@ -1,6 +1,6 @@
 # Reference authority registry v1
 
-ACCESS-011, contract revision3 (supplemental selected historical-reader limits), Correction 1.
+ACCESS-011, contract revision3 (supplemental selected historical-reader limits), Correction 1. Numbered corrections from Correction 2 on: see `reference-authority-v1-corrections.md`.
 Public API detail: `server/include/subathon/server/sqlite_reference_authority.hpp`.
 This is the bounded original-author producer required by CONTRACT-014 section4.
 It does not complete ACCESS-003, login, HTTP, linked identity, UI or delivery.

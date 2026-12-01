@@ -366,6 +366,12 @@ if(SUBATHON_BUILD_APP_ACCESS_TESTS)
         NAME app-access-disclosure SOURCES application_access_disclosure_tests.cpp
         LIBRARIES subathon_reference_intake
         LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
+    # API-038 (#1029) disclosure unknown-permission suite. Its own api-038 label
+    # keeps the app-access selection and its pinned counts unchanged.
+    subathon_add_qt_suite(server_api_038_disclosure_unknown
+        NAME api-038-disclosure-unknown SOURCES application_access_disclosure_unknown_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "api-038;acceptance;qt;server" TIMEOUT 180)
 endif()
 
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)

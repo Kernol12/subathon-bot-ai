@@ -658,10 +658,27 @@ AccessDecision disclose(const ApplicationReferenceReadView &view,
     ReferenceAuthorityRequest q{
         use,         c.principal, std::move(x),
         c.operation, operation,   hold ? std::optional<std::string>(*hold) : std::nullopt};
-    auto r = authority.resolve(view, q);
-    auto result = projection(l, Error::result_limit);
-    result(r.value);
-    return consume(r, q, al, l);
+    // reference-authority-v1 Correction 2 (API-038, #1029; 158.7, 996.6, 996.7,
+    // 996.10): during resolve or consume, a THROWN authority missing/unavailable or
+    // permission facts_unavailable is unknown permission, as in execution, so the
+    // read answers false. Nothing is written before this point. Inability
+    // (resource_limit, input/result/allocation limits) and every other thrown code
+    // escape unchanged; this is deliberately not execution's whole catch.
+    try {
+        auto r = authority.resolve(view, q);
+        auto result = projection(l, Error::result_limit);
+        result(r.value);
+        return consume(r, q, al, l);
+    } catch (const ReferenceAuthorityInputFailure &e) {
+        if (e.code() == ReferenceAuthorityFailure::missing ||
+            e.code() == ReferenceAuthorityFailure::unavailable)
+            return ApplicationAccessUnknown{};
+        throw;
+    } catch (const EffectivePermissionFailure &e) {
+        if (e.code() == EffectivePermissionError::facts_unavailable)
+            return ApplicationAccessUnknown{};
+        throw;
+    }
 }
 } // namespace reference_detail
 } // namespace subathon::server
