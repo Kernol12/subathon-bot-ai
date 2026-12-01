@@ -158,6 +158,9 @@ QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key
     fx_change(change(Verb::put, {}, fx), v, first_draws);
     fx_change(change(Verb::put, {}, ox), app, first_draws); // the OXR app-id shape
     fx_change(change(Verb::put, r1, fx), w, second_draws);
+    // A stale-revision put: admission does not check revisions, so the store's own refusal
+    // (rate_credentials.cpp:215-219) answers it; no draw is made.
+    fx_change(change(Verb::put, r1, fx), v, {});
     fx_change(change(Verb::erase, r1, ox), {}, {});
     s3::shutdown_writer(writer);
     return t;
@@ -243,6 +246,12 @@ QStringList accounts(const s3::DisposableFile &file, bool seed) {
             .arg(int(u.replace_installation_epoch(first, "s016-epoch-2", "s016-rev-2")));
     });
     snap();
+    // C730P2C-1: the same expected facts are now stale; nothing changes.
+    step([&](const auto &, auto &u) {
+        return QString("stale %1")
+            .arg(int(u.replace_installation_epoch(first, "s016-epoch-3", "s016-rev-3")));
+    });
+    snap();
     if (!removal_kept)
         t << "the intent or audit rows changed after a write";
     step([&](const auto &s, auto &u) {
@@ -304,9 +313,10 @@ void parity(const QString &donor, int base,
 
 // The absolute outcomes (T730P2C-3), from the fixture literals: every connector put staged and
 // each load returns the value just put (A's first value before its replacement); FX puts staged and
-// committed at r1, r1 and r2, the erase staged and committed, then read missing; R16 staged,
-// collision, staged, s016-I/epoch-2/rev-2, the graph `missing`, local true, and intake's inspect
-// `selected` with no entry.
+// committed at r1, r1 and r2, a stale-revision put refused `stale` with r2 kept, the erase staged
+// and committed, then read missing; R16 staged, collision, staged, stale (C730P2C-1),
+// s016-I/epoch-2/rev-2, the graph `missing`, local true, and intake's inspect `selected` with no
+// entry. Enum values come from the headers' declarations, not from a run.
 QStringList expected_credentials() {
     const auto loaded = [](const char *value) {
         return "load 0 " + QString::fromLatin1(QByteArray(value).toHex());
@@ -329,6 +339,9 @@ QStringList expected_credentials() {
     fx(Result::staged_put, hex(r1), Result::present, hex(r1));
     fx(Result::staged_put, hex(r1), Result::present, hex(r1));
     fx(Result::staged_put, hex(r2), Result::present, hex(r2));
+    t << QString("admit %1").arg(int(Result::admitted))
+      << QString("stage %1  finish %1").arg(int(Result::stale))
+      << QString("read %1 %2").arg(int(Result::present)).arg(hex(r2));
     fx(Result::staged_erase, {}, Result::missing, {});
     return t;
 }
@@ -336,6 +349,7 @@ QStringList expected_accounts() {
     return {QString("insert %1").arg(int(LifecycleWriteResult::staged)),
             QString("again %1").arg(int(LifecycleWriteResult::collision)),
             QString("replace %1").arg(int(LifecycleWriteResult::staged)),
+            QString("stale %1").arg(int(LifecycleWriteResult::stale)),
             QString("read 0 s016-I/s016-epoch-2/s016-rev-2 graph 1 %1 local 1 inspect %2 0 0")
                 .arg(int(PermissionGraphFailure::missing))
                 .arg(int(connector_intake::SelectionStatus::selected))};
