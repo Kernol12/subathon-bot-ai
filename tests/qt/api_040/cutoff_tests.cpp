@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// API-040 tests stage PR3 (#1020, advisors 1020.11 and 1020.24): IO cutoff at D, peer
+// Close and native seams, plus I1020-WAKE-4. Rows OC29-OC34, OC39 (kernel half), OC46c,
+// OC53 (host side), OC55, OC59-OC61, OC65-OC67 and OC73-OC76 of PR #1037. IO's write
+// decisions go through Ingress::write_gate with the native state the contract names
+// (#1023 seams as preconditions); only the first decision at each cutoff point and
+// "no second Close" are asserted (1020.24).
+#include "fixture.hpp"
+
+using namespace api040;
+namespace {
+constexpr std::uint64_t ms = 1000000, t = 1000 * ms, D = t + 1000 * ms;
+const host::CloseFrame c4401{4401, "auth"}, c4409{4409, "perm"};
+using Action = host::WriteGate::Action;
+struct Peer {
+    host::PeerLease p;
+    host::ConnectionRef ref;
+};
+Peer ordered(ORig &r) {
+    r.start();
+    auto p = r.peer();
+    success(r.mark(p), "Mark P");
+    auto ref = r.ref_of(p);
+    r.elapsed->now = t;
+    return {std::move(p), std::move(ref)};
+}
+// One kernel-handoff check by IO in its own fence section (§1.9, §1.17).
+host::WriteGate gate(ORig &r, const host::PeerLease &p, host::NativeWriteState s = {}) {
+    return r.transport->on_io(
+        [&] { return success(r.transport->ingress->write_gate(p, s), "IO write check"); });
+}
+bool same(const std::optional<host::CloseFrame> &a, const host::CloseFrame &b) {
+    return a && a->code == b.code && a->reason == b.reason;
+}
+// Removal of the torn-down peer, then exactly one close notice (C040C-3 wire outcome).
+void require_one_notice_after_removal(ORig &r, const host::PeerLease &p) {
+    r.disconnect(p);
+    require(QTest::qWaitFor([&] { return r.script->closed == 1; }, wait_ms), "Close notice");
+    QTest::qWait(50);
+    require(r.script->closed == 1, "Close notice once");
+}
+} // namespace
+class Api040CutoffTests final : public QObject {
+    Q_OBJECT
+  private slots:
+    void init() { qt_test_support::fail_on_sql_warnings(); }
+    // Control: a documented limitation (§1.9), not new behaviour.
+    void OC29_check_before_cutoff() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
+            r.elapsed->now = D - 1;
+            require(gate(r, p).action == Action::write, "Check at D-1 passes");
+            r.stop();
+        });
+    }
+    void OC30_next_chunk_at_cutoff() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
+            r.elapsed->now = D - 1;
+            (void)gate(r, p); // the paused chunk passed its check before D
+            r.elapsed->now = D;
+            require(gate(r, p).action != Action::write, "Next chunk at D: not written");
+            r.stop();
+        });
+    }
+    void OC31_admitted_output_discarded_at_cutoff() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
+            for (auto m : {"M1", "M2"})
+                success(ref.push(reply(m)), "Push");
+            r.turn(p); // M1 and M2 admitted before D
+            r.elapsed->now = D;
+            require(gate(r, p).action != Action::write, "Wake at D: M1 and M2 not written");
+            require(r.native.items == std::vector<Item>{push_item("M1"), push_item("M2")} &&
+                        r.instance->inspect().associations == 0,
+                    "Host charges ended at admission");
+            r.stop();
+        });
+    }
+    void OC32_started_close_handed_once() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(c4401, 1000, std::nullopt), "requested 4401, D");
+            (void)r.step(p); // IO starts the Close before D
+            r.elapsed->now = D;
+            require(gate(r, p, {.close_requested = true}).action == Action::close_only,
+                    "At D: the started Close only");
+            r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
+            require(gate(r, p, {.close_handed_off = true}).action != Action::close_only,
+                    "Later wake and cause: no second Close");
+            r.stop();
+        });
+    }
+    void OC33_partial_frame_aborts() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000, latch open");
+            r.elapsed->now = D;
+            require(gate(r, p, {.frame_partial = true}).action == Action::abort,
+                    "Partial frame at D: abort (SO_LINGER {1,0}, #1023 N-a)");
+            require_one_notice_after_removal(r, p);
+            r.stop();
+        });
+    }
+    // V040-OC34 (1020.24): "may still drain" only with an eligible Close or (ii).
+    void OC34_accepted_bytes_at_cutoff_data() {
+        QTest::addColumn<bool>("eligible");
+        QTest::newRow("eligible") << true;     // control by ruling (documented limitation)
+        QTest::newRow("no-eligible") << false; // §1.17 (i): abort
+    }
+    void OC34_accepted_bytes_at_cutoff() {
+        QFETCH(bool, eligible);
+        scenario([&] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(eligible ? std::optional(c4401) : std::nullopt, 1000, std::nullopt),
+                    "D = t+1000");
+            r.elapsed->now = D - 1;
+            require(gate(r, p).action == Action::write, "Accepted at D-1: no recall");
+            r.elapsed->now = D;
+            const auto first = gate(r, p);
+            if (eligible)
+                require(first.action == Action::close_only && same(first.close, c4401),
+                        "Eligible Close: hand the Close; earlier bytes may drain");
+            else
+                require(first.action == Action::abort, "No eligible Close: abort");
+            r.stop();
+        });
+    }
+    // OC39's kernel half (1020.15; host half is PR2a OC37:at_D).
+    void OC39_only_the_close_at_cutoff() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(c4409, 1000, bytes("E")), "requested 4409, E held");
+            r.elapsed->now = D;
+            const auto first = gate(r, p);
+            require(first.action == Action::close_only && same(first.close, c4409),
+                    "At D: the 4409 Close is the only frame");
+            require(r.native.attempts.empty(), "E never handed to the kernel");
+            require(gate(r, p, {.close_handed_off = true}).action != Action::close_only,
+                    "No second Close");
+            r.stop();
+        });
+    }
+    void OC46c_io_without_time_force_closes() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            r.elapsed->available = false; // Qt cannot sample: requested 4401, no D
+            (void)ref.fence(c4401, 1000, std::nullopt);
+            const auto io =
+                r.transport->on_io([&] { return r.transport->ingress->ordered_step(p, r.native); });
+            r.elapsed->available = true;
+            failure(io, host::Failure::elapsed_unavailable, "IO cannot sample: force-close");
+            const auto s = r.step(p);
+            require((s.kind == Kind::close || s.kind == Kind::closed) &&
+                        s.cause == host::LatchCause::requested,
+                    "The latch stays requested");
+            r.stop();
+        });
+    }
+    // Host side only (1020.11); the loopback row is #1023's. C040C-4: nothing asserted
+    // between forceClose and removal.
+    void OC53_partial_frame_beats_eligible_close() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(c4401, 1000, std::nullopt), "requested 4401, D");
+            r.elapsed->now = D;
+            require(gate(r, p, {.frame_partial = true}).action == Action::abort,
+                    "Partial frame at D: one abort, not the Close");
+            require_one_notice_after_removal(r, p);
+            r.stop();
+        });
+    }
+    void OC55_peer_close_latches_transport() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.push(reply("M1")), "M1 queued");
+            r.script->on['1'] = [&r, &p](host::CommandHandle &h) { // entry: gated at stop
+                r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
+                success(h.finish(), "C1 ends");
+            };
+            r.submit_all(p, {"1"});
+            r.resolved(2);
+            const auto s = r.step(p);
+            require(s.kind == Kind::close && s.cause == host::LatchCause::transport && !s.close,
+                    "transport at receipt; no Close of ours");
+            require(r.native.attempts.empty(), "M1 discarded silently, never tried");
+            require_one_notice_after_removal(r, p); // removed hook: disconnected adds nothing
+            r.stop();
+        });
+    }
+    void OC59_cutoff_reaches_draining_peer() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.push(reply("M1")), "M1");
+            (void)r.step(p); // M1 admitted; its write stalls
+            success(ref.push(reply("M2")), "M2");
+            r.native.refuse_next = 1;
+            (void)r.turn(p); // missed latched
+            const bool notice = QTest::qWaitFor([&] { return r.script->closed == 1; }, wait_ms);
+            const unsigned woken = r.wakes;
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "fence after the notice");
+            require(r.wakes > woken, "The cutoff wakes IO (§1.16)");
+            r.elapsed->now = D;
+            require(gate(r, p).action != Action::write, "M1 not written at D");
+            require(notice, "Close notice ran before the fence");
+            r.disconnect(p);
+            require(QTest::qWaitFor([&] { return r.instance->inspect().diagnostic_reserves == 0; },
+                                    wait_ms),
+                    "Owner cleanup");
+            failure(ref.fence(std::nullopt, 1000, std::nullopt), host::Failure::disconnected,
+                    "After owner cleanup");
+            r.stop();
+        });
+    }
+    void OC60_peer_close_with_queued_command() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            r.script->on['1'] = [&r, &p](host::CommandHandle &h) { // entry: gated at stop
+                r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
+                success(h.finish(reply("1")), "C1 replies");
+            };
+            r.submit_all(p, {"1", "2"});
+            r.resolved(2); // R and C1
+            const auto s = r.step(p);
+            require(s.kind == Kind::close && s.cause == host::LatchCause::transport,
+                    "transport latched at receipt");
+            require(
+                QTest::qWaitFor([&] { return r.instance->inspect().associations == 0; }, wait_ms),
+                "C2 and C1's reply released");
+            require(r.script->entered.back() == "1" && r.native.attempts.empty(),
+                    "C2 cancelled; C1's reply discarded");
+            require(gate(r, p, {.close_requested = true}).action == Action::write,
+                    "No D: the echo is written");
+            require_one_notice_after_removal(r, p);
+            r.stop();
+        });
+    }
+    // P-OC61-section (1020.24): admission and write sections exclude each other.
+    void OC61_admission_then_write_check() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
+            success(ref.push(reply("M1")), "M1");
+            require(r.step(p).kind == Kind::admitted &&
+                        r.native.items == std::vector<Item>{push_item("M1")},
+                    "Admission-only step copies M1");
+            require(gate(r, p).action == Action::write, "Write after release, before D");
+            r.elapsed->now = D;
+            require(gate(r, p).action != Action::write, "The write's own section reads D");
+            r.stop();
+        });
+    }
+    // OC65 (one complete write, V040C-17), OC66 (zero bytes), OC67 (partial after the
+    // cutoff point).
+    void OC65_67_close_write_at_cutoff_data() {
+        QTest::addColumn<int>("write");
+        QTest::newRow("OC65_complete") << 0;
+        QTest::newRow("OC66_zero") << 1;
+        QTest::newRow("OC67_partial") << 2;
+    }
+    void OC65_67_close_write_at_cutoff() {
+        QFETCH(int, write);
+        scenario([&] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(c4401, 1000, std::nullopt), "requested 4401 before D");
+            success(ref.push(reply("M")), "Unsent application output");
+            r.elapsed->now = D;
+            (void)r.step(p); // IO's first turn after the latch, at D: the Close starts
+            require(gate(r, p, {.close_requested = true}).action == Action::close_only,
+                    "At D: the 4401 Close only");
+            if (write == 1)
+                require(gate(r, p, {.close_requested = true}).action == Action::close_only,
+                        "Zero bytes: the same Close, no other frame");
+            if (write == 2)
+                require(gate(r, p, {.frame_partial = true, .close_requested = true}).action ==
+                            Action::close_only,
+                        "2 bytes after the cutoff point: continue, not abort");
+            require(gate(r, p, {.close_handed_off = true}).action != Action::close_only &&
+                        r.native.attempts.empty(),
+                    "No second Close; no application byte");
+            r.stop();
+        });
+    }
+    void OC73_partial_close_at_cutoff_aborts() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(c4401, 1000, std::nullopt), "requested 4401, D");
+            (void)r.step(p); // the Close starts before D and is partly handed off
+            r.elapsed->now = D;
+            require(gate(r, p, {.frame_partial = true, .close_requested = true}).action ==
+                        Action::abort,
+                    "Partial Close at the cutoff point: abort, not continued");
+            r.stop();
+        });
+    }
+    void OC74_no_eligible_close_aborts() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "D alone, latch open");
+            r.elapsed->now = D;
+            require(gate(r, p).action == Action::abort, "Wake at D, nothing eligible: abort");
+            require_one_notice_after_removal(r, p); // C040C-3: wire outcome only
+            r.stop();
+        });
+    }
+    void OC75_close_handed_off_before_cutoff() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(c4401, 1000, std::nullopt), "requested 4401, D");
+            (void)r.step(p); // the Close is fully handed off before D
+            r.elapsed->now = D;
+            require(gate(r, p, {.close_handed_off = true}).action == Action::teardown,
+                    "(ii) over (i): native teardown, no abort");
+            r.elapsed->now = D + 100 * ms; // the peer's Close arrives
+            r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
+            const auto later = gate(r, p, {.close_handed_off = true});
+            require(later.action != Action::close_only && later.action != Action::write,
+                    "No second Close, no application byte");
+            r.stop();
+        });
+    }
+    void OC76_partial_echo_at_cutoff_aborts() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
+            r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
+            r.elapsed->now = D;
+            require(gate(r, p, {.frame_partial = true}).action == Action::abort,
+                    "Partial echo at D: abort");
+            r.stop();
+        });
+    }
+    // I1020-WAKE-4 (1020.23): a stamped wake has its own queue deadline.
+    void WAKE4_wake_queue_deadline() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.arm_wake(1000), "W at t+1000");
+            struct Gate { // owned: one accepted unit keeps C1 active until opened
+                bool open = false;
+                std::function<void()> next;
+            };
+            const auto g = std::make_shared<Gate>();
+            g->next = [w = std::weak_ptr<Gate>(g), ws = std::weak_ptr<Script>(r.script)] {
+                const auto s = ws.lock();
+                if (!s)
+                    return;
+                admitted(s->active->forward([](auto c) { return read_installation(c); },
+                                            [w, s](auto) {
+                                                s->failures.call([&] {
+                                                    const auto held = w.lock();
+                                                    if (held && !held->open)
+                                                        return held->next();
+                                                    success(s->active->finish(), "C1 ends");
+                                                });
+                                            }));
+            };
+            r.script->on['1'] = [g, e = r.elapsed](host::CommandHandle &) {
+                e->now = t + 1000 * ms; // the §1.20 tick stamps W behind C1
+                g->next();
+            };
+            r.submit_all(p, {"1"});
+            const bool stamped =
+                QTest::qWaitFor([&] { return r.instance->inspect().associations >= 2; }, wait_ms);
+            r.elapsed->now = t + 6000 * ms; // W's own queue deadline (stamp + 5000)
+            const unsigned woken = r.wakes;
+            g->open = true;
+            require(stamped, "W stamped behind active C1");
+            require(QTest::qWaitFor([&] { return r.wakes > woken; }, wait_ms),
+                    "W cancelled before entry: the missed latch wakes IO");
+            require_missed({r.step(p)}, "First turn: missed");
+            require(r.script->woke == 0, "W never entered");
+            r.stop();
+        });
+    }
+    // I1020-WAKE-4 (1020.23): a wake command may forward units.
+    void WAKE4_wake_forwards_unit() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            const auto done = std::make_shared<std::atomic<bool>>(false); // owned
+            r.script->on_wake = [done](host::CommandHandle &h, host::ConnectionRef &) {
+                admitted(h.forward([](auto c) { return read_installation(c); },
+                                   [done](auto result) {
+                                       *done = result.transaction == TransactionOutcome::committed;
+                                   }));
+            };
+            success(ref.arm_wake(1), "Wake at t+1");
+            r.elapsed->now = t + 1 * ms;
+            require(QTest::qWaitFor([&] { return r.script->woke == 1; }, wait_ms),
+                    "Wake command runs");
+            require(QTest::qWaitFor([&] { return done->load(); }, wait_ms),
+                    "Its forwarded unit commits and completes");
+            r.stop();
+        });
+    }
+};
+QTEST_GUILESS_MAIN(Api040CutoffTests)
+#include "cutoff_tests.moc"

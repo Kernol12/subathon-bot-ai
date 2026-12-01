@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# API-040 (#1020) tests PR1, PR2a and PR2b, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF), not in
+# API-040 (#1020) tests PR1 to PR3, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF), not in
 # CI. stub.cpp: inert Correction 1 definitions for the API-040 test targets only (see its header).
 # One process per row: the native profile installs once per process (as api-host).
 function(api_040_suite target source controls)
@@ -66,3 +66,17 @@ api_040_suite(server_api_040_stop stop_tests.cpp ""
     OC63_stop_before_diagnostic OC70_rearm_after_stamp OC71_stop_after_close_notice
     C040P1_1_push_without_time C040P1_2_refusal_order_pairs:mark
     C040P1_2_refusal_order_pairs:push)
+# PR3: IO cutoff at D, peer Close and native seams, plus I1020-WAKE-4. OC29 is a
+# control (a documented limitation, 1020.24).
+api_040_suite(server_api_040_cutoff cutoff_tests.cpp "OC29_check_before_cutoff"
+    OC29_check_before_cutoff OC30_next_chunk_at_cutoff
+    OC31_admitted_output_discarded_at_cutoff OC32_started_close_handed_once
+    OC33_partial_frame_aborts OC34_accepted_bytes_at_cutoff:eligible
+    OC34_accepted_bytes_at_cutoff:no-eligible OC39_only_the_close_at_cutoff
+    OC46c_io_without_time_force_closes OC53_partial_frame_beats_eligible_close
+    OC55_peer_close_latches_transport OC59_cutoff_reaches_draining_peer
+    OC60_peer_close_with_queued_command OC61_admission_then_write_check
+    OC65_67_close_write_at_cutoff:OC65_complete OC65_67_close_write_at_cutoff:OC66_zero
+    OC65_67_close_write_at_cutoff:OC67_partial OC73_partial_close_at_cutoff_aborts
+    OC74_no_eligible_close_aborts OC75_close_handed_off_before_cutoff
+    OC76_partial_echo_at_cutoff_aborts WAKE4_wake_queue_deadline WAKE4_wake_forwards_unit)
