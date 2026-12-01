@@ -11,7 +11,7 @@ function(storage_025_suite target name source)
         LABELS "storage-025;acceptance;qt;server;${ARG_LABELS}" TIMEOUT 300)
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
 endfunction()
-# PR1: writer floor, observation, retained and row-reader rows (W1-W14, W16).
+# PR1: writer floor, observation, retained and row-reader rows (W1-W4, W6-W8, W10-W16).
 storage_025_suite(server_storage_025_writer storage-025-writer writer_tests.cpp
     LABELS intentional-red)
 # C1: the C9 functional check on the runner's Qt SQLite plugin (passes before the implementation).

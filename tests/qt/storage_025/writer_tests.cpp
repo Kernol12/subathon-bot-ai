@@ -2,9 +2,11 @@
 // STORAGE-025 (#750) tests stage PR1: writer floor (C9), the observation rows
 // (750.2), and the retained and row-reader rows. Row IDs (W1...) and anchors are
 // in the PR body; "main" below means the outcome main gives today (750.7).
+#include "../support/sqlite_application_hold_fixture.hpp"
 #include "fixture.hpp"
 #include "sqlite_guard_observation.hpp"
 #include "sqlite_receipt_read.hpp"
+#include "sqlite_selected_record_read.hpp"
 #include <QTest>
 
 using namespace storage_025;
@@ -14,7 +16,6 @@ namespace d = subathon::server::detail;
 
 namespace {
 QByteArray bytes(qsizetype n, char c) { return QByteArray(n, c); }
-std::string str(qsizetype n, char c) { return std::string(size_t(n), c); }
 
 // Retained store with a configuration and a linked context; cells set per row.
 std::unique_ptr<Store> retained_store() {
@@ -146,6 +147,8 @@ class Storage025WriterTests final : public QObject {
         const auto store = retained_store();
         store->side.reset();
         const auto before = file_sha256(store->path);
+        QVERIFY(!QFile::exists(store->path + "-wal"));
+        QVERIFY(!QFile::exists(store->path + "-shm"));
         d::SqliteFloorAccess::set(d::SqliteVersion{999, 0, 0});
         SqliteWriter writer;
         QCOMPARE(writer.open(store->path), StorageError::open_failed);
@@ -326,6 +329,71 @@ class Storage025WriterTests final : public QObject {
         SqliteWriter w;
         QCOMPARE(w.open(store->path, allowance(managed_retry_allowance)), StorageError::none);
         QVERIFY(ok(managed_retry(w)));
+    }
+
+    // W15 (Over-allowance :515, C5 :381): a selected payload within the selected limits but
+    // above the remaining writer value allowance. The original SqliteWorkFailure(result_limit)
+    // escapes the selected reader unchanged, never translated to a local Failure.
+    void selectedReadOverAllowanceEscapesOriginalFailure_data() {
+        QTest::addColumn<bool>("hold");
+        QTest::addColumn<QString>("poison");
+        QTest::newRow("application-result-document")
+            << false
+            << "UPDATE subathon_app_results SET document=zeroblob(200000) WHERE "
+               "operation_scope=X'616c706861'";
+        QTest::newRow("hold-cause-observation")
+            << true
+            << "UPDATE subathon_hold_cause_observations SET document=zeroblob(200000) WHERE "
+               "hold_ref=X'685061757365'";
+    }
+    void selectedReadOverAllowanceEscapesOriginalFailure() {
+        QFETCH(bool, hold);
+        QFETCH(QString, poison);
+        QTemporaryDir dir;
+        const auto path = dir.filePath("selected.sqlite");
+        {
+            SqliteWriter setup;
+            QCOMPARE(setup.open(path, original_claim_fixture::limits()), StorageError::none);
+            const auto seeded = attempt(setup, [hold](SqliteWorkContext c) {
+                const auto s = c.begin();
+                if (hold)
+                    application_hold_fixture::Data().populate(s, "pending");
+                else
+                    original_claim_fixture::Data().populate(s);
+                s.commit();
+            });
+            QVERIFY2(ok(seeded), qPrintable(seeded.caught.text()));
+        }
+        // The selected read at a 131072 B writer allowance, ending as the work ends.
+        const auto read = [&](bool &local) {
+            SqliteWriter w;
+            auto limits = original_claim_fixture::limits(); // statement/row limits of the fixture
+            limits.result_value_bytes = 131072;
+            require(w.open(path, limits) == StorageError::none, "open selected");
+            return attempt(w, [hold, &local](SqliteWorkContext c) {
+                const auto s = c.begin();
+                local = hold ? std::holds_alternative<selected_record_read::Failure>(
+                                   selected_record_read::read_hold(s, "hPause", {}))
+                             : std::holds_alternative<selected_record_read::Failure>(
+                                   selected_record_read::read_application(s, {"alpha", "A"}, {}));
+                s.commit();
+            });
+        };
+        bool local = true;
+        const auto healthy = read(local); // Precondition: the closure fits the allowance.
+        QVERIFY2(ok(healthy) && !local, qPrintable(healthy.caught.text()));
+        // 200000 B is within value_bytes 262144 and owned_bytes 1048576 (the selected
+        // limits) and above the remaining 131072 B writer value allowance.
+        Side side(path);
+        QVERIFY(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
+                side.exec(poison));
+        const auto before = side.snapshot();
+        local = false; // Stays false when the read throws instead of returning.
+        const auto o = read(local);
+        QVERIFY2(!local, "an exceeded writer allowance is never a local Failure");
+        EXPECT(o, of(WorkError::result_limit));
+        QCOMPARE(o.result.error, WorkError::result_limit);
+        QCOMPARE(side.snapshot(), before);
     }
 
     // W14 (C10): invalid UTF-8 TEXT in a bundle BLOB column at the allowance edge
