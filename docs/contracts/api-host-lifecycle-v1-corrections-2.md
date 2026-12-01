@@ -148,12 +148,17 @@ enter. Further gaps:
 9. no fence latches `transport` at native peer-Close receipt (§1.13);
 10. no reserve pool counted across retiring peers (§1.15).
 
-**#1023 preconditions (advisor 1020.6).** #1023 owns gaps 7 and 8; API-040's
-implementation does not implement them and relies on them:
+**#1023 preconditions (advisor 1020.6, 1020.9).** #1023 owns gaps 7 and 8 and the
+seams C040C-1 and C040C-2; API-040's implementation does not implement them and
+relies on them:
 
 - N-a (gap 7): the abort of §1.9 bullet 3 and §1.17: `SO_LINGER {1,0}` on the
   retained fd on the loop thread, then the single close path.
 - N-b (gap 8): the admission-only native step of §1.14, with bounded success and
   refusal paths and every transport side effect after the section.
+- N-c (C040C-1): a native notification to the profile owner at receipt of a valid
+  peer Close, so that IO can latch `transport` at receipt (§1.13).
+- N-d (C040C-2): native pending output bounded by bytes, as native profile §4 l.149
+  already states (1048590), not by one pending application message.
 
 API-040 owns gaps 9 and 10.
