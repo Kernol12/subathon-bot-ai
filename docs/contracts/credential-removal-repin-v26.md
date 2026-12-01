@@ -1,7 +1,7 @@
 # Provider credential removal storage — correction 02 (v26 re-pin)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, contract re-pin. This file
-holds the numbered corrections D1–D14 that move [credential-removal-sql-v1.md](credential-removal-sql-v1.md)
+holds the numbered corrections D1–D20 that move [credential-removal-sql-v1.md](credential-removal-sql-v1.md)
 from revision 1 to revision 2. Revision 1 is the frozen contract stage: PR #947 at `cc809e08`,
 merged as `8c48abbf`, PR body SHA-256 `14afc3b2d41dc5db9b1c1375e19de2838b7e5e4c240acd6b147810e9e775ede6`
 (corrections M1–M13 and C1–C3). The SQL contract keeps the changed values in place, and this
@@ -57,8 +57,8 @@ the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K1
     the clock follow (R18), so revision 1's "Needs #867" is closed by #867's merge (R730-1);
   - the plan gates (`sqlite_application_plans.cpp:447–449`, `:477–479`) and the bundle gate
     (`sqlite_application_bundle_access.cpp:196–198`) (R3);
-  - `rate_sync_relation`, if #1030 has merged by binding (its §4: "a later step that keeps
-    the relation appends its own exact head"). Otherwise see OQ-3.
+  - `rate_sync_relation`, appended once RATES-016 (#1030) is on main (its §4: "a later step
+    that keeps the relation appends its own exact head"; 730.8, D20).
 
   `verified_v22`, `verified_v23`, `verified_v24` and `verified_rules007` stay exact. The step
   is additive and no existing reader reads its tables, so every gate that holds at v25 also
@@ -68,7 +68,7 @@ the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K1
   row 26 gives `catalog_mismatch` and head 27 gives `unsupported_version`. The census sentence
   now covers every `verified_*` witness and `routed_successor`. Line references are refreshed to main `28124ac0`: R2
   `sqlite_application_bundle.cpp:106` (was `:124`) and R14 `api_host.cpp:1055` (was `:1053`).
-  New rows: R17 (RULES-007 host, OQ-1) and R18 (clock follow). **Reason:** re-pin only. R730-5,
+  New rows: R17 (RULES-007 host, D15) and R18 (clock follow). **Reason:** re-pin only. R730-5,
   V730-1 and V730-2 remain carried to the tests stage.
 - **D9 — upgrade path.** The controls and the populated predecessor row (M9) start from a populated
   store at each head that a production store can hold:
@@ -108,46 +108,52 @@ the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K1
 
   The rules_007 case executables compile their own `fixture-` list (K18–K20), so their rows do
   not pin the production head.
-- **D13 — requirement conflicts.** OQ-1 to OQ-3 below. Nothing in them is resolved here.
+- **D13 — requirement conflicts.** OQ-1 to OQ-3, decided by 730.6–730.8 and applied in re-pin r2 below.
 - **D14 — review packet.** The v26 values come from `build/SESSION-016/repin/v26_probe.py`
   (see Review packet). The probe first reproduces every sealed value on main: the v23 projection
   and digest; the v24 and v25 digests and prefixes; the N = 25 limits and allowance; and E27's
   v23 recognition charge. Then it derives D3–D5.
 
 Unchanged: the DDL (`1a814bb8…6781`), M4, M5, M12, M13, C1–C3, the logical contract and
-every behaviour sentence and populated-case expectation. Still carried to the tests stage:
+every behaviour sentence and populated-case expectation, except the D19 head gate and its row (730.7). Still carried to the tests stage:
 R730-2, R730-5, V730-1, V730-2 and K730-1. Kept evidence: K730-2.
 
-## Open questions (requirement conflicts, for the advisor)
+## Re-pin r2 (730.6–730.8)
 
-- **OQ-1 — RULES-007 host `start()` at v26.** `startup_scope` (`rule_chain_host.cpp:56–58`)
-  refuses `unsupported_version` unless `verified_rules007(session)` holds **and** the RULES-007
-  step is the list's last entry. Its header says the same: "unless the head is the current
-  RULES-007 head" (`rule_chain_state.hpp:257–261`, 776.93). With v26 appended, no production
-  store passes. At head 26 `verified_rules007` is false, and at 25 the step is no longer
-  last. So `RuleChainHost::start()` would refuse every production store once #730 binds.
-  `advance()` would still hand the port only the v25 step. No CI row turns red, because every
-  rules_007 executable uses its own fixture list (K18–K20). The host is not yet composed in
-  production. Options:
-  - (A) #730 adds `verified_v26` to the `start()` gate and replaces `.last` with "the verified
-    head is the list head". That needs a numbered correction to `rule-chain-state-v1.md` §6.
-  - (B) RULES-008 (#1026) generalizes §6 step 1 first, and #730 then appends its exact head
-    there.
-  - (C) #730 binds, and `start()` refuses (fail-closed) until (A) or (B) lands.
+- **D15 — RULES-007 §6 step 1** (730.6 (A), closes OQ-1). Numbered correction [65] to
+  [rule-chain-state-v1.md](rule-chain-state-v1.md), with step 1 edited in place and the old and new text, reasons and rows
+  in [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md). `start()` step 1 holds only when the verified
+  head is in the exact set `verified_rules007 || verified_v26` **and** is the list's last entry
+  (776.93's current-head boundary). It is never written as "any later head", and each later step
+  appends its own witness ([rate-sync-codecs-v1.md:96](rate-sync-codecs-v1.md); I016A-1). The header comment at
+  `rule_chain_state.hpp:257–261` is updated in the implementation.
+- **D16 — RULES-007 `advance()`** (730.6 item 2). It reads the head first. In the set and last
+  (head 26 under v26): the guarded advance is verify-only, with no step and no write. In the set but
+  not last (head 25 under v26): `unsupported_version`, with no port call and no write. Below the set:
+  unchanged. Rows T730-4 and T730-5 are in [65].
+- **D17 — production-list rows** (730.6 item 3). T730-1 to T730-3 run `start()` against the
+  production list at heads 26 and 25 in #730's tests stage, because no rules_007 executable would
+  see the break.
+- **D18 — gate audit and packet** (730.6 items 4–5). The uncommitted
+  `build/SESSION-016/repin/gate_audit.py` scans every C++ file under `server/` with a
+  spacing-, `.`/`->`- and comment-tolerant token regex for exact-head witnesses, routed sets,
+  identity constants, head and version literals 22–30, and last-entry reads. It maps every hit to
+  a D-row, an R-row, the #943 mechanism, or a stated non-gate reason, and it fails on any unmapped
+  hit. The script and its output are in the PR body. The contract packet now binds
+  `rule-chain-state-v1.md` and `rule-chain-state-v1-corrections.md` beside the #730 files.
+- **D19 — the operation's own head gate** (730.7, closes OQ-2). Remove and reset require the
+  exact `verified_v26` set (later entries append theirs) before authority, selection or any read
+  of the new relations. Otherwise they refuse `unsupported_version`, with no mutation, no audit
+  and no receipt. This is the siblings' code: `rule_chain_host.cpp:57` and rows R1, R4–R6. It is
+  stated in the SQL contract's writer closure, with the populated row "Head without the relations".
+  Tests row T730-6: heads 22–25 under a v26 build are refused, and the store is unchanged.
+- **D20 — #1030 first** (730.8, closes OQ-3). D7's `rate_sync_relation` term is appended once
+  RATES-016 is on main. #730's tests stage starts from a main that contains #1030. If #1030 is not
+  merged by then, the question returns to the advisor.
 
-  Recommended: (A), as one more exact-set append under L5, with the RULES-007 contract
-  correction reviewed in this Tier A cycle.
-- **OQ-2 — the operation's own head gate.** Neither frozen contract says what remove or reset
-  does when the writer's verified head lacks the two relations. A v26 build recognizes and
-  opens heads 22–25 before any advance. The writer would otherwise reach a missing table,
-  which gives an untyped SQL failure. Recommended: fail closed. Both operations require the
-  exact `verified_v26` set (later entries append theirs) before authority or selection, and
-  refuse with a typed refusal and no mutation, as R2's `invalid_statement` does. The refusal
-  code goes to the advisor.
-- **OQ-3 — #1030 ordering.** If #730 binds before #1030 (RATES-016) merges, D7's
-  `rate_sync_relation` term has no set to append to. RATES-016's §4 assigns the append to "a
-  later step". Recommended: the coordinator hands the term to whichever of #730 and #1030
-  merges second, as a K17 integration item.
+| Row | Store under the v26 production list | Expected |
+| --- | --- | --- |
+| T730-6 | Heads 22, 23, 24 and 25, populated, with and without fresh authority | Remove and reset each return `unsupported_version` before authority or selection; credential rows byte-identical; no intent, audit or receipt; main-file digest and WAL unchanged |
 
 ## Review packet
 
@@ -158,3 +164,5 @@ with Python 3.14.10 and SQLite 3.54.1 on a disposable scratch file.
 | --- | --- |
 | `v26_probe.py` | `18be6ab2bb472ad0a114f4276c16254b343be42826cb076957017b71eca42c07` |
 | `probe-output.txt` | `8b641ad8d4fcd6e9ca07940c5076f34973c3c81474eef305482f278053600428` |
+| `gate_audit.py` (D18) | `40746c8f4900ba52f0c951248236f39e367748393f7ad81740805681f855a388` |
+| `audit-output.txt` (D18: 125 hits, 125 mapped) | `33df639ec74a68683ae7eb73334535576e9961a7f3b92ca7008f37d6f269af10` |

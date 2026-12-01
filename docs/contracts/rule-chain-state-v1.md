@@ -8,7 +8,7 @@ with corrections 153B, 154A and 155A and owner decision 130A; the shared success
 Contract only: no SQL, tests or code.
 
 Numbered corrections: [1]–[62] in the PR #938 description; [63] (gate G776-2) in §3.3 and §5, and [64] in §3.4, both under
-776.79–776.87.
+776.79–776.87; [65] (730.6, §6 step 1 and `advance()`) in [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md).
 
 ## 1. State owners today
 
@@ -200,7 +200,8 @@ guarantees. Existing signatures, callers and frozen assertions are unchanged. In
 ## 6. Host recovery handoff
 
 Startup finishes before any queue turn:
-1. vN is recognized (R1) and inspection reports current. Otherwise the host refuses and writes nothing.
+1. The verified head is in the exact set `verified_rules007 || verified_v26` and is the successor list's last entry
+   [65]. Otherwise the host refuses (`unsupported_version`) and writes nothing. Each later step appends its own witness.
 2. A restore marker without a clearance holds generation and outbound dispatch in every chain [29]. Intake and
    each root's first unit (its own credit) continue; children are admitted but not run (C19). Recovery review lists
    the held chains and their pending work; after clearance they run once, in committed unit order [36].

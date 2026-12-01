@@ -12,7 +12,7 @@ verification. L, A, § and E tags name #943's merged
 [successor catalog](sqlite-successor-catalog-v1.md). 776.1 is the advisor's next-free-slot rule. Plain 730.n tags are
 the 26 Nov decisions; the 29 Nov decisions are linked as
 [730.1–730.3 (29 Nov)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7260646138).
-D1–D14 are the v26 re-pin corrections in
+D1–D20 are the v26 re-pin corrections in
 [credential-removal-repin-v26.md](credential-removal-repin-v26.md) (correction 02).
 
 Re-pinned (correction 02) to protected main `28124ac0`, where #943's list holds
@@ -114,8 +114,12 @@ Retention, purge, account-erasure redaction and export are later owners.
 
 ## Writer closure and retained readback
 
-Resolve current principal, complete granular permission and trusted
-freshness first. Check bounded intent shape and compare canonical stored
+First, before authority, selection or any read of the two relations, the
+writer's verified head must be in the exact set `verified_v26` (later entries
+append theirs). Otherwise remove and reset refuse `unsupported_version` with no
+mutation, audit or receipt, as `rule_chain_host.cpp:57` and R1, R4–R6 do (D19;
+730.7). Then resolve current principal, complete granular permission and trusted
+freshness. Check bounded intent shape and compare canonical stored
 scope, action, principal, selection and confirmation exactly. The writer
 validates canonical scope decoding and redundant installation identity.
 Before selection, and so before any delete or intent write, the decoded
@@ -155,6 +159,7 @@ data. No success claimed from absence alone. No provider operation.
 | Refusal or oversized unreadable input | No credential change, no accepted intent or audit. Neither raw row nor secret data is emitted. |
 | Invalid handle closure | Wrong domain, malformed counter or missing original live handle cannot admit fresh work. An accepted receipt retains the original historical epoch for replay. |
 | Scope names another installation | With fresh authority that passes, remove and reset each refuse typed (`invalid_input`) before selection. The credential row stays byte-identical, no intent or audit row exists, and no FK failure or rollback occurs. |
+| Head without the relations (22–25 under a v26 build) | Remove and reset refuse `unsupported_version` before authority or selection, with or without fresh authority. No credential change, intent, audit or receipt; the store is unchanged (D19). |
 | Initialization failure | Prepare without process randomness refuses with no durable write or handle. |
 | Inconsistent retained receipt | Intent without matching audit or conflicting typed disposition fails closed without repair. |
 | Later retention owner removes both resolved rows | An independently prepared image without those rows and without a live handle cannot admit the old intent, even with fresh authority. No purge path is in #730. |
@@ -191,7 +196,7 @@ Values are provisional and re-derived for v26 (D3–D5, D14).
 | Recognition [L6] | Writer charge at 26: 10/187/1009 and 375/4301/401875. The caps 12/187/1322 and 634/7334/693858 are unchanged |
 | Lifecycle [§6–§8] | Nothing entry-specific. Clock exclusions, idle admission, successor fence, post-commit close and authenticated reopen are the mechanism's |
 | Witness [L5] | `credential_removal_v26_identity` and the exact `CatalogWriterAccess::verified_v26` (D6) |
-| Capability sets [L5; C4] | The entry's change appends `verified_v26` to each exact set that holds at v25: `routed_successor` (R7–R13, R18), the plan and bundle gates (R3) and `rate_sync_relation` once #1030 merges (D7). The RULES-007 host gate is OQ-1 |
+| Capability sets [L5; C4] | The entry's change appends `verified_v26` to each exact set that holds at v25: `routed_successor` (R7–R13, R18), the plan and bundle gates (R3) and `rate_sync_relation` once RATES-016 is on main (D7, D20). The RULES-007 host gate is D15 |
 
 ## Catalog readers and upgrade controls
 
@@ -214,7 +219,7 @@ reviewed table, re-checked at main `28124ac0` (D8).
 | R14 | API host start (`api_host.cpp:1055`) | v10 manifest exactly current | `operation_refused`/`unavailable`, as at v25 |
 | R15 | Credential repository: connector (`credential_storage.cpp:85–155`) and FX (`rate_credentials.cpp`) | None; exact `subathon_provider_credentials` columns | Get, put, replace and remove for A/B in both families give v25's typed results and bytes. The new relations stay empty |
 | R16 | Account sessions and permission graph over `subathon_account_installation` | None; FK parent of the intents | `insert_installation` and `replace_installation_epoch` (`sqlite_account_sessions.cpp:1056–1094`) behave as at v25 with intent and audit rows present |
-| R17 | RULES-007 host `start()` (`rule_chain_host.cpp:56–58`) | `verified_rules007` and the RULES-007 step last | Open: OQ-1 (D13) |
+| R17 | RULES-007 host `start()` (`rule_chain_host.cpp:56–58`) | `verified_rules007` and the RULES-007 step last | Exact set `verified_rules007 \|\| verified_v26` and the list's last entry ([65], D15–D17); `advance()` per D16 |
 | R18 | Clock follow `governed_checkpoint` (`sqlite_clock_follow.cpp:224–230`) | `routed_successor`; other governing heads refuse | Same result at 26 as at 25 (D7) |
 
 No other file in `server/src` or `server/dev` reads `subathon_migration_history`
@@ -252,5 +257,5 @@ census, the budget arithmetic and the scratch probe.
   [owner decision 730.4 (29 Nov)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7261089385): rebind accepted;
   installation check, logical contract kept byte-identical, mechanism criteria on #943.
 - Revision 1 frozen at `cc809e08` (PR #947, body `14afc3b2…`, merged `8c48abbf`). Revision 2
-  is the v26 re-pin (correction 02, D1–D14 and OQ-1 to OQ-3 in
+  is the v26 re-pin (correction 02, D1–D14 and re-pin r2 D15–D20 for 730.6–730.8 in
   [credential-removal-repin-v26.md](credential-removal-repin-v26.md); advisor board.9).
