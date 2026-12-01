@@ -45,7 +45,10 @@
     "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7297964776",
     "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7298244746",
     "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7298360295",
-    "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7298629454"
+    "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7298629454",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1025#issuecomment-7299495491",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1025#issuecomment-7299542176",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7299437385"
   ],
   "limitations": [
     "Scope: the contract stage of the #872 codec stage under the proof identity RATES-016 (#1017, advisor 872.28): docs/contracts/rate-sync-codecs-v1.md r8 and correction 01 in docs/contracts/rate-sync-publication-logic-v1.md, reviewed at ede4a133 on PR #1016. The codec tests and implementation stages come later and are not recorded here. Static contract review only; no build or tests ran.",
@@ -60,7 +63,8 @@
     "Red by construction, not observed on its own: X3b, X3c and X2-X5o in x_rows_round_trip behind X1's stub call; X27's own lookup behind X15's save; and, C016T-7, the refusal case of step4_basis_only_observation, whose own check (the ROB1 decode of a Basis-only observation) cannot be observed until the implementation exists, because its control builds its RSI1 through the encode_intent stub (T2).",
     "Co-firing checks recorded, not isolated: base != successor (co-firing with column agreement while the decisions CHECK(base_ref<>successor_ref) holds) and the step-4 embedded source (co-firing with the step-5 recompute), 872.42; step 1 (co-fires with step 5 and correction 01), X12p (co-fires with the resolved-list equality) and successor != \"E\" (no row; co-fires with step 1), 872.44.",
     "Correction T1 (I016T-5): sync_key_lookup takes const SqliteWorkSession & in place of section 5's private RateRows; semantics unchanged. Correction T2 (872.29, 872.45): an accepting isolation control may use added valid rows or an alternative valid document only to isolate a named refusal row, each from a shipped writer path or encoder output byte-for-byte, with one named change between control and refusal row.",
-    "Open for later stages: G872-3 (#402, writer reachability of the sync closure and head, over the fixture bytes of tests/qt/rates_016/fixture.hpp, 872.38); encoding an empty work_ref is unspecified and carried by G872-4 (#402); section 4 'a denied caller still gets denied first' is green by construction (shipped recovery authorises before the key lookup) and is a limitation for the implementation stage (872.39); C016T-5, the RSO1 observation_ref body-equals-column rule is not isolated (872.43)."
+    "Open for later stages: G872-3 (#402, writer reachability of the sync closure and head, over the fixture bytes of tests/qt/rates_016/fixture.hpp, 872.38); encoding an empty work_ref is unspecified and carried by G872-4 (#402); section 4 'a denied caller still gets denied first' is green by construction (shipped recovery authorises before the key lookup) and is a limitation for the implementation stage (872.39); C016T-5, the RSO1 observation_ref body-equals-column rule is not isolated (872.43).",
+    "Tests revision moved to the merge-of-main head 009afd90 (parents c01aa2c2 and main 930f09c9) under the 288.42 route (776.99, 872.46). The only delta in the bound paths is #1024's two default-OFF CMake blocks in tests/qt/CMakeLists.txt (SUBATHON_BUILD_APP_ACCESS_TESTS and SUBATHON_BUILD_API_037_STAGE1). The credited intended red stays as recorded at e02f2703 and was observed unchanged at 009afd90 by both re-checks (PR #1025 comments 7299495491 and 7299542176)."
   ],
   "workflow": {
     "required_stages": [
@@ -194,7 +198,7 @@
           "claude:mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0",
           "claude:t3-0226a1a3-1445a6f1cb6c5da3"
         ],
-        "revision": "e02f2703171b1d9c4a8e6aa8890347770a591485",
+        "revision": "009afd90e5bf591185b66b2fbf447bda3fb4c9c1",
         "paths": [
           "server/src/sqlite_rate_sync_codec.hpp",
           "tests/qt/CMakeLists.txt",
@@ -312,6 +316,28 @@
             "revision": "e02f2703171b1d9c4a8e6aa8890347770a591485",
             "outcome": "approved",
             "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1025#issuecomment-7298819692",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a22f56-b511-7841-8082-2808b9584f4d",
+            "revision": "009afd90e5bf591185b66b2fbf447bda3fb4c9c1",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1025#issuecomment-7299495491",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:ea7cebfa-17c4-458c-9d9f-db6f7f393a6d",
+            "revision": "009afd90e5bf591185b66b2fbf447bda3fb4c9c1",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1025#issuecomment-7299542176",
             "findings": [],
             "blocking_findings": []
           }
