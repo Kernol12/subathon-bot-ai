@@ -82,7 +82,9 @@ QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key
     require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open R15 store");
     auto a = cv::exact, b = cv::exact;
     b.subject = AccountSubject{"B"};
-    // Connector family: put A and B, replace A, then load both; one fixed nonce per seal.
+    // Connector family: put and load A and B, then replace A and load it; one fixed nonce per
+    // seal. Before any replacement or erase, the stored rows enter the trace (V730P2C-1), so a
+    // wrong first write cannot be masked by a later one.
     const auto put = [&](const CredentialScope &scope, std::string_view value, unsigned char n) {
         const std::array<native::Nonce, 1> nonce{filled(n)};
         s35::in_session(writer, [&](const auto &s) {
@@ -99,11 +101,25 @@ QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key
             t << QString("load %1 %2").arg(r.index()).arg(v ? hex(v->bytes()) : QString{});
         });
     };
+    const auto rows = [&] {
+        s35::in_session(writer, [&](const auto &s) {
+            QStringList stored;
+            for (const auto &row :
+                 s.execute({"SELECT rowid,scope,record FROM main.subathon_provider_credentials "
+                            "ORDER BY rowid",
+                            {}}))
+                stored << row[0].toString() + ":" + row[1].toByteArray().toHex() + ":" +
+                              row[2].toByteArray().toHex();
+            t << "rows " + stored.join(",");
+        });
+    };
     put(a, "s016-fake-a1", 0xb1);
+    load(a);
     put(b, "s016-fake-b1", 0xb2);
+    load(b);
+    rows();
     put(a, "s016-fake-a2", 0xb3);
     load(a);
-    load(b);
     // FX family: put fx and ox, replace fx, erase ox, each with its read-back (RATES-012 shape).
     CredentialOwner owner;
     const auto fx_change = [&](const RateCredentialChange &request, std::string_view value,
@@ -139,6 +155,7 @@ QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key
     };
     fx_change(change(Verb::put, {}, fx), v, first_draws);
     fx_change(change(Verb::put, {}, ox), app, first_draws); // the OXR app-id shape
+    rows();
     fx_change(change(Verb::put, r1, fx), w, second_draws);
     fx_change(change(Verb::erase, r1, ox), {}, {});
     s3::shutdown_writer(writer);
@@ -203,9 +220,11 @@ QStringList accounts(const s3::DisposableFile &file, bool seed) {
         // V730-1: connector intake's normal entry (sqlite_connector_intake_read.cpp:110-113).
         const auto page = connector_intake::inspect(
             s, {{"s016-I", "s016-provider", "s016-account", "s016-stream"}, {}, false, false});
+        // Every returned installation fact: ref, epoch and revision (V730P2C-2).
         return QString("read %1 %2 graph %3 %4 local %5 inspect %6 %7 %8")
             .arg(r.index())
-            .arg(f ? QString::fromStdString(f->current.session_epoch_ref + "/" + f->revision_ref)
+            .arg(f ? QString::fromStdString(f->current.installation_ref + "/" +
+                                            f->current.session_epoch_ref + "/" + f->revision_ref)
                    : QString{})
             .arg(graph.index())
             .arg(why ? int(*why) : -1)
@@ -230,7 +249,10 @@ void parity(const QString &donor, int base,
     store(donor, 25, false).copy_to(v25);
     const auto traced = run(at26, true), baseline = run(v25, false);
     QStringList failures;
-    if (baseline != expected)
+    // The stored-row snapshots are compared with v26 below (parity); the rest is pinned.
+    auto pinned = baseline;
+    pinned.removeIf([](const QString &e) { return e.startsWith("rows "); });
+    if (pinned != expected)
         failures << "v25 outcomes are not the expected ones: " + baseline.join(", ");
     if (traced != baseline)
         failures << "typed results differ: " + traced.join(", ") + " vs " + baseline.join(", ");
@@ -248,13 +270,16 @@ void parity(const QString &donor, int base,
 }
 
 // The absolute outcomes (T730P2C-3), from the fixture literals: every connector put staged and
-// the loads return A's replacement and B; FX puts staged and committed at r1, r1 and r2, the erase
-// staged and committed, then read missing; R16 staged, collision, staged, epoch-2/rev-2, the graph
-// `missing`, local true, and intake's inspect `selected` with no entry.
+// each load returns the value just put (A's first value before its replacement); FX puts staged and
+// committed at r1, r1 and r2, the erase staged and committed, then read missing; R16 staged,
+// collision, staged, s016-I/epoch-2/rev-2, the graph `missing`, local true, and intake's inspect
+// `selected` with no entry.
 QStringList expected_credentials() {
-    QStringList t{"put 0", "put 0", "put 0",
-                  "load 0 " + QString::fromLatin1(QByteArray("s016-fake-a2").toHex()),
-                  "load 0 " + QString::fromLatin1(QByteArray("s016-fake-b1").toHex())};
+    const auto loaded = [](const char *value) {
+        return "load 0 " + QString::fromLatin1(QByteArray(value).toHex());
+    };
+    QStringList t{"put 0", loaded("s016-fake-a1"), "put 0", loaded("s016-fake-b1"),
+                  "put 0", loaded("s016-fake-a2")};
     const auto fx = [&](Result staged, const QString &revision, Result read, const QString &seen) {
         t << QString("admit %1").arg(int(Result::admitted))
           << QString("stage %1 %2 finish %3")
@@ -273,7 +298,7 @@ QStringList expected_accounts() {
     return {QString("insert %1").arg(int(LifecycleWriteResult::staged)),
             QString("again %1").arg(int(LifecycleWriteResult::collision)),
             QString("replace %1").arg(int(LifecycleWriteResult::staged)),
-            QString("read 0 s016-epoch-2/s016-rev-2 graph 1 %1 local 1 inspect %2 0 0")
+            QString("read 0 s016-I/s016-epoch-2/s016-rev-2 graph 1 %1 local 1 inspect %2 0 0")
                 .arg(int(PermissionGraphFailure::missing))
                 .arg(int(connector_intake::SelectionStatus::selected))};
 }
