@@ -144,12 +144,12 @@ Consumer mapping: denied -> ApplicationAccessDenied; missing/unavailable refusal
 ApplicationAccessUnknown (403). invalid_data is a known-semantic failure
 requiring existing whole-unit failure handling, never a convenient unknown/deny.
 stale/collision are mutation-only, never valid successful resolve alternatives.
-**Correction 1 (API-037, #996; 996.2/996.3/996.7; 158.7).** Revision 3's resource
-refusal → Unknown contradicted reference-http-v1 phase 6 and http-api-v1 §4.1 l.138
-(inability ⇒ 503). Inability never permits: a resource_limit result becomes
-ReferenceExecutionFailure(resource_limit); a thrown ReferenceAuthorityInputFailure
-(resource_limit), permission input_limit/result_limit/allocation_failure,
-ReferenceInputFailure input_limit/result_limit and ApplicationServiceInputFailure
+**Correction 1 (API-037, #996; 996.2/996.3/996.6/996.7/996.8; 158.7).** Revision 3's
+resource refusal → Unknown contradicted reference-http-v1 phase 6 and http-api-v1
+§4.1 l.138 (inability ⇒ 503). Inability never permits: a resource_limit result
+becomes ReferenceExecutionFailure(resource_limit); a thrown
+ReferenceAuthorityInputFailure(resource_limit), permission and ReferenceInputFailure
+input_limit/result_limit/allocation_failure and ApplicationServiceInputFailure
 collection_limit/owned_byte_limit/result_limit escape unchanged; the service rolls
 back with no response (503). No data or HTTP route changes (158.8). At the access
 step, unavailable rule evaluation and missing retained documents stay unknown
