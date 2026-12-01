@@ -379,9 +379,11 @@ void delivery_class_row(int base, bool refused) {
 }
 // R10 delivery start fence (delivery_jobs.cpp:202): the stopped queued application job's dispatch
 // is refused by the fence and starts nothing (readers_tests.cpp:1019-1022). With `refused`
-// (routing off) the dispatch does not change the job and starts nothing.
+// (routing off) the dispatch does not change the job and starts nothing. Either way the stopped
+// main file and WAL are unchanged (C730P2B-1; credential-removal-sql-v1.md:203).
 void delivery_fence_row(int base, bool refused) {
     const auto file = copy_of(delivery_store(true, base));
+    const auto before = file->seal();
     SqliteWriter writer;
     require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
             "Open the stopped delivery store");
@@ -395,6 +397,7 @@ void delivery_fence_row(int base, bool refused) {
     else
         require(result.result && result.result->disposition == DeliveryDisposition::refused,
                 "The start fence refuses the stopped application job");
+    require(file->seal() == before, "The refused dispatch leaves the stopped file unchanged");
 }
 } // namespace
 
