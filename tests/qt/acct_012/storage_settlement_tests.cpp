@@ -155,18 +155,19 @@ class Acct012StorageSettlementTests final : public QObject {
     void t1BundleContributionSnapshot_data() {
         QTest::addColumn<int>("vector");
         QTest::newRow("V1") << 0;
+        QTest::newRow("V3") << 2; // present decision, empty refs: kept, not absent (C1046-K-W)
         QTest::newRow("V5-ref") << 4;
     }
 
-    // T1 (intended red): the refund bundle's intent and contribution snapshot. Both inputs are
+    // T1 (intended red): the refund bundle's intent and contribution snapshot. Each input is
     // refundable once applied (paraphrase of eligibility Correction 1 l.133–139: applied clear
-    // inputs, and V1 admitted under accept_provider_settlement).
+    // inputs, V1 admitted by policy, V3 by its scoped decision).
     void t1BundleContributionSnapshot() {
         QFETCH(int, vector);
         check([&] {
             File f;
-            const auto v = vector == 0 ? acct_012::vectors()[0]
-                                       : acct_012::with_policy_ref(acct_012::vectors()[4], "sp-5");
+            const auto v = vector == 4 ? acct_012::with_policy_ref(acct_012::vectors()[4], "sp-5")
+                                       : acct_012::vectors()[size_t(vector)];
             std::optional<core::ContributionState> current;
             f.write([&](const auto &s) {
                 const auto inputs = SqliteApplicationBundleStore(s).read_inputs(

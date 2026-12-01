@@ -227,34 +227,42 @@ class Acct012CodecSettlementTests final : public QObject {
         });
     }
 
-    // Controls: the wire refuses empty evidence decision references and policy_ref.
-    void wireRefusesEmptyEvidenceReferencesControl() {
-        check([] {
-            auto c = legacy_default(core::SettlementGate::clear);
-            c.evidence_admission.review_decision = core::EvidenceReviewDecision{
-                core::EvidenceReviewChoice::accept_labelled_report, "", ""};
-            require(wire_refuses(command(c)), "Empty evidence decision references are refused");
-            c = legacy_default(core::SettlementGate::clear);
-            c.evidence_admission.policy_ref.clear();
-            require(wire_refuses(command(c)), "An empty evidence policy_ref is refused");
-        });
+    void wireRefusesEmptyReferences_data() {
+        QTest::addColumn<bool>("settlement");
+        QTest::addColumn<QByteArray>("decision");
+        QTest::addColumn<QByteArray>("actor");
+        for (const bool settlement : {false, true}) {
+            const QByteArray side = settlement ? "settlement-" : "evidence-control-";
+            QTest::newRow(side + "both-empty") << settlement << QByteArray() << QByteArray();
+            QTest::newRow(side + "decision-empty") << settlement << QByteArray() << QByteArray("a");
+            QTest::newRow(side + "actor-empty") << settlement << QByteArray("d") << QByteArray();
+            QTest::newRow(side + "policy-empty") << settlement << QByteArray("d") << QByteArray("a");
+        }
     }
 
-    // V3 on the wire (intended red): refused as the evidence decision is (C1046-K-W). The
-    // non-empty policy_ref leaves the empty decision references as the only cause.
-    void wireRefusesV3EmptyDecisionReferences() {
-        check([] {
-            const auto v3 = acct_012::with_policy_ref(acct_012::vectors()[2], "sp-3");
-            require(wire_refuses(command(conditions(v3))),
-                    "Empty settlement decision references are refused");
-        });
-    }
-
-    // V5 on the wire (intended red): an empty policy_ref under record_only (C1046-K-W).
-    void wireRefusesV5EmptyPolicyRef() {
-        check([] {
-            require(wire_refuses(command(conditions(acct_012::vectors()[4]))),
-                    "An empty settlement policy_ref under record_only is refused");
+    // Evidence rows are controls (Encode::ref requires each reference non-empty). Settlement
+    // rows (intended red) are refused alike (C1046-K-W): both-empty is V3 with policy_ref sp-3,
+    // so only the decision references can refuse it; policy-empty is V5 (record_only).
+    void wireRefusesEmptyReferences() {
+        QFETCH(bool, settlement);
+        QFETCH(QByteArray, decision);
+        QFETCH(QByteArray, actor);
+        check([&] {
+            const bool policy = QByteArray(QTest::currentDataTag()).endsWith("policy-empty");
+            auto c = conditions(acct_012::with_policy_ref(
+                acct_012::vectors()[policy ? 4 : 2], policy ? "" : "sp-3"));
+            if (!settlement) {
+                c.settlement_admission = {};
+                c.evidence_admission.review_decision = core::EvidenceReviewDecision{
+                    core::EvidenceReviewChoice::accept_labelled_report, decision.toStdString(),
+                    actor.toStdString()};
+                if (policy)
+                    c.evidence_admission.policy_ref.clear();
+            } else if (!policy) {
+                c.settlement_admission.review_decision->decision_ref = decision.toStdString();
+                c.settlement_admission.review_decision->actor_ref = actor.toStdString();
+            }
+            require(wire_refuses(command(c)), "The empty reference is refused on the wire");
         });
     }
 
@@ -305,6 +313,11 @@ class Acct012CodecSettlementTests final : public QObject {
             const auto decoded = review::parse_outcome(review::outcome_doc(outcome(blockers)));
             require(decoded.outcome.facts && decoded.outcome.facts->blockers == blockers,
                     "Journal codec round-trips settlement_review_required");
+            require(review::outcome_doc(outcome(blockers)) == QByteArray::fromHex( // main 004e76aa
+                        "53524f31050000000a6465636973696f6e2d3100000006706c616e2d31000000000000"
+                        "00010000000000000001000000066c6976652d31000000000000000100000000000000"
+                        "0200000000010900000000000000000000"),
+                    "Journal bytes stay append-only: settlement_review_required keeps tag 9");
         });
     }
 };

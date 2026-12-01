@@ -2,7 +2,6 @@
 // ACCT-012 (#1046) PR2, I1046-C1: the modifier-capture reference budget charges settlement
 // references "exactly as the evidence admission fields" (Correction 1, C1046-K-W).
 #include "../modifier_005/fixture.hpp"
-#include "settlement_vectors.hpp"
 
 namespace {
 using namespace modifier_005_fixture;
@@ -62,6 +61,26 @@ struct Override {
 };
 
 const std::string over_reference(limits.reference_bytes + 1, 'r');
+
+// One reference change on the evidence admission (controls) or the settlement admission.
+// request_input charges evidence references with refs(): an over-bound reference is
+// resource_limit, and each empty decision reference alone is invalid (required = true).
+enum Case { policy_over, decision_over, both_empty, decision_empty, actor_empty };
+void change(core::ContributionConditions &c, bool settlement, int k) {
+    const std::string decision = k == decision_over                       ? over_reference
+                                 : k == both_empty || k == decision_empty ? ""
+                                                                          : "decision";
+    const std::string actor = k == both_empty || k == actor_empty ? "" : "actor";
+    auto &policy = settlement ? c.settlement_admission.policy_ref : c.evidence_admission.policy_ref;
+    if (k == policy_over)
+        policy = over_reference;
+    else if (settlement)
+        c.settlement_admission.review_decision = core::SettlementReviewDecision{
+            core::SettlementReviewChoice::accept_labelled_completion, decision, actor};
+    else
+        c.evidence_admission.review_decision = core::EvidenceReviewDecision{
+            core::EvidenceReviewChoice::accept_labelled_report, decision, actor};
+}
 } // namespace
 
 class Acct012ModifierBudgetSettlementTests final : public QObject {
@@ -69,69 +88,34 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
-    // Control: the same bound already refuses an over-long evidence policy_ref.
-    void evidencePolicyRefOverBoundIsRefused() {
-        scenario([] {
-            Override x;
-            auto next = x.candidate();
-            next.captured.contribution_state.conditions.evidence_admission.policy_ref =
-                over_reference;
-            require(x.retain(next) == Failure::resource_limit,
-                    "Evidence policy_ref over reference_bytes is refused");
-        });
+    void referenceBudget_data() {
+        QTest::addColumn<bool>("settlement");
+        QTest::addColumn<int>("change");
+        QTest::addColumn<int>("expected");
+        const auto limit = int(Failure::resource_limit), invalid = int(Failure::invalid);
+        for (const bool settlement : {false, true}) {
+            const QByteArray side = settlement ? "settlement-" : "evidence-control-";
+            QTest::newRow(side + "policy-over") << settlement << int(policy_over) << limit;
+            QTest::newRow(side + "decision-over") << settlement << int(decision_over) << limit;
+            QTest::newRow(side + "both-empty") << settlement << int(both_empty) << invalid;
+            QTest::newRow(side + "decision-empty") << settlement << int(decision_empty) << invalid;
+            QTest::newRow(side + "actor-empty") << settlement << int(actor_empty) << invalid;
+        }
     }
 
-    // I1046-C1 (intended red): the settlement policy_ref is charged by the same bound.
-    void settlementPolicyRefOverBoundIsRefused() {
-        scenario([] {
+    // Evidence rows are controls. Settlement rows (intended red) are charged and refused exactly
+    // as the evidence ones (Correction 1 "exactly as the evidence admission fields"; I1046-C1;
+    // C1046-K-W for the empty decision references, V3 is both-empty).
+    void referenceBudget() {
+        QFETCH(bool, settlement);
+        QFETCH(int, change);
+        QFETCH(int, expected);
+        scenario([&] {
             Override x;
             auto next = x.candidate();
-            next.captured.contribution_state.conditions.settlement_admission.policy_ref =
-                over_reference;
-            require(x.retain(next) == Failure::resource_limit,
-                    "Settlement policy_ref over reference_bytes is refused");
-        });
-    }
-
-    // T1046P2A-3 (intended red): the settlement decision_ref is charged by the same bound as
-    // the evidence decision_ref (request_input: refs({decision_ref, actor_ref})).
-    void settlementDecisionRefOverBoundIsRefused() {
-        scenario([] {
-            Override x;
-            auto next = x.candidate();
-            next.captured.contribution_state.conditions.settlement_admission.review_decision =
-                core::SettlementReviewDecision{core::SettlementReviewChoice::await_settlement,
-                                               over_reference, "actor"};
-            require(x.retain(next) == Failure::resource_limit,
-                    "Settlement decision_ref over reference_bytes is refused");
-        });
-    }
-
-    // Control: the budget requires non-empty evidence decision references
-    // (modifier_capture.cpp request_input: refs({decision_ref, actor_ref}) is required).
-    void evidenceDecisionWithEmptyReferencesIsRefused() {
-        scenario([] {
-            Override x;
-            auto next = x.candidate();
-            next.captured.contribution_state.conditions.evidence_admission.review_decision =
-                core::EvidenceReviewDecision{core::EvidenceReviewChoice::accept_labelled_report,
-                                             "", ""};
-            require(x.retain(next) == Failure::invalid,
-                    "Empty evidence decision references are refused as invalid");
-        });
-    }
-
-    // V3 on the budget (intended red): a settlement decision with empty references is refused
-    // as the evidence decision is (C1046-K-W; mirrors the control above). Only V3's decision is
-    // set, so the refusal cannot come from another field.
-    void settlementDecisionWithEmptyReferencesIsRefused() {
-        scenario([] {
-            Override x;
-            auto next = x.candidate();
-            next.captured.contribution_state.conditions.settlement_admission.review_decision =
-                acct_012::vectors()[2].admission.review_decision;
-            require(x.retain(next) == Failure::invalid,
-                    "Empty settlement decision references are refused as invalid");
+            ::change(next.captured.contribution_state.conditions, settlement, change);
+            require(x.retain(next) == Failure(expected),
+                    "The reference is charged and refused as the evidence equivalent is");
         });
     }
 };
