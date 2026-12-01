@@ -17,7 +17,7 @@ struct SettlementVector {
     const char *name;
     core::SettlementGate gate;
     core::SettlementAdmission admission;
-    bool empty_refs; // the review wire refuses empty references (see PR body, K-W)
+    bool empty_refs; // carriers that refuse empty evidence references refuse these (C1046-K-W)
 };
 
 inline core::SettlementReviewDecision decision(SettlementReviewChoice choice, const char *ref,

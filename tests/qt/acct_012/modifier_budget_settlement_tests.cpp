@@ -6,6 +6,7 @@
 // ModifierStackLimits::reference_bytes. A settlement policy_ref one byte over that bound is
 // refused as resource_limit, like an evidence policy_ref of the same size.
 #include "../modifier_005/fixture.hpp"
+#include "settlement_vectors.hpp"
 
 namespace {
 using namespace modifier_005_fixture;
@@ -93,6 +94,34 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
                 over_reference;
             require(x.retain(next) == Failure::resource_limit,
                     "Settlement policy_ref over reference_bytes is refused");
+        });
+    }
+
+    // Control: the budget requires non-empty evidence decision references
+    // (modifier_capture.cpp request_input: refs({decision_ref, actor_ref}) is required).
+    void evidenceDecisionWithEmptyReferencesIsRefused() {
+        scenario([] {
+            Override x;
+            auto next = x.candidate();
+            next.captured.contribution_state.conditions.evidence_admission.review_decision =
+                core::EvidenceReviewDecision{core::EvidenceReviewChoice::accept_labelled_report,
+                                             "", ""};
+            require(x.retain(next) == Failure::invalid,
+                    "Empty evidence decision references are refused as invalid");
+        });
+    }
+
+    // V3 on the budget (intended red): a settlement decision with empty references is refused
+    // as the evidence decision is (C1046-K-W; mirrors the control above). Only V3's decision is
+    // set, so the refusal cannot come from another field.
+    void settlementDecisionWithEmptyReferencesIsRefused() {
+        scenario([] {
+            Override x;
+            auto next = x.candidate();
+            next.captured.contribution_state.conditions.settlement_admission.review_decision =
+                acct_012::vectors()[2].admission.review_decision;
+            require(x.retain(next) == Failure::invalid,
+                    "Empty settlement decision references are refused as invalid");
         });
     }
 };

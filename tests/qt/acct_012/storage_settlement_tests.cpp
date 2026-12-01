@@ -78,6 +78,8 @@ class Acct012StorageSettlementTests final : public QObject {
     }
 
     // T1 (intended red): current contribution state and support conditions (Correction 1).
+    // V3 round-trips its empty decision references and empty policy_ref (C1046-K-W): it mirrors
+    // the evidence row SC08, sqlite_contributions_tests.cpp:568–572.
     void t1SqlCurrentStateAndSupportConditions() {
         QFETCH(int, vector);
         check([&] {
@@ -105,8 +107,32 @@ class Acct012StorageSettlementTests final : public QObject {
 
     void t1RetainedPlanRevision_data() { t1SqlCurrentStateAndSupportConditions_data(); }
 
+    // Control: empty evidence references survive the plan store; V3 mirrors it (C1046-K-W).
+    void planEvidenceEmptyReferencesControl() {
+        check([] {
+            File f;
+            auto observed = observe(f, acct_012::vectors()[0]);
+            auto &evidence = observed.state.conditions.evidence_admission;
+            evidence.policy_ref.clear();
+            evidence.review_decision = core::EvidenceReviewDecision{
+                core::EvidenceReviewChoice::accept_labelled_report, "", ""};
+            std::optional<core::ApplicationPlan> plan;
+            f.write([&](const auto &s) {
+                File::retain_plan(
+                    s, {"acct012-evidence-plan", 1},
+                    File::valued_capture(observed.receipt, observed.cid, observed.state,
+                                         {request(Unit::milliseconds, 1000, "main")}));
+                plan = SqliteApplicationPlanStore(s).find("acct012-evidence-plan");
+            });
+            require(plan && plan->revisions[0].captured.contribution_state.conditions
+                                    .evidence_admission == evidence,
+                    "Plan revision keeps empty evidence references");
+        });
+    }
+
     // T1 (intended red): the retained plan revision's contribution state (Correction 1:
-    // writer sqlite_application_plans.cpp, reader sqlite_plan_reader_p.hpp).
+    // writer sqlite_application_plans.cpp, reader sqlite_plan_reader_p.hpp). V3 mirrors the
+    // control above.
     void t1RetainedPlanRevision() {
         QFETCH(int, vector);
         check([&] {
