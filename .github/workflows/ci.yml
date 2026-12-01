@@ -443,7 +443,7 @@ jobs:
       - name: Configure reviewed SQL suites
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
-          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006"
+          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006;app-access"
           -DSUBATHON_BUILD_REFERENCE_INTAKE_BASELINE=ON
           -DSUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE=ON
           -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON
@@ -865,6 +865,28 @@ jobs:
                   raise SystemExit("Reference intake must pass every reviewed invocation and both hooks")
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit("Unexpected Qt warning in reference intake acceptance")
+          PYTHON
+      - name: Run application access inability acceptance
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^app-access$'
+          --no-tests=error --verbose --test-output-size-passed 1048576
+          --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/app-access-results.xml"
+      - name: Verify application access inability results without skips
+        run: |
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+          # API-037 (#996): 12 data rows, the E6 guard and both hooks; 2 disclosure rows and both hooks.
+          expected = {"app-access.suite": 15, "app-access-disclosure.suite": 4}
+          cases = ET.parse("build/sqlite-reference-capture-debug/app-access-results.xml").getroot().findall("testcase")
+          if len(cases) != 2 or {c.get("name") for c in cases} != set(expected):
+              raise SystemExit("Missing unfiltered application access runtime results")
+          for case in cases:
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit("Application access acceptance failed or skipped")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", case.findtext("system-out", ""), re.MULTILINE)
+              if totals != [(str(expected[case.get("name")]), "0", "0", "0")]:
+                  raise SystemExit("Application access must pass every reviewed invocation and both hooks")
           PYTHON
       - name: Run reviewed installation-epoch acceptance
         run: >-

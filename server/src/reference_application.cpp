@@ -104,14 +104,18 @@ ReferenceRuleResolution evaluate_reference_rule(const ReferenceArrivalCapture &a
 }
 namespace {
 using AuthorityFailure = ReferenceAuthorityFailure;
+// Maps a returned source refusal (reference-authority-v1 Correction 1). Denial and
+// unknown permission are access decisions; resource_limit is inability (503) and
+// leaves the check as ReferenceExecutionFailure(resource_limit), never Unknown.
 AccessDecision authority_failure(AuthorityFailure f) {
     switch (f) {
     case AuthorityFailure::denied:
         return ApplicationAccessDenied{};
     case AuthorityFailure::missing:
     case AuthorityFailure::unavailable:
-    case AuthorityFailure::resource_limit:
         return ApplicationAccessUnknown{};
+    case AuthorityFailure::resource_limit:
+        throw ReferenceExecutionFailure(AuthorityFailure::resource_limit);
     default:
         corrupt();
     }
@@ -555,25 +559,31 @@ AccessDecision check_reference_execution(const ApplicationReferenceReadView &vie
                                          const ReferenceAuthorityLimits &al) {
     valid_limits(l);      // Caller options retain the declared input-error boundary.
     authority_limits(al); // Preserve caller errors; only source failures translate below.
+    // Correction 1: every inability (input/result/allocation limit, resource refusal)
+    // escapes unchanged as its original failure, so the service rolls back (503).
+    // Of the effective-permission failures, only facts_unavailable stays unknown
+    // permission (403); the other Unknown cases stay as they are. Nothing permits.
     try {
         return execute(view, c, configs, authority, l, al);
     } catch (const ReferenceInputFailure &e) {
         switch (e.code()) {
         case Error::input_limit:
         case Error::result_limit:
-            return ApplicationAccessUnknown{};
         case Error::allocation_failure:
             throw;
         default:
             corrupt();
         }
     } catch (const ReferenceAuthorityInputFailure &e) {
+        if (e.code() == AuthorityFailure::resource_limit)
+            throw;
         return authority_failure(e.code());
     } catch (const EffectivePermissionFailure &e) {
         switch (e.code()) {
         case EffectivePermissionError::input_limit:
         case EffectivePermissionError::result_limit:
         case EffectivePermissionError::allocation_failure:
+            throw;
         case EffectivePermissionError::facts_unavailable:
             return ApplicationAccessUnknown{};
         default:
@@ -584,7 +594,7 @@ AccessDecision check_reference_execution(const ApplicationReferenceReadView &vie
         case ApplicationServiceInputError::collection_limit:
         case ApplicationServiceInputError::owned_byte_limit:
         case ApplicationServiceInputError::result_limit:
-            return ApplicationAccessUnknown{};
+            throw;
         default:
             corrupt();
         }

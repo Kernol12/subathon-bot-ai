@@ -38,7 +38,6 @@ void semantic_failure(Ports &p, Store &d, OriginalApplicationCommand c = command
     require(p.policies == 0 && p.clocks == 0 && p.disclosures == 0,
             "No protected policy/clock/disclosure after failure");
 }
-#ifdef SUBATHON_API_037_INABILITY
 // API-037 Correction 1 (996.3): a consumer input/result limit is inability. It
 // leaves the check as its original ReferenceInputFailure, never a decision, and
 // the service rolls the attempt back with no response (503).
@@ -56,7 +55,6 @@ bool input_inability(const Ports &p, const ApplicationServiceCompletion &complet
     return limit && !p.decision && completion.transaction == TransactionOutcome::rolled_back &&
            completion.work_error == WorkError::work_exception && !completion.response;
 }
-#endif
 void initial_state(Store &d) {
     d.work([&](const auto &s) {
         ApplicationStateSnapshot head{
@@ -610,7 +608,6 @@ class ReferenceRuleAuthorityTests final : public QObject {
                 Store d;
                 Ports p;
                 p.source.refuse = f;
-#ifdef SUBATHON_API_037_INABILITY
                 if (f == ReferenceAuthorityFailure::resource_limit) {
                     // API-037 Correction 1 (996.2): resource refusal is inability
                     // (503), never Unknown; the service rolls back with no response.
@@ -637,14 +634,6 @@ class ReferenceRuleAuthorityTests final : public QObject {
                                  : std::holds_alternative<ApplicationAccessUnknown>(*p.decision)),
                         "Exact nonallow mapping");
                 }
-#else
-                p.attempt(d);
-                require(p.decision &&
-                            (f == ReferenceAuthorityFailure::denied
-                                 ? std::holds_alternative<ApplicationAccessDenied>(*p.decision)
-                                 : std::holds_alternative<ApplicationAccessUnknown>(*p.decision)),
-                        "Exact nonallow mapping");
-#endif
                 require(p.policies == 0 && p.clocks == 0 && p.disclosures == 0,
                         "No protected continuation");
             }
@@ -717,19 +706,11 @@ class ReferenceRuleAuthorityTests final : public QObject {
             p.source.corrupt_facts = [](auto &f) {
                 f.permission_input.policy.entries[0].source = std::string(4097, 'x');
             };
-#ifdef SUBATHON_API_037_INABILITY
             // Complete raw authority result per-field preflight is a resource inability
             // (API-037 Correction 1, 996.5), not a tiny requested tuple bypass or
             // allocation clone.
             require(input_inability(p, p.attempt(d, command(), false)),
                     "Oversized source result fails closed");
-#else
-            // Complete raw authority result per-field preflight is a semantic resource
-            // refusal (Unknown), not a tiny requested tuple bypass or allocation clone.
-            p.attempt(d);
-            require(p.decision && std::holds_alternative<ApplicationAccessUnknown>(*p.decision),
-                    "Oversized source result fails closed");
-#endif
         });
     }
     void actualAuthorityWholeResultLimitsAndCapturedVersionAreEnforced() {
@@ -745,23 +726,12 @@ class ReferenceRuleAuthorityTests final : public QObject {
             p.attempt(d);
             allowed(p);
             p.authority_limits.result_bytes = 2439;
-#ifdef SUBATHON_API_037_INABILITY
             require(input_inability(p, p.attempt(d, command(), false)),
                     "One-less whole result byte limit");
             p.authority_limits.result_bytes = 2440;
             p.authority_limits.result_items = 130;
             require(input_inability(p, p.attempt(d, command(), false)),
                     "One-less whole result item limit");
-#else
-            p.attempt(d);
-            require(p.decision && std::holds_alternative<ApplicationAccessUnknown>(*p.decision),
-                    "One-less whole result byte limit");
-            p.authority_limits.result_bytes = 2440;
-            p.authority_limits.result_items = 130;
-            p.attempt(d);
-            require(p.decision && std::holds_alternative<ApplicationAccessUnknown>(*p.decision),
-                    "One-less whole result item limit");
-#endif
             p.authority_limits = {};
             auto r2 = configuration_facts();
             r2.configuration_ref = r2.projection.configuration_ref = "C2";
@@ -1053,7 +1023,6 @@ class ReferenceRuleAuthorityTests final : public QObject {
             p.adapter_limits.value_owned_bytes = value_bytes;
             p.adapter_limits.document_bytes = document_bytes;
             p.adapter_limits.reference_bytes = reference_bytes;
-#ifdef SUBATHON_API_037_INABILITY
             const auto completion = p.attempt(d, c, permit);
             if (permit) {
                 allowed(p);
@@ -1064,20 +1033,6 @@ class ReferenceRuleAuthorityTests final : public QObject {
                             p.source.calls == 0 && !p.source.observed,
                         "Temporary envelope overage is inability before source callbacks");
             }
-#else
-            p.attempt(d, c);
-            if (permit) {
-                allowed(p);
-                require(p.source.calls == 1 && p.config.loaded == std::vector<std::string>{"C"},
-                        "Exact-fit envelope reaches actual fresh current authority");
-            } else {
-                require(p.decision &&
-                            std::holds_alternative<ApplicationAccessUnknown>(*p.decision) &&
-                            !p.witness && p.config.loaded.empty() && p.source.calls == 0 &&
-                            !p.source.observed,
-                        "Temporary envelope overage refuses Unknown before source callbacks");
-            }
-#endif
             require(p.policies == 0 && p.clocks == 0 && p.disclosures == 0,
                     "No protected continuation in this consumer-only fixture");
         });
