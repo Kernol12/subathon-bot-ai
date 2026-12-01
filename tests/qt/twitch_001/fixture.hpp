@@ -6,6 +6,7 @@
 #include <QUrlQuery>
 #include <QtTest>
 #include <deque>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -19,6 +20,15 @@ using Bytes = std::vector<unsigned char>;
 
 inline Bytes bytes_of(std::string_view text) { return {text.begin(), text.end()}; }
 inline Bytes bytes_of(std::span<const unsigned char> view) { return {view.begin(), view.end()}; }
+inline std::string text_of(std::span<const unsigned char> view) {
+    return {view.begin(), view.end()};
+}
+// Contract hex literals; spaces are layout separators (fromHex skips them).
+inline Bytes from_hex(std::string_view hex) {
+    return bytes_of(
+        QByteArray::fromHex(QByteArray(hex.data(), qsizetype(hex.size()))).toStdString());
+}
+
 // Independent TWA1 builder written from the records contract's layout table: magic `TWA`,
 // version 01, kind, then the fields as unsigned big-endian integers and s16 strings.
 struct Twa1 {
@@ -41,6 +51,22 @@ struct Twa1 {
 };
 inline Bytes application_bytes(std::string_view client_id, std::string_view secret) {
     return Twa1{}.u8(0x01).u8(0x01).s16(client_id).s16(secret).out;
+}
+struct GrantFields {
+    unsigned role = 1, state = 2, reason = 0;
+    std::uint64_t generation = 1;
+    std::string client_id, user_id, login, access, refresh;
+    std::uint64_t expires = 0;
+    std::vector<std::string> scopes;
+};
+inline Bytes grant_bytes(const GrantFields &g) {
+    Twa1 b;
+    b.u8(0x03).u8(g.role).u8(g.state).u8(g.reason).u64(g.generation);
+    b.s16(g.client_id).s16(g.user_id).s16(g.login).s16(g.access).s16(g.refresh).u64(g.expires);
+    b.u16(static_cast<unsigned>(g.scopes.size()));
+    for (const auto &scope : g.scopes)
+        b.s16(scope);
+    return b.out;
 }
 
 // application/x-www-form-urlencoded decoding; accepts both `+` and `%20` for a space.
@@ -167,11 +193,23 @@ struct FakeStore final : GrantStore {
     FakeAuthority &authority;
     std::map<Slot, Bytes> values;
     std::vector<Staged> staged;
+    // A scripted result is returned as given, without the guard or authority check; `lands`
+    // applies the writes anyway (a terminal unit whose COMMIT landed).
+    struct Scripted {
+        StageResult result;
+        bool lands = false;
+    };
+    std::deque<Scripted> stage_script;
+    // Runs when a unit is entered, before its guard and in-unit authority checks (ex. 4: the
+    // freshness lapses after every pre-check, however many the service makes).
+    std::function<void()> on_unit_entry;
     int loads = 0;
     // C333-STAGE row: a committed unit whose outcome carries no decision.
     bool drop_decision = false;
     StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
                        const std::optional<UnitAuthority> &unit) override {
+        if (on_unit_entry)
+            on_unit_entry();
         Staged s;
         for (const auto &g : guards)
             s.guards.emplace_back(g.slot, g.bytes ? std::optional<Bytes>(bytes_of(*g.bytes))
@@ -179,6 +217,16 @@ struct FakeStore final : GrantStore {
         for (const auto &w : writes)
             s.writes.emplace_back(w.slot, bytes_of(w.bytes));
         s.authority = unit;
+        if (!stage_script.empty()) {
+            auto next = stage_script.front();
+            stage_script.pop_front();
+            s.outcome.result = next.result;
+            if (next.lands)
+                for (const auto &[slot, bytes] : s.writes)
+                    values[slot] = bytes;
+            staged.push_back(s);
+            return {s.outcome.result, std::nullopt};
+        }
         s.outcome.result = StageResult::committed;
         for (const auto &[slot, guard] : s.guards) {
             auto it = values.find(slot);

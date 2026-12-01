@@ -2,7 +2,7 @@
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, tests stage
 ([PR #1075](https://github.com/Kernol12/subathon-bot-ai/pull/1075)). Numbered clarifications of contract
-r11 (PR #960 §2 and [the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.30 and 333.32.
+r11 (PR #960 §2 and [the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.30 to 333.33.
 They add no behaviour beyond r11; each one makes an implied header entry explicit.
 
 ## C333-STAGE: the stage result carries the in-unit decision
@@ -25,3 +25,15 @@ from an earlier `guidance` call. Basis: state §4 "Callback URL" ("Without one, 
 Decided by advisor 333.32. State §7 fixes "32 random bytes, base64url" without fixing the padding.
 
 `state` is the unpadded base64url encoding (RFC 4648 §5, no `=`) of 32 random bytes: exactly 43 characters from `[A-Za-z0-9_-]`. The callback compares the received `state` byte for byte with the recorded value; any other form, including a padded or standard-Base64 variant of the same bytes, is a mismatch (D2: ignored).
+
+## C333-WB: a failing non-busy BEGIN
+
+Decided by advisor 333.31. Neither the writer matrix nor state §3 maps these completions.
+
+`not_started` with a work error of `sql_failure` or `result_limit` (a failing BEGIN that is not busy) is the "unit never began" row: `not_started` (loads: `load_failed`), recoverable. A writer that is unusable afterwards is reported by the next unit's completion under the existing rows.
+
+## C333-ADM: writer admission refusals
+
+Decided by advisor 333.33. State §3 maps only `shutting_down`; `writer-transactions-v1.md` defines the others.
+
+**C333-ADM.** A writer admission refusal (the unit is never admitted; nothing runs or lands) maps as follows: `queue_full` → `not_started` (loads: `load_failed`), recoverable, never retried inside the same call; `not_open` → `writer_unavailable` (loads: `writer_unavailable`), store-unavailable until restart; `shutting_down`, `wrong_thread` and `invalid_work` → `writer_terminal`.
