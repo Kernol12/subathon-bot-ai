@@ -67,7 +67,7 @@ main-file digest and WAL before and after. The T730-4 rows follow the #943 E13/E
 | --- | --- | --- |
 | T730-1 | Head 26, empty chain state, advanced from v23 and reopened | `start()` returns `none`; nothing written |
 | T730-2 | Head 25, built as in D9 (776.95 pattern) | `start()` returns `unsupported_version`; nothing written |
-| T730-3 | Head 26 with one seeded `subathon_rule_chain_roots` row | `start()` returns `unavailable` (776.93); nothing written |
+| T730-3 | Head 26, opened by the shipped writer with authenticated recognition (`open()` returns `none`), then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed | `start()` returns `unavailable` (776.93); the chain, marker, receipt and operation row counts are unchanged |
 | T730-4a | Head 23, populated; `advance()` with the testing-friend port | `none`; report `applied` 3; history gains exactly rows 24, 25 and 26; reopened head 26; then `start()` returns `none` |
 | T730-4b | Head 24, built (776.95) | `none`; `applied` 2; history gains rows 25 and 26; reopened head 26; then `start()` returns `none` |
 | T730-4c | Head 25, built (D9) | `none`; `applied` 1; history gains row 26; reopened head 26; then `start()` returns `none` |

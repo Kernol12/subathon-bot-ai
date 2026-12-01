@@ -214,13 +214,13 @@ reviewed table, re-checked at main `28124ac0` (D8).
 | R4 | `SqliteMigrationRunner::enqueue` | Caller manifests above v22 refused | Canonical v22 advance `unsupported_version`, inspect refused typed. A caller manifest through N gives `invalid_manifest` before SQL |
 | R5 | Clock pre-open probe (v21 manifest), guarded clock advance (compiled v22) | `clock_predecessor_version` 21 | Both `unsupported_version` from `inspect_store` [V872-3]. File unchanged |
 | R6 | `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` | Exact v22 or v23 manifests | `unsupported_version`; production `inspect_v23_pre_open` keeps `resource_limit` |
-| R7 | `SqliteRateOverrideUnit` (`RateRows`) | Top row v17–v21; `routed_successor` | `routed_successor` gains `verified_v26` only (D7). Manual save, removal and receipt replay match v25 byte-for-byte |
+| R7 | `SqliteRateOverrideUnit` (`RateRows`) | Top row v17–v21; `routed_successor`; `rate_sync_relation` | `routed_successor` and `rate_sync_relation` gain `verified_v26` only (D7, D20). Manual save, removal and receipt replay match v25 byte-for-byte. Sync read (F11): on a v26 copy of RATES-016's base with store A's closure, as in I016A-1 (`tests/qt/rates_016/rules007_control.cpp`), `rate_sync_relation` holds, `head()` returns snapshot bytes equal to `s1`'s, and the X24-style sync occurrence on store B's manual decision refuses `invalid_retained_data` |
 | R8–R13 | Modifier, refund, milestone pending, interruption, terminal partition, Contribution Review | v21-bounded checks; `routed_successor` | Mirror main's result at v25 through `routed_successor` [C6; D7] |
 | R14 | API host start (`api_host.cpp:1053–1062`) | v10 manifest exactly current | `operation_refused`/`unavailable`, as at v25 |
 | R15 | Credential repository: connector (`credential_storage.cpp:85–155`) and FX (`rate_credentials.cpp`) | None; exact `subathon_provider_credentials` columns | Get, put, replace and remove for A/B in both families give v25's typed results and bytes. The new relations stay empty |
 | R16 | Account sessions and permission graph over `subathon_account_installation` | None; FK parent of the intents | `insert_installation` and `replace_installation_epoch` (`sqlite_account_sessions.cpp:1056–1094`) behave as at v25 with intent and audit rows present |
 | R17 | RULES-007 host `start()` (`rule_chain_host.cpp:56–58`) | `verified_rules007` and the RULES-007 step last | Exact set `verified_rules007 \|\| verified_v26` and the list's last entry ([65], D15–D17); `advance()` per D16 |
-| R18 | Clock follow `governed_checkpoint` (`sqlite_clock_follow.cpp:224–230`) | `routed_successor`; other governing heads refuse | Same result at 26 as at 25 (D7) |
+| R18 | Clock follow `governed_checkpoint` (`sqlite_clock_follow.cpp:224–230`) through `SqliteApplicationBundleStore::stage` | `routed_successor`; other governing heads refuse the unit (`sql_failure`, I834I-6) | E12's populated store (`tests/qt/storage_035/fixture_lifecycle_tests.cpp:131–160`: W1's clock checkpoint and evidence at v22, then v23), brought to 25 (D9) and to 26. The same non-financial bundle is staged at each head with the same inputs. Each stage commits, appends exactly one `subathon_clock_evidence` root row and moves the `subathon_clock_checkpoint` slot. Those rows are byte-equal between 26 and 25, and every other row is unchanged (F10) |
 
 No other file in `server/src` or `server/dev` reads `subathon_migration_history`
 or calls `inspect_store`, a `verified_*` witness or `routed_successor`, apart from
@@ -258,5 +258,6 @@ census, the budget arithmetic and the scratch probe.
   installation check, logical contract kept byte-identical, mechanism criteria on #943.
 - Revision 1 frozen at `cc809e08` (PR #947, body `14afc3b2…`, merged `8c48abbf`). Revision 2
   is the v26 re-pin (correction 02, D1–D14, re-pin r2 D15–D20 for
-  [730.6–730.8 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and fix rounds 1 and 1b F1–F7 for [730.9 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384) in
+  [730.6–730.8 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027), fix rounds 1 and 1b F1–F7 for [730.9 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384)
+  and Codex fix round 1 F8–F11 in
   [credential-removal-repin-v26.md](credential-removal-repin-v26.md); advisor board.9).
