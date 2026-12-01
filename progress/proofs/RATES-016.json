@@ -48,7 +48,23 @@
     "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7298629454",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1025#issuecomment-7299495491",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1025#issuecomment-7299542176",
-    "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7299437385"
+    "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7299437385",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7300635148",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7301448440",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7301529536",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302349040",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302562147",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302707565",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302783553",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302783874",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302950750",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7303087994",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/872#issuecomment-7302586366",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/776#issuecomment-7300267905",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1017#issuecomment-7300635740",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7303217271",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7303262280"
   ],
   "limitations": [
     "Scope: the contract stage of the #872 codec stage under the proof identity RATES-016 (#1017, advisor 872.28): docs/contracts/rate-sync-codecs-v1.md r8 and correction 01 in docs/contracts/rate-sync-publication-logic-v1.md, reviewed at ede4a133 on PR #1016. The codec tests and implementation stages come later and are not recorded here. Static contract review only; no build or tests ran.",
@@ -64,12 +80,21 @@
     "Co-firing checks recorded, not isolated: base != successor (co-firing with column agreement while the decisions CHECK(base_ref<>successor_ref) holds) and the step-4 embedded source (co-firing with the step-5 recompute), 872.42; step 1 (co-fires with step 5 and correction 01), X12p (co-fires with the resolved-list equality) and successor != \"E\" (no row; co-fires with step 1), 872.44.",
     "Correction T1 (I016T-5): sync_key_lookup takes const SqliteWorkSession & in place of section 5's private RateRows; semantics unchanged. Correction T2 (872.29, 872.45): an accepting isolation control may use added valid rows or an alternative valid document only to isolate a named refusal row, each from a shipped writer path or encoder output byte-for-byte, with one named change between control and refusal row.",
     "Open for later stages: G872-3 (#402, writer reachability of the sync closure and head, over the fixture bytes of tests/qt/rates_016/fixture.hpp, 872.38); encoding an empty work_ref is unspecified and carried by G872-4 (#402); section 4 'a denied caller still gets denied first' is green by construction (shipped recovery authorises before the key lookup) and is a limitation for the implementation stage (872.39); C016T-5, the RSO1 observation_ref body-equals-column rule is not isolated (872.43).",
-    "Tests revision moved to the merge-of-main head 009afd90 (parents c01aa2c2 and main 930f09c9) under the 288.42 route (776.99, 872.46). The only delta in the bound paths is #1024's two default-OFF CMake blocks in tests/qt/CMakeLists.txt (SUBATHON_BUILD_APP_ACCESS_TESTS and SUBATHON_BUILD_API_037_STAGE1). The credited intended red stays as recorded at e02f2703 and was observed unchanged at 009afd90 by both re-checks (PR #1025 comments 7299495491 and 7299542176)."
+    "Tests revision moved to the merge-of-main head 009afd90 (parents c01aa2c2 and main 930f09c9) under the 288.42 route (776.99, 872.46). The only delta in the bound paths is #1024's two default-OFF CMake blocks in tests/qt/CMakeLists.txt (SUBATHON_BUILD_APP_ACCESS_TESTS and SUBATHON_BUILD_API_037_STAGE1). The credited intended red stays as recorded at e02f2703 and was observed unchanged at 009afd90 by both re-checks (PR #1025 comments 7299495491 and 7299542176).",
+    "Implementation stage (PR #1030, reviewed 27233df0): the four RATES-016 codec entry points, sync dispatch and verification in sqlite_rate_overrides.cpp, sync_key_lookup (correction T1) and the witness rate_sync_relation; CI runs rates-016.suite (44/0/0/0), rates-016-rules007.suite (5/0/0/0) and rates-016-boundary.suite (10/0/0/0) with an exact-totals JUnit check. Main merges c0f2037e (#1022, 5e6ead3b) and 62ca6aac (#1028, 28124ac0).",
+    "Packet paths (288.42, 872.48; 776.100, C776A-2): the tests revision moved from 009afd90 to 27233df0, the implementation head, with a narrow Codex verification and a tests-stage closing re-check there (PR #1030 comments 7303217271 and 7303262280). Its paths are tests/qt/rates_016/tests.cpp, tests/qt/rates_016/fixture.hpp (776.100's rates_015::build_v24 base, through c0f2037e), tests/qt/rates_016/CMakeLists.txt (the I016A-1 and V016I-2 control registrations) and tests/qt/CMakeLists.txt (main's API-037 edits through 62ca6aac; RATES-016's own lines unchanged). Codec header bound by the implementation packet at the same revision (872.48). A path may leave a packet when its revision moves only if another complete packet binds it at the same revision with reviews that covered it.",
+    "Main merges under the 288.42 route and 872.46: c0f2037e kept both sides of the ci.yml and closure-list additions (RULES-007 beside RATES-016); 62ca6aac merged #1028 without conflict. Both merge heads were re-checked by Codex and the closing session (PR #1030 comments 7301448440 and 7301529536 at 1ada0db4).",
+    "I016A-1 under rate-sync-codecs-v1.md §4 (\"a later step that keeps the relation appends its own exact head\"): rate_sync_relation gained the exact RULES-007 head (verified_rules007) in RATES-016's own commit 9ae0ae88, after the test-only control 6d83031c.",
+    "872.47 post-hoc test-review credits: 6d83031c (I016A-1 control) - test review after implementation; red reproduced at 6d83031c by the verifier (872.47), 2/3/0 (PR #1030 comment 7301529536). 5bb03fcc (V016I-2/-3 boundary rows) - test review after implementation; red reproduced at 5bb03fcc by the verifier (872.47), 3/3/0 (PR #1030 comment 7302562147).",
+    "V016I-4 in the strict 872.47 order: test-only rows 4b294272, independent test review (comment 7302707565), test-only amendment d7d401c7 (T016B-1 to -3), narrow re-check (comment 7302783553), recorded intended red 9/1/0 at d7d401c7 (comment 7302783874), then the fix b8f191d1 and the CI total 27233df0, re-checked by Codex (comment 7302950750).",
+    "Open items: C016T-5 (the RSO1 observation_ref body-equals-column rule has no isolating row, 872.43); the co-firing checks of 872.42 and 872.44; (f) denied first, green by construction (872.39); I016A-4 (RateSyncCodecNotImplemented stays while the reviewed fixture names it, #1017); C016I-3 (two comments still say 'the v24 witness', for a later change); G872-1, G872-3 and G872-4 (#402), G872-2 (#294), 609.16 and #855.",
+    "CI observed by the coordinator before merge: the tests-stage closing re-check (comment 7303262280) approved parts (a) and (b); its part (c), the required qt check still pending on 27233df0, is a CI gate, not a review finding."
   ],
   "workflow": {
     "required_stages": [
       "contract",
-      "tests"
+      "tests",
+      "implementation"
     ],
     "stages": {
       "contract": {
@@ -198,9 +223,8 @@
           "claude:mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0",
           "claude:t3-0226a1a3-1445a6f1cb6c5da3"
         ],
-        "revision": "009afd90e5bf591185b66b2fbf447bda3fb4c9c1",
+        "revision": "27233df022d6dc0260fd73ec094be439a0885fc0",
         "paths": [
-          "server/src/sqlite_rate_sync_codec.hpp",
           "tests/qt/CMakeLists.txt",
           "tests/qt/rates_016/CMakeLists.txt",
           "tests/qt/rates_016/fixture.hpp",
@@ -339,6 +363,128 @@
             "outcome": "approved",
             "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1025#issuecomment-7299542176",
             "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23056-b034-7513-9438-a5fa1e5a83fb",
+            "revision": "27233df022d6dc0260fd73ec094be439a0885fc0",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7303217271",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:ea7cebfa-17c4-458c-9d9f-db6f7f393a6d",
+            "revision": "27233df022d6dc0260fd73ec094be439a0885fc0",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7303262280",
+            "findings": [],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "authors": [
+          "git:Kernol12",
+          "claude:mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0",
+          "claude:t3-0226a1a3-1445a6f1cb6c5da3"
+        ],
+        "revision": "27233df022d6dc0260fd73ec094be439a0885fc0",
+        "paths": [
+          ".github/workflows/ci.yml",
+          "server/src/sqlite_rate_override_codec.hpp",
+          "server/src/sqlite_rate_overrides.cpp",
+          "server/src/sqlite_rate_sync_codec.hpp",
+          "server/src/sqlite_successor_readers.hpp",
+          "tests/qt/CMakeLists.txt",
+          "tests/qt/rates_016/CMakeLists.txt",
+          "tests/qt/rates_016/boundary_control.cpp",
+          "tests/qt/rates_016/fixture.hpp",
+          "tests/qt/rates_016/rules007_control.cpp",
+          "tools/binary_closures/sqlite-reference-capture-debug.json"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:6780b323-f9bc-466c-ac3a-3da1bd429186",
+            "revision": "a2be28bddff138e19ef2be69d72b45e2f691ea81",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7300635148",
+            "findings": [
+              "I016A-1",
+              "I016A-2",
+              "I016A-3",
+              "I016A-4"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2302a-6a15-7c12-b4c8-e988523d9a33",
+            "revision": "62ca6aac758d0647e685cbb40023a41b93aee6cd",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302349040",
+            "findings": [
+              "V016I-1",
+              "V016I-2",
+              "V016I-3"
+            ],
+            "blocking_findings": [
+              "V016I-1",
+              "V016I-2"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23034-6e44-7b52-8656-a703a14f331d",
+            "revision": "dcc13d72a6e46974812a1e4a61cd4e4e187bd8a1",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302562147",
+            "findings": [
+              "V016I-2",
+              "V016I-4"
+            ],
+            "blocking_findings": [
+              "V016I-4"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23046-8278-75f1-af14-b857d57ea190",
+            "revision": "27233df022d6dc0260fd73ec094be439a0885fc0",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7302950750",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:d0c148ae-a61d-406f-83f3-bc9e2e110b03",
+            "revision": "27233df022d6dc0260fd73ec094be439a0885fc0",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1030#issuecomment-7303087994",
+            "findings": [
+              "C016I-1",
+              "C016I-2",
+              "C016I-3",
+              "C016I-4"
+            ],
             "blocking_findings": []
           }
         ]

@@ -455,6 +455,7 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_036_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_035_STAGE1=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
+          -DSUBATHON_BUILD_RATES_016_STAGE1=ON
           -DSUBATHON_BUILD_RULES_007_STAGE1=ON
           -DSUBATHON_BUILD_ACCT_009_STAGE1=ON
           -DSUBATHON_BUILD_MILESTONE_006_STAGE1=ON
@@ -578,6 +579,37 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
       - name: Run rate sync publication catalog controls
         run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
+      - name: Run and verify the rate sync codec acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^rates-016$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/rates-016-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # The codec suite, the RULES-007 control and the boundary control: each exactly once,
+          # with its reviewed totals (slots plus both Qt hooks) and no Qt warning.
+          expected = {"rates-016.suite": "44", "rates-016-rules007.suite": "5",
+                      "rates-016-boundary.suite": "10"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/rates-016-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          for name in expected:
+              if names.count(name) != 1:
+                  raise SystemExit(f"Expected exactly one {name} result")
+          for case in cases:
+              name = case.get("name")
+              if name not in expected:
+                  continue
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every reviewed slot and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run RULES-007 chain-state upgrade, successor fixture and prepare_unit acceptance
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$'
