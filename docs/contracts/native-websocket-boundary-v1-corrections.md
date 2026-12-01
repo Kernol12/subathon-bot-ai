@@ -1,11 +1,12 @@
 # Native WebSocket boundary v1: corrections for the host cutoff D
 
-#1023 (N1 and seams N-a…N-d), contract revision r1, base main
+#1023 (N1 and seams N-a…N-d), contract revision r2 (fix round 1), base main
 `004e76aaf105f96ffd9681dee9595034fd434d50`. Continues the
 [native profile](native-websocket-profile-v1.md) and the
 [native boundary](native-websocket-boundary-v1.md); where a sentence there points
 here, this text governs. Every other rule of both files stays binding, and nothing
-here changes behaviour before a cutoff D or for a connection with no observer (§C0).
+here changes behaviour before a cutoff D or for a connection with no observer (§C0),
+except §C5, which applies to every connection and restores profile §4 l.149.
 
 **Normative source for D.** The host contract restates the deadline:
 [corrections](api-host-lifecycle-v1-corrections.md) §1.9 and
@@ -37,7 +38,8 @@ struct WriteDecision {
     std::optional<LocalClose> close; // close_only with no requested Close
 };
 // Supplied by the host for one connection. Both calls run on the connection's IO
-// loop, are noexcept, bounded and nonblocking, and must not call Profile.
+// loop, are noexcept and bounded, and must not call Profile. Their only permitted
+// wait is the host's short fence section (host corrections §1.6).
 class ConnectionObserver {
 public:
     virtual ~ConnectionObserver() = default;
@@ -57,9 +59,9 @@ Result<WriteRequested> request_write(const Connection&) noexcept;
 ```
 
 `attach_observer` runs on the connection's IO loop. It succeeds once per live
-established connection; a null observer or a second attach returns
-`Unavailable{invalid_input}`, a closed one `Unavailable{closed}`, and the usual
-owner refusals apply first. The profile keeps the observer until native teardown
+established connection. Refusals in order: the usual owner refusals; a closed
+connection `Unavailable{closed}`; a null observer or a second attach
+`Unavailable{invalid_input}`. The profile keeps the observer until native teardown
 releases it once; after `closed()` no observer call runs. Without an observer every
 write check behaves as if `before_handoff` returned `write`, and no notification is
 made: that is today's behaviour. A Profile call made from inside an observer call is
@@ -90,11 +92,17 @@ At the cutoff point and after it:
    a valid body the profile aborts (§C2) instead; it never invents a body.
 3. **One Close, nothing else.** No second Close is ever started. After the cutoff
    point no application frame and no Pong is handed off: a peer Ping is parsed and
-   gets no Pong, overriding profile §2 l.59 for this connection. A legal peer frame
-   is still parsed and its data discarded (boundary l.400–402).
+   gets no Pong, overriding profile §2 l.59 for this connection. This is a
+   deliberate, scoped deviation from RFC 6455 §5.5.2 (a Pong is owed until a Close
+   is received), based on host corrections-2 §1.17 ("the exception's Close is the
+   only frame"). A legal peer frame is still parsed and its data discarded
+   (boundary l.400–402).
 4. **Continuing the Close.** A zero-byte refusal (would block) keeps the Close for
    the next writability. A partial write of it continues that same frame only; this
-   is not the partial frame of item 5.
+   is not the partial frame of item 5. Expiry and failure win over continuing: at
+   any write check after the cutoff point where `close_permitted` is false (§C6),
+   no further Close byte is handed off and the profile aborts (§C2), whatever the
+   decision, as profile §4 l.162 requires.
 5. **Partial frame at the cutoff point.** If any frame (application, Pong or Close,
    including the echo) is partly handed off at the cutoff point, the decision is
    `abort` and the profile closes abortively (§C2). This is the only abort for a
@@ -104,7 +112,8 @@ At the cutoff point and after it:
    and received and the output is drained, or force-close at the original Close
    deadline. D never extends the Close deadline and the Close deadline never extends D.
 
-`start_close` after the cutoff point returns `already_closing` and emits nothing. A
+`start_close` after the cutoff point returns `already_closing` and emits nothing, or
+`Unavailable{closed}` once the native context is closed (boundary l.258–259). A
 `try_send` or `try_admit` refuses `Unavailable{closed}` before any reservation.
 
 ## C2. Abortive close (N-a)
@@ -113,11 +122,15 @@ The abort is the only RST the profile causes. On the connection's IO loop the
 profile sets `SO_LINGER {l_onoff = 1, l_linger = 0}` on the descriptor retained from
 its last native read or write of that connection, then calls the connection's
 `forceClose`. That single close path marks the connection closing and disables its
-IO; the one `::close()` happens later in the SDK's removal of the descriptor. The
-profile never calls `::close()` itself and never uses a descriptor after `closed()`.
-The kernel then discards its unsent send queue and the peer observes a reset; bytes
-the peer had already received stay received. A failing `setsockopt` still leads to
-`forceClose`, and the failure is recorded as an incomplete close, never as success.
+IO; the one `::close()` is made by the SDK's native retirement of the socket
+(`handleClose` → retire the native socket → `Socket::closeNativeProfile`), after
+which the SDK calls `closed()`. That retirement may run inside the profile's own
+`forceClose` call, so after calling `forceClose` the profile uses no descriptor,
+observer or connection state. The profile never calls `::close()` itself. The
+kernel then discards its unsent send queue and the peer observes a reset; bytes the
+peer had already received stay received. A failing `setsockopt`, or no retained
+descriptor yet, still leads to `forceClose`, and is recorded as an incomplete
+close, never as success.
 
 An abort always comes from a write check, so it runs even when the socket is not
 writable: `request_write` runs the write check at once on the IO loop and does not
@@ -184,11 +197,13 @@ Decisions the host returns (corrections-2 §1.17) and what the profile does:
 
 - **`write`:** the existing behaviour, including the profile's own expiry
   teardown. Before D this is unchanged.
-- **`close_only`:** §C1 items 1–4.
+- **`close_only`:** §C1 items 1–4. If `close_permitted` is false, the profile
+  aborts instead (§C1 item 4), as it does for a missing body.
 - **`abort`:** §C2. At or after D this is also the decision when `close_requested`
   holds but `close_permitted` does not: no Close is handed off, the connection
   resets. The same applies when no Close is requested, none is handed off and none
-  is permitted.
+  is permitted, and, after the cutoff point, when the Close is partly handed off and
+  no longer permitted (§C1 item 4; the profile aborts even on `close_only`).
 - **`teardown`:** after the one Close is fully handed off (§C1 item 6). It is native
   teardown, never an abort: `SO_LINGER {1,0}` would discard the kernel send queue,
   which may still hold that Close, so the one frame ws.v1's exception allows would
@@ -217,12 +232,14 @@ Callers on base main, and the effect of this file:
 | --- | --- |
 | `server/src/api_host_drogon.cpp` l.219 (`try_send`) | unchanged; attaches no observer. §C5 admits a second message that today is refused and closes the peer |
 | `server/src/api_host_drogon.cpp` l.383 (`start_close` at stop) | unchanged; no observer, so no cutoff |
-| `tests/native_websocket_profile/native_ws_probe.cpp` l.946, l.1031 | unchanged; serialises `Snapshot` fields by name |
+| `tests/native_websocket_profile/native_ws_probe.cpp` l.946 (`try_send`), l.1031 (`start_close`) | unchanged |
+| same file l.281–322 (serialises `Snapshot` fields by name) | unaffected by an appended member |
 | `test_native_ws_profile.py` l.1161–1162 (a second 1048576-byte send refused) | still refused: 1048586 + 1048586 > 1048590 |
 | `server/src/native_websocket_profile.cpp` l.1131 (`Snapshot s{}`) | value initialisation, unaffected by an appended member |
 
-No stored data or wire format changes before D. No `Failure` or `CloseDisposition`
-enumerator is added.
+No stored data changes. Before D the wire is unchanged except under §C5, which on
+every connection admits output that today is refused with the peer closed. No
+`Failure` or `CloseDisposition` enumerator is added.
 
 ## C9. Examples
 
@@ -233,10 +250,10 @@ point; frames are server frames (unmasked). 4401 is `0x1131`.
 | --- | --- | --- | --- |
 | E1 | D passed; `82 03 01 02 03` admitted, none handed; no Close requested; cause Close 4401 | `close_only`, body 4401 | wire `88 02 11 31` only; `application_output` 0; `ws_bytes_handed` +4 |
 | E2 | as E1, but our Close (no status) requested before D, unsent | `close_only` | wire `88 00` only; no second Close |
-| E3 | D passed; a 10-byte application frame, 4 bytes handed | `abort` | peer reads those 4 bytes, then a reset; no Close |
-| E4 | D passed; peer echo `88 02 03 e8` latched, 2 bytes handed | `abort` | peer reads `88 02`, then a reset |
+| E3 | D passed; a 10-byte application frame, 4 bytes handed | `abort` | peer observes a reset (`ECONNRESET`); never the complete frame, no Close; any bytes it reads are at most a prefix of those 4 |
+| E4 | D passed; peer echo `88 02 03 e8` latched, 2 bytes handed | `abort` | peer observes a reset; never the complete echo; any bytes it reads are at most a prefix of `88 02` |
 | E5 | after E1, peer sends a valid Ping | none | no Pong; Close deadline unchanged |
-| E6 | after E1, the Close fully handed off | `teardown` | no further frame; TCP closes after peer Close and drain, or at the Close deadline; never a reset |
+| E6 | after E1, the Close fully handed off; check at a later `request_write` | `teardown` | no further frame; TCP closes after peer Close and drain, or at the Close deadline; never a reset |
 | E7 | Close requested, none of it handed; at one write check both D and the Close deadline are reached | `abort` | no Close handed; reset |
 | E8 | D passed; no Close requested or handed; transport failed | `abort` | nothing handed |
 | E9 | gate already returned `abort` (or `teardown`) | same again | sticky |
@@ -244,4 +261,5 @@ point; frames are server frames (unmasked). 4401 is `0x1131`.
 | E11 | 1048576-byte binary pending (1048586 wire bytes), then 2-byte, then 3-byte binary | — | 2-byte admitted (total 1048590); 3-byte refused `resource_limit` |
 | E12 | first valid peer Close, then a second Close | — | one `peer_close_received`; `first_peer_close` keeps the first |
 | E13 | peer Close with a one-byte body, or code 1005, or invalid UTF-8 reason | — | no notification; profile §2 protocol failure (1002 or 1007) |
-| E14 | no observer attached; D concept absent | — | every check behaves as `write`; today's wire |
+| E14 | no observer attached; D concept absent | — | every check behaves as `write`; today's wire, except §C5 admission |
+| E15 | after E1's cutoff, 1 of the 4 Close bytes handed; at the next check the Close deadline is reached (or the source fails) | `close_only` from the host | no further Close byte; abort (§C2); reset |
