@@ -36,6 +36,27 @@ struct EvidenceAdmission {
     bool operator==(const EvidenceAdmission &) const = default;
 };
 
+// Settlement admission, eligibility Correction 1 (ACCT-012). Zero values are the
+// conservative pre-correction state: default policy, no decision, unclassified reason.
+enum class SettlementPolicy { require_settlement_review, accept_provider_settlement, record_only };
+enum class SettlementReviewChoice { await_settlement, accept_labelled_completion };
+enum class UnresolvedSettlementReason { unclassified, refund_coverage_unverified };
+
+struct SettlementReviewDecision {
+    SettlementReviewChoice choice{SettlementReviewChoice::await_settlement};
+    std::string decision_ref;
+    std::string actor_ref;
+    bool operator==(const SettlementReviewDecision &) const = default;
+};
+
+struct SettlementAdmission {
+    SettlementPolicy policy{SettlementPolicy::require_settlement_review};
+    std::string policy_ref;
+    UnresolvedSettlementReason reason{UnresolvedSettlementReason::unclassified};
+    std::optional<SettlementReviewDecision> review_decision;
+    bool operator==(const SettlementAdmission &) const = default;
+};
+
 // Monetary status is explicit: absence of source money never means a non-money input.
 struct ContributionValuation {
     bool monetary{true};
@@ -53,6 +74,7 @@ struct ContributionConditions {
     ContributionApplication application{ContributionApplication::not_applied};
     ContributionReversal reversal{ContributionReversal::none};
     SettlementGate settlement{SettlementGate::unresolved};
+    SettlementAdmission settlement_admission;
     bool operator==(const ContributionConditions &) const = default;
 };
 
@@ -72,7 +94,8 @@ enum class ContributionBlocker {
     review_pending,
     review_rejected,
     already_applied,
-    settlement_review_required
+    settlement_review_required,
+    settlement_record_only
 };
 
 struct ContributionEligibility {
