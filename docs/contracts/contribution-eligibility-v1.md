@@ -134,8 +134,8 @@ holds. Refund acceptance (advisor 1046.4): an input applied after admission unde
 its captured settlement policy or scoped decision (`refund_coverage_unverified` with
 `accept_provider_settlement` or `accept_labelled_completion`) satisfies the settlement
 precondition for refund and reversal acceptance. Its gate stays `unresolved` and is
-never rewritten, and the label is kept. Nothing else qualifies: a never-applied
-`unresolved` input or an `unclassified` reason never does. A never-applied input with
+never rewritten, and the label is kept. Nothing else with an `unresolved` gate
+qualifies. A never-applied input with
 partial/full reversal still adds `settlement_review_required` under every policy,
 reason and decision (unchanged). Record-only
 stays the captured policy even if settlement or evidence later improves; there is no
