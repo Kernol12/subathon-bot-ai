@@ -380,8 +380,12 @@ and providers — default restored" and "Codex model") wherever they differ from
   rules and any stop carried forward from the trial. Follow the numbered steps
   below where those rules permit."
   Before removing this paragraph, move the cleanup provision into a standing
-  checkpoint section titled "Refused cleanups". Update the workflow and advisor
-  page to point to that section.
+  checkpoint section titled "Refused cleanups". That section keeps the rule that
+  no session retries or takes over a refused cleanup. Keep the cleanup exception
+  at the head of "Security-blocked tasks" in the advisor page and link it to that
+  section. In both cleanup items under "Temporary files" in the workflow, replace
+  the references to "Refused steps" and "Plain second attempt" with a link to
+  "Refused cleanups", and keep the instruction to stop without retrying.
   Keep the other edits of #936.
 
 ## Working rules from the owner (2026-11-15)

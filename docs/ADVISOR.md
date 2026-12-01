@@ -155,7 +155,8 @@ review after a filter-refused Codex review" when its conditions are met: one
 fresh Claude review then takes the place of that Codex review, and the task is
 not parked for it. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
-refusals by either provider. For those refusals, the trial supersedes steps 2 to
+refusals by either provider, except a refused cleanup under the cleanup
+provision. For those refusals, the trial supersedes steps 2 to
 4 below. Escalate under the digest rules and assign the refused step to no Claude
 track or Junie run. List every refusal covered by "Plain second attempt" and
 every review replaced under "Claude review after a filter-refused Codex review"
