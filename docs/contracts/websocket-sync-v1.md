@@ -1,10 +1,10 @@
-# WebSocket synchronization — v1, revision 4
+# WebSocket synchronization — v1, revision 5
 
 CONTRACT-007 ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)), Tier A,
 contract stage. Identity `subathon.ws-sync.v1`; selected protocol `ws.v1`. Authority:
 specification v0.45 API-01/02/03, §2 (live updates, snapshots, Drogon/Qt bridge),
 §10 (execution-time rights, immediate revocation), §11 (read-only overlays). Revision
-4 is Codex fix round 1 (V159C-1…6) on revision 3 (I159C-1…16, decisions 159.1–159.10).
+5 applies 159.11–159.12 to Codex fix round 1 (V159C-1…6, I159C-1…16, 159.1–159.10).
 It supplies no schema, implementation, running endpoint, topic or supported capability.
 
 Imports (file:line at main `63b210a0`), unchanged unless marked:
@@ -25,8 +25,8 @@ ws.v1 carries projections of authoritative state and no domain command; commands
 stay on api.v1 HTTP (a later ws command reuses http-api §5). IO checks each client
 message's envelope (§3) and submits it as a bounded command to the authoritative Qt
 queue (H3), where sessions, permissions, snapshots and updates are resolved. IO never
-reads state or SQL; the queue never waits for the network (host l.32).
-Overlay and viewer links: not covered; owned by C1 (#982/#984).
+reads state or SQL; the queue never waits for the network (host l.32). Overlay
+and viewer links: not covered; owned by C1 (#982/#984).
 
 ## 2. Connection, Upgrade and credentials
 
@@ -190,12 +190,15 @@ silently, even if its IO callback was already in flight: no 4413, no wire output
   revoked. It then builds `snapshot` `authority_changed` (still permitted) or
   `ended` not_authorized (denied) at `seq` k+1. Other subscriptions are untouched.
   The client drops the private data it held.
-- **Exposure bound (159.8, 159.10).** No frame is built or admitted after the step.
-  Output admitted before it holds only earlier state (session-resolution l.246–247),
-  at most 1048590 bytes per connection (§7). After a revocation it drains before
-  Close 4401 until the 1000 ms Close deadline that `start_close` latches (boundary
-  l.385–398), then force-close. After a permission reduction it precedes the
-  replacement message on the wire, under the same byte bound.
+- **Exposure bound (159.8, 159.10, 159.12).** No frame is built or admitted after
+  the step. Output admitted before it holds only earlier state (session-resolution
+  l.246–247): at most 1048590 bytes per connection (§7) for at most 1000 ms. After a
+  revocation it drains before Close 4401 until the 1000 ms Close deadline that
+  `start_close` latches (boundary l.385–398), then force-close. After a permission
+  reduction it precedes the replacement on the wire; the fence section records the
+  output mark, and the queue arms an H5 wake 1000 ms later that sends a check
+  through H2. If output before the mark is still pending then, IO latches 4413
+  (§7) and the client re-snapshots under its new permissions.
 - **Projection classes.** Built per subscriber from current authority, never a
   superset to filter; shared only where projections are identical by construction.
 - **No disclosure in failures.** `ended` and `error` carry only the codes of §6.
@@ -232,7 +235,7 @@ profile l.102–107); the reason is the word shown, or empty:
 | 4401 | `not_authorized` | Session not current (§5) |
 | 4408 | empty | No `hello` within 5000 ms |
 | 4409 | `incompatible_version` | No mutual version |
-| 4413 | `resource_limit` | A current lease missed native admission; association budget full |
+| 4413 | `resource_limit` | A current lease missed native admission; association budget full; pre-downgrade output not drained in 1000 ms (§5) |
 | 4422 | `unsupported_capability` | Required capability not enabled |
 | 4503 | `unavailable` | Session supplier or trusted clock unavailable, or ingress-policy revision changed |
 
@@ -272,7 +275,7 @@ HTTP status (desktop) tries one fresh Upgrade with its current credential: 401 o
 4401 or a failed Upgrade it makes one authorized same-origin request to the
 current-session route (B1): not authenticated needs sign-in, otherwise backoff.
 
-## 8. Preconditions owned elsewhere
+## 8. Preconditions owned elsewhere (they block only #159's implementation stage)
 
 | ID | Precondition | Owner |
 | --- | --- | --- |
@@ -286,12 +289,10 @@ current-session route (B1): not authenticated needs sign-in, otherwise backoff.
 | F2 | Projection of Cookie, Authorization, Origin and `X-Subathon-CSRF` at `/ws/v1` through an owned session-transport ingress source with its own budget | #1021 |
 | F3 | At `/ws/v1` an extension offer is declined, not refused: the response omits `Sec-WebSocket-Extensions` (RFC 6455 §9.1); today l.1022–1023 refuse it. Whether browsers send one is unverified; ws.v1 depends on neither | #1021 |
 | F4 | An incomplete Upgrade waits for the asynchronous registration result within its native deadline, instead of the synchronous handshake | #1021 |
-| B1 | An api.v1 route reporting whether the browser's account session is current. None exists at `63b210a0` (http-api §1, §8) | #976 |
-
-They block only the implementation stage of #159.
+| B1 | A read-only same-origin current-session status route for browser 4401 recovery, adding no authorization semantics. None exists at `63b210a0` (http-api §1, §8) | #976 (159.11) |
 
 ## 9. Examples and follow-ups
 
 Examples S01–S27 are in the PR #1019 body (`docs/AGENT_WORKFLOW.md` "Contracts").
-Decisions 159.1–159.10 are applied. Follow-ups: `schemas/websocket/v1/`; API-001/003/016
+Decisions 159.1–159.12 are applied. Follow-ups: `schemas/websocket/v1/`; API-001/003/016
 test-first gates. Nothing is implemented, run or verified. Full release scope remains.
