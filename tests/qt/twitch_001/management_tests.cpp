@@ -27,6 +27,28 @@ std::size_t first(const Harness &h, std::size_t from, std::string_view name) {
         ++from;
     return from;
 }
+// Event index of staged unit `k` (each staged unit logs one "stage" event, in order).
+std::size_t stage_event(const Harness &h, std::size_t k) {
+    std::size_t seen = 0;
+    for (std::size_t i = 0; i < h.events.size(); ++i)
+        if (h.events[i] == "stage" && seen++ == k)
+            return i;
+    return h.events.size();
+}
+// True when some load after event index `after` reads `slot` (load slots are recorded in order).
+bool reloads_after(const Harness &h, std::size_t after, Slot slot) {
+    std::size_t load = 0;
+    for (std::size_t i = 0; i < h.events.size(); ++i) {
+        if (h.events[i] != "load")
+            continue;
+        const auto &read = h.store.load_slots.at(load++);
+        if (i > after && std::ranges::find(read, slot) != read.end())
+            return true;
+    }
+    return false;
+}
+// The V11 rewrite of the loaded bot `04`: `03`{refresh_uncertain} at g + 1, identities kept.
+const GrantFields bot_v11{2, 3, 3, 2, "cid-A", "u-200", "botty", "", "", 0, {}};
 // The stored loaded `04` (V10-shaped) bot record, and its V11-shaped rewrite targets.
 const GrantFields bot_marker{2, 4, 0, 1, "cid-A", "u-200", "botty", "at-9", "rt-9", 0, {}};
 // A held service unit: a loaded bot `04` whose first V11 staging (C333-V11Q) is rolled back,
@@ -116,12 +138,15 @@ class TwitchManagement : public QObject {
         QVERIFY(same_grant(marker.store.values.at(Slot::bot),
                            {2, 3, 2, 2, "cid-A", "u-200", "botty", "", "", 0, {}}));
         settle(marker); // the queued V11 staging now fails its guard and reconciles
-        bool v11_stale = false;
-        for (const auto &s : marker.store.staged)
-            v11_stale = v11_stale || (s.outcome.result == StageResult::stale &&
-                                      guard_of(s, Slot::bot) ==
-                                          std::optional<std::optional<Bytes>>(marker_bytes));
-        QVERIFY(v11_stale);
+        std::size_t v11 = marker.store.staged.size();
+        for (std::size_t k = 0; k < marker.store.staged.size(); ++k)
+            if (marker.store.staged[k].outcome.result == StageResult::stale &&
+                guard_of(marker.store.staged[k], Slot::bot) ==
+                    std::optional<std::optional<Bytes>>(marker_bytes))
+                v11 = k;
+        QVERIFY(v11 < marker.store.staged.size());
+        // §3 l.119: after stale, reload the affected slot (the bot) (V1087-3)
+        QVERIFY(reloads_after(marker, stage_event(marker, v11), Slot::bot));
         QVERIFY(same_grant(marker.store.values.at(Slot::bot),
                            {2, 3, 2, 2, "cid-A", "u-200", "botty", "", "", 0, {}}));
         QCOMPARE(marker.auth->health(GrantRole::bot).reason,
@@ -162,9 +187,9 @@ class TwitchManagement : public QObject {
                                       std::pair{GrantRole::broadcaster, std::uint64_t{1}}) !=
                     f.observer.ended_calls.end()); // ex. 32: "broadcaster ended" (R333C-2)
             QCOMPARE(f.audit.facts.size(), 0u);
-            if (result == StageResult::stale) { // §3 l.110: reconcile the guarded slots
+            if (result == StageResult::stale) { // §3 l.110, l.119: reload the affected grant
                 const auto unit = first(f, from, "stage");
-                QVERIFY(first(f, unit, "load") < f.events.size());
+                QVERIFY(reloads_after(f, unit, Slot::broadcaster)); // V1087-3
             }
             const auto marked = f.store.staged.size();
             settle(f); // §3 l.127: an ended, unsent `02` refreshes for g + 1 under cid-A
@@ -215,8 +240,11 @@ class TwitchManagement : public QObject {
         QCOMPARE(rest, std::size_t{4064});
         query.append(rest, 'b');
         QCOMPARE(query.size(), 8193u);
+        const int loads = h.store.loads;
         QVERIFY(refused_with(h.auth->complete_callback({query}), Refusal::resource_limit));
         QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.loads, loads); // no store activity either (V1087-4)
+        QCOMPARE(h.store.staged.size(), 0u);
         QVERIFY(refused_with(cb(h, state, "error=e"), Refusal::authorization_not_completed));
 
         Harness extra;
@@ -230,8 +258,10 @@ class TwitchManagement : public QObject {
                                {"user_id", "\"u-100\""},
                                {"expires_in", "5011271"},
                                {"unknown_field", "\"x\""}}));
-        QVERIFY(
-            std::holds_alternative<GrantHealth>(cb(extra, begin(extra, GrantRole::broadcaster))));
+        auto linked = cb(extra, begin(extra, GrantRole::broadcaster));
+        auto *healthy = std::get_if<GrantHealth>(&linked);
+        QVERIFY(healthy);
+        QCOMPARE(healthy->state, GrantState::healthy); // V1087-4
 
         Harness bad;
         bad.store.values[Slot::broadcaster] = grant_bytes(broadcaster_u100);
@@ -260,7 +290,15 @@ class TwitchManagement : public QObject {
         QVERIFY(!state.empty());
         h.auth->maintain(); // first staging: rolled back, so the unit is held
         QCOMPARE(h.store.staged.size(), 1u);
+        const auto &held = h.store.staged[0]; // the V11 write (§5 l.194; C333-V11Q) (V1087-1)
+        QCOMPARE(held.outcome.result, StageResult::rolled_back);
+        QCOMPARE(guard_of(held, Slot::bot),
+                 std::optional<std::optional<Bytes>>(grant_bytes(bot_marker)));
+        QCOMPARE(held.writes.size(), 1u);
+        QCOMPARE(held.writes[0].first, Slot::bot);
+        QVERIFY(same_grant(held.writes[0].second, bot_v11));
         const auto requests = h.http.seen.size();
+        const int loads = h.store.loads;
         QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
         QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
                                                          AuthorizationIntent::link, context()),
@@ -271,8 +309,10 @@ class TwitchManagement : public QObject {
             Refusal::store_failed));
         QCOMPARE(h.http.seen.size(), requests); // zero exchange, zero probe
         QCOMPARE(h.store.staged.size(), 1u);    // zero writes
+        QCOMPARE(h.store.loads, loads);         // zero store reads (V1087-1)
         h.http.replies.clear();
         settle(h); // the re-staged V11 rewrite commits and releases admission
+        QVERIFY(same_grant(h.store.values.at(Slot::bot), bot_v11)); // committed V11 postimage
         link_ok(h, "u-100");
         auto out = cb(h, state); // within the TTL, the same (unconsumed) attempt
         auto *g = std::get_if<GrantHealth>(&out);
@@ -311,13 +351,22 @@ class TwitchManagement : public QObject {
         QCOMPARE(h.audit.facts.size(), 0u);
         QCOMPARE(h.http.count(Endpoint::revoke), 0);
         h.store.load_hook = nullptr;
+        if (variant == 0) // the landed `02` at g1 (§7 l.267-271; V1087-2)
+            QVERIFY(same_grant(
+                h.store.values.at(Slot::broadcaster),
+                {1, 2, 0, 1, "cid-A", "u-100", "caster", "at-1", "rt-1", 0, {"chat:read"}}));
         const auto requests = h.http.seen.size();
         h.make().start();
         settle(h);
-        if (variant == 0) { // the landed `02`@1 is validated, never replayed
+        if (variant ==
+            0) { // §3 l.135-136, §5 l.194: the landed `02`@1 is validated, never replayed
             QCOMPARE(h.http.count(Endpoint::token), 1);
-            QVERIFY(h.http.seen.size() > requests);
-            QCOMPARE(h.http.seen.back().endpoint, Endpoint::validate);
+            bool validated = false;
+            for (auto i = requests; i < h.http.seen.size(); ++i)
+                for (const auto &[name, value] : h.http.seen[i].request.headers)
+                    validated = validated || (h.http.seen[i].endpoint == Endpoint::validate &&
+                                              value.find("at-1") != std::string::npos);
+            QVERIFY(validated); // restart validates the landed record's access token
         } else {
             QVERIFY(!h.store.values.contains(Slot::broadcaster));
             QCOMPARE(h.http.seen.size(), requests);
@@ -333,6 +382,9 @@ class TwitchManagement : public QObject {
         h.auth->start();
         h.auth->maintain();
         QCOMPARE(h.store.staged.size(), 1u);
+        QCOMPARE(h.store.staged[0].outcome.result, StageResult::rolled_back); // the held V11 write
+        QVERIFY(!h.store.staged[0].writes.empty() &&
+                same_grant(h.store.staged[0].writes[0].second, bot_v11)); // (V1087-1)
         h.authority.sessions["S1"].rights.clear();
         const auto requests = h.http.seen.size();
         const int loads = h.store.loads;
