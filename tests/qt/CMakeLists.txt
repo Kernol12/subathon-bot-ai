@@ -358,6 +358,10 @@ if(SUBATHON_BUILD_APP_ACCESS_TESTS)
         NAME app-access SOURCES application_access_inability_tests.cpp
         LIBRARIES subathon_reference_application
         LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
+    subathon_add_qt_suite(server_application_access_disclosure_acceptance
+        NAME app-access-disclosure SOURCES application_access_disclosure_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "app-access;acceptance;qt;server" TIMEOUT 180)
 endif()
 
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
