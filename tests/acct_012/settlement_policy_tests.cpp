@@ -158,6 +158,14 @@ TEST(SettlementPolicyAcceptance, E11ReversalBeforeApplicationHoldsUnderAcceptPol
     EXPECT_EQ(assess(state), (Blockers{B::settlement_review_required}));
 }
 
+// C012P1-1 (control, PR2): the never-applied reversal hold applies "under every policy,
+// reason and decision" (eligibility l.140–141), here under an admitting scoped decision.
+TEST(SettlementPolicyAcceptance, C012P1_1ReversalBeforeApplicationHoldsUnderDecision) {
+    auto state = with_decision(SettlementReviewChoice::accept_labelled_completion);
+    state.conditions.reversal = ContributionReversal::partial;
+    EXPECT_EQ(assess(state), (Blockers{B::settlement_review_required}));
+}
+
 // E12: rule 2, clear with refund_coverage_unverified is an invalid local shape.
 TEST(SettlementPolicyAcceptance, E12ClearWithCoverageReasonIsRefused) {
     auto state = with_policy(SettlementPolicy::accept_provider_settlement);

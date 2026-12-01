@@ -331,6 +331,14 @@ if(SUBATHON_BUILD_ACCT_012_STAGE1)
     subathon_target_options(server_acct_012_settlement_policy)
     subathon_discover_gtests(server_acct_012_settlement_policy
         LABELS "acct-012;acceptance;simulation;server")
+    if(NOT TARGET subathon_rule_simulator)
+        message(FATAL_ERROR "SUBATHON_BUILD_ACCT_012_STAGE1 needs the rule-simulator suite")
+    endif()
+    add_executable(server_acct_012_simulator_budget acct_012/simulator_budget_tests.cpp)
+    target_link_libraries(server_acct_012_simulator_budget PRIVATE subathon_rule_simulator GTest::gtest_main)
+    subathon_target_options(server_acct_012_simulator_budget)
+    subathon_discover_gtests(server_acct_012_simulator_budget
+        LABELS "acct-012;acceptance;server")
 endif()
 
 if(SUBATHON_BUILD_PAUSE_POLICY_TESTS)
