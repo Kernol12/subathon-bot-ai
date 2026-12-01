@@ -15,3 +15,23 @@ subathon_add_qt_suite(server_acct_012_status_settlement
         subathon_sqlite_permission_graph subathon_session_resolution
         subathon_connector_lifecycle
     LABELS "acct-012;acceptance;qt;server" TIMEOUT 300)
+
+# PR2: T1/T2/TB carriers and the I1046-C1 modifier budget.
+subathon_add_qt_suite(server_acct_012_storage_settlement
+    NAME acct-012-storage-settlement SOURCES storage_settlement_tests.cpp
+    LIBRARIES subathon_sqlite_financial_refunds
+    LABELS "acct-012;acceptance;qt;server" TIMEOUT 180)
+
+subathon_add_qt_suite(server_acct_012_codec_settlement
+    NAME acct-012-codec-settlement SOURCES codec_settlement_tests.cpp
+    LIBRARIES subathon_contribution_review
+    LABELS "acct-012;acceptance;qt;server" TIMEOUT 60)
+
+if(NOT TARGET subathon_modifier_capture)
+    message(FATAL_ERROR "SUBATHON_BUILD_ACCT_012_STAGE1 needs the modifier-capture suite's libraries")
+endif()
+subathon_add_qt_suite(server_acct_012_modifier_budget_settlement
+    NAME acct-012-modifier-budget-settlement SOURCES modifier_budget_settlement_tests.cpp
+    LIBRARIES subathon_contribution_review subathon_reference_intake
+        subathon_modifier_capture subathon_modifier_clock
+    LABELS "acct-012;acceptance;qt;server" TIMEOUT 180)
