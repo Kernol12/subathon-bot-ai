@@ -261,6 +261,11 @@ Use C++20/CMake/Ninja and the existing selected dependencies: GoogleTest, Boost 
 for numeric-dependent lanes, Qt >=6.12 with its real QSQLITE plugin for SQL/Qt lanes,
 and the selected libsodium SDK for password/session lanes. Keep personal prefixes in
 untracked `CMakeUserPresets.json`; do not substitute older Qt to obtain a green result.
+Local and review builds use reduced debug information: configure with
+`-DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1`, or inherit the
+`local-small-debug` example in `CMakeUserPresets.json.example`. A measured
+`sqlite-reference-capture-debug` build shrank from 5.71 to 3.30 GiB with identical test
+results. CI keeps the shared presets' default `-g`; this applies to local and review builds only.
 Repository-schema checks use their isolated, hash-pinned developer environment;
 follow [their setup](schema-validation.md), not global installs. The current contract
 replaces the generic package/native-owner surface with actual schema/example checks.
