@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # API-040 (#1020) tests PR1 and PR2a, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF), not in
-# CI. stub.cpp: inert Correction 1 definitions for this target only (see its header).
+# CI. stub.cpp: inert Correction 1 definitions for the API-040 test targets only (see its header).
 # One process per row: the native profile installs once per process (as api-host).
 function(api_040_suite target source controls)
     add_executable(${target} ${source} stub.cpp)

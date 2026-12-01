@@ -7,7 +7,8 @@ using namespace api040;
 namespace {
 constexpr std::uint64_t ms = 1000000, t = 1000 * ms; // elapsed instant t = 1000 ms
 const host::CloseFrame c4401{4401, "auth"}, c4409{4409, "perm"};
-// Steps until IO reports the latch (close or closed), at most eight sections.
+// Steps until IO reports the latch (close or closed), at most eight sections. Reading
+// of OrderedStep: `close` is set only on the step that starts the Close.
 std::vector<host::OrderedStep> until_close(ORig &r, const host::PeerLease &p) {
     std::vector<host::OrderedStep> steps;
     do
@@ -80,6 +81,7 @@ class Api040FenceTests final : public QObject {
             success(ref.fence(c4401, std::nullopt, std::nullopt), "fence 4401");
             const auto steps = until_close(r, p);
             require_requested(steps.back(), c4401, "requested Close 4401, never missed");
+            require(!steps.back().cutoff, "A fence without cutoff sets no D");
             require(r.native.items ==
                         (io_first ? std::vector<Item>{push_item("M2")} : std::vector<Item>{}),
                     io_first ? "M2 admitted before the Close" : "M2 discarded silently");
@@ -92,7 +94,9 @@ class Api040FenceTests final : public QObject {
             auto [p, ref] = ordered(r);
             success(ref.fence(c4401, std::nullopt, std::nullopt), "fence 4401");
             r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
-            require_requested(until_close(r, p).back(), c4401, "requested stays first");
+            const auto first = until_close(r, p).back();
+            require_requested(first, c4401, "requested stays first");
+            require(!first.cutoff, "A fence without cutoff sets no D");
             const auto again = r.step(p);
             require(again.kind == Kind::closed && !again.close, "No second Close");
             r.stop();
@@ -103,12 +107,12 @@ class Api040FenceTests final : public QObject {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.push(reply("M")), "Push M");
-            r.native.refuse_next = 1;
             r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
             const auto s = until_close(r, p).back();
             require(s.kind == Kind::close && s.cause == host::LatchCause::transport && !s.close,
                     "transport wins; no Close after a transport failure");
-            require(r.native.items.empty(), "Head discarded");
+            require(r.native.items.empty() && r.native.attempts.empty(),
+                    "Head discarded, never tried after the latch");
             r.stop();
         });
     }
@@ -119,6 +123,8 @@ class Api040FenceTests final : public QObject {
             success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
             success(ref.fence(std::nullopt, 1500, std::nullopt), "D' = t+1500");
             require_open(r, p, t + 1000 * ms, "D stays t+1000 and latches nothing");
+            success(ref.fence(std::nullopt, 500, std::nullopt), "D'' = t+500");
+            require_open(r, p, t + 500 * ms, "D moves earlier to t+500");
             success(ref.push(reply("M")), "Push before D");
             require(r.step(p).kind == Kind::admitted, "Latch open: admitted");
             r.stop();
@@ -200,6 +206,10 @@ class Api040FenceTests final : public QObject {
                     "Diagnostic without Close");
             failure(ref.fence(std::nullopt, std::nullopt, std::nullopt),
                     host::Failure::invalid_options, "Nothing given");
+            failure(
+                qt_without_time(
+                    r, [&] { return ref.fence(host::CloseFrame{1010, "x"}, 1000, std::nullopt); }),
+                host::Failure::invalid_options, "invalid_options precedes elapsed_unavailable");
             require_open(r, p, std::nullopt, "Latch and D unchanged");
             r.stop();
         });
@@ -237,6 +247,8 @@ class Api040FenceTests final : public QObject {
             r.elapsed->now = t + 200 * ms;
             success(ref.fence(std::nullopt, 5000, std::nullopt), "cutoff 5000 at t+200");
             require_open(r, p, t + 1000 * ms, "D stays t+1000");
+            success(ref.fence(std::nullopt, 600, std::nullopt), "cutoff 600 at t+200");
+            require_open(r, p, t + 800 * ms, "D moves earlier to t+800");
             r.stop();
         });
     }
@@ -247,6 +259,10 @@ class Api040FenceTests final : public QObject {
             const auto big = bytes_of(2049), fits = bytes_of(2048);
             failure(ref.fence(c4409, 1000, view(big)), host::Failure::resource_limit,
                     "2049-byte diagnostic");
+            failure(ref.fence(std::nullopt, 1000, view(big)), host::Failure::invalid_options,
+                    "invalid_options precedes resource_limit");
+            failure(qt_without_time(r, [&] { return ref.fence(c4409, 1000, view(big)); }),
+                    host::Failure::resource_limit, "resource_limit precedes elapsed_unavailable");
             require_open(r, p, std::nullopt, "Nothing changed");
             success(ref.fence(c4409, 1000, view(fits)), "2048-byte diagnostic");
             const auto steps = until_close(r, p);
@@ -351,10 +367,18 @@ class Api040FenceTests final : public QObject {
             auto [p, ref] = ordered(r);
             if (latched)
                 latch_missed(r, p, ref);
-            const host::CloseFrame invalid[] = {{1010, "x"}, {4000, "\xff"}, {1005, "x"}};
+            const host::CloseFrame invalid[] = {{1010, "x"}, {4000, "\xff"},    {1005, "x"},
+                                                {1004, "x"}, {1006, "x"},       {1015, "x"},
+                                                {5000, "x"}, {4000, "\xe2\x82"}};
             for (const auto &c : invalid)
                 failure(ref.fence(c, 1000, std::nullopt), host::Failure::invalid_options,
-                        "Invalid Close: 1010, bad UTF-8 or 1005");
+                        "Invalid Close: 1004-1006, 1010, 1015, 5000 or bad UTF-8");
+            const host::CloseFrame valid[] = {
+                {std::nullopt, ""}, {1000, "x"}, {1003, "x"}, {1007, "x"},
+                {1014, "x"},        {3000, "x"}, {4999, "x"}, {4000, std::string(123, 'r')}};
+            for (const auto &c : valid) // ignored on a latched peer, still validated
+                if (latched)
+                    success(ref.fence(c, std::nullopt, std::nullopt), "Accepted Close");
             const auto s = r.step(p);
             require(s.kind == (latched ? Kind::closed : Kind::idle) && !s.cutoff &&
                         (!latched || s.cause == host::LatchCause::missed),
