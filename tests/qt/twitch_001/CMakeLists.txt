@@ -16,3 +16,5 @@ twitch_001_suite(server_twitch_001_store_outcome twitch-001.store-outcome store_
 twitch_001_suite(server_twitch_001_setup twitch-001.setup setup_tests.cpp LABELS intentional-red)
 # PR2a: the TWA1 codec rows.
 twitch_001_suite(server_twitch_001_records twitch-001.records records_tests.cpp LABELS intentional-red)
+# PR2b: grant authorization callbacks.
+twitch_001_suite(server_twitch_001_callback twitch-001.callback callback_tests.cpp LABELS intentional-red)
