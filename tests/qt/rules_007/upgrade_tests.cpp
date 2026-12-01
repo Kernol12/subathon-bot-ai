@@ -427,9 +427,7 @@ void RulesChainState::k19VerifiedV24FalseAtFixtureHeads() {
         QVERIFY(writer.open(v24, {}) == StorageError::none);
         QVERIFY(witnesses(writer) == std::pair(false, false));
     }
-    (void)s.vn(); // at implementation the host advances; at stage 1 the fake does it below
-    if (s.scalar("SELECT max(version) FROM subathon_migration_history") == 23)
-        QVERIFY(s.successor.advance(*s.writer, {}) == ChainRefusal::none);
+    CHAIN_OK(s.vn()); // the host's advance (I776T-3)
     QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(25));
     QVERIFY(!witnesses(*s.writer).first);
 }

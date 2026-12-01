@@ -319,10 +319,28 @@ class Storage035FixtureLifecycleTests final : public QObject {
             s3::expect_current(advance(s->writer), 25, 1);
             s->open();
             require(head(s->writer) == 25, "The advanced fixture store is governing at head 25");
-            bool routed = true;
-            in_session(s->writer,
-                       [&](const auto &session) { routed = sd::routed_successor(session); });
+            bool routed = true, witness = true;
+            in_session(s->writer, [&](const auto &session) {
+                routed = sd::routed_successor(session);
+                witness = sd::CatalogWriterAccess::verified_rules007(session); // 776.89
+            });
             require(!routed, "routed_successor is false for the fixture identity at 25");
+            require(!witness, "verified_rules007 is false for the fixture identity at 25");
+        });
+    }
+
+    // RULES-007 (#776) K19 (776.84, 776.89): verified_rules007 is false at storage-035's
+    // governing fixture v24 head (fixture-successor-a-v1). Labelled control, as the rates v24
+    // row in the production suite.
+    void rules_007_witness_false_at_fixture_v24() {
+        row([this] {
+            const auto s = store(24);
+            require(head(s->writer) == 24, "The fixture v24 store is governing at head 24");
+            bool witness = true;
+            in_session(s->writer, [&](const auto &session) {
+                witness = sd::CatalogWriterAccess::verified_rules007(session);
+            });
+            require(!witness, "verified_rules007 is false for the fixture identity at 24");
         });
     }
 

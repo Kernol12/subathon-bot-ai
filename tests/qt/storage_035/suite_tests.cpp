@@ -446,6 +446,22 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+    // RULES-007 (#776) K19 (776.84, 776.89): verified_rules007 is false at the governing
+    // production rates v24 head. Labelled control: a witness that accepts by head range
+    // (head >= 24) or any verified successor entry fails it.
+    void k19_verified_rules007_false_at_production_rates_v24() {
+        row([this] {
+            const auto s = open_v24();
+            bool governing = false, witness = true;
+            in_session(s->writer, [&](const auto &session) {
+                governing = sd::CatalogWriterAccess::governing(session);
+                witness = sd::CatalogWriterAccess::verified_rules007(session);
+            });
+            require(governing && !witness,
+                    "verified_rules007 is false at the governing rates v24 head");
+        });
+    }
+
     // RULES-007 (#776) control (i) (K19, 776.84 (i), 776.87, V776K-2, C776K-2): a verified
     // production rates-v24 store plus one test-seeded v25 history row carrying the rules_007
     // fixture vN ID and a 32-byte BLOB digest. Recognition must refuse it: catalog_mismatch,
@@ -462,9 +478,12 @@ class Storage035SuiteTests final : public QObject {
                 QSqlQuery query(db);
                 query.prepare("INSERT INTO subathon_migration_history(version,migration_id,"
                               "content_sha256) VALUES (25,?,?)");
-                query.addBindValue(
-                    QStringLiteral("fixture-rule-chain-state-v1")); // rules_007 vn_id
-                query.addBindValue(QByteArray(32, '\x5a'));
+                // The fixture vN identity's own ID and digest (C776T-2), so a recognition
+                // that accepts that identity would pass the admission and fail this row.
+                const auto &vn = sd::rules007_fixture_vn_identity;
+                query.addBindValue(QString::fromUtf8(vn.id.data(), qsizetype(vn.id.size())));
+                query.addBindValue(QByteArray::fromHex(
+                    QByteArray(vn.step_sha256_hex.data(), qsizetype(vn.step_sha256_hex.size()))));
                 require(query.exec(), "Seed the v25 history row");
                 require(query.exec("SELECT typeof(content_sha256),length(content_sha256) FROM "
                                    "subathon_migration_history WHERE version=25") &&

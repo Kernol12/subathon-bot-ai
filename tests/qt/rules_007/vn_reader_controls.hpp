@@ -10,7 +10,7 @@
 namespace rules_007 {
 // "<#941 reader>: <STORAGE-036 entry>", in row order.
 std::vector<std::string> vn_reader_rows();
-// Runs row `index` on a copy of its base's S23 store advanced to fixture vN (v25 on the rates copy, K19)
-// through the #943 admission. Throws std::exception at the first unmet expectation.
+// Runs row `index` on a copy of its base's S23 store advanced to fixture vN (v25 on the rates copy,
+// K19) through the #943 admission. Throws std::exception at the first unmet expectation.
 void run_vn_reader_row(std::size_t index);
 } // namespace rules_007

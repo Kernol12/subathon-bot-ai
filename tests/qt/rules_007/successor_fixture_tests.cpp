@@ -74,6 +74,18 @@ class Rules007SuccessorFixture : public QObject {
         QCOMPARE(subathon::server::migration_content_sha256(step).toHex(),
                  QByteArray(sd::rates_v24_identity.step_sha256_hex.data(), 64));
     }
+    // K19 drift row (776.84, 776.87, 776.89): the production-side fixture vN identity constant
+    // equals the compiled fixture vN entry: version, ID, and the .toHex() of the step digest
+    // derived in code. Red while the constant is the tests-stage stub.
+    void fixtureVnIdentityConstantMatchesDerivedSeal() {
+        const auto &identity = sd::rules007_fixture_vn_identity;
+        const auto vn = fixture_vn();
+        QCOMPARE(identity.version, vn.version);
+        QCOMPARE(text(identity.id), vn.id);
+        QCOMPARE(
+            QByteArray(identity.step_sha256_hex.data(), qsizetype(identity.step_sha256_hex.size())),
+            subathon::server::migration_content_sha256(vn).toHex());
+    }
     // The drift gate's reference: the intended RULES-007 statements come first, then the four
     // synthetic owner tables, and nothing else.
     void statementsAreVnThenSyntheticOwners() {

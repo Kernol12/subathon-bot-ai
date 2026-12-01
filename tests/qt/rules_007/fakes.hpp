@@ -58,7 +58,7 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
     static MigrationManifest predecessor() {
         return milestone_slot_interruption_repository_manifest();
     }
-    // The compiled fixture list (v1-v23 plus vN) with step N replaced by `vn`: L2's position.
+    // The compiled fixture list (v1-v23, the rates copy and vN) with step N replaced by `vn`.
     static MigrationManifest manifest(const MigrationStep &vn) {
         const auto &compiled = sqlite_detail::compiled_successor_catalog();
         require(std::holds_alternative<sqlite_detail::CompiledSuccessorCatalog>(compiled),

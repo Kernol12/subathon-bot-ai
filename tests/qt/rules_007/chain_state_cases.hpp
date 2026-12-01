@@ -10,7 +10,7 @@ using chain::UnitPurpose;
 const Decision operator_decision{"decision-1", "operator"};
 
 // G10 shape at 2/2: S emits E1, T emits E2 by emit-end, U's emit is cut off.
-RootCapture g10() {
+inline RootCapture g10() {
     return configure({2, 2}, {rule("S", Kind::cheer, {}, {spawn("to-e1", "one")}),
                               rule("T", Kind::named_event, "one", {spawn("emit-end", "two")}),
                               rule("U", Kind::named_event, "two", {spawn("more", "three")})});
@@ -18,7 +18,7 @@ RootCapture g10() {
 // Captured indices of the M1 and M2 rules in milestones(): S, A, M1, M2, M3.
 constexpr std::size_t m1_rule = 2, m2_rule = 3;
 // R credits 5000 and emits E1 and E2; milestone rules credit 1000 (M3 also chats).
-RootCapture milestones(Actions root = {add("r", 5000)}) {
+inline RootCapture milestones(Actions root = {add("r", 5000)}) {
     return configure({32, 256},
                      {rule("S", Kind::cheer, {}, std::move(root)),
                       rule("A", Kind::named_event, "a", {add("a", 7000), spawn("a2", "c")}),
@@ -26,14 +26,14 @@ RootCapture milestones(Actions root = {add("r", 5000)}) {
                       rule("M2", Kind::milestone_completion, "M2", {add("m2", 1000)}),
                       rule("M3", Kind::milestone_completion, "M3", {add("m3", 1000)})});
 }
-void stage(Scenario &s, const std::string &source, std::vector<std::string> milestones_) {
+inline void stage(Scenario &s, const std::string &source, std::vector<std::string> milestones_) {
     std::uint32_t order = 1;
     for (const auto &m : milestones_)
         s.milestones.plan[source].push_back({"O" + m.substr(1) + "-" + source, m, order++});
 }
 // X1 is the event admitted for O1-R; its own committed pass accepted 1 of its 2 actions
 // (C30, C30b; V776T-11).
-bool x1_partly_performed(const ChainRows &r) {
+inline bool x1_partly_performed(const ChainRows &r) {
     const auto o = std::ranges::find_if(r.occurrences,
                                         [](auto &x) { return x.occurrence.occurrence == "O1-R"; });
     if (o == r.occurrences.end() || o->disposition != OccurrenceDisposition::admitted || !o->event)
@@ -50,21 +50,22 @@ bool x1_partly_performed(const ChainRows &r) {
            u->pass->rules.at(0).accepted.size() == 1;
 }
 // A closure of `kind` for `attempt`, carrying the operator decision's ref (C776T-1).
-bool decided(const ChainRows &r, const std::string &attempt, ClosureKind kind) {
+inline bool decided(const ChainRows &r, const std::string &attempt, ClosureKind kind) {
     return std::ranges::any_of(r.closures, [&](auto &c) {
         return c.unit == attempt && c.kind == kind && c.decision == operator_decision.decision_ref;
     });
 }
-bool has(const std::vector<Audit> &a, AuditKind k) {
+inline bool has(const std::vector<Audit> &a, AuditKind k) {
     return std::ranges::any_of(a, [&](const auto &x) { return x.kind == k; });
 }
-std::optional<OccurrenceDisposition> disposition(const ChainRows &r,
-                                                 const std::string &occurrence) {
+inline std::optional<OccurrenceDisposition> disposition(const ChainRows &r,
+                                                        const std::string &occurrence) {
     const auto o = std::ranges::find_if(
         r.occurrences, [&](auto &x) { return x.occurrence.occurrence == occurrence; });
     return o == r.occurrences.end() ? std::nullopt : std::optional{o->disposition};
 }
-std::optional<CancellationKind> last_cancellation(const ChainRows &r, const std::string &event) {
+inline std::optional<CancellationKind> last_cancellation(const ChainRows &r,
+                                                         const std::string &event) {
     std::optional<CancellationKind> kind;
     for (const auto &c : r.cancellations)
         kind = c.event == event ? std::optional{c.kind} : kind;

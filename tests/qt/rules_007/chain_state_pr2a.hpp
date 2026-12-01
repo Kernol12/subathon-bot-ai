@@ -21,13 +21,13 @@ namespace s3 = storage_003_fixture;
 constexpr auto reserved = "subathon.internal";
 
 // Main file and WAL bytes, read as c15CatalogControls reads them ("no mutation").
-QByteArray store_bytes(const QString &path) {
+inline QByteArray store_bytes(const QString &path) {
     QFile file(path), wal(path + "-wal");
     require(file.open(QIODevice::ReadOnly), "Read the store file");
     return file.readAll() + (wal.open(QIODevice::ReadOnly) ? wal.readAll() : QByteArray());
 }
 // A stopped copy of the vN store, with `sql` (if any) applied outside the writer.
-QString stopped_copy(Scenario &s, const char *suffix, const QString &sql = {}) {
+inline QString stopped_copy(Scenario &s, const char *suffix, const QString &sql = {}) {
     const auto path = s.path() + suffix;
     s.copy_store(s.path(), path);
     if (!sql.isEmpty()) {
@@ -43,7 +43,7 @@ QString stopped_copy(Scenario &s, const char *suffix, const QString &sql = {}) {
 }
 // The real successor admission (#943 §7) on a writer opened on `path`: it must refuse with
 // `expected`, run no completion and leave the main file and WAL unchanged.
-bool successor_refuses(const QString &path, MigrationAdmission expected) {
+inline bool successor_refuses(const QString &path, MigrationAdmission expected) {
     SqliteWriter writer;
     require(writer.open(path, {}) == StorageError::none, "Open the altered copy");
     const auto before = store_bytes(path);
@@ -56,7 +56,8 @@ bool successor_refuses(const QString &path, MigrationAdmission expected) {
 }
 // 776.50: lowercase hex SHA-256 of each tuple field as a u32 big-endian length plus its bytes,
 // in the order (namespace, root_ref, event_ref or unit_ref), derived here without the codec.
-std::string internal_opaque(std::string_view ns, std::string_view root, std::string_view child) {
+inline std::string internal_opaque(std::string_view ns, std::string_view root,
+                                   std::string_view child) {
     QByteArray input;
     for (const auto field : {ns, root, child}) {
         const auto size = quint32(field.size());
@@ -67,7 +68,7 @@ std::string internal_opaque(std::string_view ns, std::string_view root, std::str
     return QCryptographicHash::hash(input, QCryptographicHash::Sha256).toHex().toStdString();
 }
 // The stored identity of a receipt row.
-core::ReceiptIdentity stored_identity(Scenario &s, core::ReceiptId id) {
+inline core::ReceiptIdentity stored_identity(Scenario &s, core::ReceiptId id) {
     core::ReceiptIdentity identity;
     (void)qt_test_support::run_work(
         *s.writer,
@@ -87,8 +88,8 @@ core::ReceiptIdentity stored_identity(Scenario &s, core::ReceiptId id) {
         10000);
     return identity;
 }
-core::ReceiptIdentity internal(std::string_view ns, const std::string &root,
-                               const std::string &child) {
+inline core::ReceiptIdentity internal(std::string_view ns, const std::string &root,
+                                      const std::string &child) {
     return {{reserved, "I"}, std::string(ns), internal_opaque(ns, root, child)};
 }
 } // namespace
