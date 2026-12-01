@@ -72,6 +72,20 @@ inline constexpr auto occurrence_fields = [](auto &wire, auto &value) {
     wire.bounded(value.successor, 256);
     wire.bounded(value.observation, 256);
 };
+// The refs RSI1 and RSD1 share (§3).
+inline constexpr auto shared_fields = [](auto &wire, auto &value) {
+    wire.bounded(value.installation, 4096);
+    wire.bounded(value.operation_key, 256);
+    wire.bounded(value.decision, 256);
+    wire.bounded(value.base, 256);
+    wire.bounded(value.successor, 256);
+    wire.bounded(value.accepted_observation, 256);
+};
+// RSI1: the shared refs, then #727's Basis.
+inline constexpr auto intent_fields = [](auto &wire, auto &value) {
+    shared_fields(wire, value);
+    rate_sql::basis_fields(wire, value);
+};
 
 // Encoders and decoders throw the §3 RateStoreRefusal class: resource_limit over an envelope
 // cap, field limit or count limit; invalid_retained_data for any other malformed read.
@@ -87,8 +101,12 @@ inline QByteArray encode_occurrence(const RateSyncOccurrence &value) {
 inline RateSyncOccurrence decode_occurrence(const QByteArray &body) {
     return rate_sql::decode<RateSyncOccurrence>("RSO1", occurrence_bytes, body, occurrence_fields);
 }
-inline QByteArray encode_intent(const RateSyncIntent &) { unimplemented(); }
-inline RateSyncIntent decode_intent(const QByteArray &) { unimplemented(); }
+inline QByteArray encode_intent(const RateSyncIntent &value) {
+    return rate_sql::encode("RSI1", intent_bytes, value, intent_fields, invalid_input);
+}
+inline RateSyncIntent decode_intent(const QByteArray &intent) {
+    return rate_sql::decode<RateSyncIntent>("RSI1", intent_bytes, intent, intent_fields);
+}
 inline QByteArray encode_decision(const RateSyncDecision &) { unimplemented(); }
 inline RateSyncDecision decode_decision(const QByteArray &) { unimplemented(); }
 
