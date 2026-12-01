@@ -68,6 +68,8 @@ class TwitchStoreOutcome : public QObject {
             terminal, true);
         row("M10_protocol_error:session_closed_rolled_back", T::rolled_back, E::session_closed, wt,
             terminal, true);
+        row("M10_protocol_error:session_closed_not_started", T::not_started, E::session_closed, wt,
+            terminal, true);
         row("M11_outcome_unknown", T::outcome_unknown, E::uncertain_outcome, wt, terminal, true);
         row("M12_not_started_writer_unavailable", T::not_started, E::writer_unavailable,
             int(StageResult::writer_unavailable), int(LoadFailure::writer_unavailable), true);
