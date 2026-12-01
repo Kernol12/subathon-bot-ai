@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# API-006 (#288) connector intake owner acceptance: policy and phase suites.
+function(add_api_006_suite suite)
+    subathon_add_qt_suite(server_api_006_${suite}
+        NAME api-006-${suite} SOURCES ${suite}_tests.cpp
+        LIBRARIES subathon_contribution_review subathon_reference_intake
+            subathon_sqlite_milestone_target_edits subathon_sqlite_modifier_activations
+            subathon_refund_entitlement subathon_sqlite_account_sessions
+            subathon_sqlite_permission_graph subathon_session_resolution
+            subathon_connector_lifecycle
+        LABELS "api-006;acceptance;qt;server" TIMEOUT 300)
+endfunction()
+
+add_api_006_suite(policy)
+add_api_006_suite(phase)
