@@ -29,15 +29,15 @@ Amended sentences (old → new):
 - §4 table row, l.145. Old: "Admitted command associations, queued plus active plus
   completing | 128". New: "Admitted command associations, queued plus active plus
   completing, plus push leases of ordered peers (Correction 1) | 128".
+- §4, l.227–228. Old: "Correlated results are moved to the owning network loop
+  through a once-only bounded lease." New: "Correlated results, and on an ordered
+  peer push leases (Correction 1), are moved to the owning network loop through a
+  once-only bounded lease."
 - §4, l.230–231. Old: "Persistent sockets may carry multiple independent requests,
   with no promise of reply ordering beyond their correlations." New: "Persistent
   sockets may carry multiple independent requests, with no promise of reply ordering
   beyond their correlations, except on an ordered peer (Correction 1), whose commands
   enter in received order and whose leases reach native admission in FIFO order."
-- §4, l.227–228. Old: "Correlated results are moved to the owning network loop
-  through a once-only bounded lease." New: "Correlated results, and on an ordered
-  peer push leases (Correction 1), are moved to the owning network loop through a
-  once-only bounded lease."
 
 No other base sentence changes. One command stays active at a time across all peers;
 no order is promised between different peers.
@@ -64,9 +64,12 @@ without reply or cancellation), including its accepted-unit drain and, when it
 replies, the move of its reply into the FIFO. The global choice among eligible
 commands of different peers is unchanged and promises no order.
 
-An ordered peer never skips a command. If `try_submit` refuses on an ordered peer for
-any reason, or an admitted command of an ordered peer is cancelled before entry for
-queue deadline or elapsed failure, the fence latches cause `missed` (§1.6); every
+An ordered peer never skips a command. If `try_submit` on the peer's IO owner
+refuses `resource_limit`, `elapsed_unavailable`, `expired` or another admission
+refusal, or an admitted command of an ordered peer is cancelled before entry for
+queue deadline or elapsed failure, the fence latches cause `missed` (§1.6). A
+`wrong_thread` refusal happens before host access and latches nothing; `stopping`
+and `disconnected` find the latch already set. Once the latch is set, every
 later-stamped command of that peer is cancelled without entry, and later
 submissions refuse `disconnected`. Disconnect and stop cancel as in base §4–§5.
 Queue deadlines still run from each command's own admission (base HL03, HL15);
@@ -121,8 +124,9 @@ against `associations` (128) and against the peer's `per_peer` (8), shared with 
 peer's commands; its bytes plus declared overhead against `response_bytes` (1048576)
 and `response_capacity` (8388608); and one `response_slots` entry (128). Checks
 precede the copy; release is exactly once on every terminal path. FIFO capacity is
-`per_peer`, so a charged lease always has a FIFO place. The control reserve
-(base §4) stays separate and is not available to push leases. Ordered peers count
+`per_peer`, so a charged lease always has a FIFO place. The control/error reserve
+(base l.204–206) stays separate and is not available to push leases; it holds at
+most one fence diagnostic (§1.6). Ordered peers count
 against `peers` (128) like unordered ones. Configuration and its validation are
 unchanged: no new limit field.
 
@@ -132,38 +136,64 @@ elapsed domain with the base checked arithmetic and equality-expired rule.
 ### 1.6 Admission fence (H6)
 
 Each ordered peer has one fence shared by Qt and its IO owner. It holds a latch
-(cause and an optional bounded Close body) and an optional cutoff D in the base
-elapsed domain. Every change and every IO admission decision happens in a short,
-mutually exclusive section that allocates nothing, never waits on the network, SQL
-or the other thread, and calls only native `try_send` (nonblocking) inside it.
+(cause, optional Close body, optional diagnostic) and an optional cutoff D in the
+base elapsed domain. Every change and every IO admission decision happens in one
+short, mutually exclusive section that allocates nothing and never waits on the
+network or SQL; IO calls at most one nonblocking native `try_send` inside it. Each
+side may wait only for the other side's such section, never for its turn or work.
 
 - **Latch.** The first cause wins; later causes add nothing. Causes, ranked when
-  one section presents several: `transport` (peer Close or transport failure, from
-  IO), `stop`, `requested` (from Qt, with the consumer's Close code and reason,
-  validated against the native accepted set and at most 123 reason bytes), `missed`.
-- **Cutoff.** Qt may set D; D only moves earlier (min). D alone does not latch.
+  one section presents several: `transport`, `stop`, `requested`, `missed`. IO sets
+  `transport` only through the base `disconnected` call, exactly once per peer;
+  that call keeps its base effects. IO also sets `missed` (§1.4).
+- **Cutoff.** D only moves earlier (min). D alone does not latch.
 - **Admission.** IO admits a head lease only if the latch is open and its sampled
   `now < D` (equality refuses). Otherwise it is discarded as in §1.4; with the
   latch still open, a head at or after D is a miss and latches `missed`.
-- **Wake.** A latch or cutoff set by Qt wakes the peer's IO owner and Qt's own turn.
-  On IO's first turn after that wake IO discards every unadmitted lease and starts
-  the native Close for the cause: `requested` uses its body; `stop` uses the base §5
-  server Close; `missed` uses the ordered Close supplied at host start (§1.8);
-  `transport` sends none. The host promises that turn, not a time bound for it (base
-  §5). Before D, admitted output stays ahead of that Close (native profile §3); at
-  or after D, §1.9 applies.
-- **Qt side.** A latch cancels the peer's not-entered commands, disarms its wake
-  and leads to the close notice (§1.3). Later `push` refuses `disconnected`.
+- **Diagnostic.** Before D, on its first turn after a `requested` latch with a
+  diagnostic, IO tries once to admit the diagnostic ahead of that cause's Close. A
+  refusal drops it silently, latches no `missed`, and the Close is still sent. At or
+  after D it is discarded under §1.9. Its reserve slot is released exactly once.
+- **Wake.** A latch or cutoff set by Qt wakes the peer's IO owner; a latch set by IO
+  posts a Qt wake. On IO's first turn after the wake IO discards every unadmitted
+  lease and starts the native Close for the cause: `requested` uses its body; `stop`
+  uses the base §5 server Close; `missed` uses the ordered Close supplied at host
+  start (§1.8); `transport` sends none. The host promises that turn, not a time bound
+  for it (base §5). Before D, admitted output stays ahead of that Close (native
+  profile §3); at or after D, §1.9 applies.
+- **Qt side.** Qt reads the latch inside the same section in which it decides entry
+  of a command or wake command of that peer; with the latch set it cancels without
+  entry. A latch cancels the peer's not-entered commands and its wake, and leads to
+  the close notice (§1.3). Later `push`, `fence` and `arm_wake` refuse `disconnected`.
 
-The host never judges content: which commit, session or permission change latches a
-fence and with which `requested` code is the consumer's (ws.v1 §5).
+`ConnectionRef::fence(close, cutoff_ms, diagnostic)` on Qt, each part optional, is
+the one Qt operation that latches `requested` and sets D, both in one section. D is
+the sampled elapsed instant plus `cutoff_ms`. A Close is valid when its code is in
+the native accepted set and its reason has at most 123 bytes; a diagnostic needs a
+Close and fits the peer's control/error reserve, into which it is copied.
+
+| Result | When | Effect |
+| --- | --- | --- |
+| `Admitted` | Latch open | Latch `requested` (if a Close is given) and D = min(D, new), atomically |
+| `Admitted` | Latch already set | Latch kept (first cause wins); Close and diagnostic ignored; D = min(D, new) |
+| `wrong_thread` | Off the Qt owner | none; no host access |
+| `invalid_options` | Invalid Close, diagnostic without Close, or nothing given | none |
+| `resource_limit` | Diagnostic does not fit the reserve | none |
+| `elapsed_unavailable` | D cannot be sampled or represented | latches `missed` (base §4); no D |
+| `disconnected` | After the close notice or owner cleanup | none (inert) |
+
+The host never judges content: which commit, session or permission change calls
+`fence`, with which code, is the consumer's (ws.v1 §5).
 
 ### 1.7 Queue wake (H5)
 
 `ConnectionRef::arm_wake(milliseconds)` on Qt arms that peer's single wake at the
-current elapsed instant plus the duration (checked; failure refuses
-`elapsed_unavailable` and latches nothing). Arming again replaces it; disarm,
-latch, close notice and stop cancel it. When `now >= deadline` the host admits one
+sampled elapsed instant plus the duration, with checked arithmetic. Arming again
+replaces it; latch, close notice and stop cancel it. There is no disarm. It refuses
+`wrong_thread` with no host access, and `disconnected` once latched or closed, with
+nothing changed. If the instant cannot be sampled or the deadline represented, it
+refuses `elapsed_unavailable`, cancels any previous wake and latches `missed`
+(base §4 tears down affected peers). When `now >= deadline` the host admits one
 host-originated wake command into that peer's ordered sequence, charged as one
 association with its own queue deadline, and delivers it through the dispatcher's
 `wake(CommandHandle, ConnectionRef)` (default: end without reply). It may forward
@@ -182,7 +212,7 @@ dropped silently.
 | Object | Owner | Others |
 | --- | --- | --- |
 | Ordered mark | Peer's IO owner | none |
-| `ConnectionRef`, `push`, `arm_wake`, close notice, wake command | Qt owner | foreign call refuses `wrong_thread` before host access |
+| `ConnectionRef`, `push`, `fence`, `arm_wake`, close notice, wake command | Qt owner | foreign call refuses `wrong_thread` before host access |
 | FIFO | Qt appends; peer's IO owner consumes | no third thread |
 | Fence | Qt and peer's IO owner, §1.6 sections | none |
 
@@ -196,8 +226,8 @@ Invalid configuration fails startup. Without it, marking a peer ordered refuses
 cancels their not-entered commands and wakes, refuses `push`, and runs each close
 notice after that peer's entered command ends, before the dispatcher's owner cleanup.
 IO discards unadmitted leases and starts the base §5 server Close on its first turn
-after the wake at the fence; the host gives no time bound for that turn. Admitted output drains within the unchanged stop network deadline;
-the force-close and barrier order of base §5 are unchanged. No deadline is reset by
+after the wake at the fence; the host gives no time bound for that turn. Admitted
+output drains within the unchanged stop network deadline; the force-close and barrier order of base §5 are unchanged. No deadline is reset by
 traffic, wakes or pushes.
 
 ### 1.9 Output cutoff at D (H7)
@@ -209,8 +239,9 @@ loop. At or after D, on that check or that wake, IO:
 - discards all unsent native output of the peer, admitted or not;
 - hands an already-started Close to the kernel at most once, and only from a frame
   boundary; it starts no second Close;
-- tears the connection down abortively, discarding its kernel send queue, if a frame
-  was only partly handed to the kernel.
+- tears the connection down abortively (force-close) if a frame was only partly
+  handed to the kernel; discarding bytes already in the kernel is not promised
+  (Limitation below).
 
 **Limitation.** Bytes the kernel accepted before D may still drain. A user-space
 check followed by a write cannot rule out kernel acceptance after D when IO is
@@ -220,9 +251,9 @@ check before D, like ordinary network delay, and nothing is produced after the f
 (§1.6). No kernel, BPF or other platform mechanism is used or claimed; it is an
 unknown platform capability.
 
-Discard of admitted native output and Close-first at D change native profile §3
-l.79–81 and boundary l.396–398; they take effect only with #1023 (N1), on which this
-section depends.
+These bullets restate the native rules that #1023 (N1) owns; they do not define
+them. Discard of admitted native output and Close-first at D change native profile
+§3 l.79–81 and boundary l.396–398 and take effect only with #1023.
 
 ### 1.10 Remaining gates
 
@@ -230,5 +261,17 @@ Contract review, then the tests stage (one test per PR example row), independent
 test review and observed intended red, then implementation and code review, all
 Tier A. The public header (`api_host.hpp`) is fixed in the tests stage under review;
 names above are contract names, not reviewed signatures. Shipped code at
-`963e48ae` does not meet §1.4: its per-peer mailbox is consumed in slot order, and
-`handoff_peer` drops a lease when no slot is free.
+`963e48ae` misses Correction 1 in six places, all implementation work:
+
+1. the per-peer mailbox is consumed in slot order, not FIFO (§1.4);
+2. `handoff_peer` drops a lease when no slot is free (§1.4, §1.5);
+3. `ready` keeps admitting after a refused `try_send` (§1.4 no gap);
+4. IO's close path carries no Close body, where §1.6 needs native `start_close`
+   with the cause's body;
+5. native output is binary with a 1-byte correlation prefix and closes the peer
+   otherwise, so an uncorrelated push lease closes it; ingress is binary only;
+6. command entry selects by id across all peers, where §1.3 needs per-peer order.
+
+API-040 owns items 1–4 and 6 and the host side of 5 (a push lease with no
+correlation). The ordered `/ws/v1` text framing and the call site that marks a peer
+ordered belong to #159's implementation stage, the ws.v1 binding.
