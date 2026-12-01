@@ -12,6 +12,12 @@
 #include "v26_entry.hpp"
 
 namespace {
+// Where an over-acceptance control runs, for its row name (T730P2B-4).
+#if SESSION_016_FIXTURE_V27
+[[maybe_unused]] constexpr const char *control_where = "at head 27";
+#else
+[[maybe_unused]] constexpr const char *control_where = "under another identity at 26";
+#endif
 using namespace rates_016;
 using Row = std::pair<QString, std::function<void()>>;
 
@@ -128,9 +134,10 @@ namespace session_016 {
 std::vector<Row> sync_rows(const QString &donor) {
     std::vector<Row> rows;
 #if SESSION_016_FIXTURE_V27 || SESSION_016_FIXTURE_OTHER_V26
-    rows.emplace_back("R7 sync relation off (over-acceptance control)", [donor] {
-        require(!relation(donor), "rate_sync_relation is false where v26 must not route");
-    });
+    rows.emplace_back(
+        QString("R7 sync relation off %1 (over-acceptance control)").arg(control_where), [donor] {
+            require(!relation(donor), "rate_sync_relation is false where v26 must not route");
+        });
 #else
     for (const int base : {23, 24, 25})
         rows.emplace_back(QString("R7 sync read from v%1").arg(base),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SESSION-016 (#730) tests PR1 and PR2a: credential-removal-sql-v1.md r2 at 0e8ef2e9, correction
-// 03 and [65]. One source, four executables (730.16, 730.19; rows per build in main()): the
-// production list, the #730 fixture list ending at 26 (fixture/successor_fixture_entries.inc),
+// SESSION-016 (#730) tests PR1, PR2a and PR2b: credential-removal-sql-v1.md r2 at 0e8ef2e9,
+// correction 03 and [65]. One source, four executables (730.16, 730.19; rows per build in main()):
+// the production list, the #730 fixture list ending at 26 (fixture/successor_fixture_entries.inc),
 // the same list plus synthetic v27 (SESSION_016_FIXTURE_V27) and the list with another fixture
 // identity at 26 (SESSION_016_FIXTURE_OTHER_V26). A plain main() over the pinned storage_021 v22
 // donor, as rates-015.controls: each row fails alone, nothing aborts. Expected values come from
@@ -22,6 +22,7 @@ namespace session_016 { // tests PR2b: reader_rows.cpp and sync_read.cpp
 using Rows = std::vector<std::pair<QString, std::function<void()>>>;
 Rows reader_rows();
 Rows sync_rows(const QString &donor);
+void release_reader_stores();
 } // namespace session_016
 #endif
 #ifdef SESSION_016_API_HOST
@@ -1248,6 +1249,7 @@ int main(int argc, char **argv) {
     for (const auto &rows : {session_016::reader_rows(), session_016::sync_rows(args[1])})
         for (const auto &[name, check] : rows)
             run(name, [&check](Fixture &) { check(); });
+    session_016::release_reader_stores();
 #endif
     qInfo("%d row(s) failed", failed);
     return failed ? 1 : 0;

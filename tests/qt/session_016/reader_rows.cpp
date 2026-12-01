@@ -4,9 +4,11 @@
 // apart from the storage_021 fixture (RULES-007 precedent, rules_007/vn_reader_controls.cpp).
 // - fixture26: each STORAGE-036 normal entry on its populated store advanced to 26 from v23, a
 //   built v24 and a built v25 expects its reviewed v21 literal (D7: routed_successor gains
-//   verified_v26). V730R-9 and V730R-10 ride on these entries: the milestone and delivery class
-//   checks and the fallback validations run inside them. R7's removal replay expects the reviewed
-//   removal receipt; its manual save and replay equal the same inputs on the v25 baseline.
+//   verified_v26). V730R-9 and V730R-10 ride on these entries: the milestone class checks run in
+//   E3 pending, the delivery-job class checks and fence in E3 stranded (delivery_jobs.cpp:421, via
+//   milestone_sql::catalog()), and the fallback validations in every entry. R7's removal replay
+//   expects the reviewed removal receipt; its manual save and replay equal the same inputs on the
+//   v25 baseline.
 // - fixture27 and fixture26other: over-acceptance controls. routed_successor is false at head 27
 //   and under another identity at 26, so each family runs its v21 top-row marker check (e.g.
 //   sqlite_rate_overrides.cpp:640-655) on a top row of 27 or 26 and refuses as STORAGE-036's
@@ -18,16 +20,23 @@
 #include <functional>
 
 namespace {
+// Where an over-acceptance control runs, for its row name (T730P2B-4).
+#if SESSION_016_FIXTURE_V27
+[[maybe_unused]] constexpr const char *control_where = "at head 27";
+#else
+[[maybe_unused]] constexpr const char *control_where = "under another identity at 26";
+#endif
 namespace s35 = storage_035_fixture;
 using Row = std::pair<QString, std::function<void()>>;
 
 // The #941 readers and the STORAGE-036 entries that exercise them (vn_reader_controls.cpp:11-16).
 constexpr std::pair<const char *, const char *> routed_rows[] = {
-    {"R7", "E7 rates"},          {"R8", "E6 definition"},   {"R8", "E6 instance"},
-    {"R9", "E5 lookup"},         {"R9", "E5 resolution"},   {"R9", "E5 active"},
-    {"R10", "E3 pending"},       {"R10", "E3 interrupted"}, {"R11", "E4 preview"},
-    {"R11", "E4 read"},          {"R12", "E1 dense"},       {"R12", "E1 tagged"},
-    {"R12", "E1 contradictory"}, {"R13", "E2 preview"},     {"R13", "E2 lookup"}};
+    {"R7", "E7 rates"},    {"R8", "E6 definition"},     {"R8", "E6 instance"},
+    {"R9", "E5 lookup"},   {"R9", "E5 resolution"},     {"R9", "E5 active"},
+    {"R10", "E3 pending"}, {"R10", "E3 interrupted"},   {"R10", "E3 stranded"},
+    {"R11", "E4 preview"}, {"R11", "E4 read"},          {"R12", "E1 dense"},
+    {"R12", "E1 tagged"},  {"R12", "E1 contradictory"}, {"R13", "E2 preview"},
+    {"R13", "E2 lookup"}};
 constexpr const char *readers[] = {"R7", "R8", "R9", "R10", "R11", "R12", "R13"};
 
 // Brings a stopped v23 store to `base` with the list's own entries outside the writer (776.95);
@@ -47,17 +56,23 @@ void bring(const s3::DisposableFile &file, int base, bool advance = true) {
     s3::shutdown_writer(writer);
 }
 
-ReaderStores &reader_stores() {
-    static ReaderStores stores = [] {
-        ReaderStores out;
-        out.build_a();
-        out.build_g();
-        out.build_e();
-        out.build_financial(false);
-        out.build_financial(true);
-        return out;
-    }();
+// The populated stores, built once and released before main returns (T730P2B-3): their fixtures
+// hold Qt SQL connections, which must close while the QCoreApplication exists.
+std::unique_ptr<ReaderStores> &stores_holder() {
+    static std::unique_ptr<ReaderStores> stores;
     return stores;
+}
+ReaderStores &reader_stores() {
+    auto &stores = stores_holder();
+    if (!stores) {
+        stores = std::make_unique<ReaderStores>();
+        stores->build_a();
+        stores->build_g();
+        stores->build_e();
+        stores->build_financial(false);
+        stores->build_financial(true);
+    }
+    return *stores;
 }
 // Each reader base's S23 store brought to `base` (and advanced, or not), built once.
 const s3::DisposableFile &at(Base reader_base, int base, bool advance = true) {
@@ -256,13 +271,16 @@ struct ManualSave {
 } // namespace
 
 namespace session_016 {
+// Releases the populated stores (catalog_host_tests.cpp calls it after the rows).
+void release_reader_stores() { stores_holder().reset(); }
 // The PR2b reader rows of this build (catalog_host_tests.cpp runs them).
 std::vector<Row> reader_rows() {
     std::vector<Row> rows;
 #if SESSION_016_FIXTURE_V27 || SESSION_016_FIXTURE_OTHER_V26
     for (const auto *reader : readers)
-        rows.emplace_back(QString("%1 routing off (over-acceptance control)").arg(reader),
-                          [reader] { reader_row(reader, 23, true); });
+        rows.emplace_back(
+            QString("%1 routing off %2 (over-acceptance control)").arg(reader, control_where),
+            [reader] { reader_row(reader, 23, true); });
 #else
     for (const int base : {23, 24, 25}) {
         for (const auto *reader : readers)

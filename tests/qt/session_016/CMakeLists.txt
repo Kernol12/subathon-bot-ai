@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SESSION-016 (#730) tests PR1 and PR2a, default OFF and not enrolled in CI (owner item ci.1).
-# One row source, four executables (730.16, 730.19): the production list, and the #730 fixture
-# list (K18/K20) ending at 26, at 27, and at 26 under another fixture identity. A fifth,
+# SESSION-016 (#730) tests PR1, PR2a and PR2b, default OFF and not enrolled in CI (owner item
+# ci.1). One row source, four executables (730.16, 730.19): the production list, and the #730
+# fixture list (K18/K20) ending at 26, at 27, and at 26 under another fixture identity. A fifth,
 # fixture26host (V730P1-5), adds api_host_start.cpp and exists only where the API host library
 # is built (Drogon; the api-host-native configuration). v26_stub.cpp is a test-only placeholder
 # for the v26 seam; the implementation defines it in server/src and removes it.
