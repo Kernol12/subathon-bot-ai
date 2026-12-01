@@ -561,7 +561,8 @@ AccessDecision check_reference_execution(const ApplicationReferenceReadView &vie
     authority_limits(al); // Preserve caller errors; only source failures translate below.
     // Correction 1: every inability (input/result/allocation limit, resource refusal)
     // escapes unchanged as its original failure, so the service rolls back (503).
-    // Only facts_unavailable stays unknown permission (403); nothing here permits.
+    // Of the effective-permission failures, only facts_unavailable stays unknown
+    // permission (403); the other Unknown cases stay as they are. Nothing permits.
     try {
         return execute(view, c, configs, authority, l, al);
     } catch (const ReferenceInputFailure &e) {
