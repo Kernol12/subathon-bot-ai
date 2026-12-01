@@ -111,9 +111,26 @@ inline QByteArray encode_occurrence(const RateSyncOccurrence &value) {
 inline RateSyncOccurrence decode_occurrence(const QByteArray &body) {
     return rate_sql::decode<RateSyncOccurrence>("RSO1", occurrence_bytes, body, occurrence_fields);
 }
-// Encoders refuse content a sync row could never hold (I016A-3) after the §3 limits: an
-// operation key that is not a valid RSK1, or an expired list that is not strictly ascending.
-// Over-limit input keeps its resource_limit from the shared wire writer.
+// Content no sync row could hold, refused at the codec boundary without the store (V016I-2):
+// - base != successor and successor != "E" (§4 decode checks), in both envelopes;
+// - the expired indices are strictly ascending (§3, correction 01) and address the base's RSV1
+//   override vector, which holds at most 1,024 entries (§3, the RSV1 override limit);
+// - every Basis quote ordinal is one-based (§3: #727's Basis, unchanged).
+// The record-versus-store agreement checks stay with the retained reader.
+inline bool shared_possible(const auto &value) {
+    return value.base != value.successor && value.successor != "E";
+}
+inline bool expired_possible(const std::vector<std::uint32_t> &expired) {
+    return std::ranges::adjacent_find(expired, std::greater_equal<>()) == expired.end() &&
+           (expired.empty() || expired.back() < 1024);
+}
+inline bool edges_possible(const RateSyncIntent &value) {
+    return std::ranges::all_of(value.edges,
+                               [](const auto &edge) { return edge.quote_ordinal > 0; });
+}
+
+// Encoders run the shared wire encoder first, so an envelope, field or count over its §3 limit
+// keeps its resource_limit; impossible content then refuses as a proposal (I016A-3, V016I-2).
 inline void require_sync_key(std::string_view key) {
     if (key.size() > key_bytes)
         return;
@@ -124,22 +141,27 @@ inline void require_sync_key(std::string_view key) {
     }
 }
 inline QByteArray encode_intent(const RateSyncIntent &value) {
+    auto bytes = rate_sql::encode("RSI1", intent_bytes, value, intent_fields, invalid_input);
     require_sync_key(value.operation_key);
-    return rate_sql::encode("RSI1", intent_bytes, value, intent_fields, invalid_input);
+    rate_sql::require(shared_possible(value) && edges_possible(value), invalid_input);
+    return bytes;
 }
 inline RateSyncIntent decode_intent(const QByteArray &intent) {
-    return rate_sql::decode<RateSyncIntent>("RSI1", intent_bytes, intent, intent_fields);
+    auto value = rate_sql::decode<RateSyncIntent>("RSI1", intent_bytes, intent, intent_fields);
+    rate_sql::require(shared_possible(value) && edges_possible(value));
+    return value;
 }
 inline QByteArray encode_decision(const RateSyncDecision &value) {
+    auto bytes = rate_sql::encode("RSD1", decision_bytes, value, decision_fields, invalid_input);
     require_sync_key(value.operation_key);
-    rate_sql::require(value.expired.size() > 1024 ||
-                          std::ranges::adjacent_find(value.expired, std::greater_equal<>()) ==
-                              value.expired.end(),
-                      invalid_input);
-    return rate_sql::encode("RSD1", decision_bytes, value, decision_fields, invalid_input);
+    rate_sql::require(shared_possible(value) && expired_possible(value.expired), invalid_input);
+    return bytes;
 }
 inline RateSyncDecision decode_decision(const QByteArray &decision) {
-    return rate_sql::decode<RateSyncDecision>("RSD1", decision_bytes, decision, decision_fields);
+    auto value =
+        rate_sql::decode<RateSyncDecision>("RSD1", decision_bytes, decision, decision_fields);
+    rate_sql::require(shared_possible(value) && expired_possible(value.expired));
+    return value;
 }
 
 // §5 (correction T1): the installation-scoped probe of RSK1(work_ref) inside the caller's
