@@ -115,8 +115,9 @@ inline RateSyncOccurrence decode_occurrence(const QByteArray &body) {
 // - base != successor and successor != "E" (§4 decode checks), in both envelopes;
 // - the expired indices are strictly ascending (§3, correction 01) and address the base's RSV1
 //   override vector, which holds at most 1,024 entries (§3, the RSV1 override limit);
-// - every Basis quote ordinal is one-based (§3: #727's Basis, unchanged).
-// The record-versus-store agreement checks stay with the retained reader.
+// - the Basis follows #727 (§3: "Basis is #727's, unchanged"; V016I-4), see basis_possible.
+// The record-versus-store agreement checks stay with the retained reader, including each selected
+// observation's actual quote count.
 inline bool shared_possible(const auto &value) {
     return value.base != value.successor && value.successor != "E";
 }
@@ -124,9 +125,19 @@ inline bool expired_possible(const std::vector<std::uint32_t> &expired) {
     return std::ranges::adjacent_find(expired, std::greater_equal<>()) == expired.end() &&
            (expired.empty() || expired.back() < 1024);
 }
-inline bool edges_possible(const RateSyncIntent &value) {
-    return std::ranges::all_of(value.edges,
-                               [](const auto &edge) { return edge.quote_ordinal > 0; });
+// #727's Basis (sqlite-rate-overrides-v1.md:150-154): the observation refs are unique; an edge's
+// zero-based index lies inside the observation vector; its quote ordinal is one-based in a quote
+// vector of at most 4,096 entries (the ROB1 per-observation limit, rate-snapshots-v1.md:207).
+inline bool basis_possible(const RateSyncIntent &value) {
+    const auto &refs = value.observations;
+    for (std::size_t i = 0; i < refs.size(); ++i)
+        if (std::find(refs.begin() + static_cast<std::ptrdiff_t>(i) + 1, refs.end(), refs[i]) !=
+            refs.end())
+            return false;
+    return std::ranges::all_of(value.edges, [&](const auto &edge) {
+        return edge.observation_index < refs.size() && edge.quote_ordinal >= 1 &&
+               edge.quote_ordinal <= 4096;
+    });
 }
 
 // Encoders run the shared wire encoder first, so an envelope, field or count over its §3 limit
@@ -146,12 +157,12 @@ inline void require_sync_key(std::string_view key) {
 inline QByteArray encode_intent(const RateSyncIntent &value) {
     auto bytes = rate_sql::encode("RSI1", intent_bytes, value, intent_fields, invalid_input);
     require_sync_key(value.operation_key);
-    rate_sql::require(shared_possible(value) && edges_possible(value), invalid_input);
+    rate_sql::require(shared_possible(value) && basis_possible(value), invalid_input);
     return bytes;
 }
 inline RateSyncIntent decode_intent(const QByteArray &intent) {
     auto value = rate_sql::decode<RateSyncIntent>("RSI1", intent_bytes, intent, intent_fields);
-    rate_sql::require(shared_possible(value) && edges_possible(value));
+    rate_sql::require(shared_possible(value) && basis_possible(value));
     return value;
 }
 inline QByteArray encode_decision(const RateSyncDecision &value) {
