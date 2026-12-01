@@ -1181,7 +1181,6 @@ class ReferenceApplicationAdapterTests final : public QObject {
             --l.authority.result_bytes;
             Rig limited("standard", l);
             limited.probe([&](const auto &v, const auto &c) {
-#ifdef SUBATHON_API_037_INABILITY
                 // API-037 Correction 1 (996.8): the overage is inability. It escapes as
                 // its input/result limit with no access decision.
                 bool escaped = false;
@@ -1192,11 +1191,6 @@ class ReferenceApplicationAdapterTests final : public QObject {
                               e.code() == ReferenceInputError::result_limit;
                 }
                 require(escaped, "Nested whole2440 does not fit2439; never partial grant");
-#else
-                require(
-                    std::holds_alternative<ApplicationAccessUnknown>(limited.adapters.check(v, c)),
-                    "Nested whole2440 does not fit2439; never partial grant");
-#endif
             });
         });
     }
