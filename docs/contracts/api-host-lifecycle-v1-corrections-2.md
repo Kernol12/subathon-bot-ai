@@ -110,12 +110,14 @@ These rules restate #1023's native rules and take precedence over §1.9's bullet
     it is either requested and not yet handed off at all (ours or the native echo)
     or carried by the latched cause (`requested`, `stop`, `missed`). IO hands that
     one Close, also on its first turn after the latch.
-  - **No eligible Close** (for example D set alone with the latch open, or a
+  - **(i) No eligible Close** (for example D set alone with the latch open, or a
     transport failure): nothing is handed to the kernel at or after D, and IO
     aborts per §1.9 bullet 3 (1020.4).
-  - **Close already fully handed off** before the cutoff point: no second Close.
-    Teardown follows the native profile (§3): once Close is exchanged and output
-    drained, or at its Close deadline.
+  - **(ii) Close already fully handed off** before the cutoff point: no second
+    Close. Teardown follows the native profile (§3), under #1023's N1 precondition:
+    once Close is exchanged and output drained, or at its Close deadline. (ii) takes
+    precedence over (i): (i) applies only when no Close has been fully handed off
+    and none is eligible.
 - **After the cutoff point,** the exception's Close is the only frame. A zero-byte
   refusal (would block) keeps it for the next write readiness. A partial write of
   it continues that same frame only; it is not a §1.9 abort. Once it is fully
