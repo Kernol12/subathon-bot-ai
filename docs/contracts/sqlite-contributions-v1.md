@@ -259,6 +259,14 @@ Clarification 1.1 (tests stage, advisor 1046.6 K3): a `create`, `append_observat
 or `update_state` whose conditions carry `clear` with `refund_coverage_unverified` is
 refused as `SqliteContributionInputError::invalid_state`, like the other state shapes
 in the input table below, and writes nothing.
+**Clarification C1046-K-W (advisor 1046.7/1046.8).** Each carrier treats a present
+settlement decision exactly as it treats a present evidence decision: a carrier that
+requires non-empty decision_ref and actor_ref for the evidence decision (the review wire,
+the modifier-capture budget) refuses a settlement decision with an empty decision_ref or
+actor_ref; every other carrier preserves it exactly as it preserves the evidence decision.
+The legacy default (`require_settlement_review`, no decision, empty policy_ref,
+`unclassified`) is accepted on every carrier; otherwise each carrier treats an empty
+settlement policy_ref exactly as it treats an empty evidence policy reference.
 
 Policy/decision/actor/verification/resolution references have semantic retained-
 meaning and authorization preconditions in their owning upstream contracts. This
