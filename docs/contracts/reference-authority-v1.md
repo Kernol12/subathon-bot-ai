@@ -144,15 +144,15 @@ Consumer mapping: denied -> ApplicationAccessDenied; missing/unavailable refusal
 ApplicationAccessUnknown (403). invalid_data is a known-semantic failure
 requiring existing whole-unit failure handling, never a convenient unknown/deny.
 stale/collision are mutation-only, never valid successful resolve alternatives.
-**Correction 1 (API-037, #996; advisor 996.2/996.3; 158.7).** Revision 3 also mapped
-resource refusal to Unknown, contradicting reference-http-v1 phase 6 (supplier
-resource, queue/read/result inability ⇒ 503) and http-api-v1 §4.1 l.138. Inability
-is never an access decision: resource_limit leaves the consumer as
-ReferenceExecutionFailure(resource_limit), and every consumer input limit escapes as
-its original typed failure (permission input_limit/result_limit/allocation_failure,
-ReferenceInputFailure input_limit/result_limit, ApplicationServiceInputFailure
-collection_limit/owned_byte_limit/result_limit). The service rolls back with no
-response (503 unavailable). Inability never permits; no data or HTTP route changes (158.8).
+**Correction 1 (API-037, #996; advisor 996.2/996.3/996.7; 158.7).** Revision 3 also
+mapped resource refusal to Unknown, contradicting reference-http-v1 phase 6 (supplier
+resource, queue/read/result inability ⇒ 503) and http-api-v1 §4.1 l.138. Inability is
+never an access decision: resource_limit leaves the consumer as ReferenceExecutionFailure
+(resource_limit), and every consumer input limit escapes as its original typed failure
+(permission input_limit/result_limit/allocation_failure, ReferenceInputFailure
+input_limit/result_limit, ApplicationServiceInputFailure collection_limit/owned_byte_limit/
+result_limit). The service rolls back with no response (503 unavailable). Inability never
+permits; no data or HTTP route changes (158.8). Reference-rule evaluation unavailable during the access check remains unknown permission (403); readiness ⇒ 503 applies to the later readiness step (#292).
 
 ## Finite callback capability
 
