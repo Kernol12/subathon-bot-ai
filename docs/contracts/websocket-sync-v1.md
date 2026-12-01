@@ -1,10 +1,10 @@
-# WebSocket synchronization — v1, revision 8
+# WebSocket synchronization — v1, revision 9
 
 CONTRACT-007 ([#159](https://github.com/Kernol12/subathon-bot-ai/issues/159)), Tier A,
 contract stage. Identity `subathon.ws-sync.v1`; selected protocol `ws.v1`. Authority:
 specification v0.45 API-01/02/03, §2 (live updates, snapshots, Drogon/Qt bridge),
-§10 (execution-time rights, immediate revocation), §11 (read-only overlays). Revision
-7 is Codex fix round 3 (V159C-10…12, decision 159.13) on all earlier findings.
+§10 (execution-time rights, immediate revocation), §11 (read-only overlays).
+Rulings: #159 decisions 159.1–159.15; history in PR #1019.
 It supplies no schema, implementation, running endpoint, topic or capability.
 
 Imports (file:line at main `63b210a0`), unchanged unless marked:
@@ -12,12 +12,14 @@ Imports (file:line at main `63b210a0`), unchanged unless marked:
 §4–§5, §8 l.289 (live state is owned here); [session resolution v1](session-resolution-v1.md)
 §3; [session clock v1](session-clock-v1.md) l.206; [effective permissions
 v1](effective-permissions-v1.md) §1, §6; [native WebSocket profile v1](native-websocket-profile-v1.md)
-and its [boundary](native-websocket-boundary-v1.md), which ws.v1 sits on and changes not.
+and its [boundary](native-websocket-boundary-v1.md), which ws.v1 sits on, except below.
 [Account transport v1 R2](session-transport-v1.md) §2–§3: **deviation D1** (§2)
 replaces step 5 at `/ws/v1` only, as l.29–34 delegate this here. **Not unchanged**:
 [host lifecycle v1](api-host-lifecycle-v1.md) needs H1–H6 (§8, API-003,
 [#1020](https://github.com/Kernol12/subathon-bot-ai/issues/1020)); [bounded HTTP
 foundation v1](bounded-http-foundation-v1.md) §6 needs F1–F4 (§8, [#1021](https://github.com/Kernol12/subathon-bot-ai/issues/1021)).
+Not unchanged: native profile §3 l.79–81 and boundary l.396–398 at D (N1, owner
+[#1023](https://github.com/Kernol12/subathon-bot-ai/issues/1023)); H7 keeps the kernel mechanism.
 
 ## 1. Scope and roles
 
@@ -28,13 +30,19 @@ queue (H3), where sessions, permissions, snapshots and updates are resolved. IO 
 reads state or SQL; the queue never waits for the network (host l.32). Overlay
 and viewer links: not covered; owned by C1 (#982/#984).
 
+**Terms.** A lease is a queue-built message given to IO: *handed off* once IO has
+it, *admitted* once native `try_send` accepts it. A *subscription lease* carries a
+subscription and `seq`; a *connection lease* (`welcome`) carries neither. A *latch*
+is a connection's terminal cause, set once in its fence (§5).
+
 ## 2. Connection, Upgrade and credentials
 
 The endpoint is `GET /ws/v1` on the native-profile listener, exact path, no query.
 The server selects no subprotocol and no extension (native profile §2). Before 101:
 
 1. Foundation §6 checks (l.1018–1028), with its statuses: target, query, Protocol
-   field and malformed handshake get the fixed 66-byte 400 then close; Host length
+   field, an Extensions field until F3, and malformed handshake get the fixed
+   66-byte 400 then close; Host length
    257 gets 431. These stand until #1021 defines others (F1).
 2. session-transport §3 steps 1–4 and 6, purpose protected_access, with step 5
    replaced by D1, giving a prepared digest (F2).
@@ -52,15 +60,16 @@ is 401 (only account principals).
 
 | Form | Accepted only when | Otherwise |
 | --- | --- | --- |
-| Browser (account cookie) | Exactly one Origin, byte-equal to a configured public origin (scheme, host, port), and no `X-Subathon-CSRF` field | 403 origin_or_csrf_rejected: Origin missing, repeated, `null`, list or different; or marker present |
+| Browser (account cookie) | Exactly one Origin, byte-equal to session-transport's `configured_origin` (l.363; scheme, host, port), and no `X-Subathon-CSRF` field | 403 origin_or_csrf_rejected: Origin missing, repeated, `null`, list or different; or marker present |
 | Desktop (Bearer) | Unchanged: no Origin and no marker | 403 origin_or_csrf_rejected |
 
 Browsers cannot send the marker (session-transport l.29–31) but always send an
 Origin that scripts cannot set ([RFC 6455 §4.1, §10.2](https://www.rfc-editor.org/rfc/rfc6455.html#section-10.2)); a cookie Upgrade with the
-marker is no browser form and is refused (session-transport l.342–343). Public
-origins are configuration, never derived from Host or `X-Forwarded-*`; Origin is
-used as the admitted edge delivers it (§1.1 there), trusting forwarded fields only
-from configured proxies (spec l.530). Desktop Authorization/no-Origin is a desktop gate.
+marker is no browser form and is refused (session-transport l.342–343).
+`configured_origin` is configuration, never derived from Host or `X-Forwarded-*`;
+Origin is used as the admitted edge delivers it (§1.1 there), trusting forwarded
+fields only from configured proxies (spec l.530). Whether a desktop client sends
+Authorization and omits Origin is the API-001/003 desktop handshake gate.
 
 **Connection record.** Owned by the queue: digest, credential mode, ingress-policy
 revision and the `installation_ref`, `account_ref` and `session_ref` resolved at
@@ -148,7 +157,9 @@ Server messages of one connection go from the queue to IO as push leases (H1)
 through one FIFO (H2), and on the wire in that order. Terminal requests are not
 leases; they travel by the fence (§5).
 
-**Snapshot reasons.** `subscribed`, `resync`, `stream_reset`.
+**Snapshot reasons.** `subscribed`, `resync`, `stream_reset`. When a committed
+discontinuity cannot be expressed as updates, the server sends `snapshot`
+`stream_reset` at the next `seq`, and the client replaces its state.
 
 **Gaps and reconnects.** On a `seq` other than last plus 1, or an unusable update,
 the client discards that subscription's state, sends `resync` and ignores its
@@ -169,7 +180,8 @@ in flight: no 4413, no wire output.
 
 **Authority fence (159.10, 159.13).** In the queue turn that observes a commit
 that makes a connection's session not current (revocation, expiry, §5 below) or
-reduces a read permission of one of its subscriptions, one fence section latches
+reduces a read permission or a projection-class right of one of its subscriptions,
+one fence section latches
 the cause if none is latched, so a Close starts or is kept, and sets D =
 min(D, step + 1000 ms) in the host elapsed domain (host l.163). D only moves
 earlier. The Close code follows the terminal-cause precedence (§7), never D. A
@@ -181,8 +193,8 @@ one Close frame may reach the kernel at or after D, started on a valid frame
 boundary, and only if the native Close state permits it (native profile §3). When
 IO runs at or after D it discards all unsent application output, keeping a started
 Close, and hands that Close (or the latched cause's) from the control reserve under
-CX unless the kernel already has it; if a frame is partly handed to the kernel, it
-force-closes instead. Application bytes the kernel accepted before D may still
+CX unless the kernel already has it (discard and Close-first at D: #1023); if a
+frame is partly handed to the kernel, it force-closes instead. Application bytes the kernel accepted before D may still
 drain, also while IO is starved (host §5). The native Close deadline awaits the reply.
 
 - **Current at production.** Session and read permission are resolved in the turn
@@ -191,16 +203,18 @@ drain, also while IO is starved (host §5). The native Close deadline awaits the
   session, disables an account, changes a session, account or installation epoch,
   or rotates a token, the queue checks every connection whose record refs match the
   affected installation, account or session. Each one that no longer resolves gets
-  an authority fence with cause 4401 and no `error`; IO starts Close 4401 on its
+  an authority fence with cause 4401, and each one whose resolution is unavailable
+  an authority fence with 4503, both with no `error`; IO starts the Close on its
   first turn, behind admitted output.
 - **Session expiry.** The queue arms a wake (H5) for the session's expiry, as a
   hint only: the elapsed domain is not session time (host l.168–170). On wake it
   re-resolves with the trusted session clock (session-clock l.206): expired → an
   authority fence with 4401; not yet expired → re-arm; clock unavailable → an
   authority fence with 4503. No ws.v1 operation requires fresh authentication.
-- **Permission reduced.** A commit that narrows or removes a subscriber's read
-  permission gives the connection an authority fence with cause 4413 (159.13). The
-  client reconnects and re-snapshots under its new permissions (Q3).
+- **Permission reduced.** A commit that reduces a read permission or a
+  projection-class right of one of its subscriptions gives the connection an
+  authority fence with cause 4413 (159.13). The client reconnects and re-snapshots
+  under its new permissions (spec l.65).
 - **Exposure bound (159.8, 159.10, 159.13).** No application output is built or
   admitted after an authority fence, and none is handed to the kernel at or after D,
   at most 1000 ms after the earliest fence step; the only later frame is CX. Output admitted before it holds only earlier state
@@ -273,27 +287,13 @@ deadline ends 500 ms before the 5000 ms stop deadline force-closes remaining pee
 the user. After 4401 a desktop client, which sees HTTP status, tries one fresh
 Upgrade: 401 or 403 needs the user, 503 backs off. A browser cannot ([WHATWG](https://websockets.spec.whatwg.org/#feedback-from-the-protocol));
 after 4401 or a failed Upgrade it asks the B1 route once: unauthenticated → sign-in;
-session still current → reconnect with backoff.
+session still current → reconnect with backoff; B1 failed or unavailable → back off
+as after 4503. 4400, 1002, 1003, 1007 and 1009 are client defects: the client
+reports the defect and does not reconnect automatically.
 
-## 8. Preconditions owned elsewhere (they block only #159's implementation stage)
+## 8. Preconditions, examples and follow-ups
 
-| ID | Precondition | Owner |
-| --- | --- | --- |
-| H1 | Server-initiated, uncorrelated push lease for queue-built messages | #1020 |
-| H2 | One FIFO per connection from the queue to IO, kept on the wire | #1020 |
-| H3 | Each connection's commands, including registration and abandon, run in received order | #1020 |
-| H4 | Push leases charged against the 128 associations, 8 per connection and 8388608 lease bytes | #1020 |
-| H5 | A queue wake facility for the expiry hint of §5 | #1020 |
-| H6 | The per-connection admission fence of §5, shared by queue and IO, whose changes wake IO | #1020 |
-| H7 | The §5 cutoff at the actual kernel handoff: no application byte accepted by the kernel at or after D, even if IO pauses after its time check; discard of unsent output keeping a started Close; Close from the control reserve or force-close | #1020 |
-| F1 | Foundation §6 statuses for `/ws/v1`, or its revised ones | #1021 |
-| F2 | Projection of Cookie, Authorization, Origin and `X-Subathon-CSRF` at `/ws/v1` through an owned session-transport ingress source with its own budget | #1021 |
-| F3 | At `/ws/v1` an extension offer is declined, not refused: the response omits `Sec-WebSocket-Extensions` (RFC 6455 §9.1); today l.1022–1023 refuse it. Whether browsers send one is unverified; ws.v1 depends on neither | #1021 |
-| F4 | An incomplete Upgrade waits for the asynchronous registration result within its native deadline, instead of the synchronous handshake | #1021 |
-| B1 | A read-only same-origin current-session status route for browser 4401 recovery, adding no authorization semantics. None exists at `63b210a0` (http-api §1, §8) | #976 (159.11) |
-
-## 9. Examples and follow-ups
-
-Examples S01–S29 are in the PR #1019 body (`docs/AGENT_WORKFLOW.md` "Contracts").
-Decisions 159.1–159.13 are applied (159.13 revises 159.12). Follow-ups: `schemas/websocket/v1/`; API-001/003/016
-test-first gates. Nothing is implemented, run or verified. Full release scope remains.
+Preconditions H1–H7, F1–F4, B1 and N1 are in [websocket-sync-v1-preconditions.md](websocket-sync-v1-preconditions.md);
+they block only #159's implementation stage. Examples S01–S30 are in the PR #1019
+body (`docs/AGENT_WORKFLOW.md` "Contracts"). Follow-ups: `schemas/websocket/v1/`;
+API-001/003/016 test-first gates. Nothing is implemented or verified; full scope remains.
