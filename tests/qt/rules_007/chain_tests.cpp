@@ -496,8 +496,8 @@ void RulesChainState::c36BoundedInternalReceiptIdentity() {
     std::set<std::string> operations;
     std::map<std::string, std::string> by_unit; // unit_ref -> operation_ref (V776P2a-4)
     for (std::size_t i = 0; i < q.units.size(); ++i) {
-        QVERIFY(i == 0 || hex64(q.units[i].operation_ref)); // children only; the first unit
-        operations.insert(q.units[i].operation_ref);        // is the root's own operation
+        QVERIFY(i == 0 || hex64(q.units[i].operation_ref)); // children here; the first unit is
+        operations.insert(q.units[i].operation_ref);        // pinned by c63 (776.88)
         by_unit[q.units[i].unit] = q.units[i].operation_ref;
     }
     QCOMPARE(operations.size(), q.units.size());
@@ -588,6 +588,11 @@ void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
     s.run();
     const auto r = s.rows("R");
     QVERIFY(r.cutoff && r.cutoff->last.ordinal == 3 && !r.units.empty());
+    // The root's first unit is among them: the event_pass unit anchored on R's root event (§3:
+    // the ordinal-0 event_ref is the root_ref), so the loop covers it (I776T-1).
+    QVERIFY(std::ranges::any_of(r.units, [](const UnitRow &u) {
+        return u.purpose == UnitPurpose::event_pass && u.anchor == "R";
+    }));
     for (const auto &u : r.units) {
         QCOMPARE(u.operation_ref, operation_key("R", u.unit));
         QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_units WHERE "
