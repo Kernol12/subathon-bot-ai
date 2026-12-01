@@ -38,6 +38,18 @@ foreach(variant IN LISTS variants)
             subathon_sqlite_modifier_activations subathon_refund_entitlement
             subathon_sqlite_account_sessions subathon_reference_intake subathon_credential_storage)
     endif()
+    if(variant STREQUAL "fixture26")
+        # Tests PR2c: R15 and R16 parity controls, with RATES-012's nonce seam (--wrap).
+        target_sources(${target} PRIVATE pr2c_rows.cpp
+            "${PROJECT_SOURCE_DIR}/tests/support/credential_native_controls.cpp")
+        target_compile_definitions(${target} PRIVATE SESSION_016_PR2C=1)
+        target_link_libraries(${target} PRIVATE subathon_rate_credentials
+            subathon_sqlite_credential_catalog subathon_open_exchange_rates
+            subathon_exchange_rate_api subathon_sqlite_permission_graph Sodium::Sodium)
+        foreach(symbol IN ITEMS sodium_init randombytes_buf sodium_malloc sodium_mlock sodium_free)
+            target_link_options(${target} PRIVATE "LINKER:--wrap=${symbol}")
+        endforeach()
+    endif()
     if(variant STREQUAL "fixture27")
         target_compile_definitions(${target} PRIVATE SESSION_016_FIXTURE_V27=1)
     elseif(variant STREQUAL "fixture26other")

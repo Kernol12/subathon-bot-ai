@@ -23,6 +23,7 @@ using Rows = std::vector<std::pair<QString, std::function<void()>>>;
 Rows reader_rows();
 Rows sync_rows(const QString &donor);
 void release_reader_stores();
+Rows pr2c_rows(const QString &donor); // tests PR2c: pr2c_rows.cpp, fixture26 only
 } // namespace session_016
 #endif
 #ifdef SESSION_016_API_HOST
@@ -1250,6 +1251,10 @@ int main(int argc, char **argv) {
         for (const auto &[name, check] : rows)
             run(name, [&check](Fixture &) { check(); });
     session_016::release_reader_stores();
+#endif
+#if SESSION_016_PR2C
+    for (const auto &[name, check] : session_016::pr2c_rows(args[1]))
+        run(name, [&check](Fixture &) { check(); });
 #endif
     qInfo("%d row(s) failed", failed);
     return failed ? 1 : 0;

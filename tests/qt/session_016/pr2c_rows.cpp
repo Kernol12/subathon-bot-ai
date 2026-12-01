@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SESSION-016 (#730) tests PR2c: R15 and R16 parity controls (credential-removal-sql-v1.md r2
+// l.220-221; advisor 730.29, 730.30), fixture26 only. Neither reader has a version or marker check,
+// so both pass before and after the implementation: PR2c has no intended red, and R18 is PR2d's.
+// Each row brings the donor's v23 rebuild to 23, 24 or 25 on the #730 list, advances it to 26, and
+// runs one fixed sequence there and on the v25 baseline (the list's v25, not advanced). The typed
+// results and every stored row (rowid first) must be equal. In its own translation unit so the
+// RATES-012 fixture stays apart from the others.
+// - R15: the connector family (load, stage_put, replace; it has no remove, V730-2's reading) and
+//   the FX family (put, replace, erase), with fixed nonces through the --wrap seam
+//   (tests/support/credential_native_controls.cpp). The two new relations stay empty.
+// - R16: insert_installation (again, with intent and audit rows present at 26),
+//   replace_installation_epoch, read_installation, the permission graph's load (V730-1, R730-5)
+//   and connector intake's local_installation (V730-1). The intent and audit rows stay unchanged.
+#include "../rates_012/fixture.hpp"
+#include "fake_ops02_update_hold.hpp"
+#include "sqlite_connector_intake_private.hpp"
+#include "sqlite_v23_rebuild.hpp"
+#include "v26_entry.hpp"
+
+#include <subathon/server/sqlite_account_sessions.hpp>
+#include <subathon/server/sqlite_permission_graph.hpp>
+
+namespace {
+using namespace rates_012_fixture;
+namespace s3 = storage_003_fixture;
+namespace s35 = storage_035_fixture;
+using Row = std::pair<QString, std::function<void()>>;
+
+// The donor through the real private v23 rebuild, brought to `head` with the list's own entries
+// outside the writer, then (with `advance`) advanced to the list's last entry. Built once each.
+const s3::DisposableFile &store(const QString &donor, int head, bool advance) {
+    static std::map<std::pair<int, bool>, s3::DisposableFile> cache;
+    const auto [it, fresh] = cache.try_emplace({head, advance});
+    auto &file = it->second;
+    if (fresh) {
+        namespace sd = subathon::server::detail;
+        require(QFile::copy(donor, file.path()), "Copy the stopped STORAGE-021 v22 donor");
+        auto inspected = sd::inspect_v22_pre_open(file.path(), s3::setup_profile);
+        require(std::holds_alternative<sd::V22PreOpenWitness>(inspected), "Authentic v22 donor");
+        SqliteWriter writer;
+        require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open donor");
+        s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
+                               return sd::enqueue_v23_rebuild(
+                                   std::get<sd::V22PreOpenWitness>(inspected),
+                                   sd::testing::FakeOps02UpdateHoldIssuer::issue(),
+                                   sd::V23RebuildAccess::acquire(writer), {}, {}, std::move(done));
+                           }),
+                           23, 1);
+        s3::shutdown_writer(writer);
+        const auto &list = s35::production();
+        for (const auto &e : list.entries)
+            if (e.version <= head)
+                session_016_v26::apply_step(file, e.statements, e.version, e.id, e.step_sha256_hex);
+        if (advance) {
+            const auto top = list.entries.back().version;
+            SqliteWriter to;
+            require(to.open(file.path(), s3::setup_profile) == StorageError::none,
+                    "Open to advance");
+            s3::expect_current(s35::advance(to), top, top - head);
+            s3::shutdown_writer(to);
+        }
+    }
+    return file;
+}
+
+// Every row of `table` with its rowid, in rowid order (the stored-bytes oracle).
+SqlRows stored(const s3::DisposableFile &file, const char *table) {
+    return s3::read_stopped(file, QString("SELECT rowid,* FROM %1 ORDER BY rowid").arg(table), 64);
+}
+QString hex(std::span<const unsigned char> b) {
+    return QString::fromLatin1(
+        QByteArray(reinterpret_cast<const char *>(b.data()), qsizetype(b.size())).toHex());
+}
+
+// R15's fixed sequence on `file`, as a trace of typed results and loaded or read-back values.
+QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key) {
+    QStringList t;
+    SqliteWriter writer;
+    require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open R15 store");
+    auto a = cv::exact, b = cv::exact;
+    b.subject = AccountSubject{"B"};
+    // Connector family: put A and B, replace A, then load both; one fixed nonce per seal.
+    const auto put = [&](const CredentialScope &scope, std::string_view value, unsigned char n) {
+        const std::array<native::Nonce, 1> nonce{filled(n)};
+        s35::in_session(writer, [&](const auto &s) {
+            require(native::prepare_sdk(), "Native SDK ready");
+            const native::Controls fixed(native::Fault::none, 0, nonce);
+            t << QString("put %1").arg(
+                CredentialRepository(s, key).stage_put(scope, bytes(value)).index());
+        });
+    };
+    const auto load = [&](const CredentialScope &scope) {
+        s35::in_session(writer, [&](const auto &s) {
+            const auto r = CredentialRepository(s, key).load(scope);
+            const auto *v = std::get_if<CredentialValue>(&r);
+            t << QString("load %1 %2").arg(r.index()).arg(v ? hex(v->bytes()) : QString{});
+        });
+    };
+    put(a, "s016-fake-a1", 0xb1);
+    put(b, "s016-fake-b1", 0xb2);
+    put(a, "s016-fake-a2", 0xb3);
+    load(a);
+    load(b);
+    // FX family: put fx and ox, replace fx, erase ox, each with its read-back (RATES-012 shape).
+    CredentialOwner owner;
+    const auto fx_change = [&](const RateCredentialChange &request, std::string_view value,
+                               std::span<const Revision> draws) {
+        auto input = value.empty() ? nullptr : guarded(value);
+        const auto observed =
+            input ? std::as_const(*input).bytes() : std::span<const unsigned char>{};
+        t << QString("admit %1").arg(int(owner.admit_change(request, request, observed)));
+        MutationResult out{Result::feature_not_implemented};
+        const auto done = qt_test_support::run_work(
+            writer,
+            [&](auto context) -> QVariant {
+                const auto s = context.begin();
+                require(native::prepare_sdk(), "Native SDK ready");
+                const native::Controls fixed(native::Fault::none, 0, draws);
+                out = input ? owner.stage_rate_credential_put(s, &key, request, *input)
+                            : owner.stage_rate_credential_erase(s, &key, request);
+                s.commit();
+                return 1;
+            },
+            10000);
+        t << QString("stage %1 %2 finish %3")
+                 .arg(int(out.status))
+                 .arg(out.revision ? hex(*out.revision) : QString{})
+                 .arg(int(owner.finish_change(request, done)));
+        s35::in_session(writer, [&](const auto &s) {
+            const auto inspect = change(Verb::inspect, {}, request.scope);
+            const auto read = owner.inspect(s, &key, inspect, inspect);
+            t << QString("read %1 %2")
+                     .arg(int(read.status))
+                     .arg(read.revision ? hex(*read.revision) : QString{});
+        });
+    };
+    fx_change(change(Verb::put, {}, fx), v, first_draws);
+    fx_change(change(Verb::put, {}, ox), app, first_draws); // the OXR app-id shape
+    fx_change(change(Verb::put, r1, fx), w, second_draws);
+    fx_change(change(Verb::erase, r1, ox), {}, {});
+    s3::shutdown_writer(writer);
+    return t;
+}
+
+// R16's fixed sequence on `file`; with `seed`, one intent and one audit row (fake bytes on the v26
+// DDL) are inserted after the installation exists, before the second insert and the reads.
+QStringList accounts(const s3::DisposableFile &file, bool seed) {
+    QStringList t;
+    SqliteWriter writer;
+    require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open R16 store");
+    const StoredInstallationFacts first{{"s016-I", "s016-epoch-1"}, "s016-rev-1"};
+    const auto trust = reference_permission_graph_trust();
+    const auto step = [&](auto body) {
+        s35::in_session(writer, [&](const auto &s) {
+            SqliteAccountSessionUnit unit(s, {});
+            t << body(s, unit);
+        });
+    };
+    step([&](const auto &, auto &u) {
+        return QString("insert %1").arg(int(u.insert_installation(first)));
+    });
+    if (seed)
+        s35::in_session(writer, [](const auto &s) {
+            const auto ref = [](char tag) {
+                return QByteArray(1, tag) + QByteArray(16, 'x') +
+                       QByteArray::fromHex("0000000000000001");
+            };
+            (void)s.execute(
+                {"INSERT INTO subathon_credential_removal_intents VALUES(?,?,?,1,?,?,?)",
+                 {QByteArray("s016-I"), ref('\x01'), QByteArray("s016-fake-principal"),
+                  QByteArray("s016-fake-scope"), ref('\x02'), ref('\x03')}});
+            (void)s.execute(
+                {"INSERT INTO subathon_credential_removal_audit VALUES(?,?,?,0,1)",
+                 {QByteArray("s016-I"), ref('\x01'), QByteArray("\x01s016-fake-authority")}});
+        });
+    step([&](const auto &, auto &u) {
+        return QString("again %1").arg(int(u.insert_installation(first)));
+    });
+    step([&](const auto &, auto &u) {
+        return QString("replace %1")
+            .arg(int(u.replace_installation_epoch(first, "s016-epoch-2", "s016-rev-2")));
+    });
+    step([&](const auto &s, auto &u) {
+        const auto r = u.read_installation("s016-I");
+        const auto *f = std::get_if<StoredInstallationFacts>(&r);
+        const auto graph = SqlitePermissionGraphUnit(s, "s016-I", trust).load();
+        const auto *why = std::get_if<PermissionGraphFailure>(&graph);
+        return QString("read %1 %2 graph %3 %4 local %5")
+            .arg(r.index())
+            .arg(f ? QString::fromStdString(f->current.session_epoch_ref + "/" + f->revision_ref)
+                   : QString{})
+            .arg(graph.index())
+            .arg(why ? int(*why) : -1)
+            .arg(connector_intake::detail::local_installation(s, "s016-I"));
+    });
+    s3::shutdown_writer(writer);
+    return t;
+}
+
+// One row: the sequence on a fresh copy of the store advanced to 26 from `base` and on a fresh
+// copy of the v25 baseline; equal traces and stored rows; the new relations as required.
+void parity(const QString &donor, int base,
+            const std::function<QStringList(const s3::DisposableFile &, bool)> &run,
+            std::initializer_list<const char *> tables, bool removal_rows) {
+    s3::DisposableFile at26, v25;
+    store(donor, base, true).copy_to(at26);
+    store(donor, 25, false).copy_to(v25);
+    const auto traced = run(at26, true), baseline = run(v25, false);
+    QStringList failures;
+    if (traced != baseline)
+        failures << "typed results differ: " + traced.join(", ") + " vs " + baseline.join(", ");
+    for (const auto *table : tables)
+        if (stored(at26, table) != stored(v25, table))
+            failures << QString("%1 rows differ from the v25 baseline").arg(table);
+    const auto intents = stored(at26, "subathon_credential_removal_intents"),
+               audit = stored(at26, "subathon_credential_removal_audit");
+    if (removal_rows ? intents.size() != 1 || audit.size() != 1
+                     : !intents.isEmpty() || !audit.isEmpty())
+        failures << QString("the new relations hold %1 and %2 rows")
+                        .arg(intents.size())
+                        .arg(audit.size());
+    require(failures.isEmpty(), failures.join(" | "));
+}
+} // namespace
+
+namespace session_016 {
+// The PR2c rows (catalog_host_tests.cpp runs them in fixture26).
+std::vector<Row> pr2c_rows(const QString &donor) {
+    static QTemporaryDir keys(QDir::tempPath() + "/s016-key-XXXXXX");
+    const auto key_path = QFile::encodeName(keys.filePath("synthetic-key"));
+    std::vector<Row> rows;
+    for (const int base : {23, 24, 25}) {
+        rows.emplace_back(QString("R15 credentials from v%1 (parity control)").arg(base), [=] {
+            if (!QFile::exists(QString::fromUtf8(key_path)))
+                kf::KeyFixture::write(key_path);
+            const auto key = key_at(key_path);
+            parity(
+                donor, base, [&](const auto &f, bool) { return credentials(f, key); },
+                {"subathon_provider_credentials"}, false);
+        });
+        rows.emplace_back(
+            QString("R16 installation and readers from v%1 (parity control)").arg(base),
+            [=] { parity(donor, base, accounts, {"subathon_account_installation"}, true); });
+    }
+    return rows;
+}
+} // namespace session_016
