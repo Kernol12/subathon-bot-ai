@@ -7,7 +7,8 @@ correction is numbered after the contract's own [1]–[64] and is reviewed in th
 ## [65] — §6 step 1 and `advance()` at the v26 head (730.6, 730.9)
 
 Owner: SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, in its v26 re-pin packet
-([credential-removal-repin-v26.md](credential-removal-repin-v26.md), D15–D17 and fix round 1). Advisor decisions
+([credential-removal-repin-v26.md](credential-removal-repin-v26.md), D15–D17; fix rounds in
+[credential-removal-repin-v26-fixes.md](credential-removal-repin-v26-fixes.md)). Advisor decisions
 [730.6, option (A)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384), which corrects 730.6 item 2; both are 1 Dec decisions, not
 the 26 Nov ones with the same numbers. Bound to main `28124ac0`.
 
@@ -67,7 +68,7 @@ main-file digest and WAL before and after. The T730-4 rows follow the #943 E13/E
 | --- | --- | --- |
 | T730-1 | Head 26, empty chain state, advanced from v23 and reopened | `start()` returns `none`; nothing written |
 | T730-2 | Head 25, built as in D9 (776.95 pattern) | `start()` returns `unsupported_version`; nothing written |
-| T730-3 | Head 26, opened by the shipped writer; on a session of that same writer, the one the host passes to `start()`, the exact witness `verified_v26` holds (`open()` returning `none` alone does not establish recognition). Then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed | `start()` returns `unavailable` (776.93); the chain, marker, receipt and operation row counts are unchanged |
+| T730-3 | Head 26, opened by the shipped writer that the host is bound to. An owner-thread session on that writer shows the exact witness `verified_v26` (`open()` returning `none` alone does not establish recognition; `RuleChainHost::start()` takes no session and opens its own, `rule_chain_host.cpp:92–102`). Then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed; then `start()` is called on that host | `start()` returns `unavailable` (776.93); the chain, marker, receipt and operation row counts are unchanged |
 | T730-4a | Head 23, populated; `advance()` with the testing-friend port | `none`; report `applied` 3; history gains exactly rows 24, 25 and 26; reopened head 26; then `start()` returns `none` |
 | T730-4b | Head 24, built (776.95) | `none`; `applied` 2; history gains rows 25 and 26; reopened head 26; then `start()` returns `none` |
 | T730-4c | Head 25, built (D9) | `none`; `applied` 1; history gains row 26; reopened head 26; then `start()` returns `none` |

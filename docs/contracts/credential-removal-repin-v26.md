@@ -1,7 +1,7 @@
 # Provider credential removal storage — correction 02 (v26 re-pin)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, contract re-pin. This file
-holds the numbered corrections D1–D20 and F1–F15 that move [credential-removal-sql-v1.md](credential-removal-sql-v1.md)
+holds the numbered corrections D1–D20 (fix rounds F1–F19 in a sibling file) that move [credential-removal-sql-v1.md](credential-removal-sql-v1.md)
 from revision 1 to revision 2. Revision 1 is the frozen contract stage: PR #947 at `cc809e08`,
 merged as `8c48abbf`, PR body SHA-256 `14afc3b2d41dc5db9b1c1375e19de2838b7e5e4c240acd6b147810e9e775ede6`
 (corrections M1–M13 and C1–C3). The SQL contract keeps the changed values in place, and this
@@ -9,7 +9,7 @@ file keeps the list, the reasons and the open questions, so the contract stays u
 The [logical contract](credential-removal-logic-v1.md) stays byte-identical (C2).
 
 Bound to protected main `28124ac0b034616c7bb1dcfda8dadf3085a069fb`. Tags L, K, A, E and § name
-the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K17–K20). In D13–D20 and F1–F15,
+the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K17–K20). In D13–D20 and F1–F19,
 730.6–730.9 are the 1 Dec decisions ([730.6–730.8](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027), [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384)), not the 26 Nov ones with the same numbers.
 
 ## What revision 1 assumed
@@ -135,15 +135,18 @@ R730-2, R730-5, V730-1, V730-2 and K730-1. Kept evidence: K730-2.
 - **D17 — production-list rows** (730.6 item 3). T730-1 to T730-3 run `start()` against the
   production list at heads 26 and 25 in #730's tests stage, because no rules_007 executable would
   see the break.
-- **D18 — gate audit and packet** (730.6 items 4–5). The uncommitted
-  `build/SESSION-016/repin/gate_audit.py` scans every C++ file under `server/` line by line
-  with a token regex. The regex tolerates spacing, `::`, `.`/`->` and comments, but not a comparison
-  split over two lines. It looks for exact-head witnesses, routed sets, identity constants, head and
-  version literals 22–30, `case` labels and last-entry reads. It maps every hit to a D-row, an R-row,
-  the #943 mechanism, or a stated non-gate reason, and it fails on any unmapped hit. Its file-level
-  catch-all rules are hand-audited, and the script prints them. Section C (F8, F12) adds a whole-file
-  census of comparisons, membership calls and SQL text. The script and its output are in the PR body. The contract packet now binds
-  `rule-chain-state-v1.md` and `rule-chain-state-v1-corrections.md` beside the #730 files.
+- **D18 — gate census and packet** (730.6 items 4–5; method per 730.10, F19). The uncommitted
+  `build/SESSION-016/repin/use_census.py` is a use-based census that is complete by construction
+  relative to a stated seed set. The seeds are the successor list, every `verified_*` witness and
+  the routed sets, the compiled and caller manifests (by name and by type), the catalog history
+  literals, the head/version results of inspection and the clock manifest list. A value is derived
+  through local assignment and range-for, through data members, and through one hop across free or
+  qualified calls (parameters and returns). Every comparison, branch, membership test, bound or
+  SQL comparison on a seed or derived value is a use site, and the run fails on any unmapped site. A
+  negative control (`--drop <rule>`) must fail. The file-level fallback rules are hand-audited and
+  listed in the PR body. The script, its compact output and the hashes are in the PR body. The
+  contract packet binds `rule-chain-state-v1.md` and `rule-chain-state-v1-corrections.md` beside the
+  #730 files. The earlier form-based `gate_audit.py` (F2, F8, F12) is kept as history.
 - **D19 — the operation's own head gate** (730.7, closes OQ-2). Remove and reset require the
   exact `verified_v26` set (later entries append theirs) before authority, selection or any read
   of the new relations. Otherwise they refuse `unsupported_version`, with no mutation, no audit
@@ -158,102 +161,11 @@ R730-2, R730-5, V730-1, V730-2 and K730-1. Kept evidence: K730-2.
 | --- | --- | --- |
 | T730-6 | Heads 22, 23, 24 and 25, populated, with and without fresh authority | Remove and reset each return `unsupported_version` before authority or selection; credential rows byte-identical; no intent, audit or receipt; main-file digest and WAL unchanged |
 
-## Re-pin fix round 1 (730.9)
+## Fix rounds
 
-Fix round 1 of 2 for the Claude initial review
-([I730R-1 to I730R-4](https://github.com/Kernol12/subathon-bot-ai/pull/1035#issuecomment-7303871458)) and advisor
-[730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384), which corrects 730.6 item 2.
-
-- **F1 (I730R-1, 730.9).** `advance()` becomes a pure delegate (D16; [65]).
-  - [65], old: "In the set but not the last entry. (b) Head 25 under a v26 binary — Refuses
-    `unsupported_version` without calling the port." New: "23, 24 or 25 — Every entry above the head is
-    applied in version order through the list's last entry, so the store reaches 26."
-  - [65], old: "Below the set (23, 24) — Unchanged … — As today". New: the same 23–25 row; "Below 23, or
-    drift — The mechanism's own refusals, unchanged."
-  - [65], old: "First it reads the verified head, in an owner-thread session that it rolls back".
-    New: "The RULES-007 host adds no per-head logic."
-  - T730-4, old: "Head 26 … `none`; report `applied` 0". New: T730-4a to T730-4d, one per head 23–26,
-    checking the head, `applied` (3, 2, 1, 0) and the history rows, then `start()` returns `none`.
-  - T730-5, old: "Head 25 … `unsupported_version`; the port is not called". New: withdrawn; head 25
-    is T730-4c.
-  - New sentence: production runs the advance only under the OPS-02 stopped-server hold (#855), and
-    the host inherits that.
-- **F2 (I730R-2).** D18 and the script header drop the line-break claim and state the per-line scan.
-  The matcher also covers a call-form left side, `case 22–30:` and `size() == i + 1`. The catch-all
-  rules are printed and hand-audited. Re-run: 126 hits, 126 mapped. The one new hit,
-  `diagnostics_log.cpp:331`, is a non-gate.
-- **F3 (I730R-3, citation under 750.34).** [65] lists `rule_chain_host.cpp:79–80` and `:88–91` beside
-  `rule_chain_state.hpp:257–261` for the implementation's comment sync.
-- **F4 (I730R-4, citation under 750.34).** R14 and D8 cite `api_host.cpp:1053–1062`, with no "was".
-- **F5 (citation).** The SQL contract reads bare 730.n tags as the 26 Nov decisions. The 1 Dec
-  decisions [730.6–730.8](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384) reuse those numbers, so the tags in D15–D20,
-  in [65] and in the SQL contract's writer closure are read as the 1 Dec decisions, and are linked.
-- **F6 (I730R-5, citation under 750.34; fix round 1b).** D7's "730.8, D20" becomes "730.8, 1 Dec,
-  D20", and the "Unchanged" paragraph's "(730.7)" becomes "(730.7, 1 Dec)".
-- **F7 (I730R-6, wording; fix round 1b).** In [65]'s `advance()` table, the "Writes" cell of the
-  "23, 24 or 25" row changes from "One history row per applied entry" to "Each applied entry's
-  statements plus one history row each".
-
-## Re-pin Codex fix round 1
-
-Codex fix round 1 of 2 for the [Codex verification](https://github.com/Kernol12/subathon-bot-ai/pull/1035#issuecomment-7304191315) at `317d70ee` (V730R-1 to V730R-4). #1030
-merged as `963e48ae`.
-
-- **F8 (V730R-1, blocker).** The gate audit gains section C, a census of comment-free whole files.
-  It finds comparisons that may span lines and that involve an operand named `head` or `version`,
-  a `vN` name, a `steps`/`entries` size or an `entries` index. It also finds every string literal
-  naming `subathon_migration_history` or `subathon_catalog`. Each hit gets a D-row, an R-row, a
-  #943 mechanism rule or a stated reason; hits in files with no catalog dependency and domain-named
-  operands are listed as such. The four sites Codex named are mapped explicitly:
-  - `sqlite_migrations.cpp:253`: R4, the generic-advance gate (exactly v22, refuses at 26);
-  - `sqlite_writer.cpp:1564–1565`: #943 §7 item 7, list-derived, so 26 is admitted;
-  - `sqlite_catalog_inspection.cpp:195`: L6/E11, a head above the list refuses;
-  - `api_host.cpp:1061–1062`: R14.
-
-  The RULES-007 label now gives the exact set and last-entry check to `start()` only. `advance()`
-  is a pure delegate (730.9). The census changes no D- or R-row.
-- **F9 (V730R-2).** T730-3 old: "Head 26 with one seeded `subathon_rule_chain_roots` row | `start()`
-  returns `unavailable` (776.93); nothing written". New: head 26 after an authenticated `open()`,
-  with one complete chain seeded through the writer as in `upgrade_tests.cpp:527–590`. Then
-  `start()` returns `unavailable`, and the row counts are unchanged.
-- **F10 (V730R-3).** R18 old: "Same result at 26 as at 25 (D7)". New: the normal entry
-  `SqliteApplicationBundleStore::stage` runs on E12's populated store at 25 and at 26. One evidence
-  root row is appended and the checkpoint slot moves, byte-equal between the two heads; every other
-  row is unchanged.
-- **F11 (V730R-4).** R7 old: "`routed_successor` gains `verified_v26` only (D7). Manual save, removal
-  and receipt replay match v25 byte-for-byte". New: `routed_successor` and `rate_sync_relation`
-  gain `verified_v26`. A sync-read control at v26 mirrors I016A-1: the relation holds, `head()`
-  returns `s1`'s snapshot bytes, and the X24 case refuses `invalid_retained_data`. D20's condition
-  is met, because #1030 merged as `963e48ae`.
-
-## Re-pin Codex fix round 2
-
-Codex fix round 2 of 2 for the [Codex re-check](https://github.com/Kernol12/subathon-bot-ai/pull/1035#issuecomment-7304481581) at `f3609755` (V730R-1, V730R-3 and V730R-5 open; V730R-2 closed with a note; V730R-4 closed).
-
-- **F12 (V730R-1).** Section C gains two classes:
-  - **M:** membership calls (`contains`, `count`, `find`, `indexOf`, `std::ranges::find`, `any_of`, `none_of` and similar) on version or head containers, or with a version or head argument;
-  - **S:** SQL comparisons on a `version` or `head` column inside any string literal, raw strings included. Adjacent concatenated literals count as one statement, and a statement that names the catalog history maps to its reader's row.
-
-  `sqlite_catalog_inspection.cpp:203–204` (`supported_starting_versions.contains(head)`) maps to the #943 L6/§7 mechanism, and `contribution_review_journal.hpp:64–65` (`version<>21`, `version=21`) maps to R13. The audit's dependency token now names only the real witnesses. No D- or R-row changes.
-- **F13 (V730R-3).** The R18 unchanged-row claim is scoped to the remaining clock rows. The stage's ordinary application write set must be byte-equal between 26 and 25.
-- **F14 (V730R-2 note).** T730-3 asserts the exact witness `verified_v26` on the writer passed to `start()`, not `open() == none`.
-- **F15 (V730R-5).** The complete cells, old and new:
-  - T730-3 at `317d70ee`:
-    > | T730-3 | Head 26 with one seeded `subathon_rule_chain_roots` row | `start()` returns `unavailable` (776.93); nothing written |
-  - T730-3 at `f3609755` (F9):
-    > | T730-3 | Head 26, opened by the shipped writer with authenticated recognition (`open()` returns `none`), then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed | `start()` returns `unavailable` (776.93); the chain, marker, receipt and operation row counts are unchanged |
-  - T730-3 now (F14):
-    > | T730-3 | Head 26, opened by the shipped writer; on a session of that same writer, the one the host passes to `start()`, the exact witness `verified_v26` holds (`open()` returning `none` alone does not establish recognition). Then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed | `start()` returns `unavailable` (776.93); the chain, marker, receipt and operation row counts are unchanged |
-  - R7 at `317d70ee`:
-    > | R7 | `SqliteRateOverrideUnit` (`RateRows`) | Top row v17–v21; `routed_successor` | `routed_successor` gains `verified_v26` only (D7). Manual save, removal and receipt replay match v25 byte-for-byte |
-  - R7 at `f3609755` (F11; unchanged since; the manual save, removal and receipt replay sentence is kept word for word):
-    > | R7 | `SqliteRateOverrideUnit` (`RateRows`) | Top row v17–v21; `routed_successor`; `rate_sync_relation` | `routed_successor` and `rate_sync_relation` gain `verified_v26` only (D7, D20). Manual save, removal and receipt replay match v25 byte-for-byte. Sync read (F11): on a v26 copy of RATES-016's base with store A's closure, as in I016A-1 (`tests/qt/rates_016/rules007_control.cpp`), `rate_sync_relation` holds, `head()` returns snapshot bytes equal to `s1`'s, and the X24-style sync occurrence on store B's manual decision refuses `invalid_retained_data` |
-  - R18 at `317d70ee`:
-    > | R18 | Clock follow `governed_checkpoint` (`sqlite_clock_follow.cpp:224–230`) | `routed_successor`; other governing heads refuse | Same result at 26 as at 25 (D7) |
-  - R18 at `f3609755` (F10):
-    > | R18 | Clock follow `governed_checkpoint` (`sqlite_clock_follow.cpp:224–230`) through `SqliteApplicationBundleStore::stage` | `routed_successor`; other governing heads refuse the unit (`sql_failure`, I834I-6) | E12's populated store (`tests/qt/storage_035/fixture_lifecycle_tests.cpp:131–160`: W1's clock checkpoint and evidence at v22, then v23), brought to 25 (D9) and to 26. The same non-financial bundle is staged at each head with the same inputs. Each stage commits, appends exactly one `subathon_clock_evidence` root row and moves the `subathon_clock_checkpoint` slot. Those rows are byte-equal between 26 and 25, and every other row is unchanged (F10) |
-  - R18 now (F13):
-    > | R18 | Clock follow `governed_checkpoint` (`sqlite_clock_follow.cpp:224–230`) through `SqliteApplicationBundleStore::stage` | `routed_successor`; other governing heads refuse the unit (`sql_failure`, I834I-6) | E12's populated store (`tests/qt/storage_035/fixture_lifecycle_tests.cpp:131–160`: W1's clock checkpoint and evidence at v22, then v23), brought to 25 (D9) and to 26. The same non-financial bundle is staged at each head with the same inputs. Each stage commits, appends exactly one `subathon_clock_evidence` root row and moves the `subathon_clock_checkpoint` slot. Those two clock rows are byte-equal between 26 and 25, and every other clock row is unchanged. The stage's ordinary application write set (the application state rows, the `subathon_app_operations` row and the `subathon_app_head` token update, `sqlite_application_bundle_access.cpp:1591–1603`, `:1724–1732`) is byte-equal between 26 and 25 (F10, F13) |
+The review fix rounds F1–F19 (730.9, 730.10, the Claude initial review and the Codex verification
+rounds), with complete old and new quotations, are in
+[credential-removal-repin-v26-fixes.md](credential-removal-repin-v26-fixes.md).
 
 ## Review packet
 
@@ -264,6 +176,8 @@ with Python 3.14.10 and SQLite 3.54.1 on a disposable scratch file.
 | --- | --- |
 | `v26_probe.py` | `18be6ab2bb472ad0a114f4276c16254b343be42826cb076957017b71eca42c07` |
 | `probe-output.txt` | `8b641ad8d4fcd6e9ca07940c5076f34973c3c81474eef305482f278053600428` |
-| `gate_audit.py` (D18, F2, F8, F12) | `f27a07e4a059d75f5ddbd210cf07149312f398d92bbbe7caa0235d3340545a13` |
+| `use_census.py` (D18, F19) | `931c637569051b8b419a25dd34f0a82536c581ecc602ed5e9e877f0704f9b0f1` |
+| `census-output-*.txt` (F19; branch `28124ac0` 407 sites, main `963e48ae` 409, 0 unmapped) | branch `4f73bd53fb64edbad2e85df4741ec8f196b442b7eb9fef15d7a33d045ce1fe6d`, main `42fd30a6da09cceeee4ccea57530178556ce56b47cc5710abc54a41be2214eca` |
+| `gate_audit.py` (history: D18, F2, F8, F12) | `f27a07e4a059d75f5ddbd210cf07149312f398d92bbbe7caa0235d3340545a13` |
 | `audit-output.txt` (F12, branch `server/` = `28124ac0`: A 126, C 473, 0 unmapped) | `0294eaf23c81eda86f035ca185b514ff5609abaac09efd7070518237c71b9738` |
 | `audit-output-main-963e48ae.txt` (F12, main `963e48ae`: A 129, C 473, 0 unmapped) | `84fd4bc21f89b3979c4a2f9204964810ab1db5f06c4d9accba825d98fd30bd0b` |
