@@ -3,15 +3,17 @@
 // l.220-221; advisor 730.29, 730.30), fixture26 only. Neither reader has a version or marker check,
 // so both pass before and after the implementation: PR2c has no intended red, and R18 is PR2d's.
 // Each row brings the donor's v23 rebuild to 23, 24 or 25 on the #730 list, advances it to 26, and
-// runs one fixed sequence there and on the v25 baseline (the list's v25, not advanced). The typed
-// results and every stored row (rowid first) must be equal. In its own translation unit so the
+// runs one fixed sequence there and on the v25 baseline (the list's v25, not advanced). The v25
+// outcomes must be the ones written from the fixture literals, the outcomes at 26 must equal them,
+// and every stored row (rowid first) must be equal. In its own translation unit so the
 // RATES-012 fixture stays apart from the others.
 // - R15: the connector family (load, stage_put, replace; it has no remove, V730-2's reading) and
 //   the FX family (put, replace, erase), with fixed nonces through the --wrap seam
 //   (tests/support/credential_native_controls.cpp). The two new relations stay empty.
 // - R16: insert_installation (again, with intent and audit rows present at 26),
 //   replace_installation_epoch, read_installation, the permission graph's load (V730-1, R730-5)
-//   and connector intake's local_installation (V730-1). The intent and audit rows stay unchanged.
+//   and connector intake's normal entry inspect (V730-1; local_installation as a sub-check). The
+//   seeded intent and audit rows stay unchanged, column for column.
 #include "../rates_012/fixture.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "sqlite_connector_intake_private.hpp"
@@ -143,8 +145,25 @@ QStringList credentials(const s3::DisposableFile &file, const CredentialKey &key
     return t;
 }
 
-// R16's fixed sequence on `file`; with `seed`, one intent and one audit row (fake bytes on the v26
-// DDL) are inserted after the installation exists, before the second insert and the reads.
+// R16's seeded intent and audit rows: fake bytes on the v26 DDL, and the full rows (rowid first)
+// they must keep through the sequence (T730P2C-1).
+QByteArray removal_ref(char tag) {
+    return QByteArray(1, tag) + QByteArray(16, 'x') + QByteArray::fromHex("0000000000000001");
+}
+const QByteArray authority("\x01s016-fake-authority");
+SqlRows seeded_intent() {
+    return {{s3::integer(1), s3::blob("s016-I"), s3::blob(removal_ref('\x01')),
+             s3::blob("s016-fake-principal"), s3::integer(1), s3::blob("s016-fake-scope"),
+             s3::blob(removal_ref('\x02')), s3::blob(removal_ref('\x03'))}};
+}
+SqlRows seeded_audit() {
+    return {{s3::integer(1), s3::blob("s016-I"), s3::blob(removal_ref('\x01')), s3::blob(authority),
+             s3::integer(0), s3::integer(1)}};
+}
+
+// R16's fixed sequence on `file`; with `seed`, the intent and audit rows are inserted after the
+// installation exists, before the second insert and the reads. The permission graph's load returns
+// `missing` here as at v25 (no graph is seeded); R730-5's byte-oracle note covers the rest.
 QStringList accounts(const s3::DisposableFile &file, bool seed) {
     QStringList t;
     SqliteWriter writer;
@@ -162,17 +181,12 @@ QStringList accounts(const s3::DisposableFile &file, bool seed) {
     });
     if (seed)
         s35::in_session(writer, [](const auto &s) {
-            const auto ref = [](char tag) {
-                return QByteArray(1, tag) + QByteArray(16, 'x') +
-                       QByteArray::fromHex("0000000000000001");
-            };
             (void)s.execute(
                 {"INSERT INTO subathon_credential_removal_intents VALUES(?,?,?,1,?,?,?)",
-                 {QByteArray("s016-I"), ref('\x01'), QByteArray("s016-fake-principal"),
-                  QByteArray("s016-fake-scope"), ref('\x02'), ref('\x03')}});
-            (void)s.execute(
-                {"INSERT INTO subathon_credential_removal_audit VALUES(?,?,?,0,1)",
-                 {QByteArray("s016-I"), ref('\x01'), QByteArray("\x01s016-fake-authority")}});
+                 {QByteArray("s016-I"), removal_ref('\x01'), QByteArray("s016-fake-principal"),
+                  QByteArray("s016-fake-scope"), removal_ref('\x02'), removal_ref('\x03')}});
+            (void)s.execute({"INSERT INTO subathon_credential_removal_audit VALUES(?,?,?,0,1)",
+                             {QByteArray("s016-I"), removal_ref('\x01'), authority}});
         });
     step([&](const auto &, auto &u) {
         return QString("again %1").arg(int(u.insert_installation(first)));
@@ -186,28 +200,38 @@ QStringList accounts(const s3::DisposableFile &file, bool seed) {
         const auto *f = std::get_if<StoredInstallationFacts>(&r);
         const auto graph = SqlitePermissionGraphUnit(s, "s016-I", trust).load();
         const auto *why = std::get_if<PermissionGraphFailure>(&graph);
-        return QString("read %1 %2 graph %3 %4 local %5")
+        // V730-1: connector intake's normal entry (sqlite_connector_intake_read.cpp:110-113).
+        const auto page = connector_intake::inspect(
+            s, {{"s016-I", "s016-provider", "s016-account", "s016-stream"}, {}, false, false});
+        return QString("read %1 %2 graph %3 %4 local %5 inspect %6 %7 %8")
             .arg(r.index())
             .arg(f ? QString::fromStdString(f->current.session_epoch_ref + "/" + f->revision_ref)
                    : QString{})
             .arg(graph.index())
             .arg(why ? int(*why) : -1)
-            .arg(connector_intake::detail::local_installation(s, "s016-I"));
+            .arg(connector_intake::detail::local_installation(s, "s016-I"))
+            .arg(int(page.status))
+            .arg(page.entries.size())
+            .arg(page.next_after.has_value());
     });
     s3::shutdown_writer(writer);
     return t;
 }
 
 // One row: the sequence on a fresh copy of the store advanced to 26 from `base` and on a fresh
-// copy of the v25 baseline; equal traces and stored rows; the new relations as required.
+// copy of the v25 baseline; the v25 trace equals the outcomes written from the fixture literals
+// (T730P2C-3) and the trace at 26 equals it; equal stored rows; the new relations as required.
 void parity(const QString &donor, int base,
             const std::function<QStringList(const s3::DisposableFile &, bool)> &run,
-            std::initializer_list<const char *> tables, bool removal_rows) {
+            const QStringList &expected, std::initializer_list<const char *> tables,
+            bool removal_rows) {
     s3::DisposableFile at26, v25;
     store(donor, base, true).copy_to(at26);
     store(donor, 25, false).copy_to(v25);
     const auto traced = run(at26, true), baseline = run(v25, false);
     QStringList failures;
+    if (baseline != expected)
+        failures << "v25 outcomes are not the expected ones: " + baseline.join(", ");
     if (traced != baseline)
         failures << "typed results differ: " + traced.join(", ") + " vs " + baseline.join(", ");
     for (const auto *table : tables)
@@ -215,12 +239,43 @@ void parity(const QString &donor, int base,
             failures << QString("%1 rows differ from the v25 baseline").arg(table);
     const auto intents = stored(at26, "subathon_credential_removal_intents"),
                audit = stored(at26, "subathon_credential_removal_audit");
-    if (removal_rows ? intents.size() != 1 || audit.size() != 1
+    if (removal_rows ? intents != seeded_intent() || audit != seeded_audit()
                      : !intents.isEmpty() || !audit.isEmpty())
-        failures << QString("the new relations hold %1 and %2 rows")
+        failures << QString("the new relations are not as required (%1 and %2 rows)")
                         .arg(intents.size())
                         .arg(audit.size());
     require(failures.isEmpty(), failures.join(" | "));
+}
+
+// The absolute outcomes (T730P2C-3), from the fixture literals: every connector put staged and
+// the loads return A's replacement and B; FX puts staged and committed at r1, r1 and r2, the erase
+// staged and committed, then read missing; R16 staged, collision, staged, epoch-2/rev-2, the graph
+// `missing`, local true, and intake's inspect `selected` with no entry.
+QStringList expected_credentials() {
+    QStringList t{"put 0", "put 0", "put 0",
+                  "load 0 " + QString::fromLatin1(QByteArray("s016-fake-a2").toHex()),
+                  "load 0 " + QString::fromLatin1(QByteArray("s016-fake-b1").toHex())};
+    const auto fx = [&](Result staged, const QString &revision, Result read, const QString &seen) {
+        t << QString("admit %1").arg(int(Result::admitted))
+          << QString("stage %1 %2 finish %3")
+                 .arg(int(staged))
+                 .arg(revision)
+                 .arg(int(Result::committed_change))
+          << QString("read %1 %2").arg(int(read)).arg(seen);
+    };
+    fx(Result::staged_put, hex(r1), Result::present, hex(r1));
+    fx(Result::staged_put, hex(r1), Result::present, hex(r1));
+    fx(Result::staged_put, hex(r2), Result::present, hex(r2));
+    fx(Result::staged_erase, {}, Result::missing, {});
+    return t;
+}
+QStringList expected_accounts() {
+    return {QString("insert %1").arg(int(LifecycleWriteResult::staged)),
+            QString("again %1").arg(int(LifecycleWriteResult::collision)),
+            QString("replace %1").arg(int(LifecycleWriteResult::staged)),
+            QString("read 0 s016-epoch-2/s016-rev-2 graph 1 %1 local 1 inspect %2 0 0")
+                .arg(int(PermissionGraphFailure::missing))
+                .arg(int(connector_intake::SelectionStatus::selected))};
 }
 } // namespace
 
@@ -237,11 +292,13 @@ std::vector<Row> pr2c_rows(const QString &donor) {
             const auto key = key_at(key_path);
             parity(
                 donor, base, [&](const auto &f, bool) { return credentials(f, key); },
-                {"subathon_provider_credentials"}, false);
+                expected_credentials(), {"subathon_provider_credentials"}, false);
         });
         rows.emplace_back(
-            QString("R16 installation and readers from v%1 (parity control)").arg(base),
-            [=] { parity(donor, base, accounts, {"subathon_account_installation"}, true); });
+            QString("R16 installation and readers from v%1 (parity control)").arg(base), [=] {
+                parity(donor, base, accounts, expected_accounts(),
+                       {"subathon_account_installation"}, true);
+            });
     }
     return rows;
 }
