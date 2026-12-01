@@ -68,9 +68,9 @@ class Api040CutoffTests final : public QObject {
             auto [p, ref] = ordered(r);
             success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
             r.elapsed->now = D - 1;
-            (void)gate(r, p); // the paused chunk passed its check before D
-            r.elapsed->now = D;
-            require(gate(r, p).action == Action::abort, "Next chunk at D: not written (abort)");
+            (void)gate(r, p);       // the paused chunk passed its check before D
+            r.elapsed->now = D + 1; // the first cutoff check lands after D
+            require(gate(r, p).action == Action::abort, "Next chunk at D+1: not written (abort)");
             r.stop();
         });
     }
@@ -344,14 +344,21 @@ class Api040CutoffTests final : public QObject {
             r.stop();
         });
     }
+    void OC75_close_handed_off_before_cutoff_data() {
+        QTest::addColumn<bool>("permitted"); // not permitted: (ii) is checked before eligibility
+        QTest::newRow("permitted") << true;
+        QTest::newRow("not_permitted") << false;
+    }
     void OC75_close_handed_off_before_cutoff() {
-        scenario([] {
+        QFETCH(bool, permitted);
+        scenario([&] {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.fence(c4401, 1000, std::nullopt), "requested 4401, D");
             (void)r.step(p); // the Close is fully handed off before D
             r.elapsed->now = D;
-            require(gate(r, p, {.close_handed_off = true}).action == Action::teardown,
+            require(gate(r, p, {.close_handed_off = true, .close_permitted = permitted}).action ==
+                        Action::teardown,
                     "(ii) over (i): native teardown, no abort");
             r.elapsed->now = D + 100 * ms; // the peer's Close arrives
             r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
@@ -371,6 +378,43 @@ class Api040CutoffTests final : public QObject {
             require(gate(r, p, {.frame_partial = true}).action == Action::abort,
                     "Partial echo at D: abort");
             r.stop();
+        });
+    }
+    // V040P3-1: §1.17 "Eligible Close" for each latched cause and the peer's echo, at D.
+    // missed and stop carry their Close (IO's first turn is the check: body supplied);
+    // the native echo is a requested Close not yet handed off.
+    void ELIG_close_at_cutoff_by_cause_data() {
+        QTest::addColumn<int>("cause");
+        QTest::newRow("missed") << 0;
+        QTest::newRow("stop") << 1;
+        QTest::newRow("echo") << 2;
+    }
+    void ELIG_close_at_cutoff_by_cause() {
+        QFETCH(int, cause);
+        scenario([&] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(std::nullopt, 1000, std::nullopt), "D = t+1000");
+            if (cause == 0) { // Qt latches missed (OC46b): D survives, IO has not stepped
+                r.elapsed->available = false;
+                (void)ref.fence(std::nullopt, 500, std::nullopt);
+                r.elapsed->available = true;
+            } else if (cause == 1) { // the stop fence latches stop
+                r.transport->hold_network = true;
+                r.instance->request_stop();
+                require(
+                    QTest::qWaitFor([&] { return r.log->count(K::stop_consumed) == 1; }, wait_ms),
+                    "Stop fence");
+            } else // a valid peer Close: transport, native echo pending
+                r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
+            r.elapsed->now = D;
+            const auto first = gate(r, p, {.close_requested = cause == 2});
+            require(first.action == Action::close_only &&
+                        (cause == 2 ||
+                         (cause == 0 ? same(first.close, miss_close) : first.close.has_value())),
+                    "At D the eligible Close is handed: missed 4500 / stop's / the echo");
+            if (cause != 1)
+                r.stop();
         });
     }
     // I1020-WAKE-4 (1020.23): a stamped wake has its own queue deadline.

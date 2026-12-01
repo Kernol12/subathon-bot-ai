@@ -79,5 +79,7 @@ api_040_suite(server_api_040_cutoff cutoff_tests.cpp "OC29_check_before_cutoff"
     OC65_67_close_write_at_cutoff:OC65_complete OC65_67_close_write_at_cutoff:OC66_zero
     OC65_67_close_write_at_cutoff:OC67_partial OC73_partial_close_at_cutoff_aborts
     OC74_no_eligible_close_aborts:d_alone OC74_no_eligible_close_aborts:not_permitted
-    OC74_no_eligible_close_aborts:transport OC75_close_handed_off_before_cutoff
-    OC76_partial_echo_at_cutoff_aborts WAKE4_wake_queue_deadline WAKE4_wake_forwards_unit)
+    OC74_no_eligible_close_aborts:transport OC75_close_handed_off_before_cutoff:permitted
+    OC75_close_handed_off_before_cutoff:not_permitted OC76_partial_echo_at_cutoff_aborts
+    ELIG_close_at_cutoff_by_cause:missed ELIG_close_at_cutoff_by_cause:stop
+    ELIG_close_at_cutoff_by_cause:echo WAKE4_wake_queue_deadline WAKE4_wake_forwards_unit)
