@@ -1,7 +1,7 @@
 # Provider credential removal storage — correction 02 (v26 re-pin)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, contract re-pin. This file
-holds the numbered corrections D1–D20 and F1–F5 that move [credential-removal-sql-v1.md](credential-removal-sql-v1.md)
+holds the numbered corrections D1–D20 and F1–F7 that move [credential-removal-sql-v1.md](credential-removal-sql-v1.md)
 from revision 1 to revision 2. Revision 1 is the frozen contract stage: PR #947 at `cc809e08`,
 merged as `8c48abbf`, PR body SHA-256 `14afc3b2d41dc5db9b1c1375e19de2838b7e5e4c240acd6b147810e9e775ede6`
 (corrections M1–M13 and C1–C3). The SQL contract keeps the changed values in place, and this
@@ -9,7 +9,7 @@ file keeps the list, the reasons and the open questions, so the contract stays u
 The [logical contract](credential-removal-logic-v1.md) stays byte-identical (C2).
 
 Bound to protected main `28124ac0b034616c7bb1dcfda8dadf3085a069fb`. Tags L, K, A, E and § name
-the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K17–K20). In D13–D20 and F1–F5,
+the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K17–K20). In D13–D20 and F1–F7,
 730.6–730.9 are the 1 Dec decisions ([730.6–730.8](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027), [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384)), not the 26 Nov ones with the same numbers.
 
 ## What revision 1 assumed
@@ -59,7 +59,7 @@ the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K1
   - the plan gates (`sqlite_application_plans.cpp:447–449`, `:477–479`) and the bundle gate
     (`sqlite_application_bundle_access.cpp:196–198`) (R3);
   - `rate_sync_relation`, appended once RATES-016 (#1030) is on main (its §4: "a later step
-    that keeps the relation appends its own exact head"; 730.8, D20).
+    that keeps the relation appends its own exact head"; 730.8, 1 Dec, D20).
 
   `verified_v22`, `verified_v23`, `verified_v24` and `verified_rules007` stay exact. The step
   is additive and no existing reader reads its tables, so every gate that holds at v25 also
@@ -116,7 +116,7 @@ the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K1
   v23 recognition charge. Then it derives D3–D5.
 
 Unchanged: the DDL (`1a814bb8…6781`), M4, M5, M12, M13, C1–C3, the logical contract and
-every behaviour sentence and populated-case expectation, except the D19 head gate and its row (730.7). Still carried to the tests stage:
+every behaviour sentence and populated-case expectation, except the D19 head gate and its row (730.7, 1 Dec). Still carried to the tests stage:
 R730-2, R730-5, V730-1, V730-2 and K730-1. Kept evidence: K730-2.
 
 ## Re-pin r2 (730.6–730.8)
@@ -187,6 +187,11 @@ Fix round 1 of 2 for the Claude initial review
 - **F5 (citation).** The SQL contract reads bare 730.n tags as the 26 Nov decisions. The 1 Dec
   decisions [730.6–730.8](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384) reuse those numbers, so the tags in D15–D20,
   in [65] and in the SQL contract's writer closure are read as the 1 Dec decisions, and are linked.
+- **F6 (I730R-5, citation under 750.34; fix round 1b).** D7's "730.8, D20" becomes "730.8, 1 Dec,
+  D20", and the "Unchanged" paragraph's "(730.7)" becomes "(730.7, 1 Dec)".
+- **F7 (I730R-6, wording; fix round 1b).** In [65]'s `advance()` table, the "Writes" cell of the
+  "23, 24 or 25" row changes from "One history row per applied entry" to "Each applied entry's
+  statements plus one history row each".
 
 ## Review packet
 

@@ -258,5 +258,5 @@ census, the budget arithmetic and the scratch probe.
   installation check, logical contract kept byte-identical, mechanism criteria on #943.
 - Revision 1 frozen at `cc809e08` (PR #947, body `14afc3b2…`, merged `8c48abbf`). Revision 2
   is the v26 re-pin (correction 02, D1–D14, re-pin r2 D15–D20 for
-  [730.6–730.8 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and fix round 1 F1–F5 for [730.9 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384) in
+  [730.6–730.8 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and fix rounds 1 and 1b F1–F7 for [730.9 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384) in
   [credential-removal-repin-v26.md](credential-removal-repin-v26.md); advisor board.9).

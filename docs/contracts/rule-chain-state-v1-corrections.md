@@ -49,7 +49,7 @@ at N"). The RULES-007 host adds no per-head logic. Under a v26 binary:
 
 | Verified head | Result through the port | Writes |
 | --- | --- | --- |
-| 23, 24 or 25 | Every entry above the head is applied in version order through the list's last entry, so the store reaches 26: 23 → 24, 25, 26; 24 → 25, 26; 25 → 26 (A3, A4). The writer closes and its owner reopens (§8 row 1) | One history row per applied entry |
+| 23, 24 or 25 | Every entry above the head is applied in version order through the list's last entry, so the store reaches 26: 23 → 24, 25, 26; 24 → 25, 26; 25 → 26 (A3, A4). The writer closes and its owner reopens (§8 row 1) | Each applied entry's statements plus one history row each |
 | 26 | Verify-only: no step and no history row; the writer stays open (A3; §8 row 2; E14) | None |
 | Below 23, or drift | The mechanism's own refusals, unchanged (§7; A3) | None |
 
