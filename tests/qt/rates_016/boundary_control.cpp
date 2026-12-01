@@ -126,6 +126,52 @@ class Rates016BoundaryControl final : public QObject {
                   }}});
         });
     }
+    // V016I-4: RSI1's Basis is #727's (rate-sync-codecs-v1.md:40). Its observation refs are
+    // unique, an edge index lies inside the observation vector, and a quote ordinal is one-based in
+    // a quote vector of at most 4,096 entries (sqlite-rate-overrides-v1.md:150-154;
+    // rate-snapshots-v1.md:207). X3: edge index at offset 65, ordinal at offset 69.
+    void basis_membership_refused() {
+        row([] {
+            auto index = x3_in, duplicate = x3_in, ordinal = x3_in;
+            index.edges = {{1, 1}};
+            duplicate.observations = {"O1", "O1"};
+            ordinal.edges = {{0, 4097}};
+            const auto index_bytes = edit(x3, 65, hex("00000000"), hex("00000001"));
+            const auto duplicate_bytes =
+                x3.left(46) + hex("00000001 50 00000002 00000002 4f31 00000002 4f31 00000001 "
+                                  "00000000 0000000000000001");
+            const auto ordinal_bytes =
+                edit(x3, 69, hex("0000000000000001"), hex("0000000000001001"));
+            const auto proposal = Refusal::invalid_proposal;
+            const auto retained = Refusal::invalid_retained_data;
+            all({{"encode index == size",
+                  [&] { throws(proposal, "RSI1", [&] { return encode_intent(index); }); }},
+                 {"encode duplicate refs",
+                  [&] { throws(proposal, "RSI1", [&] { return encode_intent(duplicate); }); }},
+                 {"encode ordinal 4097",
+                  [&] { throws(proposal, "RSI1", [&] { return encode_intent(ordinal); }); }},
+                 {"decode index == size",
+                  [&] { throws(retained, "RSI1", [&] { return decode_intent(index_bytes); }); }},
+                 {"decode duplicate refs",
+                  [&] {
+                      throws(retained, "RSI1", [&] { return decode_intent(duplicate_bytes); });
+                  }},
+                 {"decode ordinal 4097", [&] {
+                      throws(retained, "RSI1", [&] { return decode_intent(ordinal_bytes); });
+                  }}});
+        });
+    }
+    // Control: ordinal 4,096 is the last one a ROB1 observation can hold (X3 offset 69 -> 0x1000);
+    // index size - 1 is X3 (index 0 of 1) and X3b (index 1 of 2) in the frozen round trip.
+    void basis_boundary_control() {
+        row([] {
+            auto ordinal = x3_in;
+            ordinal.edges = {{0, 4096}};
+            const auto bytes = edit(x3, 69, hex("0000000000000001"), hex("0000000000001000"));
+            require(encode_intent(ordinal) == bytes && encode_intent(decode_intent(bytes)) == bytes,
+                    "Ordinal 4,096 round-trips");
+        });
+    }
     // Control: a key that is not RSK1 syntax stays invalid_proposal (I016A-3).
     void malformed_key_control() {
         row([] {
