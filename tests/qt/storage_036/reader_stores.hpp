@@ -113,14 +113,10 @@ void advance_v23(const s3::DisposableFile &file) {
     s3::expect_v23_inspection(file, MigrationReason::none);
 }
 
-// The committed advance closes the writer (#943 §8).
-void advance_v24(const s3::DisposableFile &file) {
-    SqliteWriter writer;
-    require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open S23");
-    (void)s3::collect_migration<MigrationResult>([&](auto done) {
-        return sd::testing::SuccessorAdvanceFixture::enqueue(writer, {}, std::move(done));
-    });
-}
+// 776.95: the production advance no longer stops at 24 (RULES-007 v25), so S24 is built from
+// the sealed v24 statement and history row (rates_015::build_v24); its cells reopen it through
+// the shipped writer as before.
+void advance_v24(const s3::DisposableFile &file) { rates_015::build_v24(file); }
 
 // U (C872-3, by the 03.9 pattern of #872): the history gains every sealed successor entry,
 // then one unknown row past the highest, so U stays an unsupported head as entries land.
