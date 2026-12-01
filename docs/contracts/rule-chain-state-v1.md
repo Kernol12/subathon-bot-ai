@@ -8,7 +8,7 @@ with corrections 153B, 154A and 155A and owner decision 130A; the shared success
 Contract only: no SQL, tests or code.
 
 Numbered corrections: [1]–[62] in the PR #938 description; [63] (gate G776-2) in §3.3 and §5, and [64] in §3.4, both under
-776.79–776.87; [65] (730.6, §6 step 1 and `advance()`) in [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md).
+776.79–776.87; [65] (730.6 and 730.9 of 1 Dec, §6 step 1 and `advance()`) in [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md).
 
 ## 1. State owners today
 

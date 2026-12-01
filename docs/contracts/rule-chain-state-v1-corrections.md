@@ -4,11 +4,12 @@ Corrections to [rule-chain-state-v1.md](rule-chain-state-v1.md) (RULES-007, [#77
 that later tasks make. This file exists because the contract would exceed 300 lines with them. Each
 correction is numbered after the contract's own [1]–[64] and is reviewed in the owning task's packet.
 
-## [65] — §6 step 1 and `advance()` at the v26 head (730.6)
+## [65] — §6 step 1 and `advance()` at the v26 head (730.6, 730.9)
 
 Owner: SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, in its v26 re-pin packet
-([credential-removal-repin-v26.md](credential-removal-repin-v26.md), D15–D17). Advisor decision 730.6, option (A).
-Bound to main `28124ac0`.
+([credential-removal-repin-v26.md](credential-removal-repin-v26.md), D15–D17 and fix round 1). Advisor decisions
+[730.6, option (A)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384), which corrects 730.6 item 2; both are 1 Dec decisions, not
+the 26 Nov ones with the same numbers. Bound to main `28124ac0`.
 
 **Problem.** `startup_scope` (`server/src/rule_chain_host.cpp:56–58`) refuses `unsupported_version` unless
 `verified_rules007` holds **and** the RULES-007 entry is the successor list's last entry (`rules007_step().last`,
@@ -37,31 +38,38 @@ executable compiles its own `fixture-` list (K18–K20 in [sqlite-successor-cata
   pending intake gives `unavailable`, and the session only reads and is rolled back.
 - **Fixture builds.** In a rules_007 fixture build the list ends at fixture vN (v25), and
   `verified_v26` never holds. Step 1 therefore behaves exactly as today there, and no rules_007 row changes.
-- **Header comment.** `server/include/subathon/server/rule_chain_state.hpp:257–261` ("unless the head
-  is the current RULES-007 head") is updated in #730's implementation to name the exact set.
+- **Comments kept in sync.** #730's implementation updates these to name the exact set and the pure
+  delegate: the header `server/include/subathon/server/rule_chain_state.hpp:257–261` ("unless the head is
+  the current RULES-007 head"), `server/src/rule_chain_host.cpp:79–80` (the `advance()` comment: "The
+  port applies it") and `:88–91` ("the writer's head must be the current RULES-007 head").
 
-**`advance()`, new.** `advance()` keeps its §3.4 role: the vN step goes through the shared successor
-mechanism. First it reads the verified head, in an owner-thread session that it rolls back, as `start()`
-does. Then:
+**`advance()`, new (730.9).** `advance()` is a pure delegate to the shared guarded successor
+mechanism (#943 A3, l.106: "applies every entry above the head in version order, and applies nothing
+at N"). The RULES-007 host adds no per-head logic. Under a v26 binary:
 
-| Verified head under the binary's list | `advance()` | Writes |
+| Verified head | Result through the port | Writes |
 | --- | --- | --- |
-| In the set and the list's last entry. (a) Head 26 under a v26 binary; head 25 under a list that ends at v25 | Calls the port. #943's guarded advance is verify-only at N (A3; §8 row 2): it applies no step, appends no history row, and the writer stays open. Returns the port's result (`none`) | None |
-| In the set but not the last entry. (b) Head 25 under a v26 binary | Refuses `unsupported_version` without calling the port. It reapplies no step, and v26 is not applied by the RULES-007 host. Advancing past its own head is the mechanism owner's job (#943 production advance under OPS-02, #855) | None |
-| Below the set (23, 24) | Unchanged. The port's guarded advance applies every entry above the head, in version order (A3) | As today |
+| 23, 24 or 25 | Every entry above the head is applied in version order through the list's last entry, so the store reaches 26: 23 → 24, 25, 26; 24 → 25, 26; 25 → 26 (A3, A4). The writer closes and its owner reopens (§8 row 1) | One history row per applied entry |
+| 26 | Verify-only: no step and no history row; the writer stays open (A3; §8 row 2; E14) | None |
+| Below 23, or drift | The mechanism's own refusals, unchanged (§7; A3) | None |
 
-Any recognition, drift or admission refusal of the mechanism stays typed and writes nothing (#943 §7,
-A3). The production entry's gate (#943 §8 [C2], `resource_limit` until 609.16 and #855) is unchanged.
-The tests reach the real admission through the testing friend, as `FakeSuccessorCatalog` does.
+No step is reapplied: nothing at or below the authenticated head is applied again (A3). Production
+runs the advance only under the OPS-02 stopped-server hold (#855), behind the production gate (#943
+§8 [C2], `resource_limit` until 609.16 and #855). The host inherits that and adds nothing. After an
+applied advance, `start()` holds at 26. The tests reach the real admission through the testing friend,
+as `FakeSuccessorCatalog` does.
 
 **Tests-stage rows.** These run in #730's tests stage, in an executable that links the **production**
-successor list (no `SUBATHON_SUCCESSOR_FIXTURE_CATALOG`). Each row compares the main-file digest and
-WAL before and after.
+successor list (no `SUBATHON_SUCCESSOR_FIXTURE_CATALOG`). Each row that writes nothing compares the
+main-file digest and WAL before and after. The T730-4 rows follow the #943 E13/E14 pattern.
 
 | Row | Store under the v26 production list | Expected |
 | --- | --- | --- |
 | T730-1 | Head 26, empty chain state, advanced from v23 and reopened | `start()` returns `none`; nothing written |
 | T730-2 | Head 25, built as in D9 (776.95 pattern) | `start()` returns `unsupported_version`; nothing written |
 | T730-3 | Head 26 with one seeded `subathon_rule_chain_roots` row | `start()` returns `unavailable` (776.93); nothing written |
-| T730-4 | Head 26, `advance()` with the testing-friend port | `none`; report `applied` 0; history unchanged; writer open; nothing written |
-| T730-5 | Head 25, `advance()` with a recording port | `unsupported_version`; the port is not called (no admission, no completion); history ends at 25; nothing written |
+| T730-4a | Head 23, populated; `advance()` with the testing-friend port | `none`; report `applied` 3; history gains exactly rows 24, 25 and 26; reopened head 26; then `start()` returns `none` |
+| T730-4b | Head 24, built (776.95) | `none`; `applied` 2; history gains rows 25 and 26; reopened head 26; then `start()` returns `none` |
+| T730-4c | Head 25, built (D9) | `none`; `applied` 1; history gains row 26; reopened head 26; then `start()` returns `none` |
+| T730-4d | Head 26 | `none`; `applied` 0; history unchanged; writer open; nothing written; then `start()` returns `none` |
+| T730-5 | Withdrawn by 730.9: it tested the removed head-25 refusal. Head 25 is T730-4c | — |

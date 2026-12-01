@@ -1,7 +1,7 @@
 # Provider credential removal storage — correction 02 (v26 re-pin)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, contract re-pin. This file
-holds the numbered corrections D1–D20 that move [credential-removal-sql-v1.md](credential-removal-sql-v1.md)
+holds the numbered corrections D1–D20 and F1–F5 that move [credential-removal-sql-v1.md](credential-removal-sql-v1.md)
 from revision 1 to revision 2. Revision 1 is the frozen contract stage: PR #947 at `cc809e08`,
 merged as `8c48abbf`, PR body SHA-256 `14afc3b2d41dc5db9b1c1375e19de2838b7e5e4c240acd6b147810e9e775ede6`
 (corrections M1–M13 and C1–C3). The SQL contract keeps the changed values in place, and this
@@ -9,7 +9,8 @@ file keeps the list, the reasons and the open questions, so the contract stays u
 The [logical contract](credential-removal-logic-v1.md) stays byte-identical (C2).
 
 Bound to protected main `28124ac0b034616c7bb1dcfda8dadf3085a069fb`. Tags L, K, A, E and § name
-the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K17–K20).
+the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K17–K20). In D13–D20 and F1–F5,
+730.6–730.9 are the 1 Dec decisions ([730.6–730.8](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027), [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384)), not the 26 Nov ones with the same numbers.
 
 ## What revision 1 assumed
 
@@ -67,7 +68,7 @@ the merged [successor catalog](sqlite-successor-catalog-v1.md) (#943, r5 with K1
   predecessor results are v25's (R3, R7, R8–R13, R15, R16). R1 recognizes heads 22–26, a forged
   row 26 gives `catalog_mismatch` and head 27 gives `unsupported_version`. The census sentence
   now covers every `verified_*` witness and `routed_successor`. Line references are refreshed to main `28124ac0`: R2
-  `sqlite_application_bundle.cpp:106` (was `:124`) and R14 `api_host.cpp:1055` (was `:1053`).
+  `sqlite_application_bundle.cpp:106` (was `:124`) and R14 `api_host.cpp:1053–1062`.
   New rows: R17 (RULES-007 host, D15) and R18 (clock follow). **Reason:** re-pin only. R730-5,
   V730-1 and V730-2 remain carried to the tests stage.
 - **D9 — upgrade path.** The controls and the populated predecessor row (M9) start from a populated
@@ -125,21 +126,22 @@ R730-2, R730-5, V730-1, V730-2 and K730-1. Kept evidence: K730-2.
   in [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md). `start()` step 1 holds only when the verified
   head is in the exact set `verified_rules007 || verified_v26` **and** is the list's last entry
   (776.93's current-head boundary). It is never written as "any later head", and each later step
-  appends its own witness ([rate-sync-codecs-v1.md:96](rate-sync-codecs-v1.md); I016A-1). The header comment at
-  `rule_chain_state.hpp:257–261` is updated in the implementation.
-- **D16 — RULES-007 `advance()`** (730.6 item 2). It reads the head first. In the set and last
-  (head 26 under v26): the guarded advance is verify-only, with no step and no write. In the set but
-  not last (head 25 under v26): `unsupported_version`, with no port call and no write. Below the set:
-  unchanged. Rows T730-4 and T730-5 are in [65].
+  appends its own witness ([rate-sync-codecs-v1.md:96](rate-sync-codecs-v1.md); I016A-1). The comments at
+  `rule_chain_state.hpp:257–261` and `rule_chain_host.cpp:79–80` and `:88–91` are updated in the implementation.
+- **D16 — RULES-007 `advance()`** (730.6 item 2 as corrected by 730.9). `advance()` is a pure
+  delegate to the shared guarded mechanism and adds no per-head logic. Under a v26 binary, heads 23,
+  24 and 25 reach 26 (A3). Head 26 is verify-only, with no write (A3, §8 row 2, E14). Below 23, or on
+  drift, the mechanism's own refusals apply. Rows T730-4a to T730-4d are in [65].
 - **D17 — production-list rows** (730.6 item 3). T730-1 to T730-3 run `start()` against the
   production list at heads 26 and 25 in #730's tests stage, because no rules_007 executable would
   see the break.
 - **D18 — gate audit and packet** (730.6 items 4–5). The uncommitted
-  `build/SESSION-016/repin/gate_audit.py` scans every C++ file under `server/` with a
-  spacing-, `.`/`->`- and comment-tolerant token regex for exact-head witnesses, routed sets,
-  identity constants, head and version literals 22–30, and last-entry reads. It maps every hit to
-  a D-row, an R-row, the #943 mechanism, or a stated non-gate reason, and it fails on any unmapped
-  hit. The script and its output are in the PR body. The contract packet now binds
+  `build/SESSION-016/repin/gate_audit.py` scans every C++ file under `server/` line by line
+  with a token regex. The regex tolerates spacing, `::`, `.`/`->` and comments, but not a comparison
+  split over two lines. It looks for exact-head witnesses, routed sets, identity constants, head and
+  version literals 22–30, `case` labels and last-entry reads. It maps every hit to a D-row, an R-row,
+  the #943 mechanism, or a stated non-gate reason, and it fails on any unmapped hit. Its file-level
+  catch-all rules are hand-audited, and the script prints them. The script and its output are in the PR body. The contract packet now binds
   `rule-chain-state-v1.md` and `rule-chain-state-v1-corrections.md` beside the #730 files.
 - **D19 — the operation's own head gate** (730.7, closes OQ-2). Remove and reset require the
   exact `verified_v26` set (later entries append theirs) before authority, selection or any read
@@ -155,6 +157,37 @@ R730-2, R730-5, V730-1, V730-2 and K730-1. Kept evidence: K730-2.
 | --- | --- | --- |
 | T730-6 | Heads 22, 23, 24 and 25, populated, with and without fresh authority | Remove and reset each return `unsupported_version` before authority or selection; credential rows byte-identical; no intent, audit or receipt; main-file digest and WAL unchanged |
 
+## Re-pin fix round 1 (730.9)
+
+Fix round 1 of 2 for the Claude initial review
+([I730R-1 to I730R-4](https://github.com/Kernol12/subathon-bot-ai/pull/1035#issuecomment-7303871458)) and advisor
+[730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384), which corrects 730.6 item 2.
+
+- **F1 (I730R-1, 730.9).** `advance()` becomes a pure delegate (D16; [65]).
+  - [65], old: "In the set but not the last entry. (b) Head 25 under a v26 binary — Refuses
+    `unsupported_version` without calling the port." New: "23, 24 or 25 — Every entry above the head is
+    applied in version order through the list's last entry, so the store reaches 26."
+  - [65], old: "Below the set (23, 24) — Unchanged … — As today". New: the same 23–25 row; "Below 23, or
+    drift — The mechanism's own refusals, unchanged."
+  - [65], old: "First it reads the verified head, in an owner-thread session that it rolls back".
+    New: "The RULES-007 host adds no per-head logic."
+  - T730-4, old: "Head 26 … `none`; report `applied` 0". New: T730-4a to T730-4d, one per head 23–26,
+    checking the head, `applied` (3, 2, 1, 0) and the history rows, then `start()` returns `none`.
+  - T730-5, old: "Head 25 … `unsupported_version`; the port is not called". New: withdrawn; head 25
+    is T730-4c.
+  - New sentence: production runs the advance only under the OPS-02 stopped-server hold (#855), and
+    the host inherits that.
+- **F2 (I730R-2).** D18 and the script header drop the line-break claim and state the per-line scan.
+  The matcher also covers a call-form left side, `case 22–30:` and `size() == i + 1`. The catch-all
+  rules are printed and hand-audited. Re-run: 126 hits, 126 mapped. The one new hit,
+  `diagnostics_log.cpp:331`, is a non-gate.
+- **F3 (I730R-3, citation under 750.34).** [65] lists `rule_chain_host.cpp:79–80` and `:88–91` beside
+  `rule_chain_state.hpp:257–261` for the implementation's comment sync.
+- **F4 (I730R-4, citation under 750.34).** R14 and D8 cite `api_host.cpp:1053–1062`, with no "was".
+- **F5 (citation).** The SQL contract reads bare 730.n tags as the 26 Nov decisions. The 1 Dec
+  decisions [730.6–730.8](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384) reuse those numbers, so the tags in D15–D20,
+  in [65] and in the SQL contract's writer closure are read as the 1 Dec decisions, and are linked.
+
 ## Review packet
 
 The packet is untracked in this task's worktree under `build/SESSION-016/repin/` and was run
@@ -164,5 +197,5 @@ with Python 3.14.10 and SQLite 3.54.1 on a disposable scratch file.
 | --- | --- |
 | `v26_probe.py` | `18be6ab2bb472ad0a114f4276c16254b343be42826cb076957017b71eca42c07` |
 | `probe-output.txt` | `8b641ad8d4fcd6e9ca07940c5076f34973c3c81474eef305482f278053600428` |
-| `gate_audit.py` (D18) | `40746c8f4900ba52f0c951248236f39e367748393f7ad81740805681f855a388` |
-| `audit-output.txt` (D18: 125 hits, 125 mapped) | `33df639ec74a68683ae7eb73334535576e9961a7f3b92ca7008f37d6f269af10` |
+| `gate_audit.py` (D18, F2) | `2706919cc3c3b588160e12545c5b1b7727060c1fb4349271f79ee038ee664bfd` |
+| `audit-output.txt` (F2: 126 hits, 126 mapped) | `a8b11a0a646affa8cb2a068871c87be24eb73941e38108934c93b4b924bbd6e2` |
