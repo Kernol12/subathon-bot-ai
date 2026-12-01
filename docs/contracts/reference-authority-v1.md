@@ -214,18 +214,17 @@ Automation revision is `RAA1` + SHA-256 of this canonical preimage:
 `RAA1` + B(installation)+u64(head)+B(capability)+
 u64(created)+u64(latest event)+u8(state)+B(original author)+B(execution account).
 Combined permission revision is `RAR1` + SHA-256 of this canonical preimage:
-`RAR1` + B(installation)+u64(graph head)+
-B(catalog revision)+B(current owner)+B(installation epoch)+B(installation revision)+
-u32(account count)+each account in unsigned byte identity order:
-B(account)+B(epoch)+B(revision)+u8(enabled), then B(automation revision).
-Fingerprints are36 raw bytes (4-byte tag plus32-byte digest), not hex or permits.
-Stream canonical preimages through the selected SHA-256; no unbounded buffer.
-All graph accounts are included, not only the author/subject. Counters never wrap.
-Both input snapshots equal combined permission revision. Catalog remains the ACTUAL
-current catalog. Valid catalog/head/owner/account/install changes must invalidate
-combined revisions; even a restored identical policy has a new head. Catalog byte
-changes require the graph/catalog owner's versioned trust migration, not an
-ACCESS-011 alternate catalog. Unknown/stale catalog never becomes supported.
+`RAR1` + B(installation)+u64(graph head)+ B(catalog revision)+B(current
+owner)+B(installation epoch)+B(installation revision)+ u32(account count)+each
+account in unsigned byte identity order: B(account)+B(epoch)+B(revision)+u8(enabled),
+then B(automation revision). Fingerprints are36 raw bytes (4-byte tag plus32-byte
+digest), not hex or permits. Stream canonical preimages through the selected SHA-256;
+no unbounded buffer. All graph accounts are included, not only the author/subject.
+Counters never wrap. Both input snapshots equal combined permission revision. Catalog
+remains the ACTUAL current catalog. Valid catalog/head/owner/account/install changes
+must invalidate combined revisions; even a restored identical policy has a new head.
+Catalog byte changes require the graph/catalog owner's versioned trust migration, not
+an ACCESS-011 alternate catalog. Unknown/stale catalog never becomes supported.
 Neither revision claims authenticated client session authority at execution.
 
 ## Resource and failure obligations
