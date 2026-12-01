@@ -1,0 +1,76 @@
+# Durable rule-chain state — numbered corrections from later tasks
+
+Corrections to [rule-chain-state-v1.md](rule-chain-state-v1.md) (RULES-007, [#776](https://github.com/Kernol12/subathon-bot-ai/issues/776))
+that later tasks make. This file exists because the contract would exceed 300 lines with them. Each
+correction is numbered after the contract's own [1]–[64] and is reviewed in the owning task's packet.
+
+## [65] — §6 step 1 and `advance()` at the v26 head (730.6, 730.9)
+
+Owner: SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, in its v26 re-pin packet
+([credential-removal-repin-v26.md](credential-removal-repin-v26.md), D15–D17; fix rounds in
+[credential-removal-repin-v26-fixes.md](credential-removal-repin-v26-fixes.md)). Advisor decisions
+[730.6, option (A)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303589027) and [730.9](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7303885384), which corrects 730.6 item 2; both are 1 Dec decisions, not
+the 26 Nov ones with the same numbers. Bound to main `28124ac0`.
+
+**Problem.** `startup_scope` (`server/src/rule_chain_host.cpp:56–58`) refuses `unsupported_version` unless
+`verified_rules007` holds **and** the RULES-007 entry is the successor list's last entry (`rules007_step().last`,
+`:41–52`). Once #730 appends v26 to the production list, no production store passes: at head 26
+`verified_rules007` is false, and at head 25 the RULES-007 entry is no longer last. `advance()` (`:81–86`)
+hands the port the v25 step whatever the head is. No CI row shows this, because every rules_007
+executable compiles its own `fixture-` list (K18–K20 in [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md)).
+
+**§6 step 1, old:**
+
+> 1. vN is recognized (R1) and inspection reports current. Otherwise the host refuses and writes nothing.
+
+**§6 step 1, new:**
+
+> 1. The verified head is in the exact set `verified_rules007 || verified_v26` and is the successor list's last entry
+>    [65]. Otherwise the host refuses (`unsupported_version`) and writes nothing. Each later step appends its own witness.
+
+- **Exact set, never a range.** The set is written as named witnesses, never as "any head ≥ 25" or
+  "any later head". This follows the sibling rule in
+  [rate-sync-codecs-v1.md:96](rate-sync-codecs-v1.md): "exact heads only; a later step that keeps the
+  relation appends its own exact head in its own change". RATES-016 applied that rule in the same way
+  (I016A-1, PR #1030). A later successor step adds its own witness to this set in its own change.
+- **Current-head boundary kept (776.93).** The verified head must also be the version of the list's
+  last entry. So a store whose head is in the set but is not current (head 25 under a v26 binary)
+  still refuses. The rest of 776.93 is unchanged: any chain row, restore marker, clearance or
+  pending intake gives `unavailable`, and the session only reads and is rolled back.
+- **Fixture builds.** In a rules_007 fixture build the list ends at fixture vN (v25), and
+  `verified_v26` never holds. Step 1 therefore behaves exactly as today there, and no rules_007 row changes.
+- **Comments kept in sync.** #730's implementation updates these to name the exact set and the pure
+  delegate: the header `server/include/subathon/server/rule_chain_state.hpp:257–261` ("unless the head is
+  the current RULES-007 head"), `server/src/rule_chain_host.cpp:79–80` (the `advance()` comment: "The
+  port applies it") and `:88–91` ("the writer's head must be the current RULES-007 head").
+
+**`advance()`, new (730.9).** `advance()` is a pure delegate to the shared guarded successor
+mechanism (#943 A3, l.106: "applies every entry above the head in version order, and applies nothing
+at N"). The RULES-007 host adds no per-head logic. Under a v26 binary:
+
+| Verified head | Result through the port | Writes |
+| --- | --- | --- |
+| 23, 24 or 25 | Every entry above the head is applied in version order through the list's last entry, so the store reaches 26: 23 → 24, 25, 26; 24 → 25, 26; 25 → 26 (A3, A4). The writer closes and its owner reopens (§8 row 1) | Each applied entry's statements plus one history row each |
+| 26 | Verify-only: no step and no history row; the writer stays open (A3; §8 row 2; E14) | None |
+| Below 23, or drift | The mechanism's own refusals, unchanged (§7; A3) | None |
+
+No step is reapplied: nothing at or below the authenticated head is applied again (A3). Production
+runs the advance only under the OPS-02 stopped-server hold (#855), behind the production gate (#943
+§8 [C2], `resource_limit` until 609.16 and #855). The host inherits that and adds nothing. After an
+applied advance, `start()` holds at 26. The tests reach the real admission through the testing friend,
+as `FakeSuccessorCatalog` does.
+
+**Tests-stage rows.** These run in #730's tests stage, in an executable that links the **production**
+successor list (no `SUBATHON_SUCCESSOR_FIXTURE_CATALOG`). Each row that writes nothing compares the
+main-file digest and WAL before and after. The T730-4 rows follow the #943 E13/E14 pattern.
+
+| Row | Store under the v26 production list | Expected |
+| --- | --- | --- |
+| T730-1 | Head 26, empty chain state, advanced from v23 and reopened | `start()` returns `none`; nothing written |
+| T730-2 | Head 25, built as in D9 (776.95 pattern) | `start()` returns `unsupported_version`; nothing written |
+| T730-3 | Head 26, opened by the shipped writer that the host is bound to. An owner-thread session on that writer shows the exact witness `verified_v26` (`open()` returning `none` alone does not establish recognition; `RuleChainHost::start()` takes no session and opens its own, `rule_chain_host.cpp:92–102`). Then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed; then `start()` is called on that host | `start()` returns `unavailable` (776.93); the chain, marker, receipt and operation row counts are unchanged |
+| T730-4a | Head 23, populated; `advance()` with the testing-friend port | `none`; report `applied` 3; history gains exactly rows 24, 25 and 26; reopened head 26; then `start()` returns `none` |
+| T730-4b | Head 24, built (776.95) | `none`; `applied` 2; history gains rows 25 and 26; reopened head 26; then `start()` returns `none` |
+| T730-4c | Head 25, built (D9) | `none`; `applied` 1; history gains row 26; reopened head 26; then `start()` returns `none` |
+| T730-4d | Head 26 | `none`; `applied` 0; history unchanged; writer open; nothing written; then `start()` returns `none` |
+| T730-5 | Withdrawn by 730.9: it tested the removed head-25 refusal. Head 25 is T730-4c | — |

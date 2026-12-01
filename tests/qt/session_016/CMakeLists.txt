@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SESSION-016 (#730) tests PR1, default OFF and not enrolled in CI (owner item ci.1). One source,
+# four executables (730.16, 730.19): the production list, and the #730 fixture list (K18/K20)
+# ending at 26, at 27, and at 26 under another fixture identity. v26_stub.cpp is a test-only
+# placeholder for the v26 seam; the implementation defines it in server/src and removes it.
+if(NOT TARGET subathon_rule_chain_state)
+    message(FATAL_ERROR "SESSION-016 PR1 needs the RULES-007 host library (subathon_rule_chain_state)")
+endif()
+# Each fixture target compiles the real leaf itself, ahead of the archives, with
+# SUBATHON_SUCCESSOR_FIXTURE_CATALOG and fixture/ on its include path, so the production leaf
+# member is never linked (B3).
+foreach(variant catalog_host fixture26 fixture27 fixture26other)
+    set(target server_session_016_${variant})
+    set(sources catalog_host_tests.cpp v26_stub.cpp
+        ../storage_021/fake_ops02_update_hold.cpp ../storage_021/v23_inspection_fixture.cpp)
+    if(NOT variant STREQUAL "catalog_host")
+        list(APPEND sources "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp")
+    endif()
+    add_executable(${target} ${sources})
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src" ../storage_021)
+    target_compile_definitions(${target} PRIVATE
+        STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json")
+    if(NOT variant STREQUAL "catalog_host")
+        target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+        target_include_directories(${target} PRIVATE fixture)
+    endif()
+    if(variant STREQUAL "fixture27")
+        target_compile_definitions(${target} PRIVATE SESSION_016_FIXTURE_V27=1)
+    elseif(variant STREQUAL "fixture26other")
+        target_compile_definitions(${target} PRIVATE SESSION_016_FIXTURE_OTHER_V26=1)
+    endif()
+    target_link_libraries(${target} PRIVATE subathon_rule_chain_state
+        subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild subathon_contribution_review
+        subathon_sqlite_rate_overrides subathon_sqlite_reference_authority subathon_test_fixtures
+        Qt6::Sql Qt6::Test)
+    subathon_target_options(${target})
+    string(REPLACE "_" "-" name "${variant}")
+    add_test(NAME session-016.${name} COMMAND ${target} "${storage_021_donors}/v22-1024.sqlite")
+    # A plain main() with the donor as its argument, registered like rates-015.controls: not a
+    # QtTest runner, so it carries no `qt` label.
+    set_tests_properties(session-016.${name} PROPERTIES FIXTURES_REQUIRED storage_021_donor
+        LABELS "session-016;acceptance;server" TIMEOUT 600)
+endforeach()

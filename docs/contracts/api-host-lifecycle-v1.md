@@ -22,7 +22,7 @@ role refusals/private scratch, serialization, observer failure and signal quiesc
 [Boundary revision2](api-host-lifecycle-boundary-v1.md) implements approved groups
 A–E and owner amendments, qualifying this lifecycle contract. Bridge charges and
 all rules outside the approved list remain binding. Neither contract nor header
-approval establishes runtime support.
+approval establishes runtime support. Numbered [corrections](api-host-lifecycle-v1-corrections.md) amend quoted text.
 
 ## 1. Owners, lifetime and state
 

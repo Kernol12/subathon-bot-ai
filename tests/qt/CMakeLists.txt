@@ -31,6 +31,10 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
             ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
     endforeach()
 
+    if(SUBATHON_BUILD_API_040_STAGE1)
+        add_subdirectory(api_040)
+    endif()
+
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)
     set_target_properties(server_session_clock_acceptance PROPERTIES AUTOMOC ON)
     target_link_libraries(server_session_clock_acceptance PRIVATE
@@ -599,6 +603,15 @@ if(SUBATHON_BUILD_RATES_016_STAGE1)
         message(FATAL_ERROR "RATES-016 requires the STORAGE-035 stage options")
     endif()
     add_subdirectory(rates_016)
+endif()
+
+# SESSION-016 (#730) tests stage PR1: v26 catalog and RULES-007 host rows (default OFF, not in CI).
+option(SUBATHON_BUILD_SESSION_016_STAGE1 "Build the SESSION-016 v26 tests (intentional red)" OFF)
+if(SUBATHON_BUILD_SESSION_016_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_035_STAGE1)
+        message(FATAL_ERROR "SESSION-016 requires the STORAGE-021 and STORAGE-035 stage options")
+    endif()
+    add_subdirectory(session_016)
 endif()
 
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)

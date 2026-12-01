@@ -44,6 +44,14 @@ inline constexpr SuccessorIdentity rates_v24_identity{
 // RULES-007 (#776): the v25 entry, docs/contracts/rule-chain-state-v1.md §3 (776.81).
 inline constexpr SuccessorIdentity rules007_v25_identity{
     25, "rule-chain-state-v1", "4a39e8ae24b81f7615ba91e151fb6f28d152a2e24bec192491de92ded6e2edf2"};
+// SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
+// Declared by the tests stage; the implementation defines it here as a sealed literal and builds
+// the leaf entry from it. Until then only the SESSION-016 test stub defines it.
+extern const SuccessorIdentity credential_removal_v26_identity;
+// SESSION-016 (#730, correction 03, 730.17): the #730 fixture v26 identity, accepted by
+// verified_v26 beside the production one (the K19 pattern below). It can never match in a
+// production build, which refuses `fixture-` IDs (K14, E36). Declared by the tests stage.
+extern const SuccessorIdentity credential_removal_fixture_v26_identity;
 // RULES-007 (#776, K19, 776.84, 776.87): the rules_007 fixture vN identity. It can never match
 // in a production build, because check_successor_literals() refuses `fixture-` IDs there (K14,
 // E36). Its digest only checks the seal that the fixture list derives in code (K18); the
