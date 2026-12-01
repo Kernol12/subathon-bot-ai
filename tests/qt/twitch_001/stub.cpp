@@ -40,7 +40,8 @@ Authorization::~Authorization() = default;
 ApplicationGuidance Authorization::guidance(const ConnectorSetupContext &) const { return {}; }
 Outcome<ApplicationGuidance> Authorization::submit_application(const SessionBinding &,
                                                                std::string_view,
-                                                               std::span<const unsigned char>) {
+                                                               std::span<const unsigned char>,
+                                                               const ConnectorSetupContext &) {
     return Refusal::invalid_input;
 }
 Outcome<std::string> Authorization::begin_authorization(const SessionBinding &, GrantRole,

@@ -230,8 +230,12 @@ enum class StageResult : std::uint8_t {
     writer_unavailable,
     writer_terminal
 };
-// decision: the in-unit ManagementDecision of a committed management unit. The audit
-// fact's decision_ref comes from it (reading R333-P3, advisor 333.29).
+// Clarification C333-STAGE (advisor 333.30): the audit fact's decision_ref comes from the
+// in-unit decision (reading R333-P3). `decision` is present exactly when a management unit
+// with an authority check returns `committed`; it is absent for loads, for units without
+// authority, and for every non-`committed` result. A `committed` management unit without a
+// decision is a protocol-error completion and maps to `writer_terminal` (§3 matrix), because
+// the service could not emit a correct audit fact.
 struct StageOutcome {
     StageResult result{StageResult::writer_terminal};
     std::optional<ManagementDecision> decision;
@@ -310,9 +314,12 @@ class Authorization final {
     Authorization &operator=(const Authorization &) = delete;
 
     [[nodiscard]] ApplicationGuidance guidance(const ConnectorSetupContext &) const;
+    // Clarification C333-CB (advisor 333.30): the callback URL is read from this context on
+    // each call, never retained from an earlier guidance() call.
     Outcome<ApplicationGuidance> submit_application(const SessionBinding &,
                                                     std::string_view client_id,
-                                                    std::span<const unsigned char> secret);
+                                                    std::span<const unsigned char> secret,
+                                                    const ConnectorSetupContext &);
     // Returns the authorize URL for the system browser.
     Outcome<std::string> begin_authorization(const SessionBinding &, GrantRole, AuthorizationIntent,
                                              const ConnectorSetupContext &);
