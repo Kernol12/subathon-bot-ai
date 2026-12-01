@@ -315,7 +315,7 @@ class TwitchSetup : public QObject {
 
         Harness lapse;
         lapse.auth->start();
-        lapse.authority.after_current = [&] { lapse.authority.sessions["S1"].fresh = false; };
+        lapse.store.on_unit_entry = [&] { lapse.authority.sessions["S1"].fresh = false; };
         script_probe(lapse);
         QVERIFY(refused_with(submit(lapse), Refusal::denied));
         QCOMPARE(lapse.http.seen.size(), 2u);

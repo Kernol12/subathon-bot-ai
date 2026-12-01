@@ -15,7 +15,8 @@ class TwitchStoreOutcome : public QObject {
     Q_OBJECT
   private slots:
     // State §3 "Writer outcomes", one data row per writer completion-matrix row
-    // (writer-transactions-v1.md) plus the shutting_down admission refusal. Each row is checked
+    // (writer-transactions-v1.md), with C333-WB's two M03 tags; the admission refusals are M13
+    // below (state §3 and C333-ADM). Each row is checked
     // for all three logical unit results: committed/none returns the logical result
     // (stage -1 below); every other row must not depend on it.
     void M_writer_outcome_table_data() {

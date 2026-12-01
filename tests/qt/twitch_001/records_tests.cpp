@@ -143,6 +143,11 @@ class TwitchRecords : public QObject {
         QVERIFY(accepted(Slot::broadcaster, grant_bytes(f)));
         f.scopes.push_back("s164");
         QVERIFY(refused(Slot::broadcaster, grant_bytes(f)));
+        f = v4_fields();
+        f.access = std::string(4096, 'a');
+        QVERIFY(accepted(Slot::broadcaster, grant_bytes(f)));
+        f.access = std::string(4097, 'a');
+        QVERIFY(refused(Slot::broadcaster, grant_bytes(f)));
     }
     void D02_empty_required_value() {
         QVERIFY(accepted(Slot::application, from_hex(v1_hex)));
@@ -170,6 +175,18 @@ class TwitchRecords : public QObject {
         QVERIFY(refused(Slot::broadcaster, with_byte(from_hex(v4_hex), 5, 0x03))); // role 03
         QVERIFY(accepted(Slot::broadcaster, from_hex(v11_hex)));
         QVERIFY(refused(Slot::broadcaster, with_byte(from_hex(v11_hex), 7, 0x04))); // reason 04
+    }
+    void D07_generation_zero() {
+        QVERIFY(accepted(Slot::broadcaster, from_hex(v4_hex)));
+        auto f = v4_fields();
+        f.generation = 0; // generation:u64 >= 1
+        QVERIFY(refused(Slot::broadcaster, grant_bytes(f)));
+    }
+    void D08_reauthorization_record_with_token() {
+        QVERIFY(accepted(Slot::broadcaster, from_hex(v11_hex)));
+        auto f = v11_fields();
+        f.access = "A"; // grant rules: state 03 carries empty tokens
+        QVERIFY(refused(Slot::broadcaster, grant_bytes(f)));
     }
     void D06_active_without_tokens() {
         QVERIFY(accepted(Slot::broadcaster, from_hex(v4_hex)));

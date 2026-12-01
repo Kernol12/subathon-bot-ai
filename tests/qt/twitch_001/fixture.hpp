@@ -159,7 +159,6 @@ struct FakeAuthority final : AuthorityPort {
     };
     std::map<std::string, Session> sessions;
     int current_calls = 0, unit_calls = 0;
-    std::function<void()> after_current; // runs after each pre-check (ex. 4: freshness lapses)
     std::optional<ManagementDecision> decide(const SessionBinding &b, Operation op,
                                              std::optional<GrantRole> role, bool fresh,
                                              std::string ref) {
@@ -172,10 +171,7 @@ struct FakeAuthority final : AuthorityPort {
     }
     std::optional<ManagementDecision> current(const SessionBinding &b, Operation op,
                                               std::optional<GrantRole> role, bool fresh) override {
-        auto out = decide(b, op, role, fresh, "pre-" + std::to_string(++current_calls));
-        if (after_current)
-            after_current();
-        return out;
+        return decide(b, op, role, fresh, "pre-" + std::to_string(++current_calls));
     }
     std::optional<ManagementDecision> in_unit(const subathon::server::SqliteWorkSession &,
                                               const SessionBinding &b, Operation op,
@@ -204,11 +200,16 @@ struct FakeStore final : GrantStore {
         bool lands = false;
     };
     std::deque<Scripted> stage_script;
+    // Runs when a unit is entered, before its guard and in-unit authority checks (ex. 4: the
+    // freshness lapses after every pre-check, however many the service makes).
+    std::function<void()> on_unit_entry;
     int loads = 0;
     // C333-STAGE row: a committed unit whose outcome carries no decision.
     bool drop_decision = false;
     StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
                        const std::optional<UnitAuthority> &unit) override {
+        if (on_unit_entry)
+            on_unit_entry();
         Staged s;
         for (const auto &g : guards)
             s.guards.emplace_back(g.slot, g.bytes ? std::optional<Bytes>(bytes_of(*g.bytes))
