@@ -180,10 +180,10 @@ class Api040StopTests final : public QObject {
             auto [p, ref] = ordered(r);
             success(ref.arm_wake(1), "Wake armed");
             const unsigned woken = r.wakes;
-            r.elapsed->available = false;
-            pump();
+            r.elapsed->available = false; // held until IO's wake is observed
+            const bool io_woken = QTest::qWaitFor([&] { return r.wakes > woken; }, wait_ms);
             r.elapsed->available = true;
-            require_woken(r, woken, "The missed latch wakes IO");
+            require(io_woken, "The missed latch wakes IO");
             require_missed({r.step(p)}, "Elapsed failure with a wake armed: missed");
             r.elapsed->now = t + 2 * ms; // past the wake's deadline
             pump();
@@ -317,7 +317,7 @@ class Api040StopTests final : public QObject {
             auto [p, ref] = ordered(r);
             r.script->on['1'] = [e = r.elapsed](host::CommandHandle &h) {
                 e->now = t + 5000 * ms; // C2, admitted at t, reaches its deadline
-                success(h.finish(reply("1")), "C1 replies");
+                success(h.finish(), "C1 ends without reply: only the latch can wake IO");
             };
             const unsigned woken = r.wakes;
             r.submit_all(p, {"1", "2"});
@@ -370,12 +370,26 @@ class Api040StopTests final : public QObject {
                 r.stop();
         });
     }
+    void OC48_io_latch_cancels_queued_data() {
+        QTest::addColumn<bool>("queued");
+        QTest::newRow("queued") << true;
+        QTest::newRow("idle") << false; // nothing else for Qt: only the latch's Qt wake helps
+    }
     void OC48_io_latch_cancels_queued() {
-        scenario([] {
+        QFETCH(bool, queued);
+        scenario([&] {
             ORig r;
             auto [p, ref] = ordered(r);
             success(ref.push(reply("M")), "Head M");
             r.native.refuse_next = 1;
+            if (!queued) { // §1.6 Wake: a latch set by IO posts a Qt wake
+                require_missed(r.turn(p), "IO latches missed");
+                require(QTest::qWaitFor([&] { return r.script->closed == 1; }, wait_ms),
+                        "IO's latch posts a Qt wake: close notice");
+                pump();
+                require(r.script->closed == 1, "Close notice once");
+                return r.stop();
+            }
             const auto s = r.transport->on_io([&] { // Qt idle throughout
                 success(r.transport->ingress->try_submit(p, bytes("2"), host::RouteId::installation,
                                                          bytes("d")),

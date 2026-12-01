@@ -55,7 +55,8 @@ api_040_suite(server_api_040_stop stop_tests.cpp ""
     OC25_wake_command_pushes OC26_disconnect_close_notice OC27_stop_with_output_and_wake
     OC28_ref_after_host_cleanup OC35_missed_close_from_queue_deadline
     OC36_stop_close_on_first_turn OC47_refs_after_cleanup:before_stop
-    OC47_refs_after_cleanup:after_stop OC48_io_latch_cancels_queued
+    OC47_refs_after_cleanup:after_stop OC48_io_latch_cancels_queued:queued
+    OC48_io_latch_cancels_queued:idle
     OC49_transport_failure_then_disconnect OC50_latch_against_entry:latch_first
     OC50_latch_against_entry:entry_first OC51_wake_without_deadline:overflow
     OC51_wake_without_deadline:addition
