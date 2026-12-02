@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR2b: grant authorization callbacks (PR #960 ex. 8-19 with 17a-d, ex. 42; state §7
-// l.237-282, §3 l.83-143; PR §4 callback mapping), and the #333 I0 rows for C333-UNREAD (3) and
-// C333-DUP. Intended red until the implementation.
+// l.237-282, §3 l.83-143; PR §4 callback mapping), the #333 I0 rows for C333-UNREAD (3) and
+// C333-DUP, and the I4 row R333I3-7. Intended red until the implementation.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -411,6 +411,41 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.store.staged.size(), 0u);
         QVERIFY(!h.store.values.contains(Slot::broadcaster));
         QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::absent);
+    }
+
+    // R333I3-7 (state §2 l.50-51, §3 l.119-121): the healthy broadcaster is a guarded slot of a
+    // bot link whose unit ends `stale`. The reconcile's reload is load_failed, which leaves the
+    // affected roles uncertain and is retried by maintain(). The broadcaster thereby leaves
+    // leasable, so ended(broadcaster, 1) fires, exactly once, also across the failing retry.
+    void R7_reconcile_load_failed_ends_leasable() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        ready(h);
+        settle(h); // start-up validation may run as a maintain flow (ex. 27)
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
+        const auto state = begin(h, GrantRole::bot);
+        QVERIFY(!state.empty());
+        link_ok(h, "u-200", "[]", "botty");
+        // The application slot changes before the unit checks its guards: the unit is stale.
+        h.store.on_unit_entry = [&] {
+            h.store.values[Slot::application] = application_bytes("cid-A", "sec-9");
+        };
+        const auto units = h.store.staged.size();
+        h.store.load_hook = [&]() -> std::optional<LoadFailure> {
+            if (h.store.staged.size() == units)
+                return std::nullopt; // loads before the unit are not affected
+            return LoadFailure::load_failed;
+        };
+        QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
+        QCOMPARE(h.store.staged.size(), units + 1);
+        QCOMPARE(h.store.staged.back().outcome.result, StageResult::stale);
+        settle(h); // maintain() retries the reload; it is load_failed again
+        const auto ended = std::ranges::count(h.observer.ended_calls,
+                                              std::pair{GrantRole::broadcaster, std::uint64_t{1}});
+        QCOMPARE(int(ended), 1);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::uncertain);
+        QCOMPARE(h.http.count(Endpoint::revoke), 0); // §3 l.139-141: no revoke after load_failed
+        QCOMPARE(h.audit.facts.size(), 0u);
     }
 };
 
