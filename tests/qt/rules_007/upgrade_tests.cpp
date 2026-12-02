@@ -64,7 +64,6 @@ class RulesChainState : public QObject {
     void c15UpgradeR3R7ToR13Readers_data();
     void c15UpgradeR3R7ToR13Readers();
     void k19VerifiedV24FalseAtFixtureHeads();
-    void a776StartRefusesExistingChainUntilPartB();
 };
 } // namespace
 
@@ -521,70 +520,6 @@ void RulesChainState::k19VerifiedV24FalseAtFixtureHeads() {
     CHAIN_OK(s.vn()); // the host's advance (I776T-3)
     QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(25));
     QVERIFY(!witnesses(*s.writer).first);
-}
-} // namespace
-
-// 776.93: part (a)'s start() performs only §6 step 1 (recognize the RULES-007 head). A v25 store
-// that already holds a chain makes it return the typed `unavailable` and write nothing; it never
-// ignores the chain. The seed is one complete chain (roots row with its first unit, attempt,
-// root event, capture and configuration), synthetic values, every NOT NULL, CHECK and FK
-// enforced by SQLite (288.13 pattern). Part (b) revises this row into startup recovery.
-namespace {
-QByteArray b7(const char *text) { return QByteArray(text); }
-void RulesChainState::a776StartRefusesExistingChainUntilPartB() {
-    Scenario s;
-    CHAIN_OK(s.vn());
-    s.host.reset();
-    const auto seeded = qt_test_support::run_work(
-        *s.writer,
-        [](SqliteWorkContext ctx) {
-            const auto session = ctx.begin();
-            const auto receipt =
-                session.execute({"SELECT receipt_id FROM subathon_receipts", {}}).at(0).at(0);
-            const auto I = b7("I"), R = b7("R0"), U = b7("U0");
-            for (const auto &insert : std::vector<SqlStatement>{
-                     {"INSERT INTO subathon_rule_chain_configurations VALUES(?,?,?)",
-                      {I, b7("cfg-seed"), b7("C")}},
-                     {"INSERT INTO subathon_rule_chain_captures VALUES(?,?,?,?,?)",
-                      {I, R, b7("cap-0"), b7("cfg-seed"), b7("P")}},
-                     {"INSERT INTO subathon_rule_chain_attempts(installation_ref,root_ref,"
-                      "unit_ref,purpose,anchor_ref,receipt_id,normalized_occurrence_ref) "
-                      "VALUES(?,?,?,0,?,?,?)",
-                      {I, R, U, R, receipt, b7("norm-R0")}},
-                     {"INSERT INTO subathon_rule_chain_units(installation_ref,root_ref,unit_ref,"
-                      "sequence,purpose,anchor_ref,receipt_id,operation_scope,operation_ref,"
-                      "pass_format,pass_document) VALUES(?,?,?,0,0,?,?,?,?,0,?)",
-                      {I, R, U, R, receipt, b7(seed::operation_scope), b7(seed::operation_ref),
-                       b7("D")}},
-                     {"INSERT INTO subathon_rule_chain_events(installation_ref,root_ref,"
-                      "event_ref,ordinal,depth,capture_ref,unit_ref,receipt_id) "
-                      "VALUES(?,?,?,0,0,?,?,?)",
-                      {I, R, R, b7("cap-0"), U, receipt}},
-                     {"INSERT INTO subathon_rule_chain_roots VALUES(?,?,?,?,32,256,1,1,1,?)",
-                      {I, R, b7("norm-R0"), b7("adm-R0"), U}}})
-                (void)session.execute(insert);
-            session.commit();
-            return QVariant(1);
-        },
-        10000);
-    QVERIFY(seeded.transaction == TransactionOutcome::committed && seeded.error == WorkError::none);
-    const auto counts = [&s] {
-        std::vector<qint64> out;
-        for (const auto *table :
-             {"roots", "events", "attempts", "closures", "units", "occurrences", "cutoffs",
-              "configurations", "captures", "ends", "cancellations", "replays", "reearnings"})
-            out.push_back(
-                s.scalar(QString("SELECT count(*) FROM subathon_rule_chain_%1").arg(table)));
-        out.push_back(s.scalar("SELECT count(*) FROM subathon_restore_markers"));
-        out.push_back(s.scalar("SELECT count(*) FROM subathon_receipts"));
-        out.push_back(s.scalar("SELECT count(*) FROM subathon_app_operations"));
-        return out;
-    };
-    const auto before = counts();
-    QCOMPARE(before.front(), qint64(1));
-    QCOMPARE(int(s.restart()), int(ChainRefusal::unavailable));
-    s.host.reset();
-    QVERIFY(counts() == before);
 }
 } // namespace
 

@@ -1,28 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// RULES-007 (#776) part (a): the host's state, its successor advance (§3.4) and startup step 1
-// (§6) within the 776.93 boundary. The unit protocol, selection and recovery are parts (b)
-// RULES-008 and (c) RULES-009; until they land, start() refuses any store that holds chain
-// state instead of ignoring it.
+// RULES-007 (#776) host: part (a)'s state, successor advance (§3.4) and startup step 1, and
+// RULES-008 (#1026) part (b): startup steps 2-3 (§6), the §5 unit protocol for first units,
+// event passes and release units, the durable read-backs and the 153B capacity retry. Resets,
+// replays, cancellations and the Recovery review decisions are part (c) RULES-009 and b2.
+#include "modifier_capture_codec.hpp"
+#include "rule_chain_host_p.hpp"
+#include "sqlite_internal_receipts.hpp"
 #include "sqlite_migration_inspection.hpp"
+#include "sqlite_receipt_read.hpp"
 #include "sqlite_successor_catalog.hpp"
 
-#include <subathon/server/rule_chain_state.hpp>
+#include <QDateTime>
+#include <subathon/server/arrival_rule_configuration.hpp>
+#include <subathon/server/delivery_jobs.hpp>
+#include <subathon/server/sqlite_application_bundle.hpp>
+#include <subathon/server/sqlite_application_plans.hpp>
+#include <subathon/server/sqlite_retained_context.hpp>
 
 namespace subathon::server::rule_chain_state {
 namespace {
 namespace sd = detail;
-
-// Every vN table whose rows are chain state, plus the restore owner's markers (§3). One row in
-// any of them means startup recovery, which part (a) does not perform.
-constexpr const char *chain_tables[]{
-    "subathon_rule_chain_roots",         "subathon_rule_chain_events",
-    "subathon_rule_chain_attempts",      "subathon_rule_chain_closures",
-    "subathon_rule_chain_units",         "subathon_rule_chain_occurrences",
-    "subathon_rule_chain_cutoffs",       "subathon_rule_chain_configurations",
-    "subathon_rule_chain_captures",      "subathon_rule_chain_ends",
-    "subathon_rule_chain_cancellations", "subathon_rule_chain_replays",
-    "subathon_rule_chain_reearnings",    "subathon_restore_markers",
-    "subathon_rule_chain_clearances"};
+using host::Captures;
+using host::LoadedCapture;
+using host::OpenChain;
+using store::bytes;
 
 bool rules007_identity(const sd::SuccessorEntry &entry) {
     const auto matches = [&](const sd::SuccessorIdentity &identity) {
@@ -52,32 +53,563 @@ Rules007Step rules007_step() {
     return {};
 }
 
-// §6 step 1 and the 776.93 boundary, on a read-only session.
-ChainRefusal startup_scope(const SqliteWorkSession &session, ArrivalPort &arrivals) {
-    if (!sd::CatalogWriterAccess::verified_rules007(session) || !rules007_step().last)
-        return ChainRefusal::unsupported_version;
-    for (const auto *table : chain_tables)
-        if (!session.execute({QStringLiteral("SELECT 1 FROM main.%1 LIMIT 1").arg(table), {}})
-                 .isEmpty())
-            return ChainRefusal::unavailable;
-    return arrivals.pending(session).empty() ? ChainRefusal::none : ChainRefusal::unavailable;
-}
-} // namespace
-
-struct RuleChainHost::State {
-    SqliteWriter &writer;
-    std::string installation;
-    HostPorts ports;
-    ChainStoreLimits limits;
+// A refusal raised inside a unit transaction: the work rolls back and the unit closes with
+// kind 0 (§5 step 2), with `reason` as its outcome.
+struct UnitRefusal {
+    ChainRefusal reason;
 };
+[[noreturn]] void refuse(ChainRefusal reason) { throw UnitRefusal{reason}; }
+
+// ---- Reading one chain into the core (§6 selection, §4 Reads). ----
+
+std::shared_ptr<LoadedCapture> decode_capture(const store::StoredCapture &row,
+                                              const QByteArray &configuration) {
+    auto capture = std::make_shared<LoadedCapture>();
+    capture->configuration =
+        std::make_shared<const core::RuleConfiguration>(decode_rule_configuration(configuration));
+    capture->configuration_ref = row.configuration_ref;
+    if (capture->configuration->data().configuration_ref != row.configuration_ref)
+        throw codec::ChainDocumentFailure();
+    capture->document = codec::decode_capture(row.document);
+    capture->stored = true;
+    return capture;
+}
+
+// A stored pass, decoded only under the format that names its codec: RCP1 is format 0
+// (codec::pass_format); any other format is unreadable history, whatever its bytes (§3.1, C5,
+// V1026b1-5).
+codec::PassDocument decode_stored_pass(const store::StoredUnit &unit) {
+    if (unit.pass_format != codec::pass_format)
+        throw codec::ChainDocumentFailure();
+    return codec::decode_pass(*unit.pass_document);
+}
+
+struct Selected {
+    chain::ModeledHistory history;
+    std::shared_ptr<Captures> captures;
+};
+
+// The stored chain as the core's ModeledHistory. Every document is bounded before any is
+// decoded (resource_limit); a missing row, a gap or a document that does not decode is
+// history_unavailable (C5, C16, A1).
+std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stored,
+                                                  const ChainStoreLimits &limits) {
+    if (!stored.root || stored.events.empty())
+        return ChainRefusal::history_unavailable;
+    for (const auto &[ref, document] : stored.configurations)
+        if (std::size_t(document.size()) > limits.configuration_bytes)
+            return ChainRefusal::resource_limit;
+    for (const auto &[ref, capture] : stored.captures)
+        if (std::size_t(capture.document.size()) > limits.capture_bytes)
+            return ChainRefusal::resource_limit;
+    for (const auto &unit : stored.units)
+        if (unit.pass_document && std::size_t(unit.pass_document->size()) > limits.pass_bytes)
+            return ChainRefusal::resource_limit;
+
+    Selected out;
+    out.captures = std::make_shared<Captures>();
+    auto &history = out.history;
+    try {
+        for (std::size_t i = 0; i < stored.events.size(); ++i) {
+            const auto &event = stored.events[i].event;
+            if (event.ordinal != i)
+                return ChainRefusal::history_unavailable;
+            const auto &ref = event.binding.capture;
+            if (out.captures->contains(ref))
+                continue;
+            const auto row = stored.captures.find(ref);
+            if (row == stored.captures.end())
+                return ChainRefusal::history_unavailable;
+            const auto configuration = stored.configurations.find(row->second.configuration_ref);
+            if (configuration == stored.configurations.end())
+                return ChainRefusal::history_unavailable;
+            (*out.captures)[ref] = decode_capture(row->second, configuration->second);
+        }
+        const auto &root_event = stored.events.front().event;
+        history.root = {root_event.binding, stored.root->normalized_occurrence};
+        history.admission = stored.root->admission;
+        history.admitted_profile = stored.root->profile;
+        for (const auto &event : stored.events)
+            history.events.push_back(event.event);
+        const auto limits_of_root =
+            (*out.captures)[root_event.binding.capture]->configuration->data().generation;
+        std::optional<chain::Cutoff> cutoff;
+        if (stored.cutoff) {
+            const auto last = std::ranges::find_if(stored.events, [&](const auto &e) {
+                return e.event.binding.event == stored.cutoff->last_event;
+            });
+            if (last == stored.events.end() || stored.cutoff->reason > 2)
+                return ChainRefusal::history_unavailable;
+            cutoff =
+                chain::Cutoff{stored.key, root_event.binding.capture, last->event, limits_of_root,
+                              static_cast<chain::CutoffReason>(stored.cutoff->reason)};
+        }
+        history.cutoff = cutoff;
+        for (const auto &unit : stored.units) {
+            chain::Publication publication;
+            publication.identity = {unit.unit, stored.key, unit.anchor, unit.purpose};
+            if (unit.pass_document) {
+                auto document = decode_stored_pass(unit);
+                publication.pass = std::move(document.pass);
+                for (const auto &suppression : document.suppressions) {
+                    if (!suppression.policy_exceeds_profile && !cutoff)
+                        return ChainRefusal::history_unavailable;
+                    publication.named_suppressions.push_back(
+                        {suppression.action,
+                         suppression.policy_exceeds_profile
+                             ? chain::GenerationStop{chain::RetainedPolicyExceedsProfile{}}
+                             : chain::GenerationStop{*cutoff}});
+                }
+            }
+            for (const auto &event : stored.events)
+                if (event.event.ordinal > 0 && event.unit == unit.unit)
+                    publication.children.push_back(event.event);
+            for (const auto &row : stored.occurrences) {
+                if (row.unit != unit.unit)
+                    continue;
+                chain::OccurrenceDisposition record{
+                    {row.source_unit, row.occurrence, row.ordinal}, row.parent, chain::Skipped{}};
+                const auto binding = [&]() -> std::optional<chain::EventBinding> {
+                    if (!row.capture)
+                        return std::nullopt;
+                    return chain::EventBinding{
+                        stored.key, host::release_event_ref(row.source_unit, row.occurrence),
+                        row.parent, *row.capture, record.occurrence};
+                };
+                if (row.disposition == 0) {
+                    const auto event = std::ranges::find_if(stored.events, [&](const auto &e) {
+                        return row.event && e.event.binding.event == *row.event;
+                    });
+                    if (event == stored.events.end())
+                        return ChainRefusal::history_unavailable;
+                    record.disposition = event->event;
+                } else if (row.disposition == 2 || row.disposition == 3) {
+                    if (row.disposition == 2 && !cutoff)
+                        return ChainRefusal::history_unavailable;
+                    record.disposition = chain::GenerationSuppressed{
+                        row.disposition == 2
+                            ? chain::GenerationStop{*cutoff}
+                            : chain::GenerationStop{chain::RetainedPolicyExceedsProfile{}}};
+                    record.suppressed_binding = binding();
+                }
+                publication.occurrences.push_back(std::move(record));
+            }
+            if (stored.cutoff && stored.cutoff->unit == unit.unit)
+                publication.cutoff = cutoff;
+            history.publications.push_back(std::move(publication));
+        }
+        for (const auto &attempt : stored.attempts) {
+            const auto finished =
+                std::ranges::any_of(stored.units,
+                                    [&](const auto &u) { return u.unit == attempt.unit; }) ||
+                std::ranges::any_of(stored.closures,
+                                    [&](const auto &c) { return c.unit == attempt.unit; });
+            if (!finished)
+                history.blocked =
+                    chain::BlockedUnit{{attempt.unit, stored.key, attempt.anchor, attempt.purpose},
+                                       chain::BlockReason::unresolved};
+        }
+    } catch (const std::exception &) {
+        return ChainRefusal::history_unavailable;
+    }
+    return out;
+}
+
+// An attempt with neither its unit nor a closure row: uncertain, never rolled back (§6).
+bool has_open_attempt(const store::StoredChain &stored) {
+    return std::ranges::any_of(stored.attempts, [&](const auto &attempt) {
+        return std::ranges::none_of(stored.units,
+                                    [&](const auto &u) { return u.unit == attempt.unit; }) &&
+               std::ranges::none_of(stored.closures,
+                                    [&](const auto &c) { return c.unit == attempt.unit; });
+    });
+}
+
+// The groups each committed event-pass unit staged, by unit ref, read from the group owner by
+// the unit's operation (1026.12 Q1026-GRP). An owner that cannot answer for any unit leaves the
+// chain's groups unknown (nullopt): such a chain is neither terminal nor runnable.
+std::optional<std::map<std::string, std::vector<StagedGroup>>>
+staged_groups(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
+    std::map<std::string, std::vector<StagedGroup>> out;
+    for (const auto &unit : stored.units) {
+        if (unit.purpose != chain::UnitPurpose::event_pass)
+            continue;
+        auto groups = owner.staged(s, unit.operation_scope, unit.operation_ref);
+        if (!groups)
+            return std::nullopt;
+        out[unit.unit] = std::move(*groups);
+    }
+    return out;
+}
+
+// §6 step 3 from rows (R1026T-1): terminal with an `_ends` kind 0 row, or when every event has
+// its pass unit or a cancellation, no attempt is open and every group of its source units has
+// an occurrence row. Unknown groups are not terminal.
+bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
+    if (std::ranges::any_of(stored.ends, [](const auto &end) { return end.kind == 0; }))
+        return true;
+    if (!stored.root || has_open_attempt(stored))
+        return false;
+    for (const auto &event : stored.events) {
+        const auto passed = std::ranges::any_of(stored.units, [&](const auto &u) {
+            return u.purpose == chain::UnitPurpose::event_pass &&
+                   u.anchor == event.event.binding.event;
+        });
+        const auto cancelled = std::ranges::any_of(stored.cancellations, [&](const auto &c) {
+            return c.event == event.event.binding.event;
+        });
+        if (!passed && !cancelled)
+            return false;
+    }
+    const auto groups = staged_groups(owner, s, stored);
+    if (!groups)
+        return false;
+    for (const auto &[unit, list] : *groups)
+        for (const auto &group : list)
+            if (std::ranges::none_of(stored.occurrences, [&](const auto &o) {
+                    return o.source_unit == unit && o.occurrence == group.occurrence_ref;
+                }))
+                return false;
+    return true;
+}
+
+// ---- Bound requests ([69], non-normative names; #1113 owns the catalog mapping). ----
+
+core::PermissionRational rational(const std::string &decimal) {
+    // A JSON-number spelling: an optional sign, digits, an optional fraction.
+    std::string digits, sign;
+    std::size_t scale = 0;
+    bool fraction = false;
+    for (const char c : decimal) {
+        if (c == '-' && digits.empty() && sign.empty())
+            sign = "-";
+        else if (c == '.' && !fraction)
+            fraction = true;
+        else {
+            digits += c;
+            if (fraction)
+                ++scale;
+        }
+    }
+    const auto first = digits.find_first_not_of('0');
+    digits = first == std::string::npos ? "0" : digits.substr(first);
+    return {digits == "0" ? digits : sign + digits, "1" + std::string(scale, '0')};
+}
+
+core::RuleActionBinding bind(const core::RuleActionPayload &payload) {
+    using core::PermissionRequest;
+    const auto bound = [&](PermissionRequest request) {
+        return core::RuleBoundAction{std::move(request), payload};
+    };
+    if (const auto *delta = std::get_if<core::RuleDeltaAction>(&payload)) {
+        const auto *fixed = std::get_if<core::RuleFixedDelta>(&delta->delta);
+        if (!fixed)
+            return core::RuleActionRefusal::unresolved_input;
+        const char *unit = delta->unit == core::RuleDeltaUnit::milliseconds   ? "milliseconds"
+                           : delta->unit == core::RuleDeltaUnit::micro_points ? "micro_points"
+                                                                              : "whole_count";
+        return bound({"rule.delta",
+                      {{"target", delta->target_ref}},
+                      {{"amount", unit, rational(fixed->original_decimal)}}});
+    }
+    if (const auto *activate = std::get_if<core::RuleActivateModifier>(&payload))
+        return bound(
+            {"rule.modifier.activate", {{"definition", activate->definition_version_ref}}, {}});
+    if (const auto *extend = std::get_if<core::RuleExtendModifier>(&payload))
+        return bound({"rule.modifier.extend",
+                      {{"modifier", extend->modifier_ref}},
+                      {{"duration", "milliseconds", {std::to_string(extend->duration_ms), "1"}}}});
+    if (const auto *terminate = std::get_if<core::RuleTerminateModifier>(&payload))
+        return bound({"rule.modifier.terminate", {{"modifier", terminate->modifier_ref}}, {}});
+    if (const auto *chat = std::get_if<core::RuleChatAction>(&payload)) {
+        if (chat->sender == core::RuleChatSender::configured_default)
+            return core::RuleActionRefusal::unresolved_input;
+        return bound(
+            {"rule.chat",
+             {{"route", chat->route_ref},
+              {"sender", chat->sender == core::RuleChatSender::bot ? "bot" : "broadcaster"}},
+             {}});
+    }
+    if (const auto *announcement = std::get_if<core::RuleAnnouncement>(&payload))
+        return bound(
+            {"rule.announcement", {{"presentation", announcement->presentation_version_ref}}, {}});
+    if (const auto *animation = std::get_if<core::RuleAnimation>(&payload))
+        return bound({"rule.animation", {{"animation", animation->animation_version_ref}}, {}});
+    if (const auto *timer = std::get_if<core::RuleTimerControl>(&payload))
+        return bound({"rule.timer",
+                      {{"timer", timer->timer_ref}, {"command", timer->command_version_ref}},
+                      {}});
+    if (const auto *named = std::get_if<core::RuleNamedEvent>(&payload))
+        return bound({"rule.emit", {{"name", named->event_name}}, {}});
+    const auto &connector = std::get<core::RuleConnectorAction>(payload);
+    return bound(
+        {"rule.connector",
+         {{"connection", connector.connection_ref}, {"operation", connector.operation_ref}},
+         {}});
+}
+
+// ---- Rows written inside a unit (§5 step 3). ----
+
+std::int64_t now_ms() { return QDateTime::currentMSecsSinceEpoch(); }
+
+void write_configuration(const SqliteWorkSession &s, const std::string &installation,
+                         const LoadedCapture &capture) {
+    const auto document = encode_rule_configuration(*capture.configuration);
+    (void)s.execute({"INSERT INTO main.subathon_rule_chain_configurations(installation_ref,"
+                     "configuration_ref,document) VALUES(?,?,?) ON CONFLICT DO NOTHING",
+                     {bytes(installation), bytes(capture.configuration_ref), document}});
+    const auto stored = s.execute({"SELECT document FROM main.subathon_rule_chain_configurations "
+                                   "WHERE installation_ref=? AND configuration_ref=?",
+                                   {bytes(installation), bytes(capture.configuration_ref)}});
+    if (stored.size() != 1 || stored.front()[0].toByteArray() != document)
+        refuse(ChainRefusal::conflict); // The same ref holds other bytes (§3).
+}
+
+void write_capture(const SqliteWorkSession &s, const ChainStoreLimits &limits,
+                   const chain::ChainKey &key, const std::string &ref, LoadedCapture &capture) {
+    if (capture.stored)
+        return;
+    write_configuration(s, key.installation, capture);
+    const auto document = codec::encode_capture(capture.document);
+    if (std::size_t(document.size()) > limits.capture_bytes)
+        refuse(ChainRefusal::resource_limit); // C16, A1.
+    (void)s.execute({"INSERT INTO main.subathon_rule_chain_captures(installation_ref,root_ref,"
+                     "capture_ref,configuration_ref,document) VALUES(?,?,?,?,?)",
+                     {bytes(key.installation), bytes(key.root), bytes(ref),
+                      bytes(capture.configuration_ref), document}});
+    capture.stored = true;
+}
+
+// The retained RCF1 configuration in force (#944, under its configuration_ref) and this
+// receipt's own MCA1 arrival-context record, which the internal receipt's arrival references
+// (§3.3 Context). The child's modifier list stays in its capture document: an MCA1 without a
+// cut carries none.
+core::ReceiptArrival retained_arrival(const SqliteWorkSession &s,
+                                      const core::ReceiptIdentity &identity,
+                                      const IssuedModifierEvent &issued,
+                                      const LoadedCapture &capture) {
+    const SqliteRetainedContextStore retained(s);
+    const auto configuration =
+        retained.retain({{RetainedKind::configuration, capture.configuration_ref},
+                         encode_rule_configuration(*capture.configuration),
+                         std::nullopt});
+    if (configuration != RetainDisposition::inserted &&
+        configuration != RetainDisposition::already_present)
+        refuse(ChainRefusal::conflict);
+    const core::ReceiptArrival arrival{
+        now_ms(), "", capture.configuration_ref,
+        "rule-chain.context:" +
+            keys::internal_receipt("rule-chain.context", issued.root_ref, issued.event_ref)};
+    // Q1026-CTX (1026.12): a new MCA1 arrival-context record through the shipped encoder, from
+    // what the host holds: the receipt identity and arrival and the issued event. The cut, the
+    // decision, the original and the successor are absent, never defaulted.
+    std::optional<RetainedDocument> context;
+    try {
+        core::ModifierStackLimits limits{262144, 262144, 65536}; // modifier_capture.cpp:401
+        context = modifier_capture_detail::encode(identity, arrival, issued, nullptr, nullptr,
+                                                  nullptr, nullptr, limits);
+    } catch (...) {
+        refuse(ChainRefusal::conflict);
+    }
+    const auto disposition = retained.retain(*context);
+    if (disposition != RetainDisposition::inserted &&
+        disposition != RetainDisposition::already_present)
+        refuse(ChainRefusal::conflict);
+    return arrival;
+}
+
+// [52]: the internal receipt of a child event (`child` is its event ref, `parent` its parent) or
+// of a release unit (`child` is the unit ref, `parent` its anchor). A digest already stored is
+// bound to another tuple (rows roll back with their unit), so it is a typed conflict (C36).
+core::ReceiptId internal_receipt(const SqliteWorkSession &s, const chain::ChainKey &key,
+                                 std::string_view ns, const std::string &child,
+                                 const std::optional<std::string> &parent,
+                                 const LoadedCapture &capture) {
+    const core::ReceiptIdentity identity{
+        {std::string(reserved_internal_provider), key.installation},
+        std::string(ns),
+        keys::internal_receipt(ns, key.root, child)};
+    const auto written =
+        write_internal_receipt(s, identity, {std::string(ns), 1, {}, {}, {}, {}, {}, {}},
+                               retained_arrival(s, identity, {child, key.root, parent}, capture));
+    if (written.status != InternalReceiptStatus::created)
+        refuse(ChainRefusal::conflict);
+    return written.id;
+}
+
+void write_event(const SqliteWorkSession &s, const chain::AdmittedEvent &event,
+                 const std::string &unit, core::ReceiptId receipt) {
+    const QVariant none(QMetaType::fromType<QByteArray>());
+    const QVariant no_int(QMetaType::fromType<qint64>());
+    const auto &b = event.binding;
+    const auto *named = b.cause ? std::get_if<chain::NamedAction>(&*b.cause) : nullptr;
+    const auto *milestone = b.cause ? std::get_if<chain::MilestoneOccurrence>(&*b.cause) : nullptr;
+    (void)s.execute(
+        {"INSERT INTO main.subathon_rule_chain_events(installation_ref,root_ref,event_ref,ordinal,"
+         "depth,parent_ref,capture_ref,unit_ref,cause_kind,rule_ref,rule_version,action_ref,"
+         "action_version,position,source_unit_ref,occurrence_ref,occurrence_ordinal,receipt_id) "
+         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+         {bytes(b.chain.installation), bytes(b.chain.root), bytes(b.event), qint64(event.ordinal),
+          qint64(event.depth), b.parent ? QVariant(bytes(*b.parent)) : none, bytes(b.capture),
+          bytes(unit),
+          named       ? QVariant(qint64(0))
+          : milestone ? QVariant(qint64(1))
+                      : no_int,
+          named ? QVariant(bytes(named->key.rule_ref)) : none,
+          named ? QVariant(bytes(named->key.rule_version)) : none,
+          named ? QVariant(bytes(named->key.action_ref)) : none,
+          named ? QVariant(bytes(named->key.action_version)) : none,
+          named ? QVariant(qint64(named->key.position)) : no_int,
+          milestone ? QVariant(bytes(milestone->source)) : none,
+          milestone ? QVariant(bytes(milestone->occurrence)) : none,
+          milestone ? QVariant(qint64(milestone->ordinal)) : no_int,
+          encode_receipt_uint64(receipt.value)}});
+}
+
+// Route (a), 1026.3 Q2: the unit's operation through the shipped plan and bundle owners, with
+// no effect; it advances the application head to a new state token. The cutoff unit's
+// operation carries the notice job ([63]), read back through SqliteDeliveryJobStore::lookup.
+void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
+                     const std::string &unit, const chain::EventBinding &anchor,
+                     core::ReceiptId receipt, const std::optional<chain::Cutoff> &cutoff) {
+    const auto operation = keys::operation(key.root, unit);
+    const auto record = read_receipt(s, receipt);
+    if (!record)
+        refuse(ChainRefusal::unavailable);
+    const auto plan_ref = "rule-chain.plan:" + operation;
+    core::CapturedPlanRevision revision;
+    revision.revision = 1;
+    revision.captured.event = {anchor.event,
+                               anchor.parent,
+                               key.root,
+                               receipt,
+                               record->identity,
+                               record->original_facts,
+                               record->original_arrival,
+                               std::nullopt};
+    revision.captured.valuation = {core::PlanValuationState::not_applicable, std::nullopt};
+    if (SqliteApplicationPlanStore(s).retain_initial(plan_ref, revision) !=
+        SqlitePlanInitialDisposition::inserted)
+        refuse(ChainRefusal::conflict);
+    const auto head = SqliteApplicationBundleStore(s).read_state();
+    if (!head)
+        refuse(ChainRefusal::unavailable);
+    auto after = *head;
+    after.token = "rule-chain.state:" + operation;
+    PreparedApplicationBundle bundle;
+    bundle.intent = {{key.installation, operation},
+                     ApplicationOperationKind::original,
+                     ApplicationSubjectKind::receipt,
+                     receipt,
+                     std::nullopt,
+                     {plan_ref, 1},
+                     head->token,
+                     std::nullopt,
+                     {"rule-chain.unit.v1", QByteArray("", 0)},
+                     std::nullopt};
+    bundle.advanced_before = *head;
+    bundle.after = std::move(after);
+    bundle.result = {"rule-chain.unit-result.v1", QByteArray("", 0)};
+    bundle.audit = {
+        std::nullopt, std::nullopt, std::nullopt, {"rule-chain.unit-audit.v1", QByteArray("", 0)}};
+    std::vector<DeliveryCapture> captures;
+    if (cutoff) {
+        const auto notice = keys::cutoff_notice(key.root, cutoff->last.ordinal);
+        // RCN1, job-internal (1026.12): the magic, the root ref and the cutoff's last event ref
+        // each as a u32 big-endian length and its bytes, then that event's ordinal as a u32
+        // big-endian. Lossless: every field is framed.
+        review_detail::Encode framed;
+        framed.raw(QByteArrayView("RCN1"));
+        framed.b(key.root);
+        framed.b(cutoff->last.binding.event);
+        framed.u32(cutoff->last.ordinal);
+        const auto document = framed.data;
+        bundle.jobs.push_back(
+            {notice, std::nullopt, std::nullopt, std::nullopt, {delivery_job_format, document}});
+        captures.push_back({notice, "rule-chain.notice",
+                            DeliverySenderSelection::configured_default, "server",
+                            "rule-chain.cutoff-notice", "v1"});
+    }
+    if (SqliteDeliveryJobStore(s).stage(bundle, captures).disposition !=
+        SqliteBundleStageDisposition::staged)
+        refuse(ChainRefusal::conflict);
+}
+
+// ---- The capture view the core borrows (OwnerView). ----
+
+chain::OwnerView owner_view(host::HostState &state, std::shared_ptr<Captures> captures) {
+    return {[captures](const chain::EventBinding &binding) -> std::optional<chain::CaptureView> {
+                const auto found = captures->find(binding.capture);
+                if (found == captures->end())
+                    return std::nullopt;
+                const auto &c = *found->second;
+                return chain::CaptureView{std::cref(*c.configuration),
+                                          {binding.event, c.configuration_ref, c.document.kind,
+                                           c.document.facts, nullptr, std::nullopt},
+                                          c.document.authors,
+                                          {}};
+            },
+            [&state](const chain::ChainKey &self) {
+                chain::CapacityUse use{};
+                for (const auto &[root, open] : state.chains) {
+                    if (open.key == self)
+                        continue;
+                    ++use.active_roots;
+                    use.pending_events += open.pending;
+                }
+                return use;
+            }};
+}
+
+std::uint32_t pending_of(const chain::ModeledHistory &history) {
+    std::uint32_t passes = 0;
+    for (const auto &publication : history.publications)
+        passes += publication.pass ? 1 : 0;
+    return std::uint32_t(history.events.size()) - passes;
+}
+
+// A read on its own owner work item; the session only reads and is rolled back. Its value is
+// returned only after that read-only rollback is acknowledged, as start() requires; otherwise the
+// read has no known end and returns nothing (V1026b1-3).
+template <class F> auto read_work(SqliteWriter &writer, F body) {
+    std::optional<std::invoke_result_t<F, const SqliteWorkSession &>> out;
+    const auto result =
+        writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
+            const auto session = context.begin();
+            try {
+                out.emplace(body(session));
+            } catch (...) {
+                out.reset();
+            }
+            session.rollback();
+            return true;
+        });
+    if (result.error != WorkError::not_committed ||
+        result.transaction != TransactionOutcome::rolled_back)
+        out.reset();
+    return out;
+}
+
+// A write on its own owner work item, committed when the body returns normally.
+template <class F> SqliteWorkResult write_work(SqliteWriter &writer, F body) {
+    return writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
+        const auto session = context.begin();
+        body(session);
+        session.commit();
+        return true;
+    });
+}
+
+} // namespace
 
 RuleChainHost::RuleChainHost(SqliteWriter &writer, std::string installation_ref, HostPorts ports,
                              ChainStoreLimits limits)
-    : state_(std::make_unique<State>(State{writer, std::move(installation_ref), ports, limits})) {}
+    : state_(std::make_unique<State>(writer, std::move(installation_ref), ports, limits)) {}
 RuleChainHost::~RuleChainHost() = default;
 
-// §3.4: the RULES-007 step through the shared successor mechanism (#943). The port applies it;
-// after an applied advance the writer's owner reopens the writer (#943 r5 §8 row 1, I776FR-5).
+// §3.4: the RULES-007 step through the shared successor mechanism (#943). advance() is a pure
+// delegate ([65], 730.9): the port applies every entry above the head; after an applied advance
+// the writer's owner reopens the writer (#943 r5 §8 row 1, I776FR-5).
 ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &port) {
     const auto step = rules007_step();
     if (!step.step)
@@ -85,26 +617,894 @@ ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &port) {
     return port.advance(state_->writer, *step.step);
 }
 
-// §6 step 1 only (776.93): the writer's head must be the current RULES-007 head, or the host
-// refuses (unsupported_version). Any chain row, restore marker, clearance or pending intake
-// (an open first-unit attempt is an attempts row) gives a typed `unavailable` until parts (b)
-// and (c) recover them. The session only reads and is rolled back.
+// §6 on one read-only session that is rolled back ([66]). Step 1: the head must be the current
+// RULES-007 head, or unsupported_version. Step 2: an uncleared restore marker holds generation
+// and dispatch. Step 3: open every non-terminal chain with no open attempt whose history
+// reads; terminal, held and unreadable chains stay closed and are reported per chain, never
+// as a startup refusal. start() reads no ArrivalPort (C1026T-3): pending intakes become
+// VerifiedNew candidates turn by turn. `unavailable` means only that startup did not complete.
 ChainRefusal RuleChainHost::start() {
+    auto &st = *state_;
+    // Startup runs once per host. Only a restart, a new host on a reopened writer, clears the
+    // stopped latch and the holds (1026.11, I1026-RB c): a second start() changes nothing.
+    if (st.started)
+        return ChainRefusal::unavailable;
     auto refusal = ChainRefusal::unavailable;
+    st.chains.clear();
     const auto result =
-        state_->writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
+        st.writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
             const auto session = context.begin();
             try {
-                refusal = startup_scope(session, state_->ports.arrivals);
+                if (!sd::CatalogWriterAccess::verified_rules007(session) || !rules007_step().last) {
+                    refusal = ChainRefusal::unsupported_version;
+                } else {
+                    st.marker_hold = store::uncleared_marker(session);
+                    for (const auto &root : store::chain_roots(session, st.installation)) {
+                        const auto stored = store::read_chain(session, {st.installation, root});
+                        if (terminal(st.ports.milestones, session, stored) ||
+                            has_open_attempt(stored))
+                            continue;
+                        auto selected = select_chain(stored, st.limits);
+                        auto *chosen = std::get_if<Selected>(&selected);
+                        if (!chosen)
+                            continue; // Unreadable or over a bound: reported by load().
+                        auto opened =
+                            chain::open_chain(chosen->history.root, st.limits.profile,
+                                              chosen->history, owner_view(st, chosen->captures));
+                        if (auto *open = std::get_if<chain::OpenedChain>(&opened)) {
+                            OpenChain entry{stored.key,
+                                            chosen->history.root,
+                                            chosen->captures,
+                                            std::move(open->chain),
+                                            pending_of(chosen->history),
+                                            false,
+                                            false,
+                                            false,
+                                            {}};
+                            st.chains.emplace(root, std::move(entry));
+                        }
+                    }
+                    refusal = ChainRefusal::none;
+                }
             } catch (...) {
+                st.chains.clear();
                 refusal = ChainRefusal::unavailable;
             }
             session.rollback();
             return true;
         });
+    // The session must end as this host's own read-only rollback. A port or body that ended it
+    // otherwise (C776A-1) leaves startup incomplete.
     const bool read_only_end = result.error == WorkError::not_committed &&
                                result.transaction == TransactionOutcome::rolled_back;
-    return result.error == WorkError::none || read_only_end ? refusal : ChainRefusal::unavailable;
+    if (!read_only_end) {
+        st.chains.clear();
+        return ChainRefusal::unavailable;
+    }
+    st.started = refusal == ChainRefusal::none;
+    return refusal;
+}
+
+namespace {
+
+// A root's first unit: its pending intake and the admission it opens with (§6 VerifiedNew).
+struct FirstUnit {
+    Arrival arrival;
+    std::string admission;
+};
+
+OccurrenceDisposition stored_disposition(const chain::CommittedOccurrence &disposition) {
+    if (std::holds_alternative<chain::AdmittedEvent>(disposition))
+        return OccurrenceDisposition::admitted;
+    if (std::holds_alternative<chain::Skipped>(disposition))
+        return OccurrenceDisposition::skipped;
+    return std::holds_alternative<chain::Cutoff>(
+               std::get<chain::GenerationSuppressed>(disposition).stop)
+               ? OccurrenceDisposition::cutoff
+               : OccurrenceDisposition::retained_policy;
+}
+
+chain::OccurrenceState occurrence_state(std::optional<GroupState> state) {
+    if (!state)
+        return chain::OccurrenceState::awaiting_release;
+    switch (*state) {
+    case GroupState::released:
+        return chain::OccurrenceState::released;
+    case GroupState::skip:
+    case GroupState::stopped:
+    case GroupState::reset:
+        return chain::OccurrenceState::skipped;
+    default:
+        return chain::OccurrenceState::awaiting_release;
+    }
+}
+
+std::shared_ptr<LoadedCapture> in_force_capture(host::HostState &st, const SqliteWorkSession &s,
+                                                core::RuleTriggerKind kind,
+                                                std::vector<core::RuleCapturedFact> facts) {
+    auto in_force = st.ports.arrivals.in_force(s);
+    if (!in_force)
+        return nullptr;
+    auto capture = std::make_shared<LoadedCapture>();
+    capture->configuration =
+        std::make_shared<const core::RuleConfiguration>(std::move(in_force->configuration));
+    capture->configuration_ref = capture->configuration->data().configuration_ref;
+    capture->document = {kind, std::move(facts), std::move(in_force->authors),
+                         st.ports.actions.modifiers(s)};
+    return capture;
+}
+
+// §5 for one unit of `oc`: commit the attempt, run the unit in one queue turn and commit its
+// rows with its operation, or roll it back and close the attempt with kind 0.
+Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
+              const chain::EventBinding &anchor, const FirstUnit *first,
+              const std::string &source_unit) {
+    Turn turn{TurnOutcome::stopped, oc.key, anchor.event, purpose, false};
+    const auto count = read_work(
+        st.writer, [&](const SqliteWorkSession &s) { return store::attempt_count(s, oc.key); });
+    if (!count) {
+        st.stopped = true;
+        return turn;
+    }
+    const auto unit_ref = "U" + std::to_string(*count + 1);
+    auto begun = purpose == chain::UnitPurpose::event_pass
+                     ? chain::begin_event(*oc.core, anchor, unit_ref)
+                     : chain::begin_occurrences(*oc.core, anchor.event, unit_ref);
+    if (const auto *refused = std::get_if<chain::BeginDisposition>(&begun)) {
+        switch (*refused) {
+        case chain::BeginDisposition::capacity_hold:
+            // §4 Reads, C18: retried once the owner reports capacity, never a conflict.
+            oc.capacity = true;
+            turn.outcome = TurnOutcome::held;
+            return turn;
+        case chain::BeginDisposition::conflict:
+            oc.conflict = true;
+            turn.outcome = TurnOutcome::conflict;
+            return turn;
+        default:
+            // history_unavailable, in_flight_hold, not_admitted or duplicate_event for work
+            // the rows say is pending: the chain cannot be trusted to run. It is held until a
+            // restart re-reads it, with no conflict audit (R1026b1-1).
+            oc.unavailable = true;
+            turn.outcome = TurnOutcome::held;
+            return turn;
+        }
+    }
+    auto unit = std::get<chain::Unit>(std::move(begun));
+
+    // §5 step 1: the attempt is committed before the unit's work.
+    const auto attempt = write_work(st.writer, [&](const SqliteWorkSession &s) {
+        store::insert_attempt(s, oc.key, unit_ref, purpose, anchor.event,
+                              first ? std::optional{first->arrival.receipt} : std::nullopt,
+                              first ? std::optional{first->arrival.normalized_occurrence}
+                                    : std::nullopt);
+    });
+    if (attempt.transaction != TransactionOutcome::committed) {
+        (void)chain::finish_unit(std::move(unit), {}, core::RuleCompletion::rolled_back);
+        st.stopped = attempt.transaction == TransactionOutcome::outcome_unknown;
+        turn.outcome = st.stopped ? TurnOutcome::stopped : TurnOutcome::rolled_back;
+        return turn;
+    }
+    if (st.unit_fault) {
+        (void)server::testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+            st.writer, *std::exchange(st.unit_fault, std::nullopt));
+    }
+
+    // V1026b1-1: the captures this unit adds, and the `stored` marks it sets, are speculative
+    // until its COMMIT is acknowledged. Any other end restores the chain's captures as they were,
+    // so a retry captures the configuration and modifiers in force at the retry and writes its
+    // own capture rows.
+    const auto saved_captures = *oc.captures;
+    std::vector<std::pair<std::shared_ptr<LoadedCapture>, bool>> saved_marks;
+    for (const auto &[ref, capture] : saved_captures)
+        saved_marks.emplace_back(capture, capture->stored);
+    const auto discard_speculative = [&] {
+        *oc.captures = saved_captures;
+        for (const auto &[capture, stored] : saved_marks)
+            capture->stored = stored;
+    };
+
+    std::optional<chain::UnitResult> prepared;
+    std::optional<core::RuleStagedPass> staged;
+    std::optional<ChainRefusal> refused;
+    bool owner_fault = false;    // An owner result no non-named action can have (C17).
+    bool groups_unknown = false; // The group owner cannot answer inside the unit (1026.12).
+    const auto result = st.writer.run_idle_owner_work([&](const SqliteWorkContext &context)
+                                                          -> QVariant {
+        const auto s = context.begin();
+        if (std::exchange(st.fail_unit, false)) // ChainStoreAccess::fail_next_unit.
+            (void)s.execute(
+                {"INSERT INTO main.subathon_rule_chain_seam_failure DEFAULT VALUES", {}});
+        try {
+            std::shared_ptr<LoadedCapture> release_capture;
+            if (purpose == chain::UnitPurpose::event_pass) {
+                const auto anchor_capture = oc.captures->at(anchor.capture);
+                const auto plan = chain::plan_event(
+                    unit, [](const core::RuleActionKey &, const core::RuleActionPayload &p,
+                             const core::RuleCapturedInput &) { return bind(p); });
+                core::RuleActionChecks checks;
+                checks.authority = [&](std::string_view author, const core::RuleActionKey &,
+                                       const core::RuleBoundAction &bound)
+                    -> std::optional<core::RuleActionAuthorityFacts> {
+                    if (!st.ports.authority) // [69]: no port is authority_unavailable.
+                        return std::nullopt;
+                    return st.ports.authority->facts(s, author, bound.request);
+                };
+                checks.execution = [&](const core::RuleBoundAction &bound,
+                                       std::string_view snapshot) {
+                    return st.ports.actions.execution(bound, snapshot);
+                };
+                // 1026.6: no target check unless the owner has one (core: unresolved_input).
+                if (st.ports.actions.checks_target())
+                    checks.valid_target = [&](const core::RuleBoundAction &bound) {
+                        return st.ports.actions.valid_target(bound);
+                    };
+                checks.capability = [&](const core::RuleBoundAction &bound) {
+                    return st.ports.actions.capability(bound);
+                };
+                const auto propose = [&](const core::RuleActionKey &key,
+                                         const core::RuleNamedEvent &named) {
+                    const auto event = host::child_event_ref(anchor.event, key);
+                    const auto ref = host::capture_ref(event);
+                    if (!oc.captures->contains(ref))
+                        if (auto capture =
+                                in_force_capture(st, s, core::RuleTriggerKind::named_event,
+                                                 {core::RuleText{core::RuleTextField::event_name,
+                                                                 named.event_name}}))
+                            (*oc.captures)[ref] = std::move(capture);
+                    return chain::EventBinding{oc.key, event, anchor.event, ref,
+                                               chain::NamedAction{key}};
+                };
+                const auto submit_named = [](const chain::AdmittedEvent &child,
+                                             const core::RuleNamedEvent &,
+                                             std::string_view) -> chain::NamedOutcome {
+                    return core::RuleOwnerResult{core::RuleOwnerAcceptance{core::RuleEventLineage{
+                        child.binding.event, child.binding.parent, child.binding.chain.root,
+                        std::get<chain::NamedAction>(*child.binding.cause).key}}};
+                };
+                const auto submit_other = [&](const core::RuleEventLineage &,
+                                              const core::RuleActionKey &key,
+                                              const core::RuleBoundAction &bound,
+                                              std::string_view) -> core::RuleOwnerResult {
+                    auto applied =
+                        st.ports.actions.apply(s, {anchor, key, bound.payload,
+                                                   anchor_capture->document.context_modifiers});
+                    // Only a named action generates an event: an owner that reports a lineage
+                    // here gave an invalid result, which blocks the unit as a conflict, as the
+                    // core's invalid_owner_result does for a named child.
+                    const auto *accepted = std::get_if<core::RuleOwnerAcceptance>(&applied);
+                    if (accepted &&
+                        std::holds_alternative<core::RuleEventLineage>(accepted->observed))
+                        owner_fault = true;
+                    return applied;
+                };
+                auto pass = core::consume_rule_actions(
+                    plan, checks,
+                    chain::chain_action_submit(unit, propose, submit_named, submit_other));
+                if (auto *complete = std::get_if<core::RuleStagedPass>(&pass))
+                    staged = std::move(*complete);
+                prepared = owner_fault ? chain::UnitResult{chain::Conflict{}}
+                           : staged    ? chain::prepare_unit(unit, staged)
+                                       : chain::UnitResult{chain::RolledBack{}};
+            } else {
+                // A release unit offers the source unit's groups in rank order, up to the
+                // first one still awaiting release (§6 restart order, §3.1 ranks).
+                const auto stored = store::read_chain(s, oc.key);
+                const auto unit_row = std::ranges::find_if(
+                    stored.units, [&](const auto &u) { return u.unit == source_unit; });
+                if (unit_row == stored.units.end())
+                    refuse(ChainRefusal::history_unavailable);
+                const auto owned = st.ports.milestones.staged(s, unit_row->operation_scope,
+                                                              unit_row->operation_ref);
+                if (!owned) {
+                    // The group owner cannot answer: the chain is held, never a conflict
+                    // (1026.12, V1026b1-6). The unit rolls back with no other row.
+                    groups_unknown = true;
+                    s.rollback();
+                    return false;
+                }
+                const auto &staged_list = *owned;
+                for (std::uint32_t rank = 0; rank < staged_list.size(); ++rank) {
+                    const auto &group = staged_list[rank];
+                    if (std::ranges::any_of(stored.occurrences, [&](const auto &o) {
+                            return o.source_unit == source_unit &&
+                                   o.occurrence == group.occurrence_ref;
+                        }))
+                        continue;
+                    const auto state =
+                        occurrence_state(st.ports.milestones.state(s, group.occurrence_ref));
+                    const chain::MilestoneOccurrence occurrence{source_unit, group.occurrence_ref,
+                                                                rank};
+                    std::optional<chain::EventBinding> binding;
+                    if (state == chain::OccurrenceState::released) {
+                        const auto event =
+                            host::release_event_ref(source_unit, group.occurrence_ref);
+                        const auto ref = host::capture_ref(event);
+                        if (!oc.captures->contains(ref))
+                            if (auto capture = in_force_capture(
+                                    st, s, core::RuleTriggerKind::milestone_completion,
+                                    {core::RuleText{core::RuleTextField::milestone_ref,
+                                                    group.milestone_ref}}))
+                                (*oc.captures)[ref] = std::move(capture);
+                        binding = chain::EventBinding{oc.key, event, anchor.event, ref, occurrence};
+                    }
+                    const auto decision =
+                        chain::offer_occurrence_child(unit, occurrence, binding, state);
+                    if (std::holds_alternative<chain::AwaitingRelease>(decision))
+                        break;
+                }
+                release_capture = in_force_capture(st, s, core::RuleTriggerKind::named_event, {});
+                if (!release_capture)
+                    refuse(ChainRefusal::history_unavailable);
+                prepared = chain::prepare_unit(unit, std::nullopt);
+            }
+            const auto *publication = std::get_if<chain::Publication>(&*prepared);
+            if (!publication) {
+                s.rollback();
+                return false;
+            }
+            if (publication->occurrences.empty() &&
+                purpose == chain::UnitPurpose::released_occurrences)
+                refuse(ChainRefusal::conflict); // §4: no release unit without an occurrence.
+
+            // §5 step 3: every row derived from the publication, with its operation.
+            core::ReceiptId unit_receipt{0};
+            if (first) {
+                auto &root_capture = *oc.captures->at(std::string(host::root_capture_ref));
+                write_capture(s, st.limits, oc.key, std::string(host::root_capture_ref),
+                              root_capture);
+                const auto &p = st.limits.profile;
+                (void)s.execute(
+                    {"INSERT INTO main.subathon_rule_chain_roots VALUES(?,?,?,?,?,?,?,?,?,?)",
+                     {bytes(oc.key.installation), bytes(oc.key.root),
+                      bytes(first->arrival.normalized_occurrence), bytes(first->admission),
+                      qint64(p.maximum.maximum_depth), qint64(p.maximum.maximum_generated_events),
+                      qint64(p.active_roots), qint64(p.pending_events), qint64(p.owned_bytes),
+                      bytes(unit_ref)}});
+                write_event(s, {anchor, 0, 0}, unit_ref, first->arrival.receipt);
+                unit_receipt = first->arrival.receipt;
+            } else if (purpose == chain::UnitPurpose::event_pass) {
+                const auto rows = s.execute(
+                    {"SELECT receipt_id FROM main.subathon_rule_chain_events WHERE "
+                     "installation_ref=? AND root_ref=? AND event_ref=?",
+                     {bytes(oc.key.installation), bytes(oc.key.root), bytes(anchor.event)}});
+                if (rows.size() != 1)
+                    refuse(ChainRefusal::history_unavailable);
+                unit_receipt = {decode_receipt_uint64(rows.front()[0].toByteArray())};
+            } else {
+                unit_receipt = internal_receipt(s, oc.key, internal_release_namespace, unit_ref,
+                                                anchor.event, *release_capture);
+            }
+            for (const auto &child : publication->children) {
+                auto &capture = *oc.captures->at(child.binding.capture);
+                write_capture(s, st.limits, oc.key, child.binding.capture, capture);
+                write_event(s, child, unit_ref,
+                            internal_receipt(s, oc.key, internal_event_namespace,
+                                             child.binding.event, child.binding.parent, capture));
+            }
+            write_operation(s, oc.key, unit_ref, anchor, unit_receipt, publication->cutoff);
+            const QVariant none(QMetaType::fromType<QByteArray>());
+            const QVariant no_int(QMetaType::fromType<qint64>());
+            QVariant document = none;
+            if (publication->pass) {
+                codec::PassDocument pass{*publication->pass, {}};
+                for (const auto &suppression : publication->named_suppressions)
+                    pass.suppressions.push_back(
+                        {suppression.action,
+                         std::holds_alternative<chain::RetainedPolicyExceedsProfile>(
+                             suppression.stop)});
+                const auto encoded = codec::encode_pass(pass);
+                if (std::size_t(encoded.size()) > st.limits.pass_bytes)
+                    refuse(ChainRefusal::resource_limit);
+                document = encoded;
+            }
+            (void)s.execute(
+                {"INSERT INTO main.subathon_rule_chain_units(installation_ref,root_ref,unit_ref,"
+                 "sequence,purpose,anchor_ref,receipt_id,operation_scope,operation_ref,"
+                 "pass_format,pass_document) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                 {bytes(oc.key.installation), bytes(oc.key.root), bytes(unit_ref),
+                  qint64(store::unit_count(s, oc.key)),
+                  qint64(purpose == chain::UnitPurpose::event_pass ? 0 : 1), bytes(anchor.event),
+                  encode_receipt_uint64(unit_receipt.value), bytes(oc.key.installation),
+                  bytes(keys::operation(oc.key.root, unit_ref)),
+                  publication->pass ? QVariant(qint64(codec::pass_format)) : no_int, document}});
+            for (const auto &record : publication->occurrences) {
+                const auto *admitted = std::get_if<chain::AdmittedEvent>(&record.disposition);
+                std::optional<std::string> capture;
+                if (admitted)
+                    capture = admitted->binding.capture;
+                else if (record.suppressed_binding)
+                    capture = record.suppressed_binding->capture;
+                (void)s.execute(
+                    {"INSERT INTO main.subathon_rule_chain_occurrences(installation_ref,"
+                     "root_ref,source_unit_ref,occurrence_ref,ordinal,parent_ref,unit_ref,"
+                     "disposition,event_ref,capture_ref) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                     {bytes(oc.key.installation), bytes(oc.key.root),
+                      bytes(record.occurrence.source), bytes(record.occurrence.occurrence),
+                      qint64(record.occurrence.ordinal), bytes(record.parent), bytes(unit_ref),
+                      qint64(int(stored_disposition(record.disposition))),
+                      admitted ? QVariant(bytes(admitted->binding.event)) : none,
+                      capture ? QVariant(bytes(*capture)) : none}});
+            }
+            if (publication->cutoff)
+                (void)s.execute(
+                    {"INSERT INTO main.subathon_rule_chain_cutoffs(installation_ref,root_ref,"
+                     "last_event_ref,reason,unit_ref) VALUES(?,?,?,?,?)",
+                     {bytes(oc.key.installation), bytes(oc.key.root),
+                      bytes(publication->cutoff->last.binding.event),
+                      qint64(int(publication->cutoff->reason)), bytes(unit_ref)}});
+            // The group owner stages the source event's groups under this unit's operation,
+            // once that operation and the unit row exist (1026.12 Q1026-GRP, T1026b1-9); they
+            // are read back through MilestonePort::staged().
+            if (purpose == chain::UnitPurpose::event_pass)
+                (void)st.ports.milestones.stage(s, anchor);
+        } catch (const UnitRefusal &refusal) {
+            refused = refusal.reason;
+            s.rollback();
+            return false;
+        } catch (const SqliteWorkFailure &) {
+            throw; // The writer reports its own rollback (§5 step 4).
+        } catch (...) {
+            // An owner or codec refusal is deterministic, whatever its type: the unit closes as
+            // a conflict instead of being retried (§5 step 2, 1026.8 (4), V1026b1-4).
+            refused = ChainRefusal::conflict;
+            try {
+                s.rollback();
+            } catch (...) {
+            }
+            return false;
+        }
+        s.commit();
+        return true;
+    });
+
+    // §5 step 4. After an acknowledged COMMIT nothing is written. A failure here leaves the
+    // turn's result unknown to the host, so it fails closed: every chain turn stops until a
+    // restart, and the failure reaches the caller unchanged (I1026-EXC, advisor 1026.11).
+    if (result.transaction == TransactionOutcome::committed && !refused) {
+        try {
+            auto outcome =
+                chain::finish_unit(std::move(unit), staged, core::RuleCompletion::committed);
+            const auto *publication = std::get_if<chain::Publication>(&outcome);
+            if (!publication) {
+                // A latch after an acknowledged commit. §5 step 4 would call reconcile_unit, but
+                // this is unreachable while prepare_unit returns what finish_unit(committed)
+                // returns for the same unit and pass (core rule_chain.cpp, prepare_unit), which
+                // decided this commit; the host fails closed instead: no turn until a restart,
+                // which re-reads the committed rows (R1026b1-10).
+                st.stopped = true;
+                return turn;
+            }
+            oc.pending = oc.pending + std::uint32_t(publication->children.size()) -
+                         (publication->pass ? 1 : 0);
+            if (publication->pass && !st.marker_hold)
+                for (const auto &rule : publication->pass->rules)
+                    for (const auto &accepted : rule.accepted)
+                        if (const auto *job =
+                                std::get_if<core::RuleDeliveryObservation>(&accepted.observed))
+                            st.ports.actions.dispatch(job->job_ref);
+        } catch (...) {
+            st.stopped = true;
+            throw;
+        }
+        oc.writer_rollback.clear();
+        turn.outcome = TurnOutcome::committed;
+        return turn;
+    }
+    if (result.transaction != TransactionOutcome::rolled_back) {
+        discard_speculative();
+        st.stopped = true; // outcome_unknown fail-closes until a restart runs §6 (C3, C24).
+        return turn;
+    }
+    // A known rollback is the positive witness: the core clears the unit (no reconcile_unit).
+    (void)chain::finish_unit(std::move(unit), staged, core::RuleCompletion::rolled_back);
+    discard_speculative();
+    const auto conflict =
+        refused || (prepared && std::holds_alternative<chain::Conflict>(*prepared));
+    const auto capacity =
+        !conflict && prepared && !std::holds_alternative<chain::Publication>(*prepared);
+    std::uint32_t closures = 0;
+    const auto closed = write_work(st.writer, [&](const SqliteWorkSession &s) {
+        store::insert_closure(s, oc.key, unit_ref, 0, std::nullopt);
+        closures = store::closure_count(s, oc.key);
+    });
+    if (closed.transaction != TransactionOutcome::committed) {
+        st.stopped = true; // The attempt stays open; the operator decides (C17).
+        return turn;
+    }
+    if (closures == st.limits.closure_rows + 1) // §4: one notice per upward crossing.
+        st.notices.push_back({NoticeKind::closure_ceiling, oc.key, 0});
+    if (conflict) {
+        oc.conflict = true;
+        st.audits.push_back({AuditKind::conflict, oc.key, unit_ref}); // I1026-AUD: memory only.
+        turn.outcome = TurnOutcome::conflict;
+    } else if (groups_unknown) {
+        // T1026b1-14: held as an unavailable begin is, with its kind 0 closure and no I1026-RB
+        // retry; only a restart releases it.
+        oc.unavailable = true;
+        turn.outcome = TurnOutcome::held;
+    } else {
+        oc.capacity = capacity; // 153B: retried once after the owner reports capacity (C18).
+        // A writer-reported rollback is retried automatically once; the same work rolled back
+        // again waits for a restart, so automatic attempts stay bounded (§4 closure rows).
+        if (!capacity) {
+            oc.conflict = oc.writer_rollback == anchor.event;
+            oc.writer_rollback = anchor.event;
+        }
+        turn.outcome = TurnOutcome::rolled_back;
+    }
+    return turn;
+}
+
+// The next unit of work in §6 restart order, read on a rolled-back session: per open chain,
+// released or skipped groups by rank after their source unit, then pending passes by ordinal;
+// then pending intakes that are VerifiedNew.
+struct NextWork {
+    enum class Kind { none, release, pass, first, conflict } kind = Kind::none;
+    std::string root;
+    chain::EventBinding anchor;
+    std::string source_unit;
+    std::optional<Arrival> arrival;
+    std::optional<RootCapture> capture;
+};
+
+NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
+    for (auto &[root, oc] : st.chains) {
+        if (oc.conflict || oc.capacity || oc.unavailable)
+            continue;
+        const auto stored = store::read_chain(s, oc.key);
+        // The stored history must still read before the chain runs from what the host cached
+        // (C5, 1026.11, V1026b1-5 b). A chain that no longer selects is held this turn, before
+        // any attempt, as load() reports it (T1026b1-2).
+        if (!std::holds_alternative<Selected>(select_chain(stored, st.limits)))
+            continue;
+        const auto groups = staged_groups(st.ports.milestones, s, stored);
+        if (!groups)
+            continue; // The group owner cannot answer: the chain is held this turn.
+        for (const auto &unit : stored.units) {
+            const auto found = groups->find(unit.unit);
+            if (found == groups->end())
+                continue;
+            for (const auto &group : found->second) {
+                if (std::ranges::any_of(stored.occurrences, [&](const auto &o) {
+                        return o.source_unit == unit.unit && o.occurrence == group.occurrence_ref;
+                    }))
+                    continue;
+                if (occurrence_state(st.ports.milestones.state(s, group.occurrence_ref)) ==
+                    chain::OccurrenceState::awaiting_release)
+                    break;
+                const auto anchor = std::ranges::find_if(stored.events, [&](const auto &e) {
+                    return e.event.binding.event == unit.anchor;
+                });
+                return {NextWork::Kind::release, root, anchor->event.binding, unit.unit, {}, {}};
+            }
+        }
+        if (st.marker_hold) // §6 step 2: generation waits for the clearance (C19).
+            continue;
+        for (const auto &event : stored.events) {
+            const auto passed = std::ranges::any_of(stored.units, [&](const auto &u) {
+                return u.purpose == chain::UnitPurpose::event_pass &&
+                       u.anchor == event.event.binding.event;
+            });
+            if (!passed)
+                return {NextWork::Kind::pass, root, event.event.binding, {}, {}, {}};
+        }
+    }
+    for (const auto &arrival : st.ports.arrivals.pending(s)) {
+        if (st.held_receipts.contains(arrival.receipt.value) ||
+            st.conflicted_receipts.contains(arrival.receipt.value) ||
+            st.chains.contains(arrival.root_ref))
+            continue;
+        const auto stored = store::read_chain(s, {st.installation, arrival.root_ref});
+        if (stored.root || store::receipt_has_operation(s, arrival.receipt) ||
+            store::receipt_has_open_attempt(s, st.installation, arrival.receipt))
+            continue; // Started, Unavailable (C6) or held (C24).
+        if (store::root_for_occurrence(s, st.installation, arrival.normalized_occurrence))
+            return {NextWork::Kind::conflict, arrival.root_ref, {}, {}, arrival, {}}; // C8.
+        auto resolved = st.ports.arrivals.resolve(s, arrival.receipt);
+        if (resolved.status != Resolution::resolved || !resolved.capture)
+            continue; // C27: held, no credit decided.
+        return {NextWork::Kind::first,      arrival.root_ref, {}, {}, arrival,
+                std::move(resolved.capture)};
+    }
+    return {};
+}
+
+std::string admission_ref(core::ReceiptId receipt) {
+    return "rule-chain.admission:" + std::to_string(receipt.value);
+}
+
+} // namespace
+
+// One authoritative queue turn (§5, §6 restart order), or idle. No turn runs until start() has
+// completed ([66], V1026b1-2): that is `stopped` without the latch, so a later start() lets
+// turns run.
+Turn RuleChainHost::step() {
+    auto &st = *state_;
+    if (st.stopped || !st.started)
+        return {TurnOutcome::stopped, {}, {}};
+    auto work = read_work(st.writer, [&](const SqliteWorkSession &s) { return next_work(st, s); });
+    if (!work) {
+        st.stopped = true;
+        return {TurnOutcome::stopped, {}, {}};
+    }
+    switch (work->kind) {
+    case NextWork::Kind::none:
+        return {TurnOutcome::idle, {}, {}};
+    case NextWork::Kind::conflict:
+        st.conflicted_receipts.insert(work->arrival->receipt.value);
+        return {TurnOutcome::conflict, chain::ChainKey{st.installation, work->root}, work->root};
+    case NextWork::Kind::release:
+    case NextWork::Kind::pass: {
+        auto &oc = st.chains.at(work->root);
+        return run_unit(st, oc,
+                        work->kind == NextWork::Kind::pass
+                            ? chain::UnitPurpose::event_pass
+                            : chain::UnitPurpose::released_occurrences,
+                        work->anchor, nullptr, work->source_unit);
+    }
+    case NextWork::Kind::first:
+        break;
+    }
+    const auto &arrival = *work->arrival;
+    const chain::ChainKey key{st.installation, arrival.root_ref};
+    auto captures = std::make_shared<Captures>();
+    auto root_capture = std::make_shared<LoadedCapture>();
+    root_capture->configuration =
+        std::make_shared<const core::RuleConfiguration>(work->capture->configuration);
+    root_capture->configuration_ref = root_capture->configuration->data().configuration_ref;
+    root_capture->document = {arrival.kind, arrival.facts, work->capture->authors,
+                              arrival.context_modifiers};
+    (*captures)[std::string(host::root_capture_ref)] = root_capture;
+    const chain::EventBinding binding{key, arrival.root_ref, std::nullopt,
+                                      std::string(host::root_capture_ref), std::nullopt};
+    const chain::RootBinding root{binding, arrival.normalized_occurrence};
+    const FirstUnit first{arrival, admission_ref(arrival.receipt)};
+    auto opened = chain::open_chain(root, st.limits.profile, chain::VerifiedNew{first.admission},
+                                    owner_view(st, captures));
+    if (const auto *refusal = std::get_if<chain::OpenRefusal>(&opened)) {
+        if (*refusal == chain::OpenRefusal::capacity_hold)
+            st.held_receipts.insert(arrival.receipt.value);
+        else
+            st.conflicted_receipts.insert(arrival.receipt.value);
+        return {TurnOutcome::held, key, arrival.root_ref};
+    }
+    OpenChain oc{key, root,  captures, std::move(std::get<chain::OpenedChain>(opened).chain),
+                 1,   false, false,    false,
+                 {}};
+    auto turn = run_unit(st, oc, chain::UnitPurpose::event_pass, binding, &first, {});
+    if (turn.outcome == TurnOutcome::committed)
+        st.chains.emplace(arrival.root_ref, std::move(oc));
+    else if (oc.capacity)
+        st.held_receipts.insert(arrival.receipt.value);
+    else if (oc.conflict || oc.unavailable ||
+             !st.writer_rolled_receipts.insert(arrival.receipt.value).second)
+        st.conflicted_receipts.insert(arrival.receipt.value); // A second writer rollback waits.
+    return turn;
+}
+
+// §6 selection for one receipt: its chain's history, VerifiedNew for a pending intake with no
+// roots row, operation or open attempt, otherwise Unavailable (C5, C6, C7, C20, C24).
+chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
+    auto &st = *state_;
+    auto selection = read_work(st.writer, [&](const SqliteWorkSession &s) -> chain::OwnerSelection {
+        for (const auto &arrival : st.ports.arrivals.pending(s)) {
+            if (arrival.receipt != receipt)
+                continue;
+            const auto stored = store::read_chain(s, {st.installation, arrival.root_ref});
+            if (stored.root) {
+                auto selected = select_chain(stored, st.limits);
+                if (auto *chosen = std::get_if<Selected>(&selected))
+                    return std::move(chosen->history);
+                return chain::Unavailable{};
+            }
+            if (store::receipt_has_operation(s, receipt) ||
+                store::receipt_has_open_attempt(s, st.installation, receipt) ||
+                store::root_for_occurrence(s, st.installation, arrival.normalized_occurrence))
+                return chain::Unavailable{};
+            return chain::VerifiedNew{admission_ref(receipt)};
+        }
+        return chain::Unavailable{};
+    });
+    return selection ? std::move(*selection) : chain::OwnerSelection{chain::Unavailable{}};
+}
+
+// The durable rows of one chain, including the attempts and closures of a first unit without a
+// roots row. A chain whose stored documents do not all decode (captures, their configurations
+// and passes), or whose rows do not link up, has no rows: it is history_unavailable or over a
+// bound to load() (C5, C16), and unknown never becomes a known value (advisor 1026.9). A chain
+// without a roots row has no admitted profile or limits; ChainRows says how to read those.
+std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
+    auto &st = *state_;
+    auto read = read_work(st.writer, [&](const SqliteWorkSession &s) {
+        auto chain_rows = store::read_chain(s, key);
+        const auto done = terminal(st.ports.milestones, s, chain_rows);
+        return std::pair{std::move(chain_rows), done};
+    });
+    const auto *stored = read ? &read->first : nullptr;
+    if (!stored || (!stored->root && stored->attempts.empty()))
+        return std::nullopt;
+    ChainRows out;
+    out.key = key;
+    out.terminal = read->second;
+    if (stored->root)
+        out.admitted_profile = stored->root->profile;
+    try {
+        std::map<std::string, codec::CaptureDocument> documents;
+        for (const auto &[ref, row] : stored->captures) {
+            // Every capture's configuration must read too, a child's in-force one included.
+            const auto configuration = stored->configurations.find(row.configuration_ref);
+            if (configuration == stored->configurations.end())
+                return std::nullopt;
+            (void)decode_rule_configuration(configuration->second);
+            documents.emplace(ref, codec::decode_capture(row.document));
+        }
+        if (!stored->events.empty()) {
+            const auto &root_capture = stored->events.front().event.binding.capture;
+            const auto row = stored->captures.find(root_capture);
+            if (row == stored->captures.end())
+                return std::nullopt;
+            const auto configuration = stored->configurations.find(row->second.configuration_ref);
+            if (configuration == stored->configurations.end())
+                return std::nullopt;
+            out.limits = decode_rule_configuration(configuration->second).data().generation;
+        }
+        for (const auto &event : stored->events) {
+            const auto document = documents.find(event.event.binding.capture);
+            if (document == documents.end())
+                return std::nullopt;
+            out.events.push_back({event.event, event.receipt, document->second.context_modifiers});
+        }
+        for (const auto &unit : stored->units) {
+            std::optional<core::RuleCommittedPass> pass;
+            if (unit.pass_document)
+                pass = decode_stored_pass(unit).pass;
+            out.units.push_back({unit.unit, unit.sequence, unit.purpose, unit.anchor, unit.receipt,
+                                 unit.operation_ref, std::move(pass)});
+        }
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+    for (const auto &attempt : stored->attempts)
+        out.attempts.push_back({attempt.unit, attempt.anchor, attempt.receipt});
+    for (const auto &closure : stored->closures)
+        out.closures.push_back(
+            {closure.unit, static_cast<ClosureKind>(closure.kind), closure.decision});
+    for (const auto &end : stored->ends)
+        out.ends.push_back({static_cast<EndKind>(end.kind), end.decision});
+    for (const auto &c : stored->cancellations)
+        out.cancellations.push_back({c.event, static_cast<CancellationKind>(c.kind), c.unit});
+    for (const auto &o : stored->occurrences)
+        out.occurrences.push_back({{o.source_unit, o.occurrence, o.ordinal},
+                                   static_cast<OccurrenceDisposition>(o.disposition),
+                                   o.event});
+    if (stored->cutoff) {
+        const auto last = std::ranges::find_if(stored->events, [&](const auto &e) {
+            return e.event.binding.event == stored->cutoff->last_event;
+        });
+        if (last == stored->events.end() || stored->cutoff->reason > 2)
+            return std::nullopt;
+        out.cutoff =
+            chain::Cutoff{key, stored->events.front().event.binding.capture, last->event,
+                          out.limits, static_cast<chain::CutoffReason>(stored->cutoff->reason)};
+    }
+    return out;
+}
+
+// §4 Reads: preflight one chain's documents, then open it in a scratch core. `none` when it
+// opens; capacity_hold, resource_limit or history_unavailable otherwise (C5, C16, A1).
+ChainRefusal RuleChainHost::load(const chain::ChainKey &key) const {
+    auto &st = *state_;
+    auto refusal = read_work(st.writer, [&](const SqliteWorkSession &s) {
+        const auto stored = store::read_chain(s, key);
+        auto selected = select_chain(stored, st.limits);
+        if (const auto *refused = std::get_if<ChainRefusal>(&selected))
+            return *refused;
+        auto &chosen = std::get<Selected>(selected);
+        const auto opened = chain::open_chain(chosen.history.root, st.limits.profile,
+                                              chosen.history, owner_view(st, chosen.captures));
+        if (const auto *open = std::get_if<chain::OpenRefusal>(&opened))
+            return *open == chain::OpenRefusal::capacity_hold ? ChainRefusal::capacity_hold
+                                                              : ChainRefusal::history_unavailable;
+        return ChainRefusal::none;
+    });
+    return refusal.value_or(ChainRefusal::unavailable);
+}
+
+std::vector<chain::ChainKey> RuleChainHost::open_chains() const {
+    std::vector<chain::ChainKey> out;
+    for (const auto &[root, oc] : state_->chains)
+        out.push_back(oc.key);
+    return out;
+}
+
+// I1026-AUD: cutoff notices are derived from `_cutoffs` rows (their delivery jobs carry them,
+// [63]); ceiling notices are kept in memory until the durable follow-up.
+std::vector<Notice> RuleChainHost::notices() const {
+    auto &st = *state_;
+    auto derived = read_work(st.writer, [&](const SqliteWorkSession &s) {
+        std::vector<Notice> out;
+        for (const auto &root : store::chain_roots(s, st.installation)) {
+            const auto stored = store::read_chain(s, {st.installation, root});
+            if (!stored.cutoff)
+                continue;
+            const auto last = std::ranges::find_if(stored.events, [&](const auto &e) {
+                return e.event.binding.event == stored.cutoff->last_event;
+            });
+            if (last == stored.events.end())
+                continue; // An unlinked cutoff has no known ordinal (R1026b1-6).
+            out.push_back({NoticeKind::cutoff, stored.key, last->event.ordinal});
+        }
+        return out;
+    });
+    auto out = derived.value_or(std::vector<Notice>{});
+    out.insert(out.end(), st.notices.begin(), st.notices.end());
+    return out;
+}
+
+// I1026-AUD: one cutoff audit per `_cutoffs` row and one decision audit per closure or `_ends`
+// row with a decision_ref, from rows; conflict audits are kept in memory.
+std::vector<Audit> RuleChainHost::audits() const {
+    auto &st = *state_;
+    auto derived = read_work(st.writer, [&](const SqliteWorkSession &s) {
+        std::vector<Audit> out;
+        for (const auto &root : store::chain_roots(s, st.installation)) {
+            const auto stored = store::read_chain(s, {st.installation, root});
+            if (stored.cutoff)
+                out.push_back({AuditKind::cutoff, stored.key, stored.cutoff->last_event});
+            for (const auto &closure : stored.closures)
+                if (closure.decision)
+                    out.push_back({AuditKind::decision, stored.key, *closure.decision});
+            for (const auto &end : stored.ends)
+                if (end.decision)
+                    out.push_back({AuditKind::decision, stored.key, *end.decision});
+        }
+        return out;
+    });
+    auto out = derived.value_or(std::vector<Audit>{});
+    out.insert(out.end(), st.audits.begin(), st.audits.end());
+    return out;
+}
+
+// The core's view of one event, on a scratch copy of the chain opened from its rows, so the
+// live chain is never touched. An event that could begin reports not_admitted: no unit is
+// started and BeginDisposition has no value for it.
+chain::BeginDisposition RuleChainHost::begin_disposition(const chain::ChainKey &key,
+                                                         const std::string &event) const {
+    auto &st = *state_;
+    auto disposition = read_work(st.writer, [&](const SqliteWorkSession &s) {
+        const auto stored = store::read_chain(s, key);
+        auto selected = select_chain(stored, st.limits);
+        auto *chosen = std::get_if<Selected>(&selected);
+        if (!chosen)
+            return chain::BeginDisposition::history_unavailable;
+        auto opened = chain::open_chain(chosen->history.root, st.limits.profile, chosen->history,
+                                        owner_view(st, chosen->captures));
+        auto *open = std::get_if<chain::OpenedChain>(&opened);
+        if (!open) // As load(): a capacity hold stays one (R1026b1-4 (ii)).
+            return std::get<chain::OpenRefusal>(opened) == chain::OpenRefusal::capacity_hold
+                       ? chain::BeginDisposition::capacity_hold
+                       : chain::BeginDisposition::history_unavailable;
+        const auto found = std::ranges::find_if(
+            chosen->history.events, [&](const auto &e) { return e.binding.event == event; });
+        if (found == chosen->history.events.end())
+            return chain::BeginDisposition::not_admitted;
+        auto begun = chain::begin_event(open->chain, found->binding, "rule-chain.probe");
+        if (const auto *refused = std::get_if<chain::BeginDisposition>(&begun))
+            return *refused;
+        (void)chain::finish_unit(std::get<chain::Unit>(std::move(begun)), {},
+                                 core::RuleCompletion::rolled_back);
+        return chain::BeginDisposition::not_admitted;
+    });
+    return disposition.value_or(chain::BeginDisposition::history_unavailable);
+}
+
+// The owner reports capacity: each chain or first unit held by a 153B rollback gets one more
+// automatic attempt (C18).
+void RuleChainHost::capacity_reported() {
+    for (auto &[root, oc] : state_->chains)
+        oc.capacity = false;
+    state_->held_receipts.clear();
 }
 
 } // namespace subathon::server::rule_chain_state
