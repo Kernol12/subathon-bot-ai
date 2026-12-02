@@ -1395,8 +1395,10 @@ chain::BeginDisposition RuleChainHost::begin_disposition(const chain::ChainKey &
         auto opened = chain::open_chain(chosen->history.root, st.limits.profile, chosen->history,
                                         owner_view(st, chosen->captures));
         auto *open = std::get_if<chain::OpenedChain>(&opened);
-        if (!open)
-            return chain::BeginDisposition::history_unavailable;
+        if (!open) // As load(): a capacity hold stays one (R1026b1-4 (ii)).
+            return std::get<chain::OpenRefusal>(opened) == chain::OpenRefusal::capacity_hold
+                       ? chain::BeginDisposition::capacity_hold
+                       : chain::BeginDisposition::history_unavailable;
         const auto found = std::ranges::find_if(
             chosen->history.events, [&](const auto &e) { return e.binding.event == event; });
         if (found == chosen->history.events.end())

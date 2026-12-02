@@ -327,7 +327,13 @@ class RuleChainHost {
     [[nodiscard]] std::vector<HeldItem> review() const;
     [[nodiscard]] std::vector<Notice> notices() const;
     [[nodiscard]] std::vector<Audit> audits() const;
-    // Core view of one chain for duplicate and capacity checks (C38b, C40).
+    // Core view of one chain for duplicate and capacity checks (C38b, C40), on a scratch core
+    // opened from the chain's rows; the live chain and the store are untouched. Mapping
+    // (R1026b1-4): a chain that does not read is history_unavailable, or capacity_hold when its
+    // scratch open is a capacity hold (as load()); an event not in the history is not_admitted;
+    // a begin_event refusal is returned unchanged; an event that could begin is not_admitted.
+    // That last mapping is interim (Q1026-BD): no caller may consume it before b2 replaces it,
+    // preferably with std::optional where nullopt means "could begin".
     [[nodiscard]] chain::BeginDisposition begin_disposition(const chain::ChainKey &,
                                                             const std::string &event) const;
 
