@@ -1679,6 +1679,8 @@ CreateResult create_profile(const Limits &l, std::shared_ptr<const ElapsedSource
             try {
                 auto p = std::make_shared<Owner>(c, tcp);
                 // sample/anchor may force-close; never hold the global lock here.
+                // No Entry (V1023-I7): the new owner has no observer, so force() closes at
+                // once, and this factory returns immediately without touching it again.
                 if (p->guard() || !p->anchor(p->upgrade_deadline, c->limits.upgrade_ms))
                     return {};
                 {
