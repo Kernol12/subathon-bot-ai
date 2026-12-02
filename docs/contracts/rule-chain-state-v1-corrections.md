@@ -474,3 +474,7 @@ V1026b2-7; 1026.22.
   continues by itself once `staged()` answers again. With an `_ends` row, §6 step 3 makes the groups irrelevant.
 - An End chain decision records the reason the chain was listed under in its audit (`Audit::reason`), memory-only under
   I1026-AUD (1026.17 REL).
+- **Audit reason** ([1026.25](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7355180997),
+  T1026b2-F25): "`Audit::reason` holds the `HoldReason` the chain was listed under at decision time; `nullopt` when
+  `review()` listed no item for it." This does not widen which chains `end_chains` may end (§6 and [76] stand), and it
+  adds no `HoldReason` for Review or Defer group holds.

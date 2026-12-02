@@ -300,7 +300,8 @@ struct Audit {
     std::optional<std::string> principal;
     // [80] (1026.17 Q1026-REL): for the release of stopped automatic attempts, the stop's cause.
     std::optional<StopCause> cause;
-    // [84] (1026.24): for an End chain decision, the reason review() listed the chain under.
+    // [84] (1026.24, 1026.25): for an End chain decision, the HoldReason review() listed the chain
+    // under at decision time; nullopt when review() listed no item for it.
     std::optional<HoldReason> reason;
 };
 
