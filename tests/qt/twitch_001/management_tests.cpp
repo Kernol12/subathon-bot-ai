@@ -2,7 +2,8 @@
 // TWITCH-001 PR2c: management against stored grants: credential change (PR #960 ex. 31-33),
 // bounds and unreadable slots (ex. 36), a held service unit (ex. 41, substitute row), terminal
 // writer outcomes (ex. 43), refusal precedence (E_C5) and a credential change with an unreadable
-// grant (C333-UNREAD). State §3-§5, §7; PR §4; C333-V11Q. Intended red until the implementation.
+// grant (C333-UNREAD), and the I4 rows R333I4-2, I333-RETRY (333.50, 333.51) and V333I4-2.
+// State §3-§6, §7; PR §4; C333-V11Q.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -68,6 +69,19 @@ bool sent_anywhere(const Harness &h, std::string_view value) {
     }
     return false;
 }
+// I333-RETRY (advisor 333.50; §5 l.195, §6 l.228): a stored bot `02`@1 answers 401 at start-up,
+// so it is refreshed; that refresh is not_sent and the clear (`02`@1, guarded by the marker)
+// commits, leaving the role uncertain. Stops at the end of the clear's turn; `script` is the
+// stage script (empty: every unit runs normally).
+void cleared_after_not_sent(Harness &h, std::deque<FakeStore::Scripted> script = {}) {
+    h.start_healthy(Slot::bot, bot_g1);
+    h.http.validate_by_token["at-0"] = HttpResponse{401, {}, "{}"};
+    h.http.fail(Endpoint::token, TransportFailure::not_sent);
+    h.store.stage_script = std::move(script);
+    ready(h);
+    turns_until(h, [&] { return refresh_sends(h, "rt-0") >= 1; });
+}
+
 } // namespace
 
 class TwitchManagement : public QObject {
@@ -433,6 +447,164 @@ class TwitchManagement : public QObject {
         QCOMPARE(h.store.values, before);
         QCOMPARE(h.audit.facts.size(), 0u);
         QCOMPARE(h.http.count(Endpoint::revoke), 0);
+    }
+
+    // R333I4-2 (state §3 l.119-121, §2 l.50-55): a broadcaster disconnect unit ends `stale`, and
+    // the reconcile reload of the broadcaster slot is load_failed once. That leaves the broadcaster
+    // uncertain and retries; the bot, healthy and outside the unit, is not affected: no ended(bot),
+    // no bot refresh, still healthy. The retry reads the broadcaster's postimage `03`{rejected}@2.
+    void RC01_reconcile_failure_spares_other_role() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        h.start_healthy(Slot::bot, bot_u200);
+        ready(h);
+        settle(h);
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
+        bool once = true;
+        h.store.on_unit_entry = [&] {
+            if (std::exchange(once, false))
+                h.store.values[Slot::broadcaster] =
+                    grant_bytes({1, 3, 1, 2, "cid-A", "u-100", "caster", "", "", 0, {}});
+        };
+        const auto units = h.store.staged.size();
+        bool failed = false;
+        h.store.load_hook = [&]() -> std::optional<LoadFailure> {
+            if (h.store.staged.size() == units || std::exchange(failed, true))
+                return std::nullopt;
+            return LoadFailure::load_failed; // the first load after the unit only
+        };
+        QVERIFY(refused_with(h.auth->disconnect(binding(), GrantRole::broadcaster),
+                             Refusal::store_failed));
+        h.store.on_unit_entry = nullptr;
+        QCOMPARE(h.store.staged.back().outcome.result, StageResult::stale);
+        QVERIFY(failed);
+        settle(h); // the retry
+        QVERIFY(std::ranges::find(h.observer.ended_calls,
+                                  std::pair{GrantRole::bot, std::uint64_t{1}}) ==
+                h.observer.ended_calls.end());
+        QVERIFY(!sent_anywhere(h, "rt-9"));
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).reason,
+                 std::optional<ReauthorizationReason>(ReauthorizationReason::rejected));
+    }
+
+    // I333-RETRY row 1: the next maintain sends the same token once; 200 + valid → healthy g + 1.
+    void RT01_not_sent_clear_retried() {
+        Harness h;
+        cleared_after_not_sent(h);
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        QCOMPARE(h.store.values.at(Slot::bot), grant_bytes(bot_g1)); // the clear committed
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
+        refresh_ok(h, "at-2", "rt-2");
+        h.auth->maintain();
+        QCOMPARE(refresh_sends(h, "rt-0"), 2); // the same token, exactly once more
+        turns_until(h, [&] { return h.auth->health(GrantRole::bot).generation == 2; });
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::bot).generation, 2u);
+        QCOMPARE(refresh_sends(h, "rt-0"), 2);
+    }
+
+    // I333-RETRY row 2: every retry is not_sent again (unscripted): one send per turn, none in
+    // the turn whose clear committed.
+    void RT02_repeated_not_sent_one_send_per_turn() {
+        Harness h;
+        cleared_after_not_sent(h);
+        QCOMPARE(refresh_sends(h, "rt-0"), 1); // none in the clear's own turn
+        for (int sends = 2; sends <= 4; ++sends) {
+            h.auth->maintain();
+            QCOMPARE(refresh_sends(h, "rt-0"), sends);
+        }
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
+    }
+
+    // I333-RETRY row 3: the clear ends rolled_back (held) twice; nothing is sent until it commits,
+    // and nothing in the turn it commits; the retry follows on the next turn.
+    void RT03_held_clear_no_send() {
+        Harness h;
+        cleared_after_not_sent(h, {{StageResult::committed, true},
+                                   {StageResult::rolled_back},
+                                   {StageResult::rolled_back}});
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        h.auth->maintain(); // the held clear is re-staged: rolled_back again
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        h.auth->maintain(); // the clear commits
+        QCOMPARE(h.store.values.at(Slot::bot), grant_bytes(bot_g1));
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        h.auth->maintain(); // the retry
+        QCOMPARE(refresh_sends(h, "rt-0"), 2);
+    }
+
+    // 333.50 condition 4, 333.51 (state §3 store-unavailable: "No provider request is sent"): the
+    // clear ends writer_terminal with its write landed, or writer_unavailable. Store-unavailable
+    // wins: no retry is queued or sent, whatever landed on disk.
+    void RT04_terminal_clear_no_retry_data() {
+        QTest::addColumn<int>("result");
+        QTest::addColumn<bool>("lands");
+        QTest::newRow("writer_terminal_landed") << int(StageResult::writer_terminal) << true;
+        QTest::newRow("writer_unavailable") << int(StageResult::writer_unavailable) << false;
+    }
+    void RT04_terminal_clear_no_retry() {
+        QFETCH(int, result);
+        QFETCH(bool, lands);
+        Harness h;
+        cleared_after_not_sent(
+            h, {{StageResult::committed, true}, {static_cast<StageResult>(result), lands}});
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        QVERIFY(!h.auth->guidance(context()).store_available);
+        if (lands)
+            QCOMPARE(h.store.values.at(Slot::bot), grant_bytes(bot_g1)); // the clear landed
+        settle(h);
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+    }
+
+    // 333.51: the clear commits, so the retry is queued; then a load ends writer_terminal (a
+    // callback's admission load) before the retry's turn. Store-unavailable wins: no send.
+    void RT05_store_unavailable_from_load_no_retry() {
+        Harness h;
+        cleared_after_not_sent(h);
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        const auto state = begin(h, GrantRole::broadcaster);
+        QVERIFY(!state.empty());
+        h.store.load_hook = [] { return std::optional(LoadFailure::writer_terminal); };
+        QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
+        QVERIFY(!h.auth->guidance(context()).store_available);
+        settle(h);
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+    }
+
+    // V333I4-2 (state §6 l.226, PR #960 ex. 22; §3 l.113-115, l.139): a start-up 401 refreshes the
+    // bot; the refresh returns a pair whose access token is at-0 again, and its validation fails
+    // (401), so `03`{refresh_uncertain} at g + 1 is written, then the new token is cleaned up. The
+    // `03` unit is held once (rolled_back) and commits on the next turn. The cleanup follows the
+    // commit: after it, no record holds at-0, and at-0 is revoked exactly once, after the commit.
+    void RT06_held_rejection_then_cleanup() {
+        Harness h;
+        h.start_healthy(Slot::bot, bot_g1);
+        h.http.validate_by_token["at-0"] = HttpResponse{401, {}, "{}"};
+        h.http.reply(Endpoint::token, 200,
+                     json({{"access_token", "\"at-0\""}, {"refresh_token", "\"rt-2\""}}));
+        h.store.stage_script = {{StageResult::committed, true}, {StageResult::rolled_back}};
+        ready(h);
+        turns_until(h, [&] { return h.store.staged.size() >= 2; });
+        QCOMPARE(h.store.staged.at(1).outcome.result, StageResult::rolled_back); // held
+        settle(h);
+        QVERIFY(same_grant(h.store.values.at(Slot::bot), with(bot_g1, 3, 3, 2, "", "")));
+        std::size_t committed = h.store.staged.size();
+        for (std::size_t k = 0; k < h.store.staged.size(); ++k)
+            if (h.store.staged[k].outcome.result == StageResult::committed &&
+                !h.store.staged[k].writes.empty() &&
+                same_grant(h.store.staged[k].writes[0].second, with(bot_g1, 3, 3, 2, "", "")))
+                committed = k;
+        QVERIFY(committed < h.store.staged.size());
+        int revokes = 0;
+        for (const auto &s : h.http.seen)
+            revokes += s.endpoint == Endpoint::revoke &&
+                       param(s.form, "token") == std::optional<std::string>("at-0");
+        QCOMPARE(revokes, 1);
+        const auto revoke_event =
+            std::size_t(std::ranges::find(h.events, std::string("http:revoke")) - h.events.begin());
+        QVERIFY(nth_stage_event(h, committed) < revoke_event);
     }
 };
 

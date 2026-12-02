@@ -240,6 +240,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/storage_027/server_storage_027_stage1_readers": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_callback": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_controls": "qt-test",
+    "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_erasure": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_health": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_management": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_records": "qt-test",

@@ -488,8 +488,33 @@ class TwitchSetup : public QObject {
         QCOMPARE(h.store.loads, loads);
         QCOMPARE(h.http.seen.size(), 0u);
         QCOMPARE(h.store.staged.size(), 0u);
-        QVERIFY(h.authority.current_calls >= 2); // both refusals come after the pre-check
+        QCOMPARE(h.authority.current_calls, 2); // one pre-check each, before both refusals (T333I3-3)
         QCOMPARE(h.audit.facts.size(), 0u);
+    }
+
+    // C333-UNLOADED, last sentence (T333I3-4; a pinning row): after a start-up load_failed, the
+    // next clean load in maintain() replaces the unknown application with the loaded state:
+    // guidance `validated`, installation `validated`, and begin_authorization returns a URL.
+    void UNL02_clean_reload_replaces_unknown() {
+        Harness h;
+        h.stored_application();
+        bool fail = true;
+        h.store.load_hook = [&fail]() -> std::optional<LoadFailure> {
+            return fail ? std::optional(LoadFailure::load_failed) : std::nullopt;
+        };
+        h.auth->start();
+        QCOMPARE(h.auth->guidance(context()).state, ApplicationState::unknown);
+        fail = false;
+        h.auth->maintain();
+        const auto g = h.auth->guidance(context());
+        QCOMPARE(g.state, ApplicationState::validated);
+        QCOMPARE(g.client_id, std::optional<std::string>("cid-A"));
+        QVERIFY(g.store_available);
+        QCOMPARE(h.auth->report(GrantRole::broadcaster).installation,
+                 subathon::server::ConnectorInstallation::validated);
+        QVERIFY(std::holds_alternative<std::string>(h.auth->begin_authorization(
+            binding(), GrantRole::broadcaster, AuthorizationIntent::link, context())));
+        QCOMPARE(h.http.seen.size(), 0u);
     }
 };
 
