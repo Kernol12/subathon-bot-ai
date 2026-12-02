@@ -60,8 +60,7 @@ correction, and both already end Q `unavailable`.
 
 ## RC2. Peer mode after admission (R600C-12)
 
-Withdrawn by RC10 (ruling 600.8). R:63–65 and R:68–69 read as in r3; RC10's reading of
-§1.2 makes the r3 sentence true.
+Withdrawn by RC10 (ruling 600.8); R:63–65 and R:68–69 read as in r3.
 
 ## RC3. Citations (R600C-13)
 
@@ -119,7 +118,7 @@ revocation in a later dispatch turn, after Q's decision and handoff.
 
 Ruling 600.7, after the re-check receipt `initial-recheck2-087136ca-bee3b2dc.md`, frames
 this round: #600 owns the publication gates; the exact public mapping of each refusal
-stays with ACCESS-008 (#585). RC6–RC9 amend RC1–RC3 by quoted text, as above.
+stays with ACCESS-008 (#585). RC7–RC9 amend RC1–RC3 by quoted text, as above.
 
 ## RC6. Ordered-peer check at the IO admission point (R600C-16)
 
@@ -191,7 +190,7 @@ off; separately, `finish_auth(refusal)` is accepted and one lease is handed off.
 **RC3's first correction is withdrawn.** R:88 "`api_host.hpp:243`" was correct at the base
 and stays; 600.4 and R600C-13 were off by one. RC3's second correction (C:50–51) stands.
 
-Its second correction (adding `not_started` with `writer_unavailable`, C:251, to RC2's
+RC9's second correction (adding `not_started` with `writer_unavailable`, C:251, to RC2's
 ordered-entry outcome) lapses with RC2 (RC10).
 
 ## Round 4 (advisor ruling 600.8)
@@ -271,3 +270,31 @@ shared `Response` record that every `ResponseLease` of Q's reply references, not
 lease. Every `try_copy` copy shares it (`api_host.cpp:1388–1390`), so each copy's `take()`
 applies the same auth gates. The ordered-peer check at `take()` is withdrawn (RC10); the
 remaining auth gate there is that deadline.
+
+## Round 5 (advisor ruling 600.9; receipt `initial-recheck4-5c1f73a9-6c9b85cc.md`)
+
+R600C-28 is applied in place: "RC9's second correction" (RC9), "RC7–RC9" (Round 3).
+## RC15. One critical section for the latch and the mark (R600C-26, amends RC10)
+
+**Added** to RC10's Shared state: "`mark_ordered`'s check of the submitted latch and its
+setting of the ordered mark are ONE critical section under the host lock (`Engine::mutex`)
+that `try_begin_auth` holds for its one synchronized step (R:237–238), in which it reads the
+ordered mark (R600C-4) and sets the latch. Exactly one order holds: mark first, and
+`try_begin_auth` refuses `ordered_peer` with nothing reserved; or admission first, and
+`mark_ordered` refuses `invalid_completion`. §1.8 'Ordered mark | Peer's IO owner' still
+names the only caller. No `Failure` value and no §1.2 text change."
+**Added** to RC10's Pointer: "The #1020 obligation includes a row running `try_begin_auth`
+on Qt and `mark_ordered` on IO concurrently (synthetic stress or interleaving), asserting
+exactly one succeeds: `ordered_peer` with no auth reservation, or `invalid_completion` with
+the peer unordered. The second-merging PR's review checks the shared lock."
+## RC16. Thrown internal read failures (R600C-27, amends RC12)
+
+**Old** (RC12): "Any answer other than a value from the facade's internal
+`read_installation` (RC7 item 4, RC8: `missing`, `invalid_data`, `unavailable`,
+`resource_limit`) is a failed comparison". **New:** "Any non-value outcome of the
+facade's internal `read_installation` (RC7 item 4, RC8), returned (`missing`,
+`invalid_data`, `unavailable`, `resource_limit`) or thrown (`AccountSessionInputFailure`,
+`sqlite_account_sessions.hpp:60`; `SqliteWorkFailure`, `sqlite_writer.hpp:96`), is a
+failed comparison, recorded in Q's private record before any exception propagates, so a
+consumer that catches it and commits cannot make the stage installation-comparing". The
+rest of RC12's sentence stands: Q ends `unavailable`.
