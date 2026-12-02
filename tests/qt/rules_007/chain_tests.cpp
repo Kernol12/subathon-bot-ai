@@ -473,6 +473,13 @@ struct ChainCases {
     void c1026lCutoffNoticeDocumentIsFramed();
     void c1026mUnavailableGroupsHoldTheChain();
     void c1026nOwnBytesCapacityHoldAtBeginIsHeld();
+    void c1026oRolledBackCaptureIsNotReused();
+    void c1026pNoTurnBeforeStart();
+    void c1026qLostReadRollbackAckFailsClosed();
+    void c1026rForeignThrowBeforeCommitIsConflict();
+    void c1026sUnknownPassFormatIsUnreadable();
+    void c1026tChainUnreadableMidSessionIsNotRun();
+    void c1026uReleaseOwnerUnavailableInUnitHolds();
 };
 } // namespace
 
@@ -756,6 +763,25 @@ class RulesChainState : public QObject, GuardedCases {
     }
     void c1026nOwnBytesCapacityHoldAtBeginIsHeld() {
         guard(&ChainCases::c1026nOwnBytesCapacityHoldAtBeginIsHeld);
+    }
+    void c1026oRolledBackCaptureIsNotReused() {
+        guard(&ChainCases::c1026oRolledBackCaptureIsNotReused);
+    }
+    void c1026pNoTurnBeforeStart() { guard(&ChainCases::c1026pNoTurnBeforeStart); }
+    void c1026qLostReadRollbackAckFailsClosed() {
+        guard(&ChainCases::c1026qLostReadRollbackAckFailsClosed);
+    }
+    void c1026rForeignThrowBeforeCommitIsConflict() {
+        guard(&ChainCases::c1026rForeignThrowBeforeCommitIsConflict);
+    }
+    void c1026sUnknownPassFormatIsUnreadable() {
+        guard(&ChainCases::c1026sUnknownPassFormatIsUnreadable);
+    }
+    void c1026tChainUnreadableMidSessionIsNotRun() {
+        guard(&ChainCases::c1026tChainUnreadableMidSessionIsNotRun);
+    }
+    void c1026uReleaseOwnerUnavailableInUnitHolds() {
+        guard(&ChainCases::c1026uReleaseOwnerUnavailableInUnitHolds);
     }
 };
 
@@ -1353,6 +1379,172 @@ void ChainCases::c1026nOwnBytesCapacityHoldAtBeginIsHeld() {
     const auto pass = s.step();
     QVERIFY(pass.outcome == TurnOutcome::committed && pass.anchor == e1);
     QCOMPARE(s.credit(e1), 7000);
+}
+} // namespace
+
+// Codex fix round 1 (verification of a75c5deb, session 01a2371a).
+namespace {
+// V1026b1-1 (§3.3, [16]; §5 step 2): a rolled-back unit admitted nothing, so its retry captures
+// the configuration in force at the retry and writes its own capture row. E1's pass proposes E2
+// and writes E2's capture and event, then the group owner's stage() fails with a SQL error, so
+// the writer rolls the unit back (a C7 known rollback). R2's arrival then makes R2's
+// configuration the one in force. The automatic retry commits, and E2's stored capture names
+// R2's configuration.
+void ChainCases::c1026oRolledBackCaptureIsNotReused() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R",
+             configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                   rule("T", Kind::named_event, "one", {spawn("to-two", "two")})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit admits E1
+    const auto e1 = s.event("R", 1);
+    s.milestones.fail_stage = true;
+    const auto failed = s.step();
+    QVERIFY(failed.outcome == TurnOutcome::rolled_back && failed.anchor == e1);
+    QCOMPARE(s.rows("R").events.size(), std::size_t{2});
+    const auto second = configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})});
+    const auto in_force = second.configuration.data().configuration_ref;
+    s.arrive("R2", second);
+    const auto retry = s.step(); // R's pending pass comes before R2's first unit (§6 order)
+    QVERIFY(retry.outcome == TurnOutcome::committed && retry.anchor == e1);
+    const auto r = s.rows("R");
+    QCOMPARE(r.events.size(), std::size_t{3});
+    const auto &e2 = r.events.at(2).event.binding;
+    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_captures WHERE installation_ref=? "
+                      "AND root_ref=? AND capture_ref=? AND configuration_ref=?",
+                      {QByteArray("I"), QByteArray("R"), QByteArray::fromStdString(e2.capture),
+                       QByteArray::fromStdString(in_force)}),
+             qint64(1));
+}
+// V1026b1-2 ([66]): until start() has completed, no turn may run. A host on a vN store with a
+// pending intake that was never started runs no turn (outcome stopped) and writes nothing; once
+// started, the same host runs the first unit.
+void ChainCases::c1026pNoTurnBeforeStart() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    s.host.reset();
+    RuleChainHost host(*s.writer, "I", HostPorts{s.arrivals, s.actions, s.milestones, &s.authority},
+                       s.limits);
+    QVERIFY(host.step().outcome == TurnOutcome::stopped);
+    QVERIFY(!host.rows(s.key("R")));
+    QCOMPARE(s.credit("R"), 0);
+    CHAIN_OK(host.start());
+    QVERIFY(host.step().outcome == TurnOutcome::committed);
+    QCOMPARE(s.credit("R"), 5000);
+}
+// V1026b1-3 (§5 step 4, C3): a read whose read-only rollback is not acknowledged has no known
+// end, so nothing it read is returned. The next ROLLBACK's acknowledgement is lost (the writer's
+// own seam): a turn fails closed (stopped, also on the next step), and load() is unavailable
+// rather than `none`. A restart reads the committed rows.
+void ChainCases::c1026qLostReadRollbackAckFailsClosed() {
+    for (const bool turn : {true, false}) {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5)})}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed); // nothing is left to run
+        QVERIFY(faults::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                    *s.writer, faults::WorkControlFault::lose_next_rollback_ack) ==
+                StorageError::none);
+        if (turn) {
+            QVERIFY(s.step().outcome == TurnOutcome::stopped);
+            QVERIFY(s.step().outcome == TurnOutcome::stopped);
+        } else {
+            QVERIFY(s.host->load(s.key("R")) == ChainRefusal::unavailable);
+        }
+        CHAIN_OK(s.restart());
+        QCOMPARE(s.rows("R").units.size(), std::size_t{1});
+        QCOMPARE(s.credit("R"), 5);
+    }
+}
+// V1026b1-4 (1026.8 (4), §5 step 2): an owner failure before COMMIT is deterministic whatever its
+// type, so a throw outside std::exception closes E1's pass as a conflict, as C17: one kind 0
+// closure without a decision, a conflict audit, no effect and no automatic retry.
+void ChainCases::c1026rForeignThrowBeforeCommitIsConflict() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    s.actions.throw_foreign = true; // E1's pass: A's +7000 throws, once
+    const auto turn = s.step();
+    QVERIFY(turn.outcome == TurnOutcome::conflict && turn.anchor == e1);
+    const auto r = s.rows("R");
+    QVERIFY(r.units.size() == 1 && r.closures.size() == 1 &&
+            r.closures.at(0).kind == ClosureKind::rolled_back && !r.closures.at(0).decision);
+    QVERIFY(has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(s.run().empty());
+    QCOMPARE(s.credit(e1), 0);
+}
+// V1026b1-5 (a) (§3.1, C5): pass_format names the pass codec; the only one is RCP1, format 0
+// (rule_chain_codec.hpp). A pass row with any other format is unreadable history even when its
+// bytes are RCP1: load() is history_unavailable, there are no rows, the receipt selects
+// Unavailable, and after a restart E1's pass does not run.
+void ChainCases::c1026sUnknownPassFormatIsUnreadable() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto k = s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    QCOMPARE(s.scalar("UPDATE subathon_rule_chain_units SET pass_format=1 WHERE "
+                      "installation_ref=? AND root_ref=? AND anchor_ref=? RETURNING 1",
+                      {QByteArray("I"), QByteArray("R"), QByteArray("R")}),
+             qint64(1));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::history_unavailable);
+    QVERIFY(!s.host->rows(s.key("R")));
+    CHAIN_OK(s.restart());
+    QVERIFY(std::holds_alternative<chain::Unavailable>(s.host->select(k)));
+    QVERIFY(s.run().empty());
+    QCOMPARE(s.credit(e1), 0);
+}
+// V1026b1-5 (b) (C5, 1026.11, T1026b1-2): a chain open in the host whose history stops reading
+// mid-session is not run from what the host cached; it is held as load() reports it, before any
+// attempt. E1's capture, or the pass of the unit that admitted E1, stops decoding: E1's pass does
+// not run, no attempt is written and load() is history_unavailable.
+void ChainCases::c1026tChainUnreadableMidSessionIsNotRun() {
+    for (const auto c : {Corruption::missing_capture, Corruption::undecodable_pass}) {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto e1 = s.event("R", 1);
+        CHAIN_OK(s.corrupt("R", e1, c));
+        for (const auto &turn : s.run())
+            QVERIFY(turn.outcome != TurnOutcome::committed);
+        QCOMPARE(s.credit(e1), 0);
+        QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_attempts WHERE "
+                          "installation_ref=? AND root_ref=?",
+                          {QByteArray("I"), QByteArray("R")}),
+                 qint64(1));
+        QVERIFY(s.host->load(s.key("R")) == ChainRefusal::history_unavailable);
+    }
+}
+// V1026b1-6 (1026.12 Q1026-GRP): a group owner that cannot answer holds the chain, also inside
+// the release unit's own transaction. The owner answers staged() when the release is chosen and
+// not inside the unit: the unit rolls back and is held. Its attempt is closed with kind 0 and no
+// decision (so it is not an open attempt), nothing else is written, there is no conflict audit,
+// and no automatic attempt follows. After a restart with an owner that answers, O1-R is released.
+void ChainCases::c1026uReleaseOwnerUnavailableInUnitHolds() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::released);
+    s.milestones.staged_unavailable_in_unit = true;
+    const auto held = s.step();
+    QVERIFY(held.outcome == TurnOutcome::held && held.purpose == UnitPurpose::released_occurrences);
+    const auto r = s.rows("R");
+    QVERIFY(r.units.size() == 1 && r.occurrences.empty() && !r.terminal);
+    QVERIFY(r.closures.size() == 1 && r.closures.at(0).kind == ClosureKind::rolled_back &&
+            !r.closures.at(0).decision);
+    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(s.run().empty());
+    s.milestones.staged_unavailable_in_unit = false;
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(disposition(s.rows("R"), "O1-R") == OccurrenceDisposition::admitted);
+    QCOMPARE(s.credit(s.event("R", 1)), 1000);
 }
 } // namespace
 

@@ -171,6 +171,9 @@ class FakeArrivals final : public ArrivalPort {
     }
 };
 
+// A failure outside the std::exception hierarchy, thrown by an owner (1026.8 (4), V1026b1-4).
+struct ForeignOwnerFailure {};
+
 // Credits 60000 ms x 2 per "M" in the event's retained context (spec l.257/l.260),
 // activates modifiers and queues chat jobs, all inside the unit's session.
 class FakeActions final : public ActionOwner {
@@ -178,8 +181,12 @@ class FakeActions final : public ActionOwner {
     bool oversized_context = false; // Context over 262144 bytes (C26, C34).
     bool refuse_chat = false;       // Chat actions refused by their owner (C30).
     bool bad_observation = false;   // A lineage observed for a delta action (C17 conflict).
+    // A row may script the next apply() to throw ForeignOwnerFailure, before the unit's COMMIT.
+    bool throw_foreign = false;
     std::vector<std::string> dispatched;
     core::RuleOwnerResult apply(const SqliteWorkSession &s, const ActionRequest &r) override {
+        if (std::exchange(throw_foreign, false))
+            throw ForeignOwnerFailure{};
         const auto unit = QByteArray::fromStdString(r.event.event);
         if (std::exchange(bad_observation, false))
             return core::RuleOwnerAcceptance{
@@ -396,6 +403,13 @@ class FakeMilestones final : public MilestonePort {
   public:
     std::map<std::string, std::vector<StagedGroup>> plan; // By source event ref.
     bool staged_unavailable = false; // A row may script an owner that cannot answer staged().
+    // A row may script an owner that answers staged() on a read session but not inside a release
+    // unit's own transaction: that session alone holds a release attempt with neither its unit
+    // nor a closure (V1026b1-6).
+    bool staged_unavailable_in_unit = false;
+    // A row may script the next stage() to fail with a SQL error, after the unit's captures and
+    // events are written: the writer then rolls the unit back (V1026b1-1).
+    bool fail_stage = false;
     // 1026.12 (Q1026-GRP): the groups are staged under the source unit's own operation, as the
     // group owner does (§3.1), so staged() reads them back by that operation. The unit's row and
     // operation exist in the unit's session when the host stages. A direct fixture call with no
@@ -403,6 +417,8 @@ class FakeMilestones final : public MilestonePort {
     // operation, as before 1026.12.
     std::vector<StagedGroup> stage(const SqliteWorkSession &s,
                                    const chain::EventBinding &source) override {
+        if (std::exchange(fail_stage, false))
+            (void)s.execute({"SELECT * FROM main.rules007_no_such_table", {}});
         const auto found = plan.find(source.event);
         if (found == plan.end())
             return {};
@@ -435,6 +451,17 @@ class FakeMilestones final : public MilestonePort {
                                                    const std::string &operation_scope,
                                                    const std::string &operation_ref) override {
         if (staged_unavailable)
+            return std::nullopt;
+        if (staged_unavailable_in_unit &&
+            !s.execute({"SELECT 1 FROM main.subathon_rule_chain_attempts a WHERE a.purpose=1 AND "
+                        "NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u WHERE "
+                        "u.installation_ref=a.installation_ref AND u.root_ref=a.root_ref AND "
+                        "u.unit_ref=a.unit_ref) AND NOT EXISTS(SELECT 1 FROM "
+                        "main.subathon_rule_chain_closures c WHERE c.installation_ref="
+                        "a.installation_ref AND c.root_ref=a.root_ref AND c.unit_ref=a.unit_ref) "
+                        "LIMIT 1",
+                        {}})
+                 .isEmpty())
             return std::nullopt;
         std::vector<StagedGroup> out;
         for (const auto &row :
