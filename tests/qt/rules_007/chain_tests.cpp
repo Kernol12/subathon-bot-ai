@@ -526,6 +526,7 @@ struct ChainCases {
     void c1026zrRepeatedEndKeyIsNotOffered();
     void c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer();
     void c1026ztPendingEventChainHeldByGroupOwnerIsListed();
+    void c1026zuCapacityHeldChainIsNotAGroupHold();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -919,6 +920,9 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026ztPendingEventChainHeldByGroupOwnerIsListed() {
         guard(&ChainCases::c1026ztPendingEventChainHeldByGroupOwnerIsListed);
+    }
+    void c1026zuCapacityHeldChainIsNotAGroupHold() {
+        guard(&ChainCases::c1026zuCapacityHeldChainIsNotAGroupHold);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2300,6 +2304,44 @@ void ChainCases::c1026ztPendingEventChainHeldByGroupOwnerIsListed() {
     });
     QVERIFY(ended != audits.end());
     QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::groups_unavailable});
+}
+// V1026b2-14 (round 6, the owner's; §4 held chains, C18, [84], 1026.25, 1026.28, 1026.29): a
+// capacity hold is the scheduler's own reason, checked before the group owner, and it is not a
+// review() item (capacity holds retry automatically, as for first units). As c1026n, R runs under
+// the tightest owned-bytes budget at which it opens: E1's pass cannot begin, so the turn is held
+// for capacity. Then the group owner stops answering staged(). review() lists no item for R (in
+// particular no groups_unavailable), and ending R records the audit reason nullopt.
+void ChainCases::c1026zuCapacityHeldChainIsNotAGroupHold() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto defaults = s.limits; // restart(l) overwrites s.limits
+    std::size_t refused = 1, opens = defaults.profile.owned_bytes;
+    while (opens - refused > 1) {
+        const auto mid = refused + (opens - refused) / 2;
+        auto probe = defaults;
+        probe.profile.owned_bytes = mid;
+        CHAIN_OK(s.restart(probe));
+        (s.host->load(s.key("R")) == ChainRefusal::none ? opens : refused) = mid;
+    }
+    auto tight = defaults;
+    tight.profile.owned_bytes = opens;
+    CHAIN_OK(s.restart(tight));
+    const auto held = s.step();
+    QVERIFY(held.outcome == TurnOutcome::held && held.chain == s.key("R")); // the capacity hold
+    s.milestones.staged_unavailable = true;
+    QCOMPARE(count(s.review(), [&](const HeldItem &h) { return h.chain == s.key("R"); }),
+             std::size_t{0});
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{});
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
