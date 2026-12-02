@@ -262,3 +262,53 @@ must not produce an answer it never gave. `ActionOwner` gains `checks_target()` 
   > `unavailable`, target `false` and capability `unavailable`. The host hard-codes none of them.
 
 New: as in [69] above.
+
+## [70] — Staged groups come from the group owner (1026.12, Q1026-GRP)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026). Advisor
+[1026.12](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7346905087), option (b): one source of truth.
+
+- **Port growth.** `MilestonePort` gains `staged(session, operation_scope, operation_ref)`, which returns
+  `std::optional<std::vector<StagedGroup>>`: the groups a source unit staged, read from the group owner by that unit's
+  operation, in queue order. Its default answers `nullopt`. `nullopt` means the owner cannot answer: the chain is held
+  (not terminal, no release), never treated as having no groups. Existing adapters compile unchanged.
+- **Readers.** §6 step 3's terminality ("every group of its source units has an occurrence row"), the restart order's
+  released or skipped groups, and the release unit's offers all read a source unit's groups through `staged()`.
+- **Ordering.** The host calls `stage()` inside the unit's transaction only after the unit's operation and its `_units`
+  row exist, so the owner stages the groups under that unit's own operation (`subathon_milestone_groups` has an
+  immediate FK to the operation).
+- **§3.1, old:** "`pass_document` encodes the `RuleCommittedPass` and the ordered `NamedSuppression` list losslessly".
+  Unchanged: the pass document holds no staged groups.
+
+## [71] — RCN1, the cutoff notice job's document (1026.12)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026). Advisor
+[1026.12](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7346905087): RCN1 is accepted as job-internal,
+with an exact, lossless layout. The cutoff unit's notice job ([63], §5 step 3) carries, as its `action_document`:
+
+1. the 4 ASCII bytes `RCN1`;
+2. the chain's root_ref as a u32 big-endian byte length, then its bytes;
+3. the cutoff's `last_event_ref` the same way;
+4. that event's `_events.ordinal` as a u32 big-endian.
+
+Every field is framed, so the document is lossless. It has no list field.
+
+## [72] — §3.3 Context: MCA1 and RCF1 (1026.12, Q1026-CTX)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026). Advisor
+[1026.12](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7346905087), option (a).
+
+- **§3.3 Context, old:** "the configuration owner's existing document for the configuration in force (SRC1 on main,
+  `server/src/reference_capture_values.cpp:468`; retained idempotently by ref) and a new MCA1 arrival-context record
+  linked to it (`server/src/modifier_capture_codec.cpp:13`)". **New:** the configuration in force is retained as its
+  RCF1 document under its `configuration_ref` (#944, `arrival_rule_configuration.hpp`), idempotently; and each internal
+  receipt's arrival references a new MCA1 arrival-context record linked to it.
+- **MCA1 content.** Written only by the shipped `modifier_capture_detail::encode`, from what the host holds: the
+  internal receipt's identity and arrival and an `IssuedModifierEvent`. The cut, the decision, the original and the
+  successor are absent, never defaulted, so the record is an unresolved capture with no cut.
+  - A child event's receipt: event_ref is the child event, root_ref the chain's root, parent_ref the child's parent.
+  - A release unit's receipt (R1026b1-11): event_ref is the release unit ref, root_ref the chain's root, parent_ref the
+    unit's anchor event. The host retains the record directly through the retained-context store, without
+    `inspect_modifier_record_shape`.
+- **Modifier list.** An MCA1 without a cut carries no modifier list, so a child's admission-time modifier context stays
+  in its capture document (`_captures`), where the read-back takes it from.
