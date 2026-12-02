@@ -714,6 +714,21 @@ ChainRefusal load_answer(host::HostState &st, const store::StoredChain &stored) 
     return ChainRefusal::none;
 }
 
+// One chain's stored rows, read the same way by review(), resume, the release of a stopped hold
+// and end_chains (V1026b2-3, 1026.19): rows that do not read (a non-SQL exception, [81]) are
+// nullopt, which each caller treats as "not offered"; a SqliteWorkFailure, a writer or session
+// failure, propagates, so the whole read or decision is unavailable. Neither writes anything.
+std::optional<store::StoredChain> read_rows(const SqliteWorkSession &s,
+                                            const chain::ChainKey &key) {
+    try {
+        return store::read_chain(s, key);
+    } catch (const SqliteWorkFailure &) {
+        throw;
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+}
+
 // [81]: a rooted chain's answer as review() classifies it: a chain open in the host by its stored
 // history alone, any other chain as load() answers.
 ChainRefusal current_answer(host::HostState &st, const std::string &root,
@@ -1703,12 +1718,8 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
         const bool marker = store::uncleared_marker(s);
         for (const auto &root : store::chain_roots(s, st.installation)) {
             const chain::ChainKey key{st.installation, root};
-            std::optional<store::StoredChain> read;
-            try {
-                read = store::read_chain(s, key);
-            } catch (const SqliteWorkFailure &) {
-                throw; // The listing read itself failed.
-            } catch (const std::exception &) {
+            const auto read = read_rows(s, key); // A SqliteWorkFailure fails the listing.
+            if (!read) {
                 // Its rows do not read, so load() itself is unavailable ([81]).
                 out.push_back({key,
                                std::nullopt,
@@ -1802,8 +1813,8 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                            std::nullopt,
                            ChainRefusal::none});
         for (const auto &arrival : st.ports.arrivals.pending(s)) {
-            const auto first = store::read_chain(s, {st.installation, arrival.root_ref});
-            if (first.root || !first.attempts.empty() ||
+            const auto first = read_rows(s, {st.installation, arrival.root_ref});
+            if (!first || first->root || !first->attempts.empty() ||
                 store::receipt_has_operation(s, arrival.receipt))
                 continue; // Listed above with its chain or attempts.
             if (st.conflicted_receipts.contains(arrival.receipt.value)) {
@@ -1847,8 +1858,8 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
         // [83]: a chain whose history no longer reads is listed as history_unavailable, not as
         // a stopped hold, so it is not released.
         const auto readable = read_work(st.writer, [&](const SqliteWorkSession &s) {
-            return current_answer(st, item.chain->root, store::read_chain(s, *item.chain)) ==
-                   ChainRefusal::none;
+            const auto rows = read_rows(s, *item.chain);
+            return rows && current_answer(st, item.chain->root, *rows) == ChainRefusal::none;
         });
         if (!readable)
             return ChainRefusal::unavailable;
@@ -1865,12 +1876,12 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
         for (const auto &arrival : st.ports.arrivals.pending(s)) {
             if (arrival.receipt != *item.receipt)
                 continue;
-            const auto first = store::read_chain(s, {st.installation, arrival.root_ref});
-            if (first.root)
-                return false;
-            const auto stopped = stopped_first_unit(st, first);
+            const auto first = read_rows(s, {st.installation, arrival.root_ref});
+            if (!first || first->root)
+                return false; // Not listed as a stopped first unit: not offered.
+            const auto stopped = stopped_first_unit(st, *first);
             return (stopped && stopped->second == name) ||
-                   (first.attempts.empty() && arrival.root_ref == name);
+                   (first->attempts.empty() && arrival.root_ref == name);
         }
         return false;
     });
@@ -1903,25 +1914,22 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
     const auto resumed = decide_work(st, [&](const SqliteWorkSession &s) {
         std::optional<chain::ChainKey> match;
         const auto consider = [&](const chain::ChainKey &key) {
-            try {
-                const auto stored = store::read_chain(s, key);
-                const auto attempt = open_attempt_of(stored);
-                if (!attempt || attempt->unit != attempt_unit)
-                    return;
-                if (!(item.chain ? stored.root.has_value()
-                                 : !stored.root && attempt->receipt == item.receipt))
-                    return;
-                // [83] (T1026b2-F11): only where review() offers Resume now. A rooted chain is
-                // classified as review() does ([81]); one that does not select or open is
-                // listed with end_chain only, so it is not resumed.
-                if (stored.root && current_answer(st, key.root, stored) != ChainRefusal::none)
-                    return;
-                match = key;
-            } catch (const SqliteWorkFailure &) {
-                throw;
-            } catch (const std::exception &) {
-                // A chain whose rows do not read has no attempt to resume here.
-            }
+            const auto read = read_rows(s, key);
+            if (!read)
+                return; // A chain whose rows do not read has no attempt to resume here.
+            const auto &stored = *read;
+            const auto attempt = open_attempt_of(stored);
+            if (!attempt || attempt->unit != attempt_unit)
+                return;
+            if (!(item.chain ? stored.root.has_value()
+                             : !stored.root && attempt->receipt == item.receipt))
+                return;
+            // [83] (T1026b2-F11): only where review() offers Resume now. A rooted chain is
+            // classified as review() does ([81]); one that does not select or open is listed
+            // with end_chain only, so it is not resumed.
+            if (stored.root && current_answer(st, key.root, stored) != ChainRefusal::none)
+                return;
+            match = key;
         };
         if (item.chain) {
             if (item.chain->installation == st.installation)
@@ -1961,14 +1969,9 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
         for (const auto &key : keys) {
             if (key.installation != st.installation)
                 return ChainRefusal::not_offered;
-            std::optional<store::StoredChain> read;
-            try {
-                read = store::read_chain(s, key);
-            } catch (const SqliteWorkFailure &) {
-                throw;
-            } catch (const std::exception &) {
+            const auto read = read_rows(s, key);
+            if (!read)
                 return ChainRefusal::not_offered;
-            }
             if (!read->root || terminal(st.ports.milestones, s, *read))
                 return ChainRefusal::not_offered;
             for (const auto &attempt : read->attempts)
