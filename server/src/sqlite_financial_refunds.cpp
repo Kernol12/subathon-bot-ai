@@ -128,8 +128,10 @@ std::optional<SqlRow> one(const SqliteWorkSession &s, const guarded_sql::Project
 // Type, then length (1..fs::document_limit), then the value (C4); every refusal is
 // document()'s for main's fetched value (invalid_stored_data, Refusals table).
 QByteArray document(const SqlRow &row, guarded_sql::Document e) {
+    if (!milestone_sql::stored_type(row, e, "blob"))
+        corrupt();
     const auto size = milestone_sql::stored_length(row, e);
-    if (!milestone_sql::stored_type(row, e, "blob") || size < 1 || size > e.bound)
+    if (size < 1 || size > e.bound)
         corrupt();
     return document(row[e.value]);
 }

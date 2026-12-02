@@ -100,8 +100,10 @@ template <guarded_sql::Kind K> qint64 stored_length(const SqlRow &row, guarded_s
 inline std::string reference(const SqlRow &row, guarded_sql::Ref e) {
     // Type, then length (1..bound): a NULL, TEXT, number, empty or oversized cell
     // refuses here, as reference() refused main's fetched value.
+    if (!stored_type(row, e, "blob"))
+        corrupt();
     const auto size = stored_length(row, e);
-    if (!stored_type(row, e, "blob") || size < 1 || size > e.bound)
+    if (size < 1 || size > e.bound)
         corrupt();
     return reference(row[e.value]);
 }
