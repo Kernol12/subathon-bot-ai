@@ -42,9 +42,8 @@ subathon_target_options(native_websocket_cutoff_probe)
 set_target_properties(native_websocket_cutoff_probe PROPERTIES
     BUILD_RPATH "${sbt_drogon_root}/lib")
 
-# Ordinary passing acceptance since #1023's implementation. The native CI job selects
-# only '^native-websocket-profile$', so this suite is built there but not run; its CI
-# enrolment waits for the owner's cutoff-gate decision (advisor 1023.12 B).
+# Ordinary passing acceptance since #1023's implementation. The native CI job gates it
+# with the native-cutoff consumer and runs '^native-websocket-cutoff$' in both lanes.
 add_test(NAME native-websocket-cutoff.suite
     COMMAND "${CMAKE_COMMAND}" -E env
         "LD_LIBRARY_PATH=${sbt_drogon_root}/lib"
