@@ -600,6 +600,37 @@ template <class F> SqliteWorkResult write_work(SqliteWriter &writer, F body) {
     });
 }
 
+// An operator decision, or a row an owner writes through this repository, on its own work item:
+// committed when the body answers `none`, otherwise rolled back with the body's answer. A
+// writer-reported rollback of the write is a conflict; an unknown outcome stops every chain turn
+// until a restart (§5 step 4) and answers `unavailable`.
+template <class F> ChainRefusal decide_work(host::HostState &st, F body) {
+    auto answer = ChainRefusal::none;
+    const auto result =
+        st.writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
+            const auto session = context.begin();
+            answer = body(session);
+            if (answer == ChainRefusal::none)
+                session.commit();
+            else
+                session.rollback();
+            return true;
+        });
+    if (result.transaction == TransactionOutcome::rolled_back)
+        return answer == ChainRefusal::none ? ChainRefusal::conflict : answer;
+    if (result.transaction == TransactionOutcome::committed && answer == ChainRefusal::none)
+        return ChainRefusal::none;
+    st.stopped = true;
+    return ChainRefusal::unavailable;
+}
+
+// [77]: the decision audit keeps the ref and the principal, memory-only until #1112.
+void audit_decision(host::HostState &st, std::optional<chain::ChainKey> key,
+                    const Decision &decision) {
+    st.audits.push_back(
+        {AuditKind::decision, std::move(key), decision.decision_ref, decision.principal});
+}
+
 } // namespace
 
 RuleChainHost::RuleChainHost(SqliteWriter &writer, std::string installation_ref, HostPorts ports,
@@ -1519,6 +1550,46 @@ RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &
 
 // The owner reports capacity: each chain or first unit held by a 153B rollback gets one more
 // automatic attempt (C18).
+// §6 step 2 (C19, C25): the restore owner records its marker through this repository; from
+// then on generation and dispatch are held, in this process at once.
+ChainRefusal RuleChainHost::record_marker(const std::string &marker_ref) {
+    auto &st = *state_;
+    const auto recorded = decide_work(st, [&](const SqliteWorkSession &s) {
+        (void)s.execute({"INSERT INTO main.subathon_restore_markers(marker_ref) VALUES(?)",
+                         {bytes(marker_ref)}});
+        return ChainRefusal::none;
+    });
+    if (recorded == ChainRefusal::none)
+        st.marker_hold = true;
+    return recorded;
+}
+
+// Recovery review clears a marker with an audited decision ([77]): a marker that does not exist
+// or is already cleared is not_offered. The hold lifts when no uncleared marker remains.
+ChainRefusal RuleChainHost::clear_marker(const std::string &marker_ref, const Decision &decision) {
+    auto &st = *state_;
+    bool held = true;
+    const auto cleared = decide_work(st, [&](const SqliteWorkSession &s) {
+        const auto rows =
+            s.execute({"SELECT (SELECT count(*) FROM main.subathon_rule_chain_clearances c WHERE "
+                       "c.marker_ref=m.marker_ref) FROM main.subathon_restore_markers m WHERE "
+                       "m.marker_ref=?",
+                       {bytes(marker_ref)}});
+        if (rows.size() != 1 || rows.front()[0].toLongLong() != 0)
+            return ChainRefusal::not_offered;
+        (void)s.execute({"INSERT INTO main.subathon_rule_chain_clearances(marker_ref,"
+                         "decision_ref) VALUES(?,?)",
+                         {bytes(marker_ref), bytes(decision.decision_ref)}});
+        held = store::uncleared_marker(s);
+        return ChainRefusal::none;
+    });
+    if (cleared != ChainRefusal::none)
+        return cleared;
+    st.marker_hold = held;
+    audit_decision(st, std::nullopt, decision);
+    return ChainRefusal::none;
+}
+
 void RuleChainHost::capacity_reported() {
     for (auto &[root, oc] : state_->chains)
         oc.capacity = false;

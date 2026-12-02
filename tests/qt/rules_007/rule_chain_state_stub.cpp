@@ -23,12 +23,6 @@ ChainRefusal RuleChainHost::apply_reset_cancellation(const chain::ChainKey &, co
                                                      const Decision &) {
     return ChainRefusal::not_implemented;
 }
-ChainRefusal RuleChainHost::clear_marker(const std::string &, const Decision &) {
-    return ChainRefusal::not_implemented;
-}
-ChainRefusal RuleChainHost::record_marker(const std::string &) {
-    return ChainRefusal::not_implemented;
-}
 ChainRefusal RuleChainHost::record_reset(const ResetDecision &) {
     return ChainRefusal::not_implemented;
 }
