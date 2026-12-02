@@ -5,6 +5,7 @@
 // contribution review headers of the STORAGE-027 fixture would make ambiguous.
 #include "fixture.hpp"
 
+#include "contribution_review_writer_access.hpp"
 #include "interruption_fixture.hpp"
 #include <QTest>
 
@@ -42,6 +43,25 @@ Outcome staged(SqliteWriter &w, std::optional<Disposition> &out,
         out = call(s);
         s.commit();
     });
+}
+
+// R3: the row-unit review reserve is ceiling 512 x 104 result cells (Reserve table :531;
+// sqlite_writer.cpp:721-729), and main's replacement lookup needs exactly 312 of them
+// (measured on main; PR body, Measured literals). C5 excludes added companion cells from
+// result_cells, so B must need the same 312.
+constexpr qsizetype review_cells = 512 * 104;
+constexpr qsizetype lookup_review_cells = 312;
+// Uses exactly `cells` review result cells with plain SELECTs of 104-column rows.
+void consume_cells(const SqliteWorkSession &s, qsizetype cells) {
+    QStringList wide;
+    for (int i = 0; i < 104; ++i)
+        wide.append("0");
+    if (const auto rows = cells / 104)
+        (void)s.execute({"WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c) SELECT " +
+                             wide.join(',') + " FROM c LIMIT ?",
+                         {rows}});
+    if (const auto rest = cells % 104)
+        (void)s.execute({"SELECT " + wide.mid(0, int(rest)).join(','), {}});
 }
 
 // A committed Replace leaves one successor slot version whose revision-1 attempt is queued.
@@ -187,6 +207,36 @@ class Storage025InterruptionTests final : public QObject {
         s.set("revision=2,state=" + QString::number(int(DeliveryJobState::failed)) + ",evidence=?",
               QByteArray(4097, 'e'));
         EXPECT(s.lookup(2), of(SqliteBundleStorageReason::invalid_stored_data));
+    }
+
+    // R3 (Reserve table :531-532; 750.16): inside one row-unit review (entered through the
+    // existing detail::ContributionReviewWriterAccess::meter), the replacement lookup
+    // fits when exactly its 312 cells remain, and one fewer is result_limit: the charge
+    // against the review cell reserve equals main's.
+    void reviewCellReserveKeepsMainCharge_data() {
+        QTest::addColumn<qsizetype>("pre_consumed");
+        QTest::addColumn<bool>("fits");
+        QTest::newRow("exact") << review_cells - lookup_review_cells << true;
+        QTest::newRow("one-below") << review_cells - lookup_review_cells + 1 << false;
+    }
+    void reviewCellReserveKeepsMainCharge() {
+        QFETCH(qsizetype, pre_consumed);
+        QFETCH(bool, fits);
+        Successor s;
+        const auto o = attempt(s.f.db.writer(), [&](SqliteWorkContext c) {
+            const auto session = c.begin();
+            d::ContributionReviewWriterAccess::meter(session, true);
+            consume_cells(session, pre_consumed);
+            storage_025::require(
+                lookup_replacement_attempt(session, sf::edited(s.f), s.version, 1).has_value(),
+                "the attempt row is selected");
+            session.rollback();
+        });
+        if (fits) {
+            QVERIFY2(o.caught.type.isEmpty(), qPrintable(o.caught.text()));
+        } else {
+            EXPECT(o, of(WorkError::result_limit));
+        }
     }
 
     // K10 (presence :546; sqlite_milestone_interruption.cpp:290): the middle bonus slot's
