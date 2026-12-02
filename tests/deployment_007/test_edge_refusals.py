@@ -6,10 +6,26 @@ import socket
 import ssl
 import unittest
 
-from edge_harness import ADDRESS, BEARER, TARGET, Z, EdgeCase, expected, read_response, request
+from edge_harness import (ADDRESS, BEARER, TARGET, Z, EdgeCase, by_name, expected,
+                          read_response, request)
+from test_edge_logs import forms
 
 AUTH = b'Authorization: ' + BEARER
 REFUSED = (400, True, 0)  # ST l.202-204: static_response 400, close=true; zero dispatch
+
+
+def fixed(response):
+    """Status code token and every Access-Control-* field name (whole values). ST l.205-209
+    fixes the status and "no CORS permission"; the reason text and other fields are not
+    fixed by the contract and are covered by the echo scan instead."""
+    code = response.raw.split(b'\r\n', 1)[0].split(b' ')[1:2]
+    return (code[0] if code else None,
+            sorted(n for n in by_name(response.fields) if n.startswith(b'access-control-')))
+
+
+def echoed(response, *inputs):
+    """Rejected inputs found anywhere in the full response, raw/percent/base64 (ST l.594-595)."""
+    return [value for value in inputs if forms(response.raw, value)]
 
 
 class ConnectionNominations(EdgeCase):
@@ -80,10 +96,11 @@ class Framing(EdgeCase):
                     self.edge.observer.reset()
                     self.assertEqual(self.refusal(request(AUTH, line)), REFUSED)
 
-    def test_f07_unsupported_expect(self):  # ST l.173, l.594: Go 417/close, no echo
+    def test_f07_unsupported_expect(self):  # ST l.173, l.205-209, l.594: Go 417/close, no echo
         response = self.edge.send(request(AUTH, b'Expect: synthetic-secret'))
-        self.assertEqual((response.status, response.closed, len(self.edge.observer.dispatches()),
-                          b'synthetic-secret' in response.raw), (417, True, 0, False))
+        self.assertEqual((fixed(response), response.closed, len(self.edge.observer.dispatches()),
+                          echoed(response, b'synthetic-secret', TARGET, Z)),
+                         ((b'417', []), True, 0, []))
 
     def test_f08_expect_reaching_caddy(self):  # ST l.594 "explicit 400 refusal"
         for line in (b'Expect:', b'Expect: 100-continue'):
@@ -93,10 +110,11 @@ class Framing(EdgeCase):
                 self.assertEqual((response.status, response.closed, response.interim,
                                   len(self.edge.observer.dispatches())), (400, True, [], 0))
 
-    def test_f09_http_3_0_request_line(self):  # ST l.595: Go 505/close, no echo
+    def test_f09_http_3_0_request_line(self):  # ST l.205-209, l.595: Go 505/close, no echo
         response = self.edge.send(request(AUTH, version=b'HTTP/3.0'))
-        self.assertEqual((response.status, response.closed, len(self.edge.observer.dispatches()),
-                          TARGET in response.raw or Z in response.raw), (505, True, 0, False))
+        self.assertEqual((fixed(response), response.closed, len(self.edge.observer.dispatches()),
+                          echoed(response, b'HTTP/3.0', TARGET, Z)),
+                         ((b'505', []), True, 0, []))
 
     def test_f10_http_1_0_request_line(self):  # ST l.224-226 refuse non-H1.1
         self.assertEqual(self.refusal(request(AUTH, version=b'HTTP/1.0')), REFUSED)

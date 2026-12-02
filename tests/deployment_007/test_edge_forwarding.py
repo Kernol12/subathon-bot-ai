@@ -126,14 +126,20 @@ class Occurrences(EdgeCase):
                  (b'X-Subathon-CSRF', b'1'))
 
     def test_o11_incoming_via_kept(self):  # ST l.172, l.593; AI l.420 (I23): P1's 6 + 2, 286
+        # Full per-name ordered lists and exactly one dispatch (V592-5); expected() appends
+        # the edge's own `Via: 1.1 Caddy` after both incoming values (ST l.172).
         status, dispatches = self.forward(request(AUTH, b'Via: 1.0 edge-a', b'vIa: 1.1 edge-b'))
-        record = self.edge.observer.records[0]
-        self.assertEqual((status, dispatches[0][b'via'], len(record.fields), projection(record)),
-                         (OK, [b'1.0 edge-a', b'1.1 edge-b', b'1.1 Caddy'], 8, 286))
+        records = self.edge.observer.records
+        self.assertEqual((status, dispatches, [len(r.fields) for r in records], [projection(r) for r in records]),
+                         (OK, [expected((b'Authorization', BEARER), (b'Via', b'1.0 edge-a'),
+                                        (b'Via', b'1.1 edge-b'))], [8], [286]))
 
     def test_o12_incoming_via_with_pad(self):  # AI l.420: normalized X-Pad:a gives 296
-        self.forward(request(AUTH, b'Via: 1.0 edge-a', b'vIa: 1.1 edge-b', b'X-Pad: a'))
-        self.assertEqual(projection(self.edge.observer.records[0]), 296)
+        status, dispatches = self.forward(request(AUTH, b'Via: 1.0 edge-a', b'vIa: 1.1 edge-b', b'X-Pad: a'))
+        records = self.edge.observer.records
+        self.assertEqual((status, dispatches, [projection(r) for r in records]),
+                         (OK, [expected((b'Authorization', BEARER), (b'Via', b'1.0 edge-a'),
+                                        (b'Via', b'1.1 edge-b'), (b'X-Pad', b'a'))], [296]))
 
     def test_o13_enumerated_metadata_only(self):  # ST l.171
         _, dispatches = self.forward(request(AUTH, b'User-Agent: first', b'User-Agent: second'))

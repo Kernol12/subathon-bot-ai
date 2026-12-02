@@ -333,36 +333,47 @@ def tcp_sockets(pid, state):
 
 def read_response(peer):
     """One final response (after any 1xx), its raw bytes and whether the peer then closed."""
+    # `closed` is True only on an observed EOF or reset, never on silence (V592-1).
+    # `raw` keeps every byte received, read on to EOF after the response (V592-4).
     peer.settimeout(5)
-    buffer, interim = b'', []
+    raw, interim, status, fields, body = b'', [], None, [], b''
+
+    def more():
+        nonlocal raw
+        chunk = peer.recv(65536)
+        raw += chunk
+        return chunk
+
     try:
-        while True:
-            buffer = _read_until(peer, buffer, b'\r\n\r\n', HEAD_LIMIT)
-            if buffer is None:
-                return Response(None, interim, [], b'', b'', True)
-            head, rest = buffer.split(b'\r\n\r\n', 1)
-            status, fields = _parse_head(head)
-            if 100 <= status < 200:
-                interim.append(status)
-                buffer = rest
+        start = 0
+        while status is None:
+            while b'\r\n\r\n' not in raw[start:]:
+                if not more():
+                    return Response(None, interim, [], b'', raw, True)
+            head, rest = raw[start:].split(b'\r\n\r\n', 1)
+            code, parsed = _parse_head(head)
+            if 100 <= code < 200:
+                interim.append(code)
+                start = len(raw) - len(rest)
                 continue
-            length = int(by_name(fields).get(b'content-length', [b'0'])[0])
-            while len(rest) < length:
-                chunk = peer.recv(65536)
-                if not chunk:
-                    break
-                rest += chunk
-            break
-    except (ssl.SSLError, ConnectionError, socket.timeout):
-        return Response(None, interim, [], b'', buffer, True)
-    peer.settimeout(1)
-    try:
-        closed = peer.recv(1) == b''
+            status, fields = code, parsed
+        length = int(by_name(fields).get(b'content-length', [b'0'])[0])
+        while len(rest) < length:
+            chunk = more()
+            if not chunk:
+                break
+            rest += chunk
+        body = rest[:length]
+        peer.settimeout(1)
+        while more():
+            if len(raw) > HEAD_LIMIT + BODY_LIMIT:
+                return Response(status, interim, fields, body, raw, False)
+        closed = True
     except socket.timeout:
         closed = False
     except (ssl.SSLError, ConnectionError):
         closed = True
-    return Response(status, interim, fields, rest[:length], buffer, closed)
+    return Response(status, interim, fields, body, raw, closed)
 
 
 class EdgeCase(unittest.TestCase):

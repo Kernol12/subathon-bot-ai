@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
-from edge_harness import BEARER, Edge, EdgeCase, read_response, request
+from edge_harness import BEARER, Edge, EdgeCase, by_name, expected, read_response, request
 
 SINK_LIMIT = 8 << 20  # bounded observation: a larger sink is a failure (AI l.447)
 NAMES = (b'cookie', b'auth', b'expect', b'path', b'query', b'header', b'body', b'forwarded')
@@ -49,6 +49,20 @@ def canary_request(c, *extra, target=None, method=b'POST'):
                    b'X-Note: ' + c[b'header'], b'X-Forwarded-Host: ' + c[b'forwarded'],
                    b'Content-Length: %d' % len(c[b'body']), *extra, method=method,
                    target=target, body=c[b'body'])
+
+
+def canary_dispatch(c, target=None):
+    """The one dispatch an accepted canary request must produce: Cookie, Authorization,
+    X-Note and Content-Length unchanged, X-Forwarded-Host replaced by the edge's own
+    forwarding fields (ST l.166, l.174; AI l.423-425), the body intact."""
+    target = target or b'/api/reference/v1/' + c[b'path'] + b'?q=' + c[b'query']
+    fields = expected((b'Cookie', b'a=' + c[b'cookie']), (b'Authorization', b'Bearer ' + c[b'auth']),
+                      (b'X-Note', c[b'header']), (b'Content-Length', b'%d' % len(c[b'body'])))
+    return [(b'POST', target, fields, c[b'body'])]
+
+
+def dispatched(edge):
+    return [(d.method, d.target, by_name(d.fields), d.body) for d in edge.observer.dispatches()]
 
 
 def token(canary):
@@ -109,8 +123,9 @@ class ScannerControl(unittest.TestCase):
 class Secrets(EdgeCase):
     def test_s2_accepted_request(self):  # ST l.600; AI l.416 (I19)
         c = canaries(b'alpha')
-        self.edge.send(canary_request(c))
-        self.assertEqual(hits(self.edge, c), [])
+        status = self.edge.send(canary_request(c)).status  # path evidence first (V592-3)
+        self.assertEqual((status, dispatched(self.edge), hits(self.edge, c)),
+                         (200, canary_dispatch(c), []))
 
     def test_s3_refusal_and_parser_error_paths(self):  # ST l.281-284, l.600; AI l.413, l.416
         c = canaries(b'bravo')
@@ -119,8 +134,11 @@ class Secrets(EdgeCase):
                     canary_request(c, b'X-Pad: ' + b'a' * 40960),
                     canary_request(c, target=b'https://timer.example/' + c[b'path']))
         responses = [self.edge.send(data) for data in requests]
-        leaks = [i for i, r in enumerate(responses)
-                 if any(v in r.raw for v in c.values()) or b'access-control-allow' in r.raw.lower()]
+        # Every full response (read to EOF) through the same scanner, plus whole CORS names.
+        leaks = [(i, name, form) for i, r in enumerate(responses) for name, canary in c.items()
+                 for form in forms(r.raw, canary)]
+        leaks += [(i, field) for i, r in enumerate(responses) for field in by_name(r.fields)
+                  if field.startswith(b'access-control-')]
         self.assertEqual((hits(self.edge, c), leaks), ([], []))
 
     def test_s4_debug_trace_and_export_attempts(self):  # ST l.288-290, l.600; AI l.416; G9
@@ -138,9 +156,11 @@ class UpstreamDown(EdgeCase):
 
     def test_s3_upstream_down(self):  # ST l.282-283 default 5xx/reverse-proxy error paths
         c = canaries(b'delta')
-        self.edge.send(canary_request(c))
+        status = self.edge.send(canary_request(c)).status
         time.sleep(0.5)
-        self.assertEqual(hits(self.edge, c), [])
+        # Path evidence (V592-3): the upstream-error path answers 5xx (ST l.282-283
+        # "default5xx"), not an early refusal.
+        self.assertEqual((status is not None and 500 <= status < 600, hits(self.edge, c)), (True, []))
 
 
 class Shutdown(EdgeCase):
@@ -162,10 +182,11 @@ class Shutdown(EdgeCase):
 class NormalStop(EdgeCase):
     def test_s5b_completed_request_then_stop(self):  # AI l.291, l.416: shutdown sinks
         c = canaries(b'golf')
-        self.edge.send(canary_request(c))
+        status = self.edge.send(canary_request(c)).status  # path evidence first (V592-3)
         self.edge.caddy.terminate()
         self.edge.caddy.wait(timeout=10)
-        self.assertEqual(hits(self.edge, c), [])
+        self.assertEqual((status, dispatched(self.edge), hits(self.edge, c)),
+                         (200, canary_dispatch(c), []))
 
 
 class Readiness(unittest.TestCase):
@@ -177,7 +198,8 @@ class Readiness(unittest.TestCase):
         self.addCleanup(edge.close)
         if edge.ready:
             edge.send(request(b'Authorization: ' + BEARER))
-        self.assertEqual(len(edge.observer.dispatches()), 0)
+        # Readiness itself must stay false (V592-2), as well as no dispatch.
+        self.assertEqual((edge.ready, len(edge.observer.dispatches())), (False, 0))
 
 
 if __name__ == '__main__':
