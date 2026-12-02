@@ -373,14 +373,17 @@ inline void origin(const SqliteWorkSession &s) {
 }
 
 // One unreleased group row under the origin operation, at the next queue position.
-inline void group(const SqliteWorkSession &s, const StagedGroup &g) {
+// One unreleased group row under the operation `scope`/`ref` (by default the origin operation).
+inline void group(const SqliteWorkSession &s, const StagedGroup &g,
+                  const QByteArray &scope = b(operation_scope),
+                  const QByteArray &ref = b(operation_ref)) {
     (void)s.execute(
         {"INSERT INTO main.subathon_milestone_groups(occurrence_ref,operation_scope,operation_ref,"
          "queue_order,milestone_ref,definition_revision_ref,target_micro_points,"
          "score_micro_points,completion_context_ref,presentation_ms,gap_ms,released) "
          "SELECT ?,?,?,coalesce(max(queue_order),0)+1,?,?,?,?,?,?,?,? "
          "FROM main.subathon_milestone_groups",
-         {QByteArray::fromStdString(g.occurrence_ref), b(operation_scope), b(operation_ref),
+         {QByteArray::fromStdString(g.occurrence_ref), scope, ref,
           QByteArray::fromStdString(g.milestone_ref), b(definition_revision), target_micro_points,
           score_micro_points, b(completion_context), presentation_ms, gap_ms, released}});
 }
@@ -392,13 +395,24 @@ inline void group(const SqliteWorkSession &s, const StagedGroup &g) {
 class FakeMilestones final : public MilestonePort {
   public:
     std::map<std::string, std::vector<StagedGroup>> plan; // By source event ref.
+    bool staged_unavailable = false; // A row may script an owner that cannot answer staged().
+    // 1026.12 (Q1026-GRP): the groups are staged under the source unit's own operation, as the
+    // group owner does (§3.1), so staged() reads them back by that operation. The unit's row and
+    // operation exist in the unit's session when the host stages.
     std::vector<StagedGroup> stage(const SqliteWorkSession &s,
                                    const chain::EventBinding &source) override {
         const auto found = plan.find(source.event);
         if (found == plan.end())
             return {};
+        const auto unit = s.execute(
+            {"SELECT operation_scope,operation_ref FROM main.subathon_rule_chain_units WHERE "
+             "installation_ref=? AND root_ref=? AND anchor_ref=? AND purpose=0",
+             {QByteArray::fromStdString(source.chain.installation),
+              QByteArray::fromStdString(source.chain.root),
+              QByteArray::fromStdString(source.event)}});
+        require(unit.size() == 1, "The source unit and its operation exist when groups stage");
         for (const auto &g : found->second) {
-            seed::group(s, g);
+            seed::group(s, g, unit.at(0).at(0).toByteArray(), unit.at(0).at(1).toByteArray());
             (void)s.execute({"INSERT INTO rules007_groups VALUES(?,?,?,0)",
                              {QByteArray::fromStdString(source.event),
                               QByteArray::fromStdString(g.occurrence_ref), qint64(g.queue_order)}});
@@ -412,6 +426,22 @@ class FakeMilestones final : public MilestonePort {
         if (rows.isEmpty())
             return {};
         return GroupState(rows.at(0).at(0).toInt());
+    }
+    std::optional<std::vector<StagedGroup>> staged(const SqliteWorkSession &s,
+                                                   const std::string &operation_scope,
+                                                   const std::string &operation_ref) override {
+        if (staged_unavailable)
+            return std::nullopt;
+        std::vector<StagedGroup> out;
+        for (const auto &row :
+             s.execute({"SELECT occurrence_ref,milestone_ref,queue_order FROM "
+                        "main.subathon_milestone_groups WHERE operation_scope=? AND "
+                        "operation_ref=? ORDER BY queue_order",
+                        {QByteArray::fromStdString(operation_scope),
+                         QByteArray::fromStdString(operation_ref)}}))
+            out.push_back({row.at(0).toByteArray().toStdString(),
+                           row.at(1).toByteArray().toStdString(), row.at(2).toUInt()});
+        return out;
     }
 };
 

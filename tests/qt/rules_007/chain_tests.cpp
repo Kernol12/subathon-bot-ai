@@ -466,6 +466,12 @@ struct ChainCases {
     void c1026eRepeatedRollbackHoldsUnitUntilRestart();
     void c1026fUnreadableChainHasNoRows();
     void c1026gFailureAfterCommitStopsAllTurns();
+    void c1026hUndecodableChildConfigurationHasNoRows();
+    void c1026iSecondStartIsRefusedAndKeepsHolds();
+    void c1026jScratchOpenCapacityHoldIsCapacityHold();
+    void c1026kChildContextIsMca1();
+    void c1026lCutoffNoticeDocumentIsFramed();
+    void c1026mUnavailableGroupsHoldTheChain();
 };
 } // namespace
 
@@ -730,6 +736,22 @@ class RulesChainState : public QObject, GuardedCases {
     void c1026fUnreadableChainHasNoRows() { guard(&ChainCases::c1026fUnreadableChainHasNoRows); }
     void c1026gFailureAfterCommitStopsAllTurns() {
         guard(&ChainCases::c1026gFailureAfterCommitStopsAllTurns);
+    }
+    void c1026hUndecodableChildConfigurationHasNoRows() {
+        guard(&ChainCases::c1026hUndecodableChildConfigurationHasNoRows);
+    }
+    void c1026iSecondStartIsRefusedAndKeepsHolds() {
+        guard(&ChainCases::c1026iSecondStartIsRefusedAndKeepsHolds);
+    }
+    void c1026jScratchOpenCapacityHoldIsCapacityHold() {
+        guard(&ChainCases::c1026jScratchOpenCapacityHoldIsCapacityHold);
+    }
+    void c1026kChildContextIsMca1() { guard(&ChainCases::c1026kChildContextIsMca1); }
+    void c1026lCutoffNoticeDocumentIsFramed() {
+        guard(&ChainCases::c1026lCutoffNoticeDocumentIsFramed);
+    }
+    void c1026mUnavailableGroupsHoldTheChain() {
+        guard(&ChainCases::c1026mUnavailableGroupsHoldTheChain);
     }
 };
 
@@ -1123,6 +1145,163 @@ void ChainCases::c1026gFailureAfterCommitStopsAllTurns() {
             r.closures.empty());
     QCOMPARE(s.credit("R"), 5000);
     QCOMPARE(s.credit(r.events.at(1).event.binding.event), 0);
+}
+// R1026b1-6 (unknown never becomes known, advisor 1026.9): R's child event takes the
+// configuration in force at its admission (§3.3, [16]), here R2's configuration. When that
+// configuration's stored document no longer reads (over its bound, C16), load(R) refuses
+// (§4 Reads: bounds before decoding, resource_limit), so R's read-back has no rows either.
+void ChainCases::c1026hUndecodableChildConfigurationHasNoRows() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                        rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    s.arrive("R2", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit: E1 under R2's config
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R2's first unit
+    QVERIFY(s.rows("R").events.size() == 2);
+    CHAIN_OK(s.corrupt("R2", "R2", Corruption::oversized_configuration));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::resource_limit);
+    QVERIFY(!s.host->rows(s.key("R")));
+}
+// R1026b1-8 (advisor 1026.8 point 4, 1026.11, I1026-RB c): only a restart, a new host on a reopened
+// writer, releases the stopped latch and the holds. A second start() on the same host after a
+// completed start is refused (taken here as `unavailable`: startup does not run, [66]), and the
+// hold and the latch survive it.
+void ChainCases::c1026iSecondStartIsRefusedAndKeepsHolds() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R1", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                         rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    for (int i = 0; i < 2; ++i) { // E1's pass is rolled back twice: held (I1026-RB)
+        CHAIN_OK(s.fail_next_unit());
+        QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+    }
+    QVERIFY(s.host->start() == ChainRefusal::unavailable);
+    QVERIFY(s.run().empty()); // still held
+    QCOMPARE(s.credit(s.event("R1", 1)), 0);
+    s.arrive("R2", milestones({add("r", 5000), chat("c")}));
+    s.actions.throw_on_dispatch = true;
+    bool surfaced = false;
+    try {
+        (void)s.step(); // R2's first unit commits; its dispatch fails after COMMIT: stopped
+    } catch (const std::runtime_error &) {
+        surfaced = true;
+    }
+    QVERIFY(surfaced);
+    QVERIFY(s.host->start() == ChainRefusal::unavailable);
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+}
+// R1026b1-4 (ii): begin_disposition opens the chain in a scratch core as load() does. With a
+// profile whose owned bytes cannot hold the chain, load() is capacity_hold (C16, §4 Reads), and
+// begin_disposition reports the same hold, not history_unavailable.
+void ChainCases::c1026jScratchOpenCapacityHoldIsCapacityHold() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    auto tight = s.limits;
+    tight.profile.owned_bytes = 1;
+    CHAIN_OK(s.restart(tight));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::capacity_hold);
+    QVERIFY(s.host->begin_disposition(s.key("R"), e1) == chain::BeginDisposition::capacity_hold);
+}
+} // namespace
+
+// 1026.12 Q1026-CTX: a child's internal receipt references a new MCA1 arrival-context record
+// (§3.3 Context), written by the shipped modifier_capture_detail::encode from what the host
+// holds: the receipt identity and arrival and the issued event (event, root, parent). The cut,
+// decision, original and successor are absent, never defaulted.
+#include "modifier_capture_codec.hpp"
+
+namespace {
+void ChainCases::c1026kChildContextIsMca1() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto child = s.rows("R").events.at(1);
+    const auto &e1 = child.event.binding.event;
+    std::optional<core::ReceiptRecord> receipt;
+    std::optional<RetainedDocument> document;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            receipt = read_receipt(session, child.receipt);
+            if (receipt)
+                document = SqliteRetainedContextStore(session).find(
+                    {RetainedKind::arrival_context,
+                     receipt->original_arrival.modifier_context_ref});
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(receipt && document);
+    std::optional<modifier_capture_detail::DecodedCapture> decoded;
+    try {
+        core::ModifierStackLimits limits{262144, 262144, 65536}; // modifier_capture.cpp:401
+        decoded = modifier_capture_detail::decode(*document, false, limits);
+    } catch (...) {
+    }
+    QVERIFY(decoded);
+    QVERIFY(decoded->identity == internal("rule-chain.event", "R", e1));
+    QVERIFY(decoded->arrival == receipt->original_arrival);
+    QVERIFY(decoded->event.event_ref == e1 && decoded->event.root_ref == "R" &&
+            decoded->event.parent_ref == std::optional<std::string>("R"));
+    QVERIFY(!decoded->cut && !decoded->decision);
+}
+
+// 1026.12: the cutoff notice job's document (RCN1, job-internal) is framed losslessly: the magic,
+// then the root ref and the cutoff's last event ref, each as a u32 big-endian length and its
+// bytes, then that event's ordinal as a u32 big-endian. Built here from that layout (C12 shape).
+void ChainCases::c1026lCutoffNoticeDocumentIsFramed() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R",
+             configure({2, 256}, {rule("S", Kind::cheer, {}, {spawn("a", "a"), spawn("b", "b")}),
+                                  rule("A", Kind::named_event, "a", {spawn("a2", "a2")}),
+                                  rule("B", Kind::named_event, "b", {spawn("b2", "b2")})}));
+    s.run();
+    const auto r = s.rows("R");
+    QVERIFY(r.cutoff && r.cutoff->last.ordinal == 3);
+    std::optional<QByteArray> body;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            const auto unit = session.execute(
+                {"SELECT unit_ref FROM subathon_rule_chain_cutoffs WHERE installation_ref=? AND "
+                 "root_ref=?",
+                 {QByteArray("I"), QByteArray("R")}});
+            if (unit.size() == 1) {
+                const auto ref = unit[0][0].toByteArray().toStdString();
+                if (const auto job = SqliteDeliveryJobStore(session).lookup(
+                        {{"I", operation_key("R", ref)}, notice_key("R", 3)}))
+                    body = job->action_document;
+            }
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(body);
+    QCOMPARE(*body,
+             QByteArray("RCN1") + field("R") + field(r.cutoff->last.binding.event) + be32(3));
+}
+
+// 1026.12 Q1026-GRP: a release and terminality read a source unit's groups from the group owner
+// (MilestonePort::staged). An owner that cannot answer holds the chain: no release unit runs and
+// the chain is not terminal, as it would be if it had no groups.
+void ChainCases::c1026mUnavailableGroupsHoldTheChain() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    s.milestones.staged_unavailable = true;
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::released);
+    QVERIFY(s.run().empty());
+    const auto r = s.rows("R");
+    QVERIFY(r.occurrences.empty() && r.units.size() == 1 && !r.terminal);
 }
 } // namespace
 

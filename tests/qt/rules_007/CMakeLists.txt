@@ -78,5 +78,8 @@ set_tests_properties(rules-007-upgrade.suite PROPERTIES FIXTURES_REQUIRED storag
 target_compile_definitions(server_rules_007_recovery PRIVATE RULES_007_CHAIN_RECOVERY)
 # G776-2's notice read-back goes through the shipped job owner (contract [63]). Both executables
 # compile chain_tests.cpp, so both link it.
-target_link_libraries(server_rules_007_chain PRIVATE subathon_sqlite_delivery_jobs)
-target_link_libraries(server_rules_007_recovery PRIVATE subathon_sqlite_delivery_jobs)
+# The chain cases also decode a child's MCA1 context through the shipped codec (1026.12).
+target_link_libraries(server_rules_007_chain PRIVATE subathon_sqlite_delivery_jobs
+    subathon_modifier_capture)
+target_link_libraries(server_rules_007_recovery PRIVATE subathon_sqlite_delivery_jobs
+    subathon_modifier_capture)

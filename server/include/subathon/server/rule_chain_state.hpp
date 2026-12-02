@@ -150,6 +150,14 @@ class MilestonePort {
                                                          const chain::EventBinding &source) = 0;
     [[nodiscard]] virtual std::optional<GroupState> state(const SqliteWorkSession &,
                                                           const std::string &occurrence) = 0;
+    // The groups a source unit staged, read from the group owner by that unit's operation, in
+    // queue order (advisor 1026.12, Q1026-GRP). nullopt means the owner cannot answer: the chain
+    // is held, never treated as having no groups. The default answers nullopt (fail closed).
+    [[nodiscard]] virtual std::optional<std::vector<StagedGroup>>
+    staged(const SqliteWorkSession &, const std::string & /*operation_scope*/,
+           const std::string & /*operation_ref*/) {
+        return std::nullopt;
+    }
 };
 
 // ---- Durable read-back (Recovery review projection and tests). ----
