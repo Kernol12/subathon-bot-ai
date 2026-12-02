@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <sodium.h>
+#include <stdexcept>
 #include <string_view>
 #include <subathon/server/twitch_authorization_records.hpp>
 #include <vector>
@@ -57,10 +58,18 @@ class Reader {
     bool ok_ = true;
 };
 
-// Collects plaintext for one value; the buffer is wiped before it is released.
+// Collects plaintext for one value in a single buffer, wiped by the destructor on every path.
+// The buffer must never reallocate: a reallocation would free the old block, with its token
+// plaintext, unwiped. So it reserves the largest TWA1 value once (the records contract's grant
+// maximum, 17316 bytes, which also covers the 522-byte application maximum), and append()
+// refuses to grow past that capacity. Callers encode only validated records, which fit.
 class Writer {
   public:
-    Writer() { out_.assign(magic.begin(), magic.end()); }
+    static constexpr std::size_t max_value_bytes = 17316;
+    Writer() {
+        out_.reserve(max_value_bytes);
+        append(magic);
+    }
     Writer(const Writer &) = delete;
     Writer &operator=(const Writer &) = delete;
     ~Writer() {
@@ -68,12 +77,14 @@ class Writer {
             sodium_memzero(out_.data(), out_.size());
     }
     void uint(std::uint64_t value, std::size_t width) {
-        for (auto shift = width; shift-- > 0;)
-            out_.push_back(static_cast<unsigned char>(value >> (8 * shift)));
+        for (auto shift = width; shift-- > 0;) {
+            const auto byte = static_cast<unsigned char>(value >> (8 * shift));
+            append(std::span(&byte, 1));
+        }
     }
     void s16(std::span<const unsigned char> bytes) {
         uint(bytes.size(), 2);
-        out_.insert(out_.end(), bytes.begin(), bytes.end());
+        append(bytes);
     }
     void s16(std::string_view text) {
         s16(std::span(reinterpret_cast<const unsigned char *>(text.data()), text.size()));
@@ -81,6 +92,12 @@ class Writer {
     [[nodiscard]] SecretBytes finish() const { return SecretBytes::copy_of(out_); }
 
   private:
+    // Appends within the reserved capacity only, so the buffer is never moved.
+    void append(std::span<const unsigned char> bytes) {
+        if (bytes.size() > out_.capacity() - out_.size())
+            throw std::length_error("TWA1 value exceeds its reserved bound");
+        out_.insert(out_.end(), bytes.begin(), bytes.end());
+    }
     std::vector<unsigned char> out_;
 };
 

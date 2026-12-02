@@ -57,7 +57,7 @@ StoreOutcome classify_completion(const SqliteWorkResult &completion,
         case WorkError::resource_limit:
         case WorkError::result_limit:
         case WorkError::invalid_statement:
-        case WorkError::busy: // a commit error
+        case WorkError::busy: // a statement lock failure or a commit error (sqlite-writer-v1 l.98)
             return clean_rollback;
         default:
             return terminal; // work_exception, protocol errors and anything unnamed
