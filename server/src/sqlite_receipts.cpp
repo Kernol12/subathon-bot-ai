@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sqlite_connection.hpp"
 #include "sqlite_guarded_projection.hpp"
+#include "sqlite_internal_receipts.hpp"
 #include "sqlite_receipt_read.hpp"
 #include <subathon/server/sqlite_retained_context.hpp>
 
@@ -274,6 +275,25 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         session_ = std::move(session);
         owns_session_ = true;
     }
+    // Uses the caller's active session without owning it: no commit and no cleanup on
+    // destruction. The caller's unit commits or rolls back the writes.
+    void attach(SqliteWorkSession session) noexcept { session_ = std::move(session); }
+    // RULES-007 §3.3: an internal receipt and its single attempt (ordinal 1, created), through
+    // the allocator. An identity that already exists is returned as is, with no new attempt;
+    // the chain owner decides whether it is bound to the same tuple.
+    InternalReceiptWrite write_internal(const core::ReceiptIdentity &identity,
+                                        const core::ReceiptFacts &facts,
+                                        const core::ReceiptArrival &arrival) {
+        if (identity.origin.provider != reserved_internal_provider ||
+            (identity.identifier_namespace != internal_event_namespace &&
+             identity.identifier_namespace != internal_release_namespace))
+            invalid(SqliteReceiptInputError::invalid_identity);
+        if (const auto prior = find_original(identity))
+            return {InternalReceiptStatus::existing, prior->id};
+        const auto receipt = create_original(identity, facts, arrival, true);
+        append(receipt, {arrival, facts, core::ReceiptDisposition::created}, qint64{1}, true);
+        return {InternalReceiptStatus::created, receipt};
+    }
     std::optional<core::ReceiptRecord> find(const core::ReceiptIdentity &identity) override {
         return with_attempts(find_original(identity));
     }
@@ -420,8 +440,15 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
     }
     core::ReceiptId create(const core::ReceiptIdentity &identity, const core::ReceiptFacts &facts,
                            const core::ReceiptArrival &arrival) override {
+        return create_original(identity, facts, arrival, false);
+    }
+    // `internal` only from write_internal: the reserved origin is admitted there alone.
+    core::ReceiptId create_original(const core::ReceiptIdentity &identity,
+                                    const core::ReceiptFacts &facts,
+                                    const core::ReceiptArrival &arrival, bool internal) {
         validate_identity(identity, limits_);
-        refuse_reserved_origin(identity);
+        if (!internal)
+            refuse_reserved_origin(identity);
         validate_facts(facts, limits_);
         validate_arrival(arrival, limits_);
         check_owner(owner_);
@@ -453,7 +480,7 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         append(receipt, attempt, std::nullopt);
     }
     void append(core::ReceiptId receipt, const core::ReceiptAttempt &attempt,
-                std::optional<qint64> qualified_ordinal) {
+                std::optional<qint64> qualified_ordinal, bool internal = false) {
         if (receipt.value == 0)
             invalid(SqliteReceiptInputError::invalid_receipt_id);
         validate_facts(attempt.observed_facts, limits_);
@@ -481,7 +508,10 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         // §3.3 (a), I776A-1: no intake or connector attempt lands on an internal receipt, also
         // when an intake retry finds the existing receipt by identity.
-        refuse_reserved_origin(stored->identity);
+        if (!internal)
+            refuse_reserved_origin(stored->identity);
+        else if (stored->identity.origin.provider != reserved_internal_provider)
+            invalid(SqliteReceiptInputError::invalid_identity);
         const auto ordinal =
             qualified_ordinal ? *qualified_ordinal : next_ordinal(receipt.value, encoded);
         resolve(attempt.arrival);
@@ -912,6 +942,15 @@ bool preflight_managed_receipt_binds(const core::ReceiptInput &input, bool creat
                             !account(facts) || !account(arrival)))
         return false;
     return account({id, 1, 0}) && account(facts) && account(arrival);
+}
+
+InternalReceiptWrite write_internal_receipt(const SqliteWorkSession &session,
+                                            const core::ReceiptIdentity &identity,
+                                            const core::ReceiptFacts &facts,
+                                            const core::ReceiptArrival &arrival) {
+    SqliteReceiptTransaction owner({}, QThread::currentThread());
+    owner.attach(session);
+    return owner.write_internal(identity, facts, arrival);
 }
 
 ManagedReceiptWrite write_managed_receipt(const SqliteWorkSession &session,
