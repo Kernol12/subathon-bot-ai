@@ -148,16 +148,18 @@ editor's delegated authority. Automatic rule execution uses explicitly authorize
 
 **Correction.**
 - **Port.** `HostPorts` gains `AuthorityPort *authority`, absent by default. It answers
-  `std::optional<RuleActionAuthorityFacts>` for one `(author, PermissionRequest)` on the unit's session, at the
-  authoritative cut of the unit's queue turn. The author is the rule's captured original author (`_captures`).
+  `std::optional<RuleActionAuthorityFacts>` for one `(author, PermissionRequest)`. It also takes the unit's
+  `SqliteWorkSession`, as the other ports do, so that #1113 reads the permission graph at the authoritative cut of the
+  unit's queue turn (1026.5 (2)). The author is the rule's captured original author (`_captures`).
 - **Fail-closed.** No port, or an empty answer, gives `authority_unavailable` at that action's position, and the
   existing core outcome applies: the rule stops there, earlier accepted actions of the rule keep their effects, the
   other selected rules continue, and the unit commits its pass as usual. The host never supplies or widens facts.
   Until the permission-graph adapter exists ([#1113](https://github.com/Kernol12/subathon-bot-ai/issues/1113), the owner
   of the production port), production composes no port, so
   every rule action refuses `authority_unavailable`.
-- **Bound request per payload** (the host's `RuleActionMapper`). Operation names are proposals that #1113 maps to
-  the permission catalog:
+- **Bound request per payload** (the host's `RuleActionMapper`). **Non-normative:** the operation, slot and unit
+  names below are proposals; the permission-catalog mapping is owned by #1113 (1026.5 (3)). No row and no fake decides
+  on these names. The two `unresolved_input` cases are the fail-closed interim, also in #1113's scope:
 
   | Payload | Operation | Resources | Quantities |
   | --- | --- | --- | --- |
@@ -173,11 +175,64 @@ editor's delegated authority. Automatic rule execution uses explicitly authorize
   | `RuleNamedEvent` | `rule.emit` | `name` = event_name | — |
   | `RuleConnectorAction` | `rule.connector` | `connection` = connection_ref, `operation` = operation_ref | — |
 
-- **The other three checks.** The sender's authority is a resource of the `rule.chat` request, so the port answers it;
-  the host's execution gate permits. The action owner checks the target and the capability when it applies the action
-  (`ActionOwner::apply`), and its refusal stops the rule at that position as `handler_refusal`; the host's target and
-  capability checks therefore pass. None of these is a second source of authority.
+- **The other three checks are owner-side facts** (1026.5 (1)). `ActionOwner` gains `execution(bound, snapshot)`,
+  `valid_target(bound)` and `capability(bound)`, and the host wires them into `RuleActionChecks` unchanged. The core
+  runs them after the author check and **before submission**, each with its own refusal
+  (`core/src/rule_actions.cpp:237–257`): execution deny → `authorization_hold` (channel `execution`), unavailable →
+  `authority_unavailable`; a false target → `invalid_target`; capability → `unsupported_capability` or
+  `capability_unavailable`. The execution gate is the independent sender or execution-subject gate, never folded into
+  the author's request. An owner that does not answer keeps the defaults of the port, which fail closed: execution
+  `unavailable`, target `false` and capability `unavailable`. The host hard-codes none of them.
 - **Rows.** The b1 chain rows run with a fake port. Every existing row's rules are authored by `author`, whom the fake
-  grants USE and GRANT for each bound request's exact tuple. Two new rows cover a denied action
-  (`authorization_hold`) and an unavailable answer (`authority_unavailable`), each stopping at its position with no
-  effect while the other rule's actions run; the unavailable row also runs with no port at all.
+  grants USE and GRANT for each bound request's exact tuple; the fake owner answers permit, true and supported. Three
+  new rows cover a denied author request (`authorization_hold`), an unavailable answer (`authority_unavailable`, also
+  with no port at all) and an owner-denied execution gate (`authorization_hold`, channel `execution`), each stopping
+  at its position with no effect while the rest runs as the contract says.
+
+### [69] revision (1026.5)
+
+Advisor [1026.5](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7344393671) ruled on the three readings of
+the first [69] text: (1) execution, target and capability are owner-side, (2) the session parameter is accepted, (3) the
+names are non-normative. The [69] text above is the revised one. Old and new:
+
+- **Port, old:**
+  > `std::optional<RuleActionAuthorityFacts>` for one `(author, PermissionRequest)` on the unit's session, at the
+  > authoritative cut of the unit's queue turn. The author is the rule's captured original author (`_captures`).
+
+  **New:**
+  > `std::optional<RuleActionAuthorityFacts>` for one `(author, PermissionRequest)`. It also takes the unit's
+  > `SqliteWorkSession`, as the other ports do, so that #1113 reads the permission graph at the authoritative cut of the
+  > unit's queue turn (1026.5 (2)). The author is the rule's captured original author (`_captures`).
+- **Bound request, old:**
+  > - **Bound request per payload** (the host's `RuleActionMapper`). Operation names are proposals that #1113 maps to
+  > the permission catalog:
+
+  **New:**
+  > - **Bound request per payload** (the host's `RuleActionMapper`). **Non-normative:** the operation, slot and unit
+  > names below are proposals; the permission-catalog mapping is owned by #1113 (1026.5 (3)). No row and no fake decides
+  > on these names. The two `unresolved_input` cases are the fail-closed interim, also in #1113's scope:
+- **The other three checks, old:**
+  > - **The other three checks.** The sender's authority is a resource of the `rule.chat` request, so the port answers it;
+  > the host's execution gate permits. The action owner checks the target and the capability when it applies the action
+  > (`ActionOwner::apply`), and its refusal stops the rule at that position as `handler_refusal`; the host's target and
+  > capability checks therefore pass. None of these is a second source of authority.
+
+  **New:**
+  > - **The other three checks are owner-side facts** (1026.5 (1)). `ActionOwner` gains `execution(bound, snapshot)`,
+  > `valid_target(bound)` and `capability(bound)`, and the host wires them into `RuleActionChecks` unchanged. The core
+  > runs them after the author check and **before submission**, each with its own refusal
+  > (`core/src/rule_actions.cpp:237–257`): execution deny → `authorization_hold` (channel `execution`), unavailable →
+  > `authority_unavailable`; a false target → `invalid_target`; capability → `unsupported_capability` or
+  > `capability_unavailable`. The execution gate is the independent sender or execution-subject gate, never folded into
+  > the author's request. An owner that does not answer keeps the defaults of the port, which fail closed: execution
+  > `unavailable`, target `false` and capability `unavailable`. The host hard-codes none of them.
+- **Rows, old:**
+  > grants USE and GRANT for each bound request's exact tuple. Two new rows cover a denied action
+  > (`authorization_hold`) and an unavailable answer (`authority_unavailable`), each stopping at its position with no
+  > effect while the other rule's actions run; the unavailable row also runs with no port at all.
+
+  **New:**
+  > grants USE and GRANT for each bound request's exact tuple; the fake owner answers permit, true and supported. Three
+  > new rows cover a denied author request (`authorization_hold`), an unavailable answer (`authority_unavailable`, also
+  > with no port at all) and an owner-denied execution gate (`authorization_hold`, channel `execution`), each stopping
+  > at its position with no effect while the rest runs as the contract says.
