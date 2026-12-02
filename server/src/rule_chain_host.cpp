@@ -1029,9 +1029,9 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             return false;
         } catch (const SqliteWorkFailure &) {
             throw; // The writer reports its own rollback (§5 step 4).
-        } catch (const std::exception &) {
-            // An owner or codec refusal is deterministic: the unit closes as a conflict
-            // instead of being retried (§5 step 2).
+        } catch (...) {
+            // An owner or codec refusal is deterministic, whatever its type: the unit closes as
+            // a conflict instead of being retried (§5 step 2, 1026.8 (4), V1026b1-4).
             refused = ChainRefusal::conflict;
             try {
                 s.rollback();
