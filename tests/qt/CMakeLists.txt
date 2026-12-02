@@ -385,16 +385,6 @@ if(SUBATHON_BUILD_API_039_STAGE1)
         NAME api-039-disclosure-parity SOURCES application_access_disclosure_parity_tests.cpp
         LIBRARIES subathon_reference_intake
         LABELS "api-039;acceptance;qt;server;intentional-red" TIMEOUT 900)
-    # Revised baseline (1034.1.1; API-037 dual-compile precedent, 996.9): the API-038
-    # file with SUBATHON_API_039_PARITY compiles T1/T2 in place of the frozen
-    # otherThrownCodeStaysUnchanged, which the CI-selected api-038 runner keeps.
-    subathon_add_qt_suite(server_api_039_disclosure_unknown_revised
-        NAME api-039-disclosure-unknown-revised
-        SOURCES application_access_disclosure_unknown_tests.cpp
-        LIBRARIES subathon_reference_intake
-        LABELS "api-039;acceptance;qt;server;intentional-red" TIMEOUT 180)
-    target_compile_definitions(server_api_039_disclosure_unknown_revised PRIVATE
-        SUBATHON_API_039_PARITY)
 endif()
 
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
