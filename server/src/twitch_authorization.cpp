@@ -1403,6 +1403,9 @@ ConnectorReport Authorization::report(GrantRole role) const {
     ConnectorReport out;
     // PR #960 §3 projection; an unreadable (C333-UNREAD (2)) or not yet read (C333-UNLOADED (2))
     // application is unknown, as is any state while the store is unavailable.
+    // I5: the projection is completed with leasing (plan row I5): the hourly validation and the
+    // expiry cutoff produce the `unverified` and ended states that account_consent reads. The
+    // installation projection is final.
     switch (s.application) {
     case ApplicationState::validated:
         out.installation = ConnectorInstallation::validated;
