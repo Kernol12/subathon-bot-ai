@@ -1583,7 +1583,10 @@ RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &
 // one rolled-back session. An open attempt offers resume and, with a roots row, end_chain (C4,
 // C24: a first unit offers only resume). Under an uncleared marker a chain with pending events
 // lists them by ordinal (C25). A pending intake whose root configuration does not resolve is
-// held with no offer (C27). nullopt when the read fails ([73]).
+// held with no offer (C27). A chain whose history does not read is its own history_unavailable
+// item ([76]): end_chain is offered when it has a roots row, since `_ends` and kind 2 closures
+// need only raw refs; a chain whose rows do not read at all offers nothing. nullopt only when
+// the listing read fails ([73]).
 std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     auto &st = *state_;
     return read_work(st.writer, [&](const SqliteWorkSession &s) {
@@ -1591,9 +1594,27 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
         const bool marker = store::uncleared_marker(s);
         for (const auto &root : store::chain_roots(s, st.installation)) {
             const chain::ChainKey key{st.installation, root};
-            const auto stored = store::read_chain(s, key);
+            std::optional<store::StoredChain> read;
+            try {
+                read = store::read_chain(s, key);
+            } catch (const SqliteWorkFailure &) {
+                throw; // The listing read itself failed.
+            } catch (const std::exception &) {
+                out.push_back({key, std::nullopt, HoldReason::history_unavailable, {}, {}, {}});
+                continue;
+            }
+            const auto &stored = *read;
             if (terminal(st.ports.milestones, s, stored))
                 continue;
+            if (stored.root && !std::holds_alternative<Selected>(select_chain(stored, st.limits))) {
+                out.push_back({key,
+                               std::nullopt,
+                               HoldReason::history_unavailable,
+                               {Offer::end_chain},
+                               {},
+                               {}});
+                continue;
+            }
             const auto attempt = open_attempt_of(stored);
             if (!stored.root) {
                 if (attempt)
