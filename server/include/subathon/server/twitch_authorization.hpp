@@ -41,7 +41,8 @@ enum class ReauthorizationReason : std::uint8_t {
 };
 // unreadable: the stored application record fails #270 loading or TWA1 decoding; the record is
 // preserved and setup and begin refuse credential_unreadable (clarification C333-UNREAD).
-enum class ApplicationState : std::uint8_t { absent, validated, unreadable };
+// unknown: no clean committed load has read the application slot yet (C333-UNLOADED).
+enum class ApplicationState : std::uint8_t { absent, validated, unreadable, unknown };
 enum class Operation : std::uint8_t { configure_application, link_grant, disconnect_grant };
 enum class RevokeResult : std::uint8_t {
     confirmed,
