@@ -256,7 +256,9 @@ enum class HoldReason {
 };
 enum class Offer { resume, end_chain, apply_reset_cancellation };
 struct HeldItem {
-    std::optional<chain::ChainKey> chain; // Absent for a first unit without a roots row.
+    // Absent for a first unit without a roots row, and for dispatch_unavailable ([78]), whose
+    // hold belongs to the owner's recovery read, not to a chain (T1026b2-W2).
+    std::optional<chain::ChainKey> chain;
     std::optional<core::ReceiptId> receipt;
     HoldReason reason;
     std::vector<Offer> offers; // In Offer declaration order.

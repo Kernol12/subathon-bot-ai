@@ -1298,6 +1298,47 @@ NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
     return {};
 }
 
+// [78] (1026.14 Q1026-WD; specification l.144): the owner's jobs still queued, read through its
+// recovery read, are dispatched once each, in the owner's committed order, keeping only jobs of
+// committed RULES-007 units (a `_units` row exists); claimed jobs are not among them. The
+// startup rebuild and the clearance both come here, never while a marker is uncleared (§6 step
+// 2, C25). An owner that cannot answer holds dispatch (listed in review()) and is asked again
+// next turn. False when the read itself fails: the host stops. A dispatch failure stops the host
+// and reaches the caller (I1026-EXC).
+bool dispatch_queued(host::HostState &st) {
+    auto jobs = read_work(st.writer, [&](const SqliteWorkSession &s) {
+        std::optional<std::vector<std::string>> out;
+        const auto listed = st.ports.actions.undispatched(s);
+        if (!listed)
+            return out;
+        out.emplace();
+        for (const auto &job : *listed)
+            if (job.chain.installation == st.installation &&
+                !s.execute(
+                      {"SELECT 1 FROM main.subathon_rule_chain_units WHERE installation_ref=? "
+                       "AND root_ref=? AND unit_ref=?",
+                       {bytes(job.chain.installation), bytes(job.chain.root), bytes(job.unit)}})
+                     .isEmpty())
+                out->push_back(job.job_ref);
+        return out;
+    });
+    if (!jobs) {
+        st.stopped = true;
+        return false;
+    }
+    if (!*jobs)
+        return true; // Held until the owner answers.
+    st.redispatch = false;
+    try {
+        for (const auto &job : **jobs)
+            st.ports.actions.dispatch(job);
+    } catch (...) {
+        st.stopped = true;
+        throw;
+    }
+    return true;
+}
+
 std::string admission_ref(core::ReceiptId receipt) {
     return "rule-chain.admission:" + std::to_string(receipt.value);
 }
@@ -1310,6 +1351,8 @@ std::string admission_ref(core::ReceiptId receipt) {
 Turn RuleChainHost::step() {
     auto &st = *state_;
     if (st.stopped || !st.started)
+        return {TurnOutcome::stopped, {}, {}};
+    if (st.redispatch && !st.marker_hold && !dispatch_queued(st))
         return {TurnOutcome::stopped, {}, {}};
     auto work = read_work(st.writer, [&](const SqliteWorkSession &s) { return next_work(st, s); });
     if (!work) {
@@ -1680,6 +1723,9 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                 out.push_back(
                     {key, std::nullopt, HoldReason::restore_marker, {}, {}, std::move(pending)});
         }
+        if (!st.ports.actions.undispatched(s)) // [78]: dispatch is held.
+            out.push_back(
+                {std::nullopt, std::nullopt, HoldReason::dispatch_unavailable, {}, {}, {}});
         for (const auto &arrival : st.ports.arrivals.pending(s)) {
             const auto first = store::read_chain(s, {st.installation, arrival.root_ref});
             if (first.root || !first.attempts.empty() ||
@@ -1872,6 +1918,8 @@ ChainRefusal RuleChainHost::clear_marker(const std::string &marker_ref, const De
     if (cleared != ChainRefusal::none)
         return cleared;
     st.marker_hold = held;
+    if (!held)
+        st.redispatch = true; // [78]: the withheld jobs dispatch once, from the recovery read.
     audit_decision(st, std::nullopt, decision);
     return ChainRefusal::none;
 }

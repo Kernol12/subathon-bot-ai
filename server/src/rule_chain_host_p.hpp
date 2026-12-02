@@ -85,6 +85,9 @@ struct HostState {
     std::optional<server::testing::WorkControlFault> unit_fault;
     bool fail_unit = false;
     bool started = false; // A completed start(); a second one is refused (R1026b1-8).
+    // [78] (1026.14): the owner's queued jobs are still to be read and dispatched once, at
+    // startup and after a clearance, while no uncleared marker holds them.
+    bool redispatch = true;
 };
 
 } // namespace subathon::server::rule_chain_state::host
