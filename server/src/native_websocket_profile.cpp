@@ -458,6 +458,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             t->requestNativeProfileWrite();
     }
     bool beginUpgrade() noexcept override {
+        Entry entry(*this); // SDK callback: the outermost frame of this connection.
         if (std::this_thread::get_id() != thread || !loop->isInLoopThread()) {
             force();
             return false;
@@ -470,6 +471,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return true;
     }
     bool bind(const Connection &c, std::function<void(unsigned)> callback) noexcept override {
+        Entry entry(*this);
         // Never touch the native buffer or elapsed state on an async advice thread.
         if (std::this_thread::get_id() != thread || !loop->isInLoopThread()) {
             force();
@@ -519,6 +521,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         }
     }
     void initial(trantor::MsgBuffer *input) noexcept override {
+        Entry entry(*this);
         if (std::this_thread::get_id() != thread || !loop->isInLoopThread()) {
             force();
             return;
@@ -562,7 +565,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         ingress_capacity = 0;
     }
     bool read(int fd) noexcept override {
-        if (terminal)
+        Entry entry(*this);
+        if (terminal || (observed && stopping)) // A latched close parses nothing more.
             return true;
         retained_fd = fd;
         if (guard())
@@ -595,7 +599,10 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             turn();
         return true;
     }
-    bool guardWrite() noexcept override { return !terminal && !guard(); }
+    bool guardWrite() noexcept override {
+        Entry entry(*this);
+        return !terminal && !guard();
+    }
     // Result of one handoff attempt (V1023-I3). `aborted` means a forced close or abort has
     // called forceClose: §C2, the caller must return at once and touch no owner, observer
     // or connection state. `blocked` means a zero-byte or partial write; nothing closed.
@@ -665,6 +672,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return output.data ? 3 : pong_size ? 1 : close_size ? 2 : 0;
     }
     void write(int fd) noexcept override {
+        Entry entry(*this); // Nested when want_write() runs it synchronously.
         if (terminal || (observed && stopping))
             return;
         retained_fd = fd; // Before guard(): an abort it causes may need this descriptor.
@@ -920,6 +928,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return {};
     }
     void send(unsigned op, const char *p, std::size_t n) noexcept override {
+        Entry entry(*this);
         if (std::this_thread::get_id() != thread || terminal || !established)
             return;
         if (op == 1 || op == 2)
@@ -938,6 +947,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         // Legacy Ping/Pong sends cannot replace a response owed to a peer Ping.
     }
     void close(unsigned short code, const std::string &reason) noexcept override {
+        Entry entry(*this);
         if (std::this_thread::get_id() != thread || terminal || !established)
             return;
         CloseDisposition result{};
@@ -1173,7 +1183,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         if (terminal || guard())
             return;
         last_turn = 0;
-        while (raw_begin < raw_end && !terminal && !error_drain) {
+        // With an observer, a latched forced close, abort or teardown ends parsing here.
+        while (raw_begin < raw_end && !terminal && !error_drain && !(observed && stopping)) {
             if (!anchor(frame_deadline, limits().frame_ms))
                 return;
             if (last_turn == limits().frames_per_turn) {
