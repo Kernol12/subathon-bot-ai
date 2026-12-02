@@ -35,8 +35,8 @@ executable compiles its own `fixture-` list (K18–K20 in [sqlite-successor-cata
   (I016A-1, PR #1030). A later successor step adds its own witness to this set in its own change.
 - **Current-head boundary kept (776.93).** The verified head must also be the version of the list's
   last entry. So a store whose head is in the set but is not current (head 25 under a v26 binary)
-  still refuses. The rest of 776.93 is unchanged: any chain row, restore marker, clearance or
-  pending intake gives `unavailable`, and the session only reads and is rolled back.
+  still refuses. The startup session only reads and is rolled back. The rest of 776.93 (any chain
+  row, restore marker, clearance or pending intake gives `unavailable`) ends with RULES-008 ([66], [67]).
 - **Fixture builds.** In a rules_007 fixture build the list ends at fixture vN (v25), and
   `verified_v26` never holds. Step 1 therefore behaves exactly as today there, and no rules_007 row changes.
 - **Comments kept in sync.** #730's implementation updates these to name the exact set and the pure
@@ -68,7 +68,7 @@ main-file digest and WAL before and after. The T730-4 rows follow the #943 E13/E
 | --- | --- | --- |
 | T730-1 | Head 26, empty chain state, advanced from v23 and reopened | `start()` returns `none`; nothing written |
 | T730-2 | Head 25, built as in D9 (776.95 pattern) | `start()` returns `unsupported_version`; nothing written |
-| T730-3 | Head 26, opened by the shipped writer that the host is bound to. An owner-thread session on that writer shows the exact witness `verified_v26` (`open()` returning `none` alone does not establish recognition; `RuleChainHost::start()` takes no session and opens its own, `rule_chain_host.cpp:92–102`). Then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed; then `start()` is called on that host | `start()` returns `unavailable` (776.93); the chain, marker, receipt and operation row counts are unchanged |
+| T730-3 | Head 26, opened by the shipped writer that the host is bound to. An owner-thread session on that writer shows the exact witness `verified_v26` (`open()` returning `none` alone does not establish recognition; `RuleChainHost::start()` takes no session and opens its own, `rule_chain_host.cpp:92–102`). Then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed; then `start()` is called on that host | `start()` returns `none` ([66], [67]); the chain, marker, clearance, receipt and operation row counts are unchanged |
 | T730-4a | Head 23, populated; `advance()` with the testing-friend port | `none`; report `applied` 3; history gains exactly rows 24, 25 and 26; reopened head 26; then `start()` returns `none` |
 | T730-4b | Head 24, built (776.95) | `none`; `applied` 2; history gains rows 25 and 26; reopened head 26; then `start()` returns `none` |
 | T730-4c | Head 25, built (D9) | `none`; `applied` 1; history gains row 26; reopened head 26; then `start()` returns `none` |
@@ -100,3 +100,25 @@ state) and, under part (a)'s interim 776.93 boundary, when chain state is presen
   recovers the writer. The host itself writes nothing on this path. Writes that a misbehaving port committed
   before the refusal are outside the host's control and stay durable (C776A-1).
 - Step 1's `unsupported_version` is unchanged and stays distinct from `unavailable`.
+
+## [67] — [65] text after RULES-008 (I1026-PINS)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), Tier A, implementation stage. Advisor
+decisions [1026.1](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7325223710) point 2 and
+[1026.3](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7343756208). A text sync of [65] to [66]: §6
+step 1 and `advance()` are unchanged.
+
+- **[65], "Current-head boundary kept", old:**
+  > The rest of 776.93 is unchanged: any chain row, restore marker, clearance or pending intake gives
+  > `unavailable`, and the session only reads and is rolled back.
+
+  **New:**
+  > The startup session only reads and is rolled back. The rest of 776.93 (any chain row, restore marker,
+  > clearance or pending intake gives `unavailable`) ends with RULES-008 ([66], [67]).
+- **[65], T730-3 row, expected cell, old:** "`start()` returns `unavailable` (776.93); the chain, marker, receipt
+  and operation row counts are unchanged". **New:** "`start()` returns `none` ([66], [67]); the chain, marker,
+  clearance, receipt and operation row counts are unchanged". The seeded chain is terminal under §6 step 3 from its
+  rows alone, as in the chain target's `a776StartRecoversTerminalChainAndClearedMarker`. The row's input cell is
+  unchanged. The same correction of the fixes file's T730-3 row is
+  [F20](credential-removal-repin-v26-fixes.md). T730-3's credited green belongs to #730's v26 implementation, which
+  adds `verified_v26` to step 1 (1026.3 Q5).
