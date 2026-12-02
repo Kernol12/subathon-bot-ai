@@ -735,7 +735,8 @@ bool open_stored(host::HostState &st, const store::StoredChain &stored) {
                     false,
                     false,
                     {},
-                    {}};
+                    {},
+                    std::nullopt};
     st.chains.insert_or_assign(stored.key.root, std::move(entry));
     return true;
 }
@@ -1436,9 +1437,9 @@ Turn RuleChainHost::step() {
             st.conflicted_receipts.insert_or_assign(arrival.receipt.value, StopCause::conflict);
         return {TurnOutcome::held, key, arrival.root_ref};
     }
-    OpenChain oc{key, root,  captures, std::move(std::get<chain::OpenedChain>(opened).chain),
-                 1,   false, false,    false,
-                 {},  {}};
+    OpenChain oc{key, root,  captures,    std::move(std::get<chain::OpenedChain>(opened).chain),
+                 1,   false, false,       false,
+                 {},  {},    std::nullopt};
     auto turn = run_unit(st, oc, chain::UnitPurpose::event_pass, binding, &first, {});
     if (turn.outcome == TurnOutcome::committed)
         st.chains.emplace(arrival.root_ref, std::move(oc));
