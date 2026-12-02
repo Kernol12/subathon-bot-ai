@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR2b: grant authorization callbacks (PR #960 ex. 8-19 with 17a-d, ex. 42; state §7
 // l.237-282, §3 l.83-143; PR §4 callback mapping), the #333 I0 rows for C333-UNREAD (3) and
-// C333-DUP, and the I4 row R333I3-7. Intended red until the implementation.
+// C333-DUP, and the I4 rows R333I3-7 and C333-EMPTY. Intended red until the implementation.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -446,6 +446,50 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::uncertain);
         QCOMPARE(h.http.count(Endpoint::revoke), 0); // §3 l.139-141: no revoke after load_failed
         QCOMPARE(h.audit.facts.size(), 0u);
+    }
+
+    // C333-EMPTY (i) (advisor 333.47; ex. 7, 333.16): a bot with no registered scope receives a
+    // callback with `scope=` present and empty. An empty `scope` is accepted at step 2 with no
+    // effect, so the link completes as in ex. 8.
+    void EMP01_empty_scope_link_completes() {
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::bot);
+        link_ok(h, "u-200", "[]", "botty");
+        auto out = cb(h, state, "code=c-1&scope=");
+        auto *g = std::get_if<GrantHealth>(&out);
+        QVERIFY(g);
+        QCOMPARE(g->state, GrantState::healthy);
+        QCOMPARE(g->user_id, std::optional<std::string>("u-200"));
+        QCOMPARE(h.http.count(Endpoint::token), 1);
+    }
+
+    // C333-EMPTY (ii): an empty `code` with a live `state` is invalid_input at step 2, before the
+    // state lookup: nothing consumed, nothing exchanged. The same attempt then completes.
+    void EMP02_empty_code_refused_attempt_kept() {
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(refused_with(cb(h, state, "code="), Refusal::invalid_input));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+        auto out = cb(h, state); // the attempt was not consumed
+        auto *g = std::get_if<GrantHealth>(&out);
+        QVERIFY(g);
+        QCOMPARE(g->state, GrantState::healthy);
+    }
+
+    // C333-EMPTY (iii): an empty `state` is invalid_input at step 2 (not unknown_state), with no
+    // exchange; the pending attempt is untouched and still completes.
+    void EMP03_empty_state_refused() {
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(refused_with(h.auth->complete_callback({"code=c-1&state="}), Refusal::invalid_input));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QVERIFY(std::holds_alternative<GrantHealth>(cb(h, state)));
     }
 };
 
