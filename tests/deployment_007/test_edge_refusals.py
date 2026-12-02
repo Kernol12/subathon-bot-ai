@@ -14,8 +14,9 @@ AUTH = b'Authorization: ' + BEARER
 REFUSED = (400, True, 0, [])
 # The explicit refusal route (ST l.202-204, see EdgeCase.route_refusal): 400, close, zero
 # dispatch, EMPTY body and nothing after it (T592-16/-18), no interim 1xx, the fixed
-# `Cache-Control: no-store`, no CORS field and no echoed target or credential.
-ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [])
+# `Cache-Control: no-store`, no CORS field, no echoed target or credential, and no
+# response field carrying the row's own distinctive input or request version (T592-21).
+ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [], [])
 
 
 def fixed(response):
@@ -37,11 +38,11 @@ class ConnectionNominations(EdgeCase):
 
     def test_c01_valid_then_nominating_occurrence(self):  # ST l.221-222; AI l.419
         data = request(AUTH, b'Connection: keep-alive', b'cOnNeCtIoN: cOoKiE')
-        self.assertEqual(self.route_refusal(data), ROUTE_REFUSED)
+        self.assertEqual(self.route_refusal(data, b'cOoKiE'), ROUTE_REFUSED)
 
     def test_c02_security_list(self):  # ST l.591
-        data = request(AUTH, b'Connection: Authorization, Origin, X-Subathon-CSRF')
-        self.assertEqual(self.route_refusal(data), ROUTE_REFUSED)
+        value = b'Authorization, Origin, X-Subathon-CSRF'
+        self.assertEqual(self.route_refusal(request(AUTH, b'Connection: ' + value), value), ROUTE_REFUSED)
 
     def test_c03_c12_each_nominated_name(self):  # ST l.170, l.591
         for name in (b'Cookie', b'Authorization', b'Origin', b'X-Subathon-CSRF', b'Host',
@@ -49,13 +50,13 @@ class ConnectionNominations(EdgeCase):
                      b'X-Forwarded-Proto'):
             with self.subTest(nominated=name):
                 self.edge.observer.reset()
-                self.assertEqual(self.route_refusal(request(AUTH, b'Connection: ' + name)), ROUTE_REFUSED)
+                self.assertEqual(self.route_refusal(request(AUTH, b'Connection: ' + name), name), ROUTE_REFUSED)
 
     def test_c13_outside_list_grammar(self):  # ST l.217 anchored expression
         for value in (b'close, upgrade', b'keep-alive,'):
             with self.subTest(connection=value):
                 self.edge.observer.reset()
-                self.assertEqual(self.route_refusal(request(AUTH, b'Connection: ' + value)), ROUTE_REFUSED)
+                self.assertEqual(self.route_refusal(request(AUTH, b'Connection: ' + value), value), ROUTE_REFUSED)
 
 
 class Framing(EdgeCase):
@@ -85,7 +86,7 @@ class Framing(EdgeCase):
             with self.subTest(fields=fields):
                 self.edge.observer.reset()
                 data = request(AUTH, *fields, method=b'POST', body=b'0\r\n\r\n')
-                self.assertEqual(self.route_refusal(data), ROUTE_REFUSED)
+                self.assertEqual(self.route_refusal(data, b'chunked'), ROUTE_REFUSED)
 
     def test_f05_unsupported_coding(self):  # ST l.205 Go may emit fixed 501; AI l.408
         data = request(AUTH, b'Transfer-Encoding: gzip, chunked', method=b'POST', body=b'0\r\n\r\n')
@@ -95,10 +96,10 @@ class Framing(EdgeCase):
     def test_f06_hop_fields_even_empty(self):  # ST l.173, l.199-204
         for name, value in ((b'Upgrade', b'websocket'), (b'Trailer', b'X-Late'), (b'TE', b'trailers'),
                             (b'Proxy-Connection', b'keep-alive')):
-            for line in (name + b': ' + value, name + b':'):
+            for line, sent in ((name + b': ' + value, (value,)), (name + b':', ())):
                 with self.subTest(field=line):
                     self.edge.observer.reset()
-                    self.assertEqual(self.route_refusal(request(AUTH, line)), ROUTE_REFUSED)
+                    self.assertEqual(self.route_refusal(request(AUTH, line), *sent), ROUTE_REFUSED)
 
     def test_f07_unsupported_expect(self):  # ST l.173, l.205-209, l.594: Go 417/close, no echo
         response = self.edge.send(request(AUTH, b'Expect: synthetic-secret'))
@@ -107,11 +108,11 @@ class Framing(EdgeCase):
                          ((b'417', []), True, 0, []))
 
     def test_f08_expect_reaching_caddy(self):  # ST l.594 "explicit 400 refusal"
-        for line in (b'Expect:', b'Expect: 100-continue'):
+        for line, sent in ((b'Expect:', ()), (b'Expect: 100-continue', (b'100-continue',))):
             with self.subTest(field=line):
                 self.edge.observer.reset()
                 # The route tuple includes the interim list: no `100 Continue` (l.173).
-                self.assertEqual(self.route_refusal(request(AUTH, line)), ROUTE_REFUSED)
+                self.assertEqual(self.route_refusal(request(AUTH, line), *sent), ROUTE_REFUSED)
 
     def test_f09_http_3_0_request_line(self):  # ST l.205-209, l.595: Go 505/close, no echo
         response = self.edge.send(request(AUTH, version=b'HTTP/3.0'))

@@ -63,8 +63,10 @@ def expected(*pairs):
 
 def projection(dispatch):
     """method + target + 12 + H, with H = 2 + sum(name + value + 4) (ST l.135-136)."""
-    head = 2 + sum(len(name) + len(value) + 4 for name, value in dispatch.fields)
-    return len(dispatch.method) + len(dispatch.target) + 12 + head
+    # None parts (a colonless line, a head-less marker) count as empty, so a malformed
+    # forward fails the row's comparison instead of raising (round 4).
+    head = 2 + sum(len(name) + len(value or b'') + 4 for name, value in dispatch.fields)
+    return len(dispatch.method or b'') + len(dispatch.target or b'') + 12 + head
 
 
 class Dispatch:
@@ -216,8 +218,16 @@ class Response:
 
 def _parse_head(head):
     line, *rows = head.split(b'\r\n')
-    status = int(line.split(b' ')[1])
+    parts = line.split(b' ')
+    status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else -1  # -1: unparsable
     return status, _fields(rows)
+
+
+def _length(fields):
+    """Response Content-Length as an int; absent, colonless or non-decimal counts as 0, so
+    any bytes land in `trailing` and fail the row instead of raising (round 4)."""
+    value = (by_name(fields).get(b'content-length') or [b'0'])[0]
+    return int(value) if value and value.isdigit() else 0
 
 
 class Edge:
@@ -394,7 +404,7 @@ def read_response(peer):
                 start = len(raw) - len(rest)
                 continue
             status, fields = code, parsed
-        length = int(by_name(fields).get(b'content-length', [b'0'])[0])
+        length = _length(fields)
         while len(rest) < length:
             chunk = more()
             if not chunk:
@@ -447,13 +457,19 @@ class EdgeCase(unittest.TestCase):
         response = self.edge.send(data, **kwargs)
         return response.status, response.closed, len(self.edge.observer.dispatches()), cors(response)
 
-    def route_refusal(self, data, **kwargs):
+    def route_refusal(self, data, *inputs, **kwargs):
         """The explicit refusal route (ST l.202-204): "static_response … close=true, empty
         body and fixed no-store headers; no request placeholder in responses". Returns
         (status, closed, dispatches, body and trailing bytes, interim 1xx, Cache-Control
-        values, Access-Control-* names, echoed request target or credential)."""
+        values, Access-Control-* names, echoed request target or credential, response
+        fields echoing this row's own `inputs` or its request version; T592-21)."""
         response = self.edge.send(data, **kwargs)
         echoed = [value for value in (data.split(b' ', 2)[1], Z) if forms(response.raw, value)]
+        own = (*inputs, data.split(b'\r\n', 1)[0].split(b'\n', 1)[0].rsplit(b' ', 1)[-1])
+        # Exact bytes as the row sends them. A field echoes an input that occurs in its value,
+        # or in its name without being the whole name (a row may nominate `Content-Length`).
+        fields = [(name, value) for name, value in response.fields for item in own
+                  if item in (value or b'') or (item in name and name.lower() != item.lower())]
         return (response.status, response.closed, len(self.edge.observer.dispatches()),
                 response.body + response.trailing, response.interim,
-                by_name(response.fields).get(b'cache-control'), cors(response), echoed)
+                by_name(response.fields).get(b'cache-control'), cors(response), echoed, fields)

@@ -13,7 +13,7 @@ from edge_harness import ADDRESS, BEARER, TARGET, EdgeCase, cors, expected, requ
 AUTH = b'Authorization: ' + BEARER
 REFUSED = (400, True, 0, [])  # Go parser 400: status, close, zero dispatch, no CORS (AI l.413)
 # ST l.202-204 refusal route (EdgeCase.route_refusal): empty body, no 1xx, no-store, no CORS, no echo.
-ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [])
+ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [], [])
 
 
 def pad(total):
@@ -89,10 +89,10 @@ class Budgets(EdgeCase):
 class Authority(EdgeCase):
     def test_u1_absolute_form(self):  # ST l.226-229
         data = request(AUTH, target=b'https://timer.example' + TARGET)
-        self.assertEqual(self.route_refusal(data), ROUTE_REFUSED)
+        self.assertEqual(self.route_refusal(data, b'https://timer.example'), ROUTE_REFUSED)
 
     def test_u2_literal_fragment(self):  # ST l.228-229
-        self.assertEqual(self.route_refusal(request(AUTH, target=TARGET + b'#frag')), ROUTE_REFUSED)
+        self.assertEqual(self.route_refusal(request(AUTH, target=TARGET + b'#frag'), b'#frag'), ROUTE_REFUSED)
 
     def test_u3_wrong_authority(self):  # ST l.174, l.232-234; AI l.410 (I13)
         # The first three parse as hosts, so the refusal route answers (empty body). The
@@ -103,7 +103,7 @@ class Authority(EdgeCase):
             with self.subTest(host=host):
                 self.edge.observer.reset()
                 if route:
-                    self.assertEqual(self.route_refusal(with_host(host, AUTH)), ROUTE_REFUSED)
+                    self.assertEqual(self.route_refusal(with_host(host, AUTH), host), ROUTE_REFUSED)
                 else:
                     self.assertEqual(self.refusal(with_host(host, AUTH)), REFUSED)
 
@@ -112,7 +112,7 @@ class Authority(EdgeCase):
 
     def test_u5_canonical_case_and_port(self):  # ST l.113-116, l.174; G7 per 592.2
         status, dispatches = self.forward(with_host(b'TIMER.EXAMPLE:443', AUTH))
-        self.assertEqual((status, [d[b'host'] for d in dispatches]), (200, [[b'TIMER.EXAMPLE:443']]))
+        self.assertEqual((status, [d.get(b'host') for d in dispatches]), (200, [[b'TIMER.EXAMPLE:443']]))
 
     def test_u6_sni_mismatch(self):  # AI l.260; G7 per 592.3 point 4: refused handshake only
         context = self.edge.context()
@@ -135,7 +135,7 @@ class Authority(EdgeCase):
 
     def test_u8_configured_peer_both_ends(self):  # ST l.269-272; AI l.264-270; Q8, 588.11
         self.edge.send(request(AUTH))
-        peers = [d.peer[1] for d in self.edge.observer.dispatches()]
+        peers = [d.peer[1] if d.peer else None for d in self.edge.observer.dispatches()]
         upstream = self.edge.observer.port
         edge, own = tcp_sockets(self.edge.caddy.pid, '01'), tcp_sockets(os.getpid(), '01')
         self.assertEqual([((p, upstream) in edge, (upstream, p) in own) for p in peers], [(True, True)])
@@ -150,7 +150,8 @@ class FieldSyntax(EdgeCase):
             with self.subTest(byte=byte):
                 self.edge.observer.reset()
                 self.edge.send(request(AUTH, b'X-Note: a' + byte + b'b'))
-                carried = [v for d in self.edge.observer.dispatches() for _, v in d.fields if byte in v]
+                carried = [(n, v) for d in self.edge.observer.dispatches() for n, v in d.fields
+                           if byte in n or byte in (v or b'')]  # a colonless line keeps its bytes in n
                 self.assertEqual(carried, [])
 
 
