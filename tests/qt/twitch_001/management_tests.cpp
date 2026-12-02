@@ -87,10 +87,10 @@ class TwitchManagement : public QObject {
         const auto requests = h.http.seen.size();
         probe(h);
         QVERIFY(std::holds_alternative<ApplicationGuidance>(change(h, "cid-A", "sec-2")));
-        QCOMPARE(h.http.seen.size() - requests, 2u); // only the probe's two calls (§4 l.176)
+        QCOMPARE(h.http.seen.size() - requests, 2u); // only the probe's two calls (§4 l.177)
         const auto validated = first(h, from, "http:validate"), unit = first(h, from, "stage");
         QVERIFY(unit < h.events.size());
-        int ended_between = 0; // §4 l.169: after the probe and before the write
+        int ended_between = 0; // §4 l.170: after the probe and before the write
         for (auto i = validated; i < unit; ++i)
             ended_between += h.events[i] == "ended";
         QCOMPARE(ended_between, 2);
@@ -192,7 +192,7 @@ class TwitchManagement : public QObject {
                 QVERIFY(reloads_after(f, unit, Slot::broadcaster)); // V1087-3
             }
             const auto marked = f.store.staged.size();
-            settle(f); // §3 l.127: an ended, unsent `02` refreshes for g + 1 under cid-A
+            settle(f); // §3 l.128: an ended, unsent `02` refreshes for g + 1 under cid-A
             QVERIFY(f.store.staged.size() > marked);
             QVERIFY(same_grant(f.store.staged[marked].writes.at(0).second,
                                {1, 4, 0, 1, "cid-A", "u-100", "caster", "at-0", "rt-0", 0, {}}));
@@ -359,7 +359,7 @@ class TwitchManagement : public QObject {
         h.make().start();
         settle(h);
         if (variant ==
-            0) { // §3 l.135-136, §5 l.194: the landed `02`@1 is validated, never replayed
+            0) { // §3 l.136-137, §5 l.194: the landed `02`@1 is validated, never replayed
             QCOMPARE(h.http.count(Endpoint::token), 1);
             bool validated = false;
             for (auto i = requests; i < h.http.seen.size(); ++i)

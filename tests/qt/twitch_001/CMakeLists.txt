@@ -23,3 +23,5 @@ twitch_001_suite(server_twitch_001_management twitch-001.management management_t
     LABELS intentional-red)
 # PR3a: leasing and grant refresh.
 twitch_001_suite(server_twitch_001_refresh twitch-001.refresh refresh_tests.cpp LABELS intentional-red)
+# PR3b: validation, health, disconnect and store failures.
+twitch_001_suite(server_twitch_001_health twitch-001.health health_tests.cpp LABELS intentional-red)

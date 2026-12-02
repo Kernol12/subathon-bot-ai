@@ -90,4 +90,78 @@ inline bool form_value_is(const Params &form, std::string_view token) {
             return true;
     return false;
 }
+// Refresh helpers (moved from refresh_tests.cpp; PR3b adds the optional slot and role).
+// The bot grant used by the refresh rows: `02`@1 with chat:read (D3 validate returns it as stored).
+inline const GrantFields bot_g1{2,       2,      0,      1, "cid-A",      "u-200",
+                                "botty", "at-0", "rt-0", 0, {"chat:read"}};
+inline const ScopeSet chat{{"chat:read"}};
+inline GrantFields with(GrantFields g, unsigned state, unsigned reason, std::uint64_t generation,
+                        std::string access, std::string refresh) {
+    g.state = state, g.reason = reason, g.generation = generation;
+    g.access = std::move(access), g.refresh = std::move(refresh);
+    if (state != 2 && state != 4)
+        g.scopes.clear();
+    return g;
+}
+// A healthy bot whose confirmed expiry is 400 s after start (§1 l.34-35); the clock then moves
+// 200 s, inside the 300000 ms margin (§5 l.208) and well short of an hourly validation.
+inline void near_margin(Harness &h, const GrantFields &g = bot_g1, Slot slot = Slot::bot) {
+    h.start_healthy(slot, g, "400");
+    ready(h);
+    settle(h);
+    *h.clock.utc += 200000;
+    *h.clock.elapsed += 200000;
+}
+// Refresh 200 with a new pair, and a validation of the new access token as the stored grant.
+inline void refresh_ok(Harness &h, const std::string &access, const std::string &refresh,
+                       std::string_view expires_in = "5011271") {
+    h.http.reply(
+        Endpoint::token, 200,
+        json({{"access_token", "\"" + access + "\""}, {"refresh_token", "\"" + refresh + "\""}}));
+    h.http.validate_by_token[access] = HttpResponse{200,
+                                                    {},
+                                                    json({{"client_id", "\"cid-A\""},
+                                                          {"login", "\"botty\""},
+                                                          {"scopes", "[\"chat:read\"]"},
+                                                          {"user_id", "\"u-200\""},
+                                                          {"expires_in", expires_in}})};
+}
+// Refresh requests (token endpoint) whose decoded form carries `token` and `cid-A` whole.
+inline int refresh_sends(const Harness &h, std::string_view token) {
+    int n = 0;
+    for (const auto &s : h.http.seen)
+        n += s.endpoint == Endpoint::token && form_value_is(s.form, token) &&
+             form_value_is(s.form, "cid-A");
+    return n;
+}
+// Runs maintain turns until `done` holds (at most 6 turns; the turn count is not asserted).
+inline void turns_until(Harness &h, const std::function<bool()> &done) {
+    for (int i = 0; i < 6 && !done(); ++i)
+        h.auth->maintain();
+}
+inline bool ended(const Harness &h, std::uint64_t g, GrantRole role = GrantRole::bot) {
+    return std::ranges::find(h.observer.ended_calls, std::pair{role, g}) !=
+           h.observer.ended_calls.end();
+}
+// Validate requests after request index `from` whose credential is exactly `token`.
+inline int validations_of(const Harness &h, std::size_t from, std::string_view token) {
+    int n = 0;
+    for (auto i = from; i < h.http.seen.size(); ++i)
+        for (const auto &[name, value] : h.http.seen[i].request.headers)
+            n += h.http.seen[i].endpoint == Endpoint::validate && credential_token(value) == token;
+    return n;
+}
+// Index in http.seen of the first request to `e` (seen.size() when none).
+inline std::size_t first_request(const Harness &h, Endpoint e) {
+    for (std::size_t i = 0; i < h.http.seen.size(); ++i)
+        if (h.http.seen[i].endpoint == e)
+            return i;
+    return h.http.seen.size();
+}
+inline std::size_t nth_stage_event(const Harness &h, std::size_t k) {
+    for (std::size_t i = 0, seen = 0; i < h.events.size(); ++i)
+        if (h.events[i] == "stage" && seen++ == k)
+            return i;
+    return h.events.size();
+}
 } // namespace twitch_test
