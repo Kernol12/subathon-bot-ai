@@ -19,15 +19,15 @@ class Positive(EdgeCase):
         data = request(AUTH)
         self.assertEqual(len(data), 149)
         status, dispatches = self.forward(data)
-        self.assertEqual((status, dispatches, projection(self.edge.observer.records[0])),
-                         (OK, [expected((b'Authorization', BEARER))], 252))
+        self.assertEqual((status, dispatches, [projection(r) for r in self.edge.observer.records]),
+                         (OK, [expected((b'Authorization', BEARER))], [252]))
 
     def test_p2_browser179(self):  # same; B179 control of SESSION-010
         data = request(ACCOUNT, MARKER)
         self.assertEqual(len(data), 179)
         status, dispatches = self.forward(data)
-        self.assertEqual((status, dispatches, projection(self.edge.observer.records[0])),
-                         (OK, [expected((b'Cookie', COOKIE), (b'X-Subathon-CSRF', b'1'))], 282))
+        self.assertEqual((status, dispatches, [projection(r) for r in self.edge.observer.records]),
+                         (OK, [expected((b'Cookie', COOKIE), (b'X-Subathon-CSRF', b'1'))], [282]))
 
     def test_p3_connection_allowlist(self):  # ST l.170, l.217, l.591 valid controls
         for value in (b'keep-alive', b'close', b'', b'Close ,\tkeep-alive'):
@@ -40,13 +40,13 @@ class Positive(EdgeCase):
         data = request(AUTH, b'X-Pad: ' + b' ' * 3938 + b'a')
         self.assertEqual(len(data), 4097)
         status, dispatches = self.forward(data)
-        self.assertEqual((status, dispatches, projection(self.edge.observer.records[0])),
-                         (OK, [expected((b'Authorization', BEARER), (b'X-Pad', b'a'))], 262))
+        self.assertEqual((status, dispatches, [projection(r) for r in self.edge.observer.records]),
+                         (OK, [expected((b'Authorization', BEARER), (b'X-Pad', b'a'))], [262]))
 
     def test_p5_padding_intact(self):  # AI l.407: 3836 bytes give app 4097, edge forwards
         status, dispatches = self.forward(request(AUTH, b'X-Pad: ' + b'a' * 3836))
-        self.assertEqual((status, dispatches, projection(self.edge.observer.records[0])),
-                         (OK, [expected((b'Authorization', BEARER), (b'X-Pad', b'a' * 3836))], 4097))
+        self.assertEqual((status, dispatches, [projection(r) for r in self.edge.observer.records]),
+                         (OK, [expected((b'Authorization', BEARER), (b'X-Pad', b'a' * 3836))], [4097]))
 
     def test_p6_empty_query_preserved(self):  # ST l.174 "Preserve escaped path and empty ?"
         self.edge.send(request(AUTH, target=TARGET + b'?'))

@@ -466,10 +466,12 @@ class EdgeCase(unittest.TestCase):
         response = self.edge.send(data, **kwargs)
         echoed = [value for value in (data.split(b' ', 2)[1], Z) if forms(response.raw, value)]
         own = (*inputs, data.split(b'\r\n', 1)[0].split(b'\n', 1)[0].rsplit(b' ', 1)[-1])
-        # Exact bytes as the row sends them. A field echoes an input that occurs in its value,
-        # or in its name without being the whole name (a row may nominate `Content-Length`).
+        # Values: exact bytes as the row sends them (Go keeps value case). Names: a
+        # case-insensitive substring, since Go canonicalizes emitted names; the only
+        # exemption is the response's own `Content-Length` (C08 nominates it). T592-25.
         fields = [(name, value) for name, value in response.fields for item in own
-                  if item in (value or b'') or (item in name and name.lower() != item.lower())]
+                  if item in (value or b'') or
+                  (item.lower() in name.lower() and name.lower() != b'content-length')]
         return (response.status, response.closed, len(self.edge.observer.dispatches()),
                 response.body + response.trailing, response.interim,
                 by_name(response.fields).get(b'cache-control'), cors(response), echoed, fields)
