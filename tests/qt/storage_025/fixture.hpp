@@ -5,13 +5,16 @@
 // typed outcome capture. Expected outcomes come from the PR #940 contract tables.
 #include "../support/sqlite_intake_fixture.hpp"
 #include "../support/sqlite_typed_work_fixture.hpp"
+#include "sqlite_guard_observation.hpp"
 #include <QCryptographicHash>
 #include <QFile>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <functional>
 #include <memory>
 #include <subathon/server/sqlite_application_bundle.hpp>
 #include <subathon/server/sqlite_application_holds.hpp>
+#include <subathon/server/sqlite_application_plans.hpp>
 #include <subathon/server/sqlite_retained_context.hpp>
 
 namespace storage_025 {
@@ -31,6 +34,7 @@ inline Caught of(SqliteReceiptStorageReason e) { return {"SqliteReceiptStorageFa
 inline Caught of(SqliteBundleStorageReason e) { return {"SqliteBundleStorageFailure", int(e)}; }
 inline Caught of(SqliteHoldStorageReason e) { return {"SqliteHoldStorageFailure", int(e)}; }
 inline Caught of(WorkError e) { return {"SqliteWorkFailure", int(e)}; }
+inline Caught of(SqlitePlanInputError e) { return {"SqlitePlanInputFailure", int(e)}; }
 
 struct Outcome {
     Caught caught;
@@ -59,6 +63,9 @@ inline Outcome attempt(SqliteWriter &writer, std::function<void(SqliteWorkContex
                 record(of(e.reason()));
                 throw;
             } catch (const SqliteWorkFailure &e) {
+                record(of(e.error()));
+                throw;
+            } catch (const SqlitePlanInputFailure &e) {
                 record(of(e.error()));
                 throw;
             } catch (const std::exception &e) {
@@ -132,4 +139,36 @@ inline StorageLimits allowance(qsizetype result_value_bytes) {
     limits.result_value_bytes = result_value_bytes;
     return limits;
 }
+// Observed guarded statements; the stub hook observes nothing (red today).
+struct Observed {
+    QList<detail::ObservedGuardedStatement> statements;
+    Observed() {
+        detail::GuardObservationAccess::observe(
+            [this](const detail::ObservedGuardedStatement &s) { statements.append(s); });
+    }
+    ~Observed() { detail::GuardObservationAccess::observe({}); }
+    // True when the SQL holds the C3 predicate `length(<column>)<=<N>` (or the `bytes`
+    // spelling `octet_length(<column>)<=<N>`) whose whole token after `<=`, up to the
+    // predicate delimiter (`)`, or THEN/END after whitespace), is exactly N in decimal.
+    // So 40910, 4091e1, 4091.0, 0x0FFB and `4091 OR 1` never match 4091.
+    static bool literal(const QString &sql, const QString &column, qsizetype bound) {
+        const QRegularExpression predicate(
+            QString("length\\(%1\\)<=([^\\s),]*)(?=\\)|\\s+(?:THEN|END)\\b)")
+                .arg(QRegularExpression::escape(column)));
+        for (auto it = predicate.globalMatch(sql); it.hasNext();)
+            if (it.next().captured(1) == QString::number(bound))
+                return true;
+        return false;
+    }
+    // An entry for this column with this kind and SQL literal, spelled as C3 does.
+    bool has(const QString &column, detail::GuardKind kind, qsizetype bound) const {
+        for (const auto &s : statements)
+            for (const auto &e : s.entries)
+                if (e.column == column && e.kind == kind && e.bound == bound &&
+                    literal(s.sql, column, bound))
+                    return true;
+        return false;
+    }
+};
+
 } // namespace storage_025

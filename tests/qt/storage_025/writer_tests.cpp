@@ -121,37 +121,6 @@ bool ok(const Outcome &o) {
 constexpr qsizetype hold_active_allowance = 31; // count triple: 8 + (8 + 7) + 8
 constexpr qsizetype managed_retry_allowance = 2366;
 
-// Observed guarded statements; the stub hook observes nothing (red today).
-struct Observed {
-    QList<d::ObservedGuardedStatement> statements;
-    Observed() {
-        d::GuardObservationAccess::observe(
-            [this](const d::ObservedGuardedStatement &s) { statements.append(s); });
-    }
-    ~Observed() { d::GuardObservationAccess::observe({}); }
-    // True when the SQL holds the C3 predicate `length(<column>)<=<N>` (or the `bytes`
-    // spelling `octet_length(<column>)<=<N>`) whose whole token after `<=`, up to the
-    // predicate delimiter (`)`, or THEN/END after whitespace), is exactly N in decimal.
-    // So 40910, 4091e1, 4091.0, 0x0FFB and `4091 OR 1` never match 4091.
-    static bool literal(const QString &sql, const QString &column, qsizetype bound) {
-        const QRegularExpression predicate(
-            QString("length\\(%1\\)<=([^\\s),]*)(?=\\)|\\s+(?:THEN|END)\\b)")
-                .arg(QRegularExpression::escape(column)));
-        for (auto it = predicate.globalMatch(sql); it.hasNext();)
-            if (it.next().captured(1) == QString::number(bound))
-                return true;
-        return false;
-    }
-    // An entry for this column with this kind and SQL literal, spelled as C3 does.
-    bool has(const QString &column, d::GuardKind kind, qsizetype bound) const {
-        for (const auto &s : statements)
-            for (const auto &e : s.entries)
-                if (e.column == column && e.kind == kind && e.bound == bound &&
-                    literal(s.sql, column, bound))
-                    return true;
-        return false;
-    }
-};
 } // namespace
 
 #define EXPECT(o, expected)                                                                        \
