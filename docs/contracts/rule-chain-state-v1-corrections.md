@@ -446,3 +446,12 @@ A decision or an owner's row (`resume`, `end_chains`, `record_marker`, `clear_ma
 - `writer_unavailable` (a terminal writer): the host stops every chain turn until a restart and answers `unavailable`;
 - `busy` (a healthy writer, no replay): `unavailable` without the stop; nothing was written, and the caller may try again;
 - any other `not_started` (an exception before BEGIN, no transaction): nothing was written, so `conflict` (1026.8 (4)).
+
+## [83] — `resume` acts only on a current offer (T1026b2-F11)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Source: the coordinator's
+decision on T1026b2-F11 (Codex verification finding V1026b2-1), for this case. It settles the reading of [79]: an item
+"matches a held one" as `review()` lists it now.
+
+- `resume` acts only on an item that `review()` would list now with `Offer::resume`. Otherwise it answers
+  `not_offered` and writes nothing; a chain that `load()` refuses ([81]) offers no Resume.
