@@ -525,7 +525,7 @@ struct ChainCases {
     void c1026zqTypedGroupUnavailableChainIsListed();
     void c1026zrRepeatedEndKeyIsNotOffered();
     void c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer();
-    void c1026ztPendingEventChainDoesNotAskTheGroupOwner();
+    void c1026ztPendingEventChainHeldByGroupOwnerIsListed();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -917,8 +917,8 @@ class RulesChainRecovery : public QObject, GuardedCases {
     void c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer() {
         guard(&ChainCases::c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer);
     }
-    void c1026ztPendingEventChainDoesNotAskTheGroupOwner() {
-        guard(&ChainCases::c1026ztPendingEventChainDoesNotAskTheGroupOwner);
+    void c1026ztPendingEventChainHeldByGroupOwnerIsListed() {
+        guard(&ChainCases::c1026ztPendingEventChainHeldByGroupOwnerIsListed);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2271,32 +2271,35 @@ void ChainCases::c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer() {
     s.milestones.staged_unavailable = false;
     QCOMPARE(listed(), std::size_t{0});
 }
-// V1026b2-11 (Codex fix round 5; §6 step 3, [84], 1026.24, 1026.27): a chain with a pending event
-// is non-terminal by that event alone, so its terminality never depends on the group owner.
-// R's first unit committed and staged O1-R, and E1 (its child) has no pass yet; R has no open
-// attempt, stop or marker. With staged() armed to answer nullopt, review() lists no item for R
-// (in particular no groups_unavailable), ending R records no groups_unavailable audit reason, and
-// neither asks staged() at all.
-void ChainCases::c1026ztPendingEventChainDoesNotAskTheGroupOwner() {
+// V1026b2-11 (Codex fix round 5), revised baseline under ADR-0012 by advisor 1026.28 (§6 restart
+// order, [84], 1026.24): groups are released before pending event passes, so while staged()
+// answers nullopt the group owner blocks R's next work, though R's pending event already makes it
+// non-terminal. R's first unit committed and staged O1-R, and E1 (its child) has no pass yet; R
+// has no open attempt, stop or marker. The next turn runs nothing, review() lists R as
+// groups_unavailable with end_chain only (the cause of the hold), and ending R records that
+// reason in its decision audit.
+void ChainCases::c1026ztPendingEventChainHeldByGroupOwnerIsListed() {
     Scenario s;
     CHAIN_OK(s.vn());
     s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
     stage(s, "R", {"M1"});
     QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit admits E1
     s.milestones.staged_unavailable = true;
-    s.milestones.staged_calls = 0;
-    QCOMPARE(count(s.review(), [&](const HeldItem &h) { return h.chain == s.key("R"); }),
-             std::size_t{0});
+    QVERIFY(s.step().outcome == TurnOutcome::idle); // E1's pass waits on the group owner
+    const auto held = s.review();
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r != nullptr);
+    QVERIFY(r->reason == HoldReason::groups_unavailable &&
+            r->offers == std::vector{Offer::end_chain});
     const std::vector keys{s.key("R")};
     CHAIN_OK(s.host->end_chains(keys, operator_decision));
-    QCOMPARE(s.milestones.staged_calls, 0);
     const auto audits = s.audits();
     const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
         return a.kind == AuditKind::decision && a.chain == s.key("R") &&
                a.ref == operator_decision.decision_ref;
     });
     QVERIFY(ended != audits.end());
-    QCOMPARE(ended->reason, std::optional<HoldReason>{});
+    QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::groups_unavailable});
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed

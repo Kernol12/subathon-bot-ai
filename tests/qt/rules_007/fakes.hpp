@@ -447,8 +447,6 @@ class FakeMilestones final : public MilestonePort {
     // A row may script the next staged() read to fail with a SQL error (a SqliteWorkFailure),
     // once, on whichever session reads it (V1026b2-6).
     bool fail_staged_sql = false;
-    int staged_calls =
-        0; // Every staged() call, so a row can show the host did not ask (V1026b2-11).
     // A row may script the next stage() to fail with a SQL error, after the unit's captures and
     // events are written: the writer then rolls the unit back (V1026b1-1).
     bool fail_stage = false;
@@ -492,7 +490,6 @@ class FakeMilestones final : public MilestonePort {
     std::optional<std::vector<StagedGroup>> staged(const SqliteWorkSession &s,
                                                    const std::string &operation_scope,
                                                    const std::string &operation_ref) override {
-        ++staged_calls;
         if (staged_unavailable)
             return std::nullopt;
         if (std::exchange(fail_staged_sql, false))
