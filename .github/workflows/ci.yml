@@ -586,9 +586,10 @@ jobs:
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
       - name: Run STORAGE-025 guarded shared-reader acceptance
-        # Suites whose implementation has not landed keep intentional-red (advisor 750.47 Q4).
+        # Every storage-025 suite is implemented since I3, so none keeps intentional-red
+        # and the step no longer excludes it (advisor 750.47 Q4).
         run: >-
-          ctest --preset sqlite-reference-capture-debug -L '^storage-025$' -LE '^intentional-red$'
+          ctest --preset sqlite-reference-capture-debug -L '^storage-025$'
           --output-on-failure --no-tests=error --verbose
       - name: Run rate sync publication catalog controls
         run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
