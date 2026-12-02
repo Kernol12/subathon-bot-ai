@@ -17,6 +17,10 @@ struct ObservedGuardEntry {
     QString column; // The entry's SQL expression, for example `document` or `count(*)`.
     GuardKind kind{GuardKind::ref};
     std::optional<qsizetype> bound; // The SQL literal N; none for `scalar` and `computed`.
+    // A kept entry (750.49 Q3, 750.51; R750I2b-1): main's own guard text stays the value
+    // cell and only the stored column's companions are added. `kind` and `bound` describe
+    // that existing guard, and its SQL carries no C3 literal for this column.
+    bool kept{false};
 };
 // One executed statement that carries a guard map: its SQL, its actual UTF-8
 // width and the main-equivalent width the writer accounts (C5, 750.17).

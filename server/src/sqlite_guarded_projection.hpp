@@ -158,6 +158,18 @@ class Projection {
     Ref kept_ref(const QString &column, const QString &main_text) {
         return make<Kind::ref>(column, bounds_.reference, false, main_text, true);
     }
+    // C3 conditional entry: main projected `main_text`, `CASE WHEN <predicate> THEN c END`.
+    // The predicate is evaluated once, as the column `predicate` of a derived table the
+    // caller wraps around main's FROM clause (select's `main_tail`). Value, typeof and
+    // length are emitted under it, so a false predicate reads typeof 'null' (absent, 8 B,
+    // as main's NULL) and a true one with a withheld cell reads its stored type (C4).
+    Scalar conditional_scalar(const QString &column, const QString &predicate,
+                              const QString &main_text) {
+        auto entry = make<Kind::scalar>(column, -1);
+        items_.last().main_value = main_text;
+        items_.last().predicate = predicate;
+        return entry;
+    }
     // An expression SQLite computes (count, coalesce, CASE, ...); emitted as is (C3).
     Computed computed(const QString &expression) {
         Q_ASSERT(layout_ != Layout::grouped);
@@ -181,8 +193,10 @@ class Projection {
     }
 
     // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM, or is
-    // empty for a SELECT without FROM.
-    SqlStatement select(const QString &tail, QList<QVariant> bindings = {}) const {
+    // empty for a SELECT without FROM. `main_tail` is main's own tail where the guard
+    // wraps it (a conditional entry's derived table); its growth is guard overhead.
+    SqlStatement select(const QString &tail, QList<QVariant> bindings = {},
+                        const std::optional<QString> &main_tail = {}) const {
         const qsizetype main_count = layout_ == Layout::bare ? declared_ : 3 * items_.size();
         Q_ASSERT(layout_ != Layout::grouped || items_.size() == declared_);
         Q_ASSERT(layout_ != Layout::bare || cursor_ == declared_);
@@ -191,16 +205,24 @@ class Projection {
         for (const auto &item : items_) {
             const auto &c = item.column;
             guard->entries.append(
-                {c, item.kind,
-                 item.bound < 0 ? std::nullopt : std::optional<qsizetype>(item.bound)});
+                {c, item.kind, item.bound < 0 ? std::nullopt : std::optional<qsizetype>(item.bound),
+                 item.kept});
             const bool guarded = item.kind != Kind::computed;
-            const QString value =
+            QString value =
                 guarded && !item.kept ? value_sql(c, item.kind, item.bound) : item.texts[0];
-            const QString type = guarded ? "typeof(" + c + ")" : item.texts[1];
-            const QString length = guarded ? length_sql(c) : item.texts[2];
+            QString type = guarded ? "typeof(" + c + ")" : item.texts[1];
+            QString length = guarded ? length_sql(c) : item.texts[2];
+            if (!item.predicate.isEmpty()) {
+                const auto &m = item.predicate;
+                value = "CASE WHEN " + m + " THEN " + value + " END";
+                type = "CASE WHEN " + m + " THEN " + type + " ELSE 'null' END";
+                length = "CASE WHEN " + m + " THEN " + length + " END";
+            }
             const QString main_length = guarded ? "length(" + c + ")" : item.texts[2];
             cells[item.value] = value;
-            main_cells[item.value] = guarded && !item.existing ? c : item.texts[0];
+            main_cells[item.value] = !guarded                     ? item.texts[0]
+                                     : !item.main_value.isEmpty() ? item.main_value
+                                                                  : c;
             if (item.length >= 0) { // computed bare cells have no companions
                 cells[item.type] = type;
                 cells[item.length] = length;
@@ -213,10 +235,11 @@ class Projection {
                 guard->guarded.append({item.value, item.type, item.length, item.existing});
         }
         guard->main_cells = main_count;
-        const QString rest = tail.isEmpty() ? QString{} : " " + tail; // a FROM-less SELECT
-        const QString sql = "SELECT " + cells.join(',') + rest;
+        const auto spaced = [](const QString &t) { return t.isEmpty() ? t : " " + t; };
+        const QString sql = "SELECT " + cells.join(',') + spaced(tail); // FROM-less: no tail
         guard->overhead_utf8_bytes =
-            sql.toUtf8().size() - ("SELECT " + main_cells.join(',') + rest).toUtf8().size();
+            sql.toUtf8().size() -
+            ("SELECT " + main_cells.join(',') + spaced(main_tail.value_or(tail))).toUtf8().size();
         return {sql, std::move(bindings), std::move(guard)};
     }
 
@@ -228,8 +251,10 @@ class Projection {
         qsizetype bound;
         qsizetype value, type, length;
         QStringList texts; // computed cells: main's own value, typeof and length text
-        bool existing{false}; // texts[0] is main's existing guard over the column
-        bool kept{false};     // texts[0] is also the value cell (a P site)
+        bool existing{false}; // main_value is main's existing guard over the column
+        bool kept{false};     // main_value is also the value cell (a P site, :1416)
+        QString main_value;   // main's text for the value cell, when not the bare column
+        QString predicate;    // a conditional entry's predicate column (C3)
     };
     Projection(Bounds bounds, Layout layout, qsizetype declared)
         : bounds_(bounds), layout_(layout), declared_(declared),
@@ -268,7 +293,9 @@ class Projection {
                        {main_text.isEmpty() ? column : main_text, "typeof(" + column + ")",
                         "length(" + column + ")"},
                        !main_text.isEmpty(),
-                       kept});
+                       kept,
+                       main_text,
+                       {}});
         return {i, bound < 0 ? 0 : bound, value, type, length};
     }
     Bounds bounds_;
