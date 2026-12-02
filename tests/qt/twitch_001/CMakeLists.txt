@@ -26,6 +26,17 @@ twitch_001_suite(server_twitch_001_management twitch-001.management management_t
 twitch_001_suite(server_twitch_001_refresh twitch-001.refresh refresh_tests.cpp LABELS intentional-red)
 # PR3b: validation, health, disconnect and store failures.
 twitch_001_suite(server_twitch_001_health twitch-001.health health_tests.cpp LABELS intentional-red)
+# The 333.43 erasure gate (advisor 333.48). It replaces the global operator new/delete to scan freed
+# and live heap blocks, so it is left out of any build whose sanitizer replaces the allocator too
+# (the two would conflict, and the scan would no longer see every block).
+set(_twitch_001_flags "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_DEBUG} ${CMAKE_CXX_FLAGS_RELEASE}")
+string(APPEND _twitch_001_flags " ${CMAKE_CXX_FLAGS_RELWITHDEBINFO} ${CMAKE_CXX_FLAGS_MINSIZEREL}")
+if(_twitch_001_flags MATCHES "-fsanitize=[^ ]*(address|memory|thread|leak)")
+    message(STATUS "TWITCH-001: erasure suite skipped; a sanitizer replaces the allocator")
+else()
+    twitch_001_suite(server_twitch_001_erasure twitch-001.erasure erasure_tests.cpp
+        LABELS intentional-red)
+endif()
 # PR4: the #270-backed GrantStore on real SQLite (C333-ADAPTER) over the production credential
 # manifest; production SqliteGrantStore since I2. Needs Sodium (root condition).
 subathon_add_qt_suite(server_twitch_001_sqlite_store NAME twitch-001.sqlite-store
