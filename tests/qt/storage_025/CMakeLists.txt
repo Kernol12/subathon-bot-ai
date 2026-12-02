@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# STORAGE-025 (#750) tests stage, opt-in (SUBATHON_BUILD_STORAGE_025_STAGE1, default OFF),
-# not in CI. stub.cpp holds inert definitions of the private hooks declared in
-# server/src/sqlite_guard_observation.hpp; the implementation defines them in
-# subathon_sqlite_writer, removes the stub and enrols these suites in the qt job.
+# STORAGE-025 (#750) suites, opt-in (SUBATHON_BUILD_STORAGE_025_STAGE1, default OFF). The
+# private hooks declared in server/src/sqlite_guard_observation.hpp are defined in
+# subathon_sqlite_writer (sqlite_writer.cpp).
 function(storage_025_suite target name source)
     cmake_parse_arguments(ARG "" "" "LABELS;LIBRARIES" ${ARGN})
-    subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source} stub.cpp
+    subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source}
         LIBRARIES ${ARG_LIBRARIES} subathon_sqlite_application_holds subathon_sqlite_application_bundle
             subathon_sqlite_receipts subathon_sqlite_retained_context Qt6::Sql
         LABELS "storage-025;acceptance;qt;server;${ARG_LABELS}" TIMEOUT 300)
