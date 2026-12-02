@@ -893,10 +893,12 @@ struct Authorization::State {
             validate_flow(role, Check::report); // the earliest turn (333.53 I5a)
         } else if (g.next == Next::refresh && g.stored) {
             refresh_flow(role);
+        } else if (leasable(role) && margin_due(g)) {
+            // §5 l.208 is unconditional: a due margin refresh is never displaced by an hourly
+            // check (R333I5-1); the refresh validates the new token anyway.
+            refresh_flow(role);
         } else if (leasable(role) && hourly_due(g)) {
             validate_flow(role, Check::hourly);
-        } else if (leasable(role) && margin_due(g)) {
-            refresh_flow(role);
         }
     }
 
