@@ -18,7 +18,7 @@ struct ChainCases {
         CHAIN_OK(s.vn());
         s.arrive("R", g10());
         s.run();
-        const auto audits = s.host->audits().size();
+        const auto audits = s.audits().size();
         CHAIN_OK(s.restart());
         const auto r = s.rows("R");
         QCOMPARE(r.events.size(), std::size_t{3});
@@ -33,8 +33,8 @@ struct ChainCases {
                 chain::BeginDisposition::duplicate_event);
         QVERIFY(s.run().empty());
         QCOMPARE(s.rows("R").events.size(), std::size_t{3});
-        QCOMPARE(s.host->audits().size(), audits);
-        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
+        QCOMPARE(s.audits().size(), audits);
+        QCOMPARE(count(s.notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
                  std::size_t{1});
     }
     void c2PendingChildResumesWithoutRepeatingRoot() {
@@ -62,9 +62,9 @@ struct ChainCases {
         QCOMPARE(s.credit(s.event("R", 1)), 5);
         QCOMPARE(r.events.size(), std::size_t{3});
         QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::count);
-        QCOMPARE(count(s.host->audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
+        QCOMPARE(count(s.audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
                  std::size_t{1});
-        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
+        QCOMPARE(count(s.notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
                  std::size_t{1});
     }
     void c4LostAckAbsentHoldsThenResumeOrEnd() {
@@ -82,7 +82,7 @@ struct ChainCases {
             CHAIN_OK(s.restart());
             QVERIFY(s.host->begin_disposition(s.key("R"), e1) ==
                     chain::BeginDisposition::in_flight_hold);
-            const auto held = s.host->review();
+            const auto held = s.review();
             QCOMPARE(held.size(), std::size_t{1});
             QVERIFY(held.at(0).reason == HoldReason::open_attempt &&
                     held.at(0).offers == (std::vector{Offer::resume, Offer::end_chain}));
@@ -91,7 +91,7 @@ struct ChainCases {
                 s.run();
                 QCOMPARE(s.credit(e1), 5);
                 QVERIFY(decided(s.rows("R"), held.at(0).attempt_unit, ClosureKind::resumed));
-                QVERIFY(has(s.host->audits(), AuditKind::decision));
+                QVERIFY(has(s.audits(), AuditKind::decision));
             } else {
                 const std::vector keys{s.key("R")};
                 CHAIN_OK(s.host->end_chains(keys, operator_decision));
@@ -100,7 +100,7 @@ struct ChainCases {
                 QVERIFY(r.terminal && decided(r, held.at(0).attempt_unit, ClosureKind::abandoned));
                 QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::operator_end &&
                         r.ends.at(0).decision == operator_decision.decision_ref);
-                QVERIFY(has(s.host->audits(), AuditKind::decision));
+                QVERIFY(has(s.audits(), AuditKind::decision));
             }
             QCOMPARE(s.credit("R"), 9);
         }
@@ -157,7 +157,7 @@ struct ChainCases {
         QCOMPARE(count(s.rows("RK").closures,
                        [](auto &c) { return c.kind == ClosureKind::rolled_back; }),
                  std::size_t{3});
-        QVERIFY(!has(s.host->audits(), AuditKind::conflict)); // no reconcile_unit after RolledBack
+        QVERIFY(!has(s.audits(), AuditKind::conflict)); // no reconcile_unit after RolledBack
         s.run();
         QCOMPARE(s.credit("RK"), 5000);
         QCOMPARE(s.credit(s.event("RK", 1)), 7000);
@@ -187,9 +187,9 @@ struct ChainCases {
         QCOMPARE(r.events.size(), std::size_t{4});
         QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::depth &&
                 r.cutoff->last.ordinal == 3);
-        QCOMPARE(count(s.host->audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
+        QCOMPARE(count(s.audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
                  std::size_t{1});
-        const auto notices = s.host->notices();
+        const auto notices = s.notices();
         QCOMPARE(notices.size(), std::size_t{1});
         QVERIFY(notices.at(0).chain == s.key("R") && notices.at(0).ordinal == 3);
     }
@@ -295,7 +295,7 @@ struct ChainCases {
         QVERIFY(s.step().outcome == TurnOutcome::conflict);
         auto r = s.rows("R");
         QVERIFY(r.closures.size() == 1 && r.closures.at(0).kind == ClosureKind::rolled_back);
-        QVERIFY(has(s.host->audits(), AuditKind::conflict));
+        QVERIFY(has(s.audits(), AuditKind::conflict));
         QVERIFY(s.run().empty()); // automatic attempts stop for the chain
         CHAIN_OK(s.restart());
         s.run();
@@ -322,9 +322,8 @@ struct ChainCases {
         QVERIFY(s.host->rows(s.key("R")));
         QCOMPARE(s.host->rows(s.key("R"))->closures.size(), std::size_t{2});
         // §4: crossing the closure ceiling gives one notice and refuses nothing.
-        QCOMPARE(
-            count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::closure_ceiling; }),
-            std::size_t{1});
+        QCOMPARE(count(s.notices(), [](auto &n) { return n.kind == NoticeKind::closure_ceiling; }),
+                 std::size_t{1});
     }
     void c20UpdateRollbackLosesChainRowsOnly() {
         Scenario s;
@@ -363,7 +362,7 @@ struct ChainCases {
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
         QVERIFY(s.run().empty());
-        const auto held = s.host->review();
+        const auto held = s.review();
         QVERIFY(held.size() == 1 && held.at(0).receipt == k &&
                 held.at(0).reason == HoldReason::first_unit);
         QVERIFY(held.at(0).offers == std::vector{Offer::resume});
@@ -385,7 +384,7 @@ struct ChainCases {
         QVERIFY(s.rows("RK").events.size() == 3 && s.rows("RK").units.size() == 1);
         QCOMPARE(s.rows("R").units.size(), std::size_t{1});
         QVERIFY(s.actions.dispatched.empty());
-        const auto held = s.host->review();
+        const auto held = s.review();
         const auto rk = std::ranges::find_if(held, [&](auto &h) { return h.chain == s.key("RK"); });
         QVERIFY(rk != held.end() && rk->reason == HoldReason::restore_marker);
         QVERIFY((rk->pending_events == std::vector{s.event("RK", 1), s.event("RK", 2)}));
@@ -408,7 +407,7 @@ struct ChainCases {
         const auto k = s.arrive("R", milestones(), false);
         CHAIN_OK(s.vn());
         QVERIFY(s.run().empty());
-        const auto held = s.host->review();
+        const auto held = s.review();
         QVERIFY(held.size() == 1 && held.at(0).receipt == k &&
                 held.at(0).reason == HoldReason::no_root_capture);
         QVERIFY(!s.host->rows(s.key("R")) || s.host->rows(s.key("R"))->units.empty());
@@ -421,8 +420,8 @@ struct ChainCases {
         CHAIN_OK(s.crash_next_unit());
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
-        QVERIFY(!s.host->review().empty());
-        const auto attempt = s.host->review().at(0).attempt_unit;
+        QVERIFY(!s.review().empty());
+        const auto attempt = s.review().at(0).attempt_unit;
         CHAIN_OK(s.host->resume(attempt, operator_decision));
         s.run();
         const auto again = s.host->resume(attempt, operator_decision); // the duplicate guard
@@ -452,7 +451,7 @@ struct ChainCases {
                     r.ends.at(0).decision == "decision-1");
             QCOMPARE(s.credit(root), 5000);
         }
-        QVERIFY(has(s.host->audits(), AuditKind::decision));
+        QVERIFY(has(s.audits(), AuditKind::decision));
     }
     void c36BoundedInternalReceiptIdentity();
     void c63OperationScopeAndKeysFollowTheContract();
@@ -541,7 +540,7 @@ void ChainCases::c36BoundedInternalReceiptIdentity() {
                                   rule("A", Kind::named_event, "a", {spawn("a2", "a2")}),
                                   rule("B", Kind::named_event, "b", {spawn("b2", "b2")})}));
     s.run();
-    const auto notices = s.host->notices();
+    const auto notices = s.notices();
     QCOMPARE(count(notices, [&](auto &n) { return n.chain == s.key(cut); }), std::size_t{1});
     QVERIFY(std::ranges::any_of(notices, [&](auto &n) {
         return n.chain == s.key(cut) && n.kind == NoticeKind::cutoff && n.ordinal == 3;
@@ -879,7 +878,7 @@ void ChainCases::a776StartRecoversTerminalChainAndClearedMarker() {
     QCOMPARE(before.at(13), qint64(1)); // the clearance
     CHAIN_OK(s.restart());
     QVERIFY(s.host->open_chains().empty()); // terminal: not opened (§6 step 3)
-    QVERIFY(s.host->review().empty());      // cleared marker: nothing held (step 2)
+    QVERIFY(s.review().empty());            // cleared marker: nothing held (step 2)
     QVERIFY(s.run().empty());               // no runnable work
     s.host.reset();
     QVERIFY(counts() == before);
@@ -1128,7 +1127,7 @@ void ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart() {
     QVERIFY(held.closures.size() == 2 && std::ranges::all_of(held.closures, [](auto &c) {
                 return c.kind == ClosureKind::rolled_back && !c.decision;
             }));
-    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(!has(s.audits(), AuditKind::conflict));
     QCOMPARE(s.credit(e1), 0);
     CHAIN_OK(s.restart());
     const auto resumed = s.run();
@@ -1374,7 +1373,7 @@ void ChainCases::c1026nOwnBytesCapacityHoldAtBeginIsHeld() {
     QVERIFY(s.step().outcome == TurnOutcome::held);
     const auto r = s.rows("R");
     QVERIFY(r.closures.empty() && count(r.attempts, [&](auto &a) { return a.anchor == e1; }) == 0);
-    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(!has(s.audits(), AuditKind::conflict));
     CHAIN_OK(s.restart(defaults));
     const auto pass = s.step();
     QVERIFY(pass.outcome == TurnOutcome::committed && pass.anchor == e1);
@@ -1472,7 +1471,7 @@ void ChainCases::c1026rForeignThrowBeforeCommitIsConflict() {
     const auto r = s.rows("R");
     QVERIFY(r.units.size() == 1 && r.closures.size() == 1 &&
             r.closures.at(0).kind == ClosureKind::rolled_back && !r.closures.at(0).decision);
-    QVERIFY(has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(has(s.audits(), AuditKind::conflict));
     QVERIFY(s.run().empty());
     QCOMPARE(s.credit(e1), 0);
 }
@@ -1538,7 +1537,7 @@ void ChainCases::c1026uReleaseOwnerUnavailableInUnitHolds() {
     QVERIFY(r.units.size() == 1 && r.occurrences.empty() && !r.terminal);
     QVERIFY(r.closures.size() == 1 && r.closures.at(0).kind == ClosureKind::rolled_back &&
             !r.closures.at(0).decision);
-    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(!has(s.audits(), AuditKind::conflict));
     QVERIFY(s.run().empty());
     s.milestones.staged_unavailable_in_unit = false;
     CHAIN_OK(s.restart());
