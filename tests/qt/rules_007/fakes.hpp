@@ -404,8 +404,9 @@ class FakeMilestones final : public MilestonePort {
     std::map<std::string, std::vector<StagedGroup>> plan; // By source event ref.
     bool staged_unavailable = false; // A row may script an owner that cannot answer staged().
     // A row may script an owner that answers staged() on a read session but not inside a release
-    // unit's own transaction: that session alone holds a release attempt with neither its unit
-    // nor a closure (V1026b1-6).
+    // unit's own transaction: it answers nullopt while a release attempt with neither its unit nor
+    // a closure exists, and such an attempt exists only while the release unit's own transaction
+    // runs in a turn (V1026b1-6, T1026b1-16).
     bool staged_unavailable_in_unit = false;
     // A row may script the next stage() to fail with a SQL error, after the unit's captures and
     // events are written: the writer then rolls the unit back (V1026b1-1).
