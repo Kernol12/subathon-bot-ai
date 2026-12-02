@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 (#333): the #270-backed GrantStore of state contract §3 and the clarifications
 // C333-ADAPTER, -STAGE, -WB, -ADM, -FENCE, -ORDER, -AEAD and -PUT. Each stage() or load() call
-// runs exactly one writer unit on the writer's owner thread, through the #270 repository, and
-// blocks the calling (authorization) thread until the unit completes. The writer's result is read
-// only through detail::classify_completion and classify_admission_refusal.
+// runs at most one writer unit on the writer's owner thread (exactly one when admitted), through
+// the #270 repository, and blocks the calling (authorization) thread until the call is released.
+// The writer's result is read only through detail::classify_completion and
+// classify_admission_refusal.
 #include <QMetaObject>
 #include <QObject>
 #include <QThread>
@@ -33,31 +34,65 @@ std::optional<std::string_view> slot_ref(Slot slot) {
 constexpr detail::StoreOutcome terminal{StageResult::writer_terminal, LoadFailure::writer_terminal,
                                         true};
 
-// One unit's shared state. The unit body and its completion run on the owner thread; the caller
-// waits on `done`, and reads the fields only after the completion has signalled.
+// One call's shared state. `logical`, `decision` and `loaded` are set by the unit body; `outcome`
+// and `records` by the completion, or `outcome` by the posted call on an admission refusal. All of
+// that runs on the owner thread. The caller waits until the call is released and only then reads
+// `outcome`, `decision` and `records`. Release happens once: the first deliver wins.
 struct Pending {
     std::mutex mutex;
     std::condition_variable condition;
     bool done = false;
     detail::StoreOutcome outcome = terminal;
-    // Set inside the unit body.
     detail::UnitLogical logical = detail::UnitLogical::committed;
     std::optional<ManagementDecision> decision;
     std::vector<std::optional<CredentialLoadResult>> loaded;
-    // Set by a load's completion.
     std::vector<LoadedSlot> records;
 
-    void signal() {
-        {
-            const std::lock_guard lock(mutex);
-            done = true;
-        }
-        condition.notify_all();
+    [[nodiscard]] bool delivered() {
+        const std::lock_guard lock(mutex);
+        return done;
     }
+    // Releases the caller with the fields as set.
+    void deliver() { release(false); }
+    // Releases the caller with writer_terminal (loads: writer_terminal); loaded plaintext and
+    // records are destroyed undelivered. Does nothing once the call was released.
+    void deliver_terminal() { release(true); }
     void wait() {
         std::unique_lock lock(mutex);
         condition.wait(lock, [this] { return done; });
     }
+
+  private:
+    void release(bool fail_closed) {
+        {
+            const std::lock_guard lock(mutex);
+            if (done)
+                return;
+            if (fail_closed) {
+                outcome = terminal;
+                records.clear();
+                loaded.clear();
+            }
+            done = true;
+        }
+        condition.notify_all();
+    }
+};
+
+// Shared by the posted call and the writer completion (R333I2-1, R333I2-2). Whatever ends the
+// call, the caller is released exactly once: if the last owner is destroyed before a deliver,
+// for example because the owner's event loop stopped with the call still queued or the writer
+// dropped the completion, the destructor releases it with writer_terminal.
+class Release final {
+  public:
+    explicit Release(std::shared_ptr<Pending> pending) : pending_(std::move(pending)) {}
+    Release(const Release &) = delete;
+    Release &operator=(const Release &) = delete;
+    ~Release() { pending_->deliver_terminal(); }
+    [[nodiscard]] Pending &pending() const { return *pending_; }
+
+  private:
+    std::shared_ptr<Pending> pending_;
 };
 
 // C333-PUT: any stage_put CredentialError other than a budget refusal ends the unit with a work
@@ -83,27 +118,42 @@ struct SqliteGrantStore::State {
                 *slot_ref(slot)};
     }
 
-    // Marshals one unit to the owner thread, admits it there and blocks until `complete` has run
-    // with its completion, or until an admission refusal has been classified.
+    // Marshals one unit to the owner thread, admits it there and blocks until the call is
+    // released: by `complete` after the completion, by an admission refusal, or by the Release
+    // token's terminal fallback. An exception from enqueue_work or from `complete` releases the
+    // call with writer_terminal instead of leaving the caller blocked (R333I2-1).
     void run(const std::shared_ptr<Pending> &pending, SqliteWriter::Work work,
              std::function<void(const SqliteWorkResult &)> complete) {
-        const bool posted = QMetaObject::invokeMethod(
-            owner_context.get(),
-            [this, pending, work = std::move(work), complete = std::move(complete)]() mutable {
-                const auto refused = writer.enqueue_work(
-                    std::move(work), [pending, complete](SqliteWorkResult result) {
-                        complete(result);
-                        pending->signal();
-                    });
-                if (refused != StorageError::none) { // C333-ADM, C333-FENCE
-                    pending->outcome = detail::classify_admission_refusal(refused);
-                    pending->signal();
-                }
-            },
-            Qt::QueuedConnection);
-        if (!posted) {
-            pending->outcome = terminal;
-            return;
+        {
+            auto release = std::make_shared<Release>(pending);
+            (void)QMetaObject::invokeMethod(
+                owner_context.get(),
+                [this, release, work = std::move(work), complete = std::move(complete)]() mutable {
+                    auto &call = release->pending();
+                    try {
+                        const auto refused = writer.enqueue_work(
+                            std::move(work), [release, complete](SqliteWorkResult result) {
+                                auto &done = release->pending();
+                                if (done.delivered())
+                                    return;
+                                try {
+                                    complete(result);
+                                    done.deliver();
+                                } catch (...) {
+                                    done.deliver_terminal();
+                                }
+                            });
+                        if (refused != StorageError::none) { // C333-ADM, C333-FENCE
+                            call.outcome = detail::classify_admission_refusal(refused);
+                            call.deliver();
+                        }
+                    } catch (...) {
+                        call.deliver_terminal();
+                    }
+                },
+                Qt::QueuedConnection);
+            // If the call was not posted, its functor and this last reference are gone here, and
+            // the token has released the call with writer_terminal.
         }
         pending->wait();
     }
@@ -205,7 +255,7 @@ LoadResult SqliteGrantStore::load(std::span<const Slot> wanted) {
         const auto session = context.begin();
         const CredentialRepository repository(session, state.key);
         for (std::size_t i = 0; i < wanted.size(); ++i)
-            pending->loaded[i].emplace(repository.load(state.scope(wanted[i])));
+            pending->loaded.at(i).emplace(repository.load(state.scope(wanted[i])));
         session.commit();
         return QVariant(1);
     };

@@ -17,7 +17,14 @@ namespace subathon::server::twitch {
 // and load() are called on the authorization thread (any thread but that owner): each marshals
 // one unit to the owner, admits it with enqueue_work and blocks until its completion while the
 // owner's event loop runs. A call on the owner thread admits no unit and returns
-// writer_terminal. The writer, key and authority port outlive this object.
+// writer_terminal. If the queued call or the unit's completion is destroyed without running, or
+// either throws, the blocked call returns writer_terminal (loads: writer_terminal) instead of
+// waiting forever. While the owner's event loop is not running and the queued call still exists,
+// the blocked call keeps waiting, so the host must keep that loop running until every blocked
+// call has returned (shutdown order: G-2 composition). An unnamed slot or an empty write value
+// is refused before any unit with writer_terminal (loads: writer_terminal); being a caller
+// error, this takes precedence over the in-unit stale and denied results. The writer, key and
+// authority port outlive this object.
 class SqliteGrantStore final : public GrantStore {
   public:
     SqliteGrantStore(SqliteWriter &writer, const CredentialKey &key, std::string installation_ref,
