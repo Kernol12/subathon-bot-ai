@@ -7,7 +7,7 @@
 // authored by `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each
 // bound action's exact request tuple (delta, modifier activation, chat and emit actions);
 // FakeActions answers the owner-side execution, target and capability checks with permit, true and
-// supported. Only c1026a to c1026e script otherwise; each states its own.
+// supported. Only c1026a to c1026d script otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
 namespace {
