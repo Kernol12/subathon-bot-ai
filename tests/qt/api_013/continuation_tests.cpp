@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// API-013 (#600) tests stage T1a. Rows derive from the closing contract review's §5 list
-// over host-auth-continuations-v1.md (C:), its rebase (R:) and corrections RC1-RC19.
-// The finish rule is RC4 and RC7 (not R:42 or R:90-91, C600C-1). Simulated timing per
-// C:582-585: Q admitted at 1000 ms, edge deadline 16000 ms, pipeline deadline 11000 ms,
-// lease 13000 ms, a stage admitted at 1000 ms enters by 6000 ms. Every admitted-path row
-// uses the test-only simulated producer: evidence level "simulated" (R4, R600C-3).
+// API-013 (#600) tests stage T1a. Rows derive from the closing contract review's §5 list over
+// host-auth-continuations-v1.md (C:), its rebase (R:) and corrections RC1-RC19. Finish rule:
+// RC4 and RC7 (not R:42 or R:90-91, C600C-1). Simulated timing per C:582-585: Q admitted at 1000
+// ms, edge deadline 16000 ms, pipeline deadline 11000 ms, lease 13000 ms, a stage admitted at 1000
+// ms enters by 6000 ms. Admitted-path rows use the test-only simulated producer (R4, R600C-3).
 #include "fixture.hpp"
 
 using namespace api013;
@@ -260,12 +259,13 @@ class Api013Tests final : public QObject {
                         AuthFailure::resource_limit, "65537 refuses before copy");
                 return (void)ok(q1.try_stage(StageKind::initial_read, payload(fits)), "65536 fits");
             }
+            require(r.inspect_auth().stage_records == 1, "Admission reserves q1's first record");
             (void)ok(q1.try_stage(StageKind::initial_read, payload("a")), "Stage record 1");
             auto q2 = r.admit(p);
             (void)ok(q2.try_stage(StageKind::initial_read, payload("b")), "Stage record 2");
             refused(r.begin(p), AuthFailure::resource_limit, "Third admission refuses");
             require(r.inspect_auth().requests == 2 && r.inspect_auth().stage_records == 2,
-                    "Refused admission reserves nothing");
+                    "Refused admission reserves no request or stage record");
             r.wait([&] { return r.consumer->completions == 2; }, "Both stages complete");
             require(r.consumer->bodies == 2, "Only the two posted stages run; no retry on release");
         });
