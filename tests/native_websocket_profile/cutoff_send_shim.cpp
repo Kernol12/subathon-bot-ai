@@ -4,8 +4,9 @@
 // the statically linked first-party profile objects; SDK DSOs and native44 are untouched.
 // Unarmed, every call passes straight to the real send. Armed, each call consumes one
 // script step: a cap k >= 1 hands at most k bytes to the kernel, -1 refuses with EAGAIN
-// and zero bytes; an optional hook runs right after one chosen step (it only queues
-// work on the IO loop). After the script, "hold" refuses with EAGAIN (bounded, see below) and
+// and zero bytes; an optional hook runs right after one chosen step. The hook either
+// queues work on the IO loop or, for sync_clock (V1023-I1), stores a new time in the
+// fixture's manual clock synchronously; it never calls the Profile. After the script, "hold" refuses with EAGAIN (bounded, see below) and
 // otherwise calls pass through. All calls run on the single IO loop thread.
 #include "cutoff_send_shim.hpp"
 
