@@ -213,7 +213,14 @@ class FakeActions final : public ActionOwner {
             out.push_back(row.at(0).toString().toStdString());
         return out;
     }
-    void dispatch(const std::string &job) override { dispatched.push_back(job); }
+    // A row may script dispatch to throw: the host dispatches only after the unit's COMMIT is
+    // acknowledged, so this models a failure after commit (advisor 1026.8 point 4).
+    bool throw_on_dispatch = false;
+    void dispatch(const std::string &job) override {
+        if (throw_on_dispatch)
+            throw std::runtime_error("FakeActions dispatch failure");
+        dispatched.push_back(job);
+    }
     // [69] owner-side checks (1026.5): permit, true and supported, unless a row scripts an
     // execution deny for the bound actions it selects (by payload, never by request names).
     std::function<bool(const core::RuleBoundAction &)> deny_execution;

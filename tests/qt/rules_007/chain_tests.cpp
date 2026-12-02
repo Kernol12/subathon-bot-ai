@@ -465,6 +465,7 @@ struct ChainCases {
     void c1026dSilentTargetOwnerStopsUnresolvedInput();
     void c1026eRepeatedRollbackHoldsUnitUntilRestart();
     void c1026fUnreadableChainHasNoRows();
+    void c1026gFailureAfterCommitStopsAllTurns();
 };
 } // namespace
 
@@ -727,6 +728,9 @@ class RulesChainState : public QObject, GuardedCases {
         guard(&ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart);
     }
     void c1026fUnreadableChainHasNoRows() { guard(&ChainCases::c1026fUnreadableChainHasNoRows); }
+    void c1026gFailureAfterCommitStopsAllTurns() {
+        guard(&ChainCases::c1026gFailureAfterCommitStopsAllTurns);
+    }
 };
 
 // RULES-008 sub-PR b2 (1026.3 Q6): startup recovery and operator decisions. The same case
@@ -1094,6 +1098,31 @@ void ChainCases::c1026fUnreadableChainHasNoRows() {
         QVERIFY(s.host->load(s.key("R")) == ChainRefusal::history_unavailable);
         QVERIFY(!s.host->rows(s.key("R")));
     }
+}
+// Advisor 1026.8 point 4 and §5: after COMMIT, an outcome the host cannot classify fails closed
+// and stops every chain turn until a restart. The contract defines no error channel for it
+// (step() is not noexcept and ActionOwner::dispatch has none), so this row takes the failure to
+// reach step()'s caller. R's first unit commits (+5000, admits E1, queues a chat job); its
+// dispatch throws. No later turn runs, and nothing beyond that committed unit is written.
+void ChainCases::c1026gFailureAfterCommitStopsAllTurns() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), chat("c"), spawn("to-a", "a")}));
+    s.actions.throw_on_dispatch = true;
+    bool surfaced = false;
+    try {
+        (void)s.step();
+    } catch (const std::runtime_error &) {
+        surfaced = true;
+    }
+    QVERIFY(surfaced);
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    QVERIFY(s.run().empty());
+    const auto r = s.rows("R");
+    QVERIFY(r.units.size() == 1 && r.events.size() == 2 && r.attempts.size() == 1 &&
+            r.closures.empty());
+    QCOMPARE(s.credit("R"), 5000);
+    QCOMPARE(s.credit(r.events.at(1).event.binding.event), 0);
 }
 } // namespace
 
