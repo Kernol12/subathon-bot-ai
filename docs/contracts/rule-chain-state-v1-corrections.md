@@ -463,9 +463,12 @@ Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026
 V1026b2-7; 1026.22.
 
 - `HoldReason` grows by `groups_unavailable` (compatible growth of #1026's own header, with no production consumer). It
-  applies to a rooted chain whose rows read and where nothing stopped, but `MilestonePort::staged()` answers a typed
-  `nullopt`, so §6 step 3's terminality is unknown. Such a chain is neither terminal nor runnable, and `review()` lists
-  it, never leaves it out (1026.11, 1026.22).
+  applies to a rooted chain whose rows read and where nothing stopped, but `MilestonePort::staged()` is unavailable (a
+  typed `nullopt`) and blocks the chain's next work: §6's restart order releases groups before pending event passes, so
+  `next_work()` cannot schedule the chain, whether or not its terminality is otherwise decided. Such a chain is held
+  every turn, and `review()` lists it, never leaves it out (1026.11, 1026.22).
+  ([1026.28](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7355998603) replaces the earlier
+  scope "terminality is unknown", and corrects 1026.27.)
 - The item is listed only while `staged()` is the cause of the hold, never beside another hold reason for the same chain.
   The other reasons take precedence: an open attempt (`open_attempt`), a stop (`automatic_attempts_stopped`), unreadable
   history (`history_unavailable`) or an uncleared marker with pending events (`restore_marker`). `groups_unavailable` is

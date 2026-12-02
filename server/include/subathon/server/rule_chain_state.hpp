@@ -255,9 +255,10 @@ enum class HoldReason {
     // [78] (1026.14): ActionOwner::undispatched could not answer, so dispatch is held. No chain,
     // no offers.
     dispatch_unavailable,
-    // [84] (1026.24): the chain's rows read and nothing stopped, but MilestonePort::staged()
-    // answers a typed nullopt, so terminality is unknown. Listed only while that is the cause;
-    // offers end_chain only (a roots row and raw refs, as [76]), never Resume.
+    // [84] (1026.24, 1026.28): the chain's rows read and nothing stopped, but
+    // MilestonePort::staged() is unavailable (a typed nullopt) and blocks the chain's next work.
+    // Listed only while that is the cause; offers end_chain only (a roots row and raw refs, as
+    // [76]), never Resume.
     groups_unavailable
 };
 enum class Offer { resume, end_chain, apply_reset_cancellation };
