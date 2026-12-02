@@ -83,16 +83,35 @@ inline qint64 integer(const QVariant &cell) {
     return cell.toLongLong();
 }
 
-// STORAGE-025 entry decoders for bare guarded projections (C1). A withheld value is
-// a NULL value cell, which reference() and integer() refuse exactly as they refuse
-// the fetched value main read (invalid_stored_data). Presence reads typeof (C4).
+// STORAGE-025 entry decoders for bare guarded projections (C1, C4). Each decides
+// from its entry's companions first, type and then length, and only then reads the
+// value; every refusal is the one main's decoder gave its fetched value
+// (invalid_stored_data). A NULL value with a non-null typeof is withheld, never absent.
+template <guarded_sql::Kind K>
+bool stored_type(const SqlRow &row, guarded_sql::Entry<K> e, const char *expected) {
+    const auto &type = row[e.type];
+    return type.metaType().id() == QMetaType::QString && type.toString() == expected;
+}
+// The stored byte length from the length companion, or -1 when it is not an integer.
+template <guarded_sql::Kind K> qint64 stored_length(const SqlRow &row, guarded_sql::Entry<K> e) {
+    const auto id = row[e.length].metaType().id();
+    return id == QMetaType::Int || id == QMetaType::LongLong ? row[e.length].toLongLong() : -1;
+}
 inline std::string reference(const SqlRow &row, guarded_sql::Ref e) {
+    // Type, then length (1..bound): a NULL, TEXT, number, empty or oversized cell
+    // refuses here, as reference() refused main's fetched value.
+    const auto size = stored_length(row, e);
+    if (!stored_type(row, e, "blob") || size < 1 || size > e.bound)
+        corrupt();
     return reference(row[e.value]);
 }
-inline qint64 integer(const SqlRow &row, guarded_sql::Scalar e) { return integer(row[e.value]); }
+inline qint64 integer(const SqlRow &row, guarded_sql::Scalar e) {
+    if (!stored_type(row, e, "integer")) // NULL, REAL, TEXT or BLOB, as integer() refused
+        corrupt();
+    return integer(row[e.value]);
+}
 template <guarded_sql::Kind K> bool absent(const SqlRow &row, guarded_sql::Entry<K> e) {
-    const auto &type = row[e.type];
-    return type.metaType().id() == QMetaType::QString && type.toString() == "null";
+    return stored_type(row, e, "null");
 }
 
 enum class Catalog { independent, groups, decisions, edits };

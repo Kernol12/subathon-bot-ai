@@ -125,9 +125,25 @@ std::optional<SqlRow> one(const SqliteWorkSession &s, const guarded_sql::Project
         return {};
     return std::move(rows.front());
 }
-QByteArray document(const SqlRow &row, guarded_sql::Document e) { return document(row[e.value]); }
-// A `bytes` cell compared or decoded as bytes, as main's toByteArray() did.
-QByteArray bytes_of(const SqlRow &row, guarded_sql::Bytes e) { return row[e.value].toByteArray(); }
+// Type, then length (1..fs::document_limit), then the value (C4); every refusal is
+// document()'s for main's fetched value (invalid_stored_data, Refusals table).
+QByteArray document(const SqlRow &row, guarded_sql::Document e) {
+    const auto size = milestone_sql::stored_length(row, e);
+    if (!milestone_sql::stored_type(row, e, "blob") || size < 1 || size > e.bound)
+        corrupt();
+    return document(row[e.value]);
+}
+// A `bytes` cell compared or decoded as bytes, as main's toByteArray() did. A
+// fixed-width cell is never withheld and converts as on main (C3). A TEXT or BLOB
+// whose length companion exceeds N was withheld: it is no key, so the comparison
+// fails or the codec refuses, as for main's fetched N+1-byte value.
+QByteArray bytes_of(const SqlRow &row, guarded_sql::Bytes e) {
+    if ((milestone_sql::stored_type(row, e, "text") ||
+         milestone_sql::stored_type(row, e, "blob")) &&
+        milestone_sql::stored_length(row, e) > e.bound)
+        return {};
+    return row[e.value].toByteArray();
+}
 struct KeyEntries {
     guarded_sql::Ref scope, ref;
 };
