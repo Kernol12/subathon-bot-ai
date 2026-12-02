@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// API-013 (#600) T1a fixture. It reuses the host suite's real store, writer, elapsed
+// source and fake IO owner, adds a seeded SESSION-010 policy, a scripted consumer, a
+// fake ACCESS-001 directory (port behaviour only) and the test-only simulated producer
+// and budget (R4, G4). Expected values come from the contract files, never the host.
+#pragma once
+#include "../../acceptance/session_policy_candidate.hpp"
+#include "../support/api_host_fixture.hpp"
+#include "auth_access.hpp"
+
+namespace api013 {
+using namespace api_host_fixture;
+namespace auth = host::auth;
+namespace sp = session_policy;
+namespace si = session_ingress;
+using auth::AuthFailure;
+using auth::ReplyKind;
+using auth::StageKind;
+using AuthAccess = auth::testing::AuthAccess;
+constexpr std::uint64_t ms = 1000000; // elapsed nanoseconds per millisecond
+
+template <class T> T ok(auth::AuthResult<T> r, const char *where) {
+    if (std::holds_alternative<host::NotImplemented>(r))
+        throw AssertionFailure(std::string("UNIMPLEMENTED API-013 auth host: ") + where);
+    require(std::holds_alternative<T>(r), where);
+    return std::get<T>(std::move(r));
+}
+// An exact refusal: the whole AuthFailure token, not a family.
+template <class T> void refused(const auth::AuthResult<T> &r, AuthFailure f, const char *where) {
+    if (std::holds_alternative<host::NotImplemented>(r))
+        throw AssertionFailure(std::string("UNIMPLEMENTED API-013 auth host: ") + where);
+    require(std::holds_alternative<AuthFailure>(r) && std::get<AuthFailure>(r) == f, where);
+}
+struct LiveReadiness final : sp::ReadinessProducer {
+    sp::ReadinessState query(const sp::Readiness &) noexcept override {
+        return sp::ReadinessState::live;
+    }
+};
+// Fake ACCESS-001 directory: selection -> account, port behaviour only (C:366-367).
+struct Directory final : auth::DirectoryPort {
+    std::map<std::string, std::string, std::less<>> accounts{{"alice", "A"}, {"nobody", "Z"}};
+    auth::DirectoryAnswer resolve(std::string_view, std::string_view s) override {
+        const auto f = accounts.find(s);
+        if (f == accounts.end())
+            return AccountSessionReadFailure::missing;
+        return auth::DirectoryEntry{f->second, "b1", "r1"};
+    }
+};
+// Scripted consumer (simulation of ACCESS-008). Body and completion are per test.
+struct Consumer final : auth::AuthStageDispatcher {
+    std::function<std::optional<host::OwnedReply>(auth::AuthExecution &, auth::StageView)> body;
+    std::function<void(auth::AuthCompletion &, const auth::StageResultView &)> done;
+    std::vector<auth::AuthSettlementView> settled;
+    std::vector<std::uint64_t> stages;
+    unsigned bodies = 0, completions = 0;
+    CallbackFailure failures;
+    std::optional<host::OwnedReply> execute(auth::AuthExecution &e, auth::StageView v) override {
+        ++bodies;
+        stages.push_back(v.stage);
+        return failures.call([&] { return body ? body(e, v) : std::optional{reply("env")}; });
+    }
+    void settle(const auth::AuthSettlementView &v) noexcept override { settled.push_back(v); }
+    void complete(auth::AuthCompletion &c, const auth::StageResultView &v) override {
+        ++completions;
+        failures.call([&] {
+            if (done)
+                done(c, v);
+        });
+    }
+};
+// The bound read of the original selection, as a consumer body makes it (C:358-359).
+inline auth::AuthResult<auth::BoundRead> bound_read(auth::AuthExecution &e) {
+    auto d = e.directory().resolve_original_username();
+    if (!std::holds_alternative<auth::DirectoryAnswer>(d))
+        return AuthFailure::unavailable;
+    return e.credentials().read_bound_local_credential();
+}
+struct AuthRig : Rig {
+    std::shared_ptr<LiveReadiness> readiness = std::make_shared<LiveReadiness>();
+    std::unique_ptr<sp::Policy> policy;
+    std::shared_ptr<Consumer> consumer = std::make_shared<Consumer>();
+    std::shared_ptr<Directory> directory = std::make_shared<Directory>();
+    std::unique_ptr<auth::AuthHost> auth_host;
+    std::optional<std::uint64_t> edge = 16000 * ms; // C:582-584 simulated edge deadline
+    bool producer = true;
+    std::string selection = "alice";
+    std::uint64_t sequence = 0;
+    explicit AuthRig(std::function<void(host::Options &)> configure = {})
+        : Rig("current", std::move(configure)) {
+        const sp::Facts f = session_policy_candidate::Facts{};
+        policy = sp::Policy::seed_for_test(
+            {1, 1}, {8, 8, 8}, readiness, 1, f,
+            {{{1, 41}, 42}, 21, f.profile, f.listener, f.configuration, f.address});
+        require(policy && policy->acquire(), "Seeded SESSION-010 policy g1");
+    }
+    ~AuthRig() { auth_host.reset(); }
+    void start_auth() {
+        start();
+        at(1000);
+        auth_host = std::make_unique<auth::AuthHost>(
+            *instance, *policy,
+            auth::AuthPorts{{{auth::AuthPurpose::sign_in, consumer}}, directory});
+        if (producer)
+            AuthAccess::register_simulated_producer(*auth_host, [this](const auto &) {
+                return std::optional<auth::testing::SimulatedInput>{{selection, "synthetic-pw"}};
+            });
+        AuthAccess::register_simulated_budget(*auth_host, [this] { return edge; });
+    }
+    void at(std::uint64_t t_ms) { elapsed->now = t_ms * ms; }
+    si::Handoff handoff() {
+        const auto pin = policy->acquire();
+        require(pin != nullptr, "Current pin");
+        std::array<char, 46> address{'1', '2', '7', '.', '0', '.', '0', '.', '1'};
+        return {si::Outcome{AccountTransportResult{BrowserSignInGuard{pin->reference}}},
+                {pin, 1, 1, ++sequence, address, 40000, 0, 0}};
+    }
+    auth::AuthResult<auth::AuthRequestHandle> begin(const host::PeerLease &p) {
+        auto token = transport->on_io(
+            [&] { return success(transport->ingress->auth_peer(p), "IO auth peer token"); });
+        return auth_host->try_begin_auth(std::move(token), handoff(), auth::AuthPurpose::sign_in);
+    }
+    // Admits Q and ends its password work at once, so the permit is free afterwards.
+    auth::AuthRequestHandle admit(const host::PeerLease &p, bool end_work = true) {
+        auto q = ok(begin(p), "Admit Q");
+        if (end_work)
+            q.end_password_work();
+        return q;
+    }
+    auth::testing::AuthInspection inspect_auth() const { return AuthAccess::inspect(*auth_host); }
+    void wait(const std::function<bool()> &f, const char *where) {
+        require(QTest::qWaitFor(
+                    [&] {
+                        consumer->failures.check();
+                        return f();
+                    },
+                    wait_ms),
+                where);
+    }
+    // One ordinary command that runs the given SQL through the actual private writer.
+    void change(const host::PeerLease &p, std::vector<QString> sql) {
+        dispatch->body = [sql](SqliteWorkContext c) -> QVariant {
+            const auto s = c.begin();
+            account_sessions_fixture::Cleanup cleanup{s};
+            for (const auto &q : sql)
+                (void)s.execute({q, {}});
+            s.commit();
+            return 1;
+        };
+        const auto n = dispatch->completions + 1;
+        success(submit(p, "S"), "Ordinary change command");
+        wait([&] { return dispatch->completions >= n; }, "Ordinary change commits");
+    }
+    // Nothing of an auth request is reserved (R:205-209).
+    void nothing_reserved(const host::Inspection &before, const char *where) {
+        const auto a = inspect_auth();
+        const auto h = instance->inspect();
+        require(a.requests == 0 && a.stage_records == 0 && a.jobs == 0 && !a.permit_held &&
+                    a.permit_acquisitions == 0 && h.associations == before.associations &&
+                    h.response.capacity == before.response.capacity,
+                where);
+    }
+};
+inline std::span<const std::byte> payload(std::string_view s) { return bytes(s); }
+} // namespace api013

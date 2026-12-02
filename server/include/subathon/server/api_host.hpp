@@ -101,6 +101,16 @@ struct FatalDiagnosticSink {
     void *context;
     bool (*write)(void *, std::span<const char>) noexcept;
 };
+// API-013 auth continuation profile (host-auth-continuations rebase R6). Defaults equal
+// the v1 caps (C:73-83, C:486); an alternative trusted profile keeps every inequality
+// (C:137-138). Tests may only reduce values. One permit and zero waiting jobs are fixed.
+struct AuthLimits {
+    std::uint64_t requests = 32, stage_records = 32, stage_attempts = 16;
+    std::uint64_t stage_bytes = 65536, stage_copy_bytes = 8388608;
+    std::uint64_t control_bytes = 256, control_total = 16384, password_bytes = 1024;
+    std::uint64_t pipeline_ms = 10000, lease_ms = 12000, margin_ms = 2000;
+    std::uint64_t entry_ms = 5000, handoff_ms = 5000;
+};
 struct Options {
     std::string store_path, installation = "I";
     // Host associations need128 pending slots; the standalone writer stays64.
@@ -116,6 +126,7 @@ struct Options {
                              64,      5000,     10000,   30000,   1000};
     // Product composition binds a local sink; standalone callers may omit it.
     std::optional<FatalDiagnosticSink> fatal_diagnostic;
+    AuthLimits auth;
     // The protocol layer's Close for cause missed (§1.8), validated by the §1.12
     // predicate; invalid fails startup. Without it, marking a peer ordered refuses
     // unavailable. Configuration, never client input.
@@ -143,6 +154,7 @@ struct Inspection {
 class Host;
 class Ingress;
 class CommandHandle;
+class AuthPeer; // API-013: defined in the server-private api_host_auth.hpp
 // Opaque, retainable, revocable association; no public constructor/identity setter.
 class PeerLease final {
   public:
@@ -361,6 +373,10 @@ class Ingress final {
     Result<OrderedStep> ordered_step(const PeerLease &, NativeAdmission &);
     // Each kernel handoff's own fence section reads D (§1.9, §1.14, §1.17).
     Result<WriteGate> write_gate(const PeerLease &, const NativeWriteState &);
+    // API-013 (rebase R5), IO owner of the peer only: an inert token naming one live
+    // peer association. It reserves nothing and grants no authority; refusals
+    // wrong_thread, disconnected, stopping.
+    Result<AuthPeer> auth_peer(const PeerLease &);
 
   private:
     struct Impl;
