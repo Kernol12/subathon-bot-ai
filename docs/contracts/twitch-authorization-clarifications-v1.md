@@ -146,14 +146,14 @@ Numbered for the review packets. Each quotes the old and the new text.
      333.23–333.25 writer and authority)." New: "(contract r11; decisions 333.19 split, 333.21 slice, 333.22
      credentials, 333.23–333.28 writer and authority)."
    - State header, old: "**Clarifications** C333-STAGE, C333-CB, C333-STATE, C333-WB, C333-ADM and C333-V11Q:
-     [twitch-authorization-clarifications-v1.md](…)." New: "**Clarifications and corrections** (C333-REG to
-     C333-DUP, advisors 333.29–333.39): [twitch-authorization-clarifications-v1.md](…)."
+     [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md)." New: "**Clarifications and corrections** (C333-REG to
+     C333-DUP, advisors 333.29–333.39): [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md)."
    - Records header, old: "(contract r10, advisor decisions 333.15, 333.21 and 333.22)." New: "(contract r11,
      advisor decisions 333.15, 333.21 and 333.22; clarifications in
-     [twitch-authorization-clarifications-v1.md](…))."
+     [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md))."
    - `docs/tasks/TWITCH-001.md`, old: "Work type: contract" and "The contract is the proposed public header plus
      the examples table in the PR description." New: "Work type: implementation" and "The contract is the public
-     header and the examples table of [PR #960](…), with three contract files:", followed by the state,
+     header and the examples table of [PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960), with three contract files:", followed by the state,
      records and clarifications files.
 5. **C333P1-3 with I333-V11Q-CONSOLIDATE.** This file now holds every #333 clarification: C333-REG, -STAGE, -CB,
    -STATE, -WB, -ADM, -FENCE, -V11Q, -ADAPTER, -ORDER, -AEAD, -PUT, -UNREAD, -CID, -EXP and -DUP.
