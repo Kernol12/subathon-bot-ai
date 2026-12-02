@@ -210,6 +210,26 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
     bool stopping{};      // The profile has started a forced close, teardown or abort.
     bool transport_gone{}; // closed() runs: the SDK has already retired the socket.
     bool close_incomplete{}; // §C2: SO_LINGER could not be set; never reported as success.
+    // Outermost-frame close (§C2; V1023-I3/I5, advisor 1023.43). With an observer,
+    // abort_close() and finish() only latch close_pending; the outermost Entry of this
+    // connection then calls forceClose as its last act, so no frame of this connection
+    // runs after it. entry_depth counts the open Entry scopes on the IO loop thread.
+    U entry_depth{};
+    bool close_pending{};
+    struct Entry {
+        Owner &owner;
+        explicit Entry(Owner &o) noexcept : owner(o) { ++owner.entry_depth; }
+        Entry(const Entry &) = delete;
+        Entry &operator=(const Entry &) = delete;
+        ~Entry() {
+            if (--owner.entry_depth || !owner.close_pending)
+                return;
+            owner.close_pending = false;
+            auto self = owner.weak_from_this().lock(); // Owner outlives the call below.
+            if (auto t = owner.tcp.lock())
+                t->forceClose(); // §C2: the last act; nothing of this connection follows.
+        }
+    };
     explicit Owner(std::shared_ptr<Context> c, const trantor::TcpConnectionPtr &t)
         : context(std::move(c)), tcp(t), loop(t->getLoop()), thread(std::this_thread::get_id()) {}
     const Limits &limits() const noexcept { return context->limits; }
@@ -242,6 +262,10 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
     // forced close whose check already returned write.
     void finish() noexcept {
         stopping = true;
+        if (observed && entry_depth) {
+            close_pending = true; // The outermost Entry calls forceClose.
+            return;
+        }
         if (auto t = tcp.lock())
             t->forceClose();
     }
@@ -375,9 +399,11 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         close_offset = 0;
         return true;
     }
-    // §C2: the only reset the profile causes. After the forceClose call below, the profile
-    // uses no descriptor, observer or connection state: every send-path caller returns on
-    // Handoff::aborted, and gate() returns false to its callers (V1023-I3).
+    // §C2: the only reset the profile causes. SO_LINGER is set here, at the decision; the
+    // forceClose itself is made by the outermost Entry of this connection as its last act,
+    // so the profile uses no descriptor, observer or connection state after it (V1023-I3,
+    // V1023-I5, advisor 1023.43). Send-path callers also return on Handoff::aborted, and
+    // gate() returns false to its callers, so no handoff follows the decision.
     void abort_close() noexcept {
         stopping = true;
         discard();
@@ -388,6 +414,10 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         const linger value{1, 0};
         close_incomplete = retained_fd < 0 ||
                            ::setsockopt(retained_fd, SOL_SOCKET, SO_LINGER, &value, sizeof value);
+        if (entry_depth) {
+            close_pending = true; // The outermost Entry calls forceClose.
+            return;
+        }
         auto self = weak_from_this().lock();
         if (auto t = tcp.lock())
             t->forceClose();
