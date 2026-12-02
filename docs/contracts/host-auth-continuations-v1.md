@@ -5,7 +5,7 @@ Authority: specification v0.45 §10, AUTH-01/08/10/11/12, SERVER-01, TEST-04/05.
 Source base main `7df5d51448221b03fdee9d49e0ef7d9ce05a402e`; prepared author
 head `6b8e69f41bf489c06ff477f59124e9746d7c70da` includes coordinator claims.
 DOCUMENT ONLY: proposed internal operations, ownership and independent oracles.
-No header, test, runtime, route, schema, producer or gate approval is supplied.
+No header, test, runtime, route, schema, producer or gate approval is supplied. The [rebase onto boundary revision 2](host-auth-continuations-v1-rebase.md) governs the clauses it lists by line (#600).
 
 ## 1. Frozen imports and observed capability
 
