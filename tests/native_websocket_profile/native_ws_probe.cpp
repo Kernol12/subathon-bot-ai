@@ -322,6 +322,9 @@ Json::Value snapshot(const ws::Snapshot &s) {
     v["frame_deadline"] = instant(s.frame_deadline);
     v["message_deadline"] = instant(s.message_deadline);
     v["close_deadline"] = instant(s.close_deadline);
+#if defined(SUBATHON_NATIVE_WS_CUTOFF)
+    v["ws_bytes_handed"] = Json::UInt64(s.ws_bytes_handed); // §C7
+#endif
     return v;
 }
 
