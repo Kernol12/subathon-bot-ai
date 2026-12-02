@@ -138,6 +138,7 @@ class TwitchHealth : public QObject {
         QVERIFY(validations_of(h, from, "at-0") >= 1);
         if (variant == 0) {
             QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
+            QCOMPARE(h.auth->health(GrantRole::bot).generation, 2u); // unchanged (V1094-3)
             QVERIFY(!ended(h, 2));
         } else if (variant == 1) {
             QVERIFY(ended(h, 2));
@@ -218,8 +219,9 @@ class TwitchHealth : public QObject {
             QVERIFY(ended(h, 1));
             QVERIFY(same_grant(h.store.values.at(Slot::bot), with(bot_g1, 3, 1, 2, "", "")));
             QVERIFY(revoked_after_clean_load(h, events, "stage", "at-0"));
-        } else { // ended, uncertain, g never leased again
+        } else { // refresh sent with rt-0 and cid-A; ended, uncertain, g never leased again
             settle(h);
+            QVERIFY(refresh_sends(h, "rt-0") >= 1); // whole-token form values (V1094-2)
             QVERIFY(ended(h, 1));
             QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
             QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
@@ -557,13 +559,20 @@ class TwitchHealth : public QObject {
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster);
         link_ok(h, "u-100", "[\"bits:read\"]"); // recorded {chat:read}: scope_mismatch
+        std::vector<std::vector<Slot>> failed;  // the slots of each load the hook failed
         h.store.load_hook = [&]() -> std::optional<LoadFailure> {
-            if (std::ranges::find(h.events, std::string("http:validate")) != h.events.end())
-                return LoadFailure::load_failed;
-            return std::nullopt;
+            if (std::ranges::find(h.events, std::string("http:validate")) == h.events.end())
+                return std::nullopt;
+            failed.push_back(h.store.load_slots.back());
+            return LoadFailure::load_failed;
         };
         QVERIFY(refused_with(cb(h, state), Refusal::scope_mismatch));
         settle(h);
+        // The failed cleanup load ran and covered both grant slots (V1094-1).
+        QVERIFY(std::ranges::any_of(failed, [](const std::vector<Slot> &s) {
+            return std::ranges::find(s, Slot::broadcaster) != s.end() &&
+                   std::ranges::find(s, Slot::bot) != s.end();
+        }));
         h.store.load_hook = nullptr;
         advance(h, 3600000);
         settle(h);
