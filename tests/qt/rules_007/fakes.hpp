@@ -444,6 +444,9 @@ class FakeMilestones final : public MilestonePort {
     // a closure exists, and such an attempt exists only while the release unit's own transaction
     // runs in a turn (V1026b1-6, T1026b1-16).
     bool staged_unavailable_in_unit = false;
+    // A row may script the next staged() read to fail with a SQL error (a SqliteWorkFailure),
+    // once, on whichever session reads it (V1026b2-6).
+    bool fail_staged_sql = false;
     // A row may script the next stage() to fail with a SQL error, after the unit's captures and
     // events are written: the writer then rolls the unit back (V1026b1-1).
     bool fail_stage = false;
@@ -489,6 +492,8 @@ class FakeMilestones final : public MilestonePort {
                                                    const std::string &operation_ref) override {
         if (staged_unavailable)
             return std::nullopt;
+        if (std::exchange(fail_staged_sql, false))
+            (void)s.execute({"SELECT * FROM main.rules007_no_such_table", {}});
         if (staged_unavailable_in_unit &&
             !s.execute({"SELECT 1 FROM main.subathon_rule_chain_attempts a WHERE a.purpose=1 AND "
                         "NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u WHERE "

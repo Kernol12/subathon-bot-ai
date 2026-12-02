@@ -521,6 +521,7 @@ struct ChainCases {
     void c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd();
     void c1026znStoppedHoldWithUnreadableHistoryIsNotReleased();
     void c1026zoStoppedHoldAfterCapacityRestartIsNotReleased();
+    void c1026zpEndChainsReadFailureIsUnavailable();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -899,6 +900,9 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zoStoppedHoldAfterCapacityRestartIsNotReleased() {
         guard(&ChainCases::c1026zoStoppedHoldAfterCapacityRestartIsNotReleased);
+    }
+    void c1026zpEndChainsReadFailureIsUnavailable() {
+        guard(&ChainCases::c1026zpEndChainsReadFailureIsUnavailable);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2133,6 +2137,31 @@ void ChainCases::c1026zoStoppedHoldAfterCapacityRestartIsNotReleased() {
     QCOMPARE(rows_of(s, "attempts"), attempts);
     QCOMPARE(rows_of(s, "closures"), closures);
     QCOMPARE(s.credit(hold.e1), 0);
+}
+// V1026b2-6 (Codex fix round 3; 1026.19, 1026.21): End chain reads while deciding, before it
+// writes: the chain's rows and, for terminality (§6 step 3), the group owner's staged groups. R1 is
+// held on a Review group (as C31). When that read fails with a SQL error (a SqliteWorkFailure), the
+// decision answers unavailable, not conflict, and writes nothing: no `_ends` row, no closure, no
+// decision audit. The host keeps running, and the same decision then commits once.
+void ChainCases::c1026zpEndChainsReadFailureIsUnavailable() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R1", milestones());
+    stage(s, "R1", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R1", GroupState::review);
+    const std::vector keys{s.key("R1")};
+    s.milestones.fail_staged_sql = true; // the next staged() read, inside end_chains
+    QVERIFY(s.host->end_chains(keys, operator_decision) == ChainRefusal::unavailable);
+    const auto r = s.rows("R1");
+    QVERIFY(r.ends.empty() && r.closures.empty() && !r.terminal);
+    QCOMPARE(decision_audits(s), std::size_t{0});
+    QVERIFY(s.step().outcome == TurnOutcome::idle);
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto ended = s.rows("R1");
+    QVERIFY(ended.terminal && ended.ends.size() == 1 &&
+            ended.ends.at(0).decision == operator_decision.decision_ref);
+    QCOMPARE(s.credit("R1"), 5000);
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
