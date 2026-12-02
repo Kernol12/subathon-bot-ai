@@ -11,7 +11,8 @@ import unittest
 from edge_harness import ADDRESS, BEARER, TARGET, EdgeCase, expected, request, tcp_sockets
 
 AUTH = b'Authorization: ' + BEARER
-REFUSED = (400, True, 0)  # ST l.202-204: static_response 400, close; zero dispatch
+REFUSED = (400, True, 0)  # Go parser 400: status, close, zero dispatch
+ROUTE_REFUSED = (400, True, 0, b'')  # ST l.202-204: refusal route, EMPTY body (T592-16)
 
 
 def pad(total):
@@ -84,17 +85,24 @@ class Budgets(EdgeCase):
 
 class Authority(EdgeCase):
     def test_u1_absolute_form(self):  # ST l.226-229
-        self.assertEqual(self.refusal(request(AUTH, target=b'https://timer.example' + TARGET)), REFUSED)
+        data = request(AUTH, target=b'https://timer.example' + TARGET)
+        self.assertEqual(self.route_refusal(data), ROUTE_REFUSED)
 
     def test_u2_literal_fragment(self):  # ST l.228-229
-        self.assertEqual(self.refusal(request(AUTH, target=TARGET + b'#frag')), REFUSED)
+        self.assertEqual(self.route_refusal(request(AUTH, target=TARGET + b'#frag')), ROUTE_REFUSED)
 
     def test_u3_wrong_authority(self):  # ST l.174, l.232-234; AI l.410 (I13)
-        for host in (b'timer.example.evil', b'timer.example:444', b'user@timer.example',
-                     b'[fe80::1%25lo]', 'tïmer.example'.encode()):
+        # The first three parse as hosts, so the refusal route answers (empty body). The
+        # last two Go's own parser may already refuse; its stock 400 is not bound by l.204.
+        for host, route in ((b'timer.example.evil', True), (b'timer.example:444', True),
+                            (b'[fe80::1%25lo]', True), (b'user@timer.example', False),
+                            ('tïmer.example'.encode(), False)):
             with self.subTest(host=host):
                 self.edge.observer.reset()
-                self.assertEqual(self.refusal(with_host(host, AUTH)), REFUSED)
+                if route:
+                    self.assertEqual(self.route_refusal(with_host(host, AUTH)), ROUTE_REFUSED)
+                else:
+                    self.assertEqual(self.refusal(with_host(host, AUTH)), REFUSED)
 
     def test_u4_duplicate_host(self):  # AI l.410 (I13)
         self.assertEqual(self.refusal(request(AUTH, b'Host: timer.example')), REFUSED)

@@ -337,6 +337,7 @@ def read_response(peer):
     # `raw` keeps every byte received, read on to EOF after the response (V592-4).
     peer.settimeout(5)
     raw, interim, status, fields, body = b'', [], None, [], b''
+    trailing, mark = b'', None
 
     def more():
         nonlocal raw
@@ -363,17 +364,20 @@ def read_response(peer):
             if not chunk:
                 break
             rest += chunk
-        body = rest[:length]
+        body, mark = rest[:length], len(raw)
+        trailing = rest[length:]  # bytes after the parsed response (ST l.204 empty body)
         peer.settimeout(1)
         while more():
             if len(raw) > HEAD_LIMIT + BODY_LIMIT:
-                return Response(status, interim, fields, body, raw, False)
-        closed = True
+                break
+        closed = len(raw) <= HEAD_LIMIT + BODY_LIMIT
     except socket.timeout:
         closed = False
     except (ssl.SSLError, ConnectionError):
         closed = True
-    return Response(status, interim, fields, body, raw, closed)
+    response = Response(status, interim, fields, body, raw, closed)
+    response.trailing = trailing + raw[mark:] if mark is not None else b''
+    return response
 
 
 class EdgeCase(unittest.TestCase):
@@ -399,3 +403,10 @@ class EdgeCase(unittest.TestCase):
         """Send, then return (status, closed, dispatch count)."""
         response = self.edge.send(data, **kwargs)
         return response.status, response.closed, len(self.edge.observer.dispatches())
+
+    def route_refusal(self, data, **kwargs):
+        """refusal() plus every byte after the parsed response: the explicit Caddy refusal
+        route has an empty body (ST l.204), so a refused route row expects b''."""
+        response = self.edge.send(data, **kwargs)
+        return (response.status, response.closed, len(self.edge.observer.dispatches()),
+                response.trailing)

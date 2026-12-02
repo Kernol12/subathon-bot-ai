@@ -150,17 +150,17 @@ class Secrets(EdgeCase):
 
 
 class UpstreamDown(EdgeCase):
-    @classmethod
-    def setUpClass(cls):  # a configured peer that refuses connections: the 502 path
-        cls.edge = Edge(upstream='127.0.0.1:' + str(Edge._free_port()))
-
     def test_s3_upstream_down(self):  # ST l.282-283 default 5xx/reverse-proxy error paths
+        # The configured peer accepts, receives the complete request, then resets without
+        # answering (T592-15). An early 5xx refusal before the proxy never reaches it.
+        self.edge.observer.hold = True
+        self.edge.observer.release.set()
         c = canaries(b'delta')
         status = self.edge.send(canary_request(c)).status
         time.sleep(0.5)
-        # Path evidence (V592-3): the upstream-error path answers 5xx (ST l.282-283
-        # "default5xx"), not an early refusal.
-        self.assertEqual((status is not None and 500 <= status < 600, hits(self.edge, c)), (True, []))
+        self.assertEqual((status is not None and 500 <= status < 600, self.edge.observer.connections,
+                          dispatched(self.edge), hits(self.edge, c)),
+                         (True, 1, canary_dispatch(c), []))
 
 
 class Shutdown(EdgeCase):

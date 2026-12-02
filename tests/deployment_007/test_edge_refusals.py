@@ -11,7 +11,10 @@ from edge_harness import (ADDRESS, BEARER, TARGET, Z, EdgeCase, by_name, expecte
 from test_edge_logs import forms
 
 AUTH = b'Authorization: ' + BEARER
-REFUSED = (400, True, 0)  # ST l.202-204: static_response 400, close=true; zero dispatch
+REFUSED = (400, True, 0)  # Go parser 400 (ST l.168, AI l.408): status, close, zero dispatch
+# ST l.202-204: the explicit refusal route is static_response 400, close=true, EMPTY body
+# and zero dispatch, so nothing may follow the parsed response (T592-16).
+ROUTE_REFUSED = (400, True, 0, b'')
 
 
 def fixed(response):
@@ -33,11 +36,11 @@ class ConnectionNominations(EdgeCase):
 
     def test_c01_valid_then_nominating_occurrence(self):  # ST l.221-222; AI l.419
         data = request(AUTH, b'Connection: keep-alive', b'cOnNeCtIoN: cOoKiE')
-        self.assertEqual(self.refusal(data), REFUSED)
+        self.assertEqual(self.route_refusal(data), ROUTE_REFUSED)
 
     def test_c02_security_list(self):  # ST l.591
         data = request(AUTH, b'Connection: Authorization, Origin, X-Subathon-CSRF')
-        self.assertEqual(self.refusal(data), REFUSED)
+        self.assertEqual(self.route_refusal(data), ROUTE_REFUSED)
 
     def test_c03_c12_each_nominated_name(self):  # ST l.170, l.591
         for name in (b'Cookie', b'Authorization', b'Origin', b'X-Subathon-CSRF', b'Host',
@@ -45,13 +48,13 @@ class ConnectionNominations(EdgeCase):
                      b'X-Forwarded-Proto'):
             with self.subTest(nominated=name):
                 self.edge.observer.reset()
-                self.assertEqual(self.refusal(request(AUTH, b'Connection: ' + name)), REFUSED)
+                self.assertEqual(self.route_refusal(request(AUTH, b'Connection: ' + name)), ROUTE_REFUSED)
 
     def test_c13_outside_list_grammar(self):  # ST l.217 anchored expression
         for value in (b'close, upgrade', b'keep-alive,'):
             with self.subTest(connection=value):
                 self.edge.observer.reset()
-                self.assertEqual(self.refusal(request(AUTH, b'Connection: ' + value)), REFUSED)
+                self.assertEqual(self.route_refusal(request(AUTH, b'Connection: ' + value)), ROUTE_REFUSED)
 
 
 class Framing(EdgeCase):
@@ -81,7 +84,7 @@ class Framing(EdgeCase):
             with self.subTest(fields=fields):
                 self.edge.observer.reset()
                 data = request(AUTH, *fields, method=b'POST', body=b'0\r\n\r\n')
-                self.assertEqual(self.refusal(data), REFUSED)
+                self.assertEqual(self.route_refusal(data), ROUTE_REFUSED)
 
     def test_f05_unsupported_coding(self):  # ST l.205 Go may emit fixed 501; AI l.408
         data = request(AUTH, b'Transfer-Encoding: gzip, chunked', method=b'POST', body=b'0\r\n\r\n')
@@ -94,7 +97,7 @@ class Framing(EdgeCase):
             for line in (name + b': ' + value, name + b':'):
                 with self.subTest(field=line):
                     self.edge.observer.reset()
-                    self.assertEqual(self.refusal(request(AUTH, line)), REFUSED)
+                    self.assertEqual(self.route_refusal(request(AUTH, line)), ROUTE_REFUSED)
 
     def test_f07_unsupported_expect(self):  # ST l.173, l.205-209, l.594: Go 417/close, no echo
         response = self.edge.send(request(AUTH, b'Expect: synthetic-secret'))
@@ -108,7 +111,8 @@ class Framing(EdgeCase):
                 self.edge.observer.reset()
                 response = self.edge.send(request(AUTH, line))
                 self.assertEqual((response.status, response.closed, response.interim,
-                                  len(self.edge.observer.dispatches())), (400, True, [], 0))
+                                  len(self.edge.observer.dispatches()), response.trailing),
+                                 (400, True, [], 0, b''))
 
     def test_f09_http_3_0_request_line(self):  # ST l.205-209, l.595: Go 505/close, no echo
         response = self.edge.send(request(AUTH, version=b'HTTP/3.0'))
@@ -117,7 +121,7 @@ class Framing(EdgeCase):
                          ((b'505', []), True, 0, []))
 
     def test_f10_http_1_0_request_line(self):  # ST l.224-226 refuse non-H1.1
-        self.assertEqual(self.refusal(request(AUTH, version=b'HTTP/1.0')), REFUSED)
+        self.assertEqual(self.route_refusal(request(AUTH, version=b'HTTP/1.0')), ROUTE_REFUSED)
 
     def test_f11_h2_preface_on_h1(self):  # AI l.412 (I15): no admitted request
         response = self.edge.send(b'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n')
