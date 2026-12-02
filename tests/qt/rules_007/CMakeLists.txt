@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# RULES-007 tests stage, default OFF. rule_chain_state_stub.cpp is a test-only
-# placeholder; the implementation replaces it with server/src definitions.
+# RULES-007 tests stage, default OFF. rule_chain_state_stub.cpp is a test-only placeholder
+# for the members RULES-008 b2 (#1026) and RULES-009 (#1027) still owe; they replace it with
+# server/src definitions.
 # The fakes in this directory stand in for #943, #944, #867, MILE-07 reset and the
 # restore owner, and each is an implementation-stage gate. The stage-1 store starts from
 # the shipped v23 base (built from a blank file with the storage_021 test hold issuer) and

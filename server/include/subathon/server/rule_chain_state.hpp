@@ -17,9 +17,10 @@ namespace subathon::server {
 [[nodiscard]] qsizetype rule_configuration_document_limit() noexcept; // As #944 r5.
 } // namespace subathon::server
 
-// RULES-007 (#776): durable rule-chain state and host recovery. Contract
-// docs/contracts/rule-chain-state-v1.md with corrections [1]-[62] (PR #938) and
-// 776.33-776.36. The host composes this owner on its single writer (API-009 #294).
+// RULES-007 (#776) and RULES-008 (#1026): durable rule-chain state and host recovery. Contract
+// docs/contracts/rule-chain-state-v1.md with corrections [1]-[62] (PR #938), 776.33-776.36 and
+// [63]-[69] (rule-chain-state-v1-corrections.md). The host composes this owner on its single
+// writer (API-009 #294).
 namespace subathon::server::rule_chain_state {
 namespace chain = core::rule_chain;
 
@@ -88,6 +89,8 @@ struct Resolved {
     Resolution status;
     std::optional<RootCapture> capture; // Present only when resolved.
 };
+// Every call only reads, on the host's session, and never ends it: no commit, rollback or
+// cleanup (C776A-1, V776A-1, [66]). The host owns that session's end.
 class ArrivalPort {
   public:
     virtual ~ArrivalPort() = default;
@@ -271,6 +274,10 @@ struct HostPorts {
     AuthorityPort *authority = nullptr; // Absent: every rule action is authority_unavailable.
 };
 
+namespace testing {
+class ChainStoreAccess;
+}
+
 // Composes the core chain, the vN repository and the ports on one writer. All
 // calls run on the writer's owner thread, one queue turn at a time.
 class RuleChainHost {
@@ -282,10 +289,11 @@ class RuleChainHost {
 
     // §3.4: the vN step through the shared successor mechanism (C15).
     [[nodiscard]] ChainRefusal advance(SuccessorCatalogPort &);
-    // §6: recognize vN, read markers, select and open runnable chains. Until RULES-008 (#1026)
-    // it performs step 1 only (776.93): unsupported_version unless the head is the current
-    // RULES-007 head, and unavailable while any chain row, restore marker, clearance or pending
-    // intake exists; it only reads.
+    // §6 on one read-only session that is rolled back: step 1 (unsupported_version unless the
+    // head is the current RULES-007 head, [65]), step 2 (an uncleared restore marker holds
+    // generation and dispatch) and step 3 (open the non-terminal chains with runnable work).
+    // Stored chain state is never a cause of `unavailable` ([66]): it means only that startup
+    // did not complete, and no turn may run. start() reads no ArrivalPort.
     [[nodiscard]] ChainRefusal start();
     // One authoritative queue turn: a pending intake's first unit, a release
     // unit or an event pass in restart order (§6), or idle.
@@ -322,6 +330,7 @@ class RuleChainHost {
   private:
     struct State;
     std::unique_ptr<State> state_;
+    friend class testing::ChainStoreAccess; // Acceptance-only seam (testing/).
 };
 
 } // namespace subathon::server::rule_chain_state
