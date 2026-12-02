@@ -557,7 +557,7 @@ def cutoff_inventory(environment: dict, ctest: Path) -> dict:
     owner, = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Cutoff"]
     expected = [f"Cutoff.{n.name}" for n in owner.body
                 if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")]
-    require(len(expected) == len(set(expected)) == 22, "Expected exactly 22 authored cutoff methods")
+    require(len(expected) == len(set(expected)) == 25, "Expected exactly 25 authored cutoff methods")
     discovery = json.loads(run(ctest, "--test-dir", binary_directory(), "--show-only=json-v1", env=environment))
     cutoff = [t for t in discovery["tests"] if t["name"].startswith("native-websocket-cutoff") or
               any(p["name"] == "LABELS" and "native-websocket-cutoff" in p["value"]
