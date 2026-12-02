@@ -642,7 +642,10 @@ template <class F> SqliteWorkResult write_work(SqliteWriter &writer, F body) {
 // An operator decision, or a row an owner writes through this repository, on its own work item:
 // committed when the body answers `none`, otherwise rolled back with the body's answer. A
 // writer-reported rollback of the write is a conflict; an unknown outcome stops every chain turn
-// until a restart (§5 step 4) and answers `unavailable`.
+// until a restart (§5 step 4) and answers `unavailable`. A work item that does not start wrote
+// nothing ([82], 1026.17 Q1026-NS, writer-transactions-v1 l.170-180): `busy` (a healthy writer)
+// answers `unavailable` and the caller may try again; `writer_unavailable` (a terminal writer)
+// also stops every chain turn; any other (an exception before BEGIN) is a conflict (1026.8 (4)).
 template <class F> ChainRefusal decide_work(host::HostState &st, F body) {
     auto answer = ChainRefusal::none;
     const auto result =
@@ -659,6 +662,12 @@ template <class F> ChainRefusal decide_work(host::HostState &st, F body) {
         return answer == ChainRefusal::none ? ChainRefusal::conflict : answer;
     if (result.transaction == TransactionOutcome::committed && answer == ChainRefusal::none)
         return ChainRefusal::none;
+    if (result.transaction == TransactionOutcome::not_started) {
+        if (result.error == WorkError::busy)
+            return ChainRefusal::unavailable;
+        if (result.error != WorkError::writer_unavailable)
+            return ChainRefusal::conflict;
+    }
     st.stopped = true;
     return ChainRefusal::unavailable;
 }
