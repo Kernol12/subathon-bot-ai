@@ -180,7 +180,8 @@ class Projection {
         return out;
     }
 
-    // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM.
+    // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM, or is
+    // empty for a SELECT without FROM.
     SqlStatement select(const QString &tail, QList<QVariant> bindings = {}) const {
         const qsizetype main_count = layout_ == Layout::bare ? declared_ : 3 * items_.size();
         Q_ASSERT(layout_ != Layout::grouped || items_.size() == declared_);
@@ -212,9 +213,10 @@ class Projection {
                 guard->guarded.append({item.value, item.type, item.length, item.existing});
         }
         guard->main_cells = main_count;
-        const QString sql = "SELECT " + cells.join(',') + " " + tail;
+        const QString rest = tail.isEmpty() ? QString{} : " " + tail; // a FROM-less SELECT
+        const QString sql = "SELECT " + cells.join(',') + rest;
         guard->overhead_utf8_bytes =
-            sql.toUtf8().size() - ("SELECT " + main_cells.join(',') + " " + tail).toUtf8().size();
+            sql.toUtf8().size() - ("SELECT " + main_cells.join(',') + rest).toUtf8().size();
         return {sql, std::move(bindings), std::move(guard)};
     }
 
