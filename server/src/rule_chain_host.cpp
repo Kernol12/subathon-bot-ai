@@ -1788,53 +1788,55 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
 }
 
 namespace {
-// [75]: releases the one stopped chain or first unit `name` names (see resume()).
-ChainRefusal release_stopped(host::HostState &st, const std::string &name,
-                             const Decision &decision) {
-    std::vector<OpenChain *> chains;
-    for (auto &[root, oc] : st.chains)
-        if ((oc.conflict || oc.unavailable) && oc.stopped_attempt == name)
-            chains.push_back(&oc);
-    const auto receipts = read_work(st.writer, [&](const SqliteWorkSession &s) {
-        std::vector<core::ReceiptId> out;
+// [75], [79]: releases the stopped chain or first unit the held item names (see resume()):
+// a chain by its key, a first unit without a roots row by its receipt, each with the name
+// Recovery review lists it by. Nothing else is matched, so no other chain is released.
+ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const Decision &decision) {
+    const auto &name = item.attempt_unit;
+    if (item.chain) {
+        const auto found = st.chains.find(item.chain->root);
+        if (found == st.chains.end() || found->second.key != *item.chain ||
+            !(found->second.conflict || found->second.unavailable) ||
+            found->second.stopped_attempt != name)
+            return ChainRefusal::not_offered;
+        found->second.conflict = false;
+        found->second.unavailable = false;
+        audit_decision(st, found->second.key, decision);
+        return ChainRefusal::none;
+    }
+    if (!item.receipt || !st.conflicted_receipts.contains(item.receipt->value))
+        return ChainRefusal::not_offered;
+    const auto named = read_work(st.writer, [&](const SqliteWorkSession &s) {
         for (const auto &arrival : st.ports.arrivals.pending(s)) {
-            if (!st.conflicted_receipts.contains(arrival.receipt.value))
+            if (arrival.receipt != *item.receipt)
                 continue;
             const auto first = store::read_chain(s, {st.installation, arrival.root_ref});
             if (first.root)
-                continue;
+                return false;
             const auto stopped = stopped_first_unit(st, first);
-            if ((stopped && stopped->second == name) ||
-                (first.attempts.empty() && arrival.root_ref == name))
-                out.push_back(arrival.receipt);
+            return (stopped && stopped->second == name) ||
+                   (first.attempts.empty() && arrival.root_ref == name);
         }
-        return out;
+        return false;
     });
-    if (!receipts)
+    if (!named)
         return ChainRefusal::unavailable;
-    const auto found = chains.size() + receipts->size();
-    if (found == 0)
+    if (!*named)
         return ChainRefusal::not_offered;
-    if (found > 1)
-        return ChainRefusal::conflict;
-    if (!chains.empty()) {
-        chains.front()->conflict = false;
-        chains.front()->unavailable = false;
-        audit_decision(st, chains.front()->key, decision);
-    } else {
-        st.conflicted_receipts.erase(receipts->front().value);
-        audit_decision(st, std::nullopt, decision);
-    }
+    st.conflicted_receipts.erase(item.receipt->value);
+    audit_decision(st, std::nullopt, decision);
     return ChainRefusal::none;
 }
 } // namespace
 
-// Resume (§6, C4, C28): an open attempt, named by its unit ref, gets closure kind 1 with the
-// decision ref; its chain reopens by keyed lookup and the work runs once as a fresh attempt, or
-// a first unit becomes VerifiedNew again. An attempt that is not open (already decided) is
-// not_offered, the duplicate guard. A unit ref that names open attempts in more than one chain
-// is a conflict: resume takes no chain key, so it never guesses.
-// [75] (1026.13 Q1026-HOLD): with no open attempt of that name, resume releases a chain or first
+// Resume (§6, C4, C28) names the held item as review() lists it ([79], 1026.17 Q1026-RES): a chain
+// by its key, a first unit without a roots row by its receipt, and the attempt by its unit ref
+// (refs are per chain, §3). An open attempt so named gets closure kind 1 with the decision ref;
+// its chain reopens by keyed lookup and the work runs once as a fresh attempt, or a first unit
+// becomes VerifiedNew again. An item that names no held work (an attempt already decided, a
+// mismatched key or receipt) is not_offered, the duplicate guard; it never resolves to another
+// chain.
+// [75] (1026.13 Q1026-HOLD): with no open attempt so named, resume releases the chain or first
 // unit whose automatic attempts stopped, named as Recovery review lists it. Exactly one further
 // automatic attempt follows: a new attempt row; the earlier attempts keep their kind 0 closures,
 // and no row records the decision, so its audit is memory-only (I1026-AUD). The I1026-RB anchor
@@ -1844,29 +1846,38 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
     const auto &attempt_unit = item.attempt_unit;
     std::optional<store::StoredChain> after;
     const auto resumed = decide_work(st, [&](const SqliteWorkSession &s) {
-        std::vector<chain::ChainKey> matches;
-        for (const auto &root : store::chain_roots(s, st.installation)) {
+        std::optional<chain::ChainKey> match;
+        const auto consider = [&](const chain::ChainKey &key) {
             try {
-                const auto stored = store::read_chain(s, {st.installation, root});
+                const auto stored = store::read_chain(s, key);
                 const auto attempt = open_attempt_of(stored);
-                if (attempt && attempt->unit == attempt_unit)
-                    matches.push_back(stored.key);
+                if (!attempt || attempt->unit != attempt_unit)
+                    return;
+                if (item.chain ? stored.root.has_value()
+                               : !stored.root && attempt->receipt == item.receipt)
+                    match = key;
             } catch (const SqliteWorkFailure &) {
                 throw;
             } catch (const std::exception &) {
                 // A chain whose rows do not read has no attempt to resume here.
             }
+        };
+        if (item.chain) {
+            if (item.chain->installation == st.installation)
+                consider(*item.chain);
+        } else if (item.receipt) {
+            for (const auto &root : store::chain_roots(s, st.installation))
+                if (!match)
+                    consider({st.installation, root});
         }
-        if (matches.empty())
+        if (!match)
             return ChainRefusal::not_offered;
-        if (matches.size() > 1)
-            return ChainRefusal::conflict;
-        store::insert_closure(s, matches.front(), attempt_unit, 1, decision.decision_ref);
-        after = store::read_chain(s, matches.front());
+        store::insert_closure(s, *match, attempt_unit, 1, decision.decision_ref);
+        after = store::read_chain(s, *match);
         return ChainRefusal::none;
     });
     if (resumed == ChainRefusal::not_offered)
-        return release_stopped(st, attempt_unit, decision);
+        return release_stopped(st, item, decision);
     if (resumed != ChainRefusal::none)
         return resumed;
     audit_decision(st, after->key, decision);
