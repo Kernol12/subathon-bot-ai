@@ -397,6 +397,56 @@ class Storage025ClockTests final : public QObject {
                 QVERIFY2(seen.ran(site), qPrintable(site.tail));
         });
     }
+
+    // W8 `component` (750.2 one row per kind; C1, C2 component_bytes 16,384; Refusals :490):
+    // plan F's request numerator as decimal digits 10^(N-1), exactly N bytes, with denominator
+    // 1. At N the plan reader returns that exact; at N+1 it refuses with
+    // SqlitePlanStorageFailure(result_limit), as on main.
+    void planComponentBounds_data() {
+        QTest::addColumn<int>("size");
+        QTest::newRow("component-N") << 16384;
+        QTest::newRow("component-N+1") << 16385;
+    }
+    void planComponentBounds() {
+        QFETCH(int, size);
+        check([&] {
+            DisposableFile file;
+            seed(file);
+            const auto digits = "1" + QByteArray(size - 1, '0');
+            SqliteWriter writer;
+            require(writer.open(file.path(), unit_writer_limits) == StorageError::none, "open");
+            corrupt(file,
+                    "UPDATE main.subathon_plan_requests SET exact_numerator=? WHERE plan_ref=X'46'",
+                    digits)();
+            std::optional<core::ApplicationPlan> plan;
+            QString caught = "none";
+            (void)qt_test_support::run_work(
+                writer,
+                [&](SqliteWorkContext context) -> QVariant {
+                    const auto session = context.begin();
+                    try {
+                        plan = SqliteApplicationPlanStore(session, plan_limits).find("F");
+                    } catch (const SqlitePlanStorageFailure &e) {
+                        caught = "SqlitePlanStorageFailure:" + QString::number(int(e.reason()));
+                        throw;
+                    }
+                    return 1;
+                },
+                timeout_ms);
+            if (size == plan_limits.component_bytes + 1) {
+                QCOMPARE(caught, "SqlitePlanStorageFailure:" +
+                                     QString::number(int(SqlitePlanStorageReason::result_limit)));
+            } else {
+                QCOMPARE(caught, QString("none"));
+                QVERIFY(plan && plan->revisions.size() == 1 &&
+                        plan->revisions.front().captured.requested_effects.size() == 1);
+                QVERIFY(plan->revisions.front()
+                            .captured.requested_effects.front()
+                            .exact_requested_units ==
+                        core::Exact(boost::multiprecision::cpp_int(digits.toStdString())));
+            }
+        });
+    }
 };
 
 QTEST_GUILESS_MAIN(Storage025ClockTests)
