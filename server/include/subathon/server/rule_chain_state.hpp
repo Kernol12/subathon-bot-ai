@@ -118,11 +118,14 @@ class ActionOwner {
     // Owner-side checks of one bound action ([69], 1026.5), wired unchanged into the core's
     // RuleActionChecks and run before submission, after the author's authority. The execution
     // gate is the independent sender or execution-subject gate. An owner that does not answer
-    // keeps these defaults, which fail closed.
+    // keeps these defaults, the core's own values for a missing check (1026.6): execution
+    // unavailable, capability unavailable, and no target check unless checks_target() is true,
+    // so the core gives unresolved_input; valid_target is consulted only then.
     [[nodiscard]] virtual core::RuleGate execution(const core::RuleBoundAction &,
                                                    std::string_view /*snapshot*/) {
         return core::RuleGate::unavailable;
     }
+    [[nodiscard]] virtual bool checks_target() const { return false; }
     [[nodiscard]] virtual bool valid_target(const core::RuleBoundAction &) { return false; }
     [[nodiscard]] virtual core::RuleCapability capability(const core::RuleBoundAction &) {
         return core::RuleCapability::unavailable;

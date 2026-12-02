@@ -221,6 +221,7 @@ class FakeActions final : public ActionOwner {
         return deny_execution && deny_execution(bound) ? core::RuleGate::deny
                                                        : core::RuleGate::permit;
     }
+    bool checks_target() const override { return true; }
     bool valid_target(const core::RuleBoundAction &) override { return true; }
     core::RuleCapability capability(const core::RuleBoundAction &) override {
         return core::RuleCapability::supported;

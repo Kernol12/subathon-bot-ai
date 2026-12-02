@@ -3,10 +3,10 @@
 // docs/contracts/rule-chain-state-v1.md §7, r3 G1-G10 and specification v0.45.
 // Part (b) targets (776.86, RULES-008), split by sub-PR (1026.3 Q6): server_rules_007_chain
 // runs RulesChainState (b1), server_rules_007_recovery runs RulesChainRecovery (b2).
-// Author permissions ([69] I1026-AUTH, spec l.369-371): every row's rules are authored by
-// `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each bound
-// action's exact request tuple (delta, modifier activation, chat and emit actions); FakeActions
-// answers the owner-side execution, target and capability checks with permit, true and
+// Author permissions ([69] I1026-AUTH, spec l.369-371): every row with actions has its rules
+// authored by `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each
+// bound action's exact request tuple (delta, modifier activation, chat and emit actions);
+// FakeActions answers the owner-side execution, target and capability checks with permit, true and
 // supported. Only c1026a, c1026b and c1026c script otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
@@ -941,6 +941,8 @@ void ChainCases::c1026aDeniedActionStopsAtItsPosition() {
     QVERIFY(stopped.captured_index == 0 && stopped.accepted.size() == 1 && stopped.stop &&
             stopped.stop->position == 1 &&
             stopped.stop->refusal == core::RuleActionRefusal::authorization_hold);
+    QVERIFY(stopped.stop->detail &&
+            stopped.stop->detail->channel == core::RuleAuthorityChannel::use); // T1026AUTH-4
     const auto &other = r.units.at(0).pass->rules.at(1);
     QVERIFY(other.captured_index == 1 && other.accepted.size() == 1 && !other.stop);
     QCOMPARE(s.credit("R"), 5700);
