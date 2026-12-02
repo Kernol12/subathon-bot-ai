@@ -1303,8 +1303,16 @@ class Harness {
             clock_->set(then["now"].asUInt64(), !then["unavailable"].asBool());
             r["status"] = "ok";
         } else if (op == "clock_recheck") {
+            // Call-origin marker: host counts just before and after the explicit recheck, so a
+            // row can show which write check ran inside recheck_deadlines itself.
             clock_->set(then["now"].asUInt64(), !then["unavailable"].asBool());
+            const auto before = host(id).records();
             r["result"] = status(profile_->recheck_deadlines(connection));
+            const auto after = host(id).records();
+            r["calls_before"] = before["calls"];
+            r["calls_after"] = after["calls"];
+            r["unpermitted_before"] = before["unpermitted_calls"];
+            r["unpermitted_after"] = after["unpermitted_calls"];
         } else if (op == "pass_d") {
             host(id).passD();
             r["status"] = "ok";

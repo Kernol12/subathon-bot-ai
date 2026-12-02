@@ -26,6 +26,7 @@ FRAME_NS = 10000 * 1_000_000  # REFERENCE frame_ms.
 CLOSE_4401 = bytes.fromhex("88021131")  # §C9: "4401 is 0x1131"; server frames are unmasked.
 WIRE_10 = bytes.fromhex("82080102030405060708")  # binary, 8-byte payload: 2 + 8 = 10 bytes.
 BIG_WIRE = b"\x82\x7f" + struct.pack("!Q", MAX_PAYLOAD) + b"C" * MAX_PAYLOAD  # 1048586 bytes.
+QUIET_SECONDS = 0.3  # Bounded quiet read: an immediate FIN/reset arrives well within this.
 RESERVED = frame(3, b"")  # Masked frame with reserved opcode 3: a read-path protocol failure.
 
 # Fake-host rules. "match" names WriteState fields (§C6); the first matching rule wins.
@@ -98,6 +99,23 @@ class Cutoff(unittest.TestCase):
         self.assertLessEqual(len(data), len(handed))
         self.assertEqual(data, handed[:len(data)])
         return data
+
+    def assert_open(self, p, peer, clause):
+        """Transport still open: a bounded quiet read sees no data, FIN or reset, and the
+        snapshot shows the connection not transport-closed. A peer write is no evidence,
+        since it can succeed after a half-close."""
+        self.assertEqual(peer.buffer, bytearray())
+        peer.socket.settimeout(QUIET_SECONDS)
+        try:
+            seen = peer.socket.recv(1, socket.MSG_PEEK)
+        except socket.timeout:
+            seen = None
+        except ConnectionResetError:
+            seen = "reset"
+        self.assertIsNone(seen, f"{clause}: transport not open ({seen!r})")
+        s = p.inspect(peer)
+        self.assertFalse(s["transport_closed"], clause)
+        return s
 
     def assert_fin_only(self, peer):
         data, end = end_of_stream(peer)
@@ -224,6 +242,9 @@ class Cutoff(unittest.TestCase):
                 self.ok(p.control("request_write", connection=c.id), "§C3 request_write")
                 last = self.records(p, c)["host"]["last"]
                 self.assertEqual(fields(last), state(False, True, False, True, "teardown"))
+                # V1023T-1: teardown is not yet a trigger. With the clock below the Close
+                # deadline (still T0) and no peer Close, the transport must stay open.
+                self.assertTrue(self.assert_open(p, c, "§C1 item 6 before its trigger")["close_sent"])
                 if ending == "peer_close":
                     c.send(frame(8, close_body(4401)))
                 else:
@@ -366,6 +387,12 @@ class Cutoff(unittest.TestCase):
             self.assertEqual(self.records(p, c)["shim"]["passed"], 0)
         finally:
             p.control("shim_release", connection=c.id)
+        # V1023T-4: after release both admitted messages drain in order, and no deferred
+        # forced close followed: still connected, not transport-closed, no Close sent.
+        self.assertEqual(c.receive(), (2, b"D" * MAX_PAYLOAD))
+        self.assertEqual(c.receive(), (2, b"\x01\x02"))
+        s = self.assert_open(p, c, "§C5 no deferred forced close")
+        self.assertFalse(s["close_sent"])
 
     # E12 — §C4 "At native receipt of the first VALID peer Close, the profile calls
     # peer_close_received exactly once"; never for "a later Close of the same connection".
@@ -434,6 +461,13 @@ class Cutoff(unittest.TestCase):
                 self.assertEqual(r["shim"]["passed"], 1)
                 self.assertEqual(r["host"]["unpermitted_calls"], 1)
                 self.assertEqual(fields(r["host"]["last"]), state(True, False, False, False, "close_only"))
+                if name == "recheck_deadlines":
+                    # V1023T-2: the one unpermitted check ran inside recheck_deadlines itself,
+                    # not on a later writable callback.
+                    marker = r["host"]["queued"][0]
+                    self.assertEqual(marker["op"], "clock_recheck")
+                    self.assertEqual((marker["unpermitted_before"], marker["unpermitted_after"]), (0, 1))
+                    self.assertEqual(marker["calls_after"], marker["calls_before"] + 1)
                 p.cleanup()
 
     # E16 — §C3 a refusal "that try_send would follow with a forced close is recorded
@@ -480,12 +514,14 @@ class Cutoff(unittest.TestCase):
 
     # C1073-4 — §C1 "Native forced closes ... on teardown (Close fully handed off) native
     # teardown under item 6, never an abort"; item 3 "No second Close is ever started."
-    # Advisor reading 1023.16 (R1023T-3): a native forced close after the one Close is fully
-    # handed off proceeds at once as today's bounded force-close, without waiting for the
-    # Close deadline, and is non-abortive (FIN, never a reset). Profile §2 l.67–69 "attempt
-    # one protocol-error Close 1002 ... then bounded force-close"; profile §3 l.129–130 "Any
-    # transport error/output failure ... force-closes on the IO loop". §C1 item 6's two
-    # triggers govern only when no forced-close cause exists.
+    # Advisor reading 1023.16 (R1023T-3), verbatim from #1023: "A native forced close after
+    # the one Close is fully handed off (the `teardown` decision) **proceeds at once** as
+    # today's bounded force-close, without waiting for the Close deadline. It is
+    # non-abortive, so the peer sees a FIN, never a reset." Sources: profile §2 l.67–69,
+    # "attempt one protocol-error Close 1002 … then bounded force-close"; profile §3
+    # l.129–130, "Any transport error/output failure … force-closes on the IO loop"; the
+    # §C1 forced-close paragraph (1023.8). §C1 item 6's two triggers govern only when no
+    # forced-close cause exists.
     def test_c1073_4_read_failure_after_full_close_is_bounded_teardown(self):
         p = self.start()
         c = Peer(p)
