@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # TWITCH-001 (#333), opt-in (SUBATHON_BUILD_TWITCH_001_STAGE1, default OFF). Every suite links the
-# production targets; stub.cpp holds fail-closed definitions only for the members not yet
-# implemented (see its header) and goes in I5. Suites still labelled intentional-red are red
+# production targets; since I3 the service is production code too, and members or paths not yet
+# implemented refuse inside it (advisor 333.41). Suites still labelled intentional-red are red
 # until their I-PR; the qt CI job runs the others (-LE '^intentional-red$').
 function(twitch_001_suite target name source)
     cmake_parse_arguments(ARG "" "" "LABELS" ${ARGN})
-    subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source} stub.cpp
+    subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source}
         LIBRARIES subathon_twitch_grant_store Qt6::Core Qt6::Sql
         LABELS "twitch-001;acceptance;qt;server;${ARG_LABELS}")
 endfunction()
@@ -28,7 +28,7 @@ twitch_001_suite(server_twitch_001_health twitch-001.health health_tests.cpp LAB
 # PR4: the #270-backed GrantStore on real SQLite (C333-ADAPTER) over the production credential
 # manifest; production SqliteGrantStore since I2. Needs Sodium (root condition).
 subathon_add_qt_suite(server_twitch_001_sqlite_store NAME twitch-001.sqlite-store
-    SOURCES sqlite_store_tests.cpp stub.cpp
+    SOURCES sqlite_store_tests.cpp
     LIBRARIES subathon_twitch_grant_store subathon_credential_storage
         subathon_sqlite_credential_catalog Sodium::Sodium
         Qt6::Core Qt6::Sql
