@@ -1116,7 +1116,8 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         st.notices.push_back({NoticeKind::closure_ceiling, oc.key, 0});
     if (conflict) {
         oc.conflict = true;
-        st.audits.push_back({AuditKind::conflict, oc.key, unit_ref}); // I1026-AUD: memory only.
+        st.audits.push_back( // I1026-AUD: memory only.
+            {AuditKind::conflict, oc.key, unit_ref, std::nullopt});
         turn.outcome = TurnOutcome::conflict;
     } else if (groups_unknown) {
         // T1026b1-14: held as an unavailable begin is, with its kind 0 closure and no I1026-RB
@@ -1419,7 +1420,8 @@ std::vector<chain::ChainKey> RuleChainHost::open_chains() const {
 }
 
 // I1026-AUD: cutoff notices are derived from `_cutoffs` rows (their delivery jobs carry them,
-// [63]); ceiling notices are kept in memory until the durable follow-up.
+// [63]); ceiling notices are kept in memory until the durable follow-up. A failed read is
+// nullopt, never an empty list ([73]).
 std::optional<std::vector<Notice>> RuleChainHost::notices() const {
     auto &st = *state_;
     auto derived = read_work(st.writer, [&](const SqliteWorkSession &s) {
@@ -1437,13 +1439,18 @@ std::optional<std::vector<Notice>> RuleChainHost::notices() const {
         }
         return out;
     });
-    auto out = derived.value_or(std::vector<Notice>{});
+    if (!derived)
+        return std::nullopt;
+    auto out = std::move(*derived);
     out.insert(out.end(), st.notices.begin(), st.notices.end());
     return out;
 }
 
 // I1026-AUD: one cutoff audit per `_cutoffs` row and one decision audit per closure or `_ends`
-// row with a decision_ref, from rows; conflict audits are kept in memory.
+// row with a decision_ref, from rows; conflict audits and the decision audits with their
+// principal ([77]) are kept in memory. A decision this process made is listed once, from memory,
+// with its principal; after a restart only its row is left, without one. A failed read is
+// nullopt, never an empty list ([73]).
 std::optional<std::vector<Audit>> RuleChainHost::audits() const {
     auto &st = *state_;
     auto derived = read_work(st.writer, [&](const SqliteWorkSession &s) {
@@ -1451,17 +1458,27 @@ std::optional<std::vector<Audit>> RuleChainHost::audits() const {
         for (const auto &root : store::chain_roots(s, st.installation)) {
             const auto stored = store::read_chain(s, {st.installation, root});
             if (stored.cutoff)
-                out.push_back({AuditKind::cutoff, stored.key, stored.cutoff->last_event});
+                out.push_back(
+                    {AuditKind::cutoff, stored.key, stored.cutoff->last_event, std::nullopt});
+            const auto decision = [&](const std::string &ref) {
+                const bool kept = std::ranges::any_of(st.audits, [&](const Audit &a) {
+                    return a.kind == AuditKind::decision && a.chain == stored.key && a.ref == ref;
+                });
+                if (!kept)
+                    out.push_back({AuditKind::decision, stored.key, ref, std::nullopt});
+            };
             for (const auto &closure : stored.closures)
                 if (closure.decision)
-                    out.push_back({AuditKind::decision, stored.key, *closure.decision});
+                    decision(*closure.decision);
             for (const auto &end : stored.ends)
                 if (end.decision)
-                    out.push_back({AuditKind::decision, stored.key, *end.decision});
+                    decision(*end.decision);
         }
         return out;
     });
-    auto out = derived.value_or(std::vector<Audit>{});
+    if (!derived)
+        return std::nullopt;
+    auto out = std::move(*derived);
     out.insert(out.end(), st.audits.begin(), st.audits.end());
     return out;
 }
