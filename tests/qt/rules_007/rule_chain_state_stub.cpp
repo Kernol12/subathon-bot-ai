@@ -10,9 +10,6 @@
 #include <subathon/server/testing/rule_chain_state_access.hpp>
 
 namespace subathon::server::rule_chain_state {
-ChainRefusal RuleChainHost::resume(const std::string &, const Decision &) {
-    return ChainRefusal::not_implemented;
-}
 ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey>, const Decision &) {
     return ChainRefusal::not_implemented;
 }

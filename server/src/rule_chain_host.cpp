@@ -677,6 +677,33 @@ ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &port) {
     return port.advance(state_->writer, *step.step);
 }
 
+namespace {
+// Opens one stored chain in the core and keeps it open in the host (§6 step 3, and the keyed
+// reopen after a decision, §4 Held chains). False when it does not select or open.
+bool open_stored(host::HostState &st, const store::StoredChain &stored) {
+    auto selected = select_chain(stored, st.limits);
+    auto *chosen = std::get_if<Selected>(&selected);
+    if (!chosen)
+        return false;
+    auto opened = chain::open_chain(chosen->history.root, st.limits.profile, chosen->history,
+                                    owner_view(st, chosen->captures));
+    auto *open = std::get_if<chain::OpenedChain>(&opened);
+    if (!open)
+        return false;
+    OpenChain entry{stored.key,
+                    chosen->history.root,
+                    chosen->captures,
+                    std::move(open->chain),
+                    pending_of(chosen->history),
+                    false,
+                    false,
+                    false,
+                    {}};
+    st.chains.insert_or_assign(stored.key.root, std::move(entry));
+    return true;
+}
+} // namespace
+
 // §6 on one read-only session that is rolled back ([66]). Step 1: the head must be the current
 // RULES-007 head, or unsupported_version. Step 2: an uncleared restore marker holds generation
 // and dispatch. Step 3: open every non-terminal chain with no open attempt whose history
@@ -704,25 +731,8 @@ ChainRefusal RuleChainHost::start() {
                         if (terminal(st.ports.milestones, session, stored) ||
                             has_open_attempt(stored))
                             continue;
-                        auto selected = select_chain(stored, st.limits);
-                        auto *chosen = std::get_if<Selected>(&selected);
-                        if (!chosen)
-                            continue; // Unreadable or over a bound: reported by load().
-                        auto opened =
-                            chain::open_chain(chosen->history.root, st.limits.profile,
-                                              chosen->history, owner_view(st, chosen->captures));
-                        if (auto *open = std::get_if<chain::OpenedChain>(&opened)) {
-                            OpenChain entry{stored.key,
-                                            chosen->history.root,
-                                            chosen->captures,
-                                            std::move(open->chain),
-                                            pending_of(chosen->history),
-                                            false,
-                                            false,
-                                            false,
-                                            {}};
-                            st.chains.emplace(root, std::move(entry));
-                        }
+                        // Unreadable, over a bound or a capacity hold: reported by load().
+                        (void)open_stored(st, stored);
                     }
                     refusal = ChainRefusal::none;
                 }
@@ -1650,6 +1660,44 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
         }
         return out;
     });
+}
+
+// Resume (§6, C4, C28): an open attempt, named by its unit ref, gets closure kind 1 with the
+// decision ref; its chain reopens by keyed lookup and the work runs once as a fresh attempt, or
+// a first unit becomes VerifiedNew again. An attempt that is not open (already decided) is
+// not_offered, the duplicate guard. A unit ref that names open attempts in more than one chain
+// is a conflict: resume takes no chain key, so it never guesses.
+ChainRefusal RuleChainHost::resume(const std::string &attempt_unit, const Decision &decision) {
+    auto &st = *state_;
+    std::optional<store::StoredChain> after;
+    const auto resumed = decide_work(st, [&](const SqliteWorkSession &s) {
+        std::vector<chain::ChainKey> matches;
+        for (const auto &root : store::chain_roots(s, st.installation)) {
+            try {
+                const auto stored = store::read_chain(s, {st.installation, root});
+                const auto attempt = open_attempt_of(stored);
+                if (attempt && attempt->unit == attempt_unit)
+                    matches.push_back(stored.key);
+            } catch (const SqliteWorkFailure &) {
+                throw;
+            } catch (const std::exception &) {
+                // A chain whose rows do not read has no attempt to resume here.
+            }
+        }
+        if (matches.empty())
+            return ChainRefusal::not_offered;
+        if (matches.size() > 1)
+            return ChainRefusal::conflict;
+        store::insert_closure(s, matches.front(), attempt_unit, 1, decision.decision_ref);
+        after = store::read_chain(s, matches.front());
+        return ChainRefusal::none;
+    });
+    if (resumed != ChainRefusal::none)
+        return resumed;
+    audit_decision(st, after->key, decision);
+    if (after->root)
+        (void)open_stored(st, *after);
+    return ChainRefusal::none;
 }
 
 // §6 step 2 (C19, C25): the restore owner records its marker through this repository; from
