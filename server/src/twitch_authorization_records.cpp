@@ -5,11 +5,12 @@
 // Encoding is canonical, so decode(encode(r)) == r and encode(decode(b)) == b.
 #include <array>
 #include <cstdint>
+#include <cstring>
+#include <new>
 #include <sodium.h>
 #include <stdexcept>
 #include <string_view>
 #include <subathon/server/twitch_authorization_records.hpp>
-#include <vector>
 
 namespace subathon::server::twitch {
 namespace {
@@ -57,24 +58,34 @@ class Reader {
     bool ok_ = true;
 };
 
-// Collects plaintext for one value in a single buffer, wiped by the destructor on every path.
-// The buffer must never reallocate: a reallocation would free the old block, with its token
-// plaintext, unwiped. So it reserves the largest TWA1 value once (the records contract's grant
-// maximum, 17316 bytes, which also covers the 522-byte application maximum), and append()
-// refuses to grow past that capacity. Callers encode only validated records, which fit.
+// Collects plaintext for one value in one locked libsodium guarded allocation of the largest
+// TWA1 value (the records contract's grant maximum, 17316 bytes, which also covers the 522-byte
+// application maximum). As in #270's GuardedBytes (credential_internal.hpp), sodium_malloc is
+// followed by a checked sodium_mlock, because sodium_malloc ignores its own lock result; on any
+// failure the constructor frees the allocation and throws before a byte is written. The
+// allocation never moves: append() writes at a cursor and refuses to pass the capacity.
+// Callers encode only validated records, which fit. The destructor wipes and frees it on every
+// path, and finish() copies the written prefix into SecretBytes.
 class Writer {
   public:
     static constexpr std::size_t max_value_bytes = 17316;
     Writer() {
-        out_.reserve(max_value_bytes);
+        if (sodium_init() < 0)
+            throw std::bad_alloc();
+        data_ = static_cast<unsigned char *>(sodium_malloc(max_value_bytes));
+        if (!data_)
+            throw std::bad_alloc();
+        if (sodium_mlock(data_, max_value_bytes) != 0) {
+            sodium_free(data_);
+            data_ = nullptr;
+            throw std::bad_alloc();
+        }
         append(magic);
     }
     Writer(const Writer &) = delete;
     Writer &operator=(const Writer &) = delete;
-    ~Writer() {
-        if (!out_.empty())
-            sodium_memzero(out_.data(), out_.size());
-    }
+    // sodium_free wipes, unlocks and releases the whole allocation.
+    ~Writer() { sodium_free(data_); }
     void uint(std::uint64_t value, std::size_t width) {
         for (auto shift = width; shift-- > 0;) {
             const auto byte = static_cast<unsigned char>(value >> (8 * shift));
@@ -88,16 +99,19 @@ class Writer {
     void s16(std::string_view text) {
         s16(std::span(reinterpret_cast<const unsigned char *>(text.data()), text.size()));
     }
-    [[nodiscard]] SecretBytes finish() const { return SecretBytes::copy_of(out_); }
+    [[nodiscard]] SecretBytes finish() const { return SecretBytes::copy_of({data_, size_}); }
 
   private:
-    // Appends within the reserved capacity only, so the buffer is never moved.
+    // Writes at the cursor within the one allocation.
     void append(std::span<const unsigned char> bytes) {
-        if (bytes.size() > out_.capacity() - out_.size())
+        if (bytes.size() > max_value_bytes - size_)
             throw std::length_error("TWA1 value exceeds its reserved bound");
-        out_.insert(out_.end(), bytes.begin(), bytes.end());
+        if (!bytes.empty())
+            std::memcpy(data_ + size_, bytes.data(), bytes.size());
+        size_ += bytes.size();
     }
-    std::vector<unsigned char> out_;
+    unsigned char *data_ = nullptr;
+    std::size_t size_ = 0;
 };
 
 bool within(std::size_t size, std::size_t bound, bool required) {
