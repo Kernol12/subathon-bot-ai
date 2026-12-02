@@ -45,9 +45,10 @@ class Storage025IntakeTests final : public QObject {
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
     // L7: a 9-byte contribution_id (bytes(8), withheld in B) is invalid_codec on main
-    // and in B (refusal table, sqlite_receipts.cpp:696-698). L8: an id one byte over
-    // the unit's whole result allowance is SqliteWorkFailure(result_limit) on main and
-    // in B, which charges the withheld value the same (over-allowance table, C5).
+    // and in B (refusal table, sqlite_receipts.cpp:696-698). L8: an id larger than the
+    // unit's whole cumulative result allowance (its size is the declared allowance + 1, not
+    // an edge) is SqliteWorkFailure(result_limit) on main and in B, which charges the
+    // withheld value the same (over-allowance table, C5).
     void originalContributionId_data() {
         QTest::addColumn<int>("size");
         QTest::addColumn<QString>("expected");
