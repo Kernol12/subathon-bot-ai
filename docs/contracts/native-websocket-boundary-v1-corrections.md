@@ -1,6 +1,6 @@
 # Native WebSocket boundary v1: corrections for the host cutoff D
 
-#1023 (N1 and seams N-a…N-d), contract revision r6 (closing review fix round 1), base main
+#1023 (N1 and seams N-a…N-d), contract revision r7 (Codex re-verification fix, 1023.9), base main
 `004e76aaf105f96ffd9681dee9595034fd434d50`. Continues the
 [native profile](native-websocket-profile-v1.md) and the
 [native boundary](native-websocket-boundary-v1.md); where a sentence there points
@@ -292,7 +292,7 @@ point; frames are server frames (unmasked). 4401 is `0x1131`.
 | E15 | after E1's cutoff, 1 of the 4 Close bytes handed; the Close deadline is reached (or the source fails), observed at the next write check or deadline wake (timer tick or `recheck_deadlines`) | `close_only` from the host | no further Close byte; abort (§C2); reset |
 | E16 | D passed; live transport; setting `SO_LINGER` on the retained descriptor succeeds; a 10-byte application frame, 4 bytes handed; a `try_admit` refusal has recorded an expiry-driven forced close; the next `request_write` is the first check at or after D | `abort` | the write check selects §C2; the recorded forced close is never carried out separately; `SO_LINGER {1,0}` then `forceClose`; peer observes a reset; never the complete frame, no Close; any bytes it reads are at most a prefix of those 4 |
 | E17 | after E1's cutoff, the first attempt is a zero-byte refusal; at the next writability 2 of the 4 Close bytes are handed, at the next the remaining 2; Close permitted throughout | `close_only`, then `teardown` | wire `88 02 11 31` exactly once; `ws_bytes_handed` +4; then teardown (E6); never a reset |
-| E18 | live transport; setting `SO_LINGER` on the retained descriptor succeeds; after E1's cutoff, 1 of the 4 Close bytes handed, Close permitted; the peer sends a frame with a reserved opcode; the read path's forced close runs a write check and the host returns `close_only` | `abort` (`close_permitted` false: forced close pending) | peer observes a reset; no 1002 Close; never a FIN after the Close prefix; a later `request_write` gets `Unavailable{closed}` |
+| E18 | live transport; setting `SO_LINGER` on the retained descriptor succeeds; after E1's cutoff, 1 of the 4 Close bytes handed, Close permitted; the peer sends a frame with a reserved opcode; the read path's forced close runs a write check and the host returns `close_only` | `abort` (`close_permitted` false: forced close pending) | peer observes a reset; no 1002 Close; never a FIN after the Close prefix; a `request_write` made after the abort starts and before `closed()` refuses `Unavailable{closed}`; zero further `before_handoff` calls and zero further Close bytes handed (`ws_bytes_handed` unchanged); after retirement the base order applies (`Unavailable{not_owned}`, boundary l.245–252) |
 | E19 | live transport; setting `SO_LINGER` on the retained descriptor succeeds; D passed, no write check since; a 10-byte application frame, 4 bytes handed; a read-path protocol failure | `abort` (that forced close's write check is the cutoff point) | peer observes a reset; never the complete frame, no Close; any bytes it reads are at most a prefix of those 4 |
 
 When the `SO_LINGER` setup fails or no descriptor is retained, §C2 records an
