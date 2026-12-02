@@ -304,7 +304,13 @@ class RuleChainHost {
     [[nodiscard]] std::optional<ChainRows> rows(const chain::ChainKey &) const;
     // Preflighted read of one chain into the core (§4 Reads): none when it opens.
     [[nodiscard]] ChainRefusal load(const chain::ChainKey &) const;
+    // The chains open in the core: those the last successful start() opened, plus later first
+    // units. It reads nothing; a chain start() skipped as unreadable is reported by load().
     [[nodiscard]] std::vector<chain::ChainKey> open_chains() const;
+    // review(), notices() and audits() (advisor 1026.10, Q1026-N): an empty list is not
+    // authoritative. In b1 a failed history read returns an empty list (review() is not yet
+    // implemented; notices() and audits() then return only their in-memory items). The fix that
+    // reports such a read as unavailable comes at b2 under Q1026-N.
     [[nodiscard]] std::vector<HeldItem> review() const;
     [[nodiscard]] std::vector<Notice> notices() const;
     [[nodiscard]] std::vector<Audit> audits() const;
