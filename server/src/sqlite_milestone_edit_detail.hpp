@@ -87,6 +87,13 @@ template <typename Enum> Enum enumeration(const QVariant &cell, Enum last) {
         corrupt();
     return Enum(value);
 }
+// The entry decoder (C1, C4): typeof first, through integer(row, e), then the range.
+template <typename Enum> Enum enumeration(const SqlRow &row, guarded_sql::Scalar e, Enum last) {
+    const auto value = integer(row, e);
+    if (value < 0 || value > qint64(last))
+        corrupt();
+    return Enum(value);
+}
 
 class Decoding {
   public:

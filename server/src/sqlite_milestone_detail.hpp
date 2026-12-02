@@ -87,16 +87,8 @@ inline qint64 integer(const QVariant &cell) {
 // from its entry's companions first, type and then length, and only then reads the
 // value; every refusal is the one main's decoder gave its fetched value
 // (invalid_stored_data). A NULL value with a non-null typeof is withheld, never absent.
-template <guarded_sql::Kind K>
-bool stored_type(const SqlRow &row, guarded_sql::Entry<K> e, const char *expected) {
-    const auto &type = row[e.type];
-    return type.metaType().id() == QMetaType::QString && type.toString() == expected;
-}
-// The stored byte length from the length companion, or -1 when it is not an integer.
-template <guarded_sql::Kind K> qint64 stored_length(const SqlRow &row, guarded_sql::Entry<K> e) {
-    const auto id = row[e.length].metaType().id();
-    return id == QMetaType::Int || id == QMetaType::LongLong ? row[e.length].toLongLong() : -1;
-}
+using guarded_sql::stored_length;
+using guarded_sql::stored_type;
 inline std::string reference(const SqlRow &row, guarded_sql::Ref e) {
     // Type, then length (1..bound): a NULL, TEXT, number, empty or oversized cell
     // refuses here, as reference() refused main's fetched value.
@@ -114,6 +106,16 @@ inline qint64 integer(const SqlRow &row, guarded_sql::Scalar e) {
 }
 template <guarded_sql::Kind K> bool absent(const SqlRow &row, guarded_sql::Entry<K> e) {
     return stored_type(row, e, "null");
+}
+
+// A bare guarded projection of `main_cells` cells with the milestone reference bound (C2).
+inline guarded_sql::Projection bare(qsizetype main_cells) {
+    return guarded_sql::Projection::bare({}, main_cells);
+}
+// A G-site reference main projected through ref_column (750.49 Q2): the C3 `ref` entry,
+// charged as ref_column's cell (C5 existing guards, 750.30).
+inline guarded_sql::Ref ref_entry(guarded_sql::Projection &p, const QString &column) {
+    return p.existing_ref(column, ref_column(column));
 }
 
 enum class Catalog { independent, groups, decisions, edits };
