@@ -82,4 +82,12 @@ inline void ready(Harness &h) {
     h.auth->start();
     h.auth->register_required_scopes(GrantRole::broadcaster, "c1", ScopeSet{{"chat:read"}});
 }
+// I333-REFRESH-TOKENS: a form carries `token` iff some decoded value equals it whole (D4 names
+// no form fields; values are compared exactly, never as substrings).
+inline bool form_value_is(const Params &form, std::string_view token) {
+    for (const auto &[name, value] : form)
+        if (value == token)
+            return true;
+    return false;
+}
 } // namespace twitch_test

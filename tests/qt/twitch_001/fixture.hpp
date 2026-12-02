@@ -85,6 +85,16 @@ inline std::optional<std::string> param(const Params &params, std::string_view n
     return std::nullopt;
 }
 
+// The credential in a request header value: after the scheme and one space, up to the end or a
+// delimiter. The header's name and scheme stay open (tolerance); the token is compared whole.
+inline std::string credential_token(std::string_view value) {
+    const auto space = value.find(' ');
+    if (space == std::string_view::npos)
+        return {};
+    value.remove_prefix(space + 1);
+    const auto end = value.find_first_of(" ,;\t");
+    return std::string(value.substr(0, end));
+}
 enum class Endpoint { token, validate, revoke, other };
 // The complete parsed path must match (§0 names paths only; the host stays open).
 inline Endpoint endpoint_of(std::string_view url) {
@@ -107,28 +117,32 @@ struct FakeHttp final : HttpPort {
         Params form;
     };
     std::map<Endpoint, std::deque<std::variant<HttpResponse, TransportFailure>>> replies;
-    // Validate replies keyed by the token found in a request header; checked before the FIFO, so
-    // grants validated at start() need no assumed order.
+    // Validate replies keyed by the whole credential in a request header (credential_token);
+    // checked before the FIFO, so grants validated at start() need no assumed order.
     std::map<std::string, HttpResponse> validate_by_token;
     std::vector<Seen> seen;
     std::vector<std::string> *log = nullptr;
+    // Runs at the start of each exchange (ex. 21 posts queued acquisitions from it).
+    std::function<void(const HttpRequest &)> on_exchange;
     void reply(Endpoint e, int status, std::string body) {
         replies[e].push_back(HttpResponse{status, {}, std::move(body)});
     }
     void fail(Endpoint e, TransportFailure f) { replies[e].push_back(f); }
     std::variant<HttpResponse, TransportFailure> exchange(const HttpRequest &request) override {
         auto e = endpoint_of(request.url);
+        if (on_exchange)
+            on_exchange(request);
         seen.push_back({e, request, decode_params(request.form_body)});
         if (log)
             log->push_back(e == Endpoint::token      ? "http:token"
                            : e == Endpoint::validate ? "http:validate"
                            : e == Endpoint::revoke   ? "http:revoke"
                                                      : "http:other");
-        if (e == Endpoint::validate)
-            for (const auto &[token, response] : validate_by_token)
-                for (const auto &[name, value] : request.headers)
-                    if (value.find(token) != std::string::npos)
-                        return response;
+        if (e == Endpoint::validate) // the whole credential (V1091-2), not a substring
+            for (const auto &[name, value] : request.headers)
+                if (auto it = validate_by_token.find(credential_token(value));
+                    it != validate_by_token.end())
+                    return it->second;
         auto &queue = replies[e];
         if (queue.empty())
             return TransportFailure::not_sent;
@@ -367,7 +381,7 @@ struct Harness {
         store.values[Slot::application] = application_bytes("cid-A", "sec-1");
     }
     // A stored `02` grant, validated as stored when start() runs (keyed by its access token).
-    void start_healthy(Slot slot, const GrantFields &g) {
+    void start_healthy(Slot slot, const GrantFields &g, std::string_view expires_in = "5011271") {
         store.values[slot] = grant_bytes(g);
         std::string scopes = "[";
         for (const auto &v : g.scopes)
@@ -379,7 +393,7 @@ struct Harness {
                                {"login", "\"" + g.login + "\""},
                                {"scopes", scopes + "]"},
                                {"user_id", "\"" + g.user_id + "\""},
-                               {"expires_in", "5011271"}})};
+                               {"expires_in", expires_in}})};
     }
 };
 
