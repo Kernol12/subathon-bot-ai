@@ -72,11 +72,14 @@ core::ContributionState state_for(bool settlement, int k) {
         a.review_decision = core::SettlementReviewDecision{
             core::SettlementReviewChoice::accept_labelled_completion, "decision", "actor"};
         if (k == policy_code)
-            a.policy = static_cast<core::SettlementPolicy>(99);
+            a.policy = static_cast<core::SettlementPolicy>( // first unknown code (3)
+                int(core::SettlementPolicy::record_only) + 1);
         if (k == choice_code)
-            a.review_decision->choice = static_cast<core::SettlementReviewChoice>(99);
+            a.review_decision->choice = static_cast<core::SettlementReviewChoice>( // 2
+                int(core::SettlementReviewChoice::accept_labelled_completion) + 1);
         if (k == reason_code)
-            a.reason = static_cast<core::UnresolvedSettlementReason>(99);
+            a.reason = static_cast<core::UnresolvedSettlementReason>( // 2
+                int(core::UnresolvedSettlementReason::refund_coverage_unverified) + 1);
         if (k == policy_over)
             a.policy_ref = over;
         if (k == decision_over)
