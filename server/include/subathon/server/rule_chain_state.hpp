@@ -312,7 +312,8 @@ class RuleChainHost {
     // new host) clears the stopped latch and the holds (R1026b1-8).
     [[nodiscard]] ChainRefusal start();
     // One authoritative queue turn: a pending intake's first unit, a release
-    // unit or an event pass in restart order (§6), or idle.
+    // unit or an event pass in restart order (§6), or idle. Until start() has completed it runs
+    // no turn and returns `stopped` ([66]).
     [[nodiscard]] Turn step();
 
     [[nodiscard]] chain::OwnerSelection select(core::ReceiptId) const;

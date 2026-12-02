@@ -1185,10 +1185,12 @@ std::string admission_ref(core::ReceiptId receipt) {
 
 } // namespace
 
-// One authoritative queue turn (§5, §6 restart order), or idle.
+// One authoritative queue turn (§5, §6 restart order), or idle. No turn runs until start() has
+// completed ([66], V1026b1-2): that is `stopped` without the latch, so a later start() lets
+// turns run.
 Turn RuleChainHost::step() {
     auto &st = *state_;
-    if (st.stopped)
+    if (st.stopped || !st.started)
         return {TurnOutcome::stopped, {}, {}};
     auto work = read_work(st.writer, [&](const SqliteWorkSession &s) { return next_work(st, s); });
     if (!work) {
