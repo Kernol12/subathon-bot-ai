@@ -5,7 +5,6 @@
 // Encoding is canonical, so decode(encode(r)) == r and encode(decode(b)) == b.
 #include <array>
 #include <cstdint>
-#include <optional>
 #include <sodium.h>
 #include <stdexcept>
 #include <string_view>
@@ -151,18 +150,6 @@ bool valid_grant(const GrantRecord &r) {
     return false;
 }
 
-std::optional<GrantRole> role_of(Slot slot) {
-    switch (slot) {
-    case Slot::broadcaster:
-        return GrantRole::broadcaster;
-    case Slot::bot:
-        return GrantRole::bot;
-    case Slot::application:
-        return std::nullopt;
-    }
-    return std::nullopt;
-}
-
 DecodedRecord decode_application(Reader &in) {
     if (in.uint(1) != application_validated)
         return RecordUnreadable{};
@@ -208,10 +195,16 @@ DecodedRecord decode_record(Slot slot, std::span<const unsigned char> bytes) {
     const auto kind = in.uint(1);
     if (!in.ok())
         return RecordUnreadable{};
-    const auto role = role_of(slot);
-    if (!role)
+    // Each named slot accepts only its own kind (and role); any other Slot value is refused.
+    switch (slot) {
+    case Slot::application:
         return kind == kind_application ? decode_application(in) : RecordUnreadable{};
-    return kind == kind_grant ? decode_grant(in, *role) : RecordUnreadable{};
+    case Slot::broadcaster:
+        return kind == kind_grant ? decode_grant(in, GrantRole::broadcaster) : RecordUnreadable{};
+    case Slot::bot:
+        return kind == kind_grant ? decode_grant(in, GrantRole::bot) : RecordUnreadable{};
+    }
+    return RecordUnreadable{};
 }
 
 SecretBytes encode_record(const ApplicationRecord &record) {

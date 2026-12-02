@@ -15,16 +15,18 @@ constexpr StoreOutcome clean_rollback{StageResult::rolled_back, LoadFailure::loa
 constexpr StoreOutcome writer_closed{StageResult::writer_unavailable,
                                      LoadFailure::writer_unavailable, true};
 
-StageResult logical_result(UnitLogical logical) {
+// A clean commit with a named logical result; an unnamed value is the full terminal outcome
+// (a load must not treat it as permission to return records).
+StoreOutcome logical_result(UnitLogical logical) {
     switch (logical) {
     case UnitLogical::committed:
-        return StageResult::committed;
+        return {StageResult::committed, std::nullopt, false};
     case UnitLogical::stale:
-        return StageResult::stale;
+        return {StageResult::stale, std::nullopt, false};
     case UnitLogical::denied:
-        return StageResult::denied;
+        return {StageResult::denied, std::nullopt, false};
     }
-    return StageResult::writer_terminal;
+    return terminal;
 }
 } // namespace
 
@@ -34,7 +36,7 @@ StoreOutcome classify_completion(const SqliteWorkResult &completion,
     case TransactionOutcome::committed:
         // Only a clean commit carries the unit's own result; a load returns its records.
         if (completion.error == WorkError::none)
-            return {logical_result(logical), std::nullopt, false};
+            return logical_result(logical);
         return terminal; // work_exception, protocol errors and anything unnamed
     case TransactionOutcome::not_started:
         switch (completion.error) {
