@@ -349,8 +349,8 @@ class Storage025InterruptionTests final : public QObject {
         QTest::newRow("automation-N") << "claim" << "payload" << bytes(262144) << false;
         QTest::newRow("automation-N+1") << "claim" << "payload" << bytes(262145) << true;
         QTest::newRow("bonus-payload-N+1") << "bonus" << "payload" << bytes(9) << true;
-        QTest::newRow("edit-document-N") << "edit" << "pad" << QVariant() << false;
-        QTest::newRow("edit-document-N+1") << "edit" << "result" << bytes(8388609) << true;
+        QTest::newRow("edit-document-N") << "edit" << "pad" << QVariant(8388608) << false;
+        QTest::newRow("edit-document-N+1") << "edit" << "pad" << QVariant(8388609) << true;
     }
     void milestoneBounds() {
         QFETCH(QString, store);
@@ -379,14 +379,14 @@ class Storage025InterruptionTests final : public QObject {
                 {{milestone_target_edit_fixture::b, MilestoneActionChoice::run}});
             QVERIFY(f.confirm(earn, f.preview(earn)).result.has_value());
             if (assignment == "pad") {
-                // N: the committed result audit padded to exactly 8,388,608 B; the
+                // The committed result audit padded to exactly `value` bytes (N or N+1); the
                 // occurrence read decodes only the audit prefix (groups.cpp:225-251).
                 storage_025::Side side(f.db.path);
-                QVERIFY(side.open());
+                QVERIFY(side.open() && side.exec("PRAGMA ignore_check_constraints=ON"));
                 auto padded =
                     side.scalar("SELECT result FROM main.subathon_milestone_edit_operations")
                         .toByteArray();
-                padded.append(QByteArray(8388608 - padded.size(), '\0'));
+                padded.append(QByteArray(value.toLongLong() - padded.size(), '\0'));
                 QVERIFY(side.exec("UPDATE main.subathon_milestone_edit_operations SET result=?",
                                   {padded}));
             } else {
