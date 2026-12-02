@@ -297,3 +297,5 @@ point; frames are server frames (unmasked). 4401 is `0x1131`.
 
 When the `SO_LINGER` setup fails or no descriptor is retained, §C2 records an
 incomplete close and no peer reset is guaranteed.
+
+**Reading I1023-R10** (advisor 1023.45, #1023). In §C2, "uses no descriptor, observer or connection state" after `forceClose` means the SDK connection, its descriptor and the observer. The profile's own owner-slot bookkeeping (queued-work count, slot retirement) may and must still run afterwards: boundary l.354–359 releases the slot only after the native close and the queued work.
