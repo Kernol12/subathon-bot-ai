@@ -544,7 +544,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             return;
         }
         peaks();
-        while (input->readableBytes() && !terminal) {
+        // A latched close (observed) ends the read-ahead too, not only turn() (V1023-I8).
+        while (input->readableBytes() && !terminal && !(observed && stopping)) {
             if (continuation) {
                 fail(1009);
                 break;
