@@ -1142,6 +1142,11 @@ NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
         if (oc.conflict || oc.capacity || oc.unavailable)
             continue;
         const auto stored = store::read_chain(s, oc.key);
+        // The stored history must still read before the chain runs from what the host cached
+        // (C5, 1026.11, V1026b1-5 b). A chain that no longer selects is held this turn, before
+        // any attempt, as load() reports it (T1026b1-2).
+        if (!std::holds_alternative<Selected>(select_chain(stored, st.limits)))
+            continue;
         const auto groups = staged_groups(st.ports.milestones, s, stored);
         if (!groups)
             continue; // The group owner cannot answer: the chain is held this turn.
