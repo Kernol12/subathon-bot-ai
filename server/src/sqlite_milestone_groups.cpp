@@ -147,11 +147,15 @@ constexpr auto edit_skipped =
 } // namespace
 
 qint64 queue_tail(const SqliteWorkSession &s) {
-    const auto values = s.execute(
-        {"SELECT max(coalesce((SELECT max(queue_order) FROM main.subathon_milestone_groups),0),"
-         "coalesce((SELECT max(queue_order) FROM main.subathon_milestone_edit_occurrences),0))",
-         {}});
-    const auto tail = scalar(values);
+    // max() of stored columns keeps the column's own kind (C1); FROM-less, so no tail.
+    auto p = bare(1);
+    const auto tail_cell = p.scalar(
+        "max(coalesce((SELECT max(queue_order) FROM main.subathon_milestone_groups),0),"
+        "coalesce((SELECT max(queue_order) FROM main.subathon_milestone_edit_occurrences),0))");
+    const auto values = s.execute(p.select({}));
+    if (values.size() != 1)
+        corrupt();
+    const auto tail = integer(values.front(), tail_cell);
     if (tail < 0)
         corrupt();
     return tail;
@@ -174,62 +178,86 @@ std::optional<Occurrence> occurrence(const SqliteWorkSession &s, const QByteArra
         args.append({blob(expected->track.installation_ref), blob(expected->track.track_ref),
                      blob(expected->operation_ref)});
     }
+    // W4m (750.2, 750.49 Q2): ref_column cells and the result CASE become C3 entries
+    // charged as main's cells (C5 existing guards); the result bound is document_limit.
+    guarded_sql::Bounds bounds;
+    bounds.document = document_limit;
+    auto p = guarded_sql::Projection::bare(bounds, 18);
+    const auto installation_cell = ref_entry(p, "g.installation_ref");
+    const auto track_cell = ref_entry(p, "g.track_ref");
+    const auto edit_cell = ref_entry(p, "g.edit_ref");
+    const auto order_cell = p.scalar("g.queue_order");
+    const auto milestone_cell = ref_entry(p, "g.milestone_ref");
+    const auto revision_cell = ref_entry(p, "g.definition_revision");
+    const auto target_cell = p.scalar("g.target_micro_points");
+    const auto score_cell = p.scalar("g.score_micro_points");
+    const auto context_cell = ref_entry(p, "g.completion_context_ref");
+    const auto presentation = p.computed(timing_column("g.presentation_ms"));
+    const auto gap = p.computed(timing_column("g.gap_ms"));
+    const auto released_cell = p.scalar("g.released");
+    const auto choice_cell = p.scalar("c.choice");
+    const auto actor_cell = ref_entry(p, "c.actor_ref");
+    const auto decision_cell = ref_entry(p, "c.decision_ref");
+    const auto consistent = p.computed(
+        "CASE WHEN (c.installation_ref,c.track_ref,c.edit_ref,c.actor_ref,c.decision_ref)="
+        "(o.installation_ref,o.track_ref,o.edit_ref,o.actor_ref,o.decision_ref) "
+        "AND g.definition_revision=o.resulting_revision AND "
+        "g.score_micro_points=o.score_micro_points "
+        "AND g.score_micro_points>=g.target_micro_points AND "
+        "g.completion_context_ref=o.edit_ref "
+        "AND (c.choice=1 OR (c.resolution IS NULL AND c.ended_by_skip_kind IS NULL)) "
+        "AND t.target_micro_points=g.target_micro_points "
+        "AND NOT EXISTS(SELECT 1 FROM main.subathon_milestone_groups a "
+        "WHERE a.occurrence_ref=g.occurrence_ref OR a.queue_order=g.queue_order) "
+        "THEN 1 ELSE 0 END");
+    const auto suffix_cell = p.scalar("g.suffix_ordinal");
+    const auto audit_cell = p.existing_document(
+        "o.result",
+        "CASE WHEN typeof(o.result)='blob' AND length(o.result)<=8388608 THEN o.result END");
     const auto rows = s.execute(
-        {"SELECT " + ref_column("g.installation_ref") + "," + ref_column("g.track_ref") + "," +
-             ref_column("g.edit_ref") + ",g.queue_order," + ref_column("g.milestone_ref") + "," +
-             ref_column("g.definition_revision") + ",g.target_micro_points,g.score_micro_points," +
-             ref_column("g.completion_context_ref") + "," + timing_column("g.presentation_ms") +
-             "," + timing_column("g.gap_ms") + ",g.released,c.choice," + ref_column("c.actor_ref") +
-             "," + ref_column("c.decision_ref") +
-             ",CASE WHEN (c.installation_ref,c.track_ref,c.edit_ref,c.actor_ref,c.decision_ref)="
-             "(o.installation_ref,o.track_ref,o.edit_ref,o.actor_ref,o.decision_ref) "
-             "AND g.definition_revision=o.resulting_revision AND "
-             "g.score_micro_points=o.score_micro_points "
-             "AND g.score_micro_points>=g.target_micro_points AND "
-             "g.completion_context_ref=o.edit_ref "
-             "AND (c.choice=1 OR (c.resolution IS NULL AND c.ended_by_skip_kind IS NULL)) "
-             "AND t.target_micro_points=g.target_micro_points "
-             "AND NOT EXISTS(SELECT 1 FROM main.subathon_milestone_groups a "
-             "WHERE a.occurrence_ref=g.occurrence_ref OR a.queue_order=g.queue_order) "
-             "THEN 1 ELSE 0 END,g.suffix_ordinal,"
-             "CASE WHEN typeof(o.result)='blob' AND length(o.result)<=8388608 THEN o.result END "
-             "FROM main.subathon_milestone_edit_occurrences g "
-             "LEFT JOIN main.subathon_milestone_edit_operations o "
-             "USING(installation_ref,track_ref,edit_ref) "
-             "LEFT JOIN main.subathon_milestone_definition_targets t "
-             "ON (t.installation_ref,t.track_ref,t.definition_revision,t.milestone_ref)="
-             "(g.installation_ref,g.track_ref,g.definition_revision,g.milestone_ref) "
-             "LEFT JOIN main.subathon_milestone_edit_choices c ON "
-             "c.occurrence_ref=g.occurrence_ref "
-             "WHERE g.occurrence_ref=?" +
-             scope,
-         args});
+        p.select("FROM main.subathon_milestone_edit_occurrences g "
+                 "LEFT JOIN main.subathon_milestone_edit_operations o "
+                 "USING(installation_ref,track_ref,edit_ref) "
+                 "LEFT JOIN main.subathon_milestone_definition_targets t "
+                 "ON (t.installation_ref,t.track_ref,t.definition_revision,t.milestone_ref)="
+                 "(g.installation_ref,g.track_ref,g.definition_revision,g.milestone_ref) "
+                 "LEFT JOIN main.subathon_milestone_edit_choices c ON "
+                 "c.occurrence_ref=g.occurrence_ref "
+                 "WHERE g.occurrence_ref=?" +
+                     scope,
+                 args));
     const auto *row = unique(rows);
     if (!row)
         return {};
-    const auto order = integer((*row)[3]);
-    const auto released = integer((*row)[11]);
-    if (order < 1 || released < 0 || released > 1 || integer((*row)[15]) != 1)
+    const auto order = integer(*row, order_cell);
+    const auto released = integer(*row, released_cell);
+    if (order < 1 || released < 0 || released > 1 || integer((*row)[consistent.value]) != 1)
         corrupt();
-    Occurrence result{{{reference((*row)[0]), reference((*row)[1])}, reference((*row)[2])},
-                      {{reference((*row)[4]), reference((*row)[5]), integer((*row)[6]),
-                        integer((*row)[7]), reference((*row)[8])},
-                       {},
-                       {timing((*row)[9], 1), timing((*row)[10], 0)},
-                       MilestoneOccurrenceKey{key.toStdString()}},
-                      enumeration((*row)[12], MilestoneActionChoice::skip),
-                      {reference((*row)[13]), reference((*row)[14])},
-                      order,
-                      released == 1};
+    Occurrence result{
+        {{reference(*row, installation_cell), reference(*row, track_cell)},
+         reference(*row, edit_cell)},
+        {{reference(*row, milestone_cell), reference(*row, revision_cell),
+          integer(*row, target_cell), integer(*row, score_cell), reference(*row, context_cell)},
+         {},
+         {timing((*row)[presentation.value], 1), timing((*row)[gap.value], 0)},
+         MilestoneOccurrenceKey{key.toStdString()}},
+        enumeration(*row, choice_cell, MilestoneActionChoice::skip),
+        {reference(*row, actor_cell), reference(*row, decision_cell)},
+        order,
+        released == 1};
     if (result.released && result.choice == MilestoneActionChoice::skip)
         corrupt();
-    Decoding audit((*row)[17]);
+    // Type, then length (C4): main's Decoding refused every non-BLOB or oversized result.
+    if (!stored_type(*row, audit_cell, "blob") ||
+        stored_length(*row, audit_cell) > audit_cell.bound)
+        corrupt();
+    Decoding audit((*row)[audit_cell.value]);
     (void)audit.ref(); // Prior and resulting active prefix revisions.
     (void)audit.ref();
     if (audit.ref() != result.group.achievement.definition_revision_ref)
         corrupt();
     const auto count = audit.number();
-    const auto suffix = integer((*row)[16]);
+    const auto suffix = integer(*row, suffix_cell);
     if (suffix < 1 || count < suffix || count > collection_limit)
         corrupt();
     for (qint64 i = 1; i <= suffix; ++i) {
@@ -251,16 +279,19 @@ std::optional<Occurrence> occurrence(const SqliteWorkSession &s, const QByteArra
             corrupt();
     }
     if (actions) {
+        auto a = bare(4);
+        const auto ordinal_cell = a.scalar("action_ordinal");
+        const auto kind_cell = a.scalar("kind");
+        const auto action_ref = ref_entry(a, "action_ref");
+        const auto version_ref = ref_entry(a, "version_ref");
         const auto positions =
-            s.execute({"SELECT action_ordinal,kind," + ref_column("action_ref") + "," +
-                           ref_column("version_ref") +
-                           " FROM main.subathon_milestone_edit_actions WHERE occurrence_ref=? "
-                           "ORDER BY action_ordinal LIMIT ?",
-                       {key, collection_limit + 1}});
+            s.execute(a.select("FROM main.subathon_milestone_edit_actions WHERE occurrence_ref=? "
+                               "ORDER BY action_ordinal LIMIT ?",
+                               {key, collection_limit + 1}));
         if (positions.size() > collection_limit)
             throw SqliteBundleStorageFailure(SqliteBundleStorageReason::result_limit);
-        const auto job_count = std::ranges::count_if(positions, [](const auto &position) {
-            return integer(position[1]) == int(Kind::automation);
+        const auto job_count = std::ranges::count_if(positions, [&](const auto &position) {
+            return integer(position, kind_cell) == int(Kind::automation);
         });
         if (membership_bytes(result.edit, *result.group.occurrence, std::size_t(job_count)) >
             std::size_t(document_limit))
@@ -268,13 +299,14 @@ std::optional<Occurrence> occurrence(const SqliteWorkSession &s, const QByteArra
         MilestoneEditMembership membership{result.edit, {}};
         membership.jobs.reserve(std::size_t(job_count));
         for (const auto &position : positions) {
-            const auto ordinal = integer(position[0]);
+            const auto ordinal = integer(position, ordinal_cell);
             if (ordinal != qint64(result.group.actions.size()) + 1)
                 corrupt();
-            const auto kind = enumeration(position[1], Kind::bonus);
+            const auto kind = enumeration(position, kind_cell, Kind::bonus);
             if (auto captured = job(s, result, ordinal, false))
                 membership.jobs.push_back(std::move(captured->key));
-            result.group.actions.push_back({kind, reference(position[2]), reference(position[3])});
+            result.group.actions.push_back(
+                {kind, reference(position, action_ref), reference(position, version_ref)});
         }
         const auto extras = s.execute(
             {"SELECT 1 FROM main.subathon_milestone_edit_jobs j WHERE j.occurrence_ref=? "
@@ -313,46 +345,53 @@ void verify_omitted_application_origins(const SqliteWorkSession &s,
         args.append(*through);
     }
     args.append(collection_limit + 1);
-    const auto rows = s.execute(
-        {"SELECT " + ref_column("g.operation_scope") + "," + ref_column("g.operation_ref") +
-             "," + ref_column("g.occurrence_ref") +
-             ",g.queue_order FROM main.subathon_milestone_groups g WHERE " +
-             pending_filter(Catalog::edits) + " AND " + stopped(false) + " AND NOT " + held() +
-             boundary + " ORDER BY g.queue_order LIMIT ?",
-         args});
+    auto p = bare(4);
+    const auto scope = ref_entry(p, "g.operation_scope");
+    const auto operation = ref_entry(p, "g.operation_ref");
+    const auto occurrence_cell = ref_entry(p, "g.occurrence_ref");
+    const auto order = p.scalar("g.queue_order");
+    const auto rows = s.execute(p.select(
+        "FROM main.subathon_milestone_groups g WHERE " + pending_filter(Catalog::edits) + " AND " +
+            stopped(false) + " AND NOT " + held() + boundary + " ORDER BY g.queue_order LIMIT ?",
+        args));
     if (rows.size() > collection_limit)
         throw SqliteBundleStorageFailure(SqliteBundleStorageReason::result_limit);
     std::set<std::pair<std::string, std::string>> verified;
     for (const auto &row : rows) {
-        check_application_identity(s, blob(reference(row[2])), integer(row[3]));
-        const auto [entry, inserted] = verified.emplace(reference(row[0]), reference(row[1]));
+        check_application_identity(s, blob(reference(row, occurrence_cell)), integer(row, order));
+        const auto [entry, inserted] =
+            verified.emplace(reference(row, scope), reference(row, operation));
         if (inserted)
             verify_partitioned_origin(s, {entry->first, entry->second});
     }
 }
 
 std::optional<std::pair<QByteArray, bool>> pending_head(const SqliteWorkSession &s, bool interruptions) {
+    auto p = bare(3);
+    const auto occurrence_cell = ref_entry(p, "occurrence_ref");
+    const auto order = p.scalar("queue_order");
+    const auto edit_cell = p.scalar("edit");
     const auto rows = s.execute(
-        {"SELECT " + ref_column("occurrence_ref") +
-             ",queue_order,edit FROM (SELECT g.occurrence_ref,g.queue_order,0 AS edit "
-             "FROM main.subathon_milestone_groups g WHERE " +
-             pending_filter(Catalog::edits) + interruption_pending(false, interruptions) +
-             " UNION ALL SELECT g.occurrence_ref,g.queue_order,1 "
-             "FROM main.subathon_milestone_edit_occurrences g WHERE g.released=0 AND NOT " +
-             edit_skipped + interruption_pending(true, interruptions) + ") ORDER BY queue_order LIMIT 1",
-         {}});
+        p.select("FROM (SELECT g.occurrence_ref,g.queue_order,0 AS edit "
+                 "FROM main.subathon_milestone_groups g WHERE " +
+                 pending_filter(Catalog::edits) + interruption_pending(false, interruptions) +
+                 " UNION ALL SELECT g.occurrence_ref,g.queue_order,1 "
+                 "FROM main.subathon_milestone_edit_occurrences g WHERE g.released=0 AND NOT " +
+                 edit_skipped + interruption_pending(true, interruptions) +
+                 ") ORDER BY queue_order LIMIT 1"));
     const auto *row = unique(rows);
     if (interruptions)
-        verify_omitted_application_origins(s, row ? std::optional{integer((*row)[1])} : std::nullopt);
+        verify_omitted_application_origins(s, row ? std::optional{integer(*row, order)}
+                                                  : std::nullopt);
     if (!row)
         return {};
-    const auto key = blob(reference((*row)[0]));
-    const auto edit = integer((*row)[2]) == 1;
+    const auto key = blob(reference(*row, occurrence_cell));
+    const auto edit = integer(*row, edit_cell) == 1;
     if (edit) {
         if (!occurrence(s, key, true))
             corrupt();
     } else {
-        check_application_identity(s, key, integer((*row)[1]));
+        check_application_identity(s, key, integer(*row, order));
         if (terminal_partition::selected(s)) {
             const auto origins = s.execute(
                 {"SELECT " + ref_column("operation_scope") + "," + ref_column("operation_ref") +
@@ -429,35 +468,39 @@ RefundTarget current_target(const SqliteWorkSession &s, const MilestoneOccurrenc
             corrupt();
         if (interruptions && fenced(s, true, blob(key.ref), stopped(true)))
             return {};
-        const auto targets = s.execute(
-            {"SELECT t.target_micro_points FROM main.subathon_milestone_definition_heads h "
-             "JOIN main.subathon_milestone_definition_targets t "
-             "USING(installation_ref,track_ref,definition_revision) "
-             "WHERE h.installation_ref=? AND h.track_ref=? AND t.milestone_ref=? LIMIT 2",
-             {blob(selected->edit.track.installation_ref), blob(selected->edit.track.track_ref),
-              blob(selected->group.achievement.milestone_ref)}});
+        auto p = bare(1);
+        const auto target = p.scalar("t.target_micro_points");
+        const auto targets = s.execute(p.select(
+            "FROM main.subathon_milestone_definition_heads h "
+            "JOIN main.subathon_milestone_definition_targets t "
+            "USING(installation_ref,track_ref,definition_revision) "
+            "WHERE h.installation_ref=? AND h.track_ref=? AND t.milestone_ref=? LIMIT 2",
+            {blob(selected->edit.track.installation_ref), blob(selected->edit.track.track_ref),
+             blob(selected->group.achievement.milestone_ref)}));
         const auto *row = unique(targets);
         if (!row)
             corrupt();
-        return integer(row->front());
+        return integer(*row, target);
     }
 
     if (interruptions && fenced(s, false, blob(key.ref), stopped(false)))
         return {};
 
     // Application captures can predate the definition and have no prefix membership.
-    const auto targets =
-        s.execute({"SELECT t.target_micro_points FROM main.subathon_milestone_definition_heads h "
-                   "JOIN main.subathon_milestone_definition_versions v "
-                   "USING(installation_ref,track_ref,definition_revision) "
-                   "JOIN main.subathon_milestone_definition_targets t "
-                   "USING(installation_ref,track_ref,definition_revision) "
-                   "JOIN main.subathon_milestone_groups g ON g.milestone_ref=t.milestone_ref "
-                   "WHERE h.installation_ref=? AND g.occurrence_ref=? LIMIT 2",
-                   {blob(installation), blob(key.ref)}});
+    auto p = bare(1);
+    const auto target = p.scalar("t.target_micro_points");
+    const auto targets = s.execute(
+        p.select("FROM main.subathon_milestone_definition_heads h "
+                 "JOIN main.subathon_milestone_definition_versions v "
+                 "USING(installation_ref,track_ref,definition_revision) "
+                 "JOIN main.subathon_milestone_definition_targets t "
+                 "USING(installation_ref,track_ref,definition_revision) "
+                 "JOIN main.subathon_milestone_groups g ON g.milestone_ref=t.milestone_ref "
+                 "WHERE h.installation_ref=? AND g.occurrence_ref=? LIMIT 2",
+                 {blob(installation), blob(key.ref)}));
     if (targets.size() != 1)
         return UnavailableRefundTarget{};
-    return integer(targets.front().front());
+    return integer(targets.front(), target);
 }
 
 std::int64_t total_score(const ApplicationStateSnapshot &state) {

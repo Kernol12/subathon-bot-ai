@@ -2,9 +2,10 @@
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, tests and
 implementation stages. Numbered clarifications of contract r11 (PR #960 §2 and
-[the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.39. Each one makes an
-implied header entry, or a case that the contract leaves unmapped, explicit. C333-UNREAD adds one header value,
-`ApplicationState::unreadable`. The last section lists the numbered corrections of the contract texts.
+[the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.42. Each one makes an
+implied header entry, or a case that the contract leaves unmapped, explicit. C333-UNREAD and C333-UNLOADED each
+add one header value, `ApplicationState::unreadable` and `ApplicationState::unknown`. The last section lists the
+numbered corrections of the contract texts.
 
 ## C333-REG: registered scopes per consumer
 
@@ -122,6 +123,14 @@ Decided by advisor 333.39 (Q6; C333-4).
 Decided by advisor 333.39 (Q9). State §1 and §4 fix the fields of validate and token bodies, not repeated members.
 
 > **C333-DUP.** Validate gives `mismatch{field}` on the first duplicated named field, and a token body is inadmissible (`provider_unclassified`). Both fail closed.
+
+## C333-UNLOADED: an application slot not yet read
+
+Decided by advisor 333.42 (R333I3-5). State §5 l.187 ("a `load_failed` … is never read as a missing slot") and
+§4's store-unavailable refusal already cover the behaviour; this adds the projection, as the sibling C333-UNREAD
+(2) does.
+
+> **C333-UNLOADED.** Until the application slot has been read by a clean committed load, the application is not known. (1) `guidance().state` = `unknown`, a new `ApplicationState` value, additive like `unreadable`; `store_available` is true after `load_failed` (the service stays admitted and retries) and false under store-unavailable (§3). (2) `report()`'s installation projection is `unknown`. (3) `submit_application` and `begin_authorization` refuse `store_failed` before any I/O, after the `AuthorityPort` pre-check (state §4), never `application_missing`. A later clean load replaces all three with the loaded state.
 
 ## Corrections of the contract texts (implementation stage)
 

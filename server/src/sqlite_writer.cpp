@@ -449,6 +449,8 @@ bool is_type(const QVariant &type, const char *expected) {
 
 // C5: charges one fetched guarded row as main would. A withheld TEXT or BLOB value costs
 // 8 B plus its stored byte length, as a fetched one does; added companions cost nothing.
+// Where main's own projection already withheld the value (an existing guard, 750.30),
+// main's cell was NULL, so the withheld value costs 8 B like any NULL cell.
 bool charge_row(qsizetype &remaining, const SqlRow &row, const detail::SqlGuard &guard) {
     const qsizetype main_cells = std::min<qsizetype>(row.size(), guard.main_cells);
     QList<qsizetype> withheld_length(main_cells, -1);
@@ -456,7 +458,7 @@ bool charge_row(qsizetype &remaining, const SqlRow &row, const detail::SqlGuard 
         if (g.value >= main_cells || g.type >= row.size() || g.length >= row.size())
             return false;
         const auto &value = row[g.value], &type = row[g.type], &length = row[g.length];
-        if (!value.isNull() || !(is_type(type, "text") || is_type(type, "blob")))
+        if (g.existing || !value.isNull() || !(is_type(type, "text") || is_type(type, "blob")))
             continue;
         const auto id = length.metaType().id();
         if ((id != QMetaType::Int && id != QMetaType::LongLong) || length.toLongLong() < 0)

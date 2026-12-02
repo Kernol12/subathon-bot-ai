@@ -101,9 +101,12 @@ if(TARGET Sodium::Sodium)
     target_link_libraries(subathon_credential_record PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_credential_record)
 
-    # TWITCH-001 (#333): guarded secret bytes and the TWA1 codec; no Qt, SQL or network code.
+    # TWITCH-001 (#333): the Authorization service, its private wire layer (strict JSON reader,
+    # validation classifier, codecs), guarded secret bytes and the TWA1 codec; no Qt, SQL or
+    # network code.
     add_library(subathon_twitch_authorization STATIC EXCLUDE_FROM_ALL
-        src/twitch_secret_bytes.cpp src/twitch_authorization_records.cpp)
+        src/twitch_secret_bytes.cpp src/twitch_authorization_records.cpp
+        src/twitch/wire.cpp src/twitch_authorization.cpp)
     target_include_directories(subathon_twitch_authorization PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_twitch_authorization PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_twitch_authorization)
@@ -399,7 +402,9 @@ if(TARGET Drogon::Drogon)
             message(FATAL_ERROR "Successor native build-copy digest mismatch")
         endif()
     endif()
-    add_library(subathon_native_websocket_profile STATIC "${sbt_native_source}")
+    # The cutoff stub stays outside the digest-pinned source until #1023's implementation.
+    add_library(subathon_native_websocket_profile STATIC "${sbt_native_source}"
+        src/native_websocket_profile_cutoff_stub.cpp)
     target_include_directories(subathon_native_websocket_profile PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_native_websocket_profile PRIVATE Drogon::Drogon)
     subathon_target_options(subathon_native_websocket_profile)

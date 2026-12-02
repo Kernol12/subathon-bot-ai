@@ -7,6 +7,7 @@
 // The writer charges each withheld value as if fetched (C5, statement_result), so every
 // outcome equals main's (750.7). Decoders take the entry, so their bound is the SQL's.
 #include "sqlite_guard_observation.hpp"
+#include <QMetaType>
 #include <QStringList>
 #include <memory>
 #include <subathon/server/sqlite_writer.hpp>
@@ -16,9 +17,12 @@ namespace subathon::server::detail {
 // The guard map a guarded SqlStatement carries (C5). Cells below `main_cells` are the
 // cells main projected, charged and counted as on main; later cells are companions the
 // guard added, never charged or counted. Each guarded value cell names its companions.
+// `existing` marks a value main's own projection already withheld (an existing guard,
+// C5 750.30): its withheld value is charged as main's NULL cell, 8 B.
 struct SqlGuard {
     struct Guarded {
         qsizetype value, type, length;
+        bool existing{false};
     };
     qsizetype main_cells{0};
     QList<Guarded> guarded;
@@ -81,6 +85,16 @@ inline QString length_sql(const QString &c) {
     return "CASE WHEN typeof(" + c + ")='blob' THEN length(" + c + ") ELSE octet_length(" + c +
            ") END";
 }
+// The companions a decoder reads first (C4): the stored type name and the stored byte
+// length, or -1 when the length cell is not an integer.
+template <Kind K> bool stored_type(const SqlRow &row, Entry<K> e, const char *expected) {
+    const auto &type = row[e.type];
+    return type.metaType().id() == QMetaType::QString && type.toString() == expected;
+}
+template <Kind K> qint64 stored_length(const SqlRow &row, Entry<K> e) {
+    const auto id = row[e.length].metaType().id();
+    return id == QMetaType::Int || id == QMetaType::LongLong ? row[e.length].toLongLong() : -1;
+}
 // The reader's configured limits that feed the SQL literals (C2).
 struct Bounds {
     qsizetype reference{reference_bytes};
@@ -126,6 +140,24 @@ class Projection {
         Q_ASSERT(layout_ == Layout::bare);
         return make<Kind::scalar>(column, -1, true);
     }
+    // Existing guards (C5 750.30, advisor 750.49 Q2), bare sites only. Main projected
+    // `main_text`, a guard over `column` that already withheld some values (milestone
+    // `ref_column`, or a CASE that returns a BLOB only within its bound). A G site uses
+    // the C3 spelling of the entry's kind; the writer charges a withheld value as main's
+    // NULL cell (8 B) instead of its stored length, and the main-equivalent width counts
+    // `main_text`. Every value the C3 spelling returns and main's guard did not (INTEGER,
+    // REAL, a 0-byte BLOB) costs 8 B, as main's NULL did.
+    Ref existing_ref(const QString &column, const QString &main_text) {
+        return make<Kind::ref>(column, bounds_.reference, false, main_text);
+    }
+    Document existing_document(const QString &column, const QString &main_text) {
+        return make<Kind::document>(column, bounds_.document, false, main_text);
+    }
+    // A P site keeps `main_text` itself as the value cell (750.49 Q2) and gains the
+    // companions of the stored `column`, so a presence decision reads its typeof (C4, C7).
+    Ref kept_ref(const QString &column, const QString &main_text) {
+        return make<Kind::ref>(column, bounds_.reference, false, main_text, true);
+    }
     // An expression SQLite computes (count, coalesce, CASE, ...); emitted as is (C3).
     Computed computed(const QString &expression) {
         Q_ASSERT(layout_ != Layout::grouped);
@@ -148,7 +180,8 @@ class Projection {
         return out;
     }
 
-    // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM.
+    // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM, or is
+    // empty for a SELECT without FROM.
     SqlStatement select(const QString &tail, QList<QVariant> bindings = {}) const {
         const qsizetype main_count = layout_ == Layout::bare ? declared_ : 3 * items_.size();
         Q_ASSERT(layout_ != Layout::grouped || items_.size() == declared_);
@@ -161,12 +194,13 @@ class Projection {
                 {c, item.kind,
                  item.bound < 0 ? std::nullopt : std::optional<qsizetype>(item.bound)});
             const bool guarded = item.kind != Kind::computed;
-            const QString value = guarded ? value_sql(c, item.kind, item.bound) : item.texts[0];
+            const QString value =
+                guarded && !item.kept ? value_sql(c, item.kind, item.bound) : item.texts[0];
             const QString type = guarded ? "typeof(" + c + ")" : item.texts[1];
             const QString length = guarded ? length_sql(c) : item.texts[2];
             const QString main_length = guarded ? "length(" + c + ")" : item.texts[2];
             cells[item.value] = value;
-            main_cells[item.value] = guarded ? c : item.texts[0];
+            main_cells[item.value] = guarded && !item.existing ? c : item.texts[0];
             if (item.length >= 0) { // computed bare cells have no companions
                 cells[item.type] = type;
                 cells[item.length] = length;
@@ -176,12 +210,13 @@ class Projection {
                     main_cells[item.length] = main_length;
             }
             if (guarded)
-                guard->guarded.append({item.value, item.type, item.length});
+                guard->guarded.append({item.value, item.type, item.length, item.existing});
         }
         guard->main_cells = main_count;
-        const QString sql = "SELECT " + cells.join(',') + " " + tail;
+        const QString rest = tail.isEmpty() ? QString{} : " " + tail; // a FROM-less SELECT
+        const QString sql = "SELECT " + cells.join(',') + rest;
         guard->overhead_utf8_bytes =
-            sql.toUtf8().size() - ("SELECT " + main_cells.join(',') + " " + tail).toUtf8().size();
+            sql.toUtf8().size() - ("SELECT " + main_cells.join(',') + rest).toUtf8().size();
         return {sql, std::move(bindings), std::move(guard)};
     }
 
@@ -193,6 +228,8 @@ class Projection {
         qsizetype bound;
         qsizetype value, type, length;
         QStringList texts; // computed cells: main's own value, typeof and length text
+        bool existing{false}; // texts[0] is main's existing guard over the column
+        bool kept{false};     // texts[0] is also the value cell (a P site)
     };
     Projection(Bounds bounds, Layout layout, qsizetype declared)
         : bounds_(bounds), layout_(layout), declared_(declared),
@@ -200,7 +237,9 @@ class Projection {
                       : layout == Layout::grouped ? 3 * declared
                                                   : 0) {}
     template <Kind K>
-    Entry<K> make(const QString &column, qsizetype bound, bool existing_typeof = false) {
+    Entry<K> make(const QString &column, qsizetype bound, bool existing_typeof = false,
+                  const QString &main_text = {}, bool kept = false) {
+        Q_ASSERT(main_text.isEmpty() || layout_ == Layout::bare);
         const qsizetype i = items_.size();
         qsizetype value = 0, type = -1, length = -1;
         switch (layout_) {
@@ -226,7 +265,10 @@ class Projection {
                        value,
                        type,
                        length,
-                       {column, "typeof(" + column + ")", "length(" + column + ")"}});
+                       {main_text.isEmpty() ? column : main_text, "typeof(" + column + ")",
+                        "length(" + column + ")"},
+                       !main_text.isEmpty(),
+                       kept});
         return {i, bound < 0 ? 0 : bound, value, type, length};
     }
     Bounds bounds_;
