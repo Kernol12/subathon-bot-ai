@@ -209,19 +209,19 @@ class SqliteContributionTransaction final
         return guarded([&] {
             auto bindings = activity_values(key);
             bindings.append(qint64(limits_.unresolved_per_lookup + 1));
-            const auto rows = execute(
-                {"SELECT " + projection(observation_columns()) +
-                     " FROM main.subathon_contribution_observations WHERE activity_provider=? AND "
-                     "activity_source_account=? AND activity_namespace=? AND activity_id=? AND "
-                     "contribution_id IS NULL ORDER BY receipt_id LIMIT ?",
-                 std::move(bindings)});
+            auto [p, e] = observation_projection();
+            const auto rows = execute(p.select(
+                "FROM main.subathon_contribution_observations WHERE activity_provider=? AND "
+                "activity_source_account=? AND activity_namespace=? AND activity_id=? AND "
+                "contribution_id IS NULL ORDER BY receipt_id LIMIT ?",
+                std::move(bindings)));
             if (rows.size() > limits_.unresolved_per_lookup)
                 fail(SqliteContributionStorageReason::result_limit);
             std::vector<ContributionEvidenceRecord> result;
             result.reserve(size_t(rows.size()));
             std::optional<std::uint64_t> previous;
             for (const auto &row : rows) {
-                auto record = read_observation(row);
+                auto record = read_observation(row, e);
                 if (record.contribution_id || !record.observation.verified_activity ||
                     record.observation.verified_activity->identity != key ||
                     (previous && record.observation.receipt.id.value <= *previous))
@@ -440,25 +440,26 @@ class SqliteContributionTransaction final
             fail(SqliteContributionStorageReason::receipt_mismatch);
     }
     std::uint64_t next_id() {
-        const auto rows = execute({"SELECT " + projection({"singleton", "last_allocated"}) +
-                                       " FROM main.subathon_contribution_allocator",
-                                   {}});
+        auto allocator = guarded_sql::Projection::triples(bounds());
+        const auto singleton = allocator.scalar("singleton");
+        const auto last_allocated = allocator.id("last_allocated");
+        const auto rows = execute(allocator.select("FROM main.subathon_contribution_allocator"));
         if (rows.size() != 1)
             fail(SqliteContributionStorageReason::invalid_stored_data);
         shape(rows.front(), 2);
-        if (integer(rows.front(), 0) != 1)
+        if (integer(rows.front(), singleton) != 1)
             fail(SqliteContributionStorageReason::invalid_stored_data);
-        const bool absent = null(rows.front(), 1);
-        const auto last = absent ? std::uint64_t(0) : id(rows.front(), 1);
-        const auto greatest =
-            execute({"SELECT " + projection({"contribution_id"}) +
-                         " FROM main.subathon_contributions ORDER BY contribution_id DESC LIMIT 1",
-                     {}});
+        const bool absent = null(rows.front(), last_allocated);
+        const auto last = absent ? std::uint64_t(0) : id(rows.front(), last_allocated);
+        auto top = guarded_sql::Projection::triples(bounds());
+        const auto contribution_id = top.id("contribution_id");
+        const auto greatest = execute(
+            top.select("FROM main.subathon_contributions ORDER BY contribution_id DESC LIMIT 1"));
         if (greatest.size() > 1 || absent != greatest.isEmpty())
             fail(SqliteContributionStorageReason::invalid_stored_data);
         if (!greatest.isEmpty()) {
             shape(greatest.front(), 1);
-            if (id(greatest.front(), 0) != last)
+            if (id(greatest.front(), contribution_id) != last)
                 fail(SqliteContributionStorageReason::invalid_stored_data);
         }
         if (!absent && last == std::numeric_limits<std::uint64_t>::max())
