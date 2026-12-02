@@ -775,6 +775,20 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             st.writer, *std::exchange(st.unit_fault, std::nullopt));
     }
 
+    // V1026b1-1: the captures this unit adds, and the `stored` marks it sets, are speculative
+    // until its COMMIT is acknowledged. Any other end restores the chain's captures as they were,
+    // so a retry captures the configuration and modifiers in force at the retry and writes its
+    // own capture rows.
+    const auto saved_captures = *oc.captures;
+    std::vector<std::pair<std::shared_ptr<LoadedCapture>, bool>> saved_marks;
+    for (const auto &[ref, capture] : saved_captures)
+        saved_marks.emplace_back(capture, capture->stored);
+    const auto discard_speculative = [&] {
+        *oc.captures = saved_captures;
+        for (const auto &[capture, stored] : saved_marks)
+            capture->stored = stored;
+    };
+
     std::optional<chain::UnitResult> prepared;
     std::optional<core::RuleStagedPass> staged;
     std::optional<ChainRefusal> refused;
@@ -1057,11 +1071,13 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         return turn;
     }
     if (result.transaction != TransactionOutcome::rolled_back) {
+        discard_speculative();
         st.stopped = true; // outcome_unknown fail-closes until a restart runs §6 (C3, C24).
         return turn;
     }
     // A known rollback is the positive witness: the core clears the unit (no reconcile_unit).
     (void)chain::finish_unit(std::move(unit), staged, core::RuleCompletion::rolled_back);
+    discard_speculative();
     const auto conflict =
         refused || (prepared && std::holds_alternative<chain::Conflict>(*prepared));
     const auto capacity =
