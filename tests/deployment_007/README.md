@@ -23,8 +23,17 @@ verdicts belong to SESSIONTEST-010/011. A refusal is status, close and zero disp
 | `test_edge_logs` (T2) | S1 scanner controls, S2–S5 canaries in every sink, S6 readiness refusal |
 | `test_edge_reload` (T2) | R1 restart with a changed peer, R2 failed replacement |
 
+Rows that pass on the stub are positive controls. In T2 these are:
+- B3;
+- the U3 sub-cases `user@timer.example` and `tïmer.example`;
+- U4, U5, U6 and U8;
+- G10a and G10b;
+- S1, S2, the S3 refusal paths, S4 and S5b;
+- R1 and R2.
+
 Caddy starts through `deploy/caddy/launch CADDY CONFIG`, which is also a stub that
-DEPLOYMENT-007 replaces. The log rows scan Caddy's stdout/stderr and its whole
+DEPLOYMENT-007 replaces. The `/proc` checks (U8, S4, F14) need the launcher to `exec`
+Caddy, so that the started PID is Caddy itself. The log rows scan Caddy's stdout/stderr and its whole
 disposable work tree for each canary as a raw or percent-decoded whole token, and as
 the alignment-stable inner base64 part at all three alignments. The app-side
 generation rows (AI I14/I17) stay with SESSION-010 and API-001.

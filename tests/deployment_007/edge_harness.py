@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import tempfile
 import threading
@@ -89,6 +90,9 @@ class Observer:
         self.lock = threading.Lock()
         self.records = []
         self.connections = 0  # accepted backend connections since the last reset
+        self.complete = 0  # requests received in full (head and body) since the last reset
+        self.hold = False  # True: answer nothing until `release`, then reset the connection
+        self.release = threading.Event()
         self.closing = False
         threading.Thread(target=self._accept, daemon=True).start()
 
@@ -96,6 +100,17 @@ class Observer:
         with self.lock:
             self.records = []
             self.connections = 0
+            self.complete = 0
+
+    def wait_complete(self, count, seconds=5):
+        """True once `count` complete requests were received; an observable state, no guess."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            with self.lock:
+                if self.complete >= count:
+                    return True
+            time.sleep(0.02)
+        return False
 
     def dispatches(self, settle=0.3):
         time.sleep(settle)
@@ -148,6 +163,12 @@ class Observer:
                                 return
                             buffer += chunk
                         record.body, buffer = buffer[:length], buffer[length:]
+                    with self.lock:
+                        self.complete += 1
+                    if self.hold:  # S5: keep the edge mid-request, then reset (RST) the peer
+                        self.release.wait(20)
+                        peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+                        return
                     peer.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n'
                                  b'Content-Length: 4\r\n\r\ndiag')
             except (OSError, ValueError):
@@ -291,7 +312,7 @@ class Edge:
 
 
 def tcp_sockets(pid, state):
-    """(local port, remote port) of the IPv4 TCP sockets `pid` owns in `state` (/proc)."""
+    """(local port, remote port) of the IPv4 and IPv6 TCP sockets `pid` owns in `state`."""
     base = Path('/proc') / str(pid)
     inodes = set()
     for fd in (base / 'fd').iterdir():
@@ -302,10 +323,11 @@ def tcp_sockets(pid, state):
         if target.startswith('socket:['):
             inodes.add(target[8:-1])
     found = []
-    for line in (base / 'net/tcp').read_text().splitlines()[1:]:
-        fields = line.split()
-        if fields[9] in inodes and fields[3] == state:
-            found.append((int(fields[1].split(':')[1], 16), int(fields[2].split(':')[1], 16)))
+    for table in ('net/tcp', 'net/tcp6'):
+        for line in (base / table).read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[9] in inodes and fields[3] == state:
+                found.append((int(fields[1].split(':')[1], 16), int(fields[2].split(':')[1], 16)))
     return found
 
 

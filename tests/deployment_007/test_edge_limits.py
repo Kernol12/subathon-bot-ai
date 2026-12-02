@@ -124,10 +124,10 @@ class Authority(EdgeCase):
 
     def test_u8_configured_peer_both_ends(self):  # ST l.269-272; AI l.264-270; Q8, 588.11
         self.edge.send(request(AUTH))
-        peer_port = self.edge.observer.dispatches()[0].peer[1]
+        peers = [d.peer[1] for d in self.edge.observer.dispatches()]
         upstream = self.edge.observer.port
-        self.assertEqual(((peer_port, upstream) in tcp_sockets(self.edge.caddy.pid, '01'),
-                          (upstream, peer_port) in tcp_sockets(os.getpid(), '01')), (True, True))
+        edge, own = tcp_sockets(self.edge.caddy.pid, '01'), tcp_sockets(os.getpid(), '01')
+        self.assertEqual([((p, upstream) in edge, (upstream, p) in own) for p in peers], [(True, True)])
 
 
 class FieldSyntax(EdgeCase):

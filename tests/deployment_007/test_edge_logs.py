@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
-from edge_harness import BEARER, Edge, EdgeCase, request
+from edge_harness import BEARER, Edge, EdgeCase, read_response, request
 
 SINK_LIMIT = 8 << 20  # bounded observation: a larger sink is a failure (AI l.447)
 NAMES = (b'cookie', b'auth', b'expect', b'path', b'query', b'header', b'body', b'forwarded')
@@ -43,11 +43,11 @@ def canaries(tag):
     return {name: b'canary-' + name + b'-' + tag for name in NAMES}
 
 
-def canary_request(c, *extra, target=None):
+def canary_request(c, *extra, target=None, method=b'POST'):
     target = target or b'/api/reference/v1/' + c[b'path'] + b'?q=' + c[b'query']
     return request(b'Cookie: a=' + c[b'cookie'], b'Authorization: Bearer ' + c[b'auth'],
                    b'X-Note: ' + c[b'header'], b'X-Forwarded-Host: ' + c[b'forwarded'],
-                   b'Content-Length: %d' % len(c[b'body']), *extra, method=b'POST',
+                   b'Content-Length: %d' % len(c[b'body']), *extra, method=method,
                    target=target, body=c[b'body'])
 
 
@@ -123,10 +123,11 @@ class Secrets(EdgeCase):
                  if any(v in r.raw for v in c.values()) or b'access-control-allow' in r.raw.lower()]
         self.assertEqual((hits(self.edge, c), leaks), ([], []))
 
-    def test_s4_debug_and_export_attempts(self):  # ST l.288-290, l.600; G9 per 592.2
+    def test_s4_debug_trace_and_export_attempts(self):  # ST l.288-290, l.600; AI l.416; G9
         c = canaries(b'charlie')
         for target in (b'/debug/pprof/' + c[b'path'], b'/debug/vars?q=' + c[b'query']):
             self.edge.send(canary_request(c, target=target))
+        self.edge.send(canary_request(c, method=b'TRACE'))  # AI I19 "actual TRACE"
         self.assertEqual((self.edge.listening_ports(), hits(self.edge, c)), ({self.edge.port}, []))
 
 
@@ -143,15 +144,27 @@ class UpstreamDown(EdgeCase):
 
 
 class Shutdown(EdgeCase):
-    def test_s5_sigterm_with_request_in_flight(self):  # ST l.290-292, l.600
+    def test_s5_sigterm_with_request_in_flight(self):  # ST l.290-292, l.600; AI l.291
         c = canaries(b'echo')
-        data = canary_request(c)
+        self.edge.observer.hold = True  # the backend withholds its answer
         with self.edge.connect() as peer:
-            peer.sendall(data[:-4])  # body incomplete: the request is in flight
-            time.sleep(0.3)
+            peer.sendall(canary_request(c))
+            # Observable state, not a timing guess: the edge has forwarded the complete
+            # request and is waiting for the upstream answer when SIGTERM arrives.
+            in_flight = self.edge.observer.wait_complete(1)
             self.edge.caddy.terminate()
-            time.sleep(0.5)
-        self.edge.caddy.wait(timeout=10)  # graceful shutdown ends once the client is gone
+            self.edge.observer.release.set()  # then the upstream connection is reset
+            read_response(peer)  # the edge's answer to the still-connected client
+        self.edge.caddy.wait(timeout=10)
+        self.assertEqual((in_flight, hits(self.edge, c)), (True, []))
+
+
+class NormalStop(EdgeCase):
+    def test_s5b_completed_request_then_stop(self):  # AI l.291, l.416: shutdown sinks
+        c = canaries(b'golf')
+        self.edge.send(canary_request(c))
+        self.edge.caddy.terminate()
+        self.edge.caddy.wait(timeout=10)
         self.assertEqual(hits(self.edge, c), [])
 
 
