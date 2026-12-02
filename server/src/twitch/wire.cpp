@@ -551,6 +551,10 @@ std::variant<Params, Refusal> parse_query(std::string_view raw) {
     if (std::ranges::any_of(segments, [](std::string_view s) { return s.size() > parameter_bound; }))
         return Refusal::resource_limit;
     // Then shape: each parameter is a non-empty name, '=', and a well-formed value; no name twice.
+    // C333-EMPTY (advisor 333.47): an empty value of a parsed parameter (state §7 step 2) is
+    // invalid_input, except `scope`, whose empty value is accepted and has no effect.
+    constexpr std::array<std::string_view, 4> non_empty{"code", "state", "error",
+                                                        "error_description"};
     Params out;
     for (const auto segment : segments) {
         const auto equals = segment.find('=');
@@ -558,7 +562,8 @@ std::variant<Params, Refusal> parse_query(std::string_view raw) {
             return Refusal::invalid_input;
         auto name = decode_component(segment.substr(0, equals));
         auto value = decode_component(segment.substr(equals + 1));
-        if (!name || !value || name->empty() || param(out, name->view()))
+        if (!name || !value || name->empty() || param(out, name->view()) ||
+            (value->empty() && std::ranges::find(non_empty, name->view()) != non_empty.end()))
             return Refusal::invalid_input;
         out.emplace_back(std::move(*name), std::move(*value));
     }
