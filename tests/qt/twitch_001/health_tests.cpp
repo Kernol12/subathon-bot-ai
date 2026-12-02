@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR3b: validation, health, disconnect and store failures (PR #960 ex. 27-30, 34, 35,
 // 37, 38, 40, 45-47; E_C3, E_GEN, I333-EX36-EDGE), the I5 rows of 333.53 (I5a, I5b, I5c) and
-// R333I5-1, V333I5-1 to -3. State §1-§5, §8; PR §3-§4; records l.80-86. Green since I5.
+// R333I5-1, V333I5-1 to -4. State §1-§5, §8; PR §3-§4; records l.80-86. Green since I5.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -832,6 +832,30 @@ class TwitchHealth : public QObject {
         const auto from = h.http.seen.size();
         h.auth->maintain();
         QCOMPARE(validations_of(h, from, "at-1"), 1);
+    }
+
+    // V333I5-4 (§2 l.49-52: ended "fires on every exit from leasable and is final"): one lease
+    // call answers from one UTC observation. The clock's next two reads are scripted: known and
+    // before the expiry, then unknown. Whatever the call answers, the answer and the recorded state
+    // agree: false only together with ended(1), and final once the UTC is known again with no
+    // maintain turn in between; true leaves g current and not ended.
+    void LC02_one_utc_observation_per_call_data() {
+        QTest::addColumn<bool>("acquire");
+        QTest::newRow("lease_current") << false;
+        QTest::newRow("acquire_user_token") << true;
+    }
+    void LC02_one_utc_observation_per_call() {
+        QFETCH(bool, acquire);
+        Harness h;
+        healthy_bot(h);
+        QVERIFY(h.auth->lease_current(GrantRole::bot, 1));
+        h.clock.utc_reads = {*h.clock.utc, std::nullopt};
+        const bool answer = acquire ? std::holds_alternative<TokenLease>(
+                                          h.auth->acquire_user_token(GrantRole::bot, chat))
+                                    : h.auth->lease_current(GrantRole::bot, 1);
+        h.clock.utc_reads.clear(); // the UTC is known again; no maintain turn
+        QCOMPARE(ended(h, 1), !answer);
+        QCOMPARE(h.auth->lease_current(GrantRole::bot, 1), answer);
     }
 };
 
