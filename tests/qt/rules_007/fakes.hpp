@@ -221,7 +221,10 @@ class FakeActions final : public ActionOwner {
         return deny_execution && deny_execution(bound) ? core::RuleGate::deny
                                                        : core::RuleGate::permit;
     }
-    bool checks_target() const override { return true; }
+    // A row may script an owner without a target check (1026.6): checks_target() answers for
+    // the owner, so the host asks it once per unit.
+    bool silent_target = false;
+    bool checks_target() const override { return !silent_target; }
     bool valid_target(const core::RuleBoundAction &) override { return true; }
     core::RuleCapability capability(const core::RuleBoundAction &) override {
         return core::RuleCapability::supported;

@@ -7,7 +7,7 @@
 // authored by `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each
 // bound action's exact request tuple (delta, modifier activation, chat and emit actions);
 // FakeActions answers the owner-side execution, target and capability checks with permit, true and
-// supported. Only c1026a, c1026b and c1026c script otherwise; each states its own.
+// supported. Only c1026a to c1026d script otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
 namespace {
@@ -462,6 +462,7 @@ struct ChainCases {
     void c1026aDeniedActionStopsAtItsPosition();
     void c1026bUnavailableAuthorityStopsAtItsPosition();
     void c1026cOwnerDeniedExecutionStopsAtItsPosition();
+    void c1026dSilentTargetOwnerStopsUnresolvedInput();
 };
 } // namespace
 
@@ -716,6 +717,9 @@ class RulesChainState : public QObject, GuardedCases {
     }
     void c1026cOwnerDeniedExecutionStopsAtItsPosition() {
         guard(&ChainCases::c1026cOwnerDeniedExecutionStopsAtItsPosition);
+    }
+    void c1026dSilentTargetOwnerStopsUnresolvedInput() {
+        guard(&ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput);
     }
 };
 
@@ -1005,6 +1009,32 @@ void ChainCases::c1026cOwnerDeniedExecutionStopsAtItsPosition() {
     QVERIFY(other.captured_index == 1 && other.accepted.size() == 1 && !other.stop);
     QCOMPARE(s.credit("R"), 5700);
     QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs"), qint64(0));
+    QVERIFY(s.run().empty());
+}
+// [69] and 1026.6: an owner without a target check (checks_target() false) gives the core no
+// target check, so an action stops before submission with unresolved_input
+// (rule_actions.cpp:247-248), never invalid_target. checks_target() answers for the owner, so
+// every rule of the unit stops at its first action: author `author` holds every grant and
+// execution and capability permit, so the target check is the first refusal. Nothing is
+// applied, no child is admitted, and the unit commits its pass.
+void ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput() {
+    Scenario s;
+    s.actions.silent_target = true;
+    CHAIN_OK(s.vn());
+    s.arrive("R",
+             configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5000), spawn("to-a", "a")}),
+                                   rule("U", Kind::cheer, {}, {add("u", 700)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto r = s.rows("R");
+    QCOMPARE(r.events.size(), std::size_t{1}); // S's emit is never checked: no child
+    QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 2);
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto &stopped = r.units.at(0).pass->rules.at(i);
+        QVERIFY(stopped.captured_index == i && stopped.accepted.empty() && stopped.stop &&
+                stopped.stop->position == 0 &&
+                stopped.stop->refusal == core::RuleActionRefusal::unresolved_input);
+    }
+    QCOMPARE(s.credit("R"), 0);
     QVERIFY(s.run().empty());
 }
 } // namespace
