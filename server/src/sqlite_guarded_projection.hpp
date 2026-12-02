@@ -46,6 +46,9 @@ using Kind = detail::GuardKind;
 // milestone_sql::bounded_ref, milestone_sql::ref_column and delivery_jobs.cpp).
 inline constexpr qsizetype id_bytes = 8;
 inline constexpr qsizetype reference_bytes = 4096;
+// C2 r4 (750.20, 750.21): the clock checkpoint `document` bound. No configured limit
+// exists; the larger schema cap (evidence documents, 262,144 B) admits every valid value.
+inline constexpr qsizetype clock_document_bytes = 262144;
 
 // One projection entry (C1): its position, the bound its SQL literal carries and the
 // cells it emitted (value, typeof, length). Decoders take the entry, so a decoder of
@@ -197,6 +200,9 @@ class Projection {
     // empty for a SELECT without FROM.
     SqlStatement select(const QString &tail, QList<QVariant> bindings = {}) const {
         const auto built = build();
+        // A conditional entry needs select_materialized, which defines its predicate
+        // column (C750I2c-3).
+        Q_ASSERT(built.predicate.isEmpty());
         const auto spaced = [](const QString &t) { return t.isEmpty() ? t : " " + t; };
         QStringList cells;
         for (qsizetype i = 0; i < built.cells.size(); ++i)

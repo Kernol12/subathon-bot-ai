@@ -54,24 +54,10 @@ QByteArray initial_root(const detail::ClockInitialCheckpoint &checkpoint,
     return clock_root_document(checkpoint.operation, token, token, 0, 0, 1, 1);
 }
 
-bool same_checkpoint_row(const SqlRows &selected, const SqlRow &expected) {
-    if (selected.size() != 1 || selected.front().size() != expected.size())
-        return false;
-    for (qsizetype i = 0; i < expected.size(); ++i) {
-        const auto &actual = selected.front()[i];
-        const auto &want = expected[i];
-        if (want.isNull()) {
-            if (!actual.isNull())
-                return false;
-        } else if (want.metaType().id() == QMetaType::LongLong) {
-            if (actual.isNull() || !detail::integer_value(actual) ||
-                actual.toLongLong() != want.toLongLong())
-                return false;
-        } else if (actual.metaType() != want.metaType() || actual != want) {
-            return false;
-        }
-    }
-    return true;
+// One guarded checkpoint row equals `expected` by C4 (C11; `same_cells`).
+bool same_checkpoint_row(const SqlRows &selected, const ClockSelect &select,
+                         const SqlRow &expected) {
+    return selected.size() == 1 && same_cells(selected.front(), select, expected);
 }
 
 } // namespace
@@ -114,41 +100,49 @@ detail::stage_clock_checkpoint_initial(const SqliteWorkSession &owner,
                           checkpoint.timer, checkpoint.lineage, token, config_ref,
                           checkpoint.ledger_revision, scope, operation, null, null, null, null,
                           qint64(1), null, null, null, qint64(1), checkpoint.root_document};
-        const SqlStatement select_slot{
-            "SELECT singleton,base_token,configuration_ref,format_version,generation,revision,"
-            "root_ordinal,pending_revision,pending_ordinal,main_ms,grace_ms,cadence_ms,"
-            "ledger_revision,document FROM main.subathon_clock_checkpoint LIMIT 2", {}};
-        const SqlStatement select_root{
-            "SELECT revision,ordinal,kind,installation_ref,timer_ref,lineage_ref,base_token,"
-            "configuration_ref,ledger_revision,operation_scope,operation_ref,episode_ref,"
-            "schedule_id,nominal_ms,fold_run,member_count,link_revision,link_ordinal,page_no,"
-            "format_version,document FROM main.subathon_clock_evidence "
+        // C11 select_slot (14 entries) and select_root (21 entries), guarded (C1, C3).
+        const auto select_slot = clock_select(
+            {"singleton", "base_token", "configuration_ref", "format_version", "generation",
+             "revision", "root_ordinal", "pending_revision", "pending_ordinal", "main_ms",
+             "grace_ms", "cadence_ms", "ledger_revision", "document"},
+            "srrssssssssssd", "FROM main.subathon_clock_checkpoint LIMIT 2");
+        const auto select_root = clock_select(
+            {"revision",        "ordinal",         "kind",          "installation_ref",
+             "timer_ref",       "lineage_ref",     "base_token",    "configuration_ref",
+             "ledger_revision", "operation_scope", "operation_ref", "episode_ref",
+             "schedule_id",     "nominal_ms",      "fold_run",      "member_count",
+             "link_revision",   "link_ordinal",    "page_no",       "format_version",
+             "document"},
+            "sssrrrrrsrrrrsssssssd",
+            "FROM main.subathon_clock_evidence "
             "WHERE (revision=1 AND ordinal=0) OR (operation_scope=? AND operation_ref=?) LIMIT 2",
-            {scope, operation}};
+            {scope, operation});
         const SqliteRetainedContextStore retained(
             owner, {limits.reference_bytes, limits.value_bytes});
         Access access(owner, limits);
         return access.guarded([&] {
             const auto head = access.current();
-            const auto current_slots = owner.execute(select_slot);
-            const auto roots = owner.execute(select_root);
+            const auto current_slots = owner.execute(select_slot.statement);
+            const auto roots = owner.execute(select_root.statement);
             const auto matches = [&](const auto &state, const auto &selected_slots,
                                      const auto &selected_roots) {
                 return state && bundle_detail::same_state(*state, snapshot) &&
-                       same_checkpoint_row(selected_slots, slot) &&
-                       same_checkpoint_row(selected_roots, root) &&
+                       same_checkpoint_row(selected_slots, select_slot, slot) &&
+                       same_checkpoint_row(selected_roots, select_root, root) &&
                        retained.find(configuration.key) == configuration;
             };
             if (head) {
                 if (current_slots.isEmpty())
                     return Disposition::conflict;
+                // Main's cells keep their positions; types come from the companions (C4).
                 const auto &occupied = current_slots.front();
-                if (current_slots.size() != 1 || occupied.size() != slot.size() ||
+                const auto &cells = select_slot.cells;
+                if (current_slots.size() != 1 || main_width(occupied, select_slot) != slot.size() ||
                     occupied[1] != bytes(head->token) ||
                     occupied[2] != bytes(head->configuration_ref) ||
-                    !integer_value(occupied[9]) ||
+                    !stored_as(occupied, cells[9], "integer") ||
                     occupied[9].toLongLong() != head->timer.main_remaining_ms ||
-                    !integer_value(occupied[10]) ||
+                    !stored_as(occupied, cells[10], "integer") ||
                     occupied[10].toLongLong() != head->timer.grace_remaining_ms)
                     access.fail(SqliteBundleStorageReason::invalid_stored_data);
                 return matches(head, current_slots, roots) ? Disposition::already_present
@@ -174,8 +168,8 @@ detail::stage_clock_checkpoint_initial(const SqliteWorkSession &owner,
             writes.push_back(insertion("subathon_app_head", app_head_columns, {1, token}));
             access.write(std::move(writes));
             const auto stored_head = access.current();
-            const auto stored_slots = owner.execute(select_slot);
-            const auto stored_roots = owner.execute(select_root);
+            const auto stored_slots = owner.execute(select_slot.statement);
+            const auto stored_roots = owner.execute(select_root.statement);
             if (!matches(stored_head, stored_slots, stored_roots))
                 access.fail(SqliteBundleStorageReason::invalid_stored_data);
             return Disposition::inserted;
