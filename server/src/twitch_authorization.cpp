@@ -419,7 +419,8 @@ struct Authorization::State {
 
     // Applies a committed write of the role's slot. A newer generation, or any non-`02` record,
     // ends g first; a `02` at a newer generation is healthy, and one at an ended g (a not_sent
-    // clear) stays uncertain.
+    // clear) stays uncertain. A queued follow-up belongs to the generation it was queued for, so a
+    // newer generation drops it (R333I4-1); a queued unit keeps its guard and goes stale.
     void install(GrantRole role, SecretBytes bytes) {
         auto &g = grant(role);
         auto decoded = decode_record(slot_of(role), bytes.bytes());
@@ -429,6 +430,8 @@ struct Authorization::State {
         const bool newer = record->generation > g.generation;
         if (newer || record->state != GrantRecordState::active)
             leave(role);
+        if (newer)
+            g.next = Next::none;
         g.generation = record->generation;
         g.user_id = record->user_id.empty() ? std::nullopt : std::optional(record->user_id);
         g.login = record->login.empty() ? std::nullopt : std::optional(record->login);
@@ -961,7 +964,6 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
             if (auto &write = grant_writes[index_of(role)]) {
                 // A queued V11 unit stays queued; its guard now fails and it reconciles (§4).
                 s.install(role, std::move(*write));
-                s.grant(role).next = State::Next::none;
             }
         s.audit.record({Operation::configure_application, binding.account_ref,
                         outcome.decision->decision_ref, std::nullopt,
@@ -1305,7 +1307,6 @@ Outcome<DisconnectReport> Authorization::disconnect(const SessionBinding &bindin
             break;
         // Step 4: absent, audit, then the revoke of the held token.
         s.install(role, std::move(encoded));
-        g.next = State::Next::none;
         s.audit.record({Operation::disconnect_grant, binding.account_ref,
                         outcome.decision->decision_ref, role, AuditOutcome::grant_disconnected});
         DisconnectReport report;
