@@ -731,7 +731,8 @@ struct Authorization::State {
     }
     // §2 expiry cutoff (333.53 I5c): a healthy or unverified g ends when the known UTC reaches
     // its confirmed expiry or the UTC becomes unknown; the role is uncertain. Once the UTC is
-    // known, the §3 recovery for an ended `02` applies (a refresh for g + 1).
+    // known, the §3 recovery for an ended `02` applies (a refresh for g + 1). A flow queued for g (a
+    // marker retry, a report) ends with g and is not run (V333I5-1); recovery replaces it.
     void cutoff(GrantRole role) {
         auto &g = grant(role);
         const auto now = clock.utc_ms();
@@ -739,6 +740,7 @@ struct Authorization::State {
             (!now || !g.expiry || *now >= *g.expiry)) {
             leave(role);
             g.cut_off = true;
+            g.next = Next::none;
         }
         if (g.cut_off && now && g.state == GrantState::uncertain && g.next == Next::none &&
             !g.unit) {
