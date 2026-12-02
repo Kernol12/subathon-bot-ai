@@ -1939,26 +1939,24 @@ namespace {
 // each records its own red). Each is a history_unavailable item carrying load()'s answer, with
 // end_chain (it has a roots row, [76]).
 void unopened_chain_is_listed(const bool capacity) {
-    {
-        Scenario s;
-        CHAIN_OK(s.vn());
-        s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
-        QVERIFY(s.step().outcome == TurnOutcome::committed);
-        if (capacity) {
-            auto tight = s.limits;
-            tight.profile.owned_bytes = 1;
-            CHAIN_OK(s.restart(tight));
-        } else {
-            CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_configuration));
-            CHAIN_OK(s.restart());
-        }
-        const auto expected = capacity ? ChainRefusal::capacity_hold : ChainRefusal::resource_limit;
-        QVERIFY(s.host->load(s.key("R")) == expected);
-        const auto held = s.review();
-        const auto *r = held_chain(held, s.key("R"));
-        QVERIFY(r && r->reason == HoldReason::history_unavailable && r->load == expected &&
-                r->offers == std::vector{Offer::end_chain});
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    if (capacity) {
+        auto tight = s.limits;
+        tight.profile.owned_bytes = 1;
+        CHAIN_OK(s.restart(tight));
+    } else {
+        CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_configuration));
+        CHAIN_OK(s.restart());
     }
+    const auto expected = capacity ? ChainRefusal::capacity_hold : ChainRefusal::resource_limit;
+    QVERIFY(s.host->load(s.key("R")) == expected);
+    const auto held = s.review();
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r && r->reason == HoldReason::history_unavailable && r->load == expected &&
+            r->offers == std::vector{Offer::end_chain});
 }
 void ChainCases::c1026zgCapacityHeldChainIsListedAsLoadReportsIt() {
     unopened_chain_is_listed(true);

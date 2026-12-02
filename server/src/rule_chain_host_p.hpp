@@ -54,10 +54,13 @@ struct OpenChain {
     chain::RootBinding root;
     std::shared_ptr<Captures> captures;
     std::optional<chain::Chain> core;
-    std::uint32_t pending = 0;   // Admitted events without a pass, for other chains' usage.
-    bool conflict = false;       // Automatic attempts stop until a restart (§5 step 2, C17).
-    bool capacity = false;       // A 153B capacity rollback waits for capacity_reported (C18).
-    bool unavailable = false;    // The core could not begin pending work: held until restart.
+    std::uint32_t pending = 0; // Admitted events without a pass, for other chains' usage.
+    // Automatic attempts stop until a restart or an operator's resume (§5 step 2, C17; [75]).
+    bool conflict = false;
+    bool capacity = false; // A 153B capacity rollback waits for capacity_reported (C18).
+    // The core could not begin pending work, or the group owner could not answer inside a release
+    // unit: held until a restart or an operator's resume ([75], [80]).
+    bool unavailable = false;
     std::string writer_rollback; // The anchor of the last writer-reported rollback, if any.
     // [75]: what Recovery review names a stopped chain by (conflict or unavailable): the unit of
     // the attempt that stopped it, or its anchor event when no attempt was written.

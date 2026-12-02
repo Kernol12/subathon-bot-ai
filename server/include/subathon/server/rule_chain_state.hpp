@@ -248,7 +248,9 @@ enum class HoldReason {
     // [75] (1026.13 Q1026-HOLD): a conflict, a repeated writer rollback (I1026-RB) or an
     // unavailable owner stopped automatic attempts. Resume releases exactly one further attempt.
     automatic_attempts_stopped,
-    // [76] (1026.13 Q1026-VIS): the chain's stored history does not read (C5); listed per chain.
+    // [76], [81]: the chain cannot be opened from its rows: its history does not read (C5), a
+    // document is over its bound, or the core refuses it (capacity); listed per chain, with
+    // HeldItem::load carrying load()'s answer (T1026b2-F5).
     history_unavailable,
     // [78] (1026.14): ActionOwner::undispatched could not answer, so dispatch is held. No chain,
     // no offers.

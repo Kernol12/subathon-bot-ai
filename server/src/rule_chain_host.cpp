@@ -872,8 +872,9 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             return turn;
         default:
             // history_unavailable, in_flight_hold, not_admitted or duplicate_event for work
-            // the rows say is pending: the chain cannot be trusted to run. It is held until a
-            // restart re-reads it, with no conflict audit (R1026b1-1).
+            // the rows say is pending: the chain cannot be trusted to run. It is held, with no
+            // conflict audit, until a restart re-reads it or an operator's resume releases one
+            // attempt (R1026b1-1, [75], [80]).
             oc.unavailable = true;
             oc.stopped_attempt = anchor.event;
             oc.stop_cause = StopCause::begin_unavailable;
@@ -1237,7 +1238,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         turn.outcome = TurnOutcome::conflict;
     } else if (groups_unknown) {
         // T1026b1-14: held as an unavailable begin is, with its kind 0 closure and no I1026-RB
-        // retry; only a restart releases it.
+        // retry, until a restart or an operator's resume ([75], [80]).
         oc.unavailable = true;
         oc.stopped_attempt = unit_ref;
         oc.stop_cause = StopCause::groups_unavailable;
@@ -1674,8 +1675,6 @@ RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &
     return disposition.value_or(Answer{chain::BeginDisposition::history_unavailable});
 }
 
-// The owner reports capacity: each chain or first unit held by a 153B rollback gets one more
-// automatic attempt (C18).
 // Recovery review (§6): the held work, one item per non-terminal chain or first unit, read on
 // one rolled-back session. An open attempt offers resume and, with a roots row, end_chain (C4,
 // C24: a first unit offers only resume). Under an uncleared marker a chain with pending events
@@ -2014,6 +2013,8 @@ ChainRefusal RuleChainHost::clear_marker(const std::string &marker_ref, const De
     return ChainRefusal::none;
 }
 
+// The owner reports capacity: each chain or first unit held by a 153B rollback gets one more
+// automatic attempt (C18).
 void RuleChainHost::capacity_reported() {
     for (auto &[root, oc] : state_->chains)
         oc.capacity = false;
