@@ -389,6 +389,37 @@ class Storage025FinancialTests final : public QObject {
         }
     }
 
+    // F5b control (750.46; I750T-C10; follow-up #1100 owns any change of this outcome): the F5b
+    // store with the terminal-partition format alone, an invalid bundle cell on the
+    // :1361/prefix path. The origin's lookup refuses it through Access::fail, which rolls the
+    // session back first (sqlite_application_bundle_access.cpp:124-132); the catch at
+    // financial_refund_application.cpp:154-156 absorbs invalid_stored_data, and the work ends
+    // with SqliteWorkFailure(session_closed): no reply leaves the rolled-back work and nothing
+    // is written (main's outcome, kept under 750.7). The in-body value stage() returns before
+    // the unit's COMMIT is not a reply of the work, so it is not asserted.
+    void partitionedOriginInvalidCellClosesSession() {
+        const auto f = live_store_with_application_member();
+        auto limits = fr::limits();
+        limits.result_value_bytes = 2097152;
+        f->file.reopen(limits);
+        Side side(f->file.path);
+        QVERIFY(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
+                side.exec("UPDATE subathon_app_results SET format_ref=? WHERE "
+                          "operation_scope=X'74657374' AND operation_ref=X'6d656d6265722d617070'",
+                          {QByteArray("subathon.internal.application-result.v2")}));
+        const auto c = f->command("cross", "100", 0); // Commits the raw refund intake first.
+        const auto before = side.snapshot();
+        std::optional<FinancialWorkReply> reply;
+        const auto o = attempt(*f->file.writer, [&](SqliteWorkContext work) {
+            const auto s = work.begin();
+            reply = f->stage(s, c, reverse_100());
+            s.commit();
+        });
+        EXPECT(o, of(WorkError::session_closed));
+        QCOMPARE(o.result.error, WorkError::session_closed);
+        QCOMPARE(side.snapshot(), before);
+    }
+
     // W4 constants (750.2, R750U-2; C2): fs::document_limit 262,144, the reference constant
     // 4096 and the bytes(8) width, at refund r1's journal read (:528). Red today: the stub
     // observation hook observes nothing.

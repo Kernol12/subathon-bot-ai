@@ -398,7 +398,7 @@ class Storage025ClockTests final : public QObject {
         });
     }
 
-    // W8 `component` (750.2 one row per kind; C1, C2 component_bytes 16,384; Refusals :490):
+    // W8 `component` (750.2 one row per kind; C1, C2 component_bytes 16,384; Refusals :491):
     // plan F's request numerator as decimal digits 10^(N-1), exactly N bytes, with denominator
     // 1. At N the plan reader returns that exact; at N+1 it refuses with
     // SqlitePlanStorageFailure(result_limit), as on main.

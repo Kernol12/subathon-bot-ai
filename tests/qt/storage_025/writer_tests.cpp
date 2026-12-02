@@ -121,7 +121,8 @@ constexpr qsizetype hold_active_allowance = 31; // count triple: 8 + (8 + 7) + 8
 constexpr qsizetype managed_retry_allowance = 2366;
 
 // W5's designated statements, one per family, by main's whole FROM-to-end text (PR body,
-// I750T-W5; inventory lines on 5e6ead3b): retained (sqlite_retained_context.cpp:84/:87),
+// I750T-W5; inventory lines on 5e6ead3b): retained (sqlite_retained_context.cpp:87, the
+// contexts branch; :84 is listed in I750T-W5),
 // receipts (sqlite_receipts.cpp:614), bundle (sqlite_application_bundle_access.cpp:241), hold
 // (sqlite_application_holds.cpp:339) and its count (:260, a computed count(*) entry), and
 // the selected bundle and hold reads (bundle_access.cpp:241 on app_results, pinned by its
