@@ -639,34 +639,72 @@ template <class F> SqliteWorkResult write_work(SqliteWriter &writer, F body) {
     });
 }
 
-// An operator decision, or a row an owner writes through this repository, on its own work item:
-// committed when the body answers `none`, otherwise rolled back with the body's answer. A
-// writer-reported rollback of the write is a conflict; an unknown outcome stops every chain turn
-// until a restart (§5 step 4) and answers `unavailable`. A work item that does not start wrote
-// nothing ([82], 1026.17 Q1026-NS, writer-transactions-v1 l.170-180): `busy` (a healthy writer)
-// answers `unavailable` and the caller may try again; `writer_unavailable` (a terminal writer)
-// also stops every chain turn; any other (an exception before BEGIN) is a conflict (1026.8 (4)).
-template <class F> ChainRefusal decide_work(host::HostState &st, F body) {
-    auto answer = ChainRefusal::none;
+// An operator decision, or a row an owner writes through this repository, on one work item in
+// two explicit phases (1026.19, 1026.21; the failure inventory is in the PR body):
+// 1. Read and classify: `read(session)` decides before anything is written and returns the
+//    answer. `none` goes on to the work phase; any other answer rolls back with that answer. A
+//    SqliteWorkFailure here (a read failed) answers `unavailable`; any other exception (a row or a
+//    classification that does not read) answers `not_offered`. Nothing is written.
+// 2. Work: `write(session)` writes the decision's rows, then COMMIT. A failure here rolls the
+//    writes back and answers `conflict` (1026.8 (4)); an unknown outcome stops every chain turn
+//    until a restart and answers `unavailable` (§5 step 4).
+// A work item that does not start wrote nothing ([82], writer-transactions-v1 l.170-180): `busy`
+// answers `unavailable`, `writer_unavailable` also stops every chain turn, any other `conflict`.
+// The answer always comes from the phase the body left in; there is no default answer.
+template <class Read, class Write>
+ChainRefusal decide_work(host::HostState &st, Read read, Write write) {
+    enum class Exit { read_answer, read_sql_failure, read_exception, work };
+    std::optional<Exit> exit; // Set on every path out of the body once BEGIN succeeds.
+    std::optional<ChainRefusal> read_answer;
     const auto result =
         st.writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
             const auto session = context.begin();
-            answer = body(session);
-            if (answer == ChainRefusal::none)
-                session.commit();
-            else
+            try {
+                read_answer = read(session);
+            } catch (const SqliteWorkFailure &) {
+                exit = Exit::read_sql_failure;
+                throw; // The writer settles the rollback of the failed statement.
+            } catch (...) {
+                exit = Exit::read_exception;
                 session.rollback();
+                return false;
+            }
+            if (*read_answer != ChainRefusal::none) {
+                exit = Exit::read_answer;
+                session.rollback();
+                return false;
+            }
+            exit = Exit::work;
+            write(session);
+            session.commit();
             return true;
         });
-    if (result.transaction == TransactionOutcome::rolled_back)
-        return answer == ChainRefusal::none ? ChainRefusal::conflict : answer;
-    if (result.transaction == TransactionOutcome::committed && answer == ChainRefusal::none)
-        return ChainRefusal::none;
-    if (result.transaction == TransactionOutcome::not_started) {
+    switch (result.transaction) {
+    case TransactionOutcome::committed:
+        return ChainRefusal::none; // Only the work phase commits.
+    case TransactionOutcome::not_started:
         if (result.error == WorkError::busy)
             return ChainRefusal::unavailable;
         if (result.error != WorkError::writer_unavailable)
             return ChainRefusal::conflict;
+        st.stopped = true;
+        return ChainRefusal::unavailable;
+    case TransactionOutcome::rolled_back:
+        if (!exit)
+            break; // A rollback with no recorded exit is a code error: fail closed below.
+        switch (*exit) {
+        case Exit::read_answer:
+            return *read_answer;
+        case Exit::read_sql_failure:
+            return ChainRefusal::unavailable;
+        case Exit::read_exception:
+            return ChainRefusal::not_offered;
+        case Exit::work:
+            return ChainRefusal::conflict;
+        }
+        break;
+    case TransactionOutcome::outcome_unknown:
+        break;
     }
     st.stopped = true;
     return ChainRefusal::unavailable;
@@ -739,6 +777,20 @@ ChainRefusal current_answer(host::HostState &st, const std::string &root,
     if (const auto *refused = std::get_if<ChainRefusal>(&selected))
         return *refused;
     return ChainRefusal::none;
+}
+
+// The classification step of a read phase (1026.20, 1026.21): current_answer, except that a
+// non-SQL exception (a chain that cannot be classified) is history_unavailable, so nothing is
+// offered for it; a SqliteWorkFailure propagates, so the read is unavailable.
+ChainRefusal classify(host::HostState &st, const std::string &root,
+                      const store::StoredChain &stored) {
+    try {
+        return current_answer(st, root, stored);
+    } catch (const SqliteWorkFailure &) {
+        throw;
+    } catch (...) {
+        return ChainRefusal::history_unavailable;
+    }
 }
 
 // Opens one stored chain in the core and keeps it open in the host (§6 step 3, and the keyed
@@ -1738,7 +1790,7 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                 // [81] (R1026b2-2): classified as load() does. A chain open in the host is checked
                 // for readable history only (it is not reopened); any other chain is also opened
                 // in a scratch core, so one the core refuses is listed, never left out.
-                const auto answer = current_answer(st, root, stored);
+                const auto answer = classify(st, root, stored);
                 if (answer != ChainRefusal::none) {
                     out.push_back({key,
                                    std::nullopt,
@@ -1857,9 +1909,11 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
             return ChainRefusal::not_offered;
         // [83]: a chain whose history no longer reads is listed as history_unavailable, not as
         // a stopped hold, so it is not released.
+        // Read phase (1026.21): SQL failure -> unavailable (read_work), anything else -> not
+        // offered.
         const auto readable = read_work(st.writer, [&](const SqliteWorkSession &s) {
             const auto rows = read_rows(s, *item.chain);
-            return rows && current_answer(st, item.chain->root, *rows) == ChainRefusal::none;
+            return rows && classify(st, item.chain->root, *rows) == ChainRefusal::none;
         });
         if (!readable)
             return ChainRefusal::unavailable;
@@ -1872,18 +1926,25 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
     }
     if (!item.receipt || !st.conflicted_receipts.contains(item.receipt->value))
         return ChainRefusal::not_offered;
+    // Read phase (1026.21): SQL failure -> unavailable (read_work), anything else -> not offered.
     const auto named = read_work(st.writer, [&](const SqliteWorkSession &s) {
-        for (const auto &arrival : st.ports.arrivals.pending(s)) {
-            if (arrival.receipt != *item.receipt)
-                continue;
-            const auto first = read_rows(s, {st.installation, arrival.root_ref});
-            if (!first || first->root)
-                return false; // Not listed as a stopped first unit: not offered.
-            const auto stopped = stopped_first_unit(st, *first);
-            return (stopped && stopped->second == name) ||
-                   (first->attempts.empty() && arrival.root_ref == name);
+        try {
+            for (const auto &arrival : st.ports.arrivals.pending(s)) {
+                if (arrival.receipt != *item.receipt)
+                    continue;
+                const auto first = read_rows(s, {st.installation, arrival.root_ref});
+                if (!first || first->root)
+                    return false; // Not listed as a stopped first unit: not offered.
+                const auto stopped = stopped_first_unit(st, *first);
+                return (stopped && stopped->second == name) ||
+                       (first->attempts.empty() && arrival.root_ref == name);
+            }
+            return false;
+        } catch (const SqliteWorkFailure &) {
+            throw;
+        } catch (...) {
+            return false;
         }
-        return false;
     });
     if (!named)
         return ChainRefusal::unavailable;
@@ -1910,14 +1971,14 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
 ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decision) {
     auto &st = *state_;
     const auto &attempt_unit = item.attempt_unit;
+    std::optional<chain::ChainKey> match;
     std::optional<store::StoredChain> after;
-    const auto resumed = decide_work(st, [&](const SqliteWorkSession &s) {
-        std::optional<chain::ChainKey> match;
+    const auto read = [&](const SqliteWorkSession &s) {
         const auto consider = [&](const chain::ChainKey &key) {
-            const auto read = read_rows(s, key);
-            if (!read)
+            const auto rows = read_rows(s, key);
+            if (!rows)
                 return; // A chain whose rows do not read has no attempt to resume here.
-            const auto &stored = *read;
+            const auto &stored = *rows;
             const auto attempt = open_attempt_of(stored);
             if (!attempt || attempt->unit != attempt_unit)
                 return;
@@ -1927,7 +1988,7 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
             // [83] (T1026b2-F11): only where review() offers Resume now. A rooted chain is
             // classified as review() does ([81]); one that does not select or open is listed
             // with end_chain only, so it is not resumed.
-            if (stored.root && current_answer(st, key.root, stored) != ChainRefusal::none)
+            if (stored.root && classify(st, key.root, stored) != ChainRefusal::none)
                 return;
             match = key;
         };
@@ -1939,12 +2000,13 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
                 if (!match)
                     consider({st.installation, root});
         }
-        if (!match)
-            return ChainRefusal::not_offered;
+        return match ? ChainRefusal::none : ChainRefusal::not_offered;
+    };
+    const auto write = [&](const SqliteWorkSession &s) {
         store::insert_closure(s, *match, attempt_unit, 1, decision.decision_ref);
         after = store::read_chain(s, *match);
-        return ChainRefusal::none;
-    });
+    };
+    const auto resumed = decide_work(st, read, write);
     if (resumed == ChainRefusal::not_offered)
         return release_stopped(st, item, decision);
     if (resumed != ChainRefusal::none)
@@ -1965,28 +2027,40 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
     auto &st = *state_;
     if (keys.empty())
         return ChainRefusal::not_offered;
-    const auto ended = decide_work(st, [&](const SqliteWorkSession &s) {
+    // Read phase: every key is checked, and its open attempts collected, before any write.
+    std::vector<std::pair<chain::ChainKey, std::vector<std::string>>> plan;
+    const auto read = [&](const SqliteWorkSession &s) {
+        plan.clear();
         for (const auto &key : keys) {
             if (key.installation != st.installation)
                 return ChainRefusal::not_offered;
-            const auto read = read_rows(s, key);
-            if (!read)
+            const auto rows = read_rows(s, key);
+            if (!rows)
                 return ChainRefusal::not_offered;
-            if (!read->root || terminal(st.ports.milestones, s, *read))
+            if (!rows->root || terminal(st.ports.milestones, s, *rows))
                 return ChainRefusal::not_offered;
-            for (const auto &attempt : read->attempts)
-                if (std::ranges::none_of(read->units,
+            std::vector<std::string> open;
+            for (const auto &attempt : rows->attempts)
+                if (std::ranges::none_of(rows->units,
                                          [&](const auto &u) { return u.unit == attempt.unit; }) &&
-                    std::ranges::none_of(read->closures,
+                    std::ranges::none_of(rows->closures,
                                          [&](const auto &c) { return c.unit == attempt.unit; }))
-                    store::insert_closure(s, key, attempt.unit, 2, decision.decision_ref);
+                    open.push_back(attempt.unit);
+            plan.emplace_back(key, std::move(open));
+        }
+        return ChainRefusal::none;
+    };
+    const auto write = [&](const SqliteWorkSession &s) {
+        for (const auto &[key, open] : plan) {
+            for (const auto &unit : open)
+                store::insert_closure(s, key, unit, 2, decision.decision_ref);
             (void)s.execute(
                 {"INSERT INTO main.subathon_rule_chain_ends(installation_ref,root_ref,"
                  "kind,decision_ref,unit_ref) VALUES(?,?,0,?,NULL)",
                  {bytes(key.installation), bytes(key.root), bytes(decision.decision_ref)}});
         }
-        return ChainRefusal::none;
-    });
+    };
+    const auto ended = decide_work(st, read, write);
     if (ended != ChainRefusal::none)
         return ended;
     for (const auto &key : keys) {
@@ -2000,11 +2074,12 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
 // then on generation and dispatch are held, in this process at once.
 ChainRefusal RuleChainHost::record_marker(const std::string &marker_ref) {
     auto &st = *state_;
-    const auto recorded = decide_work(st, [&](const SqliteWorkSession &s) {
-        (void)s.execute({"INSERT INTO main.subathon_restore_markers(marker_ref) VALUES(?)",
-                         {bytes(marker_ref)}});
-        return ChainRefusal::none;
-    });
+    const auto recorded = decide_work(
+        st, [](const SqliteWorkSession &) { return ChainRefusal::none; }, // Nothing to read.
+        [&](const SqliteWorkSession &s) {
+            (void)s.execute({"INSERT INTO main.subathon_restore_markers(marker_ref) VALUES(?)",
+                             {bytes(marker_ref)}});
+        });
     if (recorded == ChainRefusal::none)
         st.marker_hold = true;
     return recorded;
@@ -2015,20 +2090,22 @@ ChainRefusal RuleChainHost::record_marker(const std::string &marker_ref) {
 ChainRefusal RuleChainHost::clear_marker(const std::string &marker_ref, const Decision &decision) {
     auto &st = *state_;
     bool held = true;
-    const auto cleared = decide_work(st, [&](const SqliteWorkSession &s) {
+    const auto read = [&](const SqliteWorkSession &s) {
         const auto rows =
             s.execute({"SELECT (SELECT count(*) FROM main.subathon_rule_chain_clearances c WHERE "
                        "c.marker_ref=m.marker_ref) FROM main.subathon_restore_markers m WHERE "
                        "m.marker_ref=?",
                        {bytes(marker_ref)}});
-        if (rows.size() != 1 || rows.front()[0].toLongLong() != 0)
-            return ChainRefusal::not_offered;
+        return rows.size() == 1 && rows.front()[0].toLongLong() == 0 ? ChainRefusal::none
+                                                                     : ChainRefusal::not_offered;
+    };
+    const auto write = [&](const SqliteWorkSession &s) {
         (void)s.execute({"INSERT INTO main.subathon_rule_chain_clearances(marker_ref,"
                          "decision_ref) VALUES(?,?)",
                          {bytes(marker_ref), bytes(decision.decision_ref)}});
         held = store::uncleared_marker(s);
-        return ChainRefusal::none;
-    });
+    };
+    const auto cleared = decide_work(st, read, write);
     if (cleared != ChainRefusal::none)
         return cleared;
     st.marker_hold = held;
