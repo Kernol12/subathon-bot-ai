@@ -18,6 +18,12 @@ storage_025_suite(server_storage_025_writer storage-025-writer writer_tests.cpp)
 storage_025_suite(server_storage_025_large_value storage-025-large-value large_value_tests.cpp)
 # M1: the 750.15 memory witness; standalone because hard_heap_limit is process-wide.
 storage_025_suite(server_storage_025_heap_witness storage-025-heap-witness heap_witness_tests.cpp)
+# V750I2c-3: the playback memory witness (750.15) on the STORAGE-027 populated store;
+# standalone for the same reason.
+storage_025_suite(server_storage_025_heap_playback storage-025-heap-playback heap_playback_tests.cpp
+    LIBRARIES subathon_contribution_review subathon_sqlite_reference_authority
+        subathon_sqlite_milestone_target_edits subathon_sqlite_modifier_activations
+        subathon_refund_entitlement subathon_sqlite_account_sessions)
 # PR2a: milestone presence rows (K1-K4, K9, K11) and the milestone W4 constants (green
 # since I2b).
 storage_025_suite(server_storage_025_milestone storage-025-milestone milestone_tests.cpp
