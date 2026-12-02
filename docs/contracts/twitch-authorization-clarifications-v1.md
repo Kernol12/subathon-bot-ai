@@ -2,7 +2,7 @@
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, tests stage
 ([PR #1075](https://github.com/Kernol12/subathon-bot-ai/pull/1075)). Numbered clarifications of contract
-r11 (PR #960 §2 and [the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.30 to 333.33.
+r11 (PR #960 §2 and [the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.30 to 333.34.
 They add no behaviour beyond r11; each one makes an implied header entry explicit.
 
 ## C333-STAGE: the stage result carries the in-unit decision
@@ -37,3 +37,9 @@ Decided by advisor 333.31. Neither the writer matrix nor state §3 maps these co
 Decided by advisor 333.33. State §3 maps only `shutting_down`; `writer-transactions-v1.md` defines the others.
 
 **C333-ADM.** A writer admission refusal (the unit is never admitted; nothing runs or lands) maps as follows: `queue_full` → `not_started` (loads: `load_failed`), recoverable, never retried inside the same call; `not_open` → `writer_unavailable` (loads: `writer_unavailable`), store-unavailable until restart; `shutting_down`, `wrong_thread` and `invalid_work` → `writer_terminal`.
+
+## C333-V11Q: when a loaded `04`'s V11 rewrite is staged
+
+Decided by advisor 333.34. State §5 says the V11 write is staged, without fixing when.
+
+**C333-V11Q** — A loaded `04`'s V11 write of `03`{refresh_uncertain} at g + 1 is a follow-up flow (§5 l.209): `start()` classifies the role `uncertain` and queues it, and the first `maintain` turn for that role stages it. A queued follow-up that is not yet staged is neither a flow in flight nor a held service unit for §4 single-flow admission (l.151). If a credential change commits first, the later staging fails its guard (`stale`) and reconciles to the stored `03` (l.175–176, §3).

@@ -220,6 +220,9 @@ struct FakeStore final : GrantStore {
     std::function<void()> on_unit_entry;
     int loads = 0;
     std::vector<std::vector<Slot>> load_slots; // the slots of each load, in order
+    std::set<Slot> unreadable;                 // #270 CredentialError for these slots (ex. 36)
+    // Consulted on each load; a returned failure ends that load (ex. 43's cleanup load).
+    std::function<std::optional<LoadFailure>()> load_hook;
     std::vector<std::string> *log = nullptr;
     // C333-STAGE row: a committed unit whose outcome carries no decision.
     bool drop_decision = false;
@@ -273,9 +276,14 @@ struct FakeStore final : GrantStore {
         load_slots.emplace_back(wanted.begin(), wanted.end());
         if (log)
             log->push_back("load");
+        if (load_hook)
+            if (auto failure = load_hook())
+                return *failure;
         std::vector<LoadedSlot> out;
         for (auto slot : wanted) {
-            if (auto it = values.find(slot); it != values.end())
+            if (unreadable.contains(slot))
+                out.push_back({slot, SlotUnreadable{}});
+            else if (auto it = values.find(slot); it != values.end())
                 out.push_back({slot, SecretBytes::copy_of(it->second)});
             else
                 out.push_back({slot, SlotMissing{}});
