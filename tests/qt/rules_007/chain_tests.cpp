@@ -5,9 +5,8 @@
 #include "chain_state_cases.hpp"
 
 namespace {
-class RulesChainState : public QObject {
-    Q_OBJECT
-  private slots:
+// The case bodies. RulesChainState below runs each one as a slot through guard() (776.95).
+struct ChainCases {
     void c1CommittedRestartKeepsCutoffAndDuplicate() {
         Scenario s;
         CHAIN_OK(s.vn());
@@ -465,7 +464,7 @@ namespace {
 // (§3.3, [52], §5 step 3) are asserted only as far as the contract fixes them (776.71 (b)):
 // 64 lowercase hex, pairwise distinct, stable across a restart, and one notice per cutoff.
 // Their derivation tuples are gate G776-2.
-void RulesChainState::c36BoundedInternalReceiptIdentity() {
+void ChainCases::c36BoundedInternalReceiptIdentity() {
     Scenario s;
     CHAIN_OK(s.vn());
     const std::string released(4096, 'q'), occurrence(4096, 'o');
@@ -573,7 +572,7 @@ std::string notice_key(std::string_view root, quint32 ordinal) {
 // Every unit of C12's chain, the root's first unit included, has operation scope I (the
 // installation) and the [63] operation ref; the cutoff unit's operation carries the notice job,
 // read back through the shipped job owner (SqliteDeliveryJobStore::lookup).
-void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
+void ChainCases::c63OperationScopeAndKeysFollowTheContract() {
     // Oracle self-check against the contract's worked examples, byte for byte.
     QCOMPARE(operation_key("root-1", "unit-2"),
              std::string("7e59367fb05390bc3c850f3b97da46a649b22a89279c3b9871a255d33c198c34"));
@@ -626,6 +625,82 @@ void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
     QVERIFY(cut_unit_checked);
     QVERIFY(found);
 }
+} // namespace
+
+namespace {
+// 776.95: a fixture check that throws (qt_test_support::require) fails only its own row, as
+// QtTest would otherwise abort the executable at the first escaping exception.
+class RulesChainState : public QObject, ChainCases {
+    Q_OBJECT
+    void guard(void (ChainCases::*row)()) {
+        try {
+            (this->*row)();
+        } catch (const std::exception &error) {
+            QTest::qFail(error.what(), __FILE__, __LINE__);
+        } catch (...) {
+            QTest::qFail("Unknown exception", __FILE__, __LINE__);
+        }
+    }
+  private slots:
+    void c1CommittedRestartKeepsCutoffAndDuplicate() {
+        guard(&ChainCases::c1CommittedRestartKeepsCutoffAndDuplicate);
+    }
+    void c2PendingChildResumesWithoutRepeatingRoot() {
+        guard(&ChainCases::c2PendingChildResumesWithoutRepeatingRoot);
+    }
+    void c3LostAckCommittedResolvesAfterRestart() {
+        guard(&ChainCases::c3LostAckCommittedResolvesAfterRestart);
+    }
+    void c4LostAckAbsentHoldsThenResumeOrEnd() {
+        guard(&ChainCases::c4LostAckAbsentHoldsThenResumeOrEnd);
+    }
+    void c5UnreadableHistoryIsUnavailable() {
+        guard(&ChainCases::c5UnreadableHistoryIsUnavailable);
+    }
+    void c6OperationWithoutRootIsUnavailable() {
+        guard(&ChainCases::c6OperationWithoutRootIsUnavailable);
+    }
+    void c7KnownRollbackClosesWithoutReconcile() {
+        guard(&ChainCases::c7KnownRollbackClosesWithoutReconcile);
+    }
+    void c8SecondRootForOccurrenceConflicts() {
+        guard(&ChainCases::c8SecondRootForOccurrenceConflicts);
+    }
+    void c12OneCutoffAuditAndNotice() { guard(&ChainCases::c12OneCutoffAuditAndNotice); }
+    void c13MaximaRefuseAndRetainOldLimits() {
+        guard(&ChainCases::c13MaximaRefuseAndRetainOldLimits);
+    }
+    void c14SecondPassUnitRollsBackWhole() { guard(&ChainCases::c14SecondPassUnitRollsBackWhole); }
+    void c16BoundsSuppressHoldAndRefuse() { guard(&ChainCases::c16BoundsSuppressHoldAndRefuse); }
+    void a1CaptureAtAuthorMaximumAcceptedOneByteOverRefused() {
+        guard(&ChainCases::a1CaptureAtAuthorMaximumAcceptedOneByteOverRefused);
+    }
+    void c17PrepareCommitsOrClosesUnit() { guard(&ChainCases::c17PrepareCommitsOrClosesUnit); }
+    void c18NamedCapacityHoldRetriesOnceAfterReport() {
+        guard(&ChainCases::c18NamedCapacityHoldRetriesOnceAfterReport);
+    }
+    void c20UpdateRollbackLosesChainRowsOnly() {
+        guard(&ChainCases::c20UpdateRollbackLosesChainRowsOnly);
+    }
+    void c23ChildCarriesAdmissionModifierContext() {
+        guard(&ChainCases::c23ChildCarriesAdmissionModifierContext);
+    }
+    void c24FirstUnitCrashHeldByReceipt() { guard(&ChainCases::c24FirstUnitCrashHeldByReceipt); }
+    void c25RestoreMarkerHoldsGenerationUntilClearance() {
+        guard(&ChainCases::c25RestoreMarkerHoldsGenerationUntilClearance);
+    }
+    void c27PreVnIntakeWithoutConfigurationIsHeld() {
+        guard(&ChainCases::c27PreVnIntakeWithoutConfigurationIsHeld);
+    }
+    void c28FirstUnitResumeAppliesOnce() { guard(&ChainCases::c28FirstUnitResumeAppliesOnce); }
+    void c31BatchEndWithOneDecision() { guard(&ChainCases::c31BatchEndWithOneDecision); }
+    void c36BoundedInternalReceiptIdentity() {
+        guard(&ChainCases::c36BoundedInternalReceiptIdentity);
+    }
+    void c63OperationScopeAndKeysFollowTheContract() {
+        guard(&ChainCases::c63OperationScopeAndKeysFollowTheContract);
+    }
+};
 } // namespace
 
 QTEST_GUILESS_MAIN(RulesChainState)
