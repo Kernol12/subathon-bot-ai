@@ -56,20 +56,31 @@ class Api013SettlementTests final : public QObject {
             failure(taken, host::Failure::expired);
         });
     }
-    // HC11 (C:309-313, C:601; R4): g2 published before a stage; Q's g1 pin is no longer
-    // current, so the stage never reaches a lookup and Q ends unavailable.
-    void B02_policy_changed_before_entry() {
-        scenario([] {
+    // HC11 (C:223-225 "Before posting, at actual entry ... check ... current policy",
+    // C:309-313, C:601; R4): g2 published before posting refuses the post itself; g2
+    // published after posting refuses at entry. Either way no lookup and Q ends unavailable.
+    void B02_policy_changed_data() {
+        QTest::addColumn<bool>("posted");
+        QTest::newRow("before_post") << false;
+        QTest::newRow("before_entry") << true;
+    }
+    void B02_policy_changed() {
+        QFETCH(bool, posted);
+        scenario([posted] {
             AuthRig r;
             r.start_auth();
             auto p = r.peer();
             auto q = r.admit(p);
             read_then(r);
-            r.publish_g2();
-            if (const auto s = q.try_stage(StageKind::initial_read, payload("a"));
-                std::holds_alternative<AuthFailure>(s))
-                require(std::get<AuthFailure>(s) == AuthFailure::unavailable, "Refused g1 stage");
-            r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+            if (posted) {
+                (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage posted at g1");
+                r.publish_g2(); // entry is queued; no owner turn has run
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+            } else {
+                r.publish_g2();
+                refused(q.try_stage(StageKind::initial_read, payload("a")),
+                        AuthFailure::unavailable, "No post on a superseded pin");
+            }
             require_ended(q, AuthFailure::unavailable, "Q ends unavailable after g2");
             require(r.consumer->bodies == 0 && r.directory->calls == 0, "No lookup or body");
         });
@@ -229,13 +240,13 @@ class Api013SettlementTests final : public QObject {
                     "No body, unit or writer result after a refused entry");
         });
     }
-    // HC22 (C:530-536, C:612): stop before posting, with a queued stage, or while Q waits
-    // on its worker; a repeated stop keeps one fence.
+    // HC22 (C:530-536, C:612): stop before posting, with a queued stage, or with the password
+    // pipeline live and no stage (no worker or cell is modelled); a repeated stop keeps one fence.
     void B08_stop_data() {
         QTest::addColumn<int>("at");
         QTest::newRow("before_post") << 0;
         QTest::newRow("queued") << 1;
-        QTest::newRow("worker_wait") << 2;
+        QTest::newRow("pipeline_live") << 2;
     }
     void B08_stop() {
         QFETCH(int, at);
@@ -258,26 +269,45 @@ class Api013SettlementTests final : public QObject {
                     "No stage entered; one stop fence");
         });
     }
-    // HC24 (C:395, C:614; R3): the stage's COMMIT acknowledgement is lost.
+    // HC24 (C:395 "outcome_unknown, cleanup uncertainty", C:614; R:139-140): a lost COMMIT
+    // acknowledgement, or a body exception whose ROLLBACK acknowledgement is lost. HC44
+    // (C:634): an unknown outcome after Q's cancellation still settles, without response authority.
+    void B09_commit_uncertainty_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("commit_ack") << 0;
+        QTest::newRow("rollback_ack") << 1;
+        QTest::newRow("after_cancel") << 2;
+    }
     void B09_commit_uncertainty() {
-        scenario([] {
+        QFETCH(int, variant);
+        scenario([variant] {
             AuthRig r;
             r.start_auth();
             auto p = r.peer();
             auto q = r.admit(p);
-            read_then(r);
-            success(
-                hooks::HostAccess::inject_next_control_ack_loss(
-                    *r.instance, subathon::server::testing::WorkControlFault::lose_next_commit_ack),
-                "Arm one lost commit acknowledgement");
+            r.consumer->body = [&q, variant](auth::AuthExecution &e, auth::StageView) {
+                (void)ok(bound_read(e), "Bound read");
+                if (variant == 1)
+                    throw std::runtime_error("synthetic consumer body failure");
+                if (variant == 2)
+                    q.cancel();
+                return std::optional{reply("env")};
+            };
+            using subathon::server::testing::WorkControlFault;
+            success(hooks::HostAccess::inject_next_control_ack_loss(
+                        *r.instance, variant == 1 ? WorkControlFault::lose_next_rollback_ack
+                                                  : WorkControlFault::lose_next_commit_ack),
+                    "Arm one lost control acknowledgement");
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage");
             r.wait([&] { return r.consumer->settled.size() == 1; }, "Unknown outcome settles");
             require(r.consumer->settled[0].transaction == TransactionOutcome::outcome_unknown,
                     "Settles outcome_unknown, never a guessed rollback");
-            require(r.consumer->completions == 0 && !r.instance->inspect().storage_active,
-                    "No complete; storage deactivated");
-            refused(q.try_stage(StageKind::accept_verified, payload("b")), AuthFailure::unavailable,
-                    "No later stage after an unknown outcome");
+            require(r.consumer->completions == 0 && r.transport->handoffs == 0 &&
+                        !r.instance->inspect().storage_active,
+                    "No complete or reply; storage deactivated");
+            if (variant != 2)
+                refused(q.try_stage(StageKind::accept_verified, payload("b")),
+                        AuthFailure::unavailable, "No later stage after an unknown outcome");
         });
     }
     // HC25/HC45 (C:158-163, C:615, C:635; R1): an absent envelope after a committing body, or
@@ -365,19 +395,12 @@ class Api013SettlementTests final : public QObject {
             r.wait([&] { return !r.inspect_auth().permit_held; }, "Permit freed after drain");
         });
     }
-    // HC41 (C:154-156, C:631; R5): no dispatcher for the purpose refuses before reservation.
-    void B13_no_dispatcher_data() {
-        QTest::addColumn<bool>("other");
-        QTest::newRow("none") << false;
-        QTest::newRow("other_purpose") << true;
-    }
+    // HC41 (C:154-156, C:631; R5): a dispatcher only for another purpose refuses before
+    // reservation (this also covers the case with no dispatcher at all, T600-B6).
     void B13_no_dispatcher() {
-        QFETCH(bool, other);
-        scenario([other] {
+        scenario([] {
             AuthRig r;
-            r.registered.clear();
-            if (other)
-                r.registered.push_back(auth::AuthPurpose::reauthentication);
+            r.registered = {auth::AuthPurpose::reauthentication};
             r.start_auth();
             auto p = r.peer();
             const auto before = r.instance->inspect();
@@ -404,6 +427,9 @@ class Api013SettlementTests final : public QObject {
                     "Revoked registration: no stage");
             refused(r.begin(r.peer()), AuthFailure::unavailable,
                     "Revoked registration: no new request");
+            r.instance->request_stop(); // C:189: the drain continues; settle is never retried
+            r.wait([&] { return r.instance->inspect().state == host::State::stopped; }, "Stopped");
+            require(r.consumer->settled.size() == 1, "Settle never retried through the drain");
         });
     }
     // T600-11 (C:81): a live Q's lease is admission+12000 = 13000; a stage then expires.
