@@ -130,10 +130,35 @@ struct Snapshot {
     bool continuation_pending, close_sent, transport_closed;
     PeerClose first_peer_close;
     std::optional<ElapsedInstant> frame_deadline, message_deadline, close_deadline;
+    std::uint64_t ws_bytes_handed; // Frame bytes handed to the kernel (boundary corrections §C7).
 };
 struct Admitted {};
 enum class CloseDisposition { started, already_closing };
 struct Rechecked {};
+
+// Host cutoff seam (native-websocket-boundary-v1-corrections.md §C0, §C6).
+// Native state at one write check.
+struct WriteState {
+    bool frame_partial;    // some frame has 0 < handed bytes < frame size
+    bool close_handed_off; // the one Close (ours or the echo) is fully handed off
+    bool close_requested;  // a Close is latched and none of its bytes is handed off
+    bool close_permitted;  // native Close state still lets a Close be handed off
+};
+enum class WriteAction { write, close_only, abort, teardown };
+struct WriteDecision {
+    WriteAction action;
+    std::optional<LocalClose> close; // close_only with no requested Close
+};
+// Supplied by the host for one connection. Both calls run on the connection's IO
+// loop, are noexcept and bounded, and must not call Profile.
+class ConnectionObserver {
+  public:
+    virtual ~ConnectionObserver() = default;
+    virtual WriteDecision before_handoff(const WriteState &) noexcept = 0;
+    virtual void peer_close_received() noexcept = 0;
+};
+struct Attached {};
+struct WriteRequested {};
 class Profile {
   public:
     Profile(const Profile &) = delete;
@@ -143,6 +168,14 @@ class Profile {
     Result<Admitted> try_send(const Connection &, MessageKind, std::span<const std::byte>) noexcept;
     Result<CloseDisposition> start_close(const Connection &, const LocalClose &) noexcept;
     Result<Rechecked> recheck_deadlines(const Connection &) noexcept;
+    // §C0/§C1: attach the host's observer once per live established connection.
+    Result<Attached> attach_observer(const Connection &,
+                                     std::shared_ptr<ConnectionObserver>) noexcept;
+    // §C3: admission half of try_send; never hands bytes to the kernel.
+    Result<Admitted> try_admit(const Connection &, MessageKind,
+                               std::span<const std::byte>) noexcept;
+    // §C3: one write check at once on the IO loop, then the decided action.
+    Result<WriteRequested> request_write(const Connection &) noexcept;
     Result<Snapshot> inspect(const Connection &) const noexcept;
     Result<GlobalSnapshot> inspect_global() const noexcept;
 
