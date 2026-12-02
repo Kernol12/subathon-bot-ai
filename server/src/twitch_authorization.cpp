@@ -729,11 +729,10 @@ struct Authorization::State {
             return;
         }
     }
-    // §2 expiry cutoff (333.53 I5c): a healthy or unverified g ends when the known UTC reaches
-    // its confirmed expiry or the UTC becomes unknown; the role is uncertain. Once the UTC is
-    // known, the §3 recovery for an ended `02` applies (a refresh for g + 1). A flow queued for g (a
-    // marker retry, a report) ends with g and is not run (V333I5-1); recovery replaces it.
-    void cutoff(GrantRole role) {
+    // Ends a healthy or unverified g whose confirmed expiry the known UTC has reached, or whose
+    // UTC is unknown. Also run when a caller observes g (lease_current, acquire_user_token), so an
+    // observed cutoff is final for g even if the UTC returns before the next turn (V333I5-2).
+    void end_if_cut_off(GrantRole role) {
         auto &g = grant(role);
         const auto now = clock.utc_ms();
         if ((g.state == GrantState::healthy || g.state == GrantState::unverified) &&
@@ -742,6 +741,15 @@ struct Authorization::State {
             g.cut_off = true;
             g.next = Next::none;
         }
+    }
+    // §2 expiry cutoff (333.53 I5c): a healthy or unverified g ends when the known UTC reaches
+    // its confirmed expiry or the UTC becomes unknown; the role is uncertain. Once the UTC is
+    // known, the §3 recovery for an ended `02` applies (a refresh for g + 1). A flow queued for g (a
+    // marker retry, a report) ends with g and is not run (V333I5-1); recovery replaces it.
+    void cutoff(GrantRole role) {
+        auto &g = grant(role);
+        end_if_cut_off(role);
+        const auto now = clock.utc_ms();
         if (g.cut_off && now && g.state == GrantState::uncertain && g.next == Next::none &&
             !g.unit) {
             g.cut_off = false;
@@ -1382,6 +1390,7 @@ Outcome<TokenLease> Authorization::acquire_user_token(GrantRole role, const Scop
     auto &s = *state_;
     // State §2: a lease at g while g is leasable and required ⊆ granted; else grant_unavailable.
     // No I/O. Calls are synchronous, so one made during a flow runs after it and sees its result.
+    s.end_if_cut_off(role); // an observed cutoff is final for g (V333I5-2)
     if (!s.leasable(role))
         return Refusal::grant_unavailable;
     const auto &g = s.grant(role);
@@ -1401,7 +1410,10 @@ Outcome<TokenLease> Authorization::acquire_user_token(GrantRole role, const Scop
 }
 
 bool Authorization::lease_current(GrantRole role, std::uint64_t generation) const {
-    const auto &s = *state_;
+    // The query observes the clock: a cutoff it sees ends g at once (V333I5-2). The state is
+    // reached through state_, so this const member may record it.
+    auto &s = *state_;
+    s.end_if_cut_off(role);
     return s.leasable(role) && s.grants[index_of(role)].generation == generation;
 }
 
