@@ -2228,6 +2228,9 @@ void ChainCases::c1026zrRepeatedEndKeyIsNotOffered() {
     const auto r = s.rows("R");
     QVERIFY(r.ends.empty() && r.closures.empty() && !r.terminal);
     QCOMPARE(decision_audits(s), std::size_t{0});
+    // T1026b2-F28: a chain held on a Review group is not a review() item ([84], 1026.25).
+    QCOMPARE(count(s.review(), [&](const HeldItem &h) { return h.chain == s.key("R"); }),
+             std::size_t{0});
     const std::vector once{s.key("R")};
     CHAIN_OK(s.host->end_chains(once, operator_decision));
     QVERIFY(s.rows("R").terminal && s.rows("R").ends.size() == 1);
