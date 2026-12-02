@@ -256,7 +256,7 @@ class Cutoff(unittest.TestCase):
         self.assertEqual(r["host"]["calls"], r["host"]["calls_at_d"] + 1)
         self.assertEqual(fields(r["host"]["last"]), state(True, True, False, True, "teardown"))
 
-    # E5 —§C1 item 3 "a peer Ping is parsed and gets no Pong"; profile §3 l.131
+    # E5 — §C1 item 3 "a peer Ping is parsed and gets no Pong"; profile §3 l.131
     # "Further traffic, Ping ... cannot refresh the deadline."
     def test_e5_ping_after_cutoff_gets_no_pong(self):
         p = self.start()
