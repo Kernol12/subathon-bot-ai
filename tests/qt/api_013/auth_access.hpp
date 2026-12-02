@@ -15,6 +15,7 @@ using SimulatedBudget = std::function<std::optional<std::uint64_t>()>;
 struct AuthInspection {
     std::uint64_t requests = 0, stage_records = 0, jobs = 0;
     std::uint64_t permit_acquisitions = 0, permit_releases = 0;
+    std::uint64_t stage_copy_bytes = 0; // retained stage command/reply copies (C:77)
     bool permit_held = false;
 };
 class AuthAccess final {
@@ -22,6 +23,12 @@ class AuthAccess final {
     static void register_simulated_producer(AuthHost &, SimulatedProducer);
     static void register_simulated_budget(AuthHost &, SimulatedBudget);
     static AuthInspection inspect(const AuthHost &);
+    // 600.13 Q1: the next actual writer admission (enqueue_work) refuses with the given
+    // error at its real refusal path; one-shot. Test targets only.
+    static void refuse_next_writer_admission(AuthHost &, StorageError);
+    // 600.13 Q4: called with the whole job allocation immediately before it is freed
+    // (C:519-521). It only observes; it never changes when or whether the wipe happens.
+    static void observe_job_release(AuthHost &, std::function<void(std::span<const std::byte>)>);
     // RC17: Q's original installation facts, once established.
     static std::optional<StoredInstallationFacts> original_facts(const AuthRequestHandle &);
 };

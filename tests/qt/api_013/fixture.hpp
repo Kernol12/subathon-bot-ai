@@ -93,7 +93,7 @@ struct AuthRig : Rig {
     std::optional<std::uint64_t> edge = 16000 * ms; // C:582-584 simulated edge deadline
     std::vector<auth::AuthPurpose> registered{auth::AuthPurpose::sign_in}; // HC41
     bool producer = true, budget = true; // false: never registered (R4 interim, G4)
-    std::string selection = "alice";
+    std::string selection = "alice", password = "synthetic-pw";
     std::uint64_t sequence = 0;
     explicit AuthRig(std::function<void(host::Options &)> configure = {})
         : Rig("current", std::move(configure)) {
@@ -113,7 +113,7 @@ struct AuthRig : Rig {
         auth_host = std::make_unique<auth::AuthHost>(*instance, *policy, std::move(ports));
         if (producer)
             AuthAccess::register_simulated_producer(*auth_host, [this](const auto &) {
-                return std::optional<auth::testing::SimulatedInput>{{selection, "synthetic-pw"}};
+                return std::optional<auth::testing::SimulatedInput>{{selection, password}};
             });
         if (budget)
             AuthAccess::register_simulated_budget(*auth_host, [this] { return edge; });

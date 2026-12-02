@@ -33,6 +33,13 @@ AuthResult<std::uint64_t> AuthRequestHandle::try_stage(StageKind, std::span<cons
     return ++next;
 }
 AuthResult<AuthJob> AuthRequestHandle::job() { return AuthJob(nullptr); }
+AuthResult<AuthElapsed> AuthRequestHandle::elapsed() { return NotImplemented{}; }
+struct AuthElapsed::Impl {};
+AuthElapsed::AuthElapsed(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+AuthElapsed::AuthElapsed(const AuthElapsed &) = default;
+AuthElapsed &AuthElapsed::operator=(const AuthElapsed &) = default;
+AuthElapsed::~AuthElapsed() = default;
+AuthResult<std::uint64_t> AuthElapsed::read() const { return NotImplemented{}; }
 void AuthRequestHandle::end_password_work() {}
 void AuthRequestHandle::cancel() {}
 RequestStatus AuthRequestHandle::status() const { return {RequestState::live, std::nullopt}; }
@@ -46,6 +53,9 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer, const si::Hando
 
 void testing::AuthAccess::register_simulated_producer(AuthHost &, SimulatedProducer) {}
 void testing::AuthAccess::register_simulated_budget(AuthHost &, SimulatedBudget) {}
+void testing::AuthAccess::refuse_next_writer_admission(AuthHost &, StorageError) {}
+void testing::AuthAccess::observe_job_release(AuthHost &,
+                                              std::function<void(std::span<const std::byte>)>) {}
 testing::AuthInspection testing::AuthAccess::inspect(const AuthHost &) { return {}; }
 std::optional<StoredInstallationFacts>
 testing::AuthAccess::original_facts(const AuthRequestHandle &) {

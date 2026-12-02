@@ -54,3 +54,24 @@ foreach(api_013_case IN ITEMS
         LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
+# T1c: secrets, elapsed time, limits and copies (its own tests stage, advisor 600.13).
+add_executable(server_api_013_resources resources_tests.cpp stub.cpp ../api_040/stub.cpp)
+set_target_properties(server_api_013_resources PROPERTIES AUTOMOC ON)
+target_include_directories(server_api_013_resources PRIVATE
+    "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(server_api_013_resources PRIVATE
+    subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
+subathon_target_options(server_api_013_resources)
+foreach(api_013_case IN ITEMS
+        C01_writer_admission_refused:queue_full C01_writer_admission_refused:not_open
+        C01_writer_admission_refused:shutting_down C02_password_size:1024
+        C02_password_size:1025 C03_job_wipe:nul C03_job_wipe:empty C03_job_wipe:cancelled
+        C04_elapsed_rest:overflow C04_elapsed_rest:queued C04_elapsed_rest:cross_thread
+        C05_scope_misuse:retained_clock C05_scope_misuse:worker_thread
+        C05_scope_misuse:elapsed_revoked C06_cumulative_copies C07_invalid_options:zero
+        C07_invalid_options:inequality C08_stage_after_cancel)
+    add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
+    set_tests_properties("api-013.${api_013_case}" PROPERTIES
+        LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
+        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endforeach()

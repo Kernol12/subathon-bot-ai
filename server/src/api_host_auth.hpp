@@ -175,6 +175,28 @@ class AuthJob final {
     explicit AuthJob(std::unique_ptr<Impl>);
     friend class AuthRequestHandle;
 };
+// C:422-431 (advisor 600.13 Q3). read() returns one checked U64 nanosecond observation or
+// unavailable (elapsed_unavailable). The host gives this retainable READ-ONLY facade to the
+// admitted job/source/cell, valid on its worker and IO/Qt owners. It uses EXACTLY the API-001
+// shared native_ws::ElapsedSource also passed to the native profile; no factory, domain or
+// client time injection. Before forwarding it checks host lifetime and job membership and
+// cancellation; it keeps per-reader-owner nonregression without ordering concurrent
+// cross-thread reads. It may span a worker wait and grants no SQL, installation facts, session
+// time or authority. Revocation makes it unavailable; its inert shared control may survive to
+// keep native cleanup safe.
+class AuthElapsed final {
+  public:
+    AuthElapsed(const AuthElapsed &);
+    AuthElapsed &operator=(const AuthElapsed &);
+    ~AuthElapsed();
+    AuthResult<std::uint64_t> read() const;
+
+  private:
+    struct Impl;
+    std::shared_ptr<Impl> impl_;
+    explicit AuthElapsed(std::shared_ptr<Impl>);
+    friend class AuthRequestHandle;
+};
 enum class RequestState : std::uint8_t { live, finished, ended };
 struct RequestStatus {
     RequestState state;
@@ -191,6 +213,8 @@ class AuthRequestHandle final {
     // C:212, C:226: reserves a stage record before posting; returns its stage id.
     AuthResult<std::uint64_t> try_stage(StageKind, std::span<const std::byte>);
     AuthResult<AuthJob> job();
+    // C:423: the retainable scheduling facade of this admitted request.
+    AuthResult<AuthElapsed> elapsed();
     // Declares the password pipeline done; the permit releases after the last borrow.
     void end_password_work();
     void cancel();

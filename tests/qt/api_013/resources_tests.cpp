@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// API-013 (#600) tests stage T1c: secrets, elapsed time, limits and copies, after advisor
+// 600.13 (Q1-Q5). Same sources and timing as T1a: Q admitted at 1000 ms, edge 16000 ms.
+// Synthetic, non-random secret bytes only. Admitted-path rows are simulated (R4).
+#include "fixture.hpp"
+
+#include <limits>
+#include <thread>
+
+using namespace api013;
+namespace {
+void read_body(AuthRig &r) {
+    r.consumer->body = [](auth::AuthExecution &e, auth::StageView) {
+        (void)ok(bound_read(e), "Bound read");
+        return std::optional{reply("env")};
+    };
+}
+std::vector<std::byte> owned(std::span<const std::byte> s) { return {s.begin(), s.end()}; }
+bool zero(const std::vector<std::byte> &b) {
+    return std::all_of(b.begin(), b.end(), [](std::byte x) { return x == std::byte{0}; });
+}
+} // namespace
+
+class Api013ResourcesTests final : public QObject {
+    Q_OBJECT
+  private slots:
+    void init() { qt_test_support::fail_on_sql_warnings(); }
+    // HC08 (C:243-248, C:598; B:142 (d)); 600.13 Q1 seam at the real enqueue_work refusal.
+    // No body, completion or settle; only the unaccepted record unwinds; no hidden retry.
+    void C01_writer_admission_refused_data() {
+        QTest::addColumn<int>("error");
+        QTest::newRow("queue_full") << int(StorageError::queue_full);
+        QTest::newRow("not_open") << int(StorageError::not_open);
+        QTest::newRow("shutting_down") << int(StorageError::shutting_down);
+    }
+    void C01_writer_admission_refused() {
+        QFETCH(int, error);
+        scenario([error] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            read_body(r);
+            AuthAccess::refuse_next_writer_admission(*r.auth_host, StorageError(error));
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage reserved");
+            require(r.inspect_auth().stage_records == 1, "Stage record reserved before posting");
+            r.wait([&] { return r.inspect_auth().stage_records == 0; },
+                   "Refused stage's unaccepted record released");
+            require(r.consumer->bodies == 0 && r.consumer->settled.empty() &&
+                        r.consumer->completions == 0,
+                    "Refused admission: no body, completion or fabricated result");
+            (void)ok(q.try_stage(StageKind::initial_read, payload("b")), "Explicit new stage");
+            r.wait([&] { return r.consumer->completions == 1; }, "The explicit stage completes");
+            require(r.consumer->bodies == 1, "No hidden retry of the refused stage");
+        });
+    }
+    // HC32 (C:486, C:622): a 1024-byte password is size-eligible; 1025 refuses before any
+    // job copy or reservation.
+    void C02_password_size_data() {
+        QTest::addColumn<int>("n");
+        QTest::newRow("1024") << 1024;
+        QTest::newRow("1025") << 1025;
+    }
+    void C02_password_size() {
+        QFETCH(int, n);
+        scenario([n] {
+            AuthRig r;
+            r.password = std::string(std::size_t(n), 'p');
+            r.start_auth();
+            auto p = r.peer();
+            const auto before = r.instance->inspect();
+            if (n == 1025) {
+                refused(r.begin(p), AuthFailure::resource_limit, "1025 refuses before job copy");
+                return r.nothing_reserved(before, "Oversized password reserves nothing");
+            }
+            auto q = ok(r.begin(p), "1024 admits");
+            auto job = ok(q.job(), "Job borrow");
+            require(job.password().size() == 1024, "All 1024 bytes in the job");
+        });
+    }
+    // E28 and HC33/HC34 (C:486, C:519-521, C:623-624; 600.13 Q4): the job keeps the exact
+    // bytes 61 00 62 (or length 0 in a one-byte allocation); after its last borrow the whole
+    // allocation is zero before free. A cancelled Q keeps it until the borrow returns.
+    void C03_job_wipe_data() {
+        QTest::addColumn<int>("path");
+        QTest::newRow("nul") << 0;
+        QTest::newRow("empty") << 1;
+        QTest::newRow("cancelled") << 2;
+    }
+    void C03_job_wipe() {
+        QFETCH(int, path);
+        scenario([path] {
+            AuthRig r;
+            r.password = path == 1 ? std::string() : std::string("a\0b", 3);
+            r.start_auth();
+            auto p = r.peer();
+            std::vector<std::vector<std::byte>> freed;
+            AuthAccess::observe_job_release(*r.auth_host,
+                                            [&](auto region) { freed.push_back(owned(region)); });
+            auto q = ok(r.begin(p), "Admit Q");
+            std::optional<auth::AuthJob> job = ok(q.job(), "Job borrow");
+            const std::vector<std::byte> expected =
+                path == 1 ? std::vector<std::byte>{}
+                          : std::vector<std::byte>{std::byte{0x61}, std::byte{0}, std::byte{0x62}};
+            require(owned(job->password()) == expected, "Job holds the exact decoded bytes");
+            if (path == 2) {
+                r.disconnect(p);
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+                require(freed.empty(), "No free while the native borrow lives");
+            } else {
+                q.end_password_work();
+            }
+            job.reset();
+            r.wait([&] { return freed.size() == 1; }, "Job freed once after its last borrow");
+            require(freed[0].size() == (path == 1 ? 1u : 3u) && zero(freed[0]),
+                    "Whole job allocation wiped before free");
+        });
+    }
+    // HC06 rest (C:433-440, C:596; 600.13 Q2: sec=-1 and nsec=1e9 are HL16's): deadline
+    // overflow, a queued stage when elapsed fails, and the cross-thread rule of C:427-428.
+    void C04_elapsed_rest_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("overflow") << 0;
+        QTest::newRow("queued") << 1;
+        QTest::newRow("cross_thread") << 2;
+    }
+    void C04_elapsed_rest() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            AuthRig r;
+            r.edge = std::numeric_limits<std::uint64_t>::max();
+            r.start_auth();
+            auto p = r.peer();
+            if (variant == 0) {
+                r.elapsed->now = std::numeric_limits<std::uint64_t>::max() - 1000 * ms;
+                return refused(r.begin(p), AuthFailure::elapsed_unavailable,
+                               "Deadline addition overflow refuses; no wrap or saturation");
+            }
+            auto q = r.admit(p);
+            if (variant == 1) {
+                (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Queued stage");
+                r.elapsed->available = false;
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+                require(q.status().cause == AuthFailure::elapsed_unavailable &&
+                            r.consumer->bodies == 0 && r.consumer->settled.empty(),
+                        "Not-entered work cancelled; no body or result");
+                return;
+            }
+            auto e = ok(q.elapsed(), "Scheduling facade");
+            (void)ok(e.read(), "Owner read at 1000 ms");
+            r.elapsed->foreign_override = true;
+            r.elapsed->foreign_now = 1000 * ms - 1;
+            std::optional<auth::AuthResult<std::uint64_t>> first, second;
+            std::thread worker([&] {
+                first = e.read();
+                r.elapsed->foreign_now = 1000 * ms - 2;
+                second = e.read();
+            });
+            worker.join();
+            require(ok(std::move(*first), "Worker read") == 1000 * ms - 1,
+                    "An earlier cross-thread read is not a regression");
+            refused(*second, AuthFailure::elapsed_unavailable, "Same-owner regression refuses");
+        });
+    }
+    // HC17 (C:234-241, C:430-431, C:607; R2): a retained clock handle after its stage, a
+    // facade call from a worker thread, and AuthElapsed after revocation are unavailable.
+    void C05_scope_misuse_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("retained_clock") << 0;
+        QTest::newRow("worker_thread") << 1;
+        QTest::newRow("elapsed_revoked") << 2;
+    }
+    void C05_scope_misuse() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            if (variant == 2) {
+                auto e = ok(q.elapsed(), "Scheduling facade");
+                q.cancel();
+                return refused(e.read(), AuthFailure::elapsed_unavailable,
+                               "Revocation makes AuthElapsed unavailable");
+            }
+            std::shared_ptr<CurrentSessionClock> clock;
+            std::optional<auth::AuthResult<auth::BoundRead>> foreign;
+            r.consumer->body = [&](auth::AuthExecution &e, auth::StageView) {
+                if (variant == 0)
+                    clock = e.clock();
+                else
+                    std::thread([&] {
+                        foreign = e.credentials().read_bound_local_credential();
+                    }).join();
+                return std::optional{reply("env")};
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage");
+            r.wait([&] { return r.consumer->settled.size() == 1; }, "Stage settles");
+            if (variant == 0) {
+                require(clock != nullptr, "The body obtained the stage clock");
+                return require(
+                    std::holds_alternative<SessionSourceUnavailable>(clock->sample_current()),
+                    "Retained clock is inert after its stage");
+            }
+            require(foreign.has_value(), "The worker called the facade");
+            refused(*foreign, AuthFailure::wrong_thread, "Facade refuses a foreign thread");
+        });
+    }
+    // HC09 (C:76-77, C:99-106, C:599): reduced stage limit 4 and copy pool 8. q1's command
+    // (4) and reply (4) stay charged while its record completes; q2's one more byte refuses
+    // before ownership; after release it fits.
+    void C06_cumulative_copies() {
+        scenario([] {
+            AuthRig r([](host::Options &o) {
+                o.auth.stage_bytes = 4;
+                o.auth.stage_copy_bytes = 8;
+            });
+            r.start_auth();
+            auto p = r.peer();
+            auto q1 = r.admit(p);
+            auto q2 = r.admit(p);
+            r.consumer->body = [](auth::AuthExecution &e, auth::StageView) {
+                (void)ok(bound_read(e), "Bound read");
+                return std::optional{reply("rrrr")};
+            };
+            std::optional<std::uint64_t> charged;
+            std::optional<auth::AuthResult<std::uint64_t>> extra;
+            r.consumer->done = [&](auth::AuthCompletion &, const auth::StageResultView &) {
+                if (charged)
+                    return;
+                charged = r.inspect_auth().stage_copy_bytes;
+                extra = q2.try_stage(StageKind::initial_read, payload("x"));
+            };
+            (void)ok(q1.try_stage(StageKind::initial_read, payload("cccc")), "Command 4");
+            r.wait([&] { return extra.has_value(); }, "q1's completion runs");
+            require(*charged == 8, "Command 4 plus reply 4 charged while completing");
+            refused(*extra, AuthFailure::resource_limit, "One more byte refuses before copy");
+            r.wait([&] { return r.inspect_auth().stage_copy_bytes == 0; }, "Copies released");
+            (void)ok(q2.try_stage(StageKind::initial_read, payload("x")), "Fits after release");
+        });
+    }
+    // R6 with C:137-138: a zero value or a broken inequality fails start, before listening.
+    void C07_invalid_options_data() {
+        QTest::addColumn<bool>("zero");
+        QTest::newRow("zero") << true;
+        QTest::newRow("inequality") << false;
+    }
+    void C07_invalid_options() {
+        QFETCH(bool, zero);
+        scenario([zero] {
+            AuthRig r([zero](host::Options &o) {
+                if (zero)
+                    o.auth.requests = 0;
+                else
+                    o.limits.associations = 16; // requests 32 > associations 16
+            });
+            failure(r.instance->start([](auto) {}), host::Failure::invalid_options);
+            require(r.instance->inspect().state != host::State::serving, "Never serving");
+        });
+    }
+    // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
+    // runs; the stage settles once with its actual truth and nothing is overwritten.
+    void C08_stage_after_cancel() {
+        scenario([] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            r.consumer->body = [&q](auth::AuthExecution &e, auth::StageView) {
+                (void)ok(bound_read(e), "Bound read");
+                q.cancel();
+                return std::optional{reply("env")};
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage");
+            r.wait([&] { return r.consumer->settled.size() == 1; }, "Old stage settles");
+            r.wait([&] { return r.inspect_auth().stage_records == 0; }, "Its record drains");
+            require(r.consumer->settled.size() == 1 &&
+                        r.consumer->settled[0].transaction == TransactionOutcome::committed,
+                    "Settled exactly once with actual truth");
+            require(r.consumer->completions == 0 && r.transport->handoffs == 0 &&
+                        q.status().state == auth::RequestState::ended,
+                    "No completion, reply or overwrite of the cancelled Q");
+        });
+    }
+};
+QTEST_GUILESS_MAIN(Api013ResourcesTests)
+#include "resources_tests.moc"
