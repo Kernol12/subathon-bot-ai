@@ -32,10 +32,11 @@ set(rules_007_case_targets)
 foreach(part upgrade chain recovery milestones)
     string(REPLACE "milestones" "milestone" source "${part}")
     string(REPLACE "recovery" "chain" source "${source}")
-    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2); chain, recovery and
-    # milestones stay intentional red until RULES-008 (#1026) and RULES-009 (#1027).
+    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2) and RULES-008 sub-PR b1
+    # (#1026) the chain target; recovery (b2, #1026) and milestones (RULES-009, #1027) stay
+    # intentional red until their parts land.
     set(labels "rules-007;acceptance;qt;server")
-    if(NOT part STREQUAL "upgrade")
+    if(part STREQUAL "recovery" OR part STREQUAL "milestones")
         string(APPEND labels ";intentional-red")
     endif()
     subathon_add_qt_suite(server_rules_007_${part}
