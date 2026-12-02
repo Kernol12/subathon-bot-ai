@@ -559,19 +559,25 @@ std::uint32_t pending_of(const chain::ModeledHistory &history) {
     return std::uint32_t(history.events.size()) - passes;
 }
 
-// A read on its own owner work item; the session only reads and is rolled back.
+// A read on its own owner work item; the session only reads and is rolled back. Its value is
+// returned only after that read-only rollback is acknowledged, as start() requires; otherwise the
+// read has no known end and returns nothing (V1026b1-3).
 template <class F> auto read_work(SqliteWriter &writer, F body) {
     std::optional<std::invoke_result_t<F, const SqliteWorkSession &>> out;
-    (void)writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
-        const auto session = context.begin();
-        try {
-            out.emplace(body(session));
-        } catch (...) {
-            out.reset();
-        }
-        session.rollback();
-        return true;
-    });
+    const auto result =
+        writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
+            const auto session = context.begin();
+            try {
+                out.emplace(body(session));
+            } catch (...) {
+                out.reset();
+            }
+            session.rollback();
+            return true;
+        });
+    if (result.error != WorkError::not_committed ||
+        result.transaction != TransactionOutcome::rolled_back)
+        out.reset();
     return out;
 }
 
