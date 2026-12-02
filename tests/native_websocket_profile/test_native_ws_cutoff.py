@@ -578,10 +578,18 @@ class Cutoff(unittest.TestCase):
             self.assertEqual((queued[0]["closed_seen_before"], queued[0]["result"]),
                              (False, {"status": "unavailable", "reason": "closed"}))
         else:  # native-only: closed() runs inside forceClose, so the window is empty.
-            # Revised baseline (I1023-6, 1023.25): terminal but not yet retired, so the base
-            # order (boundary l.258) refuses closed; not_owned follows retirement below.
-            self.assertEqual((queued[0]["closed_seen_before"], queued[0]["result"]),
-                             (True, {"status": "unavailable", "reason": "closed"}))
+            # Revised baseline (R1023I-1, 1023.27): corrections l.141 lets retirement run
+            # inside forceClose too, so the result follows the binding's state at the call:
+            # still owned (terminal) → closed (boundary l.258); retired → not_owned (l.250).
+            self.assertTrue(queued[0]["closed_seen_before"])
+            before = queued[0]["inspect_before"]
+            if before.get("status") == "ok":
+                expected = {"status": "unavailable", "reason": "closed"}
+            elif (before.get("status"), before.get("reason")) == ("unavailable", "not_owned"):
+                expected = {"status": "unavailable", "reason": "not_owned"}
+            else:
+                self.fail(f"inspect before request_write: {before}")
+            self.assertEqual(queued[0]["result"], expected)
         p.retire(0)  # r7 E18: "after retirement the base order applies"
         late = p.control("request_write", connection=c.id)
         self.assertEqual((late["status"], late.get("reason")), ("unavailable", "not_owned"))
