@@ -441,6 +441,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return true;
     }
     void tick() noexcept {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return;
         Entry entry(*this); // Deadline wake: a timer callback is an outermost frame.
         if (!terminal)
             (void)guard();
@@ -459,11 +461,13 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             t->requestNativeProfileWrite();
     }
     bool beginUpgrade() noexcept override {
-        Entry entry(*this); // SDK callback: the outermost frame of this connection.
+        // Owner-thread check first (V1023-I6): the wrong-thread branch touches no member
+        // except the thread-safe forceClose through force()'s own wrong-thread path.
         if (std::this_thread::get_id() != thread || !loop->isInLoopThread()) {
             force();
             return false;
         }
+        Entry entry(*this); // SDK callback: the outermost frame of this connection.
         if (terminal || established || upgrade_pending || guard())
             return false;
         // Leave all HTTP read-ahead in place. Until the synchronous owner-thread
@@ -472,12 +476,12 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return true;
     }
     bool bind(const Connection &c, std::function<void(unsigned)> callback) noexcept override {
-        Entry entry(*this);
         // Never touch the native buffer or elapsed state on an async advice thread.
         if (std::this_thread::get_id() != thread || !loop->isInLoopThread()) {
             force();
             return false;
         }
+        Entry entry(*this); // After the owner-thread check (V1023-I6).
         if (terminal || established || !upgrade_pending || guard())
             return false;
         try {
@@ -522,11 +526,11 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         }
     }
     void initial(trantor::MsgBuffer *input) noexcept override {
-        Entry entry(*this);
         if (std::this_thread::get_id() != thread || !loop->isInLoopThread()) {
             force();
             return;
         }
+        Entry entry(*this); // After the owner-thread check (V1023-I6).
         auto source = tcp.lock();
         if (!source || input != source->getRecvBuffer() || !established || terminal || guard())
             return;
@@ -566,6 +570,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         ingress_capacity = 0;
     }
     bool read(int fd) noexcept override {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return true;
         Entry entry(*this);
         if (terminal || (observed && stopping)) // A latched close parses nothing more.
             return true;
@@ -601,6 +607,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return true;
     }
     bool guardWrite() noexcept override {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return false;
         Entry entry(*this);
         return !terminal && !guard();
     }
@@ -673,6 +681,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return output.data ? 3 : pong_size ? 1 : close_size ? 2 : 0;
     }
     void write(int fd) noexcept override {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return;
         Entry entry(*this); // Nested when want_write() runs it synchronously.
         if (terminal || (observed && stopping))
             return;
@@ -777,6 +787,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             }
             loop->queueInLoop([record] {
                 auto &p = *record->owner;
+                if (std::this_thread::get_id() != p.thread) // Owner-thread check first.
+                    return;
                 Entry entry(p); // Quota continuation: an outermost frame.
                 p.continuation = false;
                 if (!p.terminal && !p.guard())
@@ -930,8 +942,10 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return {};
     }
     void send(unsigned op, const char *p, std::size_t n) noexcept override {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return;
         Entry entry(*this);
-        if (std::this_thread::get_id() != thread || terminal || !established)
+        if (terminal || !established)
             return;
         if (op == 1 || op == 2)
             (void)application_send(op, reinterpret_cast<const std::byte *>(p), n);
@@ -949,8 +963,10 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         // Legacy Ping/Pong sends cannot replace a response owed to a peer Ping.
     }
     void close(unsigned short code, const std::string &reason) noexcept override {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return;
         Entry entry(*this);
-        if (std::this_thread::get_id() != thread || terminal || !established)
+        if (terminal || !established)
             return;
         CloseDisposition result{};
         (void)request_close(true, code, reinterpret_cast<const std::byte *>(reason.data()),
