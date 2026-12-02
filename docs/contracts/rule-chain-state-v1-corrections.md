@@ -274,6 +274,9 @@ Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026
   (not terminal, no release), never treated as having no groups. Existing adapters compile unchanged.
 - **Readers.** §6 step 3's terminality ("every group of its source units has an occurrence row"), the restart order's
   released or skipped groups, and the release unit's offers all read a source unit's groups through `staged()`.
+- **Inside the release unit** (V1026b1-6, Codex fix round 1). If `staged()` answers `nullopt` in the release unit's own
+  transaction, the unit rolls back and its attempt gets its kind 0 closure. The chain is held with no conflict audit and
+  no automatic retry; only a restart releases it (T1026b1-14).
 - **Ordering.** The host calls `stage()` inside the unit's transaction only after the unit's operation and its `_units`
   row exist, so the owner stages the groups under that unit's own operation (`subathon_milestone_groups` has an
   immediate FK to the operation).
