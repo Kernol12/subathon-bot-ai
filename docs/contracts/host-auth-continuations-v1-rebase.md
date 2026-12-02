@@ -9,7 +9,7 @@ C:17 says the v1 rules "still target the historical boundary and require rebase 
 API-013; they do not restore removed host scopes/finalization/generation/clock
 facades". This file is that rebase. Where a sentence of v1 is listed below, this text
 governs; every other v1 rule, and every imported contract, stays binding unchanged.
-Source citations are files at the base commit. DOCUMENT ONLY: no test or runtime.
+Source citations are files at the base commit. DOCUMENT ONLY: no test or runtime. Numbered [corrections](host-auth-continuations-v1-rebase-corrections.md) amend quoted text.
 
 **Superseded v1 clauses (by line):** C:30–31 (audit rows), C:52–53 ("installation
 generation"), C:146–153 (execute/complete binding), C:196 ("policy/generation,
