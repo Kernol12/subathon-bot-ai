@@ -162,6 +162,40 @@ struct Observed {
                 return true;
         return false;
     }
+    // W5 (750.17, 750.38): the first observed statement whose real width is not its SQL's
+    // UTF-8 size, exceeds its accounted (main-equivalent) width by more than the static guard
+    // bound of 10,245 B, or exceeds 65,536 B; empty when every statement keeps the bounds.
+    QString width_violation() const {
+        for (const auto &s : statements)
+            if (s.real_utf8_bytes != s.sql.toUtf8().size() ||
+                s.real_utf8_bytes > s.accounted_utf8_bytes + 10245 || s.real_utf8_bytes > 65536)
+                return QString("real %1, accounted %2: %3")
+                    .arg(s.real_utf8_bytes)
+                    .arg(s.accounted_utf8_bytes)
+                    .arg(s.sql.left(160));
+        return {};
+    }
+    // W5: one designated site, by main's whole FROM-to-end `tail` (which must end the SQL and
+    // start at a token boundary, as clock_tests.cpp `at_end`) and, where statements share a
+    // tail, by one of its entries: `column` with `kind` (a computed entry has no bound, C1).
+    struct Site {
+        QString tail, column;
+        detail::GuardKind kind{detail::GuardKind::computed};
+    };
+    bool ran(const Site &site) const {
+        for (const auto &s : statements) {
+            const auto start = s.sql.size() - site.tail.size();
+            if (!s.sql.endsWith(site.tail) || (start > 0 && !s.sql[start - 1].isSpace()))
+                continue;
+            if (site.column.isEmpty())
+                return true;
+            for (const auto &e : s.entries)
+                if (e.column == site.column && e.kind == site.kind &&
+                    (site.kind != detail::GuardKind::computed || !e.bound))
+                    return true;
+        }
+        return false;
+    }
     // An entry for this column with this kind and SQL literal, spelled as C3 does.
     bool has(const QString &column, detail::GuardKind kind, qsizetype bound) const {
         for (const auto &s : statements)
