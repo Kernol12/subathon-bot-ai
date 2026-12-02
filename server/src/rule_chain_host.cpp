@@ -975,22 +975,30 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         return true;
     });
 
-    // §5 step 4.
+    // §5 step 4. After an acknowledged COMMIT nothing is written. A failure here leaves the
+    // turn's result unknown to the host, so it fails closed: every chain turn stops until a
+    // restart, and the failure reaches the caller unchanged (I1026-EXC, advisor 1026.11).
     if (result.transaction == TransactionOutcome::committed && !refused) {
-        auto outcome = chain::finish_unit(std::move(unit), staged, core::RuleCompletion::committed);
-        const auto *publication = std::get_if<chain::Publication>(&outcome);
-        if (!publication) {
-            st.stopped = true; // A latch after an acknowledged commit: no turn until restart.
-            return turn;
+        try {
+            auto outcome =
+                chain::finish_unit(std::move(unit), staged, core::RuleCompletion::committed);
+            const auto *publication = std::get_if<chain::Publication>(&outcome);
+            if (!publication) {
+                st.stopped = true; // A latch after an acknowledged commit: no turn until restart.
+                return turn;
+            }
+            oc.pending = oc.pending + std::uint32_t(publication->children.size()) -
+                         (publication->pass ? 1 : 0);
+            if (publication->pass && !st.marker_hold)
+                for (const auto &rule : publication->pass->rules)
+                    for (const auto &accepted : rule.accepted)
+                        if (const auto *job =
+                                std::get_if<core::RuleDeliveryObservation>(&accepted.observed))
+                            st.ports.actions.dispatch(job->job_ref);
+        } catch (...) {
+            st.stopped = true;
+            throw;
         }
-        oc.pending =
-            oc.pending + std::uint32_t(publication->children.size()) - (publication->pass ? 1 : 0);
-        if (publication->pass && !st.marker_hold)
-            for (const auto &rule : publication->pass->rules)
-                for (const auto &accepted : rule.accepted)
-                    if (const auto *job =
-                            std::get_if<core::RuleDeliveryObservation>(&accepted.observed))
-                        st.ports.actions.dispatch(job->job_ref);
         oc.writer_rollback.clear();
         turn.outcome = TurnOutcome::committed;
         return turn;
