@@ -229,8 +229,9 @@ struct Authorization::State {
         // A new token cleaned up once this unit commits, or when it is dropped as stale; a held
         // unit carries it, so the cleanup never runs before the record that replaces it (V333I4-2).
         std::optional<Cleanup> on_commit;
-        // A refresh result's confirmed expiry (§1 step 5), installed with the record.
-        std::optional<std::uint64_t> expires;
+        // A refresh result's confirmed expiry (§1 step 5) and the elapsed time of that validation
+        // request (R333I5-4), installed with the record.
+        std::optional<std::uint64_t> expires, validated_at;
     };
     // The role's queued follow-up flow (§5 l.209): at most one per role, coalesced.
     // validate: a start-up validation (or its retry); report: a counted report_rejected (§5).
@@ -647,7 +648,7 @@ struct Authorization::State {
             install(role, std::move(unit.write));
             if (unit.expires) {
                 confirmed(role, *unit.expires);
-                grant(role).validated_at = clock.elapsed_ms();
+                grant(role).validated_at = unit.validated_at;
             }
             clean_up(std::move(unit.on_commit));
             // I333-RETRY (advisor 333.50): a not_sent clear that commits and leaves the role
@@ -826,6 +827,7 @@ struct Authorization::State {
         } else if (response && response->status == 200) {
             auto pair = read_pair(*response);
             if (pair.access && pair.refresh) {
+                const auto requested = clock.elapsed_ms(); // the hourly timer's start (I5b)
                 const auto checked = validate(pair.access->bytes(), expectation(*record));
                 fresh = Cleanup{record->client_id, SecretBytes::copy_of(pair.access->bytes())};
                 if (checked.kind == wire::Validation::Kind::valid) {
@@ -837,6 +839,7 @@ struct Authorization::State {
                     next.scopes = record->scopes;
                     Unit unit{std::move(marker_bytes), encode_record(next), std::move(fresh)};
                     unit.expires = checked.expires_utc_ms;
+                    unit.validated_at = requested;
                     run_unit(role, std::move(unit));
                     return;
                 }
