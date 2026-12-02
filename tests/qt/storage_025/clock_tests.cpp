@@ -368,6 +368,85 @@ class Storage025ClockTests final : public QObject {
             QVERIFY(observed_in(seen, fence_tail, "document", 262144));
         });
     }
+
+    // W5 (750.17, 750.38; C5): every guarded statement of one seed re-run, one apply and one
+    // replay keeps real width <= accounted + 10,245 B and <= 65,536 B; the designated clock
+    // seed, clock follow, plan reader and contribution statements ran. Red today: the stub.
+    void guardedWidthsWithinBounds() {
+        check([&] {
+            DisposableFile file;
+            seed(file);
+            storage_025::Observed seen;
+            QCOMPARE(seed_again(file), QString("already_present"));
+            QCOMPARE(outcome(service(file)), QString("applied"));
+            QCOMPARE(outcome(service(file)), QString("existing_operation"));
+            QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+            QCOMPARE(seen.width_violation(), QString());
+            // Clock seed (bundle.cpp:118), clock follow (follow.cpp:13), the plan header
+            // (sqlite_plan_reader_p.hpp:61, pinned by its plan_ref entry against another
+            // plan_headers read with the same tail) and a contribution row read (the tail of
+            // the plan reader's :32 and of the contribution readers, all row readers).
+            for (const storage_025::Observed::Site &site :
+                 {storage_025::Observed::Site{select_slot_tail},
+                  storage_025::Observed::Site{join_tail},
+                  storage_025::Observed::Site{
+                      "FROM main.subathon_plan_headers WHERE plan_ref=? LIMIT 2", "plan_ref",
+                      subathon::server::detail::GuardKind::ref},
+                  storage_025::Observed::Site{
+                      "FROM main.subathon_contributions WHERE contribution_id=? LIMIT 2"}})
+                QVERIFY2(seen.ran(site), qPrintable(site.tail));
+        });
+    }
+
+    // W8 `component` (750.2 one row per kind; C1, C2 component_bytes 16,384; Refusals :491):
+    // plan F's request numerator as decimal digits 10^(N-1), exactly N bytes, with denominator
+    // 1. At N the plan reader returns that exact; at N+1 it refuses with
+    // SqlitePlanStorageFailure(result_limit), as on main.
+    void planComponentBounds_data() {
+        QTest::addColumn<int>("size");
+        QTest::newRow("component-N") << 16384;
+        QTest::newRow("component-N+1") << 16385;
+    }
+    void planComponentBounds() {
+        QFETCH(int, size);
+        check([&] {
+            DisposableFile file;
+            seed(file);
+            const auto digits = "1" + QByteArray(size - 1, '0');
+            SqliteWriter writer;
+            require(writer.open(file.path(), unit_writer_limits) == StorageError::none, "open");
+            corrupt(file,
+                    "UPDATE main.subathon_plan_requests SET exact_numerator=? WHERE plan_ref=X'46'",
+                    digits)();
+            std::optional<core::ApplicationPlan> plan;
+            QString caught = "none";
+            (void)qt_test_support::run_work(
+                writer,
+                [&](SqliteWorkContext context) -> QVariant {
+                    const auto session = context.begin();
+                    try {
+                        plan = SqliteApplicationPlanStore(session, plan_limits).find("F");
+                    } catch (const SqlitePlanStorageFailure &e) {
+                        caught = "SqlitePlanStorageFailure:" + QString::number(int(e.reason()));
+                        throw;
+                    }
+                    return 1;
+                },
+                timeout_ms);
+            if (size == plan_limits.component_bytes + 1) {
+                QCOMPARE(caught, "SqlitePlanStorageFailure:" +
+                                     QString::number(int(SqlitePlanStorageReason::result_limit)));
+            } else {
+                QCOMPARE(caught, QString("none"));
+                QVERIFY(plan && plan->revisions.size() == 1 &&
+                        plan->revisions.front().captured.requested_effects.size() == 1);
+                QVERIFY(plan->revisions.front()
+                            .captured.requested_effects.front()
+                            .exact_requested_units ==
+                        core::Exact(boost::multiprecision::cpp_int(digits.toStdString())));
+            }
+        });
+    }
 };
 
 QTEST_GUILESS_MAIN(Storage025ClockTests)

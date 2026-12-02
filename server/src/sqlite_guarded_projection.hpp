@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// STORAGE-025 (#750) guarded projections, PR #940 contract r4 C1-C5. A shared reader
+// builds its SELECT list from typed entries {column, kind, bound}; each guarded entry
+// withholds a TEXT or BLOB value above its bound inside SQLite (C3), so the value never
+// enters process memory, and reports its true type and byte length in companion cells.
+// The writer charges each withheld value as if fetched (C5, statement_result), so every
+// outcome equals main's (750.7). Decoders take the entry, so their bound is the SQL's.
+#include "sqlite_guard_observation.hpp"
+#include <QStringList>
+#include <memory>
+#include <subathon/server/sqlite_writer.hpp>
+
+namespace subathon::server::detail {
+
+// The guard map a guarded SqlStatement carries (C5). Cells below `main_cells` are the
+// cells main projected, charged and counted as on main; later cells are companions the
+// guard added, never charged or counted. Each guarded value cell names its companions.
+struct SqlGuard {
+    struct Guarded {
+        qsizetype value, type, length;
+    };
+    qsizetype main_cells{0};
+    QList<Guarded> guarded;
+    qsizetype overhead_utf8_bytes{0}; // the guard's own SQL text (750.17)
+    QList<ObservedGuardEntry> entries;
+};
+
+// The statement width main would account: real width minus the guard's own text (C5).
+inline qsizetype accounted_utf8_bytes(const SqlStatement &statement) {
+    return statement.sql.toUtf8().size() -
+           (statement.guard ? statement.guard->overhead_utf8_bytes : 0);
+}
+
+} // namespace subathon::server::detail
+
+namespace subathon::server::guarded_sql {
+using Kind = detail::GuardKind;
+
+// C2 named sources that have no configured limit field.
+inline constexpr qsizetype id_bytes = 8;
+
+// One projection entry (C1): its position, the bound its SQL literal carries and the
+// cells it emitted (value, typeof, length). Decoders take the entry, so a decoder of
+// another kind does not compile (R750-12) and every cell it reads is the entry's own.
+// In a triples projection entry `index` owns cells 3*index..3*index+2.
+template <Kind K> struct Entry {
+    qsizetype index{0};
+    qsizetype bound{0};
+    qsizetype value{0}, type{0}, length{0};
+};
+using Id = Entry<Kind::id>;
+using Ref = Entry<Kind::ref>;
+using Value = Entry<Kind::value>;
+using Component = Entry<Kind::component>;
+using Document = Entry<Kind::document>;
+using Scalar = Entry<Kind::scalar>;
+using Computed = Entry<Kind::computed>;
+template <Kind K>
+inline constexpr bool blob_kind = K == Kind::id || K == Kind::ref || K == Kind::value ||
+                                  K == Kind::component || K == Kind::document;
+
+// The C3 value cell: a blob-kind entry withholds TEXT and any BLOB over `bound`; a
+// scalar entry withholds TEXT and BLOB. INTEGER, REAL and NULL always pass (750.29).
+inline QString value_sql(const QString &c, Kind kind, qsizetype bound) {
+    if (kind == Kind::scalar)
+        return "CASE WHEN typeof(" + c + ") NOT IN('text','blob') THEN " + c + " END";
+    return "CASE WHEN typeof(" + c + ")<>'text' AND (typeof(" + c + ")<>'blob' OR length(" + c +
+           ")<=" + QString::number(bound) + ") THEN " + c + " END";
+}
+// The C3 length companion: bytes for a BLOB, octet_length for TEXT, never the value.
+inline QString length_sql(const QString &c) {
+    return "CASE WHEN typeof(" + c + ")='blob' THEN length(" + c + ") ELSE octet_length(" + c +
+           ") END";
+}
+// The reader's configured limits that feed the SQL literals (C2).
+struct Bounds {
+    qsizetype reference{4096};
+    qsizetype value{262144};
+    qsizetype component{16384};
+    qsizetype document{262144};
+};
+
+// Builds one guarded SELECT list in main's own cell layout:
+// - `triples()` replaces main's projection(QStringList): every entry keeps main's
+//   value/typeof/length cells (companions existing on main);
+// - `grouped(n)` is main's retained layout: n values, then each value's typeof and
+//   length (existing companions);
+// - `bare(m)` is for sites where main projected m bare cells: the guard adds each
+//   entry's companions after main's cells (C1 baseline shape).
+// Entries are numbered in the order they are added; each knows its cells at once.
+class Projection {
+  public:
+    static Projection triples(Bounds bounds) { return Projection(bounds, Layout::triples, 0); }
+    static Projection grouped(Bounds bounds, qsizetype entries) {
+        return Projection(bounds, Layout::grouped, entries);
+    }
+    static Projection bare(Bounds bounds, qsizetype main_cells) {
+        return Projection(bounds, Layout::bare, main_cells);
+    }
+
+    Id id(const QString &column) { return make<Kind::id>(column, id_bytes); }
+    Ref ref(const QString &column) { return make<Kind::ref>(column, bounds_.reference); }
+    Value value(const QString &column) { return make<Kind::value>(column, bounds_.value); }
+    Component component(const QString &column) {
+        return make<Kind::component>(column, bounds_.component);
+    }
+    Document document(const QString &column) {
+        return make<Kind::document>(column, bounds_.document);
+    }
+    Scalar scalar(const QString &column) { return make<Kind::scalar>(column, -1); }
+    // Bare sites only: main projected `c,typeof(c)`; the typeof cell is an existing one.
+    Scalar scalar_with_typeof(const QString &column) {
+        Q_ASSERT(layout_ == Layout::bare);
+        return make<Kind::scalar>(column, -1, true);
+    }
+    // An expression SQLite computes (count, coalesce, CASE, ...); emitted as is (C3).
+    Computed computed(const QString &expression) {
+        Q_ASSERT(layout_ != Layout::grouped);
+        return make<Kind::computed>(expression, -1);
+    }
+    // Grouped sites only: a constant cell with main's own companion text (for example
+    // the configuration row's NULL link, `NULL`, `'null'`, `NULL`).
+    Computed literal(const QString &value, const QString &type, const QString &length) {
+        Q_ASSERT(layout_ == Layout::grouped);
+        auto entry = make<Kind::computed>(value, -1);
+        items_.last().texts = {value, type, length};
+        return entry;
+    }
+    qsizetype size() const { return items_.size(); }
+
+    // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM.
+    SqlStatement select(const QString &tail, QList<QVariant> bindings = {}) const {
+        const qsizetype main_count = layout_ == Layout::bare ? declared_ : 3 * items_.size();
+        Q_ASSERT(layout_ != Layout::grouped || items_.size() == declared_);
+        Q_ASSERT(layout_ != Layout::bare || cursor_ == declared_);
+        QStringList main_cells(main_count), cells(next_added_);
+        auto guard = std::make_shared<detail::SqlGuard>();
+        for (const auto &item : items_) {
+            const auto &c = item.column;
+            guard->entries.append(
+                {c, item.kind,
+                 item.bound < 0 ? std::nullopt : std::optional<qsizetype>(item.bound)});
+            const bool guarded = item.kind != Kind::computed;
+            const QString value = guarded ? value_sql(c, item.kind, item.bound) : item.texts[0];
+            const QString type = guarded ? "typeof(" + c + ")" : item.texts[1];
+            const QString length = guarded ? length_sql(c) : item.texts[2];
+            const QString main_length = guarded ? "length(" + c + ")" : item.texts[2];
+            cells[item.value] = value;
+            main_cells[item.value] = guarded ? c : item.texts[0];
+            if (item.length >= 0) { // computed bare cells have no companions
+                cells[item.type] = type;
+                cells[item.length] = length;
+                if (item.type < main_count)
+                    main_cells[item.type] = type;
+                if (item.length < main_count)
+                    main_cells[item.length] = main_length;
+            }
+            if (guarded)
+                guard->guarded.append({item.value, item.type, item.length});
+        }
+        guard->main_cells = main_count;
+        const QString sql = "SELECT " + cells.join(',') + " " + tail;
+        guard->overhead_utf8_bytes =
+            sql.toUtf8().size() - ("SELECT " + main_cells.join(',') + " " + tail).toUtf8().size();
+        return {sql, std::move(bindings), std::move(guard)};
+    }
+
+  private:
+    enum class Layout { triples, grouped, bare };
+    struct Item {
+        QString column;
+        Kind kind;
+        qsizetype bound;
+        qsizetype value, type, length;
+        QStringList texts; // computed cells: main's own value, typeof and length text
+    };
+    Projection(Bounds bounds, Layout layout, qsizetype declared)
+        : bounds_(bounds), layout_(layout), declared_(declared),
+          next_added_(layout == Layout::bare      ? declared
+                      : layout == Layout::grouped ? 3 * declared
+                                                  : 0) {}
+    template <Kind K>
+    Entry<K> make(const QString &column, qsizetype bound, bool existing_typeof = false) {
+        const qsizetype i = items_.size();
+        qsizetype value = 0, type = -1, length = -1;
+        switch (layout_) {
+        case Layout::triples:
+            value = 3 * i, type = value + 1, length = value + 2;
+            next_added_ = value + 3;
+            break;
+        case Layout::grouped:
+            value = i, type = declared_ + 2 * i, length = type + 1;
+            break;
+        case Layout::bare:
+            value = cursor_++;
+            if (K != Kind::computed) {
+                type = existing_typeof ? cursor_++ : next_added_++;
+                length = next_added_++;
+            }
+            break;
+        }
+        // A computed cell is emitted as is; in triples main also had its typeof and length.
+        items_.append({column,
+                       K,
+                       bound,
+                       value,
+                       type,
+                       length,
+                       {column, "typeof(" + column + ")", "length(" + column + ")"}});
+        return {i, bound < 0 ? 0 : bound, value, type, length};
+    }
+    Bounds bounds_;
+    Layout layout_;
+    qsizetype declared_;
+    qsizetype next_added_;
+    qsizetype cursor_{0};
+    QList<Item> items_;
+};
+
+} // namespace subathon::server::guarded_sql

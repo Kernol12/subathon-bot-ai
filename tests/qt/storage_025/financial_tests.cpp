@@ -10,6 +10,7 @@
 
 #include "../support/sqlite_financial_refunds_fixture.hpp"
 #include "../support/sqlite_live_financial_refunds_fixture.hpp"
+#include "sqlite_selected_record_read.hpp"
 #include <QTest>
 
 using namespace storage_025;
@@ -21,6 +22,17 @@ using fr::D;
 using fr::Number;
 
 namespace {
+// W5's designated statements by main's whole FROM-to-end text (PR body, I750T-W5): the
+// financial journal read (sqlite_financial_refunds.cpp:528) and the selected metadata reads
+// (sqlite_selected_metadata_p.hpp:390, :405).
+// :405 shares its tail with the metadata pass (:50, P), so it is pinned by its ref entry.
+const QList<Observed::Site> w5_financial_sites{
+    {"FROM main.subathon_financial_refunds WHERE operation_scope=? AND operation_ref=?", "document",
+     d::GuardKind::document},
+    {"FROM main.subathon_app_components WHERE operation_scope=? AND operation_ref=? AND "
+     "request_ordinal=? AND target_ref IS NOT NULL LIMIT 4"},
+    {"FROM main.subathon_app_reversals WHERE operation_scope=? AND operation_ref=? LIMIT ?",
+     "original_scope", d::GuardKind::ref}};
 // Entitlement literals of the existing financial suite's first quarter refund of 5.00 of
 // 20.00 (sqlite_financial_refunds_tests.cpp first_quarter), reproduced as data.
 FinancialEntitlement first_quarter() {
@@ -149,6 +161,34 @@ std::unique_ptr<lf::Fixture> live_store_with_edit_member() {
                          "subathon_milestone_prefix_heads h "
                          "USING(installation_ref,track_ref,prefix_revision)") == SqlRows{{1}},
             "the current prefix holds one edit-origin member");
+    return f;
+}
+// F5b store (750.41 row 5c): the same live original and scores, a second committed
+// application test/member-app, and a track whose completed prefix (A at 600) has that
+// application as its origin, through its released milestone group (v19: a terminal-
+// partition catalog, so ms::prefix verifies the origin, track_read.hpp:56-57).
+std::unique_ptr<lf::Fixture> live_store_with_application_member() {
+    auto f = std::make_unique<lf::Fixture>(
+        fr::OriginalCredit{
+            .amount = "400", .requested = 0, .main = 0, .cap_tail = 0, .score = 400, .count = 8000},
+        fr::FileSeed{.main_before = 15, .other_score = 700, .omit_time = true}, false);
+    f->move("member-app", f->file.head().timer);
+    f->file.write([](const auto &s) {
+        (void)s.execute({"INSERT INTO main.subathon_milestone_groups VALUES(?,?,?,1,?,?,600,700,?,"
+                         "NULL,NULL,1)",
+                         {QByteArray("occ-app"), QByteArray("test"), QByteArray("member-app"),
+                          QByteArray("A"), QByteArray("member-definition"), QByteArray("ctx")}});
+        require(initialize_milestone_track(s, {lf::track,
+                                               "cfg",
+                                               "initial-definition",
+                                               "initial-prefix",
+                                               {{"A", 600}},
+                                               std::vector<MilestoneTrackSeed::Member>{
+                                                   {{"A", "member-definition", 600, 700, "ctx"},
+                                                    {"test", "member-app"},
+                                                    {"occ-app"}}}}),
+                "track whose prefix origin is test/member-app");
+    });
     return f;
 }
 // The live suite's non-crossing score refund of 100 of 400 (l7 "current-target-equality").
@@ -299,6 +339,87 @@ class Storage025FinancialTests final : public QObject {
         }
     }
 
+    // F5b (750.41 row 5c; 750.7 example as corrected by T2 :517; Over-allowance table "through
+    // Access / the bundle"). The same no-crossing refund at the same 2 MiB allowance as F5, on
+    // a store whose prefix origin test/member-app carries the terminal-partition result format
+    // (terminal_partition::result_format), so ms::prefix verifies it through the bundle lookup
+    // (sqlite_milestone_detail.hpp:24-34). A 2,097,152 B advance_explanation, the first row the
+    // lookup reads (bundle_access.cpp:551), fails it with SqliteBundleStorageFailure
+    // (result_limit), which financial_refund_application.cpp:154-156 re-throws: no reply. The
+    // controls are applied: no change, and the same 2 MiB cell without the partitioned format
+    // (the origin is then never looked up, sqlite_milestone_detail.hpp:31-32).
+    void partitionedOriginKeepsResultLimit_data() {
+        QTest::addColumn<bool>("partitioned");
+        QTest::addColumn<bool>("oversized");
+        QTest::newRow("healthy") << false << false;
+        QTest::newRow("oversized-unpartitioned") << false << true;
+        QTest::newRow("F5b-partitioned-origin-over-allowance") << true << true;
+    }
+    void partitionedOriginKeepsResultLimit() {
+        QFETCH(bool, partitioned);
+        QFETCH(bool, oversized);
+        const auto f = live_store_with_application_member();
+        auto limits = fr::limits();
+        limits.result_value_bytes = 2097152;
+        f->file.reopen(limits);
+        Side side(f->file.path);
+        QVERIFY(side.open() && side.exec("PRAGMA ignore_check_constraints=ON"));
+        const QString key =
+            " WHERE operation_scope=X'74657374' AND operation_ref=X'6d656d6265722d617070'";
+        if (partitioned)
+            QVERIFY(side.exec("UPDATE subathon_app_results SET format_ref=?" + key,
+                              {QByteArray("subathon.internal.application-result.v2")}));
+        if (oversized)
+            QVERIFY(side.exec("UPDATE subathon_app_operations SET "
+                              "advance_explanation=zeroblob(2097152)" +
+                              key));
+        const auto c = f->command("cross", "100", 0);
+        std::optional<FinancialWorkReply> reply;
+        const auto o = attempt(*f->file.writer, [&](SqliteWorkContext work) {
+            const auto s = work.begin();
+            reply = f->stage(s, c, reverse_100());
+            s.commit();
+        });
+        if (partitioned) {
+            EXPECT(o, of(SqliteBundleStorageReason::result_limit));
+            QVERIFY2(!reply, "no reply: :1364-1365 is never reached");
+        } else {
+            QVERIFY2(ok(o) && reply, qPrintable(o.caught.text()));
+            QCOMPARE(reply->disposition, D::applied);
+        }
+    }
+
+    // F5b control (750.46; I750T-C10; follow-up #1100 owns any change of this outcome): the F5b
+    // store with the terminal-partition format alone, an invalid bundle cell on the
+    // :1361/prefix path. The origin's lookup refuses it through Access::fail, which rolls the
+    // session back first (sqlite_application_bundle_access.cpp:124-132); the catch at
+    // financial_refund_application.cpp:154-156 absorbs invalid_stored_data, and the work ends
+    // with SqliteWorkFailure(session_closed): no reply leaves the rolled-back work and nothing
+    // is written (main's outcome, kept under 750.7). The in-body value stage() returns before
+    // the unit's COMMIT is not a reply of the work, so it is not asserted.
+    void partitionedOriginInvalidCellClosesSession() {
+        const auto f = live_store_with_application_member();
+        auto limits = fr::limits();
+        limits.result_value_bytes = 2097152;
+        f->file.reopen(limits);
+        Side side(f->file.path);
+        QVERIFY(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
+                side.exec("UPDATE subathon_app_results SET format_ref=? WHERE "
+                          "operation_scope=X'74657374' AND operation_ref=X'6d656d6265722d617070'",
+                          {QByteArray("subathon.internal.application-result.v2")}));
+        const auto c = f->command("cross", "100", 0); // Commits the raw refund intake first.
+        const auto before = side.snapshot();
+        std::optional<FinancialWorkReply> reply;
+        const auto o = attempt(*f->file.writer, [&](SqliteWorkContext work) {
+            const auto s = work.begin();
+            reply = f->stage(s, c, reverse_100());
+            s.commit();
+        });
+        EXPECT(o, of(WorkError::session_closed));
+        QCOMPARE(o.result.error, WorkError::session_closed);
+        QCOMPARE(side.snapshot(), before);
+    }
+
     // W4 constants (750.2, R750U-2; C2): fs::document_limit 262,144, the reference constant
     // 4096 and the bytes(8) width, at refund r1's journal read (:528). Red today: the stub
     // observation hook observes nothing.
@@ -312,6 +433,29 @@ class Storage025FinancialTests final : public QObject {
         QVERIFY(seen.has("document", d::GuardKind::document, 262144));
         QVERIFY(seen.has("hold_ref", d::GuardKind::ref, 4096));
         QVERIFY(seen.has("receipt_id", d::GuardKind::bytes, 8));
+    }
+
+    // W5 (750.17, 750.38; C5): refund r1's journal read (:528) and the selected read of its
+    // reversal application, which reads the reversal links (sqlite_selected_metadata_p.hpp:405)
+    // and the original's selected basis (:390), keep real width <= accounted + 10,245 B and
+    // <= 65,536 B; each designated statement ran. Red today: the stub observes nothing.
+    void guardedWidthsWithinBounds() {
+        fr::File f;
+        fr::Effects effects;
+        const auto c = accepted(f, effects, false);
+        Observed seen;
+        QVERIFY(ok(lookup(f, c.operation)));
+        QVERIFY(ok(attempt(*f.writer, [&c](SqliteWorkContext work) {
+            const auto s = work.begin();
+            require(!std::holds_alternative<selected_record_read::Failure>(
+                        selected_record_read::read_application(s, c.operation, {})),
+                    "selected refund application read");
+            s.commit();
+        })));
+        QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+        QCOMPARE(seen.width_violation(), QString());
+        for (const auto &site : w5_financial_sites)
+            QVERIFY2(seen.ran(site), qPrintable(site.tail));
     }
 };
 

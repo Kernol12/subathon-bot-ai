@@ -448,6 +448,7 @@ jobs:
           -DSUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE=ON
           -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_003_W2_W5=ON
+          -DSUBATHON_BUILD_STORAGE_025_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_033_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_026_STAGE1=ON
@@ -578,6 +579,11 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+      - name: Run STORAGE-025 guarded shared-reader acceptance
+        # Suites whose implementation has not landed keep intentional-red (advisor 750.47 Q4).
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^storage-025$' -LE '^intentional-red$'
+          --output-on-failure --no-tests=error --verbose
       - name: Run rate sync publication catalog controls
         run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
       - name: Run and verify the rate sync codec acceptance

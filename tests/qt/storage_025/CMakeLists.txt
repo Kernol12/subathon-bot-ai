@@ -1,24 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# STORAGE-025 (#750) tests stage, opt-in (SUBATHON_BUILD_STORAGE_025_STAGE1, default OFF),
-# not in CI. stub.cpp holds inert definitions of the private hooks declared in
-# server/src/sqlite_guard_observation.hpp; the implementation defines them in
-# subathon_sqlite_writer, removes the stub and enrols these suites in the qt job.
+# STORAGE-025 (#750) suites, opt-in (SUBATHON_BUILD_STORAGE_025_STAGE1, default OFF); the
+# CI qt job sets the option and runs every suite without intentional-red. A suite keeps
+# intentional-red until its implementation PR lands (advisor 750.47 Q4). The private
+# hooks declared in server/src/sqlite_guard_observation.hpp are defined in
+# subathon_sqlite_writer (sqlite_writer.cpp).
 function(storage_025_suite target name source)
     cmake_parse_arguments(ARG "" "" "LABELS;LIBRARIES" ${ARGN})
-    subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source} stub.cpp
+    subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source}
         LIBRARIES ${ARG_LIBRARIES} subathon_sqlite_application_holds subathon_sqlite_application_bundle
             subathon_sqlite_receipts subathon_sqlite_retained_context Qt6::Sql
         LABELS "storage-025;acceptance;qt;server;${ARG_LABELS}" TIMEOUT 300)
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
 endfunction()
 # PR1: writer floor, observation, retained and row-reader rows (W1-W4, W6-W8, W10-W16).
-storage_025_suite(server_storage_025_writer storage-025-writer writer_tests.cpp
-    LABELS intentional-red)
+storage_025_suite(server_storage_025_writer storage-025-writer writer_tests.cpp)
 # C1: the C9 functional check on the runner's Qt SQLite plugin (passes before the implementation).
 storage_025_suite(server_storage_025_large_value storage-025-large-value large_value_tests.cpp)
 # M1: the 750.15 memory witness; standalone because hard_heap_limit is process-wide.
-storage_025_suite(server_storage_025_heap_witness storage-025-heap-witness heap_witness_tests.cpp
-    LABELS intentional-red)
+storage_025_suite(server_storage_025_heap_witness storage-025-heap-witness heap_witness_tests.cpp)
 # PR2a: milestone presence rows (K1-K4, K9, K11) and the milestone W4 constants.
 storage_025_suite(server_storage_025_milestone storage-025-milestone milestone_tests.cpp
     LIBRARIES subathon_sqlite_milestone_target_edits LABELS intentional-red)
@@ -44,8 +43,10 @@ storage_025_suite(server_storage_025_clock storage-025-clock clock_tests.cpp
     LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
         subathon_storage_003_w2_w4_writer subathon_contribution_review
     LABELS intentional-red)
-# PR3a: intake receipt rows (L7, L8 intake) on the STORAGE-026 populated store (controls).
+# PR3a: intake receipt rows (L7, L8 intake) on the STORAGE-026 populated store (controls);
+# PR3b adds its W5 row (red with the stub).
 storage_025_suite(server_storage_025_intake storage-025-intake intake_tests.cpp
     LIBRARIES subathon_contribution_review subathon_sqlite_milestone_target_edits
         subathon_sqlite_modifier_activations subathon_refund_entitlement
-        subathon_sqlite_account_sessions)
+        subathon_sqlite_account_sessions
+    LABELS intentional-red)

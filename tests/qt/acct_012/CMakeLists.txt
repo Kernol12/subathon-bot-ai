@@ -35,3 +35,9 @@ subathon_add_qt_suite(server_acct_012_modifier_budget_settlement
     LIBRARIES subathon_contribution_review subathon_reference_intake
         subathon_modifier_capture subathon_modifier_clock
     LABELS "acct-012;acceptance;qt;server" TIMEOUT 180)
+
+# PR2b: the reference values carrier and the reference blocker bound.
+subathon_add_qt_suite(server_acct_012_reference_settlement
+    NAME acct-012-reference-settlement SOURCES reference_settlement_tests.cpp
+    LIBRARIES subathon_reference_intake
+    LABELS "acct-012;acceptance;qt;server" TIMEOUT 180)

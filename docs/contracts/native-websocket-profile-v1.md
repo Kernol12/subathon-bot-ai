@@ -79,7 +79,7 @@ Application-data admission ends immediately when either becomes true. Local
 Close is serialized on the connection's IO loop after already admitted output,
 using the reserved control capacity; no subsequent data frame is enqueued. Drop
 unstarted application-output leases rather than append them after Close. Bytes
-already handed to the kernel cannot be withdrawn. Do not send a second Close.
+already handed to the kernel cannot be withdrawn. Do not send a second Close. From a host cutoff D on, [boundary corrections](native-websocket-boundary-v1-corrections.md) §C1 governs (#1023).
 
 Preserve received closure as a tagged observation: `no_close_frame`,
 `close_without_status`, or `close_with_status{code, reason_utf8_bytes}`. A valid
