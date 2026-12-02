@@ -146,11 +146,13 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
         subathon_target_options(subathon_credential_storage)
     endif()
 
-    # TWITCH-001 (#333): the #270-backed GrantStore side; I1 holds the writer-outcome mapping.
-    if(TARGET subathon_twitch_authorization)
-        add_library(subathon_twitch_grant_store STATIC EXCLUDE_FROM_ALL src/twitch_store_outcome.cpp)
+    # TWITCH-001 (#333): the #270-backed GrantStore (SqliteGrantStore) and its writer-outcome
+    # mapping.
+    if(TARGET subathon_twitch_authorization AND TARGET subathon_credential_storage)
+        add_library(subathon_twitch_grant_store STATIC EXCLUDE_FROM_ALL
+            src/twitch_store_outcome.cpp src/twitch_sqlite_grant_store.cpp)
         target_link_libraries(subathon_twitch_grant_store PUBLIC
-            subathon_twitch_authorization subathon_sqlite_writer)
+            subathon_twitch_authorization subathon_credential_storage subathon_sqlite_writer)
         subathon_target_options(subathon_twitch_grant_store)
     endif()
 
