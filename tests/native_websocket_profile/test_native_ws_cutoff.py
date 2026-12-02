@@ -216,7 +216,47 @@ class Cutoff(unittest.TestCase):
         self.assertTrue(r["host"]["last"]["frame_partial"])
         self.assertEqual(r["host"]["last"]["returned"], "abort")
 
-    # E5 — §C1 item 3 "a peer Ping is parsed and gets no Pong"; profile §3 l.131
+    # R1023-I1 (fix round 1, initial review 060101ac) — §C1 item 5 "If any frame (application,
+    # Pong or Close, including the echo) is partly handed off at the cutoff point, the decision
+    # is abort"; §C6 "A decision that this section does not allow for the current WriteState is
+    # carried out as abort". Our Close is fully handed off before D, so the host returns
+    # teardown at the first post-D check, but a Pong is partly handed off at that check.
+    def test_r1023_i1_partial_pong_at_cutoff_turns_teardown_into_abort(self):
+        p = self.start()
+        c = Peer(p)
+        self.attach(p, c)
+        self.rules(p, c, [TEARDOWN_AFTER_CLOSE], d_passed=False)
+        # Step 0 hands off the whole 2-byte Close; step 1 one byte of the 3-byte Pong, then D.
+        self.shim(p, c, [2, 1, -1], after_step=1, then={"op": "pass_d"})
+        self.assertEqual(p.control("close", connection=c.id)["disposition"], "started")
+        self.assertEqual(c.exact(2), b"\x88\x00")
+        c.send(frame(9, b"p"))  # No peer Close yet, so Pong 8a 01 70 is owed (profile §2 l.59).
+        # The peer must see a reset after at most the one handed Pong byte. A bounded read, so
+        # an implementation that keeps the connection open fails here instead of hanging.
+        data, end = bytearray(c.buffer), "open"
+        c.buffer.clear()
+        c.socket.settimeout(1.0)
+        try:
+            while len(data) <= 1:
+                block = c.socket.recv(64)
+                if not block:
+                    end = "fin"
+                    break
+                data.extend(block)
+        except ConnectionResetError:
+            end = "reset"
+        except socket.timeout:
+            end = "open"
+        self.assertEqual(end, "reset", f"§C1 item 5: saw {end} after {bytes(data).hex()}")
+        self.assertLessEqual(len(data), 1)
+        self.assertEqual(bytes(data), b"\x8a"[:len(data)])
+        p.wait("closed", connection=c.id)
+        r = self.records(p, c)
+        self.assertEqual(r["shim"]["passed"], 3)  # 88 00, then 8a
+        self.assertEqual(r["host"]["calls"], r["host"]["calls_at_d"] + 1)
+        self.assertEqual(fields(r["host"]["last"]), state(True, True, False, True, "teardown"))
+
+    # E5 —§C1 item 3 "a peer Ping is parsed and gets no Pong"; profile §3 l.131
     # "Further traffic, Ping ... cannot refresh the deadline."
     def test_e5_ping_after_cutoff_gets_no_pong(self):
         p = self.start()
