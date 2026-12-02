@@ -1321,7 +1321,7 @@ class Harness {
             // already run when this request was made.
             r["closed_seen_before"] = closedSeen_[id - 1];
             // R1023I-1: the binding's state just before the call, by a nonmutating inspect
-            // (boundary l.257): ok while still owned, not_owned once retired.
+            // (boundary l.258–261): ok while still owned, not_owned once retired.
             r["inspect_before"] = status(profile_->inspect(connection));
             r["result"] = status(profile_->request_write(connection));
         } else
