@@ -65,7 +65,8 @@ struct Authorization::State {
     // until restart (state §3).
     bool loaded = false;
     bool store_unavailable = false;
-    ApplicationState application = ApplicationState::absent;
+    // unknown until a clean committed load has read the application slot (C333-UNLOADED).
+    ApplicationState application = ApplicationState::unknown;
     std::string client_id;
     SecretBytes client_secret;
 
@@ -221,6 +222,10 @@ struct Authorization::State {
         constexpr std::array<Slot, 1> slots{Slot::application};
         auto result = load(slots);
         if (const auto *failure = std::get_if<LoadFailure>(&result)) {
+            // The slot changed under a guard and could not be read again: it is not known any
+            // more (C333-UNLOADED). maintain() repeats the whole load after load_failed.
+            application = ApplicationState::unknown;
+            loaded = false;
             if (*failure != LoadFailure::load_failed)
                 enter_store_unavailable();
             return;
@@ -343,17 +348,22 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
     // C333-CB, C333P2A-2: the callback from this call's context, before the probe.
     if (!context.installation_callback_url)
         return Refusal::callback_unconfigured;
-    if (!s.loaded && !s.store_unavailable)
-        return Refusal::store_failed;
-    if (s.application == ApplicationState::unreadable)
+    bool same = false;
+    switch (s.application) {
+    case ApplicationState::unknown:
+        return Refusal::store_failed; // C333-UNLOADED (3): not read yet, before any I/O
+    case ApplicationState::unreadable:
         return Refusal::credential_unreadable; // C333-UNREAD (2), before any I/O
+    case ApplicationState::absent:
+        break; // first setup
+    case ApplicationState::validated:
+        same = s.client_id == client_id && std::ranges::equal(s.client_secret.bytes(), secret);
+        if (!same)
+            return Refusal::invalid_input; // I4: a credential change (state §4, 333.22)
+        break;
+    }
     if (!s.admitted())
         return Refusal::store_failed;
-    const bool stored = s.application == ApplicationState::validated;
-    const bool same = stored && s.client_id == client_id &&
-                      std::ranges::equal(s.client_secret.bytes(), secret);
-    if (stored && !same)
-        return Refusal::invalid_input; // I4: a credential change (state §4, 333.22)
     if (const auto refused = s.probe(client_id, secret))
         return *refused;
     if (same)
@@ -408,12 +418,16 @@ Outcome<std::string> Authorization::begin_authorization(const SessionBinding &bi
         return Refusal::denied;
     if (!context.installation_callback_url)
         return Refusal::callback_unconfigured;
-    if (!s.loaded && !s.store_unavailable)
-        return Refusal::store_failed;
-    if (s.application == ApplicationState::unreadable)
+    switch (s.application) {
+    case ApplicationState::unknown:
+        return Refusal::store_failed; // C333-UNLOADED (3): never application_missing
+    case ApplicationState::unreadable:
         return Refusal::credential_unreadable; // C333-UNREAD (2)
-    if (s.application != ApplicationState::validated)
+    case ApplicationState::absent:
         return Refusal::application_missing;
+    case ApplicationState::validated:
+        break;
+    }
     if (s.grants[index_of(role)].unreadable)
         return Refusal::credential_unreadable; // ex. 36
     if (!s.admitted())
@@ -532,13 +546,22 @@ GrantHealth Authorization::health(GrantRole role) const {
 ConnectorReport Authorization::report(GrantRole role) const {
     const auto &s = *state_;
     ConnectorReport out;
-    // PR #960 §3 projection; an unreadable application is unknown (C333-UNREAD (2)).
-    if (s.store_unavailable || s.application == ApplicationState::unreadable)
+    // PR #960 §3 projection; an unreadable (C333-UNREAD (2)) or not yet read (C333-UNLOADED (2))
+    // application is unknown, as is any state while the store is unavailable.
+    switch (s.application) {
+    case ApplicationState::validated:
+        out.installation = ConnectorInstallation::validated;
+        break;
+    case ApplicationState::absent:
+        out.installation = ConnectorInstallation::missing;
+        break;
+    case ApplicationState::unreadable:
+    case ApplicationState::unknown:
         out.installation = ConnectorInstallation::unknown;
-    else
-        out.installation = s.application == ApplicationState::validated
-                               ? ConnectorInstallation::validated
-                               : ConnectorInstallation::missing;
+        break;
+    }
+    if (s.store_unavailable)
+        out.installation = ConnectorInstallation::unknown;
     switch (s.grants[index_of(role)].state) {
     case GrantState::healthy:
     case GrantState::unverified:
