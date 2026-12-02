@@ -45,9 +45,10 @@ class Storage025IntakeTests final : public QObject {
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
     // L7: a 9-byte contribution_id (bytes(8), withheld in B) is invalid_codec on main
-    // and in B (refusal table, sqlite_receipts.cpp:696-698). L8: an id one byte over
-    // the unit's whole result allowance is SqliteWorkFailure(result_limit) on main and
-    // in B, which charges the withheld value the same (over-allowance table, C5).
+    // and in B (refusal table, sqlite_receipts.cpp:696-698). L8: an id larger than the
+    // unit's whole cumulative result allowance (its size is the declared allowance + 1, not
+    // an edge) is SqliteWorkFailure(result_limit) on main and in B, which charges the
+    // withheld value the same (over-allowance table, C5).
     void originalContributionId_data() {
         QTest::addColumn<int>("size");
         QTest::addColumn<QString>("expected");
@@ -90,6 +91,40 @@ class Storage025IntakeTests final : public QObject {
                                "FROM main.subathon_contributions"),
                      (SqlRows{{QString("blob"), size}}));
             QCOMPARE(gate(f.db, history), expected);
+        });
+    }
+
+    // W5 (750.17, 750.38; C5): the peer's evidence gate keeps real width <= accounted +
+    // 10,245 B and <= 65,536 B for every guarded statement; the original-contribution read
+    // (sqlite_connector_intake_receipt.cpp:262) ran. Red today: the stub observes nothing.
+    void guardedWidthsWithinBounds() {
+        check([&] {
+            Populated f;
+            f.install();
+            for (int i = 1; i <= 6; ++i)
+                (void)f.intake("unmanaged-" + std::to_string(i));
+            const auto live = managed("L", 8000, "60s/VL");
+            const auto history = managed("H", 9000, "120s/VH");
+            const auto live_id = legacy_receipt(f.db, live);
+            const auto history_id = legacy_receipt(f.db, history);
+            advance(f.db);
+            stage_scope(f.db, "main");
+            peer_anchors(f.db, live, live_id, history, history_id);
+            f.db.reopen();
+            require(evidence(f.db, live, live_id).contribution_id == core::ContributionId{0},
+                    "The live evidence creates original contribution 0");
+            storage_025::Observed seen;
+            QCOMPARE(gate(f.db, history),
+                     QString("status:%1 original:0")
+                         .arg(int(connector_intake::EvidenceStatus::may_link)));
+            QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+            QCOMPARE(seen.width_violation(), QString());
+            QVERIFY(seen.ran(
+                {"FROM main.subathon_contributions c LEFT JOIN "
+                 "main.subathon_contribution_observations o ON "
+                 "o.receipt_id=c.original_receipt_id LEFT JOIN main.subathon_receipts r ON "
+                 "r.receipt_id=c.original_receipt_id WHERE c.activity_provider=? AND "
+                 "c.activity_source_account=? AND c.activity_namespace=? AND c.activity_id=?"}));
         });
     }
 };

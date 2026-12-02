@@ -99,7 +99,9 @@ class TwitchStoreOutcome : public QObject {
             QCOMPARE(got.store_unavailable, unavailable);
         }
     }
-    // Writer admission refusals: state §3 (shutting_down) and C333-ADM (the others).
+    // Writer admission refusals: state §3 (shutting_down), C333-ADM, and C333-FENCE (advisors
+    // 333.38, 333.39 Q2): a fenced writer's busy maps like queue_full, and every value neither
+    // names maps to writer_terminal.
     void M13_admission_refusal_data() {
         QTest::addColumn<int>("refusal");
         QTest::addColumn<int>("stage");
@@ -115,6 +117,20 @@ class TwitchStoreOutcome : public QObject {
                                   << int(LoadFailure::writer_unavailable) << true;
         QTest::newRow("wrong_thread") << int(S::wrong_thread) << wt << terminal << true;
         QTest::newRow("invalid_work") << int(S::invalid_work) << wt << terminal << true;
+        QTest::newRow("fence_busy") << int(S::busy) << int(StageResult::not_started)
+                                    << int(LoadFailure::load_failed) << false;
+        // Every StorageError value that C333-ADM and C333-FENCE leave unnamed.
+        const std::pair<const char *, S> unnamed[] = {
+            {"unnamed_none", S::none},
+            {"unnamed_feature_not_implemented", S::feature_not_implemented},
+            {"unnamed_invalid_options", S::invalid_options},
+            {"unnamed_open_failed", S::open_failed},
+            {"unnamed_writer_already_open", S::writer_already_open},
+            {"unnamed_invalid_batch", S::invalid_batch},
+            {"unnamed_sql_failure", S::sql_failure},
+            {"unnamed_result_limit", S::result_limit}};
+        for (const auto &[name, value] : unnamed)
+            QTest::newRow(name) << int(value) << wt << terminal << true;
     }
     void M13_admission_refusal() {
         QFETCH(int, refusal);
@@ -125,6 +141,16 @@ class TwitchStoreOutcome : public QObject {
         QCOMPARE(int(got.stage), stage);
         QCOMPARE(got.load ? int(*got.load) : -1, load);
         QCOMPARE(got.store_unavailable, unavailable);
+    }
+    // V333I1-3 (I1 Codex fix round 1): a clean commit whose logical result no UnitLogical value
+    // names is the full terminal outcome, never records for a load (state §3; the C333-FENCE rule
+    // that every unnamed value maps to writer_terminal).
+    void M14_unnamed_logical_terminal() {
+        const SqliteWorkResult clean{TransactionOutcome::committed, WorkError::none, {}};
+        const auto got = detail::classify_completion(clean, static_cast<detail::UnitLogical>(3));
+        QCOMPARE(int(got.stage), int(StageResult::writer_terminal));
+        QCOMPARE(got.load ? int(*got.load) : -1, int(LoadFailure::writer_terminal));
+        QVERIFY(got.store_unavailable);
     }
 };
 

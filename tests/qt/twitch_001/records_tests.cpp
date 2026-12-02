@@ -234,6 +234,12 @@ class TwitchRecords : public QObject {
         v4.push_back(0x00);
         QVERIFY(refused(Slot::broadcaster, v4));
     }
+    // V333I1-2 (I1 Codex fix round 1): a Slot value that no named slot covers is refused, never
+    // read as the application slot (C333-UNREAD (1); an unnamed value never becomes a known one).
+    void D16_unnamed_slot_refused() {
+        QVERIFY(accepted(Slot::application, from_hex(v1_hex)));
+        QVERIFY(refused(static_cast<Slot>(3), from_hex(v1_hex)));
+    }
 };
 
 QTEST_GUILESS_MAIN(TwitchRecords)

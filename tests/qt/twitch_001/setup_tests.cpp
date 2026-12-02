@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001: guidance, setup and the authorize URL (PR #960 ex. 1-7 with reading R333-P3, and the
-// C333-REG, C333-CB, C333-STAGE, C333-STATE, C333-WB and C333-ADM rows; state §§3-4, §7;
-// PR §3-§4). Intended red until the implementation.
+// C333-REG, C333-CB, C333-STAGE, C333-STATE, C333-WB, C333-ADM, C333-UNREAD and C333-DUP rows;
+// state §§3-4, §7; PR §3-§4). Intended red until the implementation.
 #include "fixture.hpp"
 #include <QByteArray>
 
@@ -400,6 +400,56 @@ class TwitchSetup : public QObject {
         QCOMPARE(scope_of(h, GrantRole::broadcaster),
                  std::string("bits:read chat:read moderator:read:chatters"));
         QCOMPARE(scope_of(h, GrantRole::bot), std::string(""));
+    }
+
+    // C333-UNREAD (1)-(2) (advisor 333.39): an application slot that fails #270 loading, or that
+    // #270 reads but TWA1 decoding refuses (records V7: V1 plus one trailing byte), is unreadable:
+    // guidance `unreadable` with the store available, installation `unknown`, and submit and
+    // begin refuse credential_unreadable before any I/O. The record is preserved.
+    void UNR01_unreadable_application_data() {
+        QTest::addColumn<bool>("decode_refused");
+        QTest::newRow("load_error") << false;
+        QTest::newRow("decode_refused") << true;
+    }
+    void UNR01_unreadable_application() {
+        QFETCH(bool, decode_refused);
+        Harness h;
+        auto stored = application_bytes("cid-A", "sec-1");
+        if (decode_refused)
+            stored.push_back(0x00);
+        else
+            h.store.unreadable.insert(Slot::application);
+        h.store.values[Slot::application] = stored;
+        h.auth->start();
+        const auto g = h.auth->guidance(context());
+        QCOMPARE(g.state, ApplicationState::unreadable);
+        QVERIFY(g.store_available);
+        QCOMPARE(h.auth->report(GrantRole::broadcaster).installation,
+                 subathon::server::ConnectorInstallation::unknown);
+        script_probe(h);
+        QVERIFY(refused_with(submit(h), Refusal::credential_unreadable));
+        QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                         AuthorizationIntent::link, context()),
+                             Refusal::credential_unreadable));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QCOMPARE(h.store.values.at(Slot::application), stored);
+        QCOMPARE(h.audit.facts.size(), 0u);
+    }
+
+    // C333-DUP (advisor 333.39): a client-credentials body that repeats `access_token` is
+    // inadmissible, even with equal values: provider_unclassified with no validate request
+    // (state §4 Probe step 1).
+    void DUP02_token_body_duplicate_member() {
+        Harness h;
+        h.auth->start();
+        h.http.reply(Endpoint::token, 200,
+                     json({{"access_token", "\"app-1\""}, {"access_token", "\"app-1\""}}));
+        QVERIFY(refused_with(submit(h), Refusal::provider_unclassified));
+        QCOMPARE(h.http.count(Endpoint::token), 1);
+        QCOMPARE(h.http.count(Endpoint::validate), 0);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QCOMPARE(h.audit.facts.size(), 0u);
     }
 };
 

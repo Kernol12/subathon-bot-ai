@@ -120,6 +120,27 @@ bool ok(const Outcome &o) {
 constexpr qsizetype hold_active_allowance = 31; // count triple: 8 + (8 + 7) + 8
 constexpr qsizetype managed_retry_allowance = 2366;
 
+// W5's designated statements, one per family, by main's whole FROM-to-end text (PR body,
+// I750T-W5; inventory lines on 5e6ead3b): retained (sqlite_retained_context.cpp:87, the
+// contexts branch; :84 is listed in I750T-W5),
+// receipts (sqlite_receipts.cpp:614), bundle (sqlite_application_bundle_access.cpp:241), hold
+// (sqlite_application_holds.cpp:339) and its count (:260, a computed count(*) entry), and
+// the selected bundle and hold reads (bundle_access.cpp:241 on app_results, pinned by its
+// operation_scope entry against the metadata route that shares the tail; holds.cpp:888),
+// which only the selected reads run here. The app_states tail is shared by the bundle's row
+// reads of that table, all of the bundle family.
+const QList<Observed::Site> w5_writer_sites{
+    {"FROM main.subathon_retained_contexts WHERE reference=?"},
+    {"FROM main.subathon_receipts WHERE provider=? AND source_account=? AND "
+     "identifier_namespace=? AND opaque_id=?"},
+    {"FROM main.subathon_app_states WHERE token=? LIMIT 2"},
+    {"FROM main.subathon_hold_causes WHERE subject_kind=? AND subject_id=? ORDER BY hold_ref "
+     "LIMIT 65"},
+    {"FROM main.subathon_hold_causes WHERE subject_kind=? AND subject_id=?", "count(*)"},
+    {"FROM main.subathon_app_results WHERE operation_scope=? AND operation_ref=? LIMIT 2",
+     "operation_scope", d::GuardKind::ref},
+    {"FROM main.subathon_hold_occurrences WHERE hold_ref=? ORDER BY ordinal LIMIT 65"}};
+
 } // namespace
 
 #define EXPECT(o, expected)                                                                        \
@@ -422,6 +443,68 @@ class Storage025WriterTests final : public QObject {
                  qPrintable(o.caught.text()));
         QCOMPARE(o.result.transaction, TransactionOutcome::rolled_back);
         QCOMPARE(store->side->snapshot(), before);
+    }
+
+    // W5 (750.17, 750.38; C5): every guarded statement of the retained, receipt, bundle and
+    // hold row readers and of the selected application and hold reads keeps real width <=
+    // accounted + 10,245 B and <= 65,536 B; one designated statement per family ran. Red
+    // today: the stub observation hook observes nothing.
+    void guardedWidthsWithinBounds() {
+        const auto retained = retained_store();
+        const auto receipts = receipt_store();
+        const auto bundle = bundle_store();
+        const Store holds([] { return application_hold_repository_manifest(); });
+        QTemporaryDir dir;
+        const auto application = dir.filePath("application.sqlite"),
+                   hold = dir.filePath("hold.sqlite");
+        for (const auto &path : {application, hold}) {
+            SqliteWriter setup;
+            QCOMPARE(setup.open(path, original_claim_fixture::limits()), StorageError::none);
+            QVERIFY(ok(attempt(setup, [&](SqliteWorkContext c) {
+                const auto s = c.begin();
+                if (path == hold)
+                    application_hold_fixture::Data().populate(s, "pending");
+                else
+                    original_claim_fixture::Data().populate(s);
+                s.commit();
+            })));
+        }
+        Observed seen;
+        for (const auto &[path, read] :
+             std::initializer_list<std::pair<QString, std::function<Outcome(SqliteWriter &)>>>{
+                 {retained->path, [](auto &w) { return find_context(w); }},
+                 {receipts->path, [](auto &w) { return find_receipt(w); }},
+                 {bundle->path, [](auto &w) { return read_state(w); }},
+                 {holds.path, [](auto &w) { return active_holds(w); }},
+                 {application,
+                  [](auto &w) {
+                      return attempt(w, [](SqliteWorkContext c) {
+                          const auto s = c.begin();
+                          require(
+                              !std::holds_alternative<selected_record_read::Failure>(
+                                  selected_record_read::read_application(s, {"alpha", "A"}, {})),
+                              "selected application read");
+                          s.commit();
+                      });
+                  }},
+                 {hold, [](auto &w) {
+                      return attempt(w, [](SqliteWorkContext c) {
+                          const auto s = c.begin();
+                          require(!std::holds_alternative<selected_record_read::Failure>(
+                                      selected_record_read::read_hold(s, "hPause", {})),
+                                  "selected hold read");
+                          s.commit();
+                      });
+                  }}}) {
+            SqliteWriter w;
+            QCOMPARE(w.open(path, original_claim_fixture::limits()), StorageError::none);
+            const auto o = read(w);
+            QVERIFY2(ok(o), qPrintable(o.caught.text()));
+        }
+        QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+        QCOMPARE(seen.width_violation(), QString());
+        for (const auto &site : w5_writer_sites)
+            QVERIFY2(seen.ran(site), qPrintable(site.tail));
     }
 };
 

@@ -251,10 +251,12 @@ inline bool loaded_as(const LoadResult &result, Slot slot, std::size_t index) {
     const auto *entry = entry_of(result, slot);
     return entry && entry->value.index() == index;
 }
-// The result lists exactly the requested slots, each once (V1097-3).
+// The result lists exactly the requested slots, each once (V1097-3). `wanted` must name each
+// slot once; a repeated slot never matches (V1097-5).
 inline bool holds_exactly(const LoadResult &result, std::initializer_list<Slot> wanted) {
     const auto *got = std::get_if<std::vector<LoadedSlot>>(&result);
-    return got && got->size() == wanted.size() &&
-           std::ranges::all_of(wanted, [&](Slot slot) { return entry_of(result, slot); });
+    return got && got->size() == wanted.size() && std::ranges::all_of(wanted, [&](Slot slot) {
+               return std::ranges::count(wanted, slot) == 1 && entry_of(result, slot);
+           });
 }
 } // namespace twitch_sql

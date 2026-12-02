@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR2b: grant authorization callbacks (PR #960 ex. 8-19 with 17a-d, ex. 42; state §7
-// l.237-282, §3 l.83-143; PR §4 callback mapping). Intended red until the implementation.
+// l.237-282, §3 l.83-143; PR §4 callback mapping), and the #333 I0 rows for C333-UNREAD (3) and
+// C333-DUP. Intended red until the implementation.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -352,6 +353,64 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.http.count(Endpoint::token), 1);
         QCOMPARE(param(h.http.seen[0].form, "redirect_uri"),
                  std::optional<std::string>(callback_url));
+    }
+
+    // I333-C333-1-C2-AFTER-CONTRACT under C333-UNREAD (3) (advisor 333.39): the other role's slot
+    // becomes unreadable after the begin. The callback loads that slot at admission, before the
+    // token exchange, and refuses credential_unreadable: the attempt is consumed, no exchange,
+    // nothing written, the record preserved, nothing revoked (state l.139-141), and the store
+    // stays available.
+    void UNR02_callback_other_role_unreadable() {
+        Harness h;
+        h.start_healthy(Slot::bot, bot_u200);
+        ready(h);
+        settle(h);
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy); // read at start
+        const auto state = begin(h, GrantRole::broadcaster);
+        QVERIFY(!state.empty());
+        h.store.unreadable.insert(Slot::bot);
+        const auto before = h.store.values.at(Slot::bot);
+        const auto staged = h.store.staged.size();
+        const auto loads = h.store.load_slots.size();
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(refused_with(cb(h, state), Refusal::credential_unreadable));
+        QVERIFY(h.auth->guidance(context()).store_available); // one slot, not the store (333.36)
+        QCOMPARE(h.http.count(Endpoint::token), 0);
+        bool bot_loaded = false; // the admission load read the bot slot
+        for (auto i = loads; i < h.store.load_slots.size(); ++i)
+            bot_loaded = bot_loaded || std::ranges::find(h.store.load_slots[i], Slot::bot) !=
+                                           h.store.load_slots[i].end();
+        QVERIFY(bot_loaded);
+        QVERIFY(refused_with(cb(h, state), Refusal::unknown_state)); // consumed
+        settle(h);
+        QCOMPARE(h.http.count(Endpoint::token), 0);
+        QCOMPARE(h.http.count(Endpoint::revoke), 0);
+        QCOMPARE(h.store.staged.size(), staged);
+        QCOMPARE(h.store.values.at(Slot::bot), before);
+        QCOMPARE(h.audit.facts.size(), 0u);
+    }
+
+    // C333-DUP (advisor 333.39): a validate body that repeats `client_id`, even with equal values,
+    // is mismatch{client_id} at its first duplicated named field: client_mismatch (PR §4 callback
+    // mapping), and nothing is written.
+    void DUP01_validate_duplicate_member() {
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        h.http.reply(Endpoint::token, 200,
+                     json({{"access_token", "\"at-1\""}, {"refresh_token", "\"rt-1\""}}));
+        h.http.reply(Endpoint::validate, 200,
+                     json({{"client_id", "\"cid-A\""},
+                           {"client_id", "\"cid-A\""},
+                           {"login", "\"caster\""},
+                           {"scopes", "[\"chat:read\"]"},
+                           {"user_id", "\"u-100\""},
+                           {"expires_in", "5011271"}}));
+        QVERIFY(refused_with(cb(h, state), Refusal::client_mismatch));
+        QCOMPARE(h.http.count(Endpoint::validate), 1);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QVERIFY(!h.store.values.contains(Slot::broadcaster));
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::absent);
     }
 };
 
