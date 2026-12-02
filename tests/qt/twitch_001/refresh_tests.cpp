@@ -106,6 +106,7 @@ class TwitchRefresh : public QObject {
         near_margin(h);
         refresh_ok(h, "at-2", "rt-2");
         std::vector<Outcome<TokenLease>> leases;
+        QObject ctx; // the queued calls' context: destroyed first, so they never outlive this row
         bool posted = false;
         h.http.on_exchange = [&](const HttpRequest &r) {
             if (endpoint_of(r.url) != Endpoint::token || posted)
@@ -113,7 +114,7 @@ class TwitchRefresh : public QObject {
             posted = true;
             for (int i = 0; i < 2; ++i)
                 QMetaObject::invokeMethod(
-                    QCoreApplication::instance(),
+                    &ctx,
                     [&] { leases.push_back(h.auth->acquire_user_token(GrantRole::bot, chat)); },
                     Qt::QueuedConnection);
         };
@@ -136,9 +137,9 @@ class TwitchRefresh : public QObject {
         }
     }
 
-    // Ex. 22 (D3, D4; §6 l.226): a valid replacement gives healthy g + 1; any other validation
-    // result of the new token, including 401, gives `03`{refresh_uncertain} at g + 1 (§6 l.226:
-    // "any other validation result", a reading for review) and cleanup of at-2.
+    // Ex. 22 (D3, D4; PR #960 l.251; §6 l.226): a valid replacement gives healthy g + 1; a
+    // validation of the new token that returns 401, `cid-B`, `u-900` or `outcome_unknown` gives
+    // `03`{refresh_uncertain} at g + 1 (as ex. 22 states), then cleanup of at-2.
     void EX22_refresh_result_data() {
         QTest::addColumn<QString>("validate");
         for (auto v : {"valid", "status_401", "client_cid_b", "user_u900", "outcome_unknown"})
@@ -201,32 +202,45 @@ class TwitchRefresh : public QObject {
         QVERIFY(refused_with(h.auth->acquire_user_token(GrantRole::bot, chat),
                              Refusal::grant_unavailable));
         turns_until(h, [&] { return h.store.staged.size() >= 3; });
+        QVERIFY(h.store.staged.size() >= 3); // R333R-4
         QCOMPARE(h.store.staged[2].outcome.result, StageResult::committed);
         QCOMPARE(h.http.count(Endpoint::token), 1); // no refresh in between
+        // §3 l.113-115: a held candidate is re-staged as it is; only a dropped one is cleaned up
+        // (l.130), so the installed at-2 is never revoked (R333R-1).
+        QCOMPARE(h.http.count(Endpoint::revoke), 0);
         QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
         QCOMPARE(h.auth->health(GrantRole::bot).generation, 2u);
     }
 
-    // Ex. 23b (§3 l.132-137; §6 l.234-235; V333-38): after a terminal refresh-flow unit, the
-    // restart classifies each landed postimage.
+    // Ex. 23b (§3 l.132-137; §6 l.234-235; V333-38): a refresh-flow unit ends writer_terminal,
+    // and the restart classifies the postimage that landed (R333R-7: each tag drives its own unit).
     void EX23b_restart_postimage_data() {
         QTest::addColumn<int>("postimage");
-        QTest::newRow("marker_04_g1") << 0;
-        QTest::newRow("result_02_g2") << 1;
-        QTest::newRow("cleared_02_g1") << 2;
-        QTest::newRow("rejected_03_g2") << 3;
+        QTest::newRow("result_unit_not_landed_04_g1") << 0;
+        QTest::newRow("result_unit_landed_02_g2") << 1;
+        QTest::newRow("not_sent_clear_landed_02_g1") << 2;
+        QTest::newRow("rejected_write_landed_03_g2") << 3;
     }
     void EX23b_restart_postimage() {
         QFETCH(int, postimage);
         Harness h;
         near_margin(h);
-        h.store.stage_script = {{StageResult::writer_terminal}};
-        turns_until(h, [&] { return !h.store.staged.empty(); });
+        if (postimage == 2)
+            h.http.fail(Endpoint::token, TransportFailure::not_sent);
+        else if (postimage == 3)
+            h.http.reply(Endpoint::token, 401, "{}");
+        else
+            refresh_ok(h, "at-2", "rt-2");
+        // The marker commits; the next unit (result, clear or `03` write) ends writer_terminal.
+        h.store.stage_script = {{StageResult::committed, true},
+                                {StageResult::writer_terminal, postimage != 0}};
+        turns_until(h, [&] { return h.store.staged.size() >= 2; });
+        QVERIFY(h.store.staged.size() >= 2);
         QVERIFY(!h.auth->guidance(context()).store_available);
         const GrantFields disk[] = {with(bot_g1, 4, 0, 1, "at-0", "rt-0"),
                                     with(bot_g1, 2, 0, 2, "at-2", "rt-2"), bot_g1,
                                     with(bot_g1, 3, 1, 2, "", "")};
-        h.store.values[Slot::bot] = grant_bytes(disk[postimage]);
+        QVERIFY(same_grant(h.store.values.at(Slot::bot), disk[postimage]));
         const auto requests = h.http.seen.size();
         h.make().start();
         settle(h);
@@ -235,9 +249,9 @@ class TwitchRefresh : public QObject {
             QCOMPARE(
                 h.auth->health(GrantRole::bot).reason,
                 std::optional<ReauthorizationReason>(ReauthorizationReason::refresh_uncertain));
-        } else if (postimage == 1) {
+        } else if (postimage == 1) { // validated freshly
             QVERIFY(validations_of(h, requests, "at-2") >= 1);
-        } else if (postimage == 2) {
+        } else if (postimage == 2) { // validated normally
             QVERIFY(validations_of(h, requests, "at-0") >= 1);
         } else { // `03`{rejected}: no refresh and no validation
             QCOMPARE(h.http.seen.size(), requests);
@@ -286,7 +300,7 @@ class TwitchRefresh : public QObject {
         QVERIFY(h.auth->lease_current(GrantRole::bot, 1));
         QVERIFY(h.auth->guidance(context()).store_available); // still admitted
         QCOMPARE(h.http.count(Endpoint::token), 0);
-        h.auth->maintain(); // retried
+        turns_until(h, [&] { return h.store.staged.size() >= 2; }); // retried (§3 l.102)
         QVERIFY(h.store.staged.size() >= 2);
         QVERIFY(same_grant(h.store.staged[1].writes.at(0).second,
                            with(bot_g1, 4, 0, 1, "at-0", "rt-0")));
@@ -441,15 +455,22 @@ class TwitchRefresh : public QObject {
         QCOMPARE(refresh_sends(h, "rt-0"), 2); // once per refresh
         QCOMPARE(h.auth->health(GrantRole::bot).generation, 3u);
 
+        // Ex. 39's second claim: that attempt's token and its superseded record are never sent
+        // again (§6 l.231): no later refresh with rt-0, and no validate or revoke carrying at-0.
         Harness lost;
         near_margin(lost);
         lost.http.fail(Endpoint::token, TransportFailure::outcome_unknown);
+        turns_until(lost, [&] { return lost.http.count(Endpoint::token) >= 1; });
+        const auto after = lost.http.seen.size();
         settle(lost);
         *lost.clock.utc += 3600000;
         *lost.clock.elapsed += 3600000;
         settle(lost);
         QCOMPARE(refresh_sends(lost, "rt-0"), 1);
-        QVERIFY(same_grant(lost.store.values.at(Slot::bot), with(bot_g1, 3, 3, 2, "", "")));
+        QCOMPARE(validations_of(lost, after, "at-0"), 0);
+        for (auto i = after; i < lost.http.seen.size(); ++i)
+            QVERIFY(lost.http.seen[i].endpoint != Endpoint::revoke ||
+                    !form_value_is(lost.http.seen[i].form, "at-0"));
     }
 
     // Ex. 44 (§3 l.119-130; V333-32): a held result's re-stage ends stale; the postimage decides.
@@ -476,7 +497,12 @@ class TwitchRefresh : public QObject {
         QVERIFY(h.store.staged.size() > k);
         QCOMPARE(h.store.staged.at(k).outcome.result, StageResult::stale);
         settle(h);
-        QVERIFY(revoked_after_clean_load(h, nth_stage_event(h, k), "stage", "at-2"));
+        // R333R-1: no revoke before the stale re-stage (the held candidate keeps at-2, §3
+        // l.113-115)
+        const auto stale_at = nth_stage_event(h, k);
+        for (std::size_t i = 0; i < stale_at && i < h.events.size(); ++i)
+            QVERIFY(h.events[i] != "http:revoke");
+        QVERIFY(revoked_after_clean_load(h, stale_at, "stage", "at-2"));
         const auto health = h.auth->health(GrantRole::bot);
         if (postimage == 0) { // this process sent g5's refresh: `03`{refresh_uncertain} at 6
             QVERIFY(same_grant(h.store.values.at(Slot::bot), with(bot_g1, 3, 3, 6, "", "")));
