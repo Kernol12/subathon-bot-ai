@@ -527,6 +527,7 @@ struct ChainCases {
     void c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer();
     void c1026ztPendingEventChainHeldByGroupOwnerIsListed();
     void c1026zuCapacityHeldChainIsNotAGroupHold();
+    void c1026zvMarkerHoldPrecedesGroupOwnerRead();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -923,6 +924,9 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zuCapacityHeldChainIsNotAGroupHold() {
         guard(&ChainCases::c1026zuCapacityHeldChainIsNotAGroupHold);
+    }
+    void c1026zvMarkerHoldPrecedesGroupOwnerRead() {
+        guard(&ChainCases::c1026zvMarkerHoldPrecedesGroupOwnerRead);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2342,6 +2346,38 @@ void ChainCases::c1026zuCapacityHeldChainIsNotAGroupHold() {
     });
     QVERIFY(ended != audits.end());
     QCOMPARE(ended->reason, std::optional<HoldReason>{});
+}
+// V1026b2-15 (round 7, the owner's; §4 held chains, §6 step 2, [84], 1026.30, 1026.31): the hold
+// precedence is stop, then marker, then capacity, then group, so a marker-held chain is
+// classified without reading the group owner. R's first unit committed, staged O1-R and admitted
+// E1; then the restore owner records a marker, so E1 waits for the clearance. The next staged()
+// read would fail with a SQL error. review() still answers and lists R as restore_marker with E1
+// pending, ending R commits and records that reason in its decision audit, and staged() was not
+// read (the one-shot failure is still armed).
+void ChainCases::c1026zvMarkerHoldPrecedesGroupOwnerRead() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit admits E1
+    CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
+    s.milestones.fail_staged_sql = true; // the next staged() read fails with a SQL error
+    const auto listing = s.host->review();
+    QVERIFY(listing.has_value());
+    const auto *r = held_chain(*listing, s.key("R"));
+    QVERIFY(r != nullptr);
+    QVERIFY(r->reason == HoldReason::restore_marker);
+    QVERIFY(r->pending_events == std::vector{s.event("R", 1)});
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::restore_marker});
+    QVERIFY(s.milestones.fail_staged_sql); // staged() was not read
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
