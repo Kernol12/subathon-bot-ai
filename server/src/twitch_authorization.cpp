@@ -316,8 +316,14 @@ struct Authorization::State {
     [[nodiscard]] bool admitted() const { return settled() && !held(); }
     // §2 leasable at the current generation: healthy or unverified, not ended, the current UTC
     // known and before the confirmed expiry, and the store available. Scopes are checked per lease.
-    [[nodiscard]] bool leasable(GrantRole role) const { return leasable(role, clock.utc_ms()); }
-    // The same predicate for one given UTC observation.
+    // One clock observation shared by every check of one decision (333.56 condition 1): per role
+    // per maintain() turn (cutoff, leasable, margin_due, hourly_due) and per lease call. The
+    // scheduling and lease predicates take it as a parameter and never read the clock themselves.
+    struct Now {
+        std::optional<std::uint64_t> utc, elapsed;
+    };
+    [[nodiscard]] Now observe_clock() { return {clock.utc_ms(), clock.elapsed_ms()}; }
+    // §2 leasable at the current generation for the observed UTC `now`.
     [[nodiscard]] bool leasable(GrantRole role, std::optional<std::uint64_t> now) const {
         const auto &g = grants[index_of(role)];
         if (store_unavailable ||
@@ -754,9 +760,8 @@ struct Authorization::State {
     // its confirmed expiry or the UTC becomes unknown; the role is uncertain. Once the UTC is
     // known, the §3 recovery for an ended `02` applies (a refresh for g + 1). A flow queued for g (a
     // marker retry, a report) ends with g and is not run (V333I5-1); recovery replaces it.
-    void cutoff(GrantRole role) {
+    void cutoff(GrantRole role, std::optional<std::uint64_t> now) {
         auto &g = grant(role);
-        const auto now = clock.utc_ms();
         end_if_cut_off(role, now);
         if (g.cut_off && now && g.state == GrantState::uncertain && g.next == Next::none &&
             !g.unit) {
@@ -766,14 +771,12 @@ struct Authorization::State {
     }
     // §5: a margin refresh is due once the confirmed expiry is within margin_ms of the known UTC;
     // g stays leasable until the refresh result commits.
-    [[nodiscard]] bool margin_due(const Grant &g) const {
-        const auto now = clock.utc_ms();
-        return now && g.expiry && *g.expiry - *now <= margin_ms;
+    [[nodiscard]] bool margin_due(const Grant &g, std::optional<std::uint64_t> now) const {
+        return now && g.expiry && *now < *g.expiry && *g.expiry - *now <= margin_ms;
     }
     // 333.53 I5b: an hourly validation is due one hour of elapsed time after the last validation
     // request, or at once when either elapsed time is unknown (fail closed).
-    [[nodiscard]] bool hourly_due(const Grant &g) const {
-        const auto now = clock.elapsed_ms();
+    [[nodiscard]] bool hourly_due(const Grant &g, std::optional<std::uint64_t> now) const {
         return !now || !g.validated_at || *now < *g.validated_at ||
                *now - *g.validated_at >= hourly_ms;
     }
@@ -902,7 +905,7 @@ struct Authorization::State {
     }
 
     // One maintain turn for the role: its held or queued unit, else its queued flow.
-    void turn(GrantRole role) {
+    void turn(GrantRole role, const Now &now) {
         auto &g = grant(role);
         if (g.unit) {
             auto unit = std::move(*g.unit);
@@ -914,11 +917,11 @@ struct Authorization::State {
             validate_flow(role, Check::report); // the earliest turn (333.53 I5a)
         } else if (g.next == Next::refresh && g.stored) {
             refresh_flow(role);
-        } else if (leasable(role) && margin_due(g)) {
+        } else if (leasable(role, now.utc) && margin_due(g, now.utc)) {
             // §5 l.208 is unconditional: a due margin refresh is never displaced by an hourly
             // check (R333I5-1); the refresh validates the new token anyway.
             refresh_flow(role);
-        } else if (leasable(role) && hourly_due(g)) {
+        } else if (leasable(role, now.utc) && hourly_due(g, now.elapsed)) {
             validate_flow(role, Check::hourly);
         }
     }
@@ -1430,7 +1433,7 @@ void Authorization::report_rejected(GrantRole role, std::uint64_t generation) {
     // held or queued for the role; it then validates on the role's earliest turn, ahead of a due
     // margin refresh (333.53 I5a). Every other report is ignored.
     auto &g = s.grant(role);
-    if (!s.settled() || !s.leasable(role) || g.generation != generation || g.unit)
+    if (!s.settled() || !s.leasable(role, s.clock.utc_ms()) || g.generation != generation || g.unit)
         return;
     g.next = State::Next::report;
 }
@@ -1454,12 +1457,17 @@ void Authorization::maintain() {
         s.reconcile(slots);
         return;
     }
+    // One clock observation per role for this turn, taken at its cutoff and shared with its
+    // scheduling checks (333.56 condition 1, V333I5-6).
+    std::array<State::Now, 2> now{};
+    for (const auto role : roles)
+        if (s.settled()) {
+            now[index_of(role)] = s.observe_clock();
+            s.cutoff(role, now[index_of(role)].utc);
+        }
     for (const auto role : roles)
         if (s.settled())
-            s.cutoff(role);
-    for (const auto role : roles)
-        if (s.settled())
-            s.turn(role);
+            s.turn(role, now[index_of(role)]);
     if (s.settled())
         s.cleanup_flow();
 }
