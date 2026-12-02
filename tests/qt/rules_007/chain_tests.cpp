@@ -7,7 +7,7 @@
 // authored by `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each
 // bound action's exact request tuple (delta, modifier activation, chat and emit actions);
 // FakeActions answers the owner-side execution, target and capability checks with permit, true and
-// supported. Only c1026a to c1026d script otherwise; each states its own.
+// supported. Only c1026a to c1026e script otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
 namespace {
@@ -463,6 +463,7 @@ struct ChainCases {
     void c1026bUnavailableAuthorityStopsAtItsPosition();
     void c1026cOwnerDeniedExecutionStopsAtItsPosition();
     void c1026dSilentTargetOwnerStopsUnresolvedInput();
+    void c1026eRepeatedRollbackHoldsUnitUntilRestart();
 };
 } // namespace
 
@@ -720,6 +721,9 @@ class RulesChainState : public QObject, GuardedCases {
     }
     void c1026dSilentTargetOwnerStopsUnresolvedInput() {
         guard(&ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput);
+    }
+    void c1026eRepeatedRollbackHoldsUnitUntilRestart() {
+        guard(&ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart);
     }
 };
 
@@ -1036,6 +1040,44 @@ void ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput() {
     }
     QCOMPARE(s.credit("R"), 0);
     QVERIFY(s.run().empty());
+}
+// I1026-RB (advisor 1026.8 point 3, conditions a-c): a writer-reported rollback (C7) is retried
+// automatically once; the same unit rolled back again is held, only that unit and its chain
+// (a). It keeps its two kind 0 closures, stays non-terminal and gets no conflict audit (b), and
+// another chain still commits (a). A restart releases it: exactly one new attempt (c).
+void ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R1", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                         rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R1's first unit admits E1
+    const auto e1 = s.event("R1", 1);
+    for (int i = 0; i < 2; ++i) { // E1's pass, then its one automatic retry
+        CHAIN_OK(s.fail_next_unit());
+        const auto turn = s.step();
+        QVERIFY(turn.outcome == TurnOutcome::rolled_back && turn.chain == s.key("R1") &&
+                turn.anchor == e1);
+    }
+    s.arrive("R2", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})}));
+    const auto other = s.step(); // E1 is held, so the next unit is R2's
+    QVERIFY(other.outcome == TurnOutcome::committed && other.chain == s.key("R2"));
+    QVERIFY(s.run().empty());
+    const auto held = s.rows("R1");
+    const auto on_e1 = [&](const ChainRows &r) {
+        return count(r.attempts, [&](auto &a) { return a.anchor == e1; });
+    };
+    QVERIFY(held.units.size() == 1 && !held.terminal && on_e1(held) == 2);
+    QVERIFY(held.closures.size() == 2 && std::ranges::all_of(held.closures, [](auto &c) {
+                return c.kind == ClosureKind::rolled_back && !c.decision;
+            }));
+    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QCOMPARE(s.credit(e1), 0);
+    CHAIN_OK(s.restart());
+    const auto resumed = s.run();
+    QVERIFY(resumed.size() == 1 && resumed.at(0).outcome == TurnOutcome::committed &&
+            resumed.at(0).anchor == e1);
+    QCOMPARE(on_e1(s.rows("R1")), std::size_t{3});
+    QCOMPARE(s.credit(e1), 5);
 }
 } // namespace
 
