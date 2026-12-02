@@ -441,6 +441,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return true;
     }
     void tick() noexcept {
+        Entry entry(*this); // Deadline wake: a timer callback is an outermost frame.
         if (!terminal)
             (void)guard();
     }
@@ -776,6 +777,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             }
             loop->queueInLoop([record] {
                 auto &p = *record->owner;
+                Entry entry(p); // Quota continuation: an outermost frame.
                 p.continuation = false;
                 if (!p.terminal && !p.guard())
                     p.turn();
