@@ -313,6 +313,25 @@ class ApplicationAccessDisclosureUnknownTests final : public QObject {
         });
     }
 
+#ifdef SUBATHON_API_039_PARITY
+    // T1/T2 (API-039, #1034; revised baseline under 1034.1.1). reference-authority-v1
+    // Correction 3 replaces Correction 2's "Other thrown codes are unchanged": a
+    // thrown denied maps as execution does, to Denied, so the read answers false and
+    // the unit commits. The authority source was consulted once.
+    void thrownDeniedMapsAsExecution_data() {
+        QTest::addColumn<Read>("read");
+        QTest::newRow("T1 application thrown denied") << Read::application;
+        QTest::newRow("T2 holds thrown denied") << Read::holds;
+    }
+    void thrownDeniedMapsAsExecution() {
+        QFETCH(Read, read);
+        scenario([&] {
+            const auto a = attempt(read, {throws(ReferenceAuthorityInputFailure(F::denied))});
+            require(a.reader_calls == 1, "The disclosure read consulted current authority once");
+            requireUndisclosed(a, read);
+        });
+    }
+#else
     // T038I-1 controls. Correction 2 maps only missing/unavailable/facts_unavailable;
     // "Other thrown codes are unchanged", so a thrown denied still escapes as
     // itself and rolls back. #1034 (API-039, O3) may revise this later.
@@ -328,6 +347,7 @@ class ApplicationAccessDisclosureUnknownTests final : public QObject {
                               read, "authority-input:denied");
         });
     }
+#endif
 
     // H1: the first member is unknown (thrown facts_unavailable), the second is
     // allowed. Every member is still read and no member's details are disclosed.
