@@ -766,10 +766,11 @@ ChainRefusal load_answer(host::HostState &st, const store::StoredChain &stored) 
     return ChainRefusal::none;
 }
 
-// One chain's stored rows, read the same way by review(), resume, the release of a stopped hold
-// and end_chains (V1026b2-3, 1026.19): rows that do not read (a non-SQL exception, [81]) are
-// nullopt, which each caller treats as "not offered"; a SqliteWorkFailure, a writer or session
-// failure, propagates, so the whole read or decision is unavailable. Neither writes anything.
+// One chain's stored rows, read only by the Recovery listing (review(): its chains through
+// chain_item, and its pending intakes; V1026b2-3, 1026.19). Rows that do not read (a non-SQL
+// exception, [81]) are nullopt: chain_item lists them as history_unavailable, and the intake
+// loop leaves that root to its chain item. A SqliteWorkFailure, a writer or session failure,
+// propagates, so the whole listing is unavailable. It writes nothing; decisions read strictly.
 std::optional<store::StoredChain> read_rows(const SqliteWorkSession &s,
                                             const chain::ChainKey &key) {
     try {
@@ -1367,10 +1368,13 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
 // `oc` is the chain's open state, or null for a chain the host has not opened. `groups`, when
 // given, receives the group owner's answer for next_work().
 enum class WorkHold { none, stopped, capacity, history, groups };
+// The stop is the chain's in-memory state, so item_of() checks it before a restore marker and
+// without reading the group owner (V1026b2-15, 1026.31).
+bool stopped_hold(const OpenChain *oc) { return oc && (oc->conflict || oc->unavailable); }
 WorkHold next_work_hold(host::HostState &st, const OpenChain *oc, const SqliteWorkSession &s,
                         const store::StoredChain &stored,
                         std::optional<StagedGroupsByUnit> *groups = nullptr) {
-    if (oc && (oc->conflict || oc->unavailable))
+    if (stopped_hold(oc))
         return WorkHold::stopped;
     if (oc && oc->capacity)
         return WorkHold::capacity;
@@ -1801,9 +1805,10 @@ namespace {
 // - strict (strict = true), for every decision's read phase (resume, end_chains): nothing is
 //   caught, so decide_work answers a non-SQL exception not_offered and a SqliteWorkFailure
 //   unavailable, with nothing written (1026.21).
-// Precedence: rows that do not read; a rooted chain the host cannot open; an open attempt; then,
-// through next_work_hold for an open chain, a stop; an uncleared marker with pending events; a
-// capacity hold (no item, 1026.29); and the group owner blocking the next work ([84], 1026.28).
+// Precedence: rows that do not read; a rooted chain the host cannot open; an open attempt; a stop
+// (the in-memory state); an uncleared marker with pending events; then, through next_work_hold, a
+// capacity hold (no item, 1026.29) and the group owner blocking the next work ([84], 1026.28).
+// The group owner is read only after the stop and the marker (V1026b2-15, 1026.31).
 // Read only; a SqliteWorkFailure always propagates.
 std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
                                 const chain::ChainKey &key, bool marker, bool strict) {
@@ -1859,8 +1864,7 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
                         ChainRefusal::none};
     const auto open = st.chains.find(key.root);
     const OpenChain *oc = open == st.chains.end() ? nullptr : &open->second;
-    const auto hold = next_work_hold(st, oc, s, stored);
-    if (hold == WorkHold::stopped)
+    if (stopped_hold(oc))
         return HeldItem{key,
                         std::nullopt,
                         HoldReason::automatic_attempts_stopped,
@@ -1873,8 +1877,9 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
         return HeldItem{
             key,          std::nullopt,      HoldReason::restore_marker, {}, {}, std::move(pending),
             std::nullopt, ChainRefusal::none};
-    // 1026.29: a capacity hold retries automatically (C18) and is not a review item.
-    if (hold == WorkHold::groups) // [84] (1026.28): the group owner blocks the next work.
+    // 1026.29: a capacity hold retries automatically (C18) and is not a review item. [84]
+    // (1026.28): the group owner blocks the next work.
+    if (next_work_hold(st, oc, s, stored) == WorkHold::groups)
         return HeldItem{key,
                         std::nullopt,
                         HoldReason::groups_unavailable,
