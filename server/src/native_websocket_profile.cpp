@@ -768,6 +768,13 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
     struct Queued {
         std::shared_ptr<Owner> owner;
         explicit Queued(std::shared_ptr<Owner> p) : owner(std::move(p)) { ++owner->work; }
+        // Reading I1023-R10 (advisor 1023.45): this release may run after a §C2 forceClose,
+        // for example when the queued continuation that decided an abort is destroyed. The
+        // boundary's slot-release rule requires exactly that order (native close first,
+        // then the queued work). It touches only profile-owned bookkeeping: Owner::work and
+        // Context::retire(), which reads owner flags and counters and drops the owner slot.
+        // No SDK connection object, descriptor or observer is used (the observer was
+        // released in closed(), which retirement requires).
         ~Queued() {
             auto p = std::move(owner);
             std::lock_guard lock(p->context->mutex);
