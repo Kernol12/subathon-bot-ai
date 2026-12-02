@@ -124,7 +124,8 @@ std::optional<Instance> find_instance(const SqliteWorkSession &s, const LatePlay
     // The stored attempt/version comparison protects the exact live target.
     // The projected cell stays an integer on the eligible path.
     // G :92: `capability` is a C3 conditional entry. Main's predicate is evaluated once,
-    // as the column m of a derived table around main's own FROM clause; a false predicate
+    // as the column m of a MATERIALIZED CTE over main's own FROM clause (SQLite flattens
+    // a plain derived table and repeats the predicate per cell, V750I2c-1); a false predicate
     // reads typeof 'null' (absent, as main's NULL), a true one with a withheld TEXT
     // capability refuses through integer() (C3 "Conditional presence", C4).
     const auto predicate = lookup_predicate(i.version, attempt_bytes(i, profile));
@@ -134,8 +135,9 @@ std::optional<Instance> find_instance(const SqliteWorkSession &s, const LatePlay
         p.conditional_scalar("capability", "m", "CASE WHEN " + predicate + " THEN capability END");
     const auto handoff_size = p.computed("length(handoff)");
     const QString main_tail = QString(lookup_instance).mid(1);
-    const auto rows = s.execute(
-        p.select("FROM (SELECT *," + predicate + " AS m" + lookup_instance + ")", args, main_tail));
+    const auto rows = s.execute(p.select("FROM l", args, main_tail,
+                                         "WITH l AS MATERIALIZED (SELECT *," + predicate + " AS m" +
+                                             lookup_instance + ") "));
     const auto *row = unique(rows);
     if (!row)
         return {};

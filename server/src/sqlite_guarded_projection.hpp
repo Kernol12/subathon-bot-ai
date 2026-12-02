@@ -159,8 +159,9 @@ class Projection {
         return make<Kind::ref>(column, bounds_.reference, false, main_text, true);
     }
     // C3 conditional entry: main projected `main_text`, `CASE WHEN <predicate> THEN c END`.
-    // The predicate is evaluated once, as the column `predicate` of a derived table the
-    // caller wraps around main's FROM clause (select's `main_tail`). Value, typeof and
+    // The predicate is evaluated once, as the column `predicate` of a MATERIALIZED common
+    // table expression the caller puts around main's FROM clause (select's `prefix` and
+    // `main_tail`; SQLite flattens a plain derived table, V750I2c-1). Value, typeof and
     // length are emitted under it, so a false predicate reads typeof 'null' (absent, 8 B,
     // as main's NULL) and a true one with a withheld cell reads its stored type (C4).
     Scalar conditional_scalar(const QString &column, const QString &predicate,
@@ -192,11 +193,13 @@ class Projection {
         return out;
     }
 
-    // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM, or is
-    // empty for a SELECT without FROM. `main_tail` is main's own tail where the guard
-    // wraps it (a conditional entry's derived table); its growth is guard overhead.
+    // "<prefix>SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM, or
+    // is empty for a SELECT without FROM. `main_tail` is main's own tail where the guard
+    // replaces it, and `prefix` a WITH clause the guard adds (a conditional entry's
+    // materialized predicate); both differences are guard overhead (C5, 750.17).
     SqlStatement select(const QString &tail, QList<QVariant> bindings = {},
-                        const std::optional<QString> &main_tail = {}) const {
+                        const std::optional<QString> &main_tail = {},
+                        const QString &prefix = {}) const {
         const qsizetype main_count = layout_ == Layout::bare ? declared_ : 3 * items_.size();
         Q_ASSERT(layout_ != Layout::grouped || items_.size() == declared_);
         Q_ASSERT(layout_ != Layout::bare || cursor_ == declared_);
@@ -236,7 +239,7 @@ class Projection {
         }
         guard->main_cells = main_count;
         const auto spaced = [](const QString &t) { return t.isEmpty() ? t : " " + t; };
-        const QString sql = "SELECT " + cells.join(',') + spaced(tail); // FROM-less: no tail
+        const QString sql = prefix + "SELECT " + cells.join(',') + spaced(tail); // FROM-less
         guard->overhead_utf8_bytes =
             sql.toUtf8().size() -
             ("SELECT " + main_cells.join(',') + spaced(main_tail.value_or(tail))).toUtf8().size();
