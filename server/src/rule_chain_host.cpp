@@ -268,8 +268,9 @@ stopped_first_unit(const host::HostState &st, const store::StoredChain &stored) 
 // the unit's operation (1026.12 Q1026-GRP). An owner that cannot answer for any unit leaves the
 // chain's groups unknown (nullopt): such a chain is not terminal, and it is blocked
 // (group_work below, [84]).
-std::optional<std::map<std::string, std::vector<StagedGroup>>>
-staged_groups(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
+using StagedGroupsByUnit = std::map<std::string, std::vector<StagedGroup>>;
+std::optional<StagedGroupsByUnit> staged_groups(MilestonePort &owner, const SqliteWorkSession &s,
+                                                const store::StoredChain &stored) {
     std::map<std::string, std::vector<StagedGroup>> out;
     for (const auto &unit : stored.units) {
         if (unit.purpose != chain::UnitPurpose::event_pass)
@@ -1353,6 +1354,35 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     return turn;
 }
 
+// Why an open chain gets no next work this turn, in next_work()'s own order (round 6, the owner's;
+// V1026b2-14, 1026.29). next_work() acts on it, and chain_item() maps it to a review item, so the
+// scheduler and Recovery review cannot drift:
+// - stopped: automatic attempts stopped (a conflict, I1026-RB, an unavailable begin or group
+// owner);
+// - capacity: a 153B capacity hold, retried after capacity_reported() (C18), not a review item;
+// - history: the stored history no longer selects (C5, 1026.11, V1026b1-5 b), held before any
+//   attempt, as load() reports it (T1026b1-2);
+// - groups: the group owner answers staged() with a typed nullopt and blocks the chain's next
+//   work ([84], 1026.28).
+// `oc` is the chain's open state, or null for a chain the host has not opened. `groups`, when
+// given, receives the group owner's answer for next_work().
+enum class WorkHold { none, stopped, capacity, history, groups };
+WorkHold next_work_hold(host::HostState &st, const OpenChain *oc, const SqliteWorkSession &s,
+                        const store::StoredChain &stored,
+                        std::optional<StagedGroupsByUnit> *groups = nullptr) {
+    if (oc && (oc->conflict || oc->unavailable))
+        return WorkHold::stopped;
+    if (oc && oc->capacity)
+        return WorkHold::capacity;
+    if (!std::holds_alternative<Selected>(select_chain(stored, st.limits)))
+        return WorkHold::history;
+    auto answer = group_work(st.ports.milestones, s, stored);
+    const bool blocked = !answer;
+    if (groups)
+        *groups = std::move(answer);
+    return blocked ? WorkHold::groups : WorkHold::none;
+}
+
 // The next unit of work in §6 restart order, read on a rolled-back session: per open chain,
 // released or skipped groups by rank after their source unit, then pending passes by ordinal;
 // then pending intakes that are VerifiedNew.
@@ -1367,17 +1397,12 @@ struct NextWork {
 
 NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
     for (auto &[root, oc] : st.chains) {
-        if (oc.conflict || oc.capacity || oc.unavailable)
-            continue;
+        if (oc.conflict || oc.unavailable || oc.capacity)
+            continue; // next_work_hold's first two reasons, checked before any read.
         const auto stored = store::read_chain(s, oc.key);
-        // The stored history must still read before the chain runs from what the host cached
-        // (C5, 1026.11, V1026b1-5 b). A chain that no longer selects is held this turn, before
-        // any attempt, as load() reports it (T1026b1-2).
-        if (!std::holds_alternative<Selected>(select_chain(stored, st.limits)))
-            continue;
-        const auto groups = group_work(st.ports.milestones, s, stored);
-        if (!groups)
-            continue; // The group owner cannot answer: the chain is held this turn ([84]).
+        std::optional<StagedGroupsByUnit> groups;
+        if (next_work_hold(st, &oc, s, stored, &groups) != WorkHold::none)
+            continue; // Held this turn: unreadable history or the group owner ([84]).
         for (const auto &unit : stored.units) {
             const auto found = groups->find(unit.unit);
             if (found == groups->end())
@@ -1769,15 +1794,20 @@ RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &
 }
 
 namespace {
-// One chain's Recovery review item, or none when it is not held (§6, [75], [76], [81], [84]). Used
-// by review() and, at decision time, by end_chains for Audit::reason (1026.25). Read only; a
-// SqliteWorkFailure propagates (the listing or decision is unavailable). Precedence: rows that do
-// not read; a rooted chain the host cannot open; an open attempt; a stopped hold; a marker hold
-// with pending events; and last, a rooted chain whose next work the group owner blocks
-// (group_work answers nullopt; [84], 1026.24, 1026.28).
-std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession &s,
-                                   const chain::ChainKey &key, bool marker) {
-    const auto read = read_rows(s, key);
+// One chain's Recovery review item, or none when it is not held (§6, [75], [76], [81], [84]).
+// Two classifiers share it (round 6, the owner's; 1026.21, 1026.23, 1026.27):
+// - listing (strict = false), for review() only: rows that do not read and a classification that
+//   throws become items (1026.20, [76], [81]);
+// - strict (strict = true), for every decision's read phase (resume, end_chains): nothing is
+//   caught, so decide_work answers a non-SQL exception not_offered and a SqliteWorkFailure
+//   unavailable, with nothing written (1026.21).
+// Precedence: rows that do not read; a rooted chain the host cannot open; an open attempt; then,
+// through next_work_hold for an open chain, a stop; an uncleared marker with pending events; a
+// capacity hold (no item, 1026.29); and the group owner blocking the next work ([84], 1026.28).
+// Read only; a SqliteWorkFailure always propagates.
+std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
+                                const chain::ChainKey &key, bool marker, bool strict) {
+    const auto read = strict ? std::optional{store::read_chain(s, key)} : read_rows(s, key);
     if (!read) // Its rows do not read, so load() itself is unavailable ([81]).
         return HeldItem{key, std::nullopt, HoldReason::history_unavailable, {}, {},
                         {},  std::nullopt, ChainRefusal::unavailable};
@@ -1788,7 +1818,8 @@ std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession 
         // [81] (R1026b2-2): classified as load() does. A chain open in the host is checked for
         // readable history only (it is not reopened); any other chain is also opened in a
         // scratch core, so one the core refuses is listed, never left out.
-        const auto answer = classify(st, key.root, stored);
+        const auto answer =
+            strict ? current_answer(st, key.root, stored) : classify(st, key.root, stored);
         if (answer != ChainRefusal::none)
             return HeldItem{key,
                             std::nullopt,
@@ -1817,7 +1848,6 @@ std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession 
         return std::nullopt;
     }
     auto pending = pending_events(stored);
-    const auto open = st.chains.find(key.root);
     if (attempt)
         return HeldItem{key,
                         attempt->receipt,
@@ -1827,22 +1857,24 @@ std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession 
                         std::move(pending),
                         std::nullopt,
                         ChainRefusal::none};
-    if (open != st.chains.end() && (open->second.conflict || open->second.unavailable))
+    const auto open = st.chains.find(key.root);
+    const OpenChain *oc = open == st.chains.end() ? nullptr : &open->second;
+    const auto hold = next_work_hold(st, oc, s, stored);
+    if (hold == WorkHold::stopped)
         return HeldItem{key,
                         std::nullopt,
                         HoldReason::automatic_attempts_stopped,
                         {Offer::resume, Offer::end_chain},
-                        open->second.stopped_attempt,
+                        oc->stopped_attempt,
                         std::move(pending),
-                        open->second.stop_cause,
+                        oc->stop_cause,
                         ChainRefusal::none};
     if (marker && !pending.empty())
         return HeldItem{
             key,          std::nullopt,      HoldReason::restore_marker, {}, {}, std::move(pending),
             std::nullopt, ChainRefusal::none};
-    // [84] (V1026b2-11, 1026.28): listed exactly when the group owner blocks the chain's next work,
-    // by the same rule next_work() applies, and no higher hold reason applied above.
-    if (!group_work(st.ports.milestones, s, stored))
+    // 1026.29: a capacity hold retries automatically (C18) and is not a review item.
+    if (hold == WorkHold::groups) // [84] (1026.28): the group owner blocks the next work.
         return HeldItem{key,
                         std::nullopt,
                         HoldReason::groups_unavailable,
@@ -1852,6 +1884,14 @@ std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession 
                         std::nullopt,
                         ChainRefusal::none};
     return std::nullopt;
+}
+std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession &s,
+                                   const chain::ChainKey &key, bool marker) {
+    return item_of(st, s, key, marker, false);
+}
+std::optional<HeldItem> strict_item(host::HostState &st, const SqliteWorkSession &s,
+                                    const chain::ChainKey &key, bool marker) {
+    return item_of(st, s, key, marker, true);
 }
 } // namespace
 
@@ -1911,125 +1951,100 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     });
 }
 
-namespace {
-// [75], [79]: releases the stopped chain or first unit the held item names (see resume()):
-// a chain by its key, a first unit without a roots row by its receipt, each with the name
-// Recovery review lists it by. Nothing else is matched, so no other chain is released.
-ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const Decision &decision) {
-    const auto &name = item.attempt_unit;
-    if (item.chain) {
-        const auto found = st.chains.find(item.chain->root);
-        if (found == st.chains.end() || found->second.key != *item.chain ||
-            !(found->second.conflict || found->second.unavailable) ||
-            found->second.stopped_attempt != name)
-            return ChainRefusal::not_offered;
-        // [83]: a chain whose history no longer reads is listed as history_unavailable, not as
-        // a stopped hold, so it is not released.
-        // Read phase (1026.21): SQL failure -> unavailable (read_work), anything else -> not
-        // offered.
-        const auto readable = read_work(st.writer, [&](const SqliteWorkSession &s) {
-            const auto rows = read_rows(s, *item.chain);
-            return rows && classify(st, item.chain->root, *rows) == ChainRefusal::none;
-        });
-        if (!readable)
-            return ChainRefusal::unavailable;
-        if (!*readable)
-            return ChainRefusal::not_offered;
-        found->second.conflict = false;
-        found->second.unavailable = false;
-        audit_decision(st, found->second.key, decision, found->second.stop_cause);
-        return ChainRefusal::none;
-    }
-    if (!item.receipt || !st.conflicted_receipts.contains(item.receipt->value))
-        return ChainRefusal::not_offered;
-    // Read phase (1026.21): SQL failure -> unavailable (read_work), anything else -> not offered.
-    const auto named = read_work(st.writer, [&](const SqliteWorkSession &s) {
-        try {
-            for (const auto &arrival : st.ports.arrivals.pending(s)) {
-                if (arrival.receipt != *item.receipt)
-                    continue;
-                const auto first = read_rows(s, {st.installation, arrival.root_ref});
-                if (!first || first->root)
-                    return false; // Not listed as a stopped first unit: not offered.
-                const auto stopped = stopped_first_unit(st, *first);
-                return (stopped && stopped->second == name) ||
-                       (first->attempts.empty() && arrival.root_ref == name);
-            }
-            return false;
-        } catch (const SqliteWorkFailure &) {
-            throw;
-        } catch (...) {
-            return false;
-        }
-    });
-    if (!named)
-        return ChainRefusal::unavailable;
-    if (!*named)
-        return ChainRefusal::not_offered;
-    audit_decision(st, std::nullopt, decision, st.conflicted_receipts.at(item.receipt->value));
-    st.conflicted_receipts.erase(item.receipt->value);
-    return ChainRefusal::none;
-}
-} // namespace
+namespace {} // namespace
 
-// Resume (§6, C4, C28) names the held item as review() lists it ([79], 1026.17 Q1026-RES): a chain
-// by its key, a first unit without a roots row by its receipt, and the attempt by its unit ref
-// (refs are per chain, §3), and only where review() offers Resume now ([83]). An open attempt so
-// named gets closure kind 1 with the decision ref; its chain reopens by keyed lookup and the work
-// runs once as a fresh attempt, or a first unit becomes VerifiedNew again. An item that names no
-// held work (an attempt already decided, a mismatched key or receipt) is not_offered, the duplicate
-// guard; it never resolves to another chain. [75] (1026.13 Q1026-HOLD): with no open attempt so
-// named, resume releases the chain or first unit whose automatic attempts stopped, named as
-// Recovery review lists it. Exactly one further automatic attempt follows: a new attempt row; the
-// earlier attempts keep their kind 0 closures, and no row records the decision, so its audit is
-// memory-only (I1026-AUD). The I1026-RB anchor is kept, so that attempt rolled back holds the unit
-// again.
+// Resume (§6, C4, C28) acts on the held item as review() lists it now ([79], [83]): a chain by its
+// key, a first unit without a roots row by its receipt, and the attempt by its unit ref (refs are
+// per chain, §3). One decision, dispatched by the item's current strict classification (round 6,
+// the owner's; 1026.21, 1026.23, 1026.27):
+// - an open attempt (open_attempt, or first_unit): closure kind 1 with the decision ref; the chain
+//   reopens by keyed lookup and the work runs once as a fresh attempt, or a first unit becomes
+//   VerifiedNew again (C4, C28);
+// - a stopped hold (automatic_attempts_stopped, [75], [80]): nothing durable is written; after
+//   COMMIT exactly one further automatic attempt is released and the decision's audit, with its
+//   cause, is kept in memory (I1026-AUD). The I1026-RB anchor is kept, so that attempt rolled back
+//   holds the unit again;
+// - anything else is not_offered. A classification that throws is not_offered and a
+//   SqliteWorkFailure unavailable (decide_work's read phase); a refusal never leads into another
+//   write path.
 ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decision) {
     auto &st = *state_;
-    const auto &attempt_unit = item.attempt_unit;
-    std::optional<chain::ChainKey> match;
+    enum class Path { closure, release_chain, release_first_unit };
+    std::optional<Path> path;
+    std::optional<chain::ChainKey> target;
+    std::optional<StopCause> cause;
     std::optional<store::StoredChain> after;
     const auto read = [&](const SqliteWorkSession &s) {
-        const auto consider = [&](const chain::ChainKey &key) {
-            const auto rows = read_rows(s, key);
-            if (!rows)
-                return; // A chain whose rows do not read has no attempt to resume here.
-            const auto &stored = *rows;
-            const auto attempt = open_attempt_of(stored);
-            if (!attempt || attempt->unit != attempt_unit)
+        const bool marker = store::uncleared_marker(s);
+        const auto take = [&](const HeldItem &now, const chain::ChainKey &key) {
+            if (now.attempt_unit != item.attempt_unit)
                 return;
-            if (!(item.chain ? stored.root.has_value()
-                             : !stored.root && attempt->receipt == item.receipt))
+            if (now.reason == HoldReason::open_attempt || now.reason == HoldReason::first_unit)
+                path = Path::closure;
+            else if (now.reason == HoldReason::automatic_attempts_stopped)
+                path = now.chain ? Path::release_chain : Path::release_first_unit;
+            else
                 return;
-            // [83] (T1026b2-F11): only where review() offers Resume now. A rooted chain is
-            // classified as review() does ([81]); one that does not select or open is listed
-            // with end_chain only, so it is not resumed.
-            if (stored.root && classify(st, key.root, stored) != ChainRefusal::none)
-                return;
-            match = key;
+            target = key;
+            cause = now.cause;
         };
         if (item.chain) {
-            if (item.chain->installation == st.installation)
-                consider(*item.chain);
+            if (item.chain->installation != st.installation)
+                return ChainRefusal::not_offered;
+            if (const auto now = strict_item(st, s, *item.chain, marker); now && now->chain)
+                take(*now, *item.chain);
         } else if (item.receipt) {
-            for (const auto &root : store::chain_roots(s, st.installation))
-                if (!match)
-                    consider({st.installation, root});
+            for (const auto &root : store::chain_roots(s, st.installation)) {
+                const chain::ChainKey key{st.installation, root};
+                if (store::read_chain(s, key).root)
+                    continue; // A first unit has no roots row; rooted chains are not classified.
+                if (const auto now = strict_item(st, s, key, marker);
+                    now && !now->chain && now->receipt == item.receipt) {
+                    take(*now, key);
+                    break;
+                }
+            }
+            // A stopped first unit that wrote no attempt is listed by its receipt and root ref.
+            if (!path && st.conflicted_receipts.contains(item.receipt->value))
+                for (const auto &arrival : st.ports.arrivals.pending(s))
+                    if (arrival.receipt == *item.receipt && arrival.root_ref == item.attempt_unit) {
+                        const auto first =
+                            store::read_chain(s, {st.installation, arrival.root_ref});
+                        if (!first.root && first.attempts.empty()) {
+                            path = Path::release_first_unit;
+                            cause = st.conflicted_receipts.at(item.receipt->value);
+                        }
+                    }
         }
-        return match ? ChainRefusal::none : ChainRefusal::not_offered;
+        return path ? ChainRefusal::none : ChainRefusal::not_offered;
     };
     const auto write = [&](const SqliteWorkSession &s) {
-        store::insert_closure(s, *match, attempt_unit, 1, decision.decision_ref);
-        after = store::read_chain(s, *match);
+        if (*path != Path::closure)
+            return; // A release writes nothing durable.
+        store::insert_closure(s, *target, item.attempt_unit, 1, decision.decision_ref);
+        after = store::read_chain(s, *target);
     };
     const auto resumed = decide_work(st, read, write);
-    if (resumed == ChainRefusal::not_offered)
-        return release_stopped(st, item, decision);
     if (resumed != ChainRefusal::none)
         return resumed;
-    audit_decision(st, after->key, decision);
-    if (after->root)
-        (void)open_stored(st, *after);
+    switch (*path) {
+    case Path::closure:
+        audit_decision(st, after->key, decision);
+        if (after->root)
+            (void)open_stored(st, *after);
+        break;
+    case Path::release_chain: {
+        auto &oc = st.chains.at(target->root);
+        oc.conflict = false;
+        oc.unavailable = false;
+        audit_decision(st, oc.key, decision, cause);
+        break;
+    }
+    case Path::release_first_unit:
+        audit_decision(st, std::nullopt, decision, cause);
+        st.conflicted_receipts.erase(item.receipt->value);
+        break;
+    }
     return ChainRefusal::none;
 }
 
@@ -2061,9 +2076,9 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
             if (std::ranges::any_of(plan,
                                     [&](const Planned &planned) { return planned.key == key; }))
                 return ChainRefusal::not_offered;
-            const auto rows = read_rows(s, key);
-            if (!rows)
-                return ChainRefusal::not_offered;
+            // Strict (round 6): a read or classification that throws is not_offered for the
+            // whole batch, a SqliteWorkFailure unavailable; nothing is written (1026.21).
+            const auto rows = std::optional{store::read_chain(s, key)};
             if (!rows->root || terminal(st.ports.milestones, s, *rows))
                 return ChainRefusal::not_offered;
             std::vector<std::string> open;
@@ -2073,7 +2088,7 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
                     std::ranges::none_of(rows->closures,
                                          [&](const auto &c) { return c.unit == attempt.unit; }))
                     open.push_back(attempt.unit);
-            const auto item = chain_item(st, s, key, store::uncleared_marker(s));
+            const auto item = strict_item(st, s, key, store::uncleared_marker(s));
             plan.push_back(
                 {key, std::move(open), item ? std::optional{item->reason} : std::nullopt});
         }
