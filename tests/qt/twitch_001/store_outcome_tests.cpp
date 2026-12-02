@@ -142,6 +142,16 @@ class TwitchStoreOutcome : public QObject {
         QCOMPARE(got.load ? int(*got.load) : -1, load);
         QCOMPARE(got.store_unavailable, unavailable);
     }
+    // V333I1-3 (I1 Codex fix round 1): a clean commit whose logical result no UnitLogical value
+    // names is the full terminal outcome, never records for a load (state §3; the C333-FENCE rule
+    // that every unnamed value maps to writer_terminal).
+    void M14_unnamed_logical_terminal() {
+        const SqliteWorkResult clean{TransactionOutcome::committed, WorkError::none, {}};
+        const auto got = detail::classify_completion(clean, static_cast<detail::UnitLogical>(3));
+        QCOMPARE(int(got.stage), int(StageResult::writer_terminal));
+        QCOMPARE(got.load ? int(*got.load) : -1, int(LoadFailure::writer_terminal));
+        QVERIFY(got.store_unavailable);
+    }
 };
 
 QTEST_GUILESS_MAIN(TwitchStoreOutcome)
