@@ -394,4 +394,3 @@ l.144 (persisted queued state; no blind replay); §6 step 2, C19, C25.
 - **Limitation.** Production dispatch waits for the production `ActionOwner` adapter; no production adapter exists in
   RULES-008. [#1121](https://github.com/Kernol12/subathon-bot-ai/issues/1121) owns it, and also the general gap that no
   production code calls `dispatch_delivery_job` for other owners' queued jobs (1026.14 points 4 and 6).
-
