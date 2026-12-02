@@ -5,7 +5,8 @@
 // 996.6, 996.7, 996.10), reference-authority-v1 l.137-138 (every hold member is
 // read; any refusal discloses none) and application-service-api-v1 l.229, l.314,
 // l.640 (disclose_denied without record; active_hold without details).
-// Rows X1-X6, R1-R2, I1-I3, H1, H2 and E1 of the PR #1033 examples table.
+// Rows X1-X6, R1-R2, I1-I3, H1, H2 and E1 of the PR #1033 examples table. T1/T2
+// (API-039, #1034) follow Correction 3: a thrown denied maps to Denied.
 // Never the current implementation.
 #include "support/reference_application_adapter_fixture.hpp"
 using namespace reference_adapter_fixture;
@@ -313,7 +314,6 @@ class ApplicationAccessDisclosureUnknownTests final : public QObject {
         });
     }
 
-#ifdef SUBATHON_API_039_PARITY
     // T1/T2 (API-039, #1034; revised baseline under 1034.1.1). reference-authority-v1
     // Correction 3 replaces Correction 2's "Other thrown codes are unchanged": a
     // thrown denied maps as execution does, to Denied, so the read answers false and
@@ -331,23 +331,6 @@ class ApplicationAccessDisclosureUnknownTests final : public QObject {
             requireUndisclosed(a, read);
         });
     }
-#else
-    // T038I-1 controls. Correction 2 maps only missing/unavailable/facts_unavailable;
-    // "Other thrown codes are unchanged", so a thrown denied still escapes as
-    // itself and rolls back. #1034 (API-039, O3) may revise this later.
-    void otherThrownCodeStaysUnchanged_data() {
-        QTest::addColumn<Read>("read");
-        QTest::newRow("Other application thrown denied") << Read::application;
-        QTest::newRow("Other holds thrown denied") << Read::holds;
-    }
-    void otherThrownCodeStaysUnchanged() {
-        QFETCH(Read, read);
-        scenario([&] {
-            requireRolledBack(attempt(read, {throws(ReferenceAuthorityInputFailure(F::denied))}),
-                              read, "authority-input:denied");
-        });
-    }
-#endif
 
     // H1: the first member is unknown (thrown facts_unavailable), the second is
     // allowed. Every member is still read and no member's details are disclosed.

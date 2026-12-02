@@ -198,6 +198,19 @@ class BoundedAuthority final : public ReferenceAuthoritySource {
         return result;
     }
 };
+// The disclosure reads' authority source: borrow only, so an allocator exception the
+// source raises escapes as itself, as in execution (Correction 3, 996.6, V1096-1).
+// reference_detail::disclose projects the result itself.
+class BorrowedAuthority final : public ReferenceAuthoritySource {
+    ReferenceAuthoritySource &source_;
+
+  public:
+    explicit BorrowedAuthority(ReferenceAuthoritySource &s) : source_(s) {}
+    ReferenceAuthorityResolution resolve(const ApplicationReferenceReadView &v,
+                                         const ReferenceAuthorityRequest &q) override {
+        return borrow([&] { return source_.resolve(v, q); });
+    }
+};
 ReferenceAdmissionResolution configuration(ReferenceConfigurationSource &source,
                                            const std::string &ref,
                                            const ReferenceAdapterLimits &l) {
@@ -440,6 +453,7 @@ bool ReferenceApplicationAdapters::disclose_application(const ApplicationReferen
                                                         const OriginalApplicationCommand &c,
                                                         const RecordedApplicationBundle &r) try {
     BorrowedConfiguration config_source(configuration_);
+    BorrowedAuthority authority(authority_);
 
     validate_limits();
     command_input(c, limits_);
@@ -449,7 +463,7 @@ bool ReferenceApplicationAdapters::disclose_application(const ApplicationReferen
     service_input(limits_, r);
     thread(owner_);
     return std::holds_alternative<ApplicationAccessAllowed>(reference_detail::disclose(
-        v, c, config_source, authority_, ReferenceAuthorityUse::disclose_application,
+        v, c, config_source, authority, ReferenceAuthorityUse::disclose_application,
         r.intent.operation, {}, limits_.values, limits_.authority, r.intent.choices));
 } catch (const DependencyAllocation &e) {
     std::rethrow_exception(e.original);
@@ -462,6 +476,7 @@ bool ReferenceApplicationAdapters::disclose_holds(const ApplicationReferenceRead
                                                   const OriginalApplicationCommand &c,
                                                   const ApplicationHoldActiveSet &holds) try {
     BorrowedConfiguration config_source(configuration_);
+    BorrowedAuthority authority(authority_);
 
     validate_limits();
     command_input(c, limits_);
@@ -474,7 +489,7 @@ bool ReferenceApplicationAdapters::disclose_holds(const ApplicationReferenceRead
     bool allowed = true;
     for (const auto &h : holds.holds)
         allowed &= std::holds_alternative<ApplicationAccessAllowed>(reference_detail::disclose(
-            v, c, config_source, authority_, ReferenceAuthorityUse::disclose_holds,
+            v, c, config_source, authority, ReferenceAuthorityUse::disclose_holds,
             h.cause.command.operation, h.cause.hold_ref, limits_.values, limits_.authority,
             h.cause.command.intent));
     return allowed;

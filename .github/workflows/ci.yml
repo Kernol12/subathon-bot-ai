@@ -945,6 +945,31 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit("Unexpected Qt warning in disclosure unknown-permission acceptance")
           PYTHON
+      - name: Run disclosure parity acceptance
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^api-039$'
+          --no-tests=error --verbose --test-output-size-passed 1048576
+          --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/api-039-results.xml"
+      - name: Verify disclosure parity results without skips
+        run: |
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+          # API-039 (#1034): 126 reviewed invocations and both hooks.
+          expected = {"api-039-disclosure-parity.suite": 128}
+          cases = ET.parse("build/sqlite-reference-capture-debug/api-039-results.xml").getroot().findall("testcase")
+          if len(cases) != 1 or {c.get("name") for c in cases} != set(expected):
+              raise SystemExit("Missing unfiltered disclosure parity runtime results")
+          for case in cases:
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit("Disclosure parity acceptance failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(str(expected[case.get("name")]), "0", "0", "0")]:
+                  raise SystemExit("Disclosure parity must pass every reviewed invocation and both hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit("Unexpected Qt warning in disclosure parity acceptance")
+          PYTHON
       - name: Run reviewed installation-epoch acceptance
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^session-installation-epoch$'

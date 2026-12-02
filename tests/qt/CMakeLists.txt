@@ -372,29 +372,13 @@ if(SUBATHON_BUILD_APP_ACCESS_TESTS)
         NAME api-038-disclosure-unknown SOURCES application_access_disclosure_unknown_tests.cpp
         LIBRARIES subathon_reference_intake
         LABELS "api-038;acceptance;qt;server" TIMEOUT 180)
-endif()
-
-# API-039 (#1034) tests stage: disclosure maps every cause as execution does
-# (reference-authority-v1 Correction 3). Default-OFF and outside the app-access and
-# api-038 selections, so the CI-selected runners and their counts are unchanged.
-if(SUBATHON_BUILD_API_039_STAGE1)
-    if(NOT TARGET subathon_reference_intake)
-        message(FATAL_ERROR "API-039 runners require the app-access acceptance selection")
-    endif()
+    # API-039 (#1034) disclosure parity suite: disclosure maps every cause as execution
+    # does (reference-authority-v1 Correction 3). Its own api-039 label keeps the
+    # app-access and api-038 selections and their pinned counts unchanged.
     subathon_add_qt_suite(server_api_039_disclosure_parity
         NAME api-039-disclosure-parity SOURCES application_access_disclosure_parity_tests.cpp
         LIBRARIES subathon_reference_intake
-        LABELS "api-039;acceptance;qt;server;intentional-red" TIMEOUT 900)
-    # Revised baseline (1034.1.1; API-037 dual-compile precedent, 996.9): the API-038
-    # file with SUBATHON_API_039_PARITY compiles T1/T2 in place of the frozen
-    # otherThrownCodeStaysUnchanged, which the CI-selected api-038 runner keeps.
-    subathon_add_qt_suite(server_api_039_disclosure_unknown_revised
-        NAME api-039-disclosure-unknown-revised
-        SOURCES application_access_disclosure_unknown_tests.cpp
-        LIBRARIES subathon_reference_intake
-        LABELS "api-039;acceptance;qt;server;intentional-red" TIMEOUT 180)
-    target_compile_definitions(server_api_039_disclosure_unknown_revised PRIVATE
-        SUBATHON_API_039_PARITY)
+        LABELS "api-039;acceptance;qt;server" TIMEOUT 900)
 endif()
 
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)

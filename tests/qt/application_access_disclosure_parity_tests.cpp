@@ -9,6 +9,8 @@
 // per code, origin and path). request_shape stays execution-only (C1089-3): no row
 // expects it in disclosure. Never the current implementation.
 #include "support/reference_application_adapter_fixture.hpp"
+#include <new>
+#include <stdexcept>
 using namespace reference_adapter_fixture;
 namespace {
 using F = ReferenceAuthorityFailure;
@@ -277,6 +279,10 @@ QString token(std::exception_ptr e) {
         return QString("input:") + code(x.code());
     } catch (const ApplicationServiceInputFailure &x) {
         return QString("service-input:") + code(x.error());
+    } catch (const std::bad_alloc &) {
+        return "std:bad_alloc";
+    } catch (const std::length_error &) {
+        return "std:length_error";
     } catch (...) {
     }
     return "other";
@@ -575,6 +581,14 @@ std::vector<Row> rows() {
                     false,
                     true},
                    {"authority-input:resource_limit", 2, {}, two}});
+    // V1096-1 (996.6, Correction 3): an allocator exception thrown by the borrowed
+    // authority source is that dependency's own inability. Execution preserves it
+    // (E-A rows), so disclosure lets the original exception escape too, never the
+    // adapter's own input:allocation_failure.
+    both("A1 %1 resolve thrown std::bad_alloc", {.reader = {throws(std::bad_alloc())}},
+         {"std:bad_alloc", 1});
+    both("A2 %1 resolve thrown std::length_error",
+         {.reader = {throws(std::length_error("source"))}}, {"std:length_error", 1});
     return out;
 }
 const std::vector<Row> &table() {
@@ -619,6 +633,14 @@ std::vector<ExecutionRow> execution_rows() {
          {.doc = Doc::config_mismatch, .execution = true},
          invalid,
          0},
+        {"E-A1 resolve thrown std::bad_alloc",
+         {.checker = {throws(std::bad_alloc())}},
+         "std:bad_alloc",
+         {}},
+        {"E-A2 resolve thrown std::length_error",
+         {.checker = {throws(std::length_error("source"))}},
+         "std:length_error",
+         {}},
     };
 }
 const std::vector<ExecutionRow> &execution_table() {
