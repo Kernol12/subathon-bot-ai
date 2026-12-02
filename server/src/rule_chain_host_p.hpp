@@ -57,6 +57,7 @@ struct OpenChain {
     std::uint32_t pending = 0;   // Admitted events without a pass, for other chains' usage.
     bool conflict = false;       // Automatic attempts stop until a restart (§5 step 2, C17).
     bool capacity = false;       // A 153B capacity rollback waits for capacity_reported (C18).
+    bool unavailable = false;    // The core could not begin pending work: held until restart.
     std::string writer_rollback; // The anchor of the last writer-reported rollback, if any.
 };
 

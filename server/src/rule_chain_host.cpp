@@ -617,6 +617,7 @@ ChainRefusal RuleChainHost::start() {
                                             pending_of(chosen->history),
                                             false,
                                             false,
+                                            false,
                                             {}};
                             st.chains.emplace(root, std::move(entry));
                         }
@@ -706,10 +707,25 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     auto begun = purpose == chain::UnitPurpose::event_pass
                      ? chain::begin_event(*oc.core, anchor, unit_ref)
                      : chain::begin_occurrences(*oc.core, anchor.event, unit_ref);
-    if (!std::holds_alternative<chain::Unit>(begun)) {
-        oc.conflict = true;
-        turn.outcome = TurnOutcome::conflict;
-        return turn;
+    if (const auto *refused = std::get_if<chain::BeginDisposition>(&begun)) {
+        switch (*refused) {
+        case chain::BeginDisposition::capacity_hold:
+            // §4 Reads, C18: retried once the owner reports capacity, never a conflict.
+            oc.capacity = true;
+            turn.outcome = TurnOutcome::held;
+            return turn;
+        case chain::BeginDisposition::conflict:
+            oc.conflict = true;
+            turn.outcome = TurnOutcome::conflict;
+            return turn;
+        default:
+            // history_unavailable, in_flight_hold, not_admitted or duplicate_event for work
+            // the rows say is pending: the chain cannot be trusted to run. It is held until a
+            // restart re-reads it, with no conflict audit (R1026b1-1).
+            oc.unavailable = true;
+            turn.outcome = TurnOutcome::held;
+            return turn;
+        }
     }
     auto unit = std::get<chain::Unit>(std::move(begun));
 
@@ -1055,7 +1071,7 @@ struct NextWork {
 
 NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
     for (auto &[root, oc] : st.chains) {
-        if (oc.conflict || oc.capacity)
+        if (oc.conflict || oc.capacity || oc.unavailable)
             continue;
         const auto stored = store::read_chain(s, oc.key);
         const auto groups = staged_groups(stored);
@@ -1168,13 +1184,15 @@ Turn RuleChainHost::step() {
         return {TurnOutcome::held, key, arrival.root_ref};
     }
     OpenChain oc{key, root,  captures, std::move(std::get<chain::OpenedChain>(opened).chain),
-                 1,   false, false,    {}};
+                 1,   false, false,    false,
+                 {}};
     auto turn = run_unit(st, oc, chain::UnitPurpose::event_pass, binding, &first, {});
     if (turn.outcome == TurnOutcome::committed)
         st.chains.emplace(arrival.root_ref, std::move(oc));
     else if (oc.capacity)
         st.held_receipts.insert(arrival.receipt.value);
-    else if (oc.conflict || !st.writer_rolled_receipts.insert(arrival.receipt.value).second)
+    else if (oc.conflict || oc.unavailable ||
+             !st.writer_rolled_receipts.insert(arrival.receipt.value).second)
         st.conflicted_receipts.insert(arrival.receipt.value); // A second writer rollback waits.
     return turn;
 }
