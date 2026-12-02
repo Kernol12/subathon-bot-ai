@@ -10,7 +10,7 @@ implied header entry, or a case that the contract leaves unmapped, explicit. C33
 
 Decided by advisor 333.29 (P2). Basis: PR #960 §2, "Consumers register the required scopes per role".
 
-`register_required_scopes(GrantRole, std::string_view consumer, ScopeSet)`: a role's registered set is the union
+`register_required_scopes(GrantRole, std::string_view consumer, ScopeSet)`; a role's registered set is the union
 over consumers; each consumer's call replaces its own set.
 
 ## C333-STAGE: the stage result carries the in-unit decision
@@ -130,18 +130,37 @@ Numbered for the review packets. Each quotes the old and the new text.
 1. **C333P2A-2** (PR #1077 closing review), state §4 "Callback URL". Old: "D1 states no redirect-URL rules, so none
    are checked." New: "D1 states no redirect-URL rules, so none are checked. `submit_application` checks the
    callback before the probe (C333P2A-2)."
-2. **C333-5** (PR #960 closing review), state §4 "Single-flow admission" and §8 step 1. §4 adds: "its
-   `AuthorityPort` pre-check comes first (`denied` before `store_failed`; PR §4; C333-5)". §8 step 1, old:
-   "Admission and the `AuthorityPort` pre-check (`store_failed` or `denied`)." New: "The `AuthorityPort` pre-check,
-   then admission (`denied` before `store_failed`; C333-5)." Callbacks keep §7's order.
+2. **C333-5** (PR #960 closing review), state §4 "Single-flow admission" and §8 step 1. §4, old: "A management
+   flow refuses `store_failed` before any I/O while another flow is in flight, while a service unit is held, or
+   while store-unavailable. Callbacks are admitted by §7 steps 3 and 5." New: "A management flow refuses
+   `store_failed` before any I/O while another flow is in flight, while a service unit is held, or while
+   store-unavailable; its `AuthorityPort` pre-check comes first (`denied` before `store_failed`; PR §4; C333-5).
+   Callbacks are admitted by §7 steps 3 and 5." §8 step 1, old: "Admission and the `AuthorityPort` pre-check
+   (`store_failed` or `denied`)." New: "The `AuthorityPort` pre-check, then admission (`denied` before
+   `store_failed`; C333-5)." Callbacks keep §7's order.
 3. **I333-REJECTED-WORDING** (R333R-6), state §2 `rejected` and records "Tags". Old: "a 200 validation that does
    not match the stored grant". New: "a 200 validation that does not match the stored grant, outside §6's
    refresh-result row" (records: "outside the state contract §6's refresh-result row"). Ex. 22 and §6 l.226 govern.
-4. **V333P1-5** (C333-6). The state header's "contract r10 draft" and the records header's "contract r10" become
-   r11. The state header names this file for every clarification; `docs/tasks/TWITCH-001.md` names the three
-   contract files, and its work type is implementation.
+4. **V333P1-5** (C333-6).
+   - State header, old: "(contract r10 draft; decisions 333.19 split, 333.21 slice, 333.22 credentials,
+     333.23–333.25 writer and authority)." New: "(contract r11; decisions 333.19 split, 333.21 slice, 333.22
+     credentials, 333.23–333.28 writer and authority)."
+   - State header, old: "**Clarifications** C333-STAGE, C333-CB, C333-STATE, C333-WB, C333-ADM and C333-V11Q:
+     [twitch-authorization-clarifications-v1.md](…)." New: "**Clarifications and corrections** (C333-REG to
+     C333-DUP, advisors 333.29–333.39): [twitch-authorization-clarifications-v1.md](…)."
+   - Records header, old: "(contract r10, advisor decisions 333.15, 333.21 and 333.22)." New: "(contract r11,
+     advisor decisions 333.15, 333.21 and 333.22; clarifications in
+     [twitch-authorization-clarifications-v1.md](…))."
+   - `docs/tasks/TWITCH-001.md`, old: "Work type: contract" and "The contract is the proposed public header plus
+     the examples table in the PR description." New: "Work type: implementation" and "The contract is the public
+     header and the examples table of [PR #960](…), with three contract files:", followed by the state,
+     records and clarifications files.
 5. **C333P1-3 with I333-V11Q-CONSOLIDATE.** This file now holds every #333 clarification: C333-REG, -STAGE, -CB,
-   -STATE, -WB, -ADM, -FENCE, -V11Q, -ADAPTER, -ORDER, -AEAD, -PUT, -UNREAD, -CID, -EXP and -DUP. State §5's `04`
-   row cites C333-V11Q, and records "Decoding" cites C333-UNREAD.
+   -STATE, -WB, -ADM, -FENCE, -V11Q, -ADAPTER, -ORDER, -AEAD, -PUT, -UNREAD, -CID, -EXP and -DUP.
+   - State §5 `04` row, old: "`uncertain`; stage `03`{refresh_uncertain} at g + 1 (V11). Once committed,
+     `reauthorization_required{refresh_uncertain}`". New: "`uncertain`; stage `03`{refresh_uncertain} at g + 1
+     (V11, queued as a follow-up: C333-V11Q). Once committed, `reauthorization_required{refresh_uncertain}`".
+   - Records "Decoding", old: "Every refusal maps to the service's `credential_unreadable`." New: "Every refusal
+     maps to the service's `credential_unreadable` (C333-UNREAD)."
 6. **C333-AEAD** (advisor 333.39, Q7). Old: "the role becomes `credential_unreadable` as in example 36". New: "the
    role stays `uncertain`, and its operations refuse `credential_unreadable`, as in example 36".
