@@ -125,10 +125,12 @@ F(ReceiptFacts, v.event_type, v.actor_id, v.actor_display_name, v.money, v.payme
   v.activity_reference)
 F(ReceiptArrival, v.connection_ref, v.configuration_ref, v.modifier_context_ref)
 F(ContributionState, v.conditions)
-F(ContributionConditions, v.valuation, v.evidence_admission)
+F(ContributionConditions, v.valuation, v.evidence_admission, v.settlement_admission)
 F(ContributionValuation, v.original_money, v.resolution_ref)
 F(EvidenceAdmission, v.policy_ref, v.review_decision)
 F(EvidenceReviewDecision, v.decision_ref, v.actor_ref)
+F(SettlementAdmission, v.policy_ref, v.review_decision)
+F(SettlementReviewDecision, v.decision_ref, v.actor_ref)
 F(PlanValuation, v.historical)
 F(HistoricalValuation, v.resolution_ref, v.original_money, v.comparison_currency,
   v.effective_rate_decimal, v.fetched_rate_decimal, v.snapshot_ref, v.source_ref,
