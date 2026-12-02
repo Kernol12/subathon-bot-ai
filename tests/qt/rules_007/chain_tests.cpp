@@ -2175,8 +2175,8 @@ void ChainCases::c1026zpEndChainsReadFailureIsUnavailable() {
 // stays a per-item hold, never a missing chain. R's pass is done and its group O1-R is staged and
 // awaiting release; R has no open attempt, no stopped hold and no marker. When the group owner
 // cannot answer staged() (a typed nullopt), R is neither terminal nor runnable, so review() still
-// lists it; R2's crashed first unit stays listed too (C24). The item's own reason is left to the
-// contract decision this round raises (no HoldReason names a group-owner hold yet).
+// lists it, under its own reason groups_unavailable with end_chain only ([84], 1026.24); R2's
+// crashed first unit stays listed too (C24).
 void ChainCases::c1026zqTypedGroupUnavailableChainIsListed() {
     Scenario s;
     CHAIN_OK(s.vn());
@@ -2189,7 +2189,10 @@ void ChainCases::c1026zqTypedGroupUnavailableChainIsListed() {
     CHAIN_OK(s.restart());
     s.milestones.staged_unavailable = true;
     const auto held = s.review();
-    QVERIFY(held_chain(held, s.key("R")) != nullptr);
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r != nullptr);
+    QVERIFY(r->reason == HoldReason::groups_unavailable &&
+            r->offers == std::vector{Offer::end_chain}); // [84]
     QVERIFY(std::ranges::any_of(held, [&](const HeldItem &h) {
         return h.receipt == k2 && h.reason == HoldReason::first_unit;
     }));
