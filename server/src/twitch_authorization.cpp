@@ -61,8 +61,8 @@ struct Authorization::State {
     GrantObserver &observer;
     AuditPort &audit;
 
-    // Storage view. `loaded` is false until a start-up load succeeds; store-unavailable lasts
-    // until restart (state §3).
+    // Storage view. `loaded` is false until a load of every slot succeeds, and again after a failed
+    // reconcile (reconcile_application); store-unavailable lasts until restart (state §3).
     bool loaded = false;
     bool store_unavailable = false;
     // unknown until a clean committed load has read the application slot (C333-UNLOADED).
@@ -358,6 +358,10 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
         break; // first setup
     case ApplicationState::validated:
         same = s.client_id == client_id && std::ranges::equal(s.client_secret.bytes(), secret);
+        // Admission first (state §4 l.151-152), so store-unavailable refuses store_failed; I4's
+        // credential-change flow keeps this order (R333I3-6).
+        if (!same && !s.admitted())
+            return Refusal::store_failed;
         if (!same)
             return Refusal::invalid_input; // I4: a credential change (state §4, 333.22)
         break;
@@ -516,8 +520,8 @@ void Authorization::start() { state_->load_all(); }
 
 void Authorization::maintain() {
     auto &s = *state_;
-    // Retries a start-up load that was load_failed. I4/I5: follow-up flows, held units, hourly
-    // validation, margin refresh and expiry.
+    // Repeats the load of every slot after a start-up load or a reconcile that was load_failed.
+    // I4/I5: follow-up flows, held units, hourly validation, margin refresh and expiry.
     if (!s.loaded && !s.store_unavailable)
         s.load_all();
 }
