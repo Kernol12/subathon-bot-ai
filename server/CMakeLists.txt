@@ -101,9 +101,10 @@ if(TARGET Sodium::Sodium)
     target_link_libraries(subathon_credential_record PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_credential_record)
 
-    # TWITCH-001 (#333): guarded secret bytes and the TWA1 codec; no Qt, SQL or network code.
+    # TWITCH-001 (#333): the private wire layer (strict JSON reader, validation classifier,
+    # codecs), guarded secret bytes and the TWA1 codec; no Qt, SQL or network code.
     add_library(subathon_twitch_authorization STATIC EXCLUDE_FROM_ALL
-        src/twitch_secret_bytes.cpp src/twitch_authorization_records.cpp)
+        src/twitch_secret_bytes.cpp src/twitch_authorization_records.cpp src/twitch/wire.cpp)
     target_include_directories(subathon_twitch_authorization PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_twitch_authorization PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_twitch_authorization)
