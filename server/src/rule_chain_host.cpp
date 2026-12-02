@@ -254,6 +254,16 @@ std::vector<std::string> pending_events(const store::StoredChain &stored) {
     return out;
 }
 
+// [75]: a first unit without a roots row whose automatic attempts stopped: its receipt and its
+// last attempt's unit, the name Recovery review lists it by.
+std::optional<std::pair<core::ReceiptId, std::string>>
+stopped_first_unit(const host::HostState &st, const store::StoredChain &stored) {
+    for (auto attempt = stored.attempts.rbegin(); attempt != stored.attempts.rend(); ++attempt)
+        if (attempt->receipt && st.conflicted_receipts.contains(attempt->receipt->value))
+            return std::pair{*attempt->receipt, attempt->unit};
+    return std::nullopt;
+}
+
 // The groups each committed event-pass unit staged, by unit ref, read from the group owner by
 // the unit's operation (1026.12 Q1026-GRP). An owner that cannot answer for any unit leaves the
 // chain's groups unknown (nullopt): such a chain is neither terminal nor runnable.
@@ -698,6 +708,7 @@ bool open_stored(host::HostState &st, const store::StoredChain &stored) {
                     false,
                     false,
                     false,
+                    {},
                     {}};
     st.chains.insert_or_assign(stored.key.root, std::move(entry));
     return true;
@@ -829,6 +840,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             return turn;
         case chain::BeginDisposition::conflict:
             oc.conflict = true;
+            oc.stopped_attempt = anchor.event;
             turn.outcome = TurnOutcome::conflict;
             return turn;
         default:
@@ -836,6 +848,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             // the rows say is pending: the chain cannot be trusted to run. It is held until a
             // restart re-reads it, with no conflict audit (R1026b1-1).
             oc.unavailable = true;
+            oc.stopped_attempt = anchor.event;
             turn.outcome = TurnOutcome::held;
             return turn;
         }
@@ -1186,6 +1199,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         st.notices.push_back({NoticeKind::closure_ceiling, oc.key, 0});
     if (conflict) {
         oc.conflict = true;
+        oc.stopped_attempt = unit_ref;
         st.audits.push_back( // I1026-AUD: memory only.
             {AuditKind::conflict, oc.key, unit_ref, std::nullopt});
         turn.outcome = TurnOutcome::conflict;
@@ -1193,6 +1207,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         // T1026b1-14: held as an unavailable begin is, with its kind 0 closure and no I1026-RB
         // retry; only a restart releases it.
         oc.unavailable = true;
+        oc.stopped_attempt = unit_ref;
         turn.outcome = TurnOutcome::held;
     } else {
         oc.capacity = capacity; // 153B: retried once after the owner reports capacity (C18).
@@ -1200,6 +1215,8 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         // again waits for a restart, so automatic attempts stay bounded (§4 closure rows).
         if (!capacity) {
             oc.conflict = oc.writer_rollback == anchor.event;
+            if (oc.conflict)
+                oc.stopped_attempt = unit_ref;
             oc.writer_rollback = anchor.event;
         }
         turn.outcome = TurnOutcome::rolled_back;
@@ -1342,7 +1359,7 @@ Turn RuleChainHost::step() {
     }
     OpenChain oc{key, root,  captures, std::move(std::get<chain::OpenedChain>(opened).chain),
                  1,   false, false,    false,
-                 {}};
+                 {},  {}};
     auto turn = run_unit(st, oc, chain::UnitPurpose::event_pass, binding, &first, {});
     if (turn.outcome == TurnOutcome::committed)
         st.chains.emplace(arrival.root_ref, std::move(oc));
@@ -1634,9 +1651,17 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                    {Offer::resume},
                                    attempt->unit,
                                    {}});
+                else if (const auto stopped = stopped_first_unit(st, stored))
+                    out.push_back({std::nullopt,
+                                   stopped->first,
+                                   HoldReason::automatic_attempts_stopped,
+                                   {Offer::resume},
+                                   stopped->second,
+                                   {}});
                 continue;
             }
             auto pending = pending_events(stored);
+            const auto open = st.chains.find(root);
             if (attempt)
                 out.push_back({key,
                                attempt->receipt,
@@ -1644,15 +1669,31 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                {Offer::resume, Offer::end_chain},
                                attempt->unit,
                                std::move(pending)});
+            else if (open != st.chains.end() && (open->second.conflict || open->second.unavailable))
+                out.push_back({key,
+                               std::nullopt,
+                               HoldReason::automatic_attempts_stopped,
+                               {Offer::resume, Offer::end_chain},
+                               open->second.stopped_attempt,
+                               std::move(pending)});
             else if (marker && !pending.empty())
                 out.push_back(
                     {key, std::nullopt, HoldReason::restore_marker, {}, {}, std::move(pending)});
         }
         for (const auto &arrival : st.ports.arrivals.pending(s)) {
-            if (store::read_chain(s, {st.installation, arrival.root_ref}).root ||
-                store::receipt_has_operation(s, arrival.receipt) ||
-                store::receipt_has_open_attempt(s, st.installation, arrival.receipt))
+            const auto first = store::read_chain(s, {st.installation, arrival.root_ref});
+            if (first.root || !first.attempts.empty() ||
+                store::receipt_has_operation(s, arrival.receipt))
+                continue; // Listed above with its chain or attempts.
+            if (st.conflicted_receipts.contains(arrival.receipt.value)) {
+                out.push_back({std::nullopt,
+                               arrival.receipt,
+                               HoldReason::automatic_attempts_stopped,
+                               {Offer::resume},
+                               arrival.root_ref,
+                               {}});
                 continue;
+            }
             const auto resolved = st.ports.arrivals.resolve(s, arrival.receipt);
             if (resolved.status != Resolution::resolved || !resolved.capture)
                 out.push_back(
@@ -1662,11 +1703,58 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     });
 }
 
+namespace {
+// [75]: releases the one stopped chain or first unit `name` names (see resume()).
+ChainRefusal release_stopped(host::HostState &st, const std::string &name,
+                             const Decision &decision) {
+    std::vector<OpenChain *> chains;
+    for (auto &[root, oc] : st.chains)
+        if ((oc.conflict || oc.unavailable) && oc.stopped_attempt == name)
+            chains.push_back(&oc);
+    const auto receipts = read_work(st.writer, [&](const SqliteWorkSession &s) {
+        std::vector<core::ReceiptId> out;
+        for (const auto &arrival : st.ports.arrivals.pending(s)) {
+            if (!st.conflicted_receipts.contains(arrival.receipt.value))
+                continue;
+            const auto first = store::read_chain(s, {st.installation, arrival.root_ref});
+            if (first.root)
+                continue;
+            const auto stopped = stopped_first_unit(st, first);
+            if ((stopped && stopped->second == name) ||
+                (first.attempts.empty() && arrival.root_ref == name))
+                out.push_back(arrival.receipt);
+        }
+        return out;
+    });
+    if (!receipts)
+        return ChainRefusal::unavailable;
+    const auto found = chains.size() + receipts->size();
+    if (found == 0)
+        return ChainRefusal::not_offered;
+    if (found > 1)
+        return ChainRefusal::conflict;
+    if (!chains.empty()) {
+        chains.front()->conflict = false;
+        chains.front()->unavailable = false;
+        audit_decision(st, chains.front()->key, decision);
+    } else {
+        st.conflicted_receipts.erase(receipts->front().value);
+        audit_decision(st, std::nullopt, decision);
+    }
+    return ChainRefusal::none;
+}
+} // namespace
+
 // Resume (§6, C4, C28): an open attempt, named by its unit ref, gets closure kind 1 with the
 // decision ref; its chain reopens by keyed lookup and the work runs once as a fresh attempt, or
 // a first unit becomes VerifiedNew again. An attempt that is not open (already decided) is
 // not_offered, the duplicate guard. A unit ref that names open attempts in more than one chain
 // is a conflict: resume takes no chain key, so it never guesses.
+// [75] (1026.13 Q1026-HOLD): with no open attempt of that name, resume releases a chain or first
+// unit whose automatic attempts stopped, named as Recovery review lists it. Exactly one further
+// automatic attempt follows: a new attempt row; the earlier attempts keep their kind 0 closures,
+// and no row records the decision, so its audit is memory-only (I1026-AUD). The I1026-RB anchor
+// is kept, so that attempt rolled back holds the unit again.
 ChainRefusal RuleChainHost::resume(const std::string &attempt_unit, const Decision &decision) {
     auto &st = *state_;
     std::optional<store::StoredChain> after;
@@ -1692,6 +1780,8 @@ ChainRefusal RuleChainHost::resume(const std::string &attempt_unit, const Decisi
         after = store::read_chain(s, matches.front());
         return ChainRefusal::none;
     });
+    if (resumed == ChainRefusal::not_offered)
+        return release_stopped(st, attempt_unit, decision);
     if (resumed != ChainRefusal::none)
         return resumed;
     audit_decision(st, after->key, decision);

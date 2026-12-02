@@ -59,6 +59,9 @@ struct OpenChain {
     bool capacity = false;       // A 153B capacity rollback waits for capacity_reported (C18).
     bool unavailable = false;    // The core could not begin pending work: held until restart.
     std::string writer_rollback; // The anchor of the last writer-reported rollback, if any.
+    // [75]: what Recovery review names a stopped chain by (conflict or unavailable): the unit of
+    // the attempt that stopped it, or its anchor event when no attempt was written.
+    std::string stopped_attempt;
 };
 
 // The host's state. RuleChainHost::State derives from it, so free functions and the seam can
@@ -74,7 +77,7 @@ struct HostState {
     bool stopped = false;                           // outcome_unknown: no turn until restart.
     bool marker_hold = false;                       // §6 step 2: an uncleared restore marker.
     std::set<std::uint64_t> held_receipts;          // First units waiting for capacity (C18).
-    std::set<std::uint64_t> conflicted_receipts;    // First units refused by conflict (C8).
+    std::set<std::uint64_t> conflicted_receipts;    // First units whose automatic attempts stopped.
     std::set<std::uint64_t> writer_rolled_receipts; // First units the writer rolled back once.
     std::vector<Audit> audits;                      // I1026-AUD: conflict audits, memory only.
     std::vector<Notice> notices;                    // I1026-AUD: ceiling notices, memory only.
