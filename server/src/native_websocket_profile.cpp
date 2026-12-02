@@ -1484,6 +1484,8 @@ Result<Snapshot> Profile::inspect(const Connection &connection) const noexcept {
     return s;
 }
 Result<GlobalSnapshot> Profile::inspect_global() const noexcept {
+    if (observing) // §C0 (V1023-I4): no Profile call from inside an observer call.
+        return Unavailable{Failure::wrong_owner};
     std::lock_guard lock(state_->context->mutex);
     return state_->context->global;
 }
