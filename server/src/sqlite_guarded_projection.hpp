@@ -200,6 +200,9 @@ class Projection {
     // empty for a SELECT without FROM.
     SqlStatement select(const QString &tail, QList<QVariant> bindings = {}) const {
         const auto built = build();
+        // A conditional entry needs select_materialized, which defines its predicate
+        // column (C750I2c-3).
+        Q_ASSERT(built.predicate.isEmpty());
         const auto spaced = [](const QString &t) { return t.isEmpty() ? t : " " + t; };
         QStringList cells;
         for (qsizetype i = 0; i < built.cells.size(); ++i)
