@@ -170,7 +170,9 @@ struct HttpRequest {
     std::string method;
     std::string url;
     std::vector<std::pair<std::string, std::string>> headers;
-    std::string form_body; // secrets only here, erased after the call
+    // A secret or token is only here or in a header value (the validate request's Authorization);
+    // both are erased after the call (correction 8, R333I3-2).
+    std::string form_body;
     std::chrono::milliseconds deadline{10000};
     std::size_t max_body_bytes{65536};
     std::size_t max_header_bytes{16384};
