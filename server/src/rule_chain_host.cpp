@@ -807,7 +807,8 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     std::optional<chain::UnitResult> prepared;
     std::optional<core::RuleStagedPass> staged;
     std::optional<ChainRefusal> refused;
-    bool owner_fault = false; // An owner result no non-named action can have (C17).
+    bool owner_fault = false;    // An owner result no non-named action can have (C17).
+    bool groups_unknown = false; // The group owner cannot answer inside the unit (1026.12).
     const auto result = st.writer.run_idle_owner_work([&](const SqliteWorkContext &context)
                                                           -> QVariant {
         const auto s = context.begin();
@@ -895,8 +896,13 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                     refuse(ChainRefusal::history_unavailable);
                 const auto owned = st.ports.milestones.staged(s, unit_row->operation_scope,
                                                               unit_row->operation_ref);
-                if (!owned)
-                    refuse(ChainRefusal::unavailable); // The group owner cannot answer.
+                if (!owned) {
+                    // The group owner cannot answer: the chain is held, never a conflict
+                    // (1026.12, V1026b1-6). The unit rolls back with no other row.
+                    groups_unknown = true;
+                    s.rollback();
+                    return false;
+                }
                 const auto &staged_list = *owned;
                 for (std::uint32_t rank = 0; rank < staged_list.size(); ++rank) {
                     const auto &group = staged_list[rank];
@@ -1112,6 +1118,11 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         oc.conflict = true;
         st.audits.push_back({AuditKind::conflict, oc.key, unit_ref}); // I1026-AUD: memory only.
         turn.outcome = TurnOutcome::conflict;
+    } else if (groups_unknown) {
+        // T1026b1-14: held as an unavailable begin is, with its kind 0 closure and no I1026-RB
+        // retry; only a restart releases it.
+        oc.unavailable = true;
+        turn.outcome = TurnOutcome::held;
     } else {
         oc.capacity = capacity; // 153B: retried once after the owner reports capacity (C18).
         // A writer-reported rollback is retried automatically once; the same work rolled back
