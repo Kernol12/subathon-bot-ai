@@ -383,6 +383,16 @@ struct ChainCases {
         QCOMPARE(s.credit("RK"), 60000);
         QVERIFY(s.rows("RK").events.size() == 3 && s.rows("RK").units.size() == 1);
         QCOMPARE(s.rows("R").units.size(), std::size_t{1});
+        // Q1026-C25 (1026.15, ADR-0012 revised baseline): R's E1 runs exactly once, after the
+        // clearance; its pass units are counted by anchor, not R's unit total (E1's own child
+        // also passes, §6 step 3).
+        const auto r_e1 = s.event("R", 1);
+        const auto passes_of_e1 = [&] {
+            return count(s.rows("R").units, [&](const UnitRow &u) {
+                return u.purpose == UnitPurpose::event_pass && u.anchor == r_e1;
+            });
+        };
+        QCOMPARE(passes_of_e1(), std::size_t{0}); // no unit before the clearance
         QVERIFY(s.actions.dispatched.empty());
         const auto held = s.review();
         const auto rk = std::ranges::find_if(held, [&](auto &h) { return h.chain == s.key("RK"); });
@@ -396,7 +406,7 @@ struct ChainCases {
                 order.push_back(turn.anchor);
         QVERIFY(order.size() >= 2 && order.at(0) == s.event("RK", 1) &&
                 order.at(1) == s.event("RK", 2));
-        QCOMPARE(s.rows("R").units.size(), std::size_t{2});
+        QCOMPARE(passes_of_e1(), std::size_t{1}); // was: R's units.size() == 2 (1026.15)
         QCOMPARE(s.credit(s.event("RK", 1)), 7000);
         QCOMPARE(s.credit(s.event("RK", 2)), 7000);
         QCOMPARE(s.actions.dispatched.size(), std::size_t{1});
