@@ -55,7 +55,8 @@ class Api013Tests final : public QObject {
             r.start_auth();
             auto p = r.peer();
             const auto before = r.instance->inspect();
-            refused(r.begin(p), AuthFailure::unavailable, "Unknown budget refuses unavailable");
+            refused(r.begin(p), AuthFailure::unavailable,
+                    "Missing or unknown budget refuses unavailable");
             r.nothing_reserved(before, "No reservation without a trustworthy budget");
         });
     }
@@ -352,6 +353,7 @@ class Api013Tests final : public QObject {
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage at 1000");
             r.at(5999);
             r.wait([&] { return r.consumer->settled.size() == 1; }, "Stage settles");
+            require(read.has_value(), "The entered body called the facade");
             if (t == 6001)
                 (void)ok(std::move(*read), "Passed entry cutoff alone does not expire");
             else
@@ -455,6 +457,7 @@ class Api013Tests final : public QObject {
                     facts = std::get<CompleteLocalCredentialFacts>(ok(bound_read(e), "Read A"));
                     return std::optional{reply("env")};
                 }
+                require(facts.has_value(), "Storing read ran before the save stage");
                 const auto &c = facts->local.credential;
                 save = e.credentials().replace_bound_password_upgrade(
                     {"A", "q", c.revision_ref, c.encoded_verifier, c.encoded_verifier}, "N",
@@ -471,6 +474,7 @@ class Api013Tests final : public QObject {
             };
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Storing read");
             r.wait([&] { return r.consumer->completions == 1; }, "Storing read completes");
+            require(facts.has_value(), "Storing read returned A's facts");
             r.change(p, {hex_sql("UPDATE subathon_local_credentials SET revision_ref=X'4d' "
                                  "WHERE account_ref=X'41'")});
             (void)ok(q.try_stage(StageKind::save_upgrade, payload("b")), "Save stage");

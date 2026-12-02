@@ -149,17 +149,30 @@ struct AuthRig : Rig {
             s.commit();
             return 1;
         };
-        bool committed = false;
-        dispatch->completion = [&committed](host::CommandHandle &h, const SqliteWorkResult &w) {
-            committed = w.transaction == TransactionOutcome::committed &&
-                        w.error == WorkError::none && w.value.has_value();
+        // Owned result state: a late completion after an early exit writes here, never
+        // into this frame. The guard clears both hooks on every exit.
+        const auto committed = std::make_shared<bool>(false);
+        dispatch->completion = [committed](host::CommandHandle &h, const SqliteWorkResult &w) {
+            *committed = w.transaction == TransactionOutcome::committed &&
+                         w.error == WorkError::none && w.value.has_value();
             success(h.finish(), "Change command ends");
         };
+        struct Clear {
+            Dispatcher &d;
+            ~Clear() {
+                d.completion = {};
+                d.body = {};
+            }
+        } clear{*dispatch};
         const auto n = dispatch->completions + 1;
         success(submit(p, "S"), "Ordinary change command");
-        wait([&] { return dispatch->completions >= n; }, "Ordinary change completes");
-        dispatch->completion = {};
-        require(committed, "Ordinary change committed its SQL");
+        wait(
+            [&] {
+                dispatch->failures.check(); // ordinary command assertions surface here
+                return dispatch->completions >= n;
+            },
+            "Ordinary change completes");
+        require(*committed, "Ordinary change committed its SQL");
     }
     // Nothing of an auth request is reserved (R:205-209).
     void nothing_reserved(const host::Inspection &before, const char *where) {
