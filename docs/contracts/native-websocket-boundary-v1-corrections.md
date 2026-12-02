@@ -1,6 +1,6 @@
 # Native WebSocket boundary v1: corrections for the host cutoff D
 
-#1023 (N1 and seams N-a…N-d), contract revision r3 (fix round 2), base main
+#1023 (N1 and seams N-a…N-d), contract revision r4 (Codex verification fix round 1), base main
 `004e76aaf105f96ffd9681dee9595034fd434d50`. Continues the
 [native profile](native-websocket-profile-v1.md) and the
 [native boundary](native-websocket-boundary-v1.md); where a sentence there points
@@ -76,6 +76,7 @@ from one elapsed sample, calls `before_handoff` once, and carries out the decisi
 before any handoff or expiry teardown of that check. The host returns `write`
 before D. The **cutoff point** is the first write check at which the host returns
 something other than `write`; native behaviour changes only from that point on.
+A forced close that `try_admit` recorded never bypasses a write check (§C3).
 
 At the cutoff point and after it:
 
@@ -149,16 +150,23 @@ reservation and copy into native output. It differs in four ways:
 - it never hands bytes to the kernel, never requests a write and never enters the
   write path;
 - it never calls `forceClose` or arms a timer or callback; a refusal that
-  `try_send` would follow with a forced close is recorded instead, and the next
-  `request_write` or native IO turn of that connection carries it out;
+  `try_send` would follow with a forced close is recorded instead, and is handled
+  by the next `request_write` or native IO turn of that connection as below;
 - every lock it takes is held only for bounded work with no system call, callback
   or wait on another connection's IO;
 - `ws_bytes_handed` is unchanged by it (§C7).
 
-`request_write` runs on the IO loop after the caller's section is released. It
-first carries out a recorded forced close, if any; otherwise it runs one write check
-(§C1) at once, whether or not the socket is writable, and then requests the write.
-The write path always makes its own check; it never runs inside an admission step.
+`request_write` runs on the IO loop after the caller's section is released. It, and
+any native IO turn that would carry out a recorded forced close, first runs one
+write check (§C1) at once, whether or not the socket is writable. On `write`, a
+recorded forced close is then carried out, or, with none recorded, the write is
+requested (as today; with no observer the decision is always `write`, §C0).
+Any other decision governs instead and the recorded close is not carried out
+separately: `abort` → §C2; `close_only` → §C1 items 1–4; `teardown` → §C1 item 6.
+When the recorded close's cause makes `close_permitted` false (Close deadline
+reached, elapsed source unavailable or regressing, transport failed), `close_only`
+aborts (§C1 item 4, §C6). The write path always makes its own check; it never runs
+inside an admission step.
 
 `try_send` is unchanged: it behaves as `try_admit` followed by `request_write`.
 
@@ -254,8 +262,8 @@ point; frames are server frames (unmasked). 4401 is `0x1131`.
 | --- | --- | --- | --- |
 | E1 | D passed; `82 03 01 02 03` admitted, none handed; no Close requested; cause Close 4401 | `close_only`, body 4401 | wire `88 02 11 31` only; `application_output` 0; `ws_bytes_handed` +4 |
 | E2 | as E1, but our Close (no status) requested before D, unsent | `close_only` | wire `88 00` only; no second Close |
-| E3 | D passed; a 10-byte application frame, 4 bytes handed | `abort` | peer observes a reset (`ECONNRESET`); never the complete frame, no Close; any bytes it reads are at most a prefix of those 4 |
-| E4 | D passed; peer echo `88 02 03 e8` latched, 2 bytes handed | `abort` | peer observes a reset; never the complete echo; any bytes it reads are at most a prefix of `88 02` |
+| E3 | D passed; live transport; setting `SO_LINGER` on the retained descriptor succeeds; a 10-byte application frame, 4 bytes handed | `abort` | peer observes a reset (`ECONNRESET`); never the complete frame, no Close; any bytes it reads are at most a prefix of those 4 |
+| E4 | D passed; live transport; setting `SO_LINGER` on the retained descriptor succeeds; peer echo `88 02 03 e8` latched, 2 bytes handed | `abort` | peer observes a reset; never the complete echo; any bytes it reads are at most a prefix of `88 02` |
 | E5 | after E1, peer sends a valid Ping | none | no Pong; Close deadline unchanged |
 | E6 | after E1, the Close fully handed off; check at a later `request_write` | `teardown` | no further frame; TCP closes after peer Close and drain, or at the Close deadline; never a reset |
 | E7 | Close requested, none of it handed; at one write check both D and the Close deadline are reached | `abort` | no Close handed; reset |
@@ -267,3 +275,8 @@ point; frames are server frames (unmasked). 4401 is `0x1131`.
 | E13 | peer Close with a one-byte body, or code 1005, or invalid UTF-8 reason | — | no notification; profile §2 protocol failure (1002 or 1007) |
 | E14 | no observer attached; D concept absent | — | every check behaves as `write`; today's wire, except §C5 admission |
 | E15 | after E1's cutoff, 1 of the 4 Close bytes handed; the Close deadline is reached (or the source fails), observed at the next write check or deadline wake (timer tick or `recheck_deadlines`) | `close_only` from the host | no further Close byte; abort (§C2); reset |
+| E16 | D passed; a 10-byte application frame, 4 bytes handed; a `try_admit` refusal has recorded an expiry-driven forced close; the next `request_write` is the first check at or after D | `abort` | `SO_LINGER {1,0}` then `forceClose` (§C2); peer observes a reset; never a `forceClose` without the linger setup |
+| E17 | after E1's cutoff, the first attempt is a zero-byte refusal; at the next writability 2 of the 4 Close bytes are handed, at the next the remaining 2; Close permitted throughout | `close_only`, then `teardown` | wire `88 02 11 31` exactly once; `ws_bytes_handed` +4; then teardown (E6); never a reset |
+
+When the `SO_LINGER` setup fails or no descriptor is retained, §C2 records an
+incomplete close and no peer reset is guaranteed.
