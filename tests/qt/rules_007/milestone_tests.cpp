@@ -434,8 +434,7 @@ class RulesChainState : public QObject {
         const auto held = s.review();
         QVERIFY(held.size() == 1 &&
                 held.at(0).offers == std::vector{Offer::apply_reset_cancellation});
-        QVERIFY(s.host->resume(held.at(0).attempt_unit, operator_decision) ==
-                ChainRefusal::not_offered);
+        QVERIFY(s.host->resume(held.at(0), operator_decision) == ChainRefusal::not_offered);
         // The decision writes the closure, the cancellation unit's attempt, the unit and
         // _cancellations in one transaction (§6 reset transaction; review T776-14). The ack of
         // the first COMMIT that writes any of those rows is lost (an audit-only transaction is

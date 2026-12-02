@@ -87,7 +87,7 @@ struct ChainCases {
             QVERIFY(held.at(0).reason == HoldReason::open_attempt &&
                     held.at(0).offers == (std::vector{Offer::resume, Offer::end_chain}));
             if (resume) {
-                CHAIN_OK(s.host->resume(held.at(0).attempt_unit, operator_decision));
+                CHAIN_OK(s.host->resume(held.at(0), operator_decision));
                 s.run();
                 QCOMPARE(s.credit(e1), 5);
                 QVERIFY(decided(s.rows("R"), held.at(0).attempt_unit, ClosureKind::resumed));
@@ -445,10 +445,11 @@ struct ChainCases {
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
         QVERIFY(!s.review().empty());
-        const auto attempt = s.review().at(0).attempt_unit;
-        CHAIN_OK(s.host->resume(attempt, operator_decision));
+        const auto item = s.review().at(0); // [79]: resume names the held item
+        const auto attempt = item.attempt_unit;
+        CHAIN_OK(s.host->resume(item, operator_decision));
         s.run();
-        const auto again = s.host->resume(attempt, operator_decision); // the duplicate guard
+        const auto again = s.host->resume(item, operator_decision); // the duplicate guard
         QVERIFY(again != ChainRefusal::none && again != ChainRefusal::not_implemented);
         s.run();
         const auto r = s.rows("R");
@@ -1716,7 +1717,7 @@ void ChainCases::c1026yResumeReleasesOneAttemptAfterRollbacks() {
     const auto other = s.run();
     QVERIFY(other.size() == 1 && other.at(0).outcome == TurnOutcome::committed &&
             other.at(0).chain == s.key("R2"));
-    CHAIN_OK(s.host->resume(item->attempt_unit, operator_decision));
+    CHAIN_OK(s.host->resume(*item, operator_decision));
     CHAIN_OK(s.fail_next_unit());
     const auto once = s.run();
     QVERIFY(once.size() == 1 && once.at(0).outcome == TurnOutcome::rolled_back &&
@@ -1726,7 +1727,7 @@ void ChainCases::c1026yResumeReleasesOneAttemptAfterRollbacks() {
     item = held_chain(held, s.key("R1"));
     QVERIFY(item && item->reason == HoldReason::automatic_attempts_stopped);
     const Decision second{"decision-2", "operator-2"};
-    CHAIN_OK(s.host->resume(item->attempt_unit, second));
+    CHAIN_OK(s.host->resume(*item, second));
     const auto passed = s.run();
     QVERIFY(passed.size() == 1 && passed.at(0).outcome == TurnOutcome::committed &&
             passed.at(0).anchor == e1);
@@ -1754,7 +1755,7 @@ void ChainCases::c1026ybConflictHoldIsListedAndReleasedOnce() {
     const auto *item = held_chain(held, s.key("R"));
     QVERIFY(item && item->reason == HoldReason::automatic_attempts_stopped &&
             item->offers == (std::vector{Offer::resume, Offer::end_chain}));
-    CHAIN_OK(s.host->resume(item->attempt_unit, operator_decision));
+    CHAIN_OK(s.host->resume(*item, operator_decision));
     const auto turns = s.run();
     QVERIFY(!turns.empty() && turns.at(0).outcome == TurnOutcome::committed &&
             turns.at(0).anchor == e1);
