@@ -1032,7 +1032,12 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                 chain::finish_unit(std::move(unit), staged, core::RuleCompletion::committed);
             const auto *publication = std::get_if<chain::Publication>(&outcome);
             if (!publication) {
-                st.stopped = true; // A latch after an acknowledged commit: no turn until restart.
+                // A latch after an acknowledged commit. §5 step 4 would call reconcile_unit, but
+                // this is unreachable while prepare_unit returns what finish_unit(committed)
+                // returns for the same unit and pass (core rule_chain.cpp, prepare_unit), which
+                // decided this commit; the host fails closed instead: no turn until a restart,
+                // which re-reads the committed rows (R1026b1-10).
+                st.stopped = true;
                 return turn;
             }
             oc.pending = oc.pending + std::uint32_t(publication->children.size()) -
