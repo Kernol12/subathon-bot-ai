@@ -100,6 +100,13 @@ if(TARGET Sodium::Sodium)
     target_include_directories(subathon_credential_record PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_credential_record PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_credential_record)
+
+    # TWITCH-001 (#333): guarded secret bytes and the TWA1 codec; no Qt, SQL or network code.
+    add_library(subathon_twitch_authorization STATIC EXCLUDE_FROM_ALL
+        src/twitch_secret_bytes.cpp src/twitch_authorization_records.cpp)
+    target_include_directories(subathon_twitch_authorization PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_twitch_authorization PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
+    subathon_target_options(subathon_twitch_authorization)
 endif()
 
 if(TARGET Qt6::Core AND TARGET Qt6::Sql)
@@ -137,6 +144,14 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
         target_link_libraries(subathon_credential_storage PUBLIC
             subathon_credential_record subathon_sqlite_writer PRIVATE Sodium::Sodium)
         subathon_target_options(subathon_credential_storage)
+    endif()
+
+    # TWITCH-001 (#333): the #270-backed GrantStore side; I1 holds the writer-outcome mapping.
+    if(TARGET subathon_twitch_authorization)
+        add_library(subathon_twitch_grant_store STATIC EXCLUDE_FROM_ALL src/twitch_store_outcome.cpp)
+        target_link_libraries(subathon_twitch_grant_store PUBLIC
+            subathon_twitch_authorization subathon_sqlite_writer)
+        subathon_target_options(subathon_twitch_grant_store)
     endif()
 
     if(TARGET subathon_credential_storage AND TARGET subathon_rate_snapshots)

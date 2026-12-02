@@ -1,37 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TWITCH-001 tests stage only: fail-closed definitions for the declarations, linked into the
-// twitch_001 test targets and never into a production target. Nothing here implements a
-// specified behaviour, so every intended-red row fails at its own assertion, not at compile,
-// link or abort. The implementation stage deletes this file.
+// TWITCH-001 implementation stage, test-only: fail-closed definitions for the members not yet
+// implemented, linked into the twitch_001 test targets and never into a production target.
+// Nothing here implements a specified behaviour, so every remaining intended-red row fails at
+// its own assertion, not at compile, link or abort. SecretBytes, the TWA1 codec and the
+// writer-outcome mapping are production code since I1 (subathon_twitch_authorization and
+// subathon_twitch_grant_store); I5 deletes this file (advisor 333.39 Q11).
 // - Authorization refuses every call with Refusal::invalid_input (no example row expects it),
 //   never leases, calls no port and reports nothing as known.
-// - The codec refuses every value and encodes nothing.
-// - The writer-outcome seam answers `committed` with records: a fail-closed writer_terminal
-//   would satisfy the terminal rows without an implementation.
-// - SecretBytes has a minimal working (unguarded) store so the fakes can hold values; no row
-//   tests its memory protection.
-#include <subathon/server/detail/twitch_store_outcome.hpp>
-#include <subathon/server/twitch_authorization_records.hpp>
-#include <vector>
+#include <subathon/server/twitch_authorization.hpp>
 
 namespace subathon::server::twitch {
-struct SecretBytes::Storage {
-    std::vector<unsigned char> bytes;
-};
-SecretBytes::SecretBytes() noexcept = default;
-SecretBytes SecretBytes::copy_of(std::span<const unsigned char> bytes) {
-    SecretBytes out;
-    out.storage_ = std::make_unique<Storage>(Storage{{bytes.begin(), bytes.end()}});
-    return out;
-}
-SecretBytes::~SecretBytes() = default;
-SecretBytes::SecretBytes(SecretBytes &&) noexcept = default;
-SecretBytes &SecretBytes::operator=(SecretBytes &&) noexcept = default;
-std::span<const unsigned char> SecretBytes::bytes() const noexcept {
-    return storage_ ? std::span<const unsigned char>(storage_->bytes)
-                    : std::span<const unsigned char>{};
-}
-
 struct Authorization::State {};
 Authorization::Authorization(HttpPort &, Clock &, StateSource &, GrantStore &, AuthorityPort &,
                              GrantObserver &, AuditPort &)
@@ -69,17 +47,4 @@ GrantHealth Authorization::health(GrantRole role) const {
     return out;
 }
 ConnectorReport Authorization::report(GrantRole) const { return {}; }
-
-DecodedRecord decode_record(Slot, std::span<const unsigned char>) { return RecordUnreadable{}; }
-SecretBytes encode_record(const ApplicationRecord &) { return {}; }
-SecretBytes encode_record(const GrantRecord &) { return {}; }
-
-namespace detail {
-StoreOutcome classify_completion(const SqliteWorkResult &, UnitLogical) noexcept {
-    return {StageResult::committed, std::nullopt, false};
-}
-StoreOutcome classify_admission_refusal(StorageError) noexcept {
-    return {StageResult::committed, std::nullopt, false};
-}
-} // namespace detail
 } // namespace subathon::server::twitch

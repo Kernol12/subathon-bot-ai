@@ -21,6 +21,7 @@ struct StoreOutcome {
 
 [[nodiscard]] StoreOutcome classify_completion(const SqliteWorkResult &completion,
                                                UnitLogical logical) noexcept;
-// An admission refusal, where the writer runs no completion (shutting_down).
+// An admission refusal, where the writer runs no completion: C333-ADM and C333-FENCE (busy as
+// queue_full; every unnamed value writer_terminal).
 [[nodiscard]] StoreOutcome classify_admission_refusal(StorageError refusal) noexcept;
 } // namespace subathon::server::twitch::detail
