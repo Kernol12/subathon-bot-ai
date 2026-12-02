@@ -719,6 +719,10 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             finish();
     }
     void closed() noexcept override {
+        // Owner-thread check first (V1023-I6). The SDK retires the socket on the owner loop;
+        // any other thread touches nothing here.
+        if (std::this_thread::get_id() != thread)
+            return;
         retained_fd = -1;
         transport_gone = true;
         // Reading I1023-R4: the SDK can retire the socket without a profile read (a reset
