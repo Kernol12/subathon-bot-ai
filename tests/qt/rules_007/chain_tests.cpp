@@ -450,6 +450,7 @@ struct ChainCases {
     }
     void c36BoundedInternalReceiptIdentity();
     void c63OperationScopeAndKeysFollowTheContract();
+    void a776StartRecoversTerminalChainAndClearedMarker();
 };
 } // namespace
 
@@ -700,7 +701,85 @@ class RulesChainState : public QObject, ChainCases {
     void c63OperationScopeAndKeysFollowTheContract() {
         guard(&ChainCases::c63OperationScopeAndKeysFollowTheContract);
     }
+    void a776StartRecoversTerminalChainAndClearedMarker() {
+        guard(&ChainCases::a776StartRecoversTerminalChainAndClearedMarker);
+    }
 };
+} // namespace
+
+// 776.93 / a776 revised baseline (I1026-A776, ADR-0012): part (a)'s row
+// a776StartRefusesExistingChainUntilPartB (upgrade_tests.cpp) pinned the interim `unavailable`
+// for a present chain; from part (b) on, startup recovers it (§6 steps 2-3, [66]). The seed is
+// a776's chain, plus a restore marker with its clearance (N776B-1). It is terminal under §6
+// step 3 from its rows alone: the ordinal-0 event R0 has its pass, unit U0 (purpose 0, anchor
+// R0); U0's attempt is closed by that unit row; and U0 staged no group, so no occurrence row is
+// owed. No `_ends` row is needed. The marker has a clearance, so step 2 holds nothing. The
+// configuration, capture and pass documents are opaque bytes: this row asserts nothing about
+// selecting or loading such a chain (C5 covers an unreadable history, c5 above).
+namespace {
+QByteArray bytes(const char *text) { return QByteArray(text); }
+void ChainCases::a776StartRecoversTerminalChainAndClearedMarker() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.host.reset();
+    const auto seeded = qt_test_support::run_work(
+        *s.writer,
+        [](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            const auto receipt =
+                session.execute({"SELECT receipt_id FROM subathon_receipts", {}}).at(0).at(0);
+            const auto I = bytes("I"), R = bytes("R0"), U = bytes("U0");
+            for (const auto &insert : std::vector<SqlStatement>{
+                     {"INSERT INTO subathon_rule_chain_configurations VALUES(?,?,?)",
+                      {I, bytes("cfg-seed"), bytes("C")}},
+                     {"INSERT INTO subathon_rule_chain_captures VALUES(?,?,?,?,?)",
+                      {I, R, bytes("cap-0"), bytes("cfg-seed"), bytes("P")}},
+                     {"INSERT INTO subathon_rule_chain_attempts(installation_ref,root_ref,"
+                      "unit_ref,purpose,anchor_ref,receipt_id,normalized_occurrence_ref) "
+                      "VALUES(?,?,?,0,?,?,?)",
+                      {I, R, U, R, receipt, bytes("norm-R0")}},
+                     {"INSERT INTO subathon_rule_chain_units(installation_ref,root_ref,unit_ref,"
+                      "sequence,purpose,anchor_ref,receipt_id,operation_scope,operation_ref,"
+                      "pass_format,pass_document) VALUES(?,?,?,0,0,?,?,?,?,0,?)",
+                      {I, R, U, R, receipt, bytes(seed::operation_scope),
+                       bytes(seed::operation_ref), bytes("D")}},
+                     {"INSERT INTO subathon_rule_chain_events(installation_ref,root_ref,"
+                      "event_ref,ordinal,depth,capture_ref,unit_ref,receipt_id) "
+                      "VALUES(?,?,?,0,0,?,?,?)",
+                      {I, R, R, bytes("cap-0"), U, receipt}},
+                     {"INSERT INTO subathon_rule_chain_roots VALUES(?,?,?,?,32,256,1,1,1,?)",
+                      {I, R, bytes("norm-R0"), bytes("adm-R0"), U}},
+                     {"INSERT INTO subathon_restore_markers VALUES(?)", {bytes("marker-0")}},
+                     {"INSERT INTO subathon_rule_chain_clearances VALUES(?,?)",
+                      {bytes("marker-0"), bytes("decision-0")}}})
+                (void)session.execute(insert);
+            session.commit();
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(seeded.transaction == TransactionOutcome::committed && seeded.error == WorkError::none);
+    const auto counts = [&s] {
+        std::vector<qint64> out;
+        for (const auto *table : {"roots", "events", "attempts", "closures", "units", "occurrences",
+                                  "cutoffs", "configurations", "captures", "ends", "cancellations",
+                                  "replays", "reearnings", "clearances"})
+            out.push_back(
+                s.scalar(QString("SELECT count(*) FROM subathon_rule_chain_%1").arg(table)));
+        out.push_back(s.scalar("SELECT count(*) FROM subathon_restore_markers"));
+        out.push_back(s.scalar("SELECT count(*) FROM subathon_receipts"));
+        out.push_back(s.scalar("SELECT count(*) FROM subathon_app_operations"));
+        return out;
+    };
+    const auto before = counts();
+    QCOMPARE(before.front(), qint64(1));
+    QCOMPARE(before.at(13), qint64(1)); // the clearance
+    CHAIN_OK(s.restart());
+    QVERIFY(s.host->open_chains().empty()); // terminal: not opened (§6 step 3)
+    QVERIFY(s.host->review().empty());      // cleared marker: nothing held (step 2)
+    QVERIFY(s.run().empty());               // no runnable work
+    s.host.reset();
+    QVERIFY(counts() == before);
+}
 } // namespace
 
 QTEST_GUILESS_MAIN(RulesChainState)
