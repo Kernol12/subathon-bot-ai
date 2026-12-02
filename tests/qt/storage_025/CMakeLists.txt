@@ -26,3 +26,9 @@ storage_025_suite(server_storage_025_milestone storage-025-milestone milestone_t
 storage_025_suite(server_storage_025_financial storage-025-financial financial_tests.cpp
     LIBRARIES subathon_sqlite_financial_refunds subathon_contribution_review
         subathon_reference_intake LABELS intentional-red)
+# PR2b: interruption replacement evidence (K5-K8) on the STORAGE-027 populated store.
+storage_025_suite(server_storage_025_interruption storage-025-interruption interruption_tests.cpp
+    LIBRARIES subathon_contribution_review subathon_sqlite_reference_authority
+        subathon_sqlite_milestone_target_edits subathon_sqlite_modifier_activations
+        subathon_refund_entitlement subathon_sqlite_account_sessions
+    LABELS intentional-red)
