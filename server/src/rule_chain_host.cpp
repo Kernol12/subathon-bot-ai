@@ -1829,7 +1829,9 @@ std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession 
         return HeldItem{
             key,          std::nullopt,      HoldReason::restore_marker, {}, {}, std::move(pending),
             std::nullopt, ChainRefusal::none};
-    if (!staged_groups(st.ports.milestones, s, stored)) // [84]: only while staged() is the cause.
+    // [84] (V1026b2-11, 1026.27): only while staged() is the cause, so it is asked only when it
+    // alone decides terminality (§6 step 3): a pending event already makes the chain non-terminal.
+    if (pending.empty() && !staged_groups(st.ports.milestones, s, stored))
         return HeldItem{key,
                         std::nullopt,
                         HoldReason::groups_unavailable,
