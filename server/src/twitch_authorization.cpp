@@ -949,9 +949,9 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
          change ? std::optional(s.application_bytes->bytes()) : std::nullopt}};
     std::vector<SlotWrite> writes{{Slot::application, encoded.bytes()}};
     std::array<std::optional<SecretBytes>, 2> grant_writes;
-    if (change)
+    if (change) {
+        // Every write is built before any grant ends, so a refusal here ends nothing (R333I4-4).
         for (const auto role : roles) {
-            s.leave(role);
             auto &g = s.grant(role);
             guards.push_back({slot_of(role), g.stored ? std::optional(g.stored->bytes())
                                                       : std::nullopt});
@@ -963,6 +963,9 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
             grant_writes[index_of(role)] = std::move(unit->write);
             writes.push_back({slot_of(role), grant_writes[index_of(role)]->bytes()});
         }
+        for (const auto role : roles)
+            s.leave(role);
+    }
     const auto outcome = s.stage(guards, writes,
                                  UnitAuthority{binding, Operation::configure_application,
                                                std::nullopt, true});
