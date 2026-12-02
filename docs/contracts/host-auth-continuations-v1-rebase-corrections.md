@@ -44,9 +44,8 @@ checks" includes this record).
 **Note on the matching read.** Ruling 600.5 names items 1 and 3. Item 2 is r3's existing
 case (R:86, "a matching `read_bound_local_credential`"), which 600.5 does not mention.
 It is equally fail-closed: the host compared fresh facts in the same transaction. It is
-kept here pending explicit confirmation, because without it a login with no upgrade could
-finish only in its storing stage, before verification. If the advisor removes it, item 2
-is deleted and nothing else in this file changes.
+kept, as advisor ruling 600.6 confirms: without it a login with no upgrade could finish
+only in its storing stage, before verification.
 
 **Old** (R:143–144): "(a) Q's next stage calls `replace_bound_password_upgrade` with
 `expected` from its E read. The host check passes (E equals stored); storage returns
