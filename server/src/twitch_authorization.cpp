@@ -22,6 +22,7 @@
 #include <map>
 #include <sodium.h>
 #include <subathon/server/twitch_authorization_records.hpp>
+#include <utility>
 
 namespace subathon::server::twitch {
 namespace {
@@ -197,9 +198,11 @@ struct Authorization::State {
     GrantObserver &observer;
     AuditPort &audit;
 
-    // Storage view. `loaded` is false until a load of every slot succeeds, and again after a failed
-    // reconcile; store-unavailable lasts until restart (state §3).
+    // Storage view. `loaded` is false until a load of every slot succeeds; `unread` holds the slots
+    // whose reconcile reload failed, retried by maintain() (R333I4-2); store-unavailable lasts
+    // until restart (state §3).
     bool loaded = false;
+    std::vector<Slot> unread;
     bool store_unavailable = false;
     // unknown until a clean committed load has read the application slot (C333-UNLOADED).
     ApplicationState application = ApplicationState::unknown;
@@ -288,9 +291,11 @@ struct Authorization::State {
     [[nodiscard]] bool held() const {
         return std::ranges::any_of(grants, [](const Grant &g) { return g.unit && g.unit->held; });
     }
+    // Every slot read cleanly and the store available.
+    [[nodiscard]] bool settled() const { return loaded && unread.empty() && !store_unavailable; }
     // Single-flow admission (state §4): calls are synchronous, so no other flow is in flight; a
-    // held service unit, a missing clean load or store-unavailable refuse.
-    [[nodiscard]] bool admitted() const { return loaded && !store_unavailable && !held(); }
+    // held service unit, a slot not read cleanly or store-unavailable refuse.
+    [[nodiscard]] bool admitted() const { return settled() && !held(); }
     [[nodiscard]] bool sent(GrantRole role, std::uint64_t generation) const {
         return std::ranges::find(refreshed[index_of(role)], generation) !=
                refreshed[index_of(role)].end();
@@ -487,7 +492,8 @@ struct Authorization::State {
 
     // §3 reconciliation after `stale`: reload the guarded slots and classify each postimage. A
     // leasable grant whose bytes did not change is not affected. load_failed leaves the affected
-    // roles uncertain (ended if leasable, R333I3-7) and maintain() repeats the whole load.
+    // roles uncertain (ended if leasable, R333I3-7), and maintain() retries those slots only
+    // (R333I4-2), so a role outside the unit is not touched.
     void reconcile(std::span<const Slot> slots) {
         auto result = load(slots);
         if (const auto *failure = std::get_if<LoadFailure>(&result)) {
@@ -501,7 +507,9 @@ struct Authorization::State {
                 grant(role) = Grant{};
                 grant(role).state = GrantState::uncertain;
             }
-            loaded = false;
+            for (const auto slot : slots)
+                if (std::ranges::find(unread, slot) == unread.end())
+                    unread.push_back(slot);
             if (*failure != LoadFailure::load_failed)
                 enter_store_unavailable();
             return;
@@ -1247,19 +1255,24 @@ void Authorization::start() { state_->load_all(); }
 
 void Authorization::maintain() {
     auto &s = *state_;
-    // Repeats the load of every slot after a start-up load or a reconcile that was load_failed;
-    // then one flow per role (§5 l.209) and one token cleanup. I5: the hourly validation, the
-    // margin refresh and the expiry cutoff.
+    // Repeats a start-up load that was load_failed, or the reload of the slots whose reconcile
+    // failed; then one flow per role (§5 l.209) and one token cleanup. I5: the hourly validation,
+    // the margin refresh and the expiry cutoff.
     if (s.store_unavailable)
         return;
     if (!s.loaded) {
         s.load_all();
         return;
     }
+    if (!s.unread.empty()) {
+        const auto slots = std::exchange(s.unread, {});
+        s.reconcile(slots);
+        return;
+    }
     for (const auto role : roles)
-        if (s.loaded && !s.store_unavailable)
+        if (s.settled())
             s.turn(role);
-    if (s.loaded && !s.store_unavailable)
+    if (s.settled())
         s.cleanup_flow();
 }
 
