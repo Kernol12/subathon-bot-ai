@@ -405,7 +405,8 @@ class TwitchSetup : public QObject {
     // C333-UNREAD (1)-(2) (advisor 333.39): an application slot that fails #270 loading, or that
     // #270 reads but TWA1 decoding refuses (records V7: V1 plus one trailing byte), is unreadable:
     // guidance `unreadable` with the store available, installation `unknown`, and submit and
-    // begin refuse credential_unreadable before any I/O. The record is preserved.
+    // begin refuse credential_unreadable before any I/O: no HTTP request, no unit and no store
+    // read (V1102-1). The record is preserved.
     void UNR01_unreadable_application_data() {
         QTest::addColumn<bool>("decode_refused");
         QTest::newRow("load_error") << false;
@@ -427,10 +428,12 @@ class TwitchSetup : public QObject {
         QCOMPARE(h.auth->report(GrantRole::broadcaster).installation,
                  subathon::server::ConnectorInstallation::unknown);
         script_probe(h);
+        const int loads = h.store.loads; // the startup load stays outside (V1102-1)
         QVERIFY(refused_with(submit(h), Refusal::credential_unreadable));
         QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
                                                          AuthorizationIntent::link, context()),
                              Refusal::credential_unreadable));
+        QCOMPARE(h.store.loads, loads);
         QCOMPARE(h.http.seen.size(), 0u);
         QCOMPARE(h.store.staged.size(), 0u);
         QCOMPARE(h.store.values.at(Slot::application), stored);
