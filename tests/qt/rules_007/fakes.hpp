@@ -398,7 +398,9 @@ class FakeMilestones final : public MilestonePort {
     bool staged_unavailable = false; // A row may script an owner that cannot answer staged().
     // 1026.12 (Q1026-GRP): the groups are staged under the source unit's own operation, as the
     // group owner does (§3.1), so staged() reads them back by that operation. The unit's row and
-    // operation exist in the unit's session when the host stages.
+    // operation exist in the unit's session when the host stages. A direct fixture call with no
+    // chain unit (successor_fixture_tests' seed-group row, 776.64) stages under the seed origin
+    // operation, as before 1026.12.
     std::vector<StagedGroup> stage(const SqliteWorkSession &s,
                                    const chain::EventBinding &source) override {
         const auto found = plan.find(source.event);
@@ -410,9 +412,11 @@ class FakeMilestones final : public MilestonePort {
              {QByteArray::fromStdString(source.chain.installation),
               QByteArray::fromStdString(source.chain.root),
               QByteArray::fromStdString(source.event)}});
-        require(unit.size() == 1, "The source unit and its operation exist when groups stage");
         for (const auto &g : found->second) {
-            seed::group(s, g, unit.at(0).at(0).toByteArray(), unit.at(0).at(1).toByteArray());
+            if (unit.isEmpty())
+                seed::group(s, g);
+            else
+                seed::group(s, g, unit.at(0).at(0).toByteArray(), unit.at(0).at(1).toByteArray());
             (void)s.execute({"INSERT INTO rules007_groups VALUES(?,?,?,0)",
                              {QByteArray::fromStdString(source.event),
                               QByteArray::fromStdString(g.occurrence_ref), qint64(g.queue_order)}});
