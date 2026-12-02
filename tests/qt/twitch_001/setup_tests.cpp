@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001: guidance, setup and the authorize URL (PR #960 ex. 1-7 with reading R333-P3, and the
-// C333-REG, C333-CB, C333-STAGE, C333-STATE, C333-WB, C333-ADM, C333-UNREAD and C333-DUP rows;
-// state §§3-4, §7; PR §3-§4). Intended red until the implementation.
+// C333-REG, C333-CB, C333-STAGE, C333-STATE, C333-WB, C333-ADM, C333-UNREAD, C333-DUP and
+// C333-UNLOADED rows; state §§3-4, §7; PR §3-§4). Since I3 the suite passes; new rows are red until
+// their fix.
 #include "fixture.hpp"
 #include <QByteArray>
 
@@ -452,6 +453,42 @@ class TwitchSetup : public QObject {
         QCOMPARE(h.http.count(Endpoint::token), 1);
         QCOMPARE(h.http.count(Endpoint::validate), 0);
         QCOMPARE(h.store.staged.size(), 0u);
+        QCOMPARE(h.audit.facts.size(), 0u);
+    }
+
+    // C333-UNLOADED (advisor 333.42): a validated application is stored, but the start-up load
+    // fails, so no clean committed load has read the slot. Guidance is `unknown`, with the store
+    // available after load_failed (retried) and unavailable after writer_terminal (§3); the
+    // installation projects `unknown`; submit and begin refuse store_failed after the pre-check
+    // and before any I/O (no HTTP request, no unit, no store read), never application_missing.
+    void UNL01_unloaded_application_data() {
+        QTest::addColumn<bool>("terminal");
+        QTest::newRow("load_failed") << false;
+        QTest::newRow("writer_terminal") << true;
+    }
+    void UNL01_unloaded_application() {
+        QFETCH(bool, terminal);
+        Harness h;
+        h.stored_application();
+        h.store.load_hook = [terminal]() -> std::optional<LoadFailure> {
+            return terminal ? LoadFailure::writer_terminal : LoadFailure::load_failed;
+        };
+        h.auth->start();
+        const auto g = h.auth->guidance(context());
+        QCOMPARE(g.state, ApplicationState::unknown);
+        QCOMPARE(g.store_available, !terminal);
+        QCOMPARE(h.auth->report(GrantRole::broadcaster).installation,
+                 subathon::server::ConnectorInstallation::unknown);
+        script_probe(h);
+        const int loads = h.store.loads;
+        QVERIFY(refused_with(submit(h), Refusal::store_failed));
+        QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                         AuthorizationIntent::link, context()),
+                             Refusal::store_failed));
+        QCOMPARE(h.store.loads, loads);
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QVERIFY(h.authority.current_calls >= 2); // both refusals come after the pre-check
         QCOMPARE(h.audit.facts.size(), 0u);
     }
 };
