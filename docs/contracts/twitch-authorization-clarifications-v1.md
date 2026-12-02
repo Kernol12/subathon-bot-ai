@@ -192,11 +192,13 @@ Numbered for the review packets. Each quotes the old and the new text.
 7. **C333-EMPTY** (advisor 333.47), numbered in PR #1117: the section "C333-EMPTY: empty callback parameter values"
    above, correcting PR #960 §4 l.179.
 8. **R333I3-2** (advisor 333.53), the public header `twitch_authorization.hpp`, `HttpRequest::form_body`. Old:
-   "secrets only here, erased after the call". New: "a secret or token is only here or in a header value (the
-   validate request's Authorization); both are erased after the call". The probe's and every grant flow's validate
-   request carries the token in its `Authorization` header, not the form body.
+   "secrets only here, erased after the call". New, verbatim: "A secret or token is only here or in a header value
+   (the validate request's Authorization); both are erased after the call (correction 8, R333I3-2)."; the
+   parenthesised suffix is the citation. The probe's and every grant flow's validate request carries the token in
+   its `Authorization` header, not the form body.
 9. **R333I0-4** (advisor 333.53; carried from the I0 re-check). Correction 4 now quotes the three task-file lines
    instead of describing them (above). The state contract header, old: "**Clarifications and corrections**
    (C333-REG to C333-DUP, advisors 333.29–333.39)". New: "**Clarifications and corrections** (C333-REG to
-   C333-EMPTY, advisors 333.29–333.53)". I4 should have applied this correction: it was the first I-PR to edit this
+   C333-EMPTY, advisors 333.29–333.53)". This file's preamble, old: "decided by advisors 333.29 to 333.47". New:
+   "decided by advisors 333.29 to 333.53". I4 should have applied this correction: it was the first I-PR to edit this
    file after I3 carried it; I5 applies it (333.53).
