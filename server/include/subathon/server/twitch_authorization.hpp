@@ -281,7 +281,10 @@ class AuthorityPort {
                                                       bool require_fresh) = 0;
 };
 
-// TWITCH-002/003/004 end every session that uses {role, generation}.
+// TWITCH-002/003/004 end every session that uses {role, generation}. ended() is called
+// synchronously on the authorization thread, also from inside lease_current and
+// acquire_user_token when they observe a cutoff (V333I5-5): an observer must not call back into
+// Authorization directly from ended(); it queues any such call instead.
 class GrantObserver {
   public:
     virtual ~GrantObserver() = default;
