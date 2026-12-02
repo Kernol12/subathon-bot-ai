@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR3b: validation, health, disconnect and store failures (PR #960 ex. 27-30, 34, 35,
-// 37, 38, 40, 45-47; E_C3, E_GEN, I333-EX36-EDGE). State §1-§5, §8; PR §3-§4; records l.80-86.
+// 37, 38, 40, 45-47; E_C3, E_GEN, I333-EX36-EDGE) and the I5 rows of 333.53 (I5a, I5b). State
+// §1-§5, §8; PR §3-§4; records l.80-86.
 // Intended red until the implementation.
 #include "flows.hpp"
 
@@ -676,6 +677,47 @@ class TwitchHealth : public QObject {
         QCOMPARE(dup.size(), 8193u);
         QVERIFY(refused_with(h.auth->complete_callback({dup}), Refusal::resource_limit));
         QCOMPARE(h.http.seen.size(), 0u);
+    }
+
+    // 333.53 I5a (§5 l.197-199, l.209): a counted report_rejected is the role's next flow on the
+    // earliest maintain turn, ahead of a due margin refresh: that turn validates at-0 and sends no
+    // refresh. The valid result leaves the grant unchanged (§5 report column).
+    void RJ01_report_ahead_of_margin_refresh() {
+        Harness h;
+        near_margin(h); // healthy bot g1, confirmed expiry 200 s away: a margin refresh is due
+        const auto from = h.http.seen.size();
+        h.auth->report_rejected(GrantRole::bot, 1);
+        h.auth->maintain();
+        QCOMPARE(validations_of(h, from, "at-0"), 1);
+        QCOMPARE(h.http.count(Endpoint::token), 0);
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::bot).generation, 1u);
+    }
+
+    // 333.53 I5b (§5 l.197; 333.8 sibling): the hourly validation is timed on elapsed_ms since the
+    // last validation. With the elapsed time unknown, the next maintain turn validates (fail
+    // closed).
+    void HV01_unknown_elapsed_validates_next_turn() {
+        Harness h;
+        healthy_bot(h);
+        const auto from = h.http.seen.size();
+        h.clock.elapsed.reset();
+        h.auth->maintain();
+        QCOMPARE(validations_of(h, from, "at-0"), 1);
+    }
+
+    // 333.53 I5b: no hourly validation before one hour of elapsed time since the last validation;
+    // one once an hour has elapsed.
+    void HV02_hourly_cadence_on_elapsed() {
+        Harness h;
+        healthy_bot(h);
+        const auto from = h.http.seen.size();
+        advance(h, 3599999);
+        settle(h);
+        QCOMPARE(validations_of(h, from, "at-0"), 0);
+        advance(h, 1);
+        h.auth->maintain();
+        QCOMPARE(validations_of(h, from, "at-0"), 1);
     }
 };
 
