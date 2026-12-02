@@ -159,9 +159,9 @@ class Projection {
         return make<Kind::ref>(column, bounds_.reference, false, main_text, true);
     }
     // C3 conditional entry: main projected `main_text`, `CASE WHEN <predicate> THEN c END`.
-    // The predicate is evaluated once, as the column `predicate` of a MATERIALIZED common
-    // table expression the caller puts around main's FROM clause (select's `prefix` and
-    // `main_tail`; SQLite flattens a plain derived table, V750I2c-1). Value, typeof and
+    // The predicate is evaluated once, as the column `predicate` of the MATERIALIZED
+    // common table expression select_materialized builds over main's FROM clause (SQLite
+    // flattens a plain derived table, V750I2c-1). Value, typeof and
     // length are emitted under it, so a false predicate reads typeof 'null' (absent, 8 B,
     // as main's NULL) and a true one with a withheld cell reads its stored type (C4).
     Scalar conditional_scalar(const QString &column, const QString &predicate,
@@ -193,61 +193,115 @@ class Projection {
         return out;
     }
 
-    // "<prefix>SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM, or
-    // is empty for a SELECT without FROM. `main_tail` is main's own tail where the guard
-    // replaces it, and `prefix` a WITH clause the guard adds (a conditional entry's
-    // materialized predicate); both differences are guard overhead (C5, 750.17).
-    SqlStatement select(const QString &tail, QList<QVariant> bindings = {},
-                        const std::optional<QString> &main_tail = {},
-                        const QString &prefix = {}) const {
+    // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM, or is
+    // empty for a SELECT without FROM.
+    SqlStatement select(const QString &tail, QList<QVariant> bindings = {}) const {
+        const auto built = build();
+        const auto spaced = [](const QString &t) { return t.isEmpty() ? t : " " + t; };
+        QStringList cells;
+        for (qsizetype i = 0; i < built.cells.size(); ++i)
+            cells.append(conditional(built, i, built.cells[i]));
+        return finish(built, "SELECT " + cells.join(',') + spaced(tail), spaced(tail),
+                      std::move(bindings));
+    }
+    // For a projection with conditional entries (C3): every cell and the predicate are
+    // evaluated once, inside `WITH l AS MATERIALIZED (SELECT <cells> AS c0..,
+    // <predicate> AS <m> <main_tail>) SELECT <cells under m> FROM l`. SQLite does not
+    // flatten a MATERIALIZED CTE, so the predicate is evaluated once (V750I2c-1), and the
+    // temporary table holds only the guarded cells, never a raw stored value (V750I2c-3).
+    // `main_tail` is main's own FROM-to-end text; the CTE and FROM l are guard overhead.
+    SqlStatement select_materialized(const QString &main_tail, const QString &predicate,
+                                     QList<QVariant> bindings) const {
+        const auto built = build();
+        Q_ASSERT(!built.predicate.isEmpty());
+        QStringList inner, outer;
+        for (qsizetype i = 0; i < built.cells.size(); ++i) {
+            const auto name = "c" + QString::number(i);
+            inner.append(built.cells[i] + " AS " + name);
+            outer.append(conditional(built, i, name));
+        }
+        const QString sql = "WITH l AS MATERIALIZED (SELECT " + inner.join(',') + "," + predicate +
+                            " AS " + built.predicate + " " + main_tail + ") SELECT " +
+                            outer.join(',') + " FROM l";
+        return finish(built, sql, " " + main_tail, std::move(bindings));
+    }
+
+  private:
+    enum class Layout { triples, grouped, bare };
+    // Each cell's text before any conditional predicate, main's cell texts, and for each
+    // cell its conditional role (0 none, 1 value, 2 typeof, 3 length) under `predicate`.
+    struct Built {
+        QStringList cells, main_cells;
+        QList<int> roles;
+        QString predicate;
+        std::shared_ptr<detail::SqlGuard> guard;
+    };
+    static QString conditional(const Built &built, qsizetype i, const QString &cell) {
+        const auto &m = built.predicate;
+        switch (built.roles[i]) {
+        case 1:
+        case 3:
+            return "CASE WHEN " + m + " THEN " + cell + " END";
+        case 2:
+            return "CASE WHEN " + m + " THEN " + cell + " ELSE 'null' END";
+        default:
+            return cell;
+        }
+    }
+    // Records the main-equivalent width: real width minus main's "SELECT <cells><tail>".
+    static SqlStatement finish(const Built &built, const QString &sql, const QString &main_tail,
+                               QList<QVariant> bindings) {
+        built.guard->overhead_utf8_bytes =
+            sql.toUtf8().size() -
+            ("SELECT " + built.main_cells.join(',') + main_tail).toUtf8().size();
+        return {sql, std::move(bindings), built.guard};
+    }
+    Built build() const {
         const qsizetype main_count = layout_ == Layout::bare ? declared_ : 3 * items_.size();
         Q_ASSERT(layout_ != Layout::grouped || items_.size() == declared_);
         Q_ASSERT(layout_ != Layout::bare || cursor_ == declared_);
-        QStringList main_cells(main_count), cells(next_added_);
-        auto guard = std::make_shared<detail::SqlGuard>();
+        Built built{QStringList(next_added_),
+                    QStringList(main_count),
+                    QList<int>(next_added_, 0),
+                    {},
+                    std::make_shared<detail::SqlGuard>()};
+        auto &guard = built.guard;
         for (const auto &item : items_) {
             const auto &c = item.column;
             guard->entries.append(
                 {c, item.kind, item.bound < 0 ? std::nullopt : std::optional<qsizetype>(item.bound),
                  item.kept});
             const bool guarded = item.kind != Kind::computed;
-            QString value =
+            const QString value =
                 guarded && !item.kept ? value_sql(c, item.kind, item.bound) : item.texts[0];
-            QString type = guarded ? "typeof(" + c + ")" : item.texts[1];
-            QString length = guarded ? length_sql(c) : item.texts[2];
-            if (!item.predicate.isEmpty()) {
-                const auto &m = item.predicate;
-                value = "CASE WHEN " + m + " THEN " + value + " END";
-                type = "CASE WHEN " + m + " THEN " + type + " ELSE 'null' END";
-                length = "CASE WHEN " + m + " THEN " + length + " END";
-            }
+            const QString type = guarded ? "typeof(" + c + ")" : item.texts[1];
+            const QString length = guarded ? length_sql(c) : item.texts[2];
             const QString main_length = guarded ? "length(" + c + ")" : item.texts[2];
-            cells[item.value] = value;
-            main_cells[item.value] = !guarded                     ? item.texts[0]
-                                     : !item.main_value.isEmpty() ? item.main_value
-                                                                  : c;
+            if (!item.predicate.isEmpty()) {
+                Q_ASSERT(built.predicate.isEmpty() || built.predicate == item.predicate);
+                built.predicate = item.predicate;
+                built.roles[item.value] = 1;
+                built.roles[item.type] = 2;
+                built.roles[item.length] = 3;
+            }
+            built.cells[item.value] = value;
+            built.main_cells[item.value] = !guarded                     ? item.texts[0]
+                                           : !item.main_value.isEmpty() ? item.main_value
+                                                                        : c;
             if (item.length >= 0) { // computed bare cells have no companions
-                cells[item.type] = type;
-                cells[item.length] = length;
+                built.cells[item.type] = type;
+                built.cells[item.length] = length;
                 if (item.type < main_count)
-                    main_cells[item.type] = type;
+                    built.main_cells[item.type] = type;
                 if (item.length < main_count)
-                    main_cells[item.length] = main_length;
+                    built.main_cells[item.length] = main_length;
             }
             if (guarded)
                 guard->guarded.append({item.value, item.type, item.length, item.existing});
         }
         guard->main_cells = main_count;
-        const auto spaced = [](const QString &t) { return t.isEmpty() ? t : " " + t; };
-        const QString sql = prefix + "SELECT " + cells.join(',') + spaced(tail); // FROM-less
-        guard->overhead_utf8_bytes =
-            sql.toUtf8().size() -
-            ("SELECT " + main_cells.join(',') + spaced(main_tail.value_or(tail))).toUtf8().size();
-        return {sql, std::move(bindings), std::move(guard)};
+        return built;
     }
-
-  private:
-    enum class Layout { triples, grouped, bare };
     struct Item {
         QString column;
         Kind kind;
