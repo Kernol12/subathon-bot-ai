@@ -236,17 +236,25 @@ inline SlotGuard guard(Slot slot, const Bytes *bytes) {
     return g;
 }
 inline SlotWrite put(Slot slot, const Bytes &bytes) { return {slot, bytes}; }
+// The entry for `slot` when the result lists that slot exactly once (V1097-3), else nullptr.
+inline const LoadedSlot *entry_of(const LoadResult &result, Slot slot) {
+    const auto *got = std::get_if<std::vector<LoadedSlot>>(&result);
+    if (!got || std::ranges::count(*got, slot, &LoadedSlot::slot) != 1)
+        return nullptr;
+    return &*std::ranges::find(*got, slot, &LoadedSlot::slot);
+}
 inline const SecretBytes *value_of(const LoadResult &result, Slot slot) {
-    if (const auto *got = std::get_if<std::vector<LoadedSlot>>(&result))
-        for (const auto &entry : *got)
-            if (entry.slot == slot)
-                return std::get_if<SecretBytes>(&entry.value);
-    return nullptr;
+    const auto *entry = entry_of(result, slot);
+    return entry ? std::get_if<SecretBytes>(&entry->value) : nullptr;
 }
 inline bool loaded_as(const LoadResult &result, Slot slot, std::size_t index) {
+    const auto *entry = entry_of(result, slot);
+    return entry && entry->value.index() == index;
+}
+// The result lists exactly the requested slots, each once (V1097-3).
+inline bool holds_exactly(const LoadResult &result, std::initializer_list<Slot> wanted) {
     const auto *got = std::get_if<std::vector<LoadedSlot>>(&result);
-    return got && std::ranges::count_if(*got, [&](const LoadedSlot &e) {
-                      return e.slot == slot && e.value.index() == index;
-                  }) == 1;
+    return got && got->size() == wanted.size() &&
+           std::ranges::all_of(wanted, [&](Slot slot) { return entry_of(result, slot); });
 }
 } // namespace twitch_sql

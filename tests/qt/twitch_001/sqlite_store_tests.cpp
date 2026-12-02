@@ -214,7 +214,9 @@ class TwitchSqliteStore : public QObject {
             s.stage({guard(Slot::bot, missing_guard ? nullptr : &v3)}, {put(Slot::bot, bot_at(4))});
         QCOMPARE(out.result, StageResult::stale);
         QCOMPARE(s.table(), before);
-        QVERIFY(loaded_as(s.load({Slot::bot}), Slot::bot, unreadable));
+        const auto got = s.load({Slot::bot});
+        QVERIFY(holds_exactly(got, {Slot::bot}));
+        QVERIFY(loaded_as(got, Slot::bot, unreadable));
     }
 
     // A1 (l.86-90; PR #960 l.108-111): in_unit runs once, inside the unit, with the unit's
@@ -248,6 +250,8 @@ class TwitchSqliteStore : public QObject {
                                  unit_authority(Operation::configure_application, {}, true));
         QCOMPARE(out.result, StageResult::writer_terminal);
         QVERIFY(!out.decision);
+        QCOMPARE(s.authority.in_unit_calls.load(), 1); // the throw came from inside the unit
+        QVERIFY(s.authority.live_session);             // (V1097-1; C333-ADAPTER, l.83-95)
         QCOMPARE(s.table(), before);
     }
 
@@ -274,6 +278,7 @@ class TwitchSqliteStore : public QObject {
         s.seed(Slot::application, v1);
         const auto before = s.table();
         const auto got = s.load({Slot::application, Slot::bot});
+        QVERIFY(holds_exactly(got, {Slot::application, Slot::bot}));
         QVERIFY(loaded_as(got, Slot::bot, unreadable));
         QVERIFY(value_of(got, Slot::application));
         QCOMPARE(bytes_of(value_of(got, Slot::application)->bytes()), v1);
@@ -301,6 +306,7 @@ class TwitchSqliteStore : public QObject {
                  StageResult::writer_terminal);
         s.reopen();
         const auto got = s.load({Slot::application});
+        QVERIFY(holds_exactly(got, {Slot::application}));
         QVERIFY(value_of(got, Slot::application));
         QCOMPARE(bytes_of(value_of(got, Slot::application)->bytes()), v1);
     }
@@ -356,7 +362,8 @@ class TwitchSqliteStore : public QObject {
         QVERIFY(refused(s.load({Slot::bot}), LoadFailure::writer_unavailable));
     }
     // W5 (WT09 l.278, l.79-80; C333-ADM shutting_down): after a lost commit acknowledgement the
-    // writer is fail-closed, so later calls are writer_terminal.
+    // writer is fail-closed, so later calls are writer_terminal. The writer itself refuses a
+    // direct admission, and the faulted write landed (l.136-137; V1097-2).
     void W5_after_fail_close() {
         Store s(migrated);
         QVERIFY(adapter_commits(s));
@@ -365,9 +372,14 @@ class TwitchSqliteStore : public QObject {
                  srv::StorageError::none);
         QCOMPARE(s.stage({guard(Slot::application, nullptr)}, {put(Slot::application, v1)}).result,
                  StageResult::writer_terminal);
+        QCOMPARE(s.writer->enqueue_work([](srv::SqliteWorkContext) { return QVariant(1); },
+                                        [](srv::SqliteWorkResult) {}),
+                 srv::StorageError::shutting_down);
         QCOMPARE(s.stage({guard(Slot::broadcaster, nullptr)}, {put(Slot::broadcaster, v4)}).result,
                  StageResult::writer_terminal);
         QVERIFY(refused(s.load({Slot::bot}), LoadFailure::writer_terminal));
+        s.reopen();
+        QCOMPARE(s.peek(Slot::application).bytes, v1);
     }
     // W6 (l.79-80; C333-ADM shutting_down): a call after shutdown() was requested.
     void W6_shutting_down() {
