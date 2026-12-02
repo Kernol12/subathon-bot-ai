@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR3a: leasing and grant refresh (PR #960 ex. 20-26 with 25a-f, 39, 44; ex. 41 with
 // 25e's held clear, I333-EX41-25e). State §2 l.42-63, §3 l.95-141, §5 l.190-209, §6 l.212-235;
-// C333-V11Q. Intended red until the implementation.
+// C333-V11Q. Green since I5.
 #include "flows.hpp"
 #include <QCoreApplication>
 

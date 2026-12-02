@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR3b: validation, health, disconnect and store failures (PR #960 ex. 27-30, 34, 35,
-// 37, 38, 40, 45-47; E_C3, E_GEN, I333-EX36-EDGE) and the I5 rows of 333.53 (I5a, I5b). State
-// §1-§5, §8; PR §3-§4; records l.80-86.
-// Intended red until the implementation.
+// 37, 38, 40, 45-47; E_C3, E_GEN, I333-EX36-EDGE), the I5 rows of 333.53 (I5a, I5b, I5c) and
+// R333I5-1. State §1-§5, §8; PR §3-§4; records l.80-86. Green since I5.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -737,6 +736,20 @@ class TwitchHealth : public QObject {
         *h.clock.elapsed += 1;
         h.auth->maintain();
         QCOMPARE(validations_of(h, from, "at-0"), 1);
+    }
+
+    // R333I5-1 (§5 l.208; 333.53 I5b): with the elapsed time unknown, a due hourly validation does
+    // not displace a due margin refresh. The bot's confirmed expiry is 200 s away; the next turn
+    // sends the refresh (rt-0), with no validation-only turn of at-0.
+    void MG01_margin_refresh_with_elapsed_unknown() {
+        Harness h;
+        near_margin(h); // healthy bot g1, confirmed expiry 200 s away
+        refresh_ok(h, "at-2", "rt-2");
+        h.clock.elapsed.reset();
+        const auto from = h.http.seen.size();
+        h.auth->maintain();
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        QCOMPARE(validations_of(h, from, "at-0"), 0);
     }
 };
 
