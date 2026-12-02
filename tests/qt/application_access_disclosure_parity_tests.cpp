@@ -63,10 +63,11 @@ Step edited(std::function<void(ReferenceAuthorityFacts &)> edit) {
 Step binding_mismatch() {
     return edited([](auto &f) { f.registry.binding.timer += "-other"; });
 }
-// An opposing individual deny for the requested operation with the same resource
-// scope: effective-permissions-api-v1 l.311 (contradictory_individual), a
-// non-limit permission failure raised inside consume.
-Step contradictory() {
+// An individual deny for the requested operation that still carries the allow's
+// grant: a deny entry with a grant is a policy shape failure (invalid_policy,
+// effective-permissions-api-v1 l.310), a non-limit permission failure raised inside
+// consume. This is the examples table's "invalid_policy from consume" row.
+Step deny_with_grant() {
     return edited([](auto &f) {
         auto &entries = f.permission_input.policy.entries;
         const auto &operation = f.permission_input.request.operation;
@@ -81,20 +82,24 @@ Step contradictory() {
     });
 }
 
-// The configuration source port, one per adapter set. Load n runs loads[n];
+// The configuration source port, one per adapter set. Load n runs steps[n];
 // otherwise it delegates to the archive. `detached` answers from the archive's
-// versions without reading the retained configuration document (M10 only).
+// versions without reading the retained configuration document (M10 only). `calls`
+// counts every call of either method, so "never called" means neither was.
 using Load = std::function<ReferenceConfigurationResolution()>;
 struct Configs final : ReferenceConfigurationSource {
     ReferenceConfigurationArchive archive{versions()};
     std::vector<Load> steps;
     bool detached = false;
     unsigned loads = 0;
+    unsigned calls = 0;
     ReferenceConfigurationResolution snapshot(const std::string &r) override {
+        ++calls;
         return archive.snapshot(r);
     }
     ReferenceConfigurationResolution load(const ApplicationReferenceReadView &v,
                                           const std::string &r) override {
+        ++calls;
         const auto n = loads++;
         if (n < steps.size() && steps[n])
             return steps[n]();
@@ -398,8 +403,8 @@ Attempt attempt(const Setup &x) {
     Attempt out{*result,
                 access.disclosures,
                 read_source.calls,
-                read_config.loads,
-                check_config.loads,
+                read_config.calls,
+                check_config.calls,
                 read_source.holds,
                 token(access.witness.error),
                 token(access.check_witness.error),
@@ -430,7 +435,7 @@ void verify(const Attempt &a, Read read, const Expect &e) {
     if (e.reader)
         require(a.reader_calls == *e.reader, "The authority source was called as expected");
     if (e.loads)
-        require(a.read_loads == *e.loads, "The configuration source was loaded as expected");
+        require(a.read_loads == *e.loads, "The configuration source was called as expected");
     if (e.holds)
         require(a.reader_holds == *e.holds, "Hold members were read in store order");
     const auto &c = a.completion;
@@ -475,8 +480,8 @@ std::vector<Row> rows() {
     both("M10 %1 configuration document mismatched",
          {.reader = {returns(F::denied)}, .doc = Doc::config_mismatch, .detached = true},
          {.reader = 1, .loads = 1});
-    // C1089-1: a source mismatch is invalid data before the load is ever called.
-    both("C0 %1 event id mismatch", {.doc = Doc::event_mismatch}, {invalid, 0});
+    // C1089-1: a source mismatch is invalid data before the configuration source is
+    // ever called (C0, the mismatch alone, is subsumed by C1: R1034T-3).
     const std::pair<const char *, Load> combined[] = {
         {"C1 %1 mismatch and returned ReferenceUnavailable", unavailable()},
         {"C2 %1 mismatch and thrown denied", raises(ReferenceAuthorityInputFailure(F::denied))},
@@ -494,6 +499,8 @@ std::vector<Row> rows() {
     for (const auto f : {F::invalid_data, F::stale, F::collision})
         both(QString("T3 %1 resolve thrown ") + code(f),
              {.reader = {throws(ReferenceAuthorityInputFailure(f))}}, {invalid, 1});
+    both("T3x %1 capture thrown invalid_data",
+         {.loads = {raises(ReferenceAuthorityInputFailure(F::invalid_data))}}, {invalid, 0});
     both("T3c %1 consume binding mismatch", {.reader = {binding_mismatch()}}, {invalid, 1});
     for (const auto f : {F::missing, F::unavailable})
         both(QString("T4 %1 capture thrown ") + code(f),
@@ -504,8 +511,10 @@ std::vector<Row> rows() {
           P::invalid_request, P::invalid_policy, P::contradictory_individual, P::invalid_number})
         both(QString("P1 %1 resolve thrown ") + code(p),
              {.reader = {throws(EffectivePermissionFailure(p))}}, {invalid, 1});
-    both("P1c %1 consume contradictory individual policy", {.reader = {contradictory()}},
+    both("P1c %1 consume invalid_policy (deny with grant)", {.reader = {deny_with_grant()}},
          {invalid, 1});
+    both("P1x %1 capture thrown invalid_policy",
+         {.loads = {raises(EffectivePermissionFailure(P::invalid_policy))}}, {invalid, 0});
     both("P2 %1 capture thrown facts_unavailable",
          {.loads = {raises(EffectivePermissionFailure(P::facts_unavailable))}}, {.reader = 0});
     for (const auto i :
@@ -513,10 +522,17 @@ std::vector<Row> rows() {
           I::invalid_value, I::invalid_binding, I::unsupported_format, I::invalid_document})
         both(QString("P3 %1 capture thrown ") + code(i),
              {.loads = {raises(ReferenceInputFailure(i))}}, {invalid, 0});
+    both("P3x %1 resolve thrown invalid_document",
+         {.reader = {throws(ReferenceInputFailure(I::invalid_document))}}, {invalid, 1});
     for (const auto s : {S::invalid_options, S::invalid_key, S::invalid_source, S::invalid_body,
                          S::invalid_conditional_group})
         both(QString("P4 %1 capture thrown ") + code(s),
              {.loads = {raises(ApplicationServiceInputFailure(s))}}, {invalid, 0});
+    // R1 controls missing from API-038 (V1089-2): a returned refusal answers false.
+    out.push_back({"R1 holds returned missing", {Read::holds, {returns(F::missing)}}, {{}, 1}});
+    out.push_back({"R1 application returned unavailable",
+                   {Read::application, {returns(F::unavailable)}},
+                   {{}, 1}});
     // 996.6: inability at the capture origin escapes unchanged.
     both("I1 %1 capture thrown resource_limit",
          {.loads = {raises(ReferenceAuthorityInputFailure(F::resource_limit))}},
@@ -651,7 +667,8 @@ class ApplicationAccessDisclosureParityTests final : public QObject {
             require(a.disclosures == 0 && a.reader_calls == 0,
                     "No disclosure read after the check");
             if (r.loads)
-                require(a.check_loads == *r.loads, "The check loaded configuration as expected");
+                require(a.check_loads == *r.loads,
+                        "The check called the configuration source as expected");
             const auto &c = a.completion;
             if (r.outcome == "unknown" || r.outcome == "denied") {
                 require(a.check_escaped.isEmpty() && a.decision, "The check decides");
