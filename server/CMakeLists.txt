@@ -364,7 +364,7 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
     target_link_libraries(subathon_rule_chain_state PUBLIC subathon_rule_chain
         subathon_sqlite_writer subathon_sqlite_successor_advance subathon_contribution_review
         subathon_sqlite_receipts subathon_sqlite_retained_context subathon_sqlite_application_plans
-        subathon_sqlite_delivery_jobs)
+        subathon_sqlite_delivery_jobs subathon_modifier_capture)
     subathon_target_options(subathon_rule_chain_state)
 endif()
 

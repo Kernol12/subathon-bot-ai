@@ -3,6 +3,7 @@
 // RULES-008 (#1026) part (b): startup steps 2-3 (§6), the §5 unit protocol for first units,
 // event passes and release units, the durable read-backs and the 153B capacity retry. Resets,
 // replays, cancellations and the Recovery review decisions are part (c) RULES-009 and b2.
+#include "modifier_capture_codec.hpp"
 #include "rule_chain_host_p.hpp"
 #include "sqlite_internal_receipts.hpp"
 #include "sqlite_migration_inspection.hpp"
@@ -368,10 +369,14 @@ void write_capture(const SqliteWorkSession &s, const ChainStoreLimits &limits,
     capture.stored = true;
 }
 
-// The retained configuration in force and this event's own context record, which an internal
-// receipt's arrival references (§3.3 Context). Readers check role and links only.
-core::ReceiptArrival retained_arrival(const SqliteWorkSession &s, const chain::ChainKey &key,
-                                      const std::string &event, const LoadedCapture &capture) {
+// The retained RCF1 configuration in force (#944, under its configuration_ref) and this
+// receipt's own MCA1 arrival-context record, which the internal receipt's arrival references
+// (§3.3 Context). The child's modifier list stays in its capture document: an MCA1 without a
+// cut carries none.
+core::ReceiptArrival retained_arrival(const SqliteWorkSession &s,
+                                      const core::ReceiptIdentity &identity,
+                                      const IssuedModifierEvent &issued,
+                                      const LoadedCapture &capture) {
     const SqliteRetainedContextStore retained(s);
     const auto configuration =
         retained.retain({{RetainedKind::configuration, capture.configuration_ref},
@@ -380,25 +385,34 @@ core::ReceiptArrival retained_arrival(const SqliteWorkSession &s, const chain::C
     if (configuration != RetainDisposition::inserted &&
         configuration != RetainDisposition::already_present)
         refuse(ChainRefusal::conflict);
-    QByteArray context("RCX1");
-    for (const auto &modifier : capture.document.context_modifiers) {
-        context.append(char(0));
-        context.append(modifier.data(), qsizetype(modifier.size()));
-    }
-    const auto context_ref =
-        "rule-chain.context:" + keys::internal_receipt("rule-chain.context", key.root, event);
-    if (retained.retain({{RetainedKind::arrival_context, context_ref},
-                         context,
-                         ConfigurationReference{capture.configuration_ref}}) ==
-        RetainDisposition::conflict)
+    const core::ReceiptArrival arrival{
+        now_ms(), "", capture.configuration_ref,
+        "rule-chain.context:" +
+            keys::internal_receipt("rule-chain.context", issued.root_ref, issued.event_ref)};
+    // Q1026-CTX (1026.12): a new MCA1 arrival-context record through the shipped encoder, from
+    // what the host holds: the receipt identity and arrival and the issued event. The cut, the
+    // decision, the original and the successor are absent, never defaulted.
+    std::optional<RetainedDocument> context;
+    try {
+        core::ModifierStackLimits limits{262144, 262144, 65536}; // modifier_capture.cpp:401
+        context = modifier_capture_detail::encode(identity, arrival, issued, nullptr, nullptr,
+                                                  nullptr, nullptr, limits);
+    } catch (...) {
         refuse(ChainRefusal::conflict);
-    return {now_ms(), "", capture.configuration_ref, context_ref};
+    }
+    const auto disposition = retained.retain(*context);
+    if (disposition != RetainDisposition::inserted &&
+        disposition != RetainDisposition::already_present)
+        refuse(ChainRefusal::conflict);
+    return arrival;
 }
 
-// [52]: the internal receipt of a child event or a release unit. A digest already stored is
+// [52]: the internal receipt of a child event (`child` is its event ref, `parent` its parent) or
+// of a release unit (`child` is the unit ref, `parent` its anchor). A digest already stored is
 // bound to another tuple (rows roll back with their unit), so it is a typed conflict (C36).
 core::ReceiptId internal_receipt(const SqliteWorkSession &s, const chain::ChainKey &key,
                                  std::string_view ns, const std::string &child,
+                                 const std::optional<std::string> &parent,
                                  const LoadedCapture &capture) {
     const core::ReceiptIdentity identity{
         {std::string(reserved_internal_provider), key.installation},
@@ -406,7 +420,7 @@ core::ReceiptId internal_receipt(const SqliteWorkSession &s, const chain::ChainK
         keys::internal_receipt(ns, key.root, child)};
     const auto written =
         write_internal_receipt(s, identity, {std::string(ns), 1, {}, {}, {}, {}, {}, {}},
-                               retained_arrival(s, key, child, capture));
+                               retained_arrival(s, identity, {child, key.root, parent}, capture));
     if (written.status != InternalReceiptStatus::created)
         refuse(ChainRefusal::conflict);
     return written.id;
@@ -912,14 +926,14 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                 unit_receipt = {decode_receipt_uint64(rows.front()[0].toByteArray())};
             } else {
                 unit_receipt = internal_receipt(s, oc.key, internal_release_namespace, unit_ref,
-                                                *release_capture);
+                                                anchor.event, *release_capture);
             }
             for (const auto &child : publication->children) {
                 auto &capture = *oc.captures->at(child.binding.capture);
                 write_capture(s, st.limits, oc.key, child.binding.capture, capture);
                 write_event(s, child, unit_ref,
                             internal_receipt(s, oc.key, internal_event_namespace,
-                                             child.binding.event, capture));
+                                             child.binding.event, child.binding.parent, capture));
             }
             write_operation(s, oc.key, unit_ref, anchor, unit_receipt, publication->cutoff);
             const QVariant none(QMetaType::fromType<QByteArray>());
