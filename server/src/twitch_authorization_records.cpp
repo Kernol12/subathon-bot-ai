@@ -61,8 +61,9 @@ class Reader {
 // Collects plaintext for one value in one locked libsodium guarded allocation of the largest
 // TWA1 value (the records contract's grant maximum, 17316 bytes, which also covers the 522-byte
 // application maximum). As in #270's GuardedBytes (credential_internal.hpp), sodium_malloc is
-// followed by a checked sodium_mlock, because sodium_malloc ignores its own lock result; on any
-// failure the constructor frees the allocation and throws before a byte is written. The
+// followed by a checked sodium_mlock, because sodium_malloc ignores its own lock result. A failed
+// sodium_init or sodium_malloc leaves nothing to free and throws; a failed lock frees the
+// allocation and throws. Either way no byte has been written. The
 // allocation never moves: append() writes at a cursor and refuses to pass the capacity.
 // Callers encode only validated records, which fit. The destructor wipes and frees it on every
 // path, and finish() copies the written prefix into SecretBytes.
