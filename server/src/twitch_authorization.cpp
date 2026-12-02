@@ -1096,7 +1096,10 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     const auto *code = wire::param(params, "code");
     if (wire::param(params, "error") || !code)
         return Refusal::authorization_not_completed;
-    // Step 9: the recorded client is still the application's.
+    // Step 9: the recorded client is still the application's. An application not read yet is not
+    // known to have changed (C333-UNLOADED, R333I4-5, 333.50).
+    if (s.application == ApplicationState::unknown)
+        return Refusal::store_failed;
     if (s.application != ApplicationState::validated || s.client_id != attempt.client_id)
         return Refusal::stale_application;
     // Step 10: the pre-check with the recorded binding.
