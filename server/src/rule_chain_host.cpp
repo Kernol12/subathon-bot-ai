@@ -1467,12 +1467,13 @@ std::optional<std::vector<Audit>> RuleChainHost::audits() const {
 }
 
 // The core's view of one event, on a scratch copy of the chain opened from its rows, so the
-// live chain is never touched. An event that could begin reports not_admitted: no unit is
-// started and BeginDisposition has no value for it.
+// live chain is never touched. An event that could begin is nullopt ([74], 1026.12 Q1026-BD):
+// its trial unit is finished rolled_back and nothing is kept.
 std::optional<chain::BeginDisposition>
 RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &event) const {
     auto &st = *state_;
-    auto disposition = read_work(st.writer, [&](const SqliteWorkSession &s) {
+    using Answer = std::optional<chain::BeginDisposition>;
+    auto disposition = read_work(st.writer, [&](const SqliteWorkSession &s) -> Answer {
         const auto stored = store::read_chain(s, key);
         auto selected = select_chain(stored, st.limits);
         auto *chosen = std::get_if<Selected>(&selected);
@@ -1494,9 +1495,9 @@ RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &
             return *refused;
         (void)chain::finish_unit(std::get<chain::Unit>(std::move(begun)), {},
                                  core::RuleCompletion::rolled_back);
-        return chain::BeginDisposition::not_admitted;
+        return std::nullopt;
     });
-    return disposition.value_or(chain::BeginDisposition::history_unavailable);
+    return disposition.value_or(Answer{chain::BeginDisposition::history_unavailable});
 }
 
 // The owner reports capacity: each chain or first unit held by a 153B rollback gets one more
