@@ -375,7 +375,9 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         close_offset = 0;
         return true;
     }
-    // §C2: the only reset the profile causes. After forceClose nothing is touched.
+    // §C2: the only reset the profile causes. After the forceClose call below, the profile
+    // uses no descriptor, observer or connection state: every send-path caller returns on
+    // Handoff::aborted, and gate() returns false to its callers (V1023-I3).
     void abort_close() noexcept {
         stopping = true;
         discard();
@@ -564,36 +566,44 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return true;
     }
     bool guardWrite() noexcept override { return !terminal && !guard(); }
-    bool write_bytes(int fd, const std::byte *p, U size, U &offset) noexcept {
+    // Result of one handoff attempt (V1023-I3). `aborted` means a forced close or abort has
+    // called forceClose: §C2, the caller must return at once and touch no owner, observer
+    // or connection state. `blocked` means a zero-byte or partial write; nothing closed.
+    enum class Handoff { complete, blocked, aborted };
+    Handoff write_bytes(int fd, const std::byte *p, U size, U &offset) noexcept {
         if (offset == size)
-            return true;
+            return Handoff::complete;
         auto n = ::send(fd, p + offset, size - offset, MSG_NOSIGNAL);
         if (n < 0) {
-            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
-                force();
-            return false;
+            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                force(); // Transport failure: may abort (§C2). Nothing below runs.
+                return Handoff::aborted;
+            }
+            return Handoff::blocked;
         }
         offset += static_cast<U>(n);
         if (n > 0 && !add(handed, static_cast<U>(n)))
-            return false;
-        return offset == size;
+            return Handoff::aborted; // add() forced the close on counter overflow.
+        return offset == size ? Handoff::complete : Handoff::blocked;
     }
-    // Hands off the head application frame; true once it is complete (§C5: one frame per
+    // Hands off the head application frame; complete once it is (§C5: one frame per
     // message, in admission order, each started after the previous one is complete).
-    bool drain_output(int fd) noexcept {
-        if (!write_bytes(fd, output.data, head_end, output_offset))
-            return false;
+    Handoff drain_output(int fd) noexcept {
+        if (const auto r = write_bytes(fd, output.data, head_end, output_offset);
+            r != Handoff::complete)
+            return r;
         head_start = head_end;
         if (head_start == output_size) {
             output.reset();
             output_size = output_offset = head_start = head_end = 0;
         } else
             head_end = head_start + frame_size(output.data + head_start);
-        return true;
+        return Handoff::complete;
     }
-    bool drain_pong(int fd) noexcept {
-        if (!write_bytes(fd, controls.data + 127, pong_size, pong_offset))
-            return false;
+    Handoff drain_pong(int fd) noexcept {
+        if (const auto r = write_bytes(fd, controls.data + 127, pong_size, pong_offset);
+            r != Handoff::complete)
+            return r;
         pong_size = pong_offset = 0;
         if (next_pong_size) {
             auto *out = controls.data + 127;
@@ -603,13 +613,14 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
                 std::memcpy(out + 2, next_pong.data(), next_pong_size - 2);
             pong_size = std::exchange(next_pong_size, 0);
         }
-        return true;
+        return Handoff::complete;
     }
-    bool drain_close(int fd) noexcept {
-        if (!write_bytes(fd, controls.data, close_size, close_offset))
-            return false;
+    Handoff drain_close(int fd) noexcept {
+        if (const auto r = write_bytes(fd, controls.data, close_size, close_offset);
+            r != Handoff::complete)
+            return r;
         close_size = close_offset = 0;
-        return true;
+        return Handoff::complete;
     }
     // The next frame to hand off: 1 Pong, 2 Close, 3 application output, 0 none.
     int next_frame() const noexcept {
@@ -644,9 +655,12 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             const int frame = next_frame();
             if (!frame)
                 break;
-            if (!(frame == 1 ? drain_pong(fd) : frame == 2 ? drain_close(fd) : drain_output(fd))) {
-                if (!(observed && stopping))
-                    want_write();
+            const auto result =
+                frame == 1 ? drain_pong(fd) : frame == 2 ? drain_close(fd) : drain_output(fd);
+            if (result == Handoff::aborted)
+                return; // §C2: forceClose was called; touch nothing of this connection.
+            if (result == Handoff::blocked) {
+                want_write(); // No forced close started: wait for the next writability.
                 return;
             }
             handed_one = true;
