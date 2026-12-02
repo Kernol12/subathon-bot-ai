@@ -321,8 +321,10 @@ Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026
 Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.10](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7345847605) points 1–5 and
 [1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531), shape (A).
 
-- `review()`, `notices()` and `audits()` return `std::optional<std::vector<T>>`. `nullopt` means the read failed (its
-  read-only rollback was not acknowledged, or a row did not read); an empty list is authoritative.
+- `review()`, `notices()` and `audits()` return `std::optional<std::vector<T>>`, and an empty list is authoritative.
+  `nullopt` means the read failed: its read-only rollback was not acknowledged, or, for `notices()` and `audits()`, a
+  row did not read. For `review()` an unreadable chain is its own item instead, and `nullopt` means only that the
+  listing read failed (see [76]).
 - `open_chains()` reads nothing and keeps its plain list (1026.10 point 3).
 - The only callers were #1026's own test suites (1026.10 point 1), so the change is made in place; their call sites
   unwrap behind an explicit availability check.
