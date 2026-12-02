@@ -158,7 +158,8 @@ class Cutoff(unittest.TestCase):
         after = p.inspect(c)
         self.assertEqual(after["current"]["application_output"], 0)
         self.assertEqual(after["ws_bytes_handed"], 4)
-        self.assertEqual(self.records(p, c)["host"]["first"][0],
+        # Revised baseline (I1023-6, 1023.25): compare the contract fields only, as E2/E7/E15 do.
+        self.assertEqual(fields(self.records(p, c)["host"]["first"][0]),
                          state(False, False, False, True, "close_only"))
         c.send(frame(8, close_body(4401)))
         self.assert_fin_only(c)  # never the admitted 82 03 01 02 03
@@ -400,12 +401,21 @@ class Cutoff(unittest.TestCase):
         p = self.start()
         c = Peer(p)
         self.attach(p, c)
-        c.send(frame(8, close_body(1000)) + frame(8, close_body(1001)))
+        # Revised baseline (I1023-6, advisor 1023.25): the shim holds the echo, so it cannot
+        # drain and end the connection before the second Close is parsed. Without the hold,
+        # the native-only lane tears down first and "a later Close" is never received.
+        self.shim(p, c, [-1], hold=True)
+        try:
+            c.send(frame(8, close_body(1000)) + frame(8, close_body(1001)))
+            p.progress(c, consumed=16)  # both Close frames parsed while the echo is held
+        finally:
+            p.control("shim_release", connection=c.id)
         self.assertEqual(c.receive(), (8, close_body(1000)))
         closed = p.wait("closed", connection=c.id)
         snapshot = closed["inspection"]["snapshot"]
         # Both masked Close frames are 2 + 4 + 2 = 8 bytes. The binding may retire as soon as
         # the echo drains, so consumption is read from the closed event's own snapshot.
+        # (The progress barrier above only orders the release; this is the row's oracle.)
         self.assertEqual(snapshot["ws_bytes_consumed"], 16)
         self.assertEqual(snapshot["first_peer_close"],
                          {"kind": "close_with_status", "code": 1000, "reason_hex": ""})
@@ -568,8 +578,10 @@ class Cutoff(unittest.TestCase):
             self.assertEqual((queued[0]["closed_seen_before"], queued[0]["result"]),
                              (False, {"status": "unavailable", "reason": "closed"}))
         else:  # native-only: closed() runs inside forceClose, so the window is empty.
+            # Revised baseline (I1023-6, 1023.25): terminal but not yet retired, so the base
+            # order (boundary l.258) refuses closed; not_owned follows retirement below.
             self.assertEqual((queued[0]["closed_seen_before"], queued[0]["result"]),
-                             (True, {"status": "unavailable", "reason": "not_owned"}))
+                             (True, {"status": "unavailable", "reason": "closed"}))
         p.retire(0)  # r7 E18: "after retirement the base order applies"
         late = p.control("request_write", connection=c.id)
         self.assertEqual((late["status"], late.get("reason")), ("unavailable", "not_owned"))

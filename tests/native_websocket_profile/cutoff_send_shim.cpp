@@ -80,8 +80,9 @@ extern "C" ssize_t __wrap_send(int fd, const void *data, size_t size, int flags)
         errno = error;
         return result;
     } else if (state.hold) {
-        // E18's one busy loop (advisor 1023.11 Q3): level-triggered writability retries
-        // here. Exceeding the bound ends the probe, which fails the row explicitly.
+        // The hold's busy loop (advisor 1023.11 Q3; used by E18, E12 and C5-try_send):
+        // level-triggered writability retries here. Exceeding the bound ends the probe,
+        // which fails the row explicitly.
         if (++state.hold_refusals > holdBound)
             std::_Exit(96);
         errno = EAGAIN;
