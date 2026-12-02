@@ -33,6 +33,7 @@ constexpr std::string_view authorize_url = "https://id.twitch.tv/oauth2/authoriz
 constexpr std::size_t credential_bound = 256, token_bound = 4096;
 constexpr std::uint64_t attempt_ttl_ms = 600000;
 constexpr std::uint64_t hourly_ms = 3600000; // D3: validate hourly
+constexpr std::uint64_t margin_ms = 300000;  // §5: a refresh starts this close to the expiry
 constexpr std::uint64_t last_generation = std::numeric_limits<std::uint64_t>::max();
 // The only members read from token replies (§4 Probe step 1, §6, §7 step 12).
 constexpr std::array<std::string_view, 1> token_fields{"access_token"};
@@ -747,6 +748,12 @@ struct Authorization::State {
             recover(role);
         }
     }
+    // §5: a margin refresh is due once the confirmed expiry is within margin_ms of the known UTC;
+    // g stays leasable until the refresh result commits.
+    [[nodiscard]] bool margin_due(const Grant &g) const {
+        const auto now = clock.utc_ms();
+        return now && g.expiry && *g.expiry - *now <= margin_ms;
+    }
     // 333.53 I5b: an hourly validation is due one hour of elapsed time after the last validation
     // request, or at once when either elapsed time is unknown (fail closed).
     [[nodiscard]] bool hourly_due(const Grant &g) const {
@@ -891,6 +898,8 @@ struct Authorization::State {
             refresh_flow(role);
         } else if (leasable(role) && hourly_due(g)) {
             validate_flow(role, Check::hourly);
+        } else if (leasable(role) && margin_due(g)) {
+            refresh_flow(role);
         }
     }
 
