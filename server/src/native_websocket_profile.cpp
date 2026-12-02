@@ -1367,6 +1367,7 @@ LeaseResult Profile::accept_callback(const Connection &connection) noexcept {
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return {Unavailable{*e}};
+    Owner::Entry entry(*p); // Profile entry: a nested or outermost frame of this connection.
     if (!delivery)
         return {Unavailable{Failure::outside_delivery}};
     if (delivery != p.get() || !p->in_dispatch)
@@ -1405,6 +1406,7 @@ Result<Admitted> Profile::try_send(const Connection &connection, MessageKind kin
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    Owner::Entry entry(*p);
     if (p->observer) {
         // §C3 (V1023-I2): with an observer, try_send is try_admit followed by request_write,
         // so its one write check runs at once, with its own elapsed sample and any recorded
@@ -1413,7 +1415,7 @@ Result<Admitted> Profile::try_send(const Connection &connection, MessageKind kin
         const auto admitted = try_admit(connection, kind, bytes);
         if (std::holds_alternative<Admitted>(admitted) || p->recorded)
             (void)request_write(connection);
-        return admitted; // No owner state is read after request_write (§C2).
+        return admitted; // A close it decided is made by the outermost Entry (§C2).
     }
     const unsigned op = kind == MessageKind::text ? 1 : kind == MessageKind::binary ? 2 : 0;
     if (auto e = p->application_send(op, bytes.data(), bytes.size()))
@@ -1438,6 +1440,7 @@ Result<Admitted> Profile::try_admit(const Connection &connection, MessageKind ki
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    Owner::Entry entry(*p);
     const unsigned op = kind == MessageKind::text ? 1 : kind == MessageKind::binary ? 2 : 0;
     // §C3: a forced close that try_send would start is recorded for the next
     // request_write or native IO turn of this connection.
@@ -1452,6 +1455,7 @@ Result<WriteRequested> Profile::request_write(const Connection &connection) noex
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    Owner::Entry entry(*p);
     if (p->stopping) // §C3: from a started forced close or abort until closed().
         return Unavailable{Failure::closed};
     // One write check at once, whether or not the socket is writable, from one sample.
@@ -1471,6 +1475,7 @@ Result<CloseDisposition> Profile::start_close(const Connection &connection,
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    Owner::Entry entry(*p);
     CloseDisposition result{};
     if (auto e = p->local_close(body, result))
         return Unavailable{*e};
@@ -1480,6 +1485,7 @@ Result<Rechecked> Profile::recheck_deadlines(const Connection &connection) noexc
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    Owner::Entry entry(*p);
     if (auto e = p->guard())
         return Unavailable{*e};
     return Rechecked{};
