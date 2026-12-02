@@ -316,14 +316,23 @@ struct Authorization::State {
     [[nodiscard]] bool admitted() const { return settled() && !held(); }
     // §2 leasable at the current generation: healthy or unverified, not ended, the current UTC
     // known and before the confirmed expiry, and the store available. Scopes are checked per lease.
-    [[nodiscard]] bool leasable(GrantRole role) const {
+    [[nodiscard]] bool leasable(GrantRole role) const { return leasable(role, clock.utc_ms()); }
+    // The same predicate for one given UTC observation.
+    [[nodiscard]] bool leasable(GrantRole role, std::optional<std::uint64_t> now) const {
         const auto &g = grants[index_of(role)];
         if (store_unavailable ||
             (g.state != GrantState::healthy && g.state != GrantState::unverified) ||
             g.generation <= ended_at[index_of(role)] || !g.expiry)
             return false;
-        const auto now = clock.utc_ms();
         return now && *now < *g.expiry;
+    }
+    // A lease call's answer (lease_current, acquire_user_token) from one UTC observation, used
+    // for both the cutoff and the decision (V333I5-4): an observed cutoff ends g at once and is
+    // final for g (V333I5-2), and a false answer always comes with that recorded end.
+    bool observe(GrantRole role) {
+        const auto now = clock.utc_ms();
+        end_if_cut_off(role, now);
+        return leasable(role, now);
     }
     // Records a valid validation of g: its confirmed expiry.
     void confirmed(GrantRole role, std::uint64_t expires_utc_ms) {
@@ -732,9 +741,8 @@ struct Authorization::State {
     // Ends a healthy or unverified g whose confirmed expiry the known UTC has reached, or whose
     // UTC is unknown. Also run when a caller observes g (lease_current, acquire_user_token), so an
     // observed cutoff is final for g even if the UTC returns before the next turn (V333I5-2).
-    void end_if_cut_off(GrantRole role) {
+    void end_if_cut_off(GrantRole role, std::optional<std::uint64_t> now) {
         auto &g = grant(role);
-        const auto now = clock.utc_ms();
         if ((g.state == GrantState::healthy || g.state == GrantState::unverified) &&
             (!now || !g.expiry || *now >= *g.expiry)) {
             leave(role);
@@ -748,8 +756,8 @@ struct Authorization::State {
     // marker retry, a report) ends with g and is not run (V333I5-1); recovery replaces it.
     void cutoff(GrantRole role) {
         auto &g = grant(role);
-        end_if_cut_off(role);
         const auto now = clock.utc_ms();
+        end_if_cut_off(role, now);
         if (g.cut_off && now && g.state == GrantState::uncertain && g.next == Next::none &&
             !g.unit) {
             g.cut_off = false;
@@ -1391,8 +1399,7 @@ Outcome<TokenLease> Authorization::acquire_user_token(GrantRole role, const Scop
     auto &s = *state_;
     // State §2: a lease at g while g is leasable and required ⊆ granted; else grant_unavailable.
     // No I/O. Calls are synchronous, so one made during a flow runs after it and sees its result.
-    s.end_if_cut_off(role); // an observed cutoff is final for g (V333I5-2)
-    if (!s.leasable(role))
+    if (!s.observe(role)) // one UTC observation; an observed cutoff is final (V333I5-2, -4)
         return Refusal::grant_unavailable;
     const auto &g = s.grant(role);
     for (const auto &scope : required.values)
@@ -1411,11 +1418,10 @@ Outcome<TokenLease> Authorization::acquire_user_token(GrantRole role, const Scop
 }
 
 bool Authorization::lease_current(GrantRole role, std::uint64_t generation) const {
-    // The query observes the clock: a cutoff it sees ends g at once (V333I5-2). The state is
-    // reached through state_, so this const member may record it.
+    // The query observes the clock once: a cutoff it sees ends g at once (V333I5-2, -4). The
+    // state is reached through state_, so this const member may record it.
     auto &s = *state_;
-    s.end_if_cut_off(role);
-    return s.leasable(role) && s.grants[index_of(role)].generation == generation;
+    return s.observe(role) && s.grants[index_of(role)].generation == generation;
 }
 
 void Authorization::report_rejected(GrantRole role, std::uint64_t generation) {
