@@ -2176,7 +2176,8 @@ void ChainCases::c1026zpEndChainsReadFailureIsUnavailable() {
 // awaiting release; R has no open attempt, no stopped hold and no marker. When the group owner
 // cannot answer staged() (a typed nullopt), R is neither terminal nor runnable, so review() still
 // lists it, under its own reason groups_unavailable with end_chain only ([84], 1026.24); R2's
-// crashed first unit stays listed too (C24).
+// crashed first unit stays listed too (C24). Ending R then records that reason in its decision
+// audit.
 void ChainCases::c1026zqTypedGroupUnavailableChainIsListed() {
     Scenario s;
     CHAIN_OK(s.vn());
@@ -2195,6 +2196,15 @@ void ChainCases::c1026zqTypedGroupUnavailableChainIsListed() {
             r->offers == std::vector{Offer::end_chain}); // [84]
     QVERIFY(std::ranges::any_of(held, [&](const HeldItem &h) {
         return h.receipt == k2 && h.reason == HoldReason::first_unit;
+    }));
+    // [84] (1026.24): ending R through its listed item records the reason in the decision audit.
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    QVERIFY(std::ranges::any_of(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref &&
+               a.reason == HoldReason::groups_unavailable;
     }));
 }
 // V1026b2-8 (Codex fix round 4; §6 End chain, [40], 1026.23): a batch that names one chain twice is
