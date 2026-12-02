@@ -334,7 +334,8 @@ struct Authorization::State {
     }
     // A lease call's answer (lease_current, acquire_user_token) from one UTC observation, used
     // for both the cutoff and the decision (V333I5-4): an observed cutoff ends g at once and is
-    // final for g (V333I5-2), and a false answer always comes with that recorded end.
+    // final for g (V333I5-2). A false answer comes with a recorded end only when the refusal is
+    // caused by a cutoff; a stale g or missing scopes refuse without ending g (V333I5-7).
     bool observe(GrantRole role) {
         const auto now = clock.utc_ms();
         end_if_cut_off(role, now);
