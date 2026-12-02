@@ -4,9 +4,11 @@
 #include "wire.hpp"
 
 #include <algorithm>
-#include <deque>
+#include <cstring>
 #include <limits>
 #include <sodium.h>
+#include <stdexcept>
+#include <utility>
 
 namespace subathon::server::twitch::wire {
 namespace {
@@ -17,7 +19,8 @@ struct Malformed {};
 
 class Reader {
   public:
-    explicit Reader(std::string_view text) : rest_(text) {}
+    Reader(std::string_view text, std::span<const std::string_view> fields)
+        : rest_(text), fields_(fields) {}
 
     JsonObject top_object() {
         JsonObject out;
@@ -25,11 +28,12 @@ class Reader {
         expect('{');
         if (!take('}')) {
             do {
-                space();
-                std::string name;
-                read_string(name);
+                const auto field = member_name();
                 expect(':');
-                out.members[name].push_back(value(1, true));
+                if (field)
+                    out.members[*field].push_back(value(1, true));
+                else
+                    (void)value(1, false); // an unrecognised member: checked, then dropped
             } while (take(','));
             expect('}');
         }
@@ -41,6 +45,19 @@ class Reader {
 
   private:
     std::string_view rest_;
+    std::span<const std::string_view> fields_;
+
+    // Decodes a member name into wiped scratch and compares it there with the recognised fields
+    // (333.43). The result views the caller's field name, never the reply; the scratch is wiped.
+    std::optional<std::string_view> member_name() {
+        space();
+        Text name;
+        read_string(name);
+        for (const auto field : fields_)
+            if (name.view() == field)
+                return field;
+        return std::nullopt;
+    }
 
     [[nodiscard]] char front() const { return rest_.empty() ? '\0' : rest_.front(); }
     void space() {
@@ -131,7 +148,7 @@ class Reader {
             throw Malformed{};
         return scalar;
     }
-    static void append_utf8(std::string &out, unsigned scalar) {
+    static void append_utf8(Text &out, unsigned scalar) {
         if (scalar < 0x80) {
             out.push_back(static_cast<char>(scalar));
             return;
@@ -142,10 +159,9 @@ class Reader {
         for (unsigned i = tails; i > 0; --i)
             out.push_back(static_cast<char>(0x80 | ((scalar >> (6 * (i - 1))) & 0x3f)));
     }
-    // Decodes a string in place into `out`, which its owner wipes on every path, including a
-    // Malformed thrown halfway (R333I3-2). The buffer is reserved at the raw length first, which
-    // bounds the decoded length, so a decoded secret is never left behind in a reallocated block.
-    void read_string(std::string &out) {
+    // Decodes a string into `out`, a Text sized at the raw length, which bounds the decoded length.
+    // The Text wipes itself on every path, including a Malformed thrown halfway.
+    void read_string(Text &out) {
         space();
         if (front() != '"')
             throw Malformed{};
@@ -153,7 +169,7 @@ class Reader {
         std::size_t raw = 0;
         while (raw < rest_.size() && rest_[raw] != '"')
             raw += rest_[raw] == '\\' ? 2 : 1;
-        out.reserve(raw);
+        out = Text(raw);
         for (auto c = byte(); c != '"'; c = byte()) {
             if (c < 0x20)
                 throw Malformed{};
@@ -164,7 +180,8 @@ class Reader {
             append_utf8(out, c);
         }
     }
-    std::string number() {
+    // Checks a number's grammar and writes its exact lexeme straight into a Text of that length.
+    Text number() {
         const auto start = rest_;
         const auto digits = [this] {
             if (front() < '0' || front() > '9')
@@ -188,7 +205,11 @@ class Reader {
                 rest_.remove_prefix(1);
             digits();
         }
-        return std::string(start.substr(0, start.size() - rest_.size()));
+        const auto lexeme = start.substr(0, start.size() - rest_.size());
+        Text out(lexeme.size());
+        for (const char c : lexeme)
+            out.push_back(c);
+        return out;
     }
     void literal(std::string_view word) {
         if (!rest_.starts_with(word))
@@ -204,16 +225,14 @@ class Reader {
         switch (front()) {
         case '"':
             out.kind = JsonValue::Kind::string;
-            read_string(out.text);
-            if (!keep)
-                wipe(out.text);
+            read_string(out.text); // dropped with `out` when not kept; Text wipes itself
             break;
         case '{':
             out.kind = JsonValue::Kind::object;
             rest_.remove_prefix(1);
             if (!take('}')) {
                 do {
-                    std::string name;
+                    Text name; // a nested name is checked in wiped scratch, never kept
                     read_string(name);
                     expect(':');
                     (void)value(depth + 1, false);
@@ -224,37 +243,21 @@ class Reader {
         case '[': {
             out.kind = JsonValue::Kind::array;
             rest_.remove_prefix(1);
-            // A deque never relocates its elements, so no decoded element is copied into a block
-            // that is freed unwiped; every element is wiped before the deque goes (R333I3-2).
-            std::deque<std::string> strings;
-            const auto clear = [&strings] {
-                for (auto &element : strings)
-                    wipe(element);
-            };
+            // Elements are Texts: a vector that grows moves their blocks, never their bytes.
+            std::vector<Text> strings;
             bool only_strings = true;
-            try {
-                if (!take(']')) {
-                    do {
-                        auto element = value(depth + 1, keep);
-                        if (element.kind == JsonValue::Kind::string)
-                            strings.push_back(std::move(element.text));
-                        else
-                            only_strings = false;
-                    } while (take(','));
-                    expect(']');
-                }
-                if (keep && only_strings) {
-                    std::vector<std::string> kept;
-                    kept.reserve(strings.size());
-                    for (auto &element : strings)
-                        kept.push_back(std::move(element));
-                    out.strings = std::move(kept);
-                }
-            } catch (...) {
-                clear();
-                throw;
+            if (!take(']')) {
+                do {
+                    auto element = value(depth + 1, keep);
+                    if (element.kind == JsonValue::Kind::string)
+                        strings.push_back(std::move(element.text));
+                    else
+                        only_strings = false;
+                } while (take(','));
+                expect(']');
             }
-            clear();
+            if (keep && only_strings)
+                out.strings = std::move(strings);
             break;
         }
         case 't':
@@ -285,12 +288,15 @@ bool string_within(const JsonValue *v, std::size_t bound) {
     return v && v->kind == JsonValue::Kind::string && !v->text.empty() && v->text.size() <= bound;
 }
 
+constexpr std::array<std::string_view, 5> validate_fields{"client_id", "user_id", "login", "scopes",
+                                                          "expires_in"};
+
 // §1: a JSON integer without fraction, exponent or sign, 1 <= n <= 2147483647.
 std::optional<std::uint64_t> expires_seconds(const JsonValue *v) {
     if (!v || v->kind != JsonValue::Kind::number || v->text.empty() || v->text.size() > 10)
         return std::nullopt;
     std::uint64_t n = 0;
-    for (const char c : v->text) {
+    for (const char c : v->text.view()) {
         if (c < '0' || c > '9')
             return std::nullopt;
         n = n * 10 + static_cast<std::uint64_t>(c - '0');
@@ -316,11 +322,38 @@ void wipe(std::string &text) noexcept {
     text.clear();
 }
 
-JsonValue::~JsonValue() {
-    wipe(text);
-    if (strings)
-        for (auto &element : *strings)
-            wipe(element);
+Text::Text(std::size_t capacity)
+    : data_(capacity > 0 ? new char[capacity] : nullptr), capacity_(capacity) {}
+
+Text::~Text() { release(); }
+
+Text::Text(Text &&other) noexcept
+    : data_(std::exchange(other.data_, nullptr)), size_(std::exchange(other.size_, 0)),
+      capacity_(std::exchange(other.capacity_, 0)) {}
+
+Text &Text::operator=(Text &&other) noexcept {
+    if (this != &other) {
+        release();
+        data_ = std::exchange(other.data_, nullptr);
+        size_ = std::exchange(other.size_, 0);
+        capacity_ = std::exchange(other.capacity_, 0);
+    }
+    return *this;
+}
+
+void Text::push_back(char c) {
+    if (size_ == capacity_)
+        throw std::length_error("wire::Text capacity");
+    data_[size_++] = c;
+}
+
+void Text::release() noexcept {
+    if (data_) {
+        sodium_memzero(data_, capacity_);
+        delete[] data_;
+    }
+    data_ = nullptr;
+    size_ = capacity_ = 0;
 }
 
 const JsonValue *JsonObject::one(std::string_view name) const {
@@ -333,10 +366,13 @@ bool JsonObject::repeated(std::string_view name) const {
     return it != members.end() && it->second.size() > 1;
 }
 
-std::optional<JsonObject> read_object(std::string_view body) {
+std::optional<JsonObject> read_object(std::string_view body,
+                                      std::span<const std::string_view> fields) {
     try {
-        return Reader(body).top_object();
+        return Reader(body, fields).top_object();
     } catch (const Malformed &) {
+        return std::nullopt;
+    } catch (const std::length_error &) {
         return std::nullopt;
     }
 }
@@ -362,13 +398,13 @@ Validation classify(const std::variant<HttpResponse, TransportFailure> &reply,
     }
     // 2. Body, field by field in the contract order; the first failure decides. A repeated
     // named field fails at that field (C333-DUP).
-    const auto document = read_object(response->body);
+    const auto document = read_object(response->body, validate_fields);
     if (!document)
         return mismatch(Field::body);
     const auto &d = *document;
     const auto *client_id = d.one("client_id");
     if (!client_id || client_id->kind != JsonValue::Kind::string ||
-        client_id->text != expected.client_id)
+        client_id->text.view() != expected.client_id)
         return mismatch(Field::client_id);
     // user_id and login: both null for an app-token probe; otherwise Strings of 1-256 bytes, and
     // user_id equal to the stored one when the expectation names it.
@@ -379,7 +415,7 @@ Validation classify(const std::variant<HttpResponse, TransportFailure> &reply,
     };
     const auto *user_id = d.one("user_id");
     if (!identity_ok(user_id) || (expected.identity == Expectation::Identity::stored &&
-                                  user_id->text != expected.stored_user_id))
+                                  user_id->text.view() != expected.stored_user_id))
         return mismatch(Field::user_id);
     const auto *login = d.one("login");
     if (!identity_ok(login))
@@ -387,9 +423,12 @@ Validation classify(const std::variant<HttpResponse, TransportFailure> &reply,
     const auto *scopes = d.one("scopes");
     if (!scopes || scopes->kind != JsonValue::Kind::array || !scopes->strings)
         return mismatch(Field::scopes);
+    // The identity results (granted scopes, user_id, login) are copied into the header's plain
+    // result types only when the expectation asks for them; the setup probe asks for none.
     ScopeSet granted;
     if (!expected.any_scopes) {
-        granted.values = *scopes->strings;
+        for (const auto &scope : *scopes->strings)
+            granted.values.emplace_back(scope.view());
         std::ranges::sort(granted.values);
         const bool bounded = granted.values.size() <= scope_count_bound &&
                              std::ranges::all_of(granted.values, [](const std::string &s) {
@@ -413,9 +452,9 @@ Validation classify(const std::variant<HttpResponse, TransportFailure> &reply,
     out.kind = Validation::Kind::valid;
     out.expires_utc_ms = *receipt_utc_ms + add;
     if (user_id->kind == JsonValue::Kind::string)
-        out.user_id = user_id->text;
+        out.user_id = std::string(user_id->text.view());
     if (login->kind == JsonValue::Kind::string)
-        out.login = login->text;
+        out.login = std::string(login->text.view());
     out.scopes = std::move(granted);
     return out;
 }

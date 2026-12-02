@@ -20,6 +20,8 @@ constexpr std::string_view validate_url = "https://id.twitch.tv/oauth2/validate"
 constexpr std::string_view authorize_url = "https://id.twitch.tv/oauth2/authorize";
 constexpr std::size_t credential_bound = 256, token_bound = 4096;
 constexpr std::uint64_t attempt_ttl_ms = 600000;
+// The only member read from a token reply (§4 Probe step 1); other names are never stored.
+constexpr std::array<std::string_view, 1> token_fields{"access_token"};
 
 std::size_t index_of(GrantRole role) { return role == GrantRole::bot ? 1 : 0; }
 Slot slot_of(GrantRole role) { return role == GrantRole::bot ? Slot::bot : Slot::broadcaster; }
@@ -297,7 +299,8 @@ struct Authorization::State {
                 return Refusal::transport;
             reply_wipe.add(response->body);
             const auto document =
-                response->status == 200 ? wire::read_object(response->body) : std::nullopt;
+                response->status == 200 ? wire::read_object(response->body, token_fields)
+                                        : std::nullopt;
             wire::wipe(response->body);
             if (!document)
                 return Refusal::provider_unclassified;
@@ -314,7 +317,7 @@ struct Authorization::State {
             validate_wipe.add(header);
             header.reserve(6 + value->text.size());
             header += "OAuth ";
-            header += value->text;
+            header += value->text.view();
         } // the reply, its decoded token and the form body are wiped here
         auto checked = http.exchange(validate);
         WipeOnExit checked_wipe; // the validate reply may echo the token in an error body

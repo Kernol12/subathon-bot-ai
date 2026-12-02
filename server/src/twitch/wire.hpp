@@ -5,6 +5,7 @@
 // query and state codecs. Not a consumer interface. Advisor 333.39 Q10 and 333.40: a private
 // scanner, because exchange_rate_api::detail::ReplyJson does not decode string-array members,
 // cannot name a duplicated member (C333-DUP), and would pull Boost into this target.
+// Erasure (333.43): every decoded or copied reply byte in the reader lives in a wire::Text.
 #include <array>
 #include <cstdint>
 #include <map>
@@ -20,42 +21,56 @@ namespace subathon::server::twitch::wire {
 
 // --- JSON -----------------------------------------------------------------------------------
 
-// One top-level member value. Strings are decoded; numbers keep their exact token; an array of
-// strings also keeps its decoded elements. Nested values are checked for syntax only. The value may
-// hold a decoded secret, so its destructor wipes every string it owns, including a moved-from
-// short string's inline buffer (R333I3-2); it is move-only.
-struct JsonValue {
-    enum class Kind { null, boolean, number, string, array, object } kind{Kind::null};
-    std::string text;                                  // decoded string, or the number token
-    std::optional<std::vector<std::string>> strings;   // set when an array holds only strings
+// The reader's one storage type for decoded or copied reply bytes (advisor 333.43): a single heap
+// block allocated at a fixed capacity, never reallocated, wiped with sodium_memzero before it is
+// freed. It has no inline storage, so a move hands over the block and leaves no copy behind.
+class Text final {
+  public:
+    Text() noexcept = default;
+    explicit Text(std::size_t capacity);
+    ~Text();
+    Text(Text &&other) noexcept;
+    Text &operator=(Text &&other) noexcept;
+    Text(const Text &) = delete;
+    Text &operator=(const Text &) = delete;
+    // Appends within the capacity; std::length_error past it (the reader never gets there).
+    void push_back(char c);
+    [[nodiscard]] std::string_view view() const noexcept { return {data_, size_}; }
+    [[nodiscard]] std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
 
-    JsonValue() = default;
-    ~JsonValue();
-    JsonValue(JsonValue &&) noexcept = default;
-    JsonValue &operator=(JsonValue &&) noexcept = default;
-    JsonValue(const JsonValue &) = delete;
-    JsonValue &operator=(const JsonValue &) = delete;
+  private:
+    void release() noexcept;
+    char *data_ = nullptr;
+    std::size_t size_ = 0;
+    std::size_t capacity_ = 0;
 };
 
-// The top-level members of a JSON object, each name with every value it had (C333-DUP needs the
-// repetitions). Its values wipe themselves when destroyed.
+// One top-level member value. Strings are decoded; numbers keep their exact token; an array of
+// strings also keeps its decoded elements. Nested values are checked for syntax only. Every
+// byte it holds is in a Text, so it is wiped when the value goes.
+struct JsonValue {
+    enum class Kind { null, boolean, number, string, array, object } kind{Kind::null};
+    Text text;                                  // decoded string, or the number token
+    std::optional<std::vector<Text>> strings;   // set when an array holds only strings
+};
+
+// The recognised top-level members of a JSON object, each with every value it had (C333-DUP
+// needs the repetitions). The keys view the caller's fixed field names; a member whose name is
+// not one of them is compared in wiped scratch and skipped, never stored (333.43).
 struct JsonObject {
-    std::map<std::string, std::vector<JsonValue>, std::less<>> members;
-    ~JsonObject() = default;
-    JsonObject() = default;
-    JsonObject(JsonObject &&) noexcept = default;
-    JsonObject &operator=(JsonObject &&) noexcept = default;
-    JsonObject(const JsonObject &) = delete;
-    JsonObject &operator=(const JsonObject &) = delete;
+    std::map<std::string_view, std::vector<JsonValue>, std::less<>> members;
     // The single value of `name`; nullptr when missing or repeated.
     [[nodiscard]] const JsonValue *one(std::string_view name) const;
     [[nodiscard]] bool repeated(std::string_view name) const;
 };
 
-// Strict RFC 8259 reader (depth at most 16, UTF-8 checked). nullopt: not a JSON object.
-[[nodiscard]] std::optional<JsonObject> read_object(std::string_view body);
+// Strict RFC 8259 reader (depth at most 16, UTF-8 checked) that keeps only the members named in
+// `fields`, whose views must outlive the result. nullopt: not a JSON object.
+[[nodiscard]] std::optional<JsonObject> read_object(std::string_view body,
+                                                    std::span<const std::string_view> fields);
 
-// Erases a string's bytes in place (its whole capacity).
+// Erases a request or response string's bytes in place (its whole capacity).
 void wipe(std::string &text) noexcept;
 
 // --- Validation (state contract §1) -----------------------------------------------------------
