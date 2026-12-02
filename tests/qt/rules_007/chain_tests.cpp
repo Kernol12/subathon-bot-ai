@@ -464,6 +464,7 @@ struct ChainCases {
     void c1026cOwnerDeniedExecutionStopsAtItsPosition();
     void c1026dSilentTargetOwnerStopsUnresolvedInput();
     void c1026eRepeatedRollbackHoldsUnitUntilRestart();
+    void c1026fUnreadableChainHasNoRows();
 };
 } // namespace
 
@@ -725,6 +726,7 @@ class RulesChainState : public QObject, GuardedCases {
     void c1026eRepeatedRollbackHoldsUnitUntilRestart() {
         guard(&ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart);
     }
+    void c1026fUnreadableChainHasNoRows() { guard(&ChainCases::c1026fUnreadableChainHasNoRows); }
 };
 
 // RULES-008 sub-PR b2 (1026.3 Q6): startup recovery and operator decisions. The same case
@@ -1078,6 +1080,20 @@ void ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart() {
             resumed.at(0).anchor == e1);
     QCOMPARE(on_e1(s.rows("R1")), std::size_t{3});
     QCOMPARE(s.credit(e1), 5);
+}
+// Unknown never becomes a known value (advisor 1026.9; AGENTS.md): a chain whose stored
+// documents do not decode is history_unavailable to load() (C5), so its durable read-back has no
+// rows either, rather than rows with an empty pass, context or default limits.
+void ChainCases::c1026fUnreadableChainHasNoRows() {
+    for (const auto c : {Corruption::undecodable_pass, Corruption::missing_capture}) {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        CHAIN_OK(s.corrupt("R", s.event("R", 1), c));
+        QVERIFY(s.host->load(s.key("R")) == ChainRefusal::history_unavailable);
+        QVERIFY(!s.host->rows(s.key("R")));
+    }
 }
 } // namespace
 
