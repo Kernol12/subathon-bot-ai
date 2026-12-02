@@ -574,25 +574,31 @@ class Cutoff(unittest.TestCase):
         self.assertEqual(fields(r["host"]["last"]), state(True, False, False, False, "close_only"))
         queued = r["host"]["queued"]
         self.assertEqual(len(queued), 1)
-        if LANE == "bounded":  # closed() runs later, from the IO scan: the window exists.
-            self.assertEqual((queued[0]["closed_seen_before"], queued[0]["result"]),
-                             (False, {"status": "unavailable", "reason": "closed"}))
-        else:  # native-only: closed() runs inside forceClose, so the window is empty.
-            # Revised baseline (R1023I-1, 1023.27): corrections l.141 lets retirement run
-            # inside forceClose too, so the result follows the binding's state at the call:
-            # still owned (terminal) → closed (boundary l.258); retired → not_owned (l.250).
+        if LANE == "native-only":  # closed() runs inside forceClose, so the window is empty.
             self.assertTrue(queued[0]["closed_seen_before"])
-            before = queued[0]["inspect_before"]
-            if before.get("status") == "ok":
-                expected = {"status": "unavailable", "reason": "closed"}
-            elif (before.get("status"), before.get("reason")) == ("unavailable", "not_owned"):
-                expected = {"status": "unavailable", "reason": "not_owned"}
-            else:
-                self.fail(f"inspect before request_write: {before}")
-            self.assertEqual(queued[0]["result"], expected)
+        # Revised baselines (R1023I-1, 1023.27; bounded branch 1023.30): whether a queued
+        # call lands before the SDK runs closed() is scheduling, so the result follows the
+        # state the call actually met (see after_abort below).
+        self.assertEqual(queued[0]["result"],
+                         self.after_abort(queued[0]["closed_seen_before"],
+                                          queued[0]["inspect_before"]))
         p.retire(0)  # r7 E18: "after retirement the base order applies"
         late = p.control("request_write", connection=c.id)
         self.assertEqual((late["status"], late.get("reason")), ("unavailable", "not_owned"))
+
+    def after_abort(self, closed_seen, inspect):
+        """The refusal a request_write after a started abort must return.
+        Before closed(): §C3 "from a started forced close or abort until closed() it refuses
+        Unavailable{closed} without a write check". After closed(): the base order, closed
+        while still owned (boundary l.258) or not_owned once retired (l.249–250). A call that
+        returns ok, or any other state, fails the row."""
+        if not closed_seen:
+            return {"status": "unavailable", "reason": "closed"}
+        if inspect.get("status") == "ok":
+            return {"status": "unavailable", "reason": "closed"}
+        if (inspect.get("status"), inspect.get("reason")) == ("unavailable", "not_owned"):
+            return {"status": "unavailable", "reason": "not_owned"}
+        self.fail(f"inspect before request_write: {inspect}")
 
     # E19 — §C1 "Such a check can be the cutoff point; a partial frame then aborts under
     # item 5."
