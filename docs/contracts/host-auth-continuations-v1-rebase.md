@@ -1,6 +1,6 @@
 # Bounded host authentication continuations v1: rebase onto boundary revision 2
 
-#600 (API-013), advisor ruling 600.1 option (a); contract-rebase revision r1. Base main
+#600 (API-013), advisor rulings 600.1 and 600.2 option (a); contract-rebase revision r2. Base main
 `03ec357594eed1e12090948f8711b389adf9dfc7`. Continues
 [host-auth-continuations-v1.md](host-auth-continuations-v1.md) (cited `C:<line>` at
 that base) and imports the shipped
@@ -23,7 +23,7 @@ C:388–395 (host installation-truth table), C:416–417 ("schema8 startup"), C:
 **Fail-closed rule of this rebase.** Each guarantee a removed facade carried survives
 through a shipped mechanism named here, or the affected operation refuses. No removed
 host facade is restored and no merged import changes; §R4 lists the single point where
-that is not possible today (stop item S1).
+that is not possible today (S1, an open limitation under advisor 600.2, follow-up #1129).
 
 ## R0. Rule map
 
@@ -40,7 +40,7 @@ that is not possible today (stop item S1).
 | C:196 host checks "policy/generation, installation/readiness" | B:36–37 activation; `Inspection::storage_active` | Policy: §R4. Installation: §R3. Readiness: storage active, else refuse `unavailable`. |
 | C:258–264 generation "`g`+canonical U64 decimal<=21 bytes … Same generation requires the SAME live producer/immutable snapshot" | `session_policy.cpp:102–104` `"g" + std::to_string(generation)`; `:278–284` | §R4: identical form; no change. |
 | C:309–313 "compare original snapshot/producer against the actual current producer" | `session_policy.cpp:303–305` `is_current`; precedent `session_host.cpp:76–81` | §R4. |
-| C:211, C:275–293 `try_begin_auth(scope, borrowed_input)` on IO "while the SAME scope is live" | `session_ingress.cpp:246–257` release retires raw bytes and revokes the scope before the handoff leaves IO; `session_policy.hpp:86–87` Qt-only policy | §R4–R5: admission on Qt with the carried Pin. Plaintext transfer: stop item S1. |
+| C:211, C:275–293 `try_begin_auth(scope, borrowed_input)` on IO "while the SAME scope is live" | `session_ingress.cpp:246–257` release retires raw bytes and revokes the scope before the handoff leaves IO; `session_policy.hpp:86–87` Qt-only policy | §R4–R5: admission on Qt with the carried Pin. Plaintext transfer: S1 (open limitation, #1129). |
 | C:348–354 facades "in its actual host-owned transaction" | B:104 | §R1: the transaction belongs to the auth stage unit, not to a host facade. |
 | C:416–417 "Ordinary schema8 startup remains API-001's inspect/read/acknowledgment chain" | B:25–37 catalog inspection then installation read on the current compiled head | Read "schema8" as the current compiled head; the chain is unchanged. |
 | C:444–448 "enters a FRESH synchronous publication scope" | B:72–75 response leases; `Transport::handoff(ResponseLease)` | §R1: `finish_auth` hands off a nonsecret reply through the shipped lease path; secret bearers refuse (C:449–450 already excludes them). |
@@ -145,19 +145,35 @@ capture callback (`account_capture.hpp` "an existing foreign hook is a conflict"
 handoff works for every nonsecret admission fact: policy identity, peer provenance and
 purpose. API-013 adopts it (§R5). C:12's import of account-ingress v1 R2 is unchanged.
 
-**Stop item S1 (open, to the advisor).** The password plaintext cannot follow either
-option. `Binding::release` retires the raw request (`session_ingress.cpp:247`
-`bh::ingress::retire(request)`) before the handoff reaches Qt, and `Handoff` has no
-password-bearing field. C:282–293 needs the decoded-length check and the reservation
-with the scope live, then the decode into the job allocation, then raw erasure before
-the first notification. With the shipped order the decode would have to run either
-before the Qt reservation (against C:289 "Only successful reservation permits the one
-guarded job allocation/decode") or after raw retirement (no bytes). Shipped SESSION-010
-also has no AUTH route purpose (`session_transport.hpp:12`). Until a ruling: production
-`try_begin_auth` has no password producer and refuses `unavailable`; #600 tests fill the
-job through a `testing::` seam only (E28, E30, host-owned job erasure). A real transfer
-needs an additive SESSION-010 hook or the #1127 adapter design, which is a change to a
-merged import and is not made here.
+**S1: open limitation (advisor 600.2, option (a)).** The password plaintext cannot
+follow either option with SESSION-010 as shipped:
+
+- `session_ingress.cpp:246–255`: `Binding::release` first calls
+  `const auto disposition = bh::ingress::retire(request);`, then
+  `scope->live = false; // revoke before any publication of the result` and
+  `scope->pin.reset();`. The raw request is gone before the handoff reaches Qt.
+- `session_ingress.hpp:47–50`: `struct Handoff { Outcome outcome; Provenance provenance; };`
+  has no password-bearing field. Shipped SESSION-010 also has no AUTH route purpose
+  (`session_transport.hpp:12`).
+- C:12 imports account ingress v1 R2 "unchanged", and C:19 keeps its "no raw-request
+  replay"; the bytes cannot be re-read after release.
+- C:289: "Only successful reservation permits the one guarded job allocation/decode".
+  The Qt reservation (§R5) therefore cannot precede a decode that has to run on IO before
+  release.
+
+**Interim (binding).** Production `try_begin_auth` has no password producer. It answers
+`unavailable` and reserves and admits nothing: no association, no permit, no request or
+stage record, no job allocation, no lease. T1a must contain a row proving exactly this:
+with no producer registered, `try_begin_auth` returns `unavailable`, the permit stays free,
+no job exists and `inspect()` shows no new association or lease.
+
+**Simulated producer.** For E28 and E30 (host-owned job erasure) the job is filled only
+through a seam in the `testing` namespace, linked only into test targets. It is a
+simulated producer and the PR body names it so; it proves no real transfer.
+
+**Follow-up.** #1129 [API-013-PWD] "Password producer for host auth continuation"
+(Planned, tier A) decides between an additive SESSION-010 hook and the #1127 adapter
+route. It blocks #585 (ACCESS-008). Nothing in this rebase changes a merged import.
 
 ## R5. Admission owner thread and header text (G3)
 
