@@ -467,6 +467,9 @@ V1026b2-7; 1026.22.
   `nullopt`, so §6 step 3's terminality is unknown. Such a chain is neither terminal nor runnable, and `review()` lists
   it, never leaves it out (1026.11, 1026.22).
 - The item is listed only while `staged()` is the cause of the hold, never beside another hold reason for the same chain.
+  The other reasons take precedence: an open attempt (`open_attempt`), a stop (`automatic_attempts_stopped`), unreadable
+  history (`history_unavailable`) or an uncleared marker with pending events (`restore_marker`). `groups_unavailable` is
+  listed only when none of them applies.
 - Offers: `end_chain` only (a roots row and raw refs, as [76]); never Resume: there is no attempt to resume, and the chain
   continues by itself once `staged()` answers again. With an `_ends` row, §6 step 3 makes the groups irrelevant.
 - An End chain decision records the reason the chain was listed under in its audit (`Audit::reason`), memory-only under
