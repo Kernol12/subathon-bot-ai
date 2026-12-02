@@ -60,35 +60,8 @@ correction, and both already end Q `unavailable`.
 
 ## RC2. Peer mode after admission (R600C-12)
 
-**Old** (R:63–65): "Auth runs only on unordered peers (§R5), so the ordered-peer stamps,
-latches and close-notice order of corrections §1.3 never apply to an auth stage."
-
-**New:** "Auth runs only while its peer is unordered. Corrections §1.2 ('IO may mark a live
-peer ordered once, on its IO owner, before that peer's first `try_submit`') stays
-unchanged, and auth admission is not a `try_submit`, so a peer admitted unordered can be
-marked ordered while Q is in flight. The peer's ordered state is therefore checked at
-`try_begin_auth` (§R5), at every stage entry and at `finish_auth`. Once the peer is
-ordered, no auth stage enters and Q never publishes, so the ordered-peer stamps, latches
-and close-notice order of corrections §1.3 never meet an auth stage."
-
-**Old** (R:68–69): "Entry checks also stop, disconnect, Pin (§R4), activation and elapsed,
-as B:94–95 lists for commands."
-
-**New:** "Entry checks also stop, disconnect, peer not ordered, Pin (§R4), activation and
-elapsed, as B:94–95 lists for commands. A stage whose peer is ordered at entry returns
-before binding, domain or BEGIN: its actual writer result is `not_started` with
-`missing_transaction` (C:248–251), `settle` still runs, and Q ends `ordered_peer` without
-reply."
-
-`finish_auth` adds the same check: on a peer that has become ordered it refuses
-`ordered_peer`, hands nothing off, and Q ends without reply. The `AuthFailure` value
-`ordered_peer` (R:230–232) covers both.
-
-**Required T1a row.** Admit Q on an unordered peer; mark the peer ordered through
-`Ingress::mark_ordered`. Then (a) the next stage refuses at entry with `ordered_peer` and
-no body runs; (b) separately, with the mark made after a comparing stage's body and before
-its completion's `finish_auth`, `finish_auth` refuses `ordered_peer` and no response lease
-is handed off. In both, Q ends without reply.
+Withdrawn by RC10 (ruling 600.8). R:63–65 and R:68–69 read as in r3; RC10's reading of
+§1.2 makes the r3 sentence true.
 
 ## RC3. Citations (R600C-13)
 
@@ -148,33 +121,9 @@ Ruling 600.7, after the re-check receipt `initial-recheck2-087136ca-bee3b2dc.md`
 this round: #600 owns the publication gates; the exact public mapping of each refusal
 stays with ACCESS-008 (#585). RC6–RC9 amend RC1–RC3 by quoted text, as above.
 
-## RC6. Ordered-peer check at the IO admission point (R600C-16, amends RC2)
+## RC6. Ordered-peer check at the IO admission point (R600C-16)
 
-**Old** (RC2): "The peer's ordered state is therefore checked at `try_begin_auth` (§R5), at
-every stage entry and at `finish_auth`. Once the peer is ordered, no auth stage enters and
-Q never publishes, …"
-
-**New:** "The peer's ordered state is checked authoritatively at the point where Q's auth
-`ResponseLease` is admitted on the peer's IO owner: the transport's `take()` of that lease.
-That is the same owner, and so the same serialisation domain, as `Ingress::mark_ordered`
-(corrections §1.2, unchanged). Exactly one of two orders holds:
-
-- the mark came first: the auth lease's `take()` refuses with the existing
-  `Failure::unavailable` (B:68's values and meanings unchanged; the check applies only to
-  auth-originated leases), the lease is released once, no reply byte is sent, and Q has
-  already ended at its once-only `finish_auth` decision;
-- the take came first: the reply belongs to the unordered peer and precedes the mark, and
-  so precedes any ordered `try_submit` of that peer, which §1.2 allows only after the mark.
-
-The Qt-side checks at `try_begin_auth`, at every stage entry and at `finish_auth` stay as
-early refusals. Once the peer is ordered, no auth stage enters and no auth reply byte
-reaches it, so the ordered-peer stamps, latches and close-notice order of corrections §1.3
-never meet an auth stage or an auth reply."
-
-**Old** (RC2 row): "In both, Q ends without reply." **New:** "(c) separately, with the mark
-made on IO after `finish_auth` and the handoff to the transport but before the lease's
-`take()`, the take refuses and no reply byte is sent on the peer. In all three, Q ends
-without reply."
+Withdrawn by RC10 (ruling 600.8), with its row part (c).
 
 ## RC7. One publication gate for refusals and successes (R600C-17, R600C-18)
 
@@ -242,7 +191,83 @@ off; separately, `finish_auth(refusal)` is accepted and one lease is handed off.
 **RC3's first correction is withdrawn.** R:88 "`api_host.hpp:243`" was correct at the base
 and stays; 600.4 and R600C-13 were off by one. RC3's second correction (C:50–51) stands.
 
-**Old** (RC2): "its actual writer result is `not_started` with `missing_transaction`
-(C:248–251)". **New:** "its actual writer result is `not_started` with
-`missing_transaction`, or `not_started` with `writer_unavailable` if the writer
-fail-closed before invoking the body (C:248–251)".
+Its second correction (adding `not_started` with `writer_unavailable`, C:251, to RC2's
+ordered-entry outcome) lapses with RC2 (RC10).
+
+## Round 4 (advisor ruling 600.8)
+
+After the re-check receipt `initial-recheck3-d96843e0-abb8680d.md`. RC10–RC14 amend the
+corrections above by quoted text; a withdrawn passage no longer binds.
+
+## RC10. Auth admission counts as a submission for §1.2 (R600C-21)
+
+**Reading of corrections §1.2 (unchanged text):** "IO may mark a live peer ordered once, on
+its IO owner, before that peer's first `try_submit`." An auth admission (a successful
+`try_begin_auth` on a peer) counts as a submission for this rule. After it, `mark_ordered`
+on that peer refuses `invalid_completion`, permanently, exactly as after a `try_submit`
+(§1.2 "`invalid_completion` after a submission"). No `Failure` value is added (B:68), there
+is no in-flight registration or clearing, and §1.2's text and the §1.12 refusal order are
+unchanged. A peer therefore never becomes ordered after an auth admission, and an auth
+stage or auth reply never meets the ordered-peer stamps, latches, fence or close-notice
+order of corrections §1.3.
+
+**Shared state.** #600's implementation sets the peer's submitted latch at auth
+admission; it is the same latch `mark_ordered` checks under #1020 (API-040). Production
+`mark_ordered` does not exist yet (API-040 test stub only), so whichever of #600 and #1020
+merges second wires the two together.
+
+**Kept (R600C-4).** `try_begin_auth` refuses `ordered_peer` on a peer that is already
+ordered, reserving nothing, with its T1a row (R:237–238, R:257–259).
+
+**Withdrawn.** RC2 and RC6 are removed (their stubs remain), and with them the Qt-side
+ordered checks at stage entry and at `finish_auth`, the check at the auth lease's
+`take()`, the three-part ordered-after-admission row and the transport-reaction question.
+RC9's second correction lapses. R:63–65 ("Auth runs only on unordered peers (§R5), so the
+ordered-peer stamps, latches and close-notice order of corrections §1.3 never apply to an
+auth stage") is true again under this reading and stands as in r3.
+
+**Pointer instead of the row.** That `mark_ordered` refuses after an auth admission is an
+obligation of #1020 (API-040), tested there once production `mark_ordered` exists.
+
+## RC11. Which stale stages skip `complete` (R600C-22, amends RC1)
+
+**Old** (RC1): "The consumer cannot see a `stale` stage as a success: the stage result it
+gets carries the failure, and its `complete` does not run (R:79–80, "fresh checks"
+includes this record)."
+
+**New:** "A stage with a failed comparison (including a `stale` result with changed
+installation facts or a failed internal read, RC12) never reaches `complete`: the stage
+result carries the failure and Q ends `unavailable` (R:79–80, "fresh checks" includes this
+record). A `stale` result with unchanged installation facts does reach `complete`, with a
+stage result that carries `stale` and Q's success bar (RC12), so that `finish_auth(refusal)`
+can run there (RC7 item 5, RC8 row)."
+
+## RC12. Internal installation read failures and the success bar (R600C-23, amends RC7, RC8)
+
+- **Internal read failures.** Any answer other than a value from the facade's internal
+  `read_installation` (RC7 item 4, RC8: `missing`, `invalid_data`, `unavailable`,
+  `resource_limit`) is a failed comparison: Q ends `unavailable`, and the stage is not
+  installation-comparing.
+- **Success bar on every `stale`.** **Old** (RC8): "Q's record is marked success-barred: no
+  `success` finish is accepted for the rest of Q, from this or any later stage."
+  **New:** "Every `stale` result from `replace_bound_password_upgrade` marks Q's record
+  success-barred, whatever the internal read shows and before it is classified: no
+  `success` finish is accepted for the rest of Q, from this or any later stage. A later
+  matching read (RC1 item 2) can then publish only a nonsecret refusal."
+
+## RC13. Consumer obligation on the reply kind (R600C-24, amends RC7)
+
+The host cannot inspect reply bytes, so the declared kind is a consumer obligation: a
+`refusal` reply's bytes come only from the consumer's fixed refusal set, never convey a
+successful login, acceptance or secret, and no success reply in any form is produced after
+Q's success bar. ACCESS-008 (#585) defines and proves that set; the host's gate (RC7) is
+only as strong as this obligation.
+
+## RC14. Auth origin on the shared `Response` (R600C-25)
+
+Q's auth origin, with its effective handoff deadline min(original deadline, completion +
+5000 ms, transport deadline − 2000 ms margin, stop/peer deadline) (C:457–458), lives on the
+shared `Response` record that every `ResponseLease` of Q's reply references, not on one
+lease. Every `try_copy` copy shares it (`api_host.cpp:1388–1390`), so each copy's `take()`
+applies the same auth gates. The ordered-peer check at `take()` is withdrawn (RC10); the
+remaining auth gate there is that deadline.
