@@ -47,16 +47,6 @@ bool reloads_after(const Harness &h, std::size_t after, Slot slot) {
     }
     return false;
 }
-// The credential in a request header value: after the scheme and one space, up to the end or a
-// delimiter. The header's name and scheme stay open (tolerance); the token is compared whole.
-std::string credential_token(std::string_view value) {
-    const auto space = value.find(' ');
-    if (space == std::string_view::npos)
-        return {};
-    value.remove_prefix(space + 1);
-    const auto end = value.find_first_of(" ,;\t");
-    return std::string(value.substr(0, end));
-}
 // The V11 rewrite of the loaded bot `04`: `03`{refresh_uncertain} at g + 1, identities kept.
 const GrantFields bot_v11{2, 3, 3, 2, "cid-A", "u-200", "botty", "", "", 0, {}};
 // The stored loaded `04` (V10-shaped) bot record, and its V11-shaped rewrite targets.

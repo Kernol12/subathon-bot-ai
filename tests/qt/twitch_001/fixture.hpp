@@ -112,12 +112,16 @@ struct FakeHttp final : HttpPort {
     std::map<std::string, HttpResponse> validate_by_token;
     std::vector<Seen> seen;
     std::vector<std::string> *log = nullptr;
+    // Runs at the start of each exchange (ex. 21 posts queued acquisitions from it).
+    std::function<void(const HttpRequest &)> on_exchange;
     void reply(Endpoint e, int status, std::string body) {
         replies[e].push_back(HttpResponse{status, {}, std::move(body)});
     }
     void fail(Endpoint e, TransportFailure f) { replies[e].push_back(f); }
     std::variant<HttpResponse, TransportFailure> exchange(const HttpRequest &request) override {
         auto e = endpoint_of(request.url);
+        if (on_exchange)
+            on_exchange(request);
         seen.push_back({e, request, decode_params(request.form_body)});
         if (log)
             log->push_back(e == Endpoint::token      ? "http:token"
@@ -367,7 +371,7 @@ struct Harness {
         store.values[Slot::application] = application_bytes("cid-A", "sec-1");
     }
     // A stored `02` grant, validated as stored when start() runs (keyed by its access token).
-    void start_healthy(Slot slot, const GrantFields &g) {
+    void start_healthy(Slot slot, const GrantFields &g, std::string_view expires_in = "5011271") {
         store.values[slot] = grant_bytes(g);
         std::string scopes = "[";
         for (const auto &v : g.scopes)
@@ -379,7 +383,7 @@ struct Harness {
                                {"login", "\"" + g.login + "\""},
                                {"scopes", scopes + "]"},
                                {"user_id", "\"" + g.user_id + "\""},
-                               {"expires_in", "5011271"}})};
+                               {"expires_in", expires_in}})};
     }
 };
 
