@@ -664,10 +664,11 @@ template <class F> ChainRefusal decide_work(host::HostState &st, F body) {
 }
 
 // [77]: the decision audit keeps the ref and the principal, memory-only until #1112.
+// [80]: the release of stopped automatic attempts also records the stop's cause.
 void audit_decision(host::HostState &st, std::optional<chain::ChainKey> key,
-                    const Decision &decision) {
-    st.audits.push_back({AuditKind::decision, std::move(key), decision.decision_ref,
-                         decision.principal, std::nullopt});
+                    const Decision &decision, std::optional<StopCause> cause = std::nullopt) {
+    st.audits.push_back(
+        {AuditKind::decision, std::move(key), decision.decision_ref, decision.principal, cause});
 }
 
 } // namespace
@@ -857,6 +858,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         case chain::BeginDisposition::conflict:
             oc.conflict = true;
             oc.stopped_attempt = anchor.event;
+            oc.stop_cause = StopCause::conflict;
             turn.outcome = TurnOutcome::conflict;
             return turn;
         default:
@@ -865,6 +867,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             // restart re-reads it, with no conflict audit (R1026b1-1).
             oc.unavailable = true;
             oc.stopped_attempt = anchor.event;
+            oc.stop_cause = StopCause::begin_unavailable;
             turn.outcome = TurnOutcome::held;
             return turn;
         }
@@ -1219,6 +1222,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     if (conflict) {
         oc.conflict = true;
         oc.stopped_attempt = unit_ref;
+        oc.stop_cause = StopCause::conflict;
         st.audits.push_back( // I1026-AUD: memory only.
             {AuditKind::conflict, oc.key, unit_ref, std::nullopt, std::nullopt});
         turn.outcome = TurnOutcome::conflict;
@@ -1227,6 +1231,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         // retry; only a restart releases it.
         oc.unavailable = true;
         oc.stopped_attempt = unit_ref;
+        oc.stop_cause = StopCause::groups_unavailable;
         turn.outcome = TurnOutcome::held;
     } else {
         oc.capacity = capacity; // 153B: retried once after the owner reports capacity (C18).
@@ -1234,8 +1239,10 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         // again waits for a restart, so automatic attempts stay bounded (§4 closure rows).
         if (!capacity) {
             oc.conflict = oc.writer_rollback == anchor.event;
-            if (oc.conflict)
+            if (oc.conflict) {
                 oc.stopped_attempt = unit_ref;
+                oc.stop_cause = StopCause::writer_rollback;
+            }
             oc.writer_rollback = anchor.event;
         }
         turn.outcome = TurnOutcome::rolled_back;
@@ -1382,7 +1389,7 @@ Turn RuleChainHost::step() {
     case NextWork::Kind::none:
         return {TurnOutcome::idle, {}, {}};
     case NextWork::Kind::conflict:
-        st.conflicted_receipts.insert(work->arrival->receipt.value);
+        st.conflicted_receipts.insert_or_assign(work->arrival->receipt.value, StopCause::conflict);
         return {TurnOutcome::conflict, chain::ChainKey{st.installation, work->root}, work->root};
     case NextWork::Kind::release:
     case NextWork::Kind::pass: {
@@ -1416,7 +1423,7 @@ Turn RuleChainHost::step() {
         if (*refusal == chain::OpenRefusal::capacity_hold)
             st.held_receipts.insert(arrival.receipt.value);
         else
-            st.conflicted_receipts.insert(arrival.receipt.value);
+            st.conflicted_receipts.insert_or_assign(arrival.receipt.value, StopCause::conflict);
         return {TurnOutcome::held, key, arrival.root_ref};
     }
     OpenChain oc{key, root,  captures, std::move(std::get<chain::OpenedChain>(opened).chain),
@@ -1429,7 +1436,8 @@ Turn RuleChainHost::step() {
         st.held_receipts.insert(arrival.receipt.value);
     else if (oc.conflict || oc.unavailable ||
              !st.writer_rolled_receipts.insert(arrival.receipt.value).second)
-        st.conflicted_receipts.insert(arrival.receipt.value); // A second writer rollback waits.
+        st.conflicted_receipts.insert_or_assign( // A second writer rollback waits.
+            arrival.receipt.value, oc.stop_cause.value_or(StopCause::writer_rollback));
     return turn;
 }
 
@@ -1736,7 +1744,7 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                    {Offer::resume},
                                    stopped->second,
                                    {},
-                                   std::nullopt,
+                                   st.conflicted_receipts.at(stopped->first.value),
                                    ChainRefusal::none});
                 continue;
             }
@@ -1758,7 +1766,7 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                {Offer::resume, Offer::end_chain},
                                open->second.stopped_attempt,
                                std::move(pending),
-                               std::nullopt,
+                               open->second.stop_cause,
                                ChainRefusal::none});
             else if (marker && !pending.empty())
                 out.push_back({key,
@@ -1791,7 +1799,7 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                {Offer::resume},
                                arrival.root_ref,
                                {},
-                               std::nullopt,
+                               st.conflicted_receipts.at(arrival.receipt.value),
                                ChainRefusal::none});
                 continue;
             }
@@ -1824,7 +1832,7 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
             return ChainRefusal::not_offered;
         found->second.conflict = false;
         found->second.unavailable = false;
-        audit_decision(st, found->second.key, decision);
+        audit_decision(st, found->second.key, decision, found->second.stop_cause);
         return ChainRefusal::none;
     }
     if (!item.receipt || !st.conflicted_receipts.contains(item.receipt->value))
@@ -1846,8 +1854,8 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
         return ChainRefusal::unavailable;
     if (!*named)
         return ChainRefusal::not_offered;
+    audit_decision(st, std::nullopt, decision, st.conflicted_receipts.at(item.receipt->value));
     st.conflicted_receipts.erase(item.receipt->value);
-    audit_decision(st, std::nullopt, decision);
     return ChainRefusal::none;
 }
 } // namespace
