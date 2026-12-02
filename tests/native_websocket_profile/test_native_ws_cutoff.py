@@ -256,6 +256,84 @@ class Cutoff(unittest.TestCase):
         self.assertEqual(r["host"]["calls"], r["host"]["calls_at_d"] + 1)
         self.assertEqual(fields(r["host"]["last"]), state(True, True, False, True, "teardown"))
 
+    def bounded_end(self, peer, limit):
+        """Read at most limit more bytes for at most 1 s: (bytes, "fin" | "reset" | "open").
+        Bounded, so a connection that stays open fails a row instead of hanging it."""
+        data = bytearray(peer.buffer)
+        peer.buffer.clear()
+        peer.socket.settimeout(1.0)
+        try:
+            while len(data) <= limit:
+                block = peer.socket.recv(64)
+                if not block:
+                    return bytes(data), "fin"
+                data.extend(block)
+        except ConnectionResetError:
+            return bytes(data), "reset"
+        except socket.timeout:
+            pass
+        return bytes(data), "open"
+
+    # V1023-I1 (Codex verification 01a237f3, fix round 1) — §C1 "At each write check ... the
+    # profile builds its WriteState (§C6) from one elapsed sample"; §C6 close_permitted is false
+    # once the "Close deadline [is] reached"; profile §4 l.162 "At now >= deadline, expiry wins
+    # before accepting more bytes or output". The Close deadline passes between two handoffs
+    # of one write callback, so the second check must see it. Before D the host returns write,
+    # so the Close-deadline expiry is today's bounded force-close (§C1 "Native forced closes").
+    def test_v1023_i1_each_handoff_check_samples_the_close_deadline(self):
+        p = self.start()
+        c = Peer(p)
+        self.attach(p, c)
+        self.rules(p, c, [], d_passed=False)
+        self.ok(p.control("admit", connection=c.id, hex=WIRE_10[2:].hex(), binary=True),
+                "§C3 try_admit")
+        # Step 0 hands off the whole 10-byte frame; the clock reaches the Close deadline
+        # (T0 + 1000 ms, anchored by start_close at T0) inside that same send.
+        self.shim(p, c, [10], after_step=0, sync_clock=T0 + CLOSE_NS)
+        self.assertEqual(p.control("close", connection=c.id)["disposition"], "started")
+        self.assertEqual(c.exact(10), WIRE_10)
+        self.assertEqual(self.bounded_end(c, 0), (b"", "fin"))  # no 88 00 after the expiry
+        p.wait("closed", connection=c.id)
+        r = self.records(p, c)
+        self.assertEqual(r["shim"]["passed"], 10)
+        self.assertEqual(r["host"]["unpermitted_calls"], 1)
+        self.assertEqual(fields(r["host"]["last"]), state(False, False, True, False, "write"))
+
+    # V1023-I2 — §C3 "try_send is unchanged: it behaves as try_admit followed by
+    # request_write"; request_write "first runs one write check (§C1) at once, whether or not
+    # the socket is writable". The socket is really unwritable here (E16/E19 setup).
+    def test_v1023_i2_try_send_checks_at_once_on_an_unwritable_socket(self):
+        p = self.start(small_send_buffer=True)
+        c = Peer(p, tiny_receive=True)
+        self.attach(p, c)
+        self.rules(p, c, [ABORT], d_passed=False)
+        self.ok(p.control("send", connection=c.id, length=MAX_PAYLOAD, octet=0x43, binary=True),
+                "try_send")
+        k = self.stable_partial(p, c, len(BIG_WIRE))
+        self.ok(p.control("pass_d", connection=c.id), "fixture")
+        p.control("send_hex", connection=c.id, hex="0102", binary=True)  # 1048586 + 4 fits
+        r = self.records(p, c)["host"]
+        self.assertEqual(r["calls"], r["calls_at_d"] + 1, "§C3: try_send made no write check")
+        self.assertEqual(fields(r["last"]), state(True, False, False, True, "abort"))
+        self.assert_reset_prefix(c, BIG_WIRE[:k])
+
+    # V1023-I4 — §C0 "A Profile call made from inside an observer call is refused
+    # Unavailable{wrong_owner} with no effect." The fake host calls inspect and inspect_global
+    # from inside before_handoff on purpose.
+    def test_v1023_i4_profile_calls_inside_the_observer_are_refused(self):
+        p = self.start()
+        c = Peer(p)
+        self.attach(p, c)
+        self.rules(p, c, [{"action": "write", "reenter": True}])
+        self.shim(p, c, [])
+        self.ok(p.control("request_write", connection=c.id), "§C3 request_write")
+        reentries = self.records(p, c)["host"]["reentries"]
+        self.assertGreaterEqual(len(reentries), 1)
+        wrong = {"status": "unavailable", "reason": "wrong_owner"}
+        for entry in reentries:
+            self.assertEqual(entry["connection"], wrong)
+            self.assertEqual(entry["global"], wrong, "§C0: inspect_global inside the observer")
+
     # E5 — §C1 item 3 "a peer Ping is parsed and gets no Pong"; profile §3 l.131
     # "Further traffic, Ping ... cannot refresh the deadline."
     def test_e5_ping_after_cutoff_gets_no_pong(self):

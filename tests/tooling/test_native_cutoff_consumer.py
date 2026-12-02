@@ -123,7 +123,7 @@ class NativeCutoffConsumerTests(unittest.TestCase):
         result = self.run_inventory(suite(), suite(name="native-websocket-profile.suite",
                                                    labels=["native-websocket-profile"], timeout=3300))
         self.assertEqual(result["ctest"]["name"], SUITE)
-        self.assertEqual(len(result["methods"]), 22)  # E1–E19, C1073-4, C5-try_send, R1023-I1
+        self.assertEqual(len(result["methods"]), 25)  # E1–E19, C1073-4, C5-try_send, R1023-I1, V1023-I1/I2/I4
         self.assertTrue(all(m.startswith("Cutoff.test_") for m in result["methods"]))
 
     def test_inventory_refuses_a_suite_that_is_not_required_success(self):

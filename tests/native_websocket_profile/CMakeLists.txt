@@ -49,7 +49,7 @@ add_test(NAME native-websocket-cutoff.suite
         "LD_LIBRARY_PATH=${sbt_drogon_root}/lib"
         "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_native_ws_cutoff.py"
         --probe "$<TARGET_FILE:native_websocket_cutoff_probe>" --lane ${sbt_native_ws_lane} -v)
-# 22 methods (several with subtests), each probe at most 10s plus cleanup, with margin.
+# 25 methods (several with subtests), each probe at most 10s plus cleanup, with margin.
 set_tests_properties(native-websocket-cutoff.suite PROPERTIES
     LABELS "native-websocket-cutoff;acceptance;server;loopback"
     TIMEOUT 900)
