@@ -810,8 +810,9 @@ class TwitchHealth : public QObject {
     }
 
     // V333I5-3 (333.53 I5b; §7 step 13): the link's hourly timer starts at its validation request.
-    // The elapsed time is unknown when the link validates at-1 and known again when the unit
-    // commits, so the hourly validation of at-1 is due on the next turn.
+    // The elapsed time is unknown from the token exchange until the validate request reaches the
+    // port (so when the service starts that request), and known again from then on, through the
+    // response and the commit (T333I5-8). The hourly validation of at-1 is due on the next turn.
     void LK01_link_timer_at_validation_request() {
         Harness h;
         ready(h);
@@ -819,14 +820,14 @@ class TwitchHealth : public QObject {
         link_ok(h, "u-100", "[\"chat:read\"]");
         const auto elapsed = *h.clock.elapsed;
         h.http.on_exchange = [&](const HttpRequest &r) {
-            if (endpoint_of(r.url) == Endpoint::validate)
+            if (endpoint_of(r.url) == Endpoint::token)
                 h.clock.elapsed.reset();
+            if (endpoint_of(r.url) == Endpoint::validate)
+                h.clock.elapsed = elapsed;
         };
-        h.store.on_unit_entry = [&] { h.clock.elapsed = elapsed; };
         auto out = cb(h, state);
         QVERIFY(std::holds_alternative<GrantHealth>(out));
         h.http.on_exchange = nullptr;
-        h.store.on_unit_entry = nullptr;
         QVERIFY(h.clock.elapsed); // known again
         const auto from = h.http.seen.size();
         h.auth->maintain();
