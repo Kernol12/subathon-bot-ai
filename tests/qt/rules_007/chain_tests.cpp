@@ -522,6 +522,8 @@ struct ChainCases {
     void c1026znStoppedHoldWithUnreadableHistoryIsNotReleased();
     void c1026zoStoppedHoldAfterCapacityRestartIsNotReleased();
     void c1026zpEndChainsReadFailureIsUnavailable();
+    void c1026zqTypedGroupUnavailableChainIsListed();
+    void c1026zrRepeatedEndKeyIsNotOffered();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -903,6 +905,12 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zpEndChainsReadFailureIsUnavailable() {
         guard(&ChainCases::c1026zpEndChainsReadFailureIsUnavailable);
+    }
+    void c1026zqTypedGroupUnavailableChainIsListed() {
+        guard(&ChainCases::c1026zqTypedGroupUnavailableChainIsListed);
+    }
+    void c1026zrRepeatedEndKeyIsNotOffered() {
+        guard(&ChainCases::c1026zrRepeatedEndKeyIsNotOffered);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2162,6 +2170,49 @@ void ChainCases::c1026zpEndChainsReadFailureIsUnavailable() {
     QVERIFY(ended.terminal && ended.ends.size() == 1 &&
             ended.ends.at(0).decision == operator_decision.decision_ref);
     QCOMPARE(s.credit("R1"), 5000);
+}
+// V1026b2-7 (Codex fix round 4; 1026.22, 1026.23, [76]): a typed unavailable answer from a port
+// stays a per-item hold, never a missing chain. R's pass is done and its group O1-R is staged and
+// awaiting release; R has no open attempt, no stopped hold and no marker. When the group owner
+// cannot answer staged() (a typed nullopt), R is neither terminal nor runnable, so review() still
+// lists it; R2's crashed first unit stays listed too (C24). The item's own reason is left to the
+// contract decision this round raises (no HoldReason names a group-owner hold yet).
+void ChainCases::c1026zqTypedGroupUnavailableChainIsListed() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto k2 = s.arrive("R2", milestones());
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    s.milestones.staged_unavailable = true;
+    const auto held = s.review();
+    QVERIFY(held_chain(held, s.key("R")) != nullptr);
+    QVERIFY(std::ranges::any_of(held, [&](const HeldItem &h) {
+        return h.receipt == k2 && h.reason == HoldReason::first_unit;
+    }));
+}
+// V1026b2-8 (Codex fix round 4; §6 End chain, [40], 1026.23): a batch that names one chain twice is
+// not offered as a whole: after the first R the chain is terminal, so the second R is not endable.
+// The answer is not_offered and nothing is written: no `_ends` row, no closure, no decision audit.
+// The same chain named once is then ended.
+void ChainCases::c1026zrRepeatedEndKeyIsNotOffered() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::review);
+    const std::vector twice{s.key("R"), s.key("R")};
+    QVERIFY(s.host->end_chains(twice, operator_decision) == ChainRefusal::not_offered);
+    const auto r = s.rows("R");
+    QVERIFY(r.ends.empty() && r.closures.empty() && !r.terminal);
+    QCOMPARE(decision_audits(s), std::size_t{0});
+    const std::vector once{s.key("R")};
+    CHAIN_OK(s.host->end_chains(once, operator_decision));
+    QVERIFY(s.rows("R").terminal && s.rows("R").ends.size() == 1);
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
