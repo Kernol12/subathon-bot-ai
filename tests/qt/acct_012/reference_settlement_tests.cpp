@@ -4,7 +4,8 @@
 // (reference_enum_internal.hpp), sqlite-contributions-v1.md Correction 1 and C1046-K-W. The
 // vehicle is ReferenceApplicationAdapters::settle with an outcome_unknown completion: it
 // measures and tag-checks the whole completion before any binding check. The implementation
-// stage (PR-I1) adds the exact-bound rows (R1046P2B-2) and the aggregate charge (V1099-1).
+// stage (PR-I1) adds the exact-bound rows (R1046P2B-2), the aggregate charge (V1099-1) and
+// the per-field aggregate charge (R1046I1-1).
 #include "../support/reference_application_adapter_fixture.hpp"
 #include "settlement_vectors.hpp"
 
@@ -147,6 +148,37 @@ core::ContributionState aggregate_state(int refs) {
     }
     return s;
 }
+
+// R1046I1-1: each settlement reference is charged to the aggregate on its own. The budget
+// equals reference_bytes (4096): the baseline control shows that the base completion fits it,
+// and a completion that also carries one more 4095-byte reference needs 4095 bytes plus the
+// base's own non-empty references, so it cannot fit; the evidence controls show this for the
+// charged evidence references. Exactly one field carries the 4095-byte reference.
+enum SingleRef { single_none = -1, single_policy, single_decision, single_actor };
+constexpr std::uint64_t single_ref_budget = 4096;
+core::ContributionState single_ref_state(bool settlement, int field) {
+    auto s = state_for(false, -1); // the base: evidence policy, decision and actor refs
+    const std::string near(ReferenceAdapterLimits{}.reference_bytes - 1, 'a');
+    if (field == single_none)
+        return s;
+    if (!settlement) {
+        auto &e = s.conditions.evidence_admission;
+        (field == single_policy     ? e.policy_ref
+         : field == single_decision ? e.review_decision->decision_ref
+                                    : e.review_decision->actor_ref) = near;
+        return s;
+    }
+    s.conditions.settlement = core::SettlementGate::unresolved;
+    auto &a = s.conditions.settlement_admission;
+    a = {core::SettlementPolicy::accept_provider_settlement, "settlement-policy",
+         core::UnresolvedSettlementReason::refund_coverage_unverified,
+         core::SettlementReviewDecision{core::SettlementReviewChoice::accept_labelled_completion,
+                                        "settlement-decision", "settlement-actor"}};
+    (field == single_policy     ? a.policy_ref
+     : field == single_decision ? a.review_decision->decision_ref
+                                : a.review_decision->actor_ref) = near;
+    return s;
+}
 } // namespace
 
 class Acct012ReferenceSettlementTests final : public QObject {
@@ -240,6 +272,51 @@ class Acct012ReferenceSettlementTests final : public QObject {
             const auto c = with_state(aggregate_state(refs), intent);
             if (accepted)
                 require(accepts(r, c), "The base completion fits the aggregate budget");
+            else
+                input_failure([&] { r.adapters.settle(c, {}); }, Error::input_limit);
+        });
+    }
+
+    void referenceSingleRef_data() {
+        QTest::addColumn<bool>("intent");
+        QTest::addColumn<bool>("settlement");
+        QTest::addColumn<int>("field");
+        QTest::addColumn<bool>("accepted");
+        const struct {
+            const char *name;
+            bool settlement;
+            int field;
+            bool accepted;
+        } rows[] = {
+            {"single-baseline-control", false, single_none, true},
+            {"single-evidence-control-policy", false, single_policy, false},
+            {"single-evidence-control-decision", false, single_decision, false},
+            {"single-evidence-control-actor", false, single_actor, false},
+            {"single-settlement-policy", true, single_policy, false},
+            {"single-settlement-decision", true, single_decision, false},
+            {"single-settlement-actor", true, single_actor, false},
+        };
+        for (const bool intent : {false, true})
+            for (const auto &r : rows)
+                QTest::newRow(QByteArray(intent ? "intent-" : "before-") + r.name)
+                    << intent << r.settlement << r.field << r.accepted;
+    }
+
+    // R1046I1-1: one 4095-byte settlement reference alone pushes the completion past the
+    // aggregate budget, for each settlement field (intended red); evidence rows and the
+    // baseline are controls.
+    void referenceSingleRef() {
+        QFETCH(bool, intent);
+        QFETCH(bool, settlement);
+        QFETCH(int, field);
+        QFETCH(bool, accepted);
+        check([&] {
+            ReferenceRuntimeLimits limits;
+            limits.values.value_owned_bytes = single_ref_budget;
+            Rig r("standard", limits);
+            const auto c = with_state(single_ref_state(settlement, field), intent);
+            if (accepted)
+                require(accepts(r, c), "The base completion fits the single-reference budget");
             else
                 input_failure([&] { r.adapters.settle(c, {}); }, Error::input_limit);
         });
