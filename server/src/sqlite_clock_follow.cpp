@@ -488,10 +488,10 @@ void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLim
     const auto revision = body->counters[3];
     const auto null = null_integer();
     const auto bounded = [&](int column) {
-        // A withheld reference (NULL value under typeof 'blob') is out of bounds, as
-        // main's fetched oversized value was.
-        return is_blob(row, own_select, column) && !row[column].isNull() &&
-               row[column].toByteArray().size() <= limits.reference_bytes;
+        // Type, then the stored length from the companion (C4): a withheld reference
+        // is out of bounds, as main's fetched oversized value was.
+        return is_blob(row, own_select, column) &&
+               stored_bytes(row, own_select.cells[column]) <= limits.reference_bytes;
     };
     if (body->scope != scope || body->operation != ref || body->before != before ||
         body->after != after || body->counters[0] == std::numeric_limits<qint64>::max() ||

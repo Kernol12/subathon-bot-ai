@@ -18,7 +18,7 @@ namespace subathon::server::bundle_access {
 // and length companions follow (C1). `kinds` holds one letter per column: s (scalar),
 // r (ref, reference_bytes) or d (document, clock_document_bytes).
 struct ClockCell {
-    qsizetype value, type;
+    qsizetype value, type, length;
 };
 struct ClockSelect {
     SqlStatement statement;
@@ -35,13 +35,13 @@ inline ClockSelect clock_select(const QStringList &columns, const char *kinds, c
         const auto &c = columns[i];
         if (kinds[i] == 's') {
             const auto e = p.scalar(c);
-            out.cells.append({e.value, e.type});
+            out.cells.append({e.value, e.type, e.length});
         } else if (kinds[i] == 'r') {
             const auto e = p.ref(c);
-            out.cells.append({e.value, e.type});
+            out.cells.append({e.value, e.type, e.length});
         } else {
             const auto e = p.document(c);
-            out.cells.append({e.value, e.type});
+            out.cells.append({e.value, e.type, e.length});
         }
     }
     out.statement = p.select(tail, std::move(bindings));
@@ -57,6 +57,11 @@ inline SqlRow main_cells(const SqlRow &row, const ClockSelect &select) {
 inline bool stored_as(const SqlRow &row, ClockCell cell, const char *type) {
     const auto &t = row[cell.type];
     return t.metaType().id() == QMetaType::QString && t.toString() == type;
+}
+// The stored byte length from the length companion, or -1 when it is not an integer.
+inline qint64 stored_bytes(const SqlRow &row, ClockCell cell) {
+    const auto id = row[cell.length].metaType().id();
+    return id == QMetaType::Int || id == QMetaType::LongLong ? row[cell.length].toLongLong() : -1;
 }
 // C4 for the C11 consumers: an expected NULL matches only typeof 'null', an expected
 // integer only typeof 'integer' with an equal value, an expected BLOB only typeof 'blob'
