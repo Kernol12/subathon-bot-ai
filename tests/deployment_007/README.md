@@ -19,6 +19,15 @@ verdicts belong to SESSIONTEST-010/011. A refusal is status, close and zero disp
 | --- | --- |
 | `test_edge_forwarding` | P1–P9 positive controls, O01–O13 occurrences, L1–L5 legacy syntax |
 | `test_edge_refusals` | C01–C13 Connection nominations, F01–F14 framing, protocol and hop fields |
+| `test_edge_limits` (T2) | B1–B6 head/body budgets and timeouts, U1–U8 URL/authority/SNI/peer, G10a/b field syntax |
+| `test_edge_logs` (T2) | S1 scanner controls, S2–S5 canaries in every sink, S6 readiness refusal |
+| `test_edge_reload` (T2) | R1 restart with a changed peer, R2 failed replacement |
+
+Caddy starts through `deploy/caddy/launch CADDY CONFIG`, which is also a stub that
+DEPLOYMENT-007 replaces. The log rows scan Caddy's stdout/stderr and its whole
+disposable work tree for each canary as a raw or percent-decoded whole token, and as
+the alignment-stable inner base64 part at all three alignments. The app-side
+generation rows (AI I14/I17) stay with SESSION-010 and API-001.
 
 Configure with `-DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
 -DSUBATHON_SESSION010_CADDY=<binary>` and run `ctest -L '^deployment-007$'`.

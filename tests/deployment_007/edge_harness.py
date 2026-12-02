@@ -21,6 +21,7 @@ import unittest
 
 CADDY_SHA256 = '4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6'  # 2.10.2
 CONFIG = Path(__file__).resolve().parents[2] / 'deploy' / 'caddy' / 'Caddyfile'
+LAUNCHER = CONFIG.parent / 'launch'  # `launch CADDY CONFIG`; the deployment entry point
 ADDRESS = '127.0.0.1'
 HOST = 'timer.example'
 TARGET = b'/api/reference/v1/timer'
@@ -63,9 +64,9 @@ def projection(dispatch):
 
 
 class Dispatch:
-    def __init__(self, method, target, version, fields, body):
+    def __init__(self, method, target, version, fields, body, peer=None):
         self.method, self.target, self.version = method, target, version
-        self.fields, self.body = fields, body
+        self.fields, self.body, self.peer = fields, body, peer
 
 
 def _read_until(sock, buffer, marker, limit):
@@ -87,12 +88,14 @@ class Observer:
         self.port = self.listener.getsockname()[1]
         self.lock = threading.Lock()
         self.records = []
+        self.connections = 0  # accepted backend connections since the last reset
         self.closing = False
         threading.Thread(target=self._accept, daemon=True).start()
 
     def reset(self):
         with self.lock:
             self.records = []
+            self.connections = 0
 
     def dispatches(self, settle=0.3):
         time.sleep(settle)
@@ -109,10 +112,13 @@ class Observer:
                 peer, _ = self.listener.accept()
             except OSError:
                 return
+            with self.lock:
+                self.connections += 1
             threading.Thread(target=self._serve, args=(peer,), daemon=True).start()
 
     def _serve(self, peer):
         buffer = b''
+        address = peer.getpeername()
         with peer:
             peer.settimeout(20)
             try:
@@ -125,7 +131,7 @@ class Observer:
                     method, target, version = line.split(b' ', 2)
                     fields = [tuple(part.strip(b' \t') if i else part for i, part in
                                     enumerate(raw.split(b':', 1))) for raw in raw_fields]
-                    record = Dispatch(method, target, version, fields, b'')
+                    record = Dispatch(method, target, version, fields, b'', address)
                     with self.lock:
                         self.records.append(record)
                     names = by_name(fields)
@@ -161,9 +167,13 @@ def _parse_head(head):
 
 
 class Edge:
-    """The pinned Caddy with the repository edge config; one per test class."""
+    """The pinned Caddy started through the repository launcher; one per test class.
 
-    def __init__(self):
+    `config`, `upstream` and `port` override the repository config, the observer peer
+    and the listen port. With `require_ready=False` a launch that never accepts
+    connections sets `ready = False` instead of raising (S6, R2)."""
+
+    def __init__(self, config=CONFIG, upstream=None, port=None, require_ready=True):
         caddy = os.environ.get('SUBATHON_SESSION010_CADDY', '')
         if not caddy:
             raise RuntimeError('SUBATHON_SESSION010_CADDY is not set')  # never a skip
@@ -176,7 +186,8 @@ class Edge:
         self.observer = Observer()
         try:
             self._pki()
-            self.port = self._free_port()
+            self.port = port or self._free_port()
+            upstream = upstream or f'{ADDRESS}:{self.observer.port}'
             env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TMPDIR': str(self.work),
                    'HOME': str(self.work / 'home'), 'XDG_DATA_HOME': str(self.work / 'data'),
                    'XDG_CONFIG_HOME': str(self.work / 'config'),
@@ -184,12 +195,14 @@ class Edge:
                    'SUBATHON_EDGE_AUTHORITY': HOST,
                    'SUBATHON_EDGE_CERT': str(self.work / 'leaf.crt.pem'),
                    'SUBATHON_EDGE_KEY': str(self.work / 'leaf.key.pem'),
-                   'SUBATHON_EDGE_UPSTREAM': f'{ADDRESS}:{self.observer.port}'}
+                   'SUBATHON_EDGE_UPSTREAM': upstream}
             self.stderr = open(self.work / 'caddy.stderr', 'wb')
-            self.caddy = subprocess.Popen([caddy, 'run', '--config', str(CONFIG)], env=env,
+            self.caddy = subprocess.Popen([str(LAUNCHER), caddy, str(config)], env=env,
                                           cwd=self.work, stdin=subprocess.DEVNULL,
                                           stdout=self.stderr, stderr=self.stderr)
-            self._await_listener()
+            self.ready = self._await_listener()
+            if require_ready and not self.ready:
+                raise RuntimeError('Caddy listener not ready')
         except BaseException:
             self.close()
             raise
@@ -217,15 +230,13 @@ class Edge:
 
     def _await_listener(self):
         deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            if self.caddy.poll() is not None:
-                raise RuntimeError('Caddy exited during startup')
+        while time.monotonic() < deadline and self.caddy.poll() is None:
             try:
                 socket.create_connection((ADDRESS, self.port), timeout=1).close()
-                return
+                return True
             except OSError:
                 time.sleep(0.05)
-        raise RuntimeError('Caddy listener not ready')
+        return False
 
     def context(self, alpn=('http/1.1',)):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -241,10 +252,17 @@ class Edge:
         """Send raw octets over one TLS 1.3 / http/1.1 connection; read one final response."""
         with self.connect() as peer:
             size = -(-len(data) // pieces)
-            for offset in range(0, len(data), size):
-                peer.sendall(data[offset:offset + size])
-                time.sleep(delay)
+            try:
+                for offset in range(0, len(data), size):
+                    peer.sendall(data[offset:offset + size])
+                    time.sleep(delay)
+            except (ssl.SSLError, OSError):
+                pass  # the edge may answer and close before all octets are sent
             return read_response(peer)
+
+    def listening_ports(self):
+        """TCP ports the Caddy process listens on."""
+        return {local for local, _ in tcp_sockets(self.caddy.pid, '0A')}
 
     def udp_listening(self):
         """True when the Caddy process owns a UDP socket on the edge port (HTTP/3)."""
@@ -270,6 +288,25 @@ class Edge:
             self.stderr.close()
         self.observer.close()
         shutil.rmtree(self.work, ignore_errors=True)
+
+
+def tcp_sockets(pid, state):
+    """(local port, remote port) of the IPv4 TCP sockets `pid` owns in `state` (/proc)."""
+    base = Path('/proc') / str(pid)
+    inodes = set()
+    for fd in (base / 'fd').iterdir():
+        try:
+            target = os.readlink(fd)
+        except OSError:
+            continue
+        if target.startswith('socket:['):
+            inodes.add(target[8:-1])
+    found = []
+    for line in (base / 'net/tcp').read_text().splitlines()[1:]:
+        fields = line.split()
+        if fields[9] in inodes and fields[3] == state:
+            found.append((int(fields[1].split(':')[1], 16), int(fields[2].split(':')[1], 16)))
+    return found
 
 
 def read_response(peer):

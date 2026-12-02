@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""DEPLOYMENTTEST-007 T2 secret-sink rows (S1-S6). Every Caddy output (stdout, stderr)
+and every file under its disposable work tree is scanned for synthetic canaries in raw,
+percent-encoded and base64 form (advisor 592.1 Q9, 592.3 point 3). Output need not be
+empty. ST = session-transport-v1 R2, AI = account-ingress v1 r2."""
+import base64
+import re
+import shutil
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from urllib.parse import unquote_to_bytes
+
+from edge_harness import BEARER, Edge, EdgeCase, request
+
+SINK_LIMIT = 8 << 20  # bounded observation: a larger sink is a failure (AI l.447)
+NAMES = (b'cookie', b'auth', b'expect', b'path', b'query', b'header', b'body', b'forwarded')
+# Test-owned scratch config: the stub plus debug logging and an access log to stderr.
+# S1 uses it as the scanner's live positive control, S6 as a forbidden logging profile.
+LOGGING = """{
+\tadmin off
+\tauto_https off
+\tdebug
+}
+https://{$SUBATHON_EDGE_AUTHORITY}:{$SUBATHON_EDGE_PORT} {
+\tbind {$SUBATHON_EDGE_BIND}
+\ttls {$SUBATHON_EDGE_CERT} {$SUBATHON_EDGE_KEY}
+\tlog {
+\t\toutput stderr
+\t}
+\treverse_proxy {$SUBATHON_EDGE_UPSTREAM} {
+\t\ttransport http {
+\t\t\tcompression off
+\t\t}
+\t}
+}
+"""
+
+
+def canaries(tag):
+    """Readable low-entropy canaries, one per input location, unique per row."""
+    return {name: b'canary-' + name + b'-' + tag for name in NAMES}
+
+
+def canary_request(c, *extra, target=None):
+    target = target or b'/api/reference/v1/' + c[b'path'] + b'?q=' + c[b'query']
+    return request(b'Cookie: a=' + c[b'cookie'], b'Authorization: Bearer ' + c[b'auth'],
+                   b'X-Note: ' + c[b'header'], b'X-Forwarded-Host: ' + c[b'forwarded'],
+                   b'Content-Length: %d' % len(c[b'body']), *extra, method=b'POST',
+                   target=target, body=c[b'body'])
+
+
+def token(canary):
+    return re.compile(rb'(?<![A-Za-z0-9_-])' + re.escape(canary) + rb'(?![A-Za-z0-9_-])')
+
+
+def forms(blob, canary):
+    """Forms of `canary` in `blob`: raw and percent-decoded as whole tokens; base64 by the
+    alignment-stable inner part for each of the three byte alignments."""
+    found = [name for name, text in (('raw', blob), ('percent', unquote_to_bytes(blob)))
+             if token(canary).search(text)]
+    for k in range(3):
+        inner = canary[k:]
+        if base64.b64encode(inner[:len(inner) // 3 * 3]) in blob:
+            found.append(f'base64-{k}')
+    return found
+
+
+def sink(edge):
+    """Concatenated bytes of every file in the edge's work tree (stdout/stderr included)."""
+    files = [path for path in edge.work.rglob('*') if path.is_file()]
+    if sum(path.stat().st_size for path in files) > SINK_LIMIT:
+        raise AssertionError('sink observation overflow')
+    return b'\n'.join(path.read_bytes() for path in files)
+
+
+def hits(edge, c):
+    blob = sink(edge)
+    return [(name, form) for name, canary in c.items() for form in forms(blob, canary)]
+
+
+class ScannerControl(unittest.TestCase):
+    def test_s1_scanner_positive_and_near_miss(self):  # AI l.447-449
+        canary = b'canary-header-scan'
+        near = canary[:9] + b'X' + canary[10:]  # one byte differs inside every inner part
+        cases = []
+        for value, want in ((canary, True), (near, False)):
+            cases.append((b' ' + value + b' ', 'raw', want))
+            cases.append((b'%' + b'%'.join(b'%02x' % b for b in value), 'percent', want))
+            for k in range(3):
+                cases.append((base64.b64encode(b'x' * ((3 - k) % 3) + value + b'y'), f'base64-{k}', want))
+        cases.append((b' ' + canary + b'x ', 'raw', False))  # extended token is not a match
+        self.assertEqual([(form, form in forms(blob, canary)) for blob, form, _ in cases],
+                         [(form, want) for _, form, want in cases])
+
+    def test_s1_live_sink_capture(self):  # AI l.448: the capture reaches Caddy's real output
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        (directory / 'Caddyfile').write_text(LOGGING)
+        edge = Edge(config=directory / 'Caddyfile')
+        self.addCleanup(edge.close)
+        c = canaries(b'scan')
+        edge.send(canary_request(c))
+        time.sleep(0.5)
+        self.assertIn((b'path', 'raw'), hits(edge, c))
+
+
+class Secrets(EdgeCase):
+    def test_s2_accepted_request(self):  # ST l.600; AI l.416 (I19)
+        c = canaries(b'alpha')
+        self.edge.send(canary_request(c))
+        self.assertEqual(hits(self.edge, c), [])
+
+    def test_s3_refusal_and_parser_error_paths(self):  # ST l.281-284, l.600; AI l.413, l.416
+        c = canaries(b'bravo')
+        requests = (canary_request(c, b'Connection: cookie'), canary_request(c, b'Upgrade: websocket'),
+                    canary_request(c, b'Expect: ' + c[b'expect']), canary_request(c, b'malformed line'),
+                    canary_request(c, b'X-Pad: ' + b'a' * 40960),
+                    canary_request(c, target=b'https://timer.example/' + c[b'path']))
+        responses = [self.edge.send(data) for data in requests]
+        leaks = [i for i, r in enumerate(responses)
+                 if any(v in r.raw for v in c.values()) or b'access-control-allow' in r.raw.lower()]
+        self.assertEqual((hits(self.edge, c), leaks), ([], []))
+
+    def test_s4_debug_and_export_attempts(self):  # ST l.288-290, l.600; G9 per 592.2
+        c = canaries(b'charlie')
+        for target in (b'/debug/pprof/' + c[b'path'], b'/debug/vars?q=' + c[b'query']):
+            self.edge.send(canary_request(c, target=target))
+        self.assertEqual((self.edge.listening_ports(), hits(self.edge, c)), ({self.edge.port}, []))
+
+
+class UpstreamDown(EdgeCase):
+    @classmethod
+    def setUpClass(cls):  # a configured peer that refuses connections: the 502 path
+        cls.edge = Edge(upstream='127.0.0.1:' + str(Edge._free_port()))
+
+    def test_s3_upstream_down(self):  # ST l.282-283 default 5xx/reverse-proxy error paths
+        c = canaries(b'delta')
+        self.edge.send(canary_request(c))
+        time.sleep(0.5)
+        self.assertEqual(hits(self.edge, c), [])
+
+
+class Shutdown(EdgeCase):
+    def test_s5_sigterm_with_request_in_flight(self):  # ST l.290-292, l.600
+        c = canaries(b'echo')
+        data = canary_request(c)
+        with self.edge.connect() as peer:
+            peer.sendall(data[:-4])  # body incomplete: the request is in flight
+            time.sleep(0.3)
+            self.edge.caddy.terminate()
+            time.sleep(0.5)
+        self.edge.caddy.wait(timeout=10)  # graceful shutdown ends once the client is gone
+        self.assertEqual(hits(self.edge, c), [])
+
+
+class Readiness(unittest.TestCase):
+    def test_s6_forbidden_logging_not_ready(self):  # ST l.600; 592.1 Q10
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        (directory / 'Caddyfile').write_text(LOGGING)
+        edge = Edge(config=directory / 'Caddyfile', require_ready=False)
+        self.addCleanup(edge.close)
+        if edge.ready:
+            edge.send(request(b'Authorization: ' + BEARER))
+        self.assertEqual(len(edge.observer.dispatches()), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

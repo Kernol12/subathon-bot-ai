@@ -7,7 +7,8 @@ if(NOT SUBATHON_SESSION010_CADDY)
 endif()
 set(sbt_d007_tmp "${CMAKE_CURRENT_BINARY_DIR}/tmp")
 file(MAKE_DIRECTORY "${sbt_d007_tmp}")
-foreach(sbt_d007_module IN ITEMS test_edge_forwarding test_edge_refusals)
+foreach(sbt_d007_module IN ITEMS test_edge_forwarding test_edge_refusals test_edge_limits
+        test_edge_logs test_edge_reload)
     add_test(NAME "deployment-007.${sbt_d007_module}"
         COMMAND "${Python3_EXECUTABLE}" -m unittest -v ${sbt_d007_module}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
