@@ -2,8 +2,8 @@
 // TWITCH-001 PR2c: management against stored grants: credential change (PR #960 ex. 31-33),
 // bounds and unreadable slots (ex. 36), a held service unit (ex. 41, substitute row), terminal
 // writer outcomes (ex. 43), refusal precedence (E_C5) and a credential change with an unreadable
-// grant (C333-UNREAD), and the I4 rows R333I4-2 and I333-RETRY (333.50, 333.51). State §3-§6,
-// §7; PR §4; C333-V11Q.
+// grant (C333-UNREAD), and the I4 rows R333I4-2, I333-RETRY (333.50, 333.51) and V333I4-2.
+// State §3-§6, §7; PR §4; C333-V11Q.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -571,6 +571,40 @@ class TwitchManagement : public QObject {
         QVERIFY(!h.auth->guidance(context()).store_available);
         settle(h);
         QCOMPARE(refresh_sends(h, "rt-0"), 1);
+    }
+
+    // V333I4-2 (state §6 l.226, PR #960 ex. 22; §3 l.113-115, l.139): a start-up 401 refreshes the
+    // bot; the refresh returns a pair whose access token is at-0 again, and its validation fails
+    // (401), so `03`{refresh_uncertain} at g + 1 is written, then the new token is cleaned up. The
+    // `03` unit is held once (rolled_back) and commits on the next turn. The cleanup follows the
+    // commit: after it, no record holds at-0, and at-0 is revoked exactly once, after the commit.
+    void RT06_held_rejection_then_cleanup() {
+        Harness h;
+        h.start_healthy(Slot::bot, bot_g1);
+        h.http.validate_by_token["at-0"] = HttpResponse{401, {}, "{}"};
+        h.http.reply(Endpoint::token, 200,
+                     json({{"access_token", "\"at-0\""}, {"refresh_token", "\"rt-2\""}}));
+        h.store.stage_script = {{StageResult::committed, true}, {StageResult::rolled_back}};
+        ready(h);
+        turns_until(h, [&] { return h.store.staged.size() >= 2; });
+        QCOMPARE(h.store.staged.at(1).outcome.result, StageResult::rolled_back); // held
+        settle(h);
+        QVERIFY(same_grant(h.store.values.at(Slot::bot), with(bot_g1, 3, 3, 2, "", "")));
+        std::size_t committed = h.store.staged.size();
+        for (std::size_t k = 0; k < h.store.staged.size(); ++k)
+            if (h.store.staged[k].outcome.result == StageResult::committed &&
+                !h.store.staged[k].writes.empty() &&
+                same_grant(h.store.staged[k].writes[0].second, with(bot_g1, 3, 3, 2, "", "")))
+                committed = k;
+        QVERIFY(committed < h.store.staged.size());
+        int revokes = 0;
+        for (const auto &s : h.http.seen)
+            revokes += s.endpoint == Endpoint::revoke &&
+                       param(s.form, "token") == std::optional<std::string>("at-0");
+        QCOMPARE(revokes, 1);
+        const auto revoke_event =
+            std::size_t(std::ranges::find(h.events, std::string("http:revoke")) - h.events.begin());
+        QVERIFY(nth_stage_event(h, committed) < revoke_event);
     }
 };
 

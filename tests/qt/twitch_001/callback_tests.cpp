@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR2b: grant authorization callbacks (PR #960 ex. 8-19 with 17a-d, ex. 42; state §7
 // l.237-282, §3 l.83-143; PR §4 callback mapping), the #333 I0 rows for C333-UNREAD (3) and
-// C333-DUP, and the I4 rows R333I3-7, C333-EMPTY, R333I4-1 and R333I4-5.
+// C333-DUP, and the I4 rows R333I3-7, C333-EMPTY, R333I4-1, R333I4-5 and V333I4-1.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -550,6 +550,36 @@ class TwitchCallback : public QObject {
         const auto tokens = h.http.count(Endpoint::token);
         QVERIFY(refused_with(cb(h, pending), Refusal::store_failed));
         QCOMPARE(h.http.count(Endpoint::token), tokens);
+    }
+
+    // V333I4-1 (C333-UNREAD (1), (3); state §7 step 9): the application record read at the
+    // callback's admission decides, not the cached one. (a) TWA1 refuses it (one trailing byte):
+    // the slot is unreadable, so credential_unreadable before any provider I/O. (b) It is readable
+    // but holds another client ID than the attempt's: stale_application, no exchange. Both send
+    // nothing and write nothing.
+    void CA01_admission_application_checked_data() {
+        QTest::addColumn<bool>("malformed");
+        QTest::newRow("malformed_record") << true;
+        QTest::newRow("other_client_id") << false;
+    }
+    void CA01_admission_application_checked() {
+        QFETCH(bool, malformed);
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        QVERIFY(!state.empty());
+        auto application =
+            malformed ? application_bytes("cid-A", "sec-1") : application_bytes("cid-B", "sec-2");
+        if (malformed)
+            application.push_back(0x00);
+        h.store.values[Slot::application] = application;
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(refused_with(cb(h, state), malformed ? Refusal::credential_unreadable
+                                                     : Refusal::stale_application));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QVERIFY(!h.store.values.contains(Slot::broadcaster));
+        QCOMPARE(h.store.values.at(Slot::application), application); // preserved
     }
 };
 
