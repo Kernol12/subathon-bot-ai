@@ -1348,6 +1348,16 @@ Result<Admitted> Profile::try_send(const Connection &connection, MessageKind kin
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    if (p->observer) {
+        // §C3 (V1023-I2): with an observer, try_send is try_admit followed by request_write,
+        // so its one write check runs at once, with its own elapsed sample and any recorded
+        // forced close, whether or not the socket is writable. A refusal that recorded a
+        // forced close still lets request_write carry that close out, as try_send would.
+        const auto admitted = try_admit(connection, kind, bytes);
+        if (std::holds_alternative<Admitted>(admitted) || p->recorded)
+            (void)request_write(connection);
+        return admitted; // No owner state is read after request_write (§C2).
+    }
     const unsigned op = kind == MessageKind::text ? 1 : kind == MessageKind::binary ? 2 : 0;
     if (auto e = p->application_send(op, bytes.data(), bytes.size()))
         return Unavailable{*e};
