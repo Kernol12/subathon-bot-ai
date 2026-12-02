@@ -39,6 +39,27 @@ std::optional<ReauthorizationReason> reason_of(RecordReason reason) {
     return std::nullopt;
 }
 
+// Wipes the strings registered with it when it goes out of scope, on every exit including
+// exceptions. A fixed capacity, so registering never allocates or throws.
+class WipeOnExit final {
+  public:
+    WipeOnExit() = default;
+    WipeOnExit(const WipeOnExit &) = delete;
+    WipeOnExit &operator=(const WipeOnExit &) = delete;
+    ~WipeOnExit() {
+        for (std::size_t i = 0; i < count_; ++i)
+            wire::wipe(*strings_[i]);
+    }
+    void add(std::string &text) noexcept {
+        if (count_ < strings_.size())
+            strings_[count_++] = &text;
+    }
+
+  private:
+    std::array<std::string *, 4> strings_{};
+    std::size_t count_ = 0;
+};
+
 ScopeSet normalized(ScopeSet scopes) {
     std::ranges::sort(scopes.values);
     const auto [first, last] = std::ranges::unique(scopes.values);
@@ -245,12 +266,19 @@ struct Authorization::State {
     // applies.
     [[nodiscard]] bool admitted() const { return loaded && !store_unavailable; }
 
-    // State §4 Probe with the submitted pair; nullopt when the pair is confirmed.
+    // State §4 Probe with the submitted pair; nullopt when the pair is confirmed. Every buffer
+    // that holds the secret or the token belongs to a request or reply and is wiped on every exit,
+    // including exceptions (WipeOnExit). The token is copied once, straight into the validate
+    // request's own header string, so no local or moved-from copy exists (V333I3-1).
     std::optional<Refusal> probe(std::string_view id, std::span<const unsigned char> secret) {
-        HttpRequest request;
+        // Declared before `wipes`, so they outlive it and its destructor wipes live strings.
+        HttpRequest request, validate;
+        std::variant<HttpResponse, TransportFailure> reply, checked;
+        WipeOnExit wipes;
         request.method = "POST";
         request.url = token_url;
         request.headers = {{"Content-Type", "application/x-www-form-urlencoded"}};
+        wipes.add(request.form_body);
         // Reserved once, so the secret is never left behind in a reallocated buffer.
         request.form_body.reserve(64 + 3 * (id.size() + secret.size()));
         request.form_body = "client_id=";
@@ -258,12 +286,14 @@ struct Authorization::State {
         request.form_body += "&client_secret=";
         wire::append_encoded(request.form_body, secret);
         request.form_body += "&grant_type=client_credentials";
-        auto reply = http.exchange(request);
+        reply = http.exchange(request);
         wire::wipe(request.form_body);
         auto *response = std::get_if<HttpResponse>(&reply);
         if (!response)
             return Refusal::transport;
-        std::string token;
+        wipes.add(response->body);
+        validate.method = "GET";
+        validate.url = validate_url;
         {
             const auto document =
                 response->status == 200 ? wire::read_object(response->body) : std::nullopt;
@@ -276,28 +306,23 @@ struct Authorization::State {
             if (!value || value->kind != wire::JsonValue::Kind::string || value->text.empty() ||
                 value->text.size() > token_bound)
                 return Refusal::provider_unclassified;
-            token.reserve(value->text.size());
-            token = value->text;
-        }
-        HttpRequest validate;
-        validate.method = "GET";
-        validate.url = validate_url;
-        std::string header;
-        header.reserve(6 + token.size());
-        header = "OAuth ";
-        header += token;
-        wire::wipe(token);
-        validate.headers.emplace_back("Authorization", std::move(header)); // moved, not copied
-        auto checked = http.exchange(validate);
+            validate.headers.emplace_back("Authorization", std::string{});
+            auto &header = validate.headers.back().second;
+            wipes.add(header);
+            header.reserve(6 + value->text.size());
+            header += "OAuth ";
+            header += value->text;
+        } // the reply's decoded token is wiped with `document`
+        checked = http.exchange(validate);
         for (auto &[name, value] : validate.headers)
             wire::wipe(value);
+        if (auto *body = std::get_if<HttpResponse>(&checked))
+            wipes.add(body->body);
         wire::Expectation expected;
         expected.client_id = std::string(id);
         expected.identity = wire::Expectation::Identity::null;
         expected.any_scopes = true;
         const auto result = wire::classify(checked, expected, clock.utc_ms());
-        if (auto *body = std::get_if<HttpResponse>(&checked))
-            wire::wipe(body->body);
         // The token is discarded: never stored, leased or revoked (§4 Probe step 3).
         switch (result.kind) {
         case wire::Validation::Kind::valid:
