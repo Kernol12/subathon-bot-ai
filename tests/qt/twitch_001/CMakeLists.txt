@@ -29,6 +29,8 @@ twitch_001_suite(server_twitch_001_health twitch-001.health health_tests.cpp LAB
 # The 333.43 erasure gate (advisor 333.48). It replaces the global operator new/delete to scan freed
 # and live heap blocks, so it is left out of any build whose sanitizer replaces the allocator too
 # (the two would conflict, and the scan would no longer see every block).
+# The guard reads only the CMAKE_CXX_FLAGS* variables (T333I4-5): a sanitizer enabled through
+# add_compile_options, a toolchain file or linker flags alone is not detected. No preset does so.
 set(_twitch_001_flags "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_DEBUG} ${CMAKE_CXX_FLAGS_RELEASE}")
 string(APPEND _twitch_001_flags " ${CMAKE_CXX_FLAGS_RELWITHDEBINFO} ${CMAKE_CXX_FLAGS_MINSIZEREL}")
 if(_twitch_001_flags MATCHES "-fsanitize=[^ ]*(address|memory|thread|leak)")

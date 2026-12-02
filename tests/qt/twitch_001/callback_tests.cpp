@@ -464,14 +464,21 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.http.count(Endpoint::token), 1);
     }
 
-    // C333-EMPTY (ii): an empty `code` with a live `state` is invalid_input at step 2, before the
-    // state lookup: nothing consumed, nothing exchanged. The same attempt then completes.
+    // C333-EMPTY (ii): an empty `code` (or, T333I4-4, an empty `error`) with a live `state` is
+    // invalid_input at step 2, before the state lookup: nothing consumed, nothing exchanged. The
+    // same attempt then completes.
+    void EMP02_empty_code_refused_attempt_kept_data() {
+        QTest::addColumn<QString>("rest");
+        QTest::newRow("empty_code") << QStringLiteral("code=");
+        QTest::newRow("empty_error") << QStringLiteral("error=");
+    }
     void EMP02_empty_code_refused_attempt_kept() {
+        QFETCH(QString, rest);
         Harness h;
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster);
         link_ok(h, "u-100", "[\"chat:read\"]");
-        QVERIFY(refused_with(cb(h, state, "code="), Refusal::invalid_input));
+        QVERIFY(refused_with(cb(h, state, rest.toStdString()), Refusal::invalid_input));
         QCOMPARE(h.http.seen.size(), 0u);
         QCOMPARE(h.store.staged.size(), 0u);
         auto out = cb(h, state); // the attempt was not consumed
@@ -487,7 +494,8 @@ class TwitchCallback : public QObject {
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster);
         link_ok(h, "u-100", "[\"chat:read\"]");
-        QVERIFY(refused_with(h.auth->complete_callback({"code=c-1&state="}), Refusal::invalid_input));
+        QVERIFY(
+            refused_with(h.auth->complete_callback({"code=c-1&state="}), Refusal::invalid_input));
         QCOMPARE(h.http.seen.size(), 0u);
         QVERIFY(std::holds_alternative<GrantHealth>(cb(h, state)));
     }

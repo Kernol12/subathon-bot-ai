@@ -6,9 +6,13 @@
 // of a synthetic value, so truncated copies count. The fakes here keep no copy in operator-new
 // memory: replies are built before the scan and moved out, requests are inspected in place, and
 // the store keeps its records in malloc blocks that it wipes.
-// Limitations (333.48 condition 5): stack and register residue (333.43's structural grep and
-// review), sodium_malloc blocks (libsodium wipes them) and the production HTTP adapter's buffers
-// (outside the fakes). N1 and the controls P1-P3 pass before I4; E1-E5 are intended red until I4.
+// Limitations (333.48 condition 5; T333I4-1): (1) stack and register residue (333.43's
+// structural grep and review); (2) sodium_malloc blocks (libsodium wipes them); (3) the production
+// HTTP adapter's buffers (outside the fakes); (4) malloc-family blocks (malloc, realloc, calloc,
+// strdup) and Qt containers, which allocate with malloc, are not scanned: the suite relies on
+// 333.43's structural property that the Twitch sources hold reply bytes only in std::string and
+// wire::Text; (5) copies shorter than `fragment` bytes are not detected. N1 and the controls P1-P3
+// pass before I4; E1-E5 are intended red until I4.
 #include "fixture.hpp"
 #include <algorithm>
 #include <atomic>
