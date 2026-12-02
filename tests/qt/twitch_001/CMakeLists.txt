@@ -32,4 +32,4 @@ subathon_add_qt_suite(server_twitch_001_sqlite_store NAME twitch-001.sqlite-stor
     LIBRARIES subathon_twitch_grant_store subathon_credential_storage
         subathon_sqlite_credential_catalog Sodium::Sodium
         Qt6::Core Qt6::Sql
-    LABELS "twitch-001;acceptance;qt;server;sqlite;intentional-red" TIMEOUT 300)
+    LABELS "twitch-001;acceptance;qt;server;sqlite" TIMEOUT 300)
