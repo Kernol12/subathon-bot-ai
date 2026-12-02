@@ -407,7 +407,8 @@ class TwitchManagement : public QObject {
     // readable by #270 but refused by TWA1 decoding (one trailing byte), so it is unreadable. A
     // credential change (sec-2) refuses credential_unreadable before the probe: no provider
     // request and no unit. §4 step 1's ended() comes after the probe, so the healthy broadcaster
-    // is not ended. The bot stays uncertain (C333-AEAD as corrected) and its record is preserved.
+    // is not ended. The bot stays uncertain (C333-AEAD as corrected), its record is preserved, and
+    // the store stays available.
     void UNR03_credential_change_unreadable_grant() {
         Harness h;
         h.start_healthy(Slot::broadcaster, broadcaster_u100);
@@ -423,6 +424,7 @@ class TwitchManagement : public QObject {
         const auto ended_before = h.observer.ended_calls.size();
         probe(h);
         QVERIFY(refused_with(change(h, "cid-A", "sec-2"), Refusal::credential_unreadable));
+        QVERIFY(h.auth->guidance(context()).store_available); // one slot, not the store (333.36)
         QCOMPARE(h.http.seen.size(), requests);
         QCOMPARE(h.store.staged.size(), staged);
         QCOMPARE(h.observer.ended_calls.size(), ended_before);

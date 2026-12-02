@@ -358,7 +358,8 @@ class TwitchCallback : public QObject {
     // I333-C333-1-C2-AFTER-CONTRACT under C333-UNREAD (3) (advisor 333.39): the other role's slot
     // becomes unreadable after the begin. The callback loads that slot at admission, before the
     // token exchange, and refuses credential_unreadable: the attempt is consumed, no exchange,
-    // nothing written, the record preserved and nothing revoked (state l.139-141).
+    // nothing written, the record preserved, nothing revoked (state l.139-141), and the store
+    // stays available.
     void UNR02_callback_other_role_unreadable() {
         Harness h;
         h.start_healthy(Slot::bot, bot_u200);
@@ -373,6 +374,7 @@ class TwitchCallback : public QObject {
         const auto loads = h.store.load_slots.size();
         link_ok(h, "u-100", "[\"chat:read\"]");
         QVERIFY(refused_with(cb(h, state), Refusal::credential_unreadable));
+        QVERIFY(h.auth->guidance(context()).store_available); // one slot, not the store (333.36)
         QCOMPARE(h.http.count(Endpoint::token), 0);
         bool bot_loaded = false; // the admission load read the bot slot
         for (auto i = loads; i < h.store.load_slots.size(); ++i)
