@@ -10,6 +10,9 @@
 
 #include "contribution_review_writer_access.hpp"
 #include "interruption_fixture.hpp"
+#include <QScopeGuard>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QTest>
 
 namespace sf = storage_027_fixture;
@@ -331,6 +334,63 @@ class Storage025InterruptionTests final : public QObject {
             QVERIFY2(ok(o), qPrintable(o.caught.text()));
             QCOMPARE(int(*d), disposition);
         }
+    }
+
+    // V750I2c-3 (C5, 750.15; Refusals "Milestone and delivery"): the late-playback lookup
+    // (sqlite_milestone_playback.cpp:92) reads only length(handoff) on main and refuses a
+    // handoff outside 1..4,096 B with invalid_stored_data (:114-116). With a 64 MiB handoff
+    // under a 32 MiB process heap limit (the M1 witness's sizes), the guarded lookup must
+    // reach that same refusal; it must never copy the stored handoff into memory first.
+    // Control: under the same limit a plain read of the handoff fails with SQLite error 7.
+    void lateHandoffOversizedUnderHeapLimit() {
+        sf::Populated f({.audio_job = true});
+        si::release_application(f);
+        si::release_edit(f);
+        si::Dispatch dispatch;
+        f.db.write([&](const auto &s) {
+            QVERIFY(claim_milestone_edit_job(s, f.job, 1, dispatch).disposition ==
+                    DeliveryDisposition::changed);
+        });
+        sf::advance_fixture(f.db);
+        sf::Authority port;
+        PlaybackInstance playing{sf::edited(f),
+                                 1,
+                                 {},
+                                 2,
+                                 "audio-adapter",
+                                 "desktop-audio-1",
+                                 "runtime-1",
+                                 StopCapability::supported};
+        port.observed_playback = {playing};
+        const auto cmd = sf::stop("stop-playing", sf::edited(f), QueueChoice::continue_queue);
+        QCOMPARE(sf::commit(f.db, port, cmd, Disposition::committed).playback_intents.size(),
+                 size_t(1));
+        side_exec(
+            f.db.path(),
+            "UPDATE main.subathon_milestone_playback_instances SET handoff=zeroblob(67108864)");
+        side_exec(f.db.path(), "PRAGMA hard_heap_limit=33554432");
+        const auto unlimited =
+            qScopeGuard([&] { side_exec(f.db.path(), "PRAGMA hard_heap_limit=0"); });
+        QString control;
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "v750i2c3-control");
+            db.setDatabaseName(f.db.path());
+            storage_025::require(db.open(), "open the control connection");
+            QSqlQuery query(db);
+            if (!query.exec("SELECT handoff FROM main.subathon_milestone_playback_instances") ||
+                !query.next() || query.lastError().isValid())
+                control = query.lastError().nativeErrorCode();
+            else
+                control = "read " + QString::number(query.value(0).toByteArray().size());
+        }
+        QSqlDatabase::removeDatabase("v750i2c3-control");
+        QCOMPARE(control, QString("7"));
+        si::PlaybackOwner owner;
+        std::optional<Disposition> disposition;
+        const auto o = staged(f.db.writer(), disposition, [&](const SqliteWorkSession &s) {
+            return stage_late_playback(s, owner, {sf::edit::track, cmd.operation, playing});
+        });
+        EXPECT(o, of(SqliteBundleStorageReason::invalid_stored_data));
     }
 
     // K14 (750.2 N/N+1 per family; Refusals :502-503): the reference bound 4096 and
