@@ -454,7 +454,10 @@ class Api013Tests final : public QObject {
             std::optional<auth::AuthResult<LifecycleWriteResult>> save;
             r.consumer->body = [&](auth::AuthExecution &e, auth::StageView v) {
                 if (v.kind == StageKind::initial_read) {
-                    facts = std::get<CompleteLocalCredentialFacts>(ok(bound_read(e), "Read A"));
+                    auto read = ok(bound_read(e), "Read A");
+                    const auto *f = std::get_if<CompleteLocalCredentialFacts>(&read);
+                    require(f != nullptr, "Read A returns A's complete facts");
+                    facts = *f;
                     return std::optional{reply("env")};
                 }
                 require(facts.has_value(), "Storing read ran before the save stage");
@@ -482,6 +485,7 @@ class Api013Tests final : public QObject {
             require(save && std::holds_alternative<LifecycleWriteResult>(*save) &&
                         std::get<LifecycleWriteResult>(*save) == LifecycleWriteResult::stale,
                     "Storage answers stale");
+            require(seen.has_value(), "Save stage reached complete");
             require(seen->stale && seen->success_barred, "Stage result carries stale and bar");
             if (!success) {
                 (void)ok(std::move(*end), "Refusal from a stale-unchanged stage");

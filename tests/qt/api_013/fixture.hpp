@@ -150,7 +150,8 @@ struct AuthRig : Rig {
             return 1;
         };
         // Owned result state: a late completion after an early exit writes here, never
-        // into this frame. The guard clears both hooks on every exit.
+        // into this frame. The guard clears the completion hook on every exit; the body
+        // runs on the writer and stays until the next change replaces it.
         const auto committed = std::make_shared<bool>(false);
         dispatch->completion = [committed](host::CommandHandle &h, const SqliteWorkResult &w) {
             *committed = w.transaction == TransactionOutcome::committed &&
@@ -159,10 +160,7 @@ struct AuthRig : Rig {
         };
         struct Clear {
             Dispatcher &d;
-            ~Clear() {
-                d.completion = {};
-                d.body = {};
-            }
+            ~Clear() { d.completion = {}; }
         } clear{*dispatch};
         const auto n = dispatch->completions + 1;
         success(submit(p, "S"), "Ordinary change command");
