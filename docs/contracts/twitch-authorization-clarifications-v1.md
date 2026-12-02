@@ -2,7 +2,7 @@
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, tests and
 implementation stages. Numbered clarifications of contract r11 (PR #960 §2 and
-[the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.42. Each one makes an
+[the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.47. Each one makes an
 implied header entry, or a case that the contract leaves unmapped, explicit. C333-UNREAD and C333-UNLOADED each
 add one header value, `ApplicationState::unreadable` and `ApplicationState::unknown`. The last section lists the
 numbered corrections of the contract texts.
@@ -131,6 +131,19 @@ Decided by advisor 333.42 (R333I3-5). State §5 l.187 ("a `load_failed` … is n
 (2) does.
 
 > **C333-UNLOADED.** Until the application slot has been read by a clean committed load, the application is not known. (1) `guidance().state` = `unknown`, a new `ApplicationState` value, additive like `unreadable`; `store_available` is true after `load_failed` (the service stays admitted and retries) and false under store-unavailable (§3). (2) `report()`'s installation projection is `unknown`. (3) `submit_application` and `begin_authorization` refuse `store_failed` before any I/O, after the `AuthorityPort` pre-check (state §4), never `application_missing`. A later clean load replaces all three with the loaded state.
+
+## C333-EMPTY: empty callback parameter values
+
+Decided by advisor 333.47 (C333I3-2), as a contract correction. PR #960 §4 l.179 ("malformed, duplicate or empty
+parameters" → `invalid_input`) conflicts with l.158–159 and example 7 (333.16): a role without registered scopes
+sends `scope=` present and empty, "and the link proceeds", and whether Twitch echoes an empty `scope` is unknown
+(G-3).
+
+**C333-EMPTY.** l.179's "empty parameters" covers every parsed callback parameter (state §7 step 2) except
+`scope`. An empty `scope` value is accepted at step 2 and has no effect: the callback's `scope` carries no
+decision (§1 ignores response `scope` fields; step 13 validates against the recorded `ScopeSet`). Every other
+empty value stays literal: an empty `state`, `code`, `error` or `error_description` gives `invalid_input` at
+step 2, before the state lookup, so nothing is consumed and nothing is exchanged.
 
 ## Corrections of the contract texts (implementation stage)
 
