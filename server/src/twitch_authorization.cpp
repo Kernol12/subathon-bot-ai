@@ -253,6 +253,7 @@ struct Authorization::State {
         // stored expires_utc_ms is never read for leasing, C333-EXP), and the elapsed time of the
         // last validation request (333.53 I5b).
         std::optional<std::uint64_t> expiry, validated_at;
+        bool cut_off = false; // ended by the expiry cutoff; recovery waits for a known clock
     };
     std::array<Grant, 2> grants{};
     // §2: the highest ended generation per role, kept for the process lifetime (0: none), and
@@ -727,6 +728,23 @@ struct Authorization::State {
                 g.next = Next::refresh;
             }
             return;
+        }
+    }
+    // §2 expiry cutoff (333.53 I5c): a healthy or unverified g ends when the known UTC reaches
+    // its confirmed expiry or the UTC becomes unknown; the role is uncertain. Once the UTC is
+    // known, the §3 recovery for an ended `02` applies (a refresh for g + 1).
+    void cutoff(GrantRole role) {
+        auto &g = grant(role);
+        const auto now = clock.utc_ms();
+        if ((g.state == GrantState::healthy || g.state == GrantState::unverified) &&
+            (!now || !g.expiry || *now >= *g.expiry)) {
+            leave(role);
+            g.cut_off = true;
+        }
+        if (g.cut_off && now && g.state == GrantState::uncertain && g.next == Next::none &&
+            !g.unit) {
+            g.cut_off = false;
+            recover(role);
         }
     }
     // 333.53 I5b: an hourly validation is due one hour of elapsed time after the last validation
@@ -1404,6 +1422,9 @@ void Authorization::maintain() {
         s.reconcile(slots);
         return;
     }
+    for (const auto role : roles)
+        if (s.settled())
+            s.cutoff(role);
     for (const auto role : roles)
         if (s.settled())
             s.turn(role);
