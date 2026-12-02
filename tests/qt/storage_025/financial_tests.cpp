@@ -273,6 +273,39 @@ class Storage025FinancialTests final : public QObject {
         EXPECT(o, of(SqlitePlanInputError::invalid_codec));
     }
 
+    // I750T-C10b (advisor 750.50, V1107-3): a schema-invalid TEXT subject whose 10 bytes
+    // are not valid UTF-8 (CHECK typeof='blob' AND length=8 is bypassed on the side
+    // connection; BLOB affinity keeps the TEXT). Main converts it lossily to the 8-byte key
+    // c2a0414243444546, decodes a contribution that is not in the store and carries on.
+    // The bytes(8) entry withholds it (TEXT over 8 bytes), so the origin-subject codec at
+    // sqlite_financial_refunds.cpp:1474 (5e6ead3b) refuses with invalid_codec: rolled
+    // back, store unchanged, no resolution row.
+    void heldSubjectLossyTextRefusesUnchanged() {
+        fr::File f{fr::OriginalCredit{.milestone = true}};
+        fr::Effects effects;
+        (void)accepted(f, effects, true);
+        const auto holds = f.financial_active();
+        QCOMPARE(holds.size(), size_t(1));
+        const auto command = f.continuation("continue", holds.front(), {holds.front().locator});
+        set_cell(f, "subject=CAST(? AS TEXT)", QByteArray::fromHex("F08082A0414243444546"));
+        Side side(f.path);
+        QVERIFY(side.open());
+        QCOMPARE(side.scalar("SELECT typeof(subject)||':'||octet_length(subject) FROM "
+                             "main.subathon_financial_refunds WHERE operation_scope=X'74657374' "
+                             "AND operation_ref=X'7231'")
+                     .toString(),
+                 QString("text:10"));
+        const auto before = side.snapshot();
+        const auto o = attempt(*f.writer, [&](SqliteWorkContext c) {
+            const auto s = c.begin();
+            (void)stage_financial_timer_resolution(s, command, f.authority, effects);
+            s.commit();
+        });
+        EXPECT(o, of(SqlitePlanInputError::invalid_codec));
+        QCOMPARE(side.snapshot(), before);
+        QCOMPARE(side.count("subathon_financial_resolutions"), qint64(0));
+    }
+
     // F6 (Over-allowance :516): a refund document above the remaining writer allowance,
     // read through the financial module's own one(), fails the work with
     // SqliteWorkFailure(result_limit). 300000 B is over document_bytes (withheld under

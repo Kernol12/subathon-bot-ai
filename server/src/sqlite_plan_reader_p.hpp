@@ -39,6 +39,7 @@ struct RevisionEntries {
     std::optional<guarded_sql::Scalar> valuation_format; // the v23 plan schema only
 };
 inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = false) {
+    [[maybe_unused]] const auto from = p.size();
     RevisionEntries e;
     e.key = {p.ref("plan_ref"), p.id("revision")};
     e.parent_revision = p.id("parent_revision");
@@ -62,6 +63,8 @@ inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = f
     e.override_decision_ref = p.ref("override_decision_ref");
     if (v23)
         e.valuation_format = p.scalar("valuation_format");
+    GUARDED_SQL_EXPECT_COLUMNS(
+        p, from, v23 ? revision_columns + QStringList{"valuation_format"} : revision_columns);
     return e;
 }
 // Every child table starts with plan_ref, revision and ordinal.
@@ -131,6 +134,7 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
         const auto receipt_id = p.id("receipt_id");
         const auto contribution_id = p.id("contribution_id");
         const auto head_revision = p.id("head_revision");
+        GUARDED_SQL_EXPECT_COLUMNS(p, 0, header_columns);
         const auto rows = self().execute(
             p.select("FROM main.subathon_plan_headers WHERE plan_ref=? LIMIT 2", {bytes(ref)}));
         if (rows.isEmpty())
@@ -261,9 +265,8 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
     // above its bound (C3) is decided by its length companion (C4).
     core::Exact exact(const SqlRow &row, guarded_sql::Component n, guarded_sql::Component d) {
         for (const auto &e : {n, d}) {
-            const auto i = e.index;
-            const auto &length = row[i * 3 + 2], &value = row[i * 3];
-            if (!this->type(row, i, "blob") ||
+            const auto &length = row[e.length], &value = row[e.value];
+            if (!this->type(row, e, "blob") ||
                 (length.metaType().id() != QMetaType::Int &&
                  length.metaType().id() != QMetaType::LongLong) ||
                 length.toLongLong() <= 0 ||
@@ -272,12 +275,11 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
                   value.toByteArray().size() != length.toLongLong())))
                 self().fail(Reason::invalid_stored_data);
         }
-        if (row[n.index * 3 + 2].toLongLong() > n.bound ||
-            row[d.index * 3 + 2].toLongLong() > d.bound)
+        if (row[n.length].toLongLong() > n.bound || row[d.length].toLongLong() > d.bound)
             self().fail(Reason::result_limit);
         try {
-            return decode_plan_exact(
-                {row[n.index * 3].toByteArray(), row[d.index * 3].toByteArray()}, n.bound);
+            return decode_plan_exact({row[n.value].toByteArray(), row[d.value].toByteArray()},
+                                     n.bound);
         } catch (const SqlitePlanInputFailure &) {
             self().fail(Reason::invalid_stored_data);
         }
@@ -290,6 +292,7 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
             const auto rule_ref = p.ref("rule_ref"), version_ref = p.ref("version_ref");
             const auto selected = p.scalar("selected");
             const auto explanation = p.value("explanation");
+            GUARDED_SQL_EXPECT_COLUMNS(p, 0, rule_columns);
             const auto rules = children("subathon_plan_rules", p, k, ref, r.revision);
             r.rules.reserve(size_t(rules.size()));
             for (const auto &row : rules)
@@ -307,6 +310,7 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
                                   p.ref("group_operator"),
                                   p.ref("target_operator")};
             const auto factor = p.value("original_factor_decimal");
+            GUARDED_SQL_EXPECT_COLUMNS(p, 0, modifier_columns);
             const auto modifiers = children("subathon_plan_modifiers", p, k, ref, r.revision);
             r.modifiers.reserve(size_t(modifiers.size()));
             for (const auto &row : modifiers)
@@ -327,6 +331,7 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
         const auto units = p.scalar("requested_units");
         const auto explanation = p.value("calculation_explanation");
         const auto reversal = p.ref("reversal_behavior_ref");
+        GUARDED_SQL_EXPECT_COLUMNS(p, 0, request_columns);
         const auto requests = children("subathon_plan_requests", p, k, ref, r.revision);
         r.captured.requested_effects.reserve(size_t(requests.size()));
         for (const auto &row : requests)

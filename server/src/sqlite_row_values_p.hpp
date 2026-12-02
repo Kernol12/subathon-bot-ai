@@ -85,65 +85,8 @@ template <class Reader, class Reason> class RowReader {
             self().fail(Reason::invalid_stored_data);
     }
 
-    bool type(const SqlRow &row, qsizetype index, const char *expected) const {
-        return row[index * 3 + 1].metaType().id() == QMetaType::QString &&
-               row[index * 3 + 1].toString() == expected;
-    }
-
-    bool null(const SqlRow &row, qsizetype index) {
-        if (!type(row, index, "null"))
-            return false;
-        if (!row[index * 3].isNull() || !row[index * 3 + 2].isNull())
-            self().fail(Reason::invalid_stored_data);
-        return true;
-    }
-
-    qint64 integer(const SqlRow &row, qsizetype index) {
-        const auto &value = row[index * 3];
-        if (!type(row, index, "integer") || (value.metaType().id() != QMetaType::Int &&
-                                             value.metaType().id() != QMetaType::LongLong))
-            self().fail(Reason::invalid_stored_data);
-        return value.toLongLong();
-    }
-
-    qint64 enumeration(const SqlRow &row, qsizetype index, qint64 maximum) {
-        const auto value = integer(row, index);
-        if (value < 0 || value > maximum)
-            self().fail(Reason::invalid_stored_data);
-        return value;
-    }
-
-    std::string string(const SqlRow &row, qsizetype index, qsizetype bound, bool required = false) {
-        const auto &value = row[index * 3], &length = row[index * 3 + 2];
-        if (!type(row, index, "blob") ||
-            (length.metaType().id() != QMetaType::Int &&
-             length.metaType().id() != QMetaType::LongLong) ||
-            length.toLongLong() < 0)
-            self().fail(Reason::invalid_stored_data);
-        const auto size = length.toLongLong();
-        // C4: type, then length, decide before the value; a value withheld above
-        // the bound is never read. An in-bound value must match its length.
-        if (required && size == 0)
-            self().fail(Reason::invalid_stored_data);
-        if (size > bound)
-            self().fail(Reason::result_limit);
-        if (!(size == 0 && value.isNull()) &&
-            (value.metaType().id() != QMetaType::QByteArray || value.toByteArray().size() != size))
-            self().fail(Reason::invalid_stored_data);
-        const auto data = value.toByteArray();
-        return size == 0 ? std::string{} : std::string(data.constData(), size_t(data.size()));
-    }
-
-    std::uint64_t id(const SqlRow &row, qsizetype index, bool receipt = false) {
-        if (!type(row, index, "blob") || row[index * 3 + 2].toLongLong() != 8)
-            self().fail(Reason::invalid_stored_data);
-        const auto value = self().decode_id(bytes(string(row, index, 8, true)));
-        if (receipt && value == 0)
-            self().fail(Reason::invalid_stored_data);
-        return value;
-    }
-
-    // STORAGE-025 entry decoders (C1): each reads its entry's index and bound.
+    // STORAGE-025 entry decoders (C1): each reads the cells its entry emitted
+    // (value, typeof, length) and the bound its SQL literal carries.
     guarded_sql::Bounds bounds() {
         guarded_sql::Bounds b;
         b.reference = limits().reference_bytes;
@@ -153,23 +96,27 @@ template <class Reader, class Reason> class RowReader {
         return b;
     }
     template <guarded_sql::Kind K>
+    bool type(const SqlRow &row, guarded_sql::Entry<K> e, const char *expected) const {
+        return type_at(row, e.type, expected);
+    }
+    template <guarded_sql::Kind K>
         requires guarded_sql::blob_kind<K>
     std::string string(const SqlRow &row, guarded_sql::Entry<K> e, bool required = false) {
-        return string(row, e.index, e.bound, required);
+        return string_at(row, cells(e), e.bound, required);
     }
     template <guarded_sql::Kind K> bool null(const SqlRow &row, guarded_sql::Entry<K> e) {
-        return null(row, e.index);
+        return null_at(row, cells(e));
     }
     template <guarded_sql::Kind K>
         requires(K == guarded_sql::Kind::scalar || K == guarded_sql::Kind::computed)
     qint64 integer(const SqlRow &row, guarded_sql::Entry<K> e) {
-        return integer(row, e.index);
+        return integer_at(row, cells(e));
     }
     qint64 enumeration(const SqlRow &row, guarded_sql::Scalar e, qint64 maximum) {
-        return enumeration(row, e.index, maximum);
+        return enumeration_at(row, cells(e), maximum);
     }
     std::uint64_t id(const SqlRow &row, guarded_sql::Id e, bool receipt = false) {
-        return id(row, e.index, receipt);
+        return id_at(row, cells(e), receipt);
     }
     template <guarded_sql::Kind K>
         requires guarded_sql::blob_kind<K>
@@ -188,22 +135,86 @@ template <class Reader, class Reason> class RowReader {
         return std::pair{string(row, a), string(row, b)};
     }
 
-    std::optional<std::string> optional_string(const SqlRow &row, qsizetype index,
-                                               qsizetype bound) {
-        return null(row, index) ? std::nullopt
-                                : std::optional<std::string>(string(row, index, bound));
+  protected:
+    // Index decoders over value/typeof/length triples, for the readers' unguarded
+    // P statements (the selected metadata pass). Guarded cells use the entry
+    // decoders above (R750I1-5).
+    bool type(const SqlRow &row, qsizetype index, const char *expected) const {
+        return type_at(row, index * 3 + 1, expected);
+    }
+    bool null(const SqlRow &row, qsizetype index) { return null_at(row, cells(index)); }
+    qint64 integer(const SqlRow &row, qsizetype index) { return integer_at(row, cells(index)); }
+    qint64 enumeration(const SqlRow &row, qsizetype index, qint64 maximum) {
+        return enumeration_at(row, cells(index), maximum);
+    }
+    std::string string(const SqlRow &row, qsizetype index, qsizetype bound, bool required = false) {
+        return string_at(row, cells(index), bound, required);
+    }
+    std::uint64_t id(const SqlRow &row, qsizetype index, bool receipt = false) {
+        return id_at(row, cells(index), receipt);
     }
 
-    std::optional<std::pair<std::string, std::string>> group(const SqlRow &row, qsizetype index,
-                                                             qsizetype bound) {
-        const bool a = null(row, index), b = null(row, index + 1);
-        if (a != b)
+  private:
+    struct Cells {
+        qsizetype value, type, length;
+    };
+    static Cells cells(qsizetype index) { return {index * 3, index * 3 + 1, index * 3 + 2}; }
+    template <guarded_sql::Kind K> static Cells cells(guarded_sql::Entry<K> e) {
+        return {e.value, e.type, e.length};
+    }
+    static bool type_at(const SqlRow &row, qsizetype cell, const char *expected) {
+        return row[cell].metaType().id() == QMetaType::QString && row[cell].toString() == expected;
+    }
+    bool null_at(const SqlRow &row, Cells c) {
+        if (!type_at(row, c.type, "null"))
+            return false;
+        if (!row[c.value].isNull() || !row[c.length].isNull())
             self().fail(Reason::invalid_stored_data);
-        if (a)
-            return std::nullopt;
-        return std::pair{string(row, index, bound), string(row, index + 1, bound)};
+        return true;
+    }
+    qint64 integer_at(const SqlRow &row, Cells c) {
+        const auto &value = row[c.value];
+        if (!type_at(row, c.type, "integer") || (value.metaType().id() != QMetaType::Int &&
+                                                 value.metaType().id() != QMetaType::LongLong))
+            self().fail(Reason::invalid_stored_data);
+        return value.toLongLong();
+    }
+    qint64 enumeration_at(const SqlRow &row, Cells c, qint64 maximum) {
+        const auto value = integer_at(row, c);
+        if (value < 0 || value > maximum)
+            self().fail(Reason::invalid_stored_data);
+        return value;
+    }
+    std::string string_at(const SqlRow &row, Cells c, qsizetype bound, bool required) {
+        const auto &value = row[c.value], &length = row[c.length];
+        if (!type_at(row, c.type, "blob") ||
+            (length.metaType().id() != QMetaType::Int &&
+             length.metaType().id() != QMetaType::LongLong) ||
+            length.toLongLong() < 0)
+            self().fail(Reason::invalid_stored_data);
+        const auto size = length.toLongLong();
+        // C4: type, then length, decide before the value; a value withheld above
+        // the bound is never read. An in-bound value must match its length.
+        if (required && size == 0)
+            self().fail(Reason::invalid_stored_data);
+        if (size > bound)
+            self().fail(Reason::result_limit);
+        if (!(size == 0 && value.isNull()) &&
+            (value.metaType().id() != QMetaType::QByteArray || value.toByteArray().size() != size))
+            self().fail(Reason::invalid_stored_data);
+        const auto data = value.toByteArray();
+        return size == 0 ? std::string{} : std::string(data.constData(), size_t(data.size()));
+    }
+    std::uint64_t id_at(const SqlRow &row, Cells c, bool receipt) {
+        if (!type_at(row, c.type, "blob") || row[c.length].toLongLong() != 8)
+            self().fail(Reason::invalid_stored_data);
+        const auto value = self().decode_id(bytes(string_at(row, c, 8, true)));
+        if (receipt && value == 0)
+            self().fail(Reason::invalid_stored_data);
+        return value;
     }
 
+  public:
     core::ContributionConditions read_conditions(const SqlRow &row, const ConditionEntries &e) {
         core::ContributionConditions c;
         c.valuation.monetary = enumeration(row, e.monetary, 1) != 0;

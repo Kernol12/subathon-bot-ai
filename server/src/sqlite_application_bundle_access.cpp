@@ -112,6 +112,7 @@ const QStringList app_reversal_heads_columns{"original_scope",
                                              "last_request_ordinal"};
 
 StateEntries state_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
     StateEntries e;
     e.token = p.ref("token");
     e.envelope = envelope_entries(p);
@@ -123,15 +124,20 @@ StateEntries state_entries(guarded_sql::Projection &p) {
     e.awaiting_confirmation = p.scalar("awaiting_confirmation");
     e.time_debt_ms = p.scalar("time_debt_ms");
     e.balance_count = p.scalar("balance_count");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, app_states_columns);
     return e;
 }
 BalanceEntries balance_entries(guarded_sql::Projection &p, bool units) {
+    [[maybe_unused]] const auto from = p.size();
     BalanceEntries e{p.ref("token"), p.scalar("balance_kind"), p.ref("target_ref"), {}};
     if (units)
         e.units = p.scalar("units");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from,
+                               units ? app_balances_columns : app_balances_columns.mid(0, 3));
     return e;
 }
 OperationEntries operation_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
     OperationEntries e;
     e.key = operation_key_entries(p);
     e.operation_kind = p.scalar("operation_kind");
@@ -146,9 +152,11 @@ OperationEntries operation_entries(guarded_sql::Projection &p) {
     e.advance_explanation = p.value("advance_explanation");
     e.choices = envelope_entries(p, "choices_");
     e.reversal_ref = p.ref("reversal_ref");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, app_operations_columns);
     return e;
 }
 EffectEntries effect_entries(guarded_sql::Projection &p, bool full) {
+    [[maybe_unused]] const auto from = p.size();
     EffectEntries e;
     e.key = operation_key_entries(p);
     e.request_ordinal = p.scalar("request_ordinal");
@@ -169,9 +177,11 @@ EffectEntries effect_entries(guarded_sql::Projection &p, bool full) {
         d.application_explanation = p.value("application_explanation");
         e.detail = d;
     }
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, full ? app_effects_columns : app_effects_columns.mid(0, 7));
     return e;
 }
 ReversalEntries reversal_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
     ReversalEntries e;
     e.key = operation_key_entries(p);
     e.request_ordinal = p.scalar("request_ordinal");
@@ -190,9 +200,11 @@ ReversalEntries reversal_entries(guarded_sql::Projection &p) {
     e.cumulative = p.scalar("cumulative");
     e.requested_increment = p.scalar("requested_increment");
     e.full_refund = p.scalar("full_refund");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, app_reversals_columns);
     return e;
 }
 ReversalHeadEntries reversal_head_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
     ReversalHeadEntries e;
     e.original_scope = p.ref("original_scope");
     e.original_operation = p.ref("original_operation");
@@ -203,6 +215,7 @@ ReversalHeadEntries reversal_head_entries(guarded_sql::Projection &p) {
     e.last_scope = p.ref("last_scope");
     e.last_operation = p.ref("last_operation");
     e.last_request_ordinal = p.scalar("last_request_ordinal");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, app_reversal_heads_columns);
     return e;
 }
 
@@ -548,6 +561,7 @@ std::optional<ApplicationStateSnapshot> Access::current() {
     auto p = projection();
     const auto singleton = p.scalar("singleton");
     const auto head_token = p.ref("token");
+    GUARDED_SQL_EXPECT_COLUMNS(p, 0, app_head_columns);
     auto rows = execute(p.select("FROM main.subathon_app_head LIMIT 2"));
     if (rows.isEmpty()) {
         auto count = execute({"SELECT count(*) FROM main.subathon_app_states", {}});
@@ -695,6 +709,7 @@ std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, boo
     const auto cs_evidence = cs_p.scalar("payment_evidence");
     const auto cs_conditions = condition_entries(cs_p);
     const auto cs_after = cs_p.scalar("application_after");
+    GUARDED_SQL_EXPECT_COLUMNS(cs_p, 0, app_contributions_columns);
     auto cs = one("subathon_app_contributions", cs_p, operation_where(), operation_values(k));
     if (bool(cs) != bool(i.contribution_id))
         fail(Reason::invalid_stored_data);
@@ -719,6 +734,7 @@ std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, boo
     const auto claim_kind = claim_p.scalar("subject_kind");
     const auto claim_subject = claim_p.id("subject_id");
     const auto claim_key = operation_key_entries(claim_p);
+    GUARDED_SQL_EXPECT_COLUMNS(claim_p, 0, app_claims_columns);
     auto claim = one("subathon_app_claims", claim_p, "operation_scope=? AND operation_ref=?",
                      operation_values(k));
     if (i.kind == ApplicationOperationKind::original) {
@@ -739,6 +755,7 @@ std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, boo
                                    result_p.scalar("component_count"), result_p.scalar("job_count"),
                                    result_p.scalar("transition_count"),
                                    result_p.scalar("reversal_count")};
+    GUARDED_SQL_EXPECT_COLUMNS(result_p, 0, app_results_columns);
     auto result =
         one("subathon_app_results", result_p, operation_where(), operation_values(k), true);
     operation_key(*result, result_key, k);
@@ -760,6 +777,7 @@ std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, boo
     const auto decision_ref = audit_p.ref("decision_ref");
     const auto reason = audit_p.value("reason");
     const auto audit_envelope = envelope_entries(audit_p);
+    GUARDED_SQL_EXPECT_COLUMNS(audit_p, 0, app_audit_columns);
     auto audit_ = one("subathon_app_audit", audit_p, operation_where(), operation_values(k), true);
     operation_key(*audit_, audit_key, k);
     v.audit = {optional_string(*audit_, actor_ref), optional_string(*audit_, decision_ref),
@@ -922,6 +940,11 @@ std::vector<ApplicationComponent> Access::components(const ApplicationOperationK
         c_units = cp.scalar("units");
     const auto c_before = cp.ref("before_token");
     const auto c_target = cp.ref("target_ref");
+    GUARDED_SQL_EXPECT_COLUMNS(cp, 0,
+                               full ? app_components_columns
+                                    : QStringList{"operation_scope", "operation_ref",
+                                                  "request_ordinal", "component_kind",
+                                                  "before_token", "target_ref"});
     auto rows = execute(cp.select("FROM main.subathon_app_components WHERE " + operation_where() +
                                       " AND request_ordinal=? ORDER BY component_kind LIMIT 4",
                                   std::move(values)));
@@ -1053,6 +1076,7 @@ void Access::children(Fixed &f, std::optional<qint64> selected) {
     std::optional<EnvelopeEntries> j_envelope;
     if (full)
         j_envelope = envelope_entries(jp);
+    GUARDED_SQL_EXPECT_COLUMNS(jp, 0, full ? app_jobs_columns : app_jobs_columns.mid(0, 7));
     const auto jobs =
         ordinal_rows("subathon_app_jobs", jp, j_key, j_ordinal, "ordinal", k, [&](const SqlRow &r) {
             ApplicationJobIntent j;
@@ -1096,6 +1120,7 @@ void Access::children(Fixed &f, std::optional<qint64> selected) {
     const auto t_key = operation_key_entries(tp);
     const auto t_ordinal = tp.scalar("ordinal");
     const auto t_transition = tp.scalar("transition");
+    GUARDED_SQL_EXPECT_COLUMNS(tp, 0, app_transitions_columns);
     auto transitions = ordinal_rows(
         "subathon_app_transitions", tp, t_key, t_ordinal, "ordinal", k, [&](const SqlRow &r) {
             auto t = static_cast<TimerTransition>(enumeration(r, t_transition, 5));

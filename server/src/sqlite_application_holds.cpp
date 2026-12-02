@@ -123,6 +123,7 @@ struct VersionEntries {
     guarded_sql::Ref mutation_ref, replacement_hold_ref, replacement_detection_ref;
 };
 VersionEntries version_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
     VersionEntries e;
     e.hold_ref = p.ref("hold_ref");
     e.version_ref = p.ref("version_ref");
@@ -132,6 +133,7 @@ VersionEntries version_entries(guarded_sql::Projection &p) {
     e.mutation_ref = p.ref("mutation_ref");
     e.replacement_hold_ref = p.ref("replacement_hold_ref");
     e.replacement_detection_ref = p.ref("replacement_detection_ref");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, hold_versions_columns);
     return e;
 }
 struct ObservationEntries {
@@ -141,6 +143,7 @@ struct ObservationEntries {
     guarded_sql::Scalar observed_utc_ms, elapsed_ms;
 };
 ObservationEntries observation_entries(guarded_sql::Projection &p, const QString &key) {
+    [[maybe_unused]] const auto from = p.size();
     ObservationEntries e;
     e.key = p.ref(key);
     e.persisted_state_token = p.ref("persisted_state_token");
@@ -151,6 +154,9 @@ ObservationEntries observation_entries(guarded_sql::Projection &p, const QString
     e.decision_ref = p.ref("decision_ref");
     e.observed_utc_ms = p.scalar("observed_utc_ms");
     e.elapsed_ms = p.scalar("elapsed_ms");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from,
+                               key == "hold_ref" ? hold_cause_observations_columns
+                                                 : hold_detection_observations_columns);
     return e;
 }
 struct MutationEntries {
@@ -170,6 +176,7 @@ struct MutationEntries {
     guarded_sql::Scalar held_request_ordinal, held_component_kind, remaining_units;
 };
 MutationEntries mutation_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
     MutationEntries e;
     e.mutation_ref = p.ref("mutation_ref");
     e.mutation_kind = p.scalar("mutation_kind");
@@ -192,6 +199,7 @@ MutationEntries mutation_entries(guarded_sql::Projection &p) {
     e.held_request_ordinal = p.scalar("held_request_ordinal");
     e.held_component_kind = p.scalar("held_component_kind");
     e.remaining_units = p.scalar("remaining_units");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, hold_mutations_columns);
     return e;
 }
 struct CauseEntries {
@@ -220,6 +228,7 @@ struct CauseEntries {
     guarded_sql::Scalar associated_request_ordinal;
 };
 CauseEntries cause_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
     CauseEntries e;
     e.hold_ref = p.ref("hold_ref");
     e.subject_kind = p.scalar("subject_kind");
@@ -262,6 +271,7 @@ CauseEntries cause_entries(guarded_sql::Projection &p) {
     e.associated_scope = p.ref("associated_scope");
     e.associated_ref = p.ref("associated_ref");
     e.associated_request_ordinal = p.scalar("associated_request_ordinal");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, hold_causes_columns);
     return e;
 }
 struct OccurrenceEntries {
@@ -274,6 +284,7 @@ struct OccurrenceEntries {
     guarded_sql::Value explanation;
 };
 OccurrenceEntries occurrence_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
     OccurrenceEntries e;
     e.hold_ref = p.ref("hold_ref");
     e.ordinal = p.scalar("ordinal");
@@ -286,6 +297,7 @@ OccurrenceEntries occurrence_entries(guarded_sql::Projection &p) {
     e.attempted_denominator = p.component("attempted_denominator");
     e.finalized_units = p.scalar("finalized_units");
     e.explanation = p.value("explanation");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, hold_occurrences_columns);
     return e;
 }
 
@@ -398,9 +410,8 @@ class HoldAccess : public Access {
         // Both storage classes/nonempty shapes precede BOTH size checks. A value
         // withheld above its bound (C3) is decided by its length companion (C4).
         for (const auto &e : {n, d}) {
-            const auto i = e.index;
-            const auto &v = r[i * 3], &length = r[i * 3 + 2];
-            if (!type(r, i, "blob") ||
+            const auto &v = r[e.value], &length = r[e.length];
+            if (!type(r, e, "blob") ||
                 (length.metaType().id() != QMetaType::Int &&
                  length.metaType().id() != QMetaType::LongLong) ||
                 length.toLongLong() <= 0 ||
@@ -408,11 +419,10 @@ class HoldAccess : public Access {
                                                     v.toByteArray().size() != length.toLongLong())))
                 fail(HR::invalid_stored_data);
         }
-        if (r[n.index * 3 + 2].toLongLong() > n.bound || r[d.index * 3 + 2].toLongLong() > d.bound)
+        if (r[n.length].toLongLong() > n.bound || r[d.length].toLongLong() > d.bound)
             fail(HR::result_limit);
         try {
-            return decode_plan_exact({r[n.index * 3].toByteArray(), r[d.index * 3].toByteArray()},
-                                     n.bound);
+            return decode_plan_exact({r[n.value].toByteArray(), r[d.value].toByteArray()}, n.bound);
         } catch (const SqlitePlanInputFailure &e) {
             if (e.error() == SqlitePlanInputError::exact_component_limit)
                 fail(HR::result_limit);
