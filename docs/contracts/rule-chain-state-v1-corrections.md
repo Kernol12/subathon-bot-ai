@@ -153,10 +153,11 @@ editor's delegated authority. Automatic rule execution uses explicitly authorize
 - **Fail-closed.** No port, or an empty answer, gives `authority_unavailable` at that action's position, and the
   existing core outcome applies: the rule stops there, earlier accepted actions of the rule keep their effects, the
   other selected rules continue, and the unit commits its pass as usual. The host never supplies or widens facts.
-  Until the permission-graph adapter exists (the advisor's follow-up to 1026.4), production composes no port, so
+  Until the permission-graph adapter exists ([#1113](https://github.com/Kernol12/subathon-bot-ai/issues/1113), the owner
+  of the production port), production composes no port, so
   every rule action refuses `authority_unavailable`.
-- **Bound request per payload** (the host's `RuleActionMapper`). Operation names are proposals that the adapter
-  follow-up maps to the permission catalog:
+- **Bound request per payload** (the host's `RuleActionMapper`). Operation names are proposals that #1113 maps to
+  the permission catalog:
 
   | Payload | Operation | Resources | Quantities |
   | --- | --- | --- | --- |
