@@ -21,10 +21,10 @@ storage_025_suite(server_storage_025_heap_witness storage-025-heap-witness heap_
 # PR2a: milestone presence rows (K1-K4, K9, K11) and the milestone W4 constants.
 storage_025_suite(server_storage_025_milestone storage-025-milestone milestone_tests.cpp
     LIBRARIES subathon_sqlite_milestone_target_edits LABELS intentional-red)
-# PR2a: financial refund rows (F1-F6, F5c) and the financial W4 constants (red).
+# PR2a: financial refund rows (F1-F6, F5c) and the financial W4 constants (green since I2a).
 storage_025_suite(server_storage_025_financial storage-025-financial financial_tests.cpp
     LIBRARIES subathon_sqlite_financial_refunds subathon_contribution_review
-        subathon_reference_intake LABELS intentional-red)
+        subathon_reference_intake)
 # PR2b: interruption and playback rows (K5-K8, K10, K12-K14), W4i and R3 on the STORAGE-027
 # populated store.
 storage_025_suite(server_storage_025_interruption storage-025-interruption interruption_tests.cpp
