@@ -447,18 +447,12 @@ bool is_type(const QVariant &type, const char *expected) {
     return type.metaType().id() == QMetaType::QString && type.toString() == expected;
 }
 
-// C5: charges one fetched row as main would. A withheld TEXT or BLOB value costs 8 B
-// plus its stored byte length, as a fetched one does; added companions cost nothing.
-bool charge_row(qsizetype &remaining, const SqlRow &row, const detail::SqlGuard *guard) {
-    if (!guard) {
-        for (const auto &value : row)
-            if (!consume_value(remaining, value))
-                return false;
-        return true;
-    }
-    const qsizetype main_cells = std::min<qsizetype>(row.size(), guard->main_cells);
+// C5: charges one fetched guarded row as main would. A withheld TEXT or BLOB value costs
+// 8 B plus its stored byte length, as a fetched one does; added companions cost nothing.
+bool charge_row(qsizetype &remaining, const SqlRow &row, const detail::SqlGuard &guard) {
+    const qsizetype main_cells = std::min<qsizetype>(row.size(), guard.main_cells);
     QList<qsizetype> withheld_length(main_cells, -1);
-    for (const auto &g : guard->guarded) {
+    for (const auto &g : guard.guarded) {
         if (g.value >= main_cells || g.type >= row.size() || g.length >= row.size())
             return false;
         const auto &value = row[g.value], &type = row[g.type], &length = row[g.length];
@@ -536,10 +530,21 @@ ReadResult statement_result(Connection &connection, const SqlStatement &statemen
             (review && !consume(review->result_cells, counted)))
             return {StorageError::result_limit, {}};
         const auto before = remaining_bytes;
-        for (int column = 0; column < columns; ++column)
-            row.append(query.value(column));
-        if (!charge_row(remaining_bytes, row, guard))
-            return {StorageError::result_limit, {}};
+        if (!guard) {
+            // As on main: charge each value before keeping it; stop at the first over budget.
+            for (int column = 0; column < columns; ++column) {
+                QVariant value = query.value(column);
+                if (!consume_value(remaining_bytes, value))
+                    return {StorageError::result_limit, {}};
+                row.append(std::move(value));
+            }
+        } else {
+            // A guarded row needs its companions to charge a withheld value (C5).
+            for (int column = 0; column < columns; ++column)
+                row.append(query.value(column));
+            if (!charge_row(remaining_bytes, row, *guard))
+                return {StorageError::result_limit, {}};
+        }
         const auto excess = std::max(qsizetype{}, before - remaining_bytes - 18240);
         if ((authority && !consume(authority->sql.result_documents, excess)) ||
             (review && !consume(review->result_documents, excess)))

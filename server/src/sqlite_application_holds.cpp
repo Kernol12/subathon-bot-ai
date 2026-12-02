@@ -2026,7 +2026,7 @@ class HoldAccess : public Access {
     // One financial hold candidate of the subject; main projected the bare `f.hold_ref`,
     // so the guard adds its companions after main's cell (C1 baseline shape).
     SqlStatement financial_hold_candidate(const ApplicationHoldSubject &s) {
-        auto p = guarded_sql::Projection::bare(bounds());
+        auto p = guarded_sql::Projection::bare(bounds(), 1);
         p.ref("f.hold_ref");
         return p.select((financial_sql::hold_candidates_for_subject + " LIMIT 1").trimmed(),
                         {encode_plan_revision_uint64(subject_id(s))});

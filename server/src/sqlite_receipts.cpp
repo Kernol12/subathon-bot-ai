@@ -310,9 +310,8 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
     std::optional<qint64> managed_ordinal(core::ReceiptId receipt) {
         check_owner(owner_);
         // Main projected `ordinal,typeof(ordinal)`; the guard adds only the length (C1).
-        auto p = guarded_sql::Projection::bare(bounds());
-        p.scalar("ordinal");
-        p.existing_typeof();
+        auto p = guarded_sql::Projection::bare(bounds(), 2);
+        const auto ordinal = p.scalar_with_typeof("ordinal");
         const auto rows = execute(p.select("FROM main.subathon_receipt_attempts WHERE receipt_id=? "
                                            "ORDER BY ordinal LIMIT 1025",
                                            {encode_receipt_uint64(receipt.value)}));
@@ -321,7 +320,8 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         for (qsizetype i = 0; i < rows.size(); ++i) {
             const auto &row = rows[i];
             // Main's two cells; the added length companion follows them.
-            if (row.size() != 3 || row[1].toString() != "integer" || row[0].toLongLong() != i + 1)
+            if (row.size() != 3 || row[ordinal.type].toString() != "integer" ||
+                row[ordinal.value].toLongLong() != i + 1)
                 return {};
         }
         return rows.size() + 1;

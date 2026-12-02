@@ -62,13 +62,15 @@ bool sql_type(const QVariant &value, const char *type) {
 }
 
 // One stored BLOB cell decided from its companions (C4): its bytes, or only its
-// size when the C3 guard withheld a value above `bound` (C6 accepts that here).
+// size when the C3 guard withheld a value above the entry's bound (C6 accepts that).
 struct Blob {
     QByteArray bytes;
     qsizetype size{0};
 };
-Blob selected_blob(const SqliteWorkSession &session, const QVariant &value, const QVariant &type,
-                   const QVariant &length, qsizetype bound) {
+template <guarded_sql::Kind K>
+    requires guarded_sql::blob_kind<K>
+Blob selected_blob(const SqliteWorkSession &session, const SqlRow &row, guarded_sql::Entry<K> e) {
+    const auto &value = row[e.value], &type = row[e.type], &length = row[e.length];
     if (!sql_type(type, "blob") ||
         (length.metaType().id() != QMetaType::Int &&
          length.metaType().id() != QMetaType::LongLong) ||
@@ -77,7 +79,7 @@ Blob selected_blob(const SqliteWorkSession &session, const QVariant &value, cons
     const auto size = length.toLongLong();
     if (size == 0 && value.isNull())
         return {QByteArray("", 0), 0};
-    if (size > bound && value.isNull())
+    if (size > e.bound && value.isNull())
         return {{}, qsizetype(size)}; // withheld; the size check below decides
     if (value.metaType().id() != QMetaType::QByteArray || value.toByteArray().size() != size)
         stored_failure(session, RetentionError::invalid_stored_data);
@@ -85,70 +87,56 @@ Blob selected_blob(const SqliteWorkSession &session, const QVariant &value, cons
     // null. Every returned payload is owned and can be retained again unchanged.
     return {owned_blob(value.toByteArray()), qsizetype(size)};
 }
-
-// C1/C3 guarded form of main's own nine-cell layout: values first, then each
-// value's typeof and length (existing companions, so main's shape and charge).
-SqlStatement select_statement(bool configuration, RetainedLimits limits,
-                              const QByteArray &reference) {
-    using guarded_sql::Kind;
-    const auto r = limits.reference_bytes, d = limits.document_bytes;
-    const QString table =
-        configuration ? "subathon_retained_configurations" : "subathon_retained_contexts";
-    const QString link =
-        configuration ? "NULL" : guarded_sql::value_sql("configuration_ref", Kind::ref, r);
-    const QString main_link = configuration ? "NULL" : "configuration_ref";
-    const QString link_meta =
-        configuration ? "'null',NULL"
-                      : "typeof(configuration_ref)," + guarded_sql::length_sql("configuration_ref");
-    const QString main_link_meta =
-        configuration ? "'null',NULL" : "typeof(configuration_ref),length(configuration_ref)";
-    const QString tail = " FROM main." + table + " WHERE reference=?";
-    const QString sql = "SELECT " + guarded_sql::value_sql("reference", Kind::ref, r) + "," +
-                        guarded_sql::value_sql("document", Kind::document, d) + "," + link +
-                        ",typeof(reference)," + guarded_sql::length_sql("reference") +
-                        ",typeof(document)," + guarded_sql::length_sql("document") + "," +
-                        link_meta + tail;
-    const QString main_sql = "SELECT reference,document," + main_link +
-                             ",typeof(reference),length(reference),typeof(document),"
-                             "length(document)," +
-                             main_link_meta + tail;
-    QList<detail::SqlGuard::Guarded> cells{{0, 3, 4}, {1, 5, 6}};
-    QList<detail::ObservedGuardEntry> entries{{"reference", Kind::ref, r},
-                                              {"document", Kind::document, d}};
-    if (!configuration) {
-        cells.append({2, 7, 8});
-        entries.append({"configuration_ref", Kind::ref, r});
-    }
-    return guarded_sql::custom_statement(sql, main_sql, {reference}, 9, std::move(cells),
-                                         std::move(entries));
+// A link cell that is absent: typeof 'null' with NULL value and length (C4).
+template <guarded_sql::Kind K> bool absent(const SqlRow &row, guarded_sql::Entry<K> e) {
+    return sql_type(row[e.type], "null") && row[e.value].isNull() && row[e.length].isNull();
 }
 
 std::optional<RetainedDocument> select_record(const SqliteWorkSession &session,
                                               RetainedLimits limits, const RetainedKey &key) {
     const bool configuration = key.kind == RetainedKind::configuration;
     const auto reference = reference_blob(key.reference);
-    const auto rows = session.execute(select_statement(configuration, limits, reference));
+    // C1/C3 guarded form of main's nine-cell layout: three values, then each value's
+    // typeof and length (existing companions, so main's shape and charge).
+    guarded_sql::Bounds bounds;
+    bounds.reference = limits.reference_bytes;
+    bounds.document = limits.document_bytes;
+    auto p = guarded_sql::Projection::grouped(bounds, 3);
+    const auto stored = p.ref("reference");
+    const auto document = p.document("document");
+    std::optional<guarded_sql::Ref> link_entry;
+    std::optional<guarded_sql::Computed> no_link;
+    if (configuration)
+        no_link = p.literal("NULL", "'null'", "NULL");
+    else
+        link_entry = p.ref("configuration_ref");
+    const auto rows =
+        session.execute(p.select("FROM main." +
+                                     QString(configuration ? "subathon_retained_configurations"
+                                                           : "subathon_retained_contexts") +
+                                     " WHERE reference=?",
+                                 {reference}));
     if (rows.isEmpty())
         return std::nullopt;
     // Order (C6): row shape, reference, payload and link type/shape, size, recursion.
     if (rows.size() != 1 || rows[0].size() != 9)
         stored_failure(session, RetentionError::invalid_stored_data);
     const auto &row = rows[0];
-    auto stored_reference = selected_blob(session, row[0], row[3], row[4], limits.reference_bytes);
-    auto payload = selected_blob(session, row[1], row[5], row[6], limits.document_bytes);
+    auto stored_reference = selected_blob(session, row, stored);
+    auto payload = selected_blob(session, row, document);
     if (stored_reference.size == 0 ||
-        (stored_reference.size <= limits.reference_bytes && stored_reference.bytes != reference))
+        (stored_reference.size <= stored.bound && stored_reference.bytes != reference))
         stored_failure(session, RetentionError::invalid_stored_data);
     std::optional<Blob> link;
-    if (sql_type(row[7], "null") && row[2].isNull() && row[8].isNull()) {
-        link = std::nullopt;
-    } else {
-        link = selected_blob(session, row[2], row[7], row[8], limits.reference_bytes);
-        if (configuration || link->size == 0)
+    if (configuration ? !absent(row, *no_link) : !absent(row, *link_entry)) {
+        if (configuration) // main's constant NULL link is always absent
+            stored_failure(session, RetentionError::invalid_stored_data);
+        link = selected_blob(session, row, *link_entry);
+        if (link->size == 0)
             stored_failure(session, RetentionError::invalid_stored_data);
     }
-    if (stored_reference.size > limits.reference_bytes || payload.size > limits.document_bytes ||
-        (link && link->size > limits.reference_bytes))
+    if (stored_reference.size > stored.bound || payload.size > document.bound ||
+        (link && link->size > link_entry->bound))
         stored_failure(session, RetentionError::result_limit);
     std::optional<ConfigurationReference> configuration_link;
     if (link)
