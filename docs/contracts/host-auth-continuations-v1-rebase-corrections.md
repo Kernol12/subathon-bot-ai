@@ -297,4 +297,4 @@ facade's internal `read_installation` (RC7 item 4, RC8), returned (`missing`,
 `sqlite_account_sessions.hpp:60`; `SqliteWorkFailure`, `sqlite_writer.hpp:96`), is a
 failed comparison, recorded in Q's private record before any exception propagates, so a
 consumer that catches it and commits cannot make the stage installation-comparing". The
-rest of RC12's sentence stands: Q ends `unavailable`.
+rest of RC12's sentence stands: Q ends `unavailable`. Continued in [corrections, part 2](host-auth-continuations-v1-rebase-corrections-2.md).
