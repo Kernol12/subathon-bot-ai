@@ -319,7 +319,9 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
                 (!sent && !(d.close && valid_local(*d.close))))
                 a = WriteAction::abort; // Items 2, 4 and 5.
         } else if (a == WriteAction::teardown) {
-            if (!s.close_handed_off)
+            // §C1 item 5 governs a partial frame at the cutoff point (a Pong may still be
+            // partly handed off after our Close): "the only abort for a partial frame".
+            if (!s.close_handed_off || (s.frame_partial && !cut))
                 a = WriteAction::abort;
         } else if (a != WriteAction::abort)
             a = WriteAction::abort;
@@ -622,9 +624,11 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return output.data ? 3 : pong_size ? 1 : close_size ? 2 : 0;
     }
     void write(int fd) noexcept override {
-        if (terminal || (observed && stopping) || guard() || !established)
+        if (terminal || (observed && stopping))
             return;
-        retained_fd = fd;
+        retained_fd = fd; // Before guard(): an abort it causes may need this descriptor.
+        if (guard() || !established)
+            return;
         while (next_frame()) {
             // §C1: one write check immediately before each handoff. Its decision may
             // discard output or latch the Close, so the frame is selected again after it.
