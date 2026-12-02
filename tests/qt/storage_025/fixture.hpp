@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// STORAGE-025 (#750) shared fixture: a disposable store installed by a product
+// manifest, a side connection that writes corrupt cells with CHECKs ignored, and
+// typed outcome capture. Expected outcomes come from the PR #940 contract tables.
+#include "../support/sqlite_intake_fixture.hpp"
+#include "../support/sqlite_typed_work_fixture.hpp"
+#include <QCryptographicHash>
+#include <QFile>
+#include <QTemporaryDir>
+#include <functional>
+#include <memory>
+#include <subathon/server/sqlite_application_bundle.hpp>
+#include <subathon/server/sqlite_application_holds.hpp>
+#include <subathon/server/sqlite_retained_context.hpp>
+
+namespace storage_025 {
+using namespace subathon::server;
+using qt_test_support::require;
+using Side = qt_test_support::sqlite_fixture::ReceiptFixture;
+
+// The exception type and code a work body raised; empty when it returned.
+struct Caught {
+    QString type;
+    int code{-1};
+    bool operator==(const Caught &) const = default;
+    QString text() const { return type.isEmpty() ? "none" : type + ":" + QString::number(code); }
+};
+inline Caught of(RetentionError e) { return {"RetentionFailure", int(e)}; }
+inline Caught of(SqliteReceiptStorageReason e) { return {"SqliteReceiptStorageFailure", int(e)}; }
+inline Caught of(SqliteBundleStorageReason e) { return {"SqliteBundleStorageFailure", int(e)}; }
+inline Caught of(SqliteHoldStorageReason e) { return {"SqliteHoldStorageFailure", int(e)}; }
+inline Caught of(WorkError e) { return {"SqliteWorkFailure", int(e)}; }
+
+struct Outcome {
+    Caught caught;
+    SqliteWorkResult result;
+};
+// Runs one unit of work and records the typed exception it raised, if any.
+inline Outcome attempt(SqliteWriter &writer, std::function<void(SqliteWorkContext)> body) {
+    auto caught = std::make_shared<Caught>();
+    const auto record = [caught](Caught c) { *caught = std::move(c); };
+    auto result = qt_test_support::run_work(
+        writer,
+        [body = std::move(body), record](SqliteWorkContext work) -> QVariant {
+            try {
+                body(work);
+                return 1;
+            } catch (const RetentionFailure &e) {
+                record(of(e.error()));
+                throw;
+            } catch (const SqliteReceiptStorageFailure &e) {
+                record(of(e.reason()));
+                throw;
+            } catch (const SqliteBundleStorageFailure &e) {
+                record(of(e.reason()));
+                throw;
+            } catch (const SqliteHoldStorageFailure &e) {
+                record(of(e.reason()));
+                throw;
+            } catch (const SqliteWorkFailure &e) {
+                record(of(e.error()));
+                throw;
+            } catch (const std::exception &e) {
+                record({QString::fromUtf8(e.what()), -1});
+                throw;
+            }
+        },
+        30000);
+    return {*caught, std::move(result)};
+}
+
+// A disposable store at `path`, installed by one product manifest (setup only).
+class Store {
+  public:
+    explicit Store(std::function<MigrationManifest()> manifest, const QString &name = "s.sqlite") {
+        require(directory_.isValid(), "temporary directory");
+        path = directory_.filePath(name);
+        StorageLimits ample;
+        ample.result_value_bytes = 1 << 28;
+        ample.statements_per_batch = 4096;
+        ample.statement_utf8_bytes = 1 << 20;
+        ample.result_rows = 1 << 20;
+        SqliteWriter writer;
+        require(writer.open(path, ample) == StorageError::none, "open for install");
+        MigrationRequest request;
+        request.mode = MigrationMode::advance;
+        request.manifest = manifest();
+        auto result = std::make_shared<std::optional<MigrationResult>>();
+        require(SqliteMigrationRunner::enqueue(
+                    writer, std::move(request),
+                    [result](auto r) {
+                        *result = std::move(r);
+                    }).error == StorageError::none,
+                "install admitted");
+        require(QTest::qWaitFor([result] { return result->has_value(); }, 30000), "install done");
+        require((*result)->reason == MigrationReason::none,
+                "install reason " + std::to_string(int((*result)->reason)));
+        side = std::make_unique<Side>(path);
+        require(side->open() && side->exec("PRAGMA ignore_check_constraints=ON"),
+                "side connection with CHECKs ignored");
+    }
+    // Writes one stored cell exactly as given; the bound value keeps its storage class.
+    void set(const QString &table, const QString &column, const QVariant &value,
+             const QString &where = "1") {
+        require(
+            side->exec("UPDATE main." + table + " SET " + column + "=? WHERE " + where, {value}),
+            "side update");
+    }
+    // Writes a TEXT cell holding exactly these octets, valid UTF-8 or not.
+    void set_text(const QString &table, const QString &column, const QByteArray &octets,
+                  const QString &where = "1") {
+        require(side->exec("UPDATE main." + table + " SET " + column + "=CAST(? AS TEXT) WHERE " +
+                               where,
+                           {octets}),
+                "side text update");
+    }
+    QString path;
+    std::unique_ptr<Side> side;
+
+  private:
+    QTemporaryDir directory_;
+};
+
+inline QByteArray file_sha256(const QString &path) {
+    QFile file(path);
+    require(file.open(QIODevice::ReadOnly), "read store file");
+    return QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256);
+}
+inline StorageLimits allowance(qsizetype result_value_bytes) {
+    StorageLimits limits;
+    limits.result_value_bytes = result_value_bytes;
+    return limits;
+}
+} // namespace storage_025
