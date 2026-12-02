@@ -7,7 +7,6 @@
 #include "sqlite_guard_observation.hpp"
 #include "sqlite_receipt_read.hpp"
 #include "sqlite_selected_record_read.hpp"
-#include <QRegularExpression>
 #include <QTest>
 
 using namespace storage_025;
