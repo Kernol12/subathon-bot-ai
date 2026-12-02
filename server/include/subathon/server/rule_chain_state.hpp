@@ -274,7 +274,8 @@ struct HeldItem {
     // [80]: for automatic_attempts_stopped, the cause of the stop.
     std::optional<StopCause> cause;
     // [81] (R1026b2-2): for history_unavailable, what load() answers for the chain
-    // (history_unavailable, resource_limit or capacity_hold); `none` otherwise.
+    // (history_unavailable, resource_limit or capacity_hold; unavailable when its rows do not
+    // read at all, T1026b2-F6); `none` otherwise.
     ChainRefusal load = ChainRefusal::none;
 };
 enum class NoticeKind { cutoff, held_work_ceiling, closure_ceiling };

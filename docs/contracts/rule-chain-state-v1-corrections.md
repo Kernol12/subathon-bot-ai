@@ -371,6 +371,10 @@ Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026
 - The host stores `decision_ref` durably (`_closures`, `_ends`, `_clearances`). The decision audit carries the ref and
   `Decision.principal` (`Audit::principal`); it is memory-only until #1112 (I1026-AUD), so a decision audit derived
   from rows after a restart has no principal.
+- **Gap (initial review R1026b2-6, 1026.17):** `audits()` derives decision audits from `_closures` and `_ends` only. A
+  clearance's `decision_ref` is stored in `_clearances`, but after a restart the clearance is not listed in `audits()`
+  at all, not even without its principal. Deriving it from `_clearances` is left to #1112 with the other durable
+  audits.
 
 ## [78] — Withheld and undispatched jobs (1026.14 Q1026-WD)
 
@@ -426,7 +430,8 @@ skipped chain is "visible as unavailable … never just missing".
 
 - `review()` classifies a chain as `load()` does: its rows are selected (bounds, decoding) and opened in a scratch core.
   A chain that does not select, or that the core does not open, is a `history_unavailable` item, and `HeldItem::load`
-  carries `load()`'s answer for it: `history_unavailable`, `resource_limit` or `capacity_hold`. Offers are as [76].
+  carries `load()`'s answer for it: `history_unavailable`, `resource_limit` or `capacity_hold`. A chain whose rows do
+  not read at all carries `unavailable`, as `load()` answers then (T1026b2-F6). Offers are as [76].
 
 ## [82] — Decision writes that do not start (1026.17 Q1026-NS; writer-transactions-v1 l.170–180)
 
