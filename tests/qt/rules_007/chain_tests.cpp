@@ -524,6 +524,7 @@ struct ChainCases {
     void c1026zpEndChainsReadFailureIsUnavailable();
     void c1026zqTypedGroupUnavailableChainIsListed();
     void c1026zrRepeatedEndKeyIsNotOffered();
+    void c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -911,6 +912,9 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zrRepeatedEndKeyIsNotOffered() {
         guard(&ChainCases::c1026zrRepeatedEndKeyIsNotOffered);
+    }
+    void c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer() {
+        guard(&ChainCases::c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2226,6 +2230,29 @@ void ChainCases::c1026zrRepeatedEndKeyIsNotOffered() {
     const std::vector once{s.key("R")};
     CHAIN_OK(s.host->end_chains(once, operator_decision));
     QVERIFY(s.rows("R").terminal && s.rows("R").ends.size() == 1);
+}
+// T1026b2-F20 ([84], 1026.24: listed only while staged() is the cause): R's pass is done and its
+// group O1-R is staged and awaiting release; no attempt, stop or marker. While the group owner
+// answers, R is an ordinary non-terminal chain waiting for its group, not a held item, so
+// review() leaves it out. While the owner cannot answer, R is listed exactly once, as
+// groups_unavailable. When the owner answers again, R is left out again.
+void ChainCases::c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto listed = [&] {
+        return count(s.review(), [&](const HeldItem &h) { return h.chain == s.key("R"); });
+    };
+    QCOMPARE(listed(), std::size_t{0}); // the owner answers: R just waits for O1-R
+    s.milestones.staged_unavailable = true;
+    QCOMPARE(listed(), std::size_t{1});
+    const auto held = s.review();
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r && r->reason == HoldReason::groups_unavailable);
+    s.milestones.staged_unavailable = false;
+    QCOMPARE(listed(), std::size_t{0});
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
