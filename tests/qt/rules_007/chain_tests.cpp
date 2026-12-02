@@ -515,7 +515,9 @@ struct ChainCases {
     void c1026zdSendingJobIsNotDispatchedAgain();
     void c1026zeUnavailableDispatchReadIsHeldAndListed();
     void c1026zfUnavailableReadHoldsNewJobsInOrder();
-    void c1026zgUnopenedChainIsListedAsLoadReportsIt();
+    void c1026zgCapacityHeldChainIsListedAsLoadReportsIt();
+    void c1026zgbOversizedChainIsListedAsLoadReportsIt();
+    void c1026zlResumeNamesTheChainKeyedItem();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -877,8 +879,14 @@ class RulesChainRecovery : public QObject, GuardedCases {
     void c1026zfUnavailableReadHoldsNewJobsInOrder() {
         guard(&ChainCases::c1026zfUnavailableReadHoldsNewJobsInOrder);
     }
-    void c1026zgUnopenedChainIsListedAsLoadReportsIt() {
-        guard(&ChainCases::c1026zgUnopenedChainIsListedAsLoadReportsIt);
+    void c1026zgCapacityHeldChainIsListedAsLoadReportsIt() {
+        guard(&ChainCases::c1026zgCapacityHeldChainIsListedAsLoadReportsIt);
+    }
+    void c1026zgbOversizedChainIsListedAsLoadReportsIt() {
+        guard(&ChainCases::c1026zgbOversizedChainIsListedAsLoadReportsIt);
+    }
+    void c1026zlResumeNamesTheChainKeyedItem() {
+        guard(&ChainCases::c1026zlResumeNamesTheChainKeyedItem);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -1926,11 +1934,12 @@ void ChainCases::c1026zfUnavailableReadHoldsNewJobsInOrder() {
 // Initial-review fix round 1 (review of 22f0a37f, session 26d1223e; advisor 1026.17).
 namespace {
 // R1026b2-2 ([81], 1026.11 T1026b1-2): review() lists a chain the host does not open at startup,
-// as load() reports it: one over the owned-bytes budget (capacity_hold), and one whose
-// configuration document is over its bound (resource_limit). Each is a history_unavailable item
-// carrying load()'s answer, with end_chain (it has a roots row, [76]).
-void ChainCases::c1026zgUnopenedChainIsListedAsLoadReportsIt() {
-    for (const bool capacity : {true, false}) {
+// as load() reports it: one over the owned-bytes budget (capacity_hold, c1026zg), and one whose
+// configuration document is over its bound (resource_limit, c1026zgb; T1026b2-F4: two rows, so
+// each records its own red). Each is a history_unavailable item carrying load()'s answer, with
+// end_chain (it has a roots row, [76]).
+void unopened_chain_is_listed(const bool capacity) {
+    {
         Scenario s;
         CHAIN_OK(s.vn());
         s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
@@ -1950,6 +1959,54 @@ void ChainCases::c1026zgUnopenedChainIsListedAsLoadReportsIt() {
         QVERIFY(r && r->reason == HoldReason::history_unavailable && r->load == expected &&
                 r->offers == std::vector{Offer::end_chain});
     }
+}
+void ChainCases::c1026zgCapacityHeldChainIsListedAsLoadReportsIt() {
+    unopened_chain_is_listed(true);
+}
+void ChainCases::c1026zgbOversizedChainIsListedAsLoadReportsIt() {
+    unopened_chain_is_listed(false);
+}
+// [79] (1026.17 Q1026-RES; T1026b2-F1): the chain-keyed half. Chains A and B each crash in E1's
+// pass, so both hold an open attempt U2 (refs are per chain, §3). Resuming A's item resumes only
+// A (+7000 on A's E1); B stays listed with resume and end_chain. A copy of B's item carrying A's
+// key is not_offered, since A is no longer held: it never resolves to B. Then B's own item
+// resumes B.
+void ChainCases::c1026zlResumeNamesTheChainKeyedItem() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("A", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto a1 = s.event("A", 1);
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    s.arrive("B", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto b1 = s.event("B", 1);
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    auto held = s.review();
+    const auto *a = held_chain(held, s.key("A"));
+    const auto *b = held_chain(held, s.key("B"));
+    QVERIFY(a && b && a->reason == HoldReason::open_attempt &&
+            b->reason == HoldReason::open_attempt && a->attempt_unit == b->attempt_unit);
+    CHAIN_OK(s.host->resume(*a, operator_decision));
+    s.run();
+    QCOMPARE(s.credit(a1), 7000);
+    QCOMPARE(s.credit(b1), 0);
+    held = s.review();
+    b = held_chain(held, s.key("B"));
+    QVERIFY(b && b->reason == HoldReason::open_attempt &&
+            b->offers == (std::vector{Offer::resume, Offer::end_chain}) &&
+            !held_chain(held, s.key("A")));
+    auto foreign = *b;
+    foreign.chain = s.key("A");
+    QVERIFY(s.host->resume(foreign, operator_decision) == ChainRefusal::not_offered);
+    CHAIN_OK(s.host->resume(*b, Decision{"decision-2", "operator"}));
+    s.run();
+    QCOMPARE(s.credit(b1), 7000);
+    QCOMPARE(s.credit(a1), 7000);
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
@@ -2052,9 +2109,10 @@ void ChainCases::c1026zjBusyDecisionIsRetriedWithoutStopping() {
     QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_clearances"), qint64(1));
 }
 // [82] (writer-transactions-v1: an item queued behind fail-closed work -> not_started,
-// writer_unavailable, Terminal): after an unknown outcome closes the writer, a clearance never
-// starts; it answers unavailable and every chain turn stops until a restart, after which it
-// commits once.
+// writer_unavailable, Terminal). A guard row, green before the fix (T1026b2-F2): after an unknown
+// outcome closes the writer, a clearance never starts and answers unavailable, not conflict.
+// Turns stop because the writer is terminal (step()'s own read fails), so the row does not
+// observe the host's latch; after a restart the clearance commits once.
 void ChainCases::c1026zkClosedWriterDecisionStops() {
     Scenario s;
     CHAIN_OK(s.vn());
