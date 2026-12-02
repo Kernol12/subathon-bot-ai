@@ -33,3 +33,19 @@ storage_025_suite(server_storage_025_interruption storage-025-interruption inter
         subathon_sqlite_milestone_target_edits subathon_sqlite_modifier_activations
         subathon_refund_entitlement subathon_sqlite_account_sessions
     LABELS intentional-red)
+# PR3a: clock checkpoint rows (L1-L6, L8) and the clock W4 constant, on the #834 W2-W5
+# store. Route (a): it links the STORAGE-003 W2-W5 owner, service and writer objects, so
+# configure with -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON -DSUBATHON_BUILD_STORAGE_003_W2_W5=ON.
+if(NOT TARGET subathon_storage_003_w2_w4_owner)
+    message(FATAL_ERROR "STORAGE-025 clock suite needs SUBATHON_BUILD_STORAGE_003_STAGE1=ON "
+        "and SUBATHON_BUILD_STORAGE_003_W2_W5=ON")
+endif()
+storage_025_suite(server_storage_025_clock storage-025-clock clock_tests.cpp
+    LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
+        subathon_storage_003_w2_w4_writer subathon_contribution_review
+    LABELS intentional-red)
+# PR3a: intake receipt rows (L7, L8 intake) on the STORAGE-026 populated store (controls).
+storage_025_suite(server_storage_025_intake storage-025-intake intake_tests.cpp
+    LIBRARIES subathon_contribution_review subathon_sqlite_milestone_target_edits
+        subathon_sqlite_modifier_activations subathon_refund_entitlement
+        subathon_sqlite_account_sessions)

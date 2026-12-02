@@ -150,10 +150,12 @@ struct Observed {
     // True when the SQL holds the C3 predicate `length(<column>)<=<N>` (or the `bytes`
     // spelling `octet_length(<column>)<=<N>`) whose whole token after `<=`, up to the
     // predicate delimiter (`)`, or THEN/END after whitespace), is exactly N in decimal.
-    // So 40910, 4091e1, 4091.0, 0x0FFB and `4091 OR 1` never match 4091.
+    // So 40910, 4091e1, 4091.0, 0x0FFB and `4091 OR 1` never match 4091. The function
+    // name starts at a name boundary, so `custom_length(<column>)` never matches (V1098-2).
     static bool literal(const QString &sql, const QString &column, qsizetype bound) {
         const QRegularExpression predicate(
-            QString("length\\(%1\\)<=([^\\s),]*)(?=\\)|\\s+(?:THEN|END)\\b)")
+            QString("(?<![A-Za-z0-9_$])(?:octet_)?length\\(%1\\)<=([^\\s),]*)"
+                    "(?=\\)|\\s+(?:THEN|END)\\b)")
                 .arg(QRegularExpression::escape(column)));
         for (auto it = predicate.globalMatch(sql); it.hasNext();)
             if (it.next().captured(1) == QString::number(bound))

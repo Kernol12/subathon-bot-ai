@@ -3,7 +3,8 @@
 // STORAGE-025 (#750) PR2b: setup helpers copied unchanged from
 // tests/qt/storage_027/commands_tests.cpp lines 93-279 (release helpers, the edit and
 // playback ports, BonusProducer and BonusPorts), where they are file-local. Only this
-// header comment and the enclosing namespace are added.
+// header comment, the command_fixture.hpp include, the enclosing namespace and its
+// `using namespace storage_027_fixture;` line are added.
 #include "../storage_027/command_fixture.hpp"
 
 namespace storage_025_interruption {
