@@ -122,3 +122,14 @@ step 1 and `advance()` are unchanged.
   unchanged. The same correction of the fixes file's T730-3 row is
   [F20](credential-removal-repin-v26-fixes.md). T730-3's credited green belongs to #730's v26 implementation, which
   adds `verified_v26` to step 1 (1026.3 Q5).
+
+## [68] — K20's named executables gain `server_rules_007_recovery` (1026.3 Q6)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026). Advisor
+[1026.3](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7343756208) Q6 splits part (b) into sub-PRs
+b1 and b2, each enrolling its own executable. The chain cases are therefore run by two executables built from the
+same `tests/qt/rules_007/chain_tests.cpp`: `server_rules_007_chain` (b1 rows) and `server_rules_007_recovery` (b2
+rows, selected by `RULES_007_CHAIN_RECOVERY`). K20 in [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md)
+§11 names K18's executables; `server_rules_007_recovery` joins them. It compiles the rules_007 fixture list under the
+same gate, with the same B3 link rules and preconditions. Nothing else in K18, K19 or K20 changes, and no row's
+behaviour changes. This record lives here because that contract is already over 300 lines.
