@@ -1176,7 +1176,10 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             }
             oc.pending = oc.pending + std::uint32_t(publication->children.size()) -
                          (publication->pass ? 1 : 0);
-            if (publication->pass && !st.marker_hold)
+            // [78]: dispatch waits under an uncleared marker, and while the owner's recovery read
+            // is pending (it has not answered since startup or a clearance): the job stays queued
+            // and goes out from that read, in committed order (R1026b2-3).
+            if (publication->pass && !st.marker_hold && !st.redispatch)
                 for (const auto &rule : publication->pass->rules)
                     for (const auto &accepted : rule.accepted)
                         if (const auto *job =
