@@ -10,9 +10,6 @@
 #include <subathon/server/testing/rule_chain_state_access.hpp>
 
 namespace subathon::server::rule_chain_state {
-std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
-    return std::vector<HeldItem>{};
-}
 ChainRefusal RuleChainHost::resume(const std::string &, const Decision &) {
     return ChainRefusal::not_implemented;
 }

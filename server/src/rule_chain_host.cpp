@@ -225,6 +225,35 @@ bool has_open_attempt(const store::StoredChain &stored) {
     });
 }
 
+// The first attempt with neither its unit nor a closure, if any.
+std::optional<store::StoredAttempt> open_attempt_of(const store::StoredChain &stored) {
+    for (const auto &attempt : stored.attempts)
+        if (std::ranges::none_of(stored.units,
+                                 [&](const auto &u) { return u.unit == attempt.unit; }) &&
+            std::ranges::none_of(stored.closures,
+                                 [&](const auto &c) { return c.unit == attempt.unit; }))
+            return attempt;
+    return std::nullopt;
+}
+
+// The chain's admitted events with neither a pass unit nor a cancellation, by ordinal (§6
+// step 2: the pending work Recovery review lists).
+std::vector<std::string> pending_events(const store::StoredChain &stored) {
+    std::vector<std::string> out;
+    for (const auto &event : stored.events) {
+        const auto &ref = event.event.binding.event;
+        if (std::ranges::none_of(stored.units,
+                                 [&](const auto &u) {
+                                     return u.purpose == chain::UnitPurpose::event_pass &&
+                                            u.anchor == ref;
+                                 }) &&
+            std::ranges::none_of(stored.cancellations,
+                                 [&](const auto &c) { return c.event == ref; }))
+            out.push_back(ref);
+    }
+    return out;
+}
+
 // The groups each committed event-pass unit staged, by unit ref, read from the group owner by
 // the unit's operation (1026.12 Q1026-GRP). An owner that cannot answer for any unit leaves the
 // chain's groups unknown (nullopt): such a chain is neither terminal nor runnable.
@@ -1550,6 +1579,58 @@ RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &
 
 // The owner reports capacity: each chain or first unit held by a 153B rollback gets one more
 // automatic attempt (C18).
+// Recovery review (§6): the held work, one item per non-terminal chain or first unit, read on
+// one rolled-back session. An open attempt offers resume and, with a roots row, end_chain (C4,
+// C24: a first unit offers only resume). Under an uncleared marker a chain with pending events
+// lists them by ordinal (C25). A pending intake whose root configuration does not resolve is
+// held with no offer (C27). nullopt when the read fails ([73]).
+std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
+    auto &st = *state_;
+    return read_work(st.writer, [&](const SqliteWorkSession &s) {
+        std::vector<HeldItem> out;
+        const bool marker = store::uncleared_marker(s);
+        for (const auto &root : store::chain_roots(s, st.installation)) {
+            const chain::ChainKey key{st.installation, root};
+            const auto stored = store::read_chain(s, key);
+            if (terminal(st.ports.milestones, s, stored))
+                continue;
+            const auto attempt = open_attempt_of(stored);
+            if (!stored.root) {
+                if (attempt)
+                    out.push_back({std::nullopt,
+                                   attempt->receipt,
+                                   HoldReason::first_unit,
+                                   {Offer::resume},
+                                   attempt->unit,
+                                   {}});
+                continue;
+            }
+            auto pending = pending_events(stored);
+            if (attempt)
+                out.push_back({key,
+                               attempt->receipt,
+                               HoldReason::open_attempt,
+                               {Offer::resume, Offer::end_chain},
+                               attempt->unit,
+                               std::move(pending)});
+            else if (marker && !pending.empty())
+                out.push_back(
+                    {key, std::nullopt, HoldReason::restore_marker, {}, {}, std::move(pending)});
+        }
+        for (const auto &arrival : st.ports.arrivals.pending(s)) {
+            if (store::read_chain(s, {st.installation, arrival.root_ref}).root ||
+                store::receipt_has_operation(s, arrival.receipt) ||
+                store::receipt_has_open_attempt(s, st.installation, arrival.receipt))
+                continue;
+            const auto resolved = st.ports.arrivals.resolve(s, arrival.receipt);
+            if (resolved.status != Resolution::resolved || !resolved.capture)
+                out.push_back(
+                    {std::nullopt, arrival.receipt, HoldReason::no_root_capture, {}, {}, {}});
+        }
+        return out;
+    });
+}
+
 // §6 step 2 (C19, C25): the restore owner records its marker through this repository; from
 // then on generation and dispatch are held, in this process at once.
 ChainRefusal RuleChainHost::record_marker(const std::string &marker_ref) {
