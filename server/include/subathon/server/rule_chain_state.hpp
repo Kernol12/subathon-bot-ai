@@ -202,6 +202,9 @@ struct EventRow {
 };
 struct ChainRows {
     chain::ChainKey key;
+    // Both come from the roots row and its root capture. A first unit without a roots row has
+    // neither: they are then value-initialized and carry no meaning; read them only when
+    // events is non-empty (R1026b1-6).
     chain::ChainProfile admitted_profile;
     core::RuleGenerationLimits limits;
     std::vector<EventRow> events; // Ordinal order.

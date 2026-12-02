@@ -1224,9 +1224,10 @@ chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
 }
 
 // The durable rows of one chain, including the attempts and closures of a first unit without a
-// roots row. A chain whose stored documents do not all decode, or whose rows do not link up, has
-// no rows: it is history_unavailable to load() (C5), and unknown never becomes a known value
-// (no empty pass, context or default limits; advisor 1026.9).
+// roots row. A chain whose stored documents do not all decode (captures, their configurations
+// and passes), or whose rows do not link up, has no rows: it is history_unavailable or over a
+// bound to load() (C5, C16), and unknown never becomes a known value (advisor 1026.9). A chain
+// without a roots row has no admitted profile or limits; ChainRows says how to read those.
 std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
     auto &st = *state_;
     auto stored =
@@ -1240,8 +1241,14 @@ std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
         out.admitted_profile = stored->root->profile;
     try {
         std::map<std::string, codec::CaptureDocument> documents;
-        for (const auto &[ref, row] : stored->captures)
+        for (const auto &[ref, row] : stored->captures) {
+            // Every capture's configuration must read too, a child's in-force one included.
+            const auto configuration = stored->configurations.find(row.configuration_ref);
+            if (configuration == stored->configurations.end())
+                return std::nullopt;
+            (void)decode_rule_configuration(configuration->second);
             documents.emplace(ref, codec::decode_capture(row.document));
+        }
         if (!stored->events.empty()) {
             const auto &root_capture = stored->events.front().event.binding.capture;
             const auto row = stored->captures.find(root_capture);
@@ -1334,8 +1341,9 @@ std::vector<Notice> RuleChainHost::notices() const {
             const auto last = std::ranges::find_if(stored.events, [&](const auto &e) {
                 return e.event.binding.event == stored.cutoff->last_event;
             });
-            out.push_back({NoticeKind::cutoff, stored.key,
-                           last == stored.events.end() ? 0 : last->event.ordinal});
+            if (last == stored.events.end())
+                continue; // An unlinked cutoff has no known ordinal (R1026b1-6).
+            out.push_back({NoticeKind::cutoff, stored.key, last->event.ordinal});
         }
         return out;
     });
