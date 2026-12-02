@@ -518,6 +518,7 @@ struct ChainCases {
     void c1026zgCapacityHeldChainIsListedAsLoadReportsIt();
     void c1026zgbOversizedChainIsListedAsLoadReportsIt();
     void c1026zlResumeNamesTheChainKeyedItem();
+    void c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -887,6 +888,9 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zlResumeNamesTheChainKeyedItem() {
         guard(&ChainCases::c1026zlResumeNamesTheChainKeyedItem);
+    }
+    void c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd() {
+        guard(&ChainCases::c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2005,6 +2009,41 @@ void ChainCases::c1026zlResumeNamesTheChainKeyedItem() {
     s.run();
     QCOMPARE(s.credit(b1), 7000);
     QCOMPARE(s.credit(a1), 7000);
+}
+// V1026b2-1 (Codex fix round 1; §6 offers, [79], [81]): resume acts only where review() offers
+// Resume now. R's E1 pass crashes, leaving an open attempt, and after a restart review() offers
+// resume and end_chain for it. After a restart with an owned-bytes budget the core cannot meet,
+// R's history no longer opens (load() capacity_hold), so review() lists it as history_unavailable
+// with end_chain only. Resume with the item read earlier is not_offered and writes nothing: E1's
+// attempt stays open with no closure, and nothing is credited.
+void ChainCases::c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    const auto before = s.review();
+    const auto *open = held_chain(before, s.key("R"));
+    QVERIFY(open && open->reason == HoldReason::open_attempt &&
+            open->offers == (std::vector{Offer::resume, Offer::end_chain}));
+    const auto earlier = *open;
+    auto tight = s.limits;
+    tight.profile.owned_bytes = 1;
+    CHAIN_OK(s.restart(tight));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::capacity_hold);
+    const auto now = s.review();
+    const auto *listed = held_chain(now, s.key("R"));
+    QVERIFY(listed && listed->reason == HoldReason::history_unavailable &&
+            listed->offers == std::vector{Offer::end_chain});
+    QVERIFY(s.host->resume(earlier, operator_decision) == ChainRefusal::not_offered);
+    const auto r = s.rows("R");
+    QCOMPARE(attempts_on(r, e1), std::size_t{1});
+    QVERIFY(r.closures.empty());
+    QCOMPARE(s.credit(e1), 0);
+    QCOMPARE(s.credit("R"), 5000);
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
