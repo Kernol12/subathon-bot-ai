@@ -4,9 +4,9 @@
 # server/src/sqlite_guard_observation.hpp; the implementation defines them in
 # subathon_sqlite_writer, removes the stub and enrols these suites in the qt job.
 function(storage_025_suite target name source)
-    cmake_parse_arguments(ARG "" "" "LABELS" ${ARGN})
+    cmake_parse_arguments(ARG "" "" "LABELS;LIBRARIES" ${ARGN})
     subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source} stub.cpp
-        LIBRARIES subathon_sqlite_application_holds subathon_sqlite_application_bundle
+        LIBRARIES ${ARG_LIBRARIES} subathon_sqlite_application_holds subathon_sqlite_application_bundle
             subathon_sqlite_receipts subathon_sqlite_retained_context Qt6::Sql
         LABELS "storage-025;acceptance;qt;server;${ARG_LABELS}" TIMEOUT 300)
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
@@ -19,3 +19,9 @@ storage_025_suite(server_storage_025_large_value storage-025-large-value large_v
 # M1: the 750.15 memory witness; standalone because hard_heap_limit is process-wide.
 storage_025_suite(server_storage_025_heap_witness storage-025-heap-witness heap_witness_tests.cpp
     LABELS intentional-red)
+# PR2a: milestone presence rows (K1-K4, K9, K11) on the target-edit and decision stores.
+storage_025_suite(server_storage_025_milestone storage-025-milestone milestone_tests.cpp
+    LIBRARIES subathon_sqlite_milestone_target_edits LABELS intentional-red)
+# PR2a: financial refund rows (F1-F4, F6); every row keeps main's outcome.
+storage_025_suite(server_storage_025_financial storage-025-financial financial_tests.cpp
+    LIBRARIES subathon_sqlite_financial_refunds)

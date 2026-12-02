@@ -12,6 +12,7 @@
 #include <memory>
 #include <subathon/server/sqlite_application_bundle.hpp>
 #include <subathon/server/sqlite_application_holds.hpp>
+#include <subathon/server/sqlite_application_plans.hpp>
 #include <subathon/server/sqlite_retained_context.hpp>
 
 namespace storage_025 {
@@ -31,6 +32,7 @@ inline Caught of(SqliteReceiptStorageReason e) { return {"SqliteReceiptStorageFa
 inline Caught of(SqliteBundleStorageReason e) { return {"SqliteBundleStorageFailure", int(e)}; }
 inline Caught of(SqliteHoldStorageReason e) { return {"SqliteHoldStorageFailure", int(e)}; }
 inline Caught of(WorkError e) { return {"SqliteWorkFailure", int(e)}; }
+inline Caught of(SqlitePlanInputError e) { return {"SqlitePlanInputFailure", int(e)}; }
 
 struct Outcome {
     Caught caught;
@@ -59,6 +61,9 @@ inline Outcome attempt(SqliteWriter &writer, std::function<void(SqliteWorkContex
                 record(of(e.reason()));
                 throw;
             } catch (const SqliteWorkFailure &e) {
+                record(of(e.error()));
+                throw;
+            } catch (const SqlitePlanInputFailure &e) {
                 record(of(e.error()));
                 throw;
             } catch (const std::exception &e) {
