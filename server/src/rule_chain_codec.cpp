@@ -358,11 +358,6 @@ QByteArray encode_pass(const PassDocument &document) {
         write_key(w, s.action);
         w.u8(s.policy_exceeds_profile ? 1 : 0);
     });
-    w.vec(document.groups, [&](const StagedGroupRecord &g) {
-        w.str(g.occurrence_ref);
-        w.str(g.milestone_ref);
-        w.u32(g.queue_order);
-    });
     return w.data;
 }
 
@@ -383,13 +378,6 @@ PassDocument decode_pass(QByteArrayView bytes) {
     document.suppressions = r.vec<SuppressionRecord>([&] {
         auto action = read_key(r);
         return SuppressionRecord{std::move(action), r.flag()};
-    });
-    document.groups = r.vec<StagedGroupRecord>([&] {
-        StagedGroupRecord g;
-        g.occurrence_ref = r.str();
-        g.milestone_ref = r.str();
-        g.queue_order = r.u32();
-        return g;
     });
     r.end();
     return document;

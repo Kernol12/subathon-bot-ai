@@ -37,17 +37,11 @@ struct SuppressionRecord {
     core::RuleActionKey action;
     bool policy_exceeds_profile = false;
 };
-// A group the unit's source event staged (§3.1), in queue order. The unit keeps them, so
-// its release and terminality are decided from rows alone.
-struct StagedGroupRecord {
-    std::string occurrence_ref;
-    std::string milestone_ref;
-    std::uint32_t queue_order = 0;
-};
+// A unit's pass document (§3.1): the RuleCommittedPass and its named suppressions. The groups a
+// source event staged are the group owner's (MilestonePort::staged, 1026.12 Q1026-GRP).
 struct PassDocument {
     core::RuleCommittedPass pass;
     std::vector<SuppressionRecord> suppressions;
-    std::vector<StagedGroupRecord> groups;
 };
 
 inline constexpr std::int64_t pass_format = 0;

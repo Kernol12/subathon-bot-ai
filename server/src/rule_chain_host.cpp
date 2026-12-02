@@ -216,17 +216,19 @@ bool has_open_attempt(const store::StoredChain &stored) {
     });
 }
 
-// The staged groups of each committed event-pass unit, by unit ref. A pass document that does
-// not decode leaves its groups unknown (nullopt): such a chain is neither terminal nor runnable.
-std::optional<std::map<std::string, std::vector<codec::StagedGroupRecord>>>
-staged_groups(const store::StoredChain &stored) {
-    std::map<std::string, std::vector<codec::StagedGroupRecord>> out;
-    try {
-        for (const auto &unit : stored.units)
-            if (unit.pass_document)
-                out[unit.unit] = codec::decode_pass(*unit.pass_document).groups;
-    } catch (const std::exception &) {
-        return std::nullopt;
+// The groups each committed event-pass unit staged, by unit ref, read from the group owner by
+// the unit's operation (1026.12 Q1026-GRP). An owner that cannot answer for any unit leaves the
+// chain's groups unknown (nullopt): such a chain is neither terminal nor runnable.
+std::optional<std::map<std::string, std::vector<StagedGroup>>>
+staged_groups(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
+    std::map<std::string, std::vector<StagedGroup>> out;
+    for (const auto &unit : stored.units) {
+        if (unit.purpose != chain::UnitPurpose::event_pass)
+            continue;
+        auto groups = owner.staged(s, unit.operation_scope, unit.operation_ref);
+        if (!groups)
+            return std::nullopt;
+        out[unit.unit] = std::move(*groups);
     }
     return out;
 }
@@ -234,7 +236,7 @@ staged_groups(const store::StoredChain &stored) {
 // §6 step 3 from rows (R1026T-1): terminal with an `_ends` kind 0 row, or when every event has
 // its pass unit or a cancellation, no attempt is open and every group of its source units has
 // an occurrence row. Unknown groups are not terminal.
-bool terminal(const store::StoredChain &stored) {
+bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
     if (std::ranges::any_of(stored.ends, [](const auto &end) { return end.kind == 0; }))
         return true;
     if (!stored.root || has_open_attempt(stored))
@@ -250,7 +252,7 @@ bool terminal(const store::StoredChain &stored) {
         if (!passed && !cancelled)
             return false;
     }
-    const auto groups = staged_groups(stored);
+    const auto groups = staged_groups(owner, s, stored);
     if (!groups)
         return false;
     for (const auto &[unit, list] : *groups)
@@ -624,7 +626,8 @@ ChainRefusal RuleChainHost::start() {
                     st.marker_hold = store::uncleared_marker(session);
                     for (const auto &root : store::chain_roots(session, st.installation)) {
                         const auto stored = store::read_chain(session, {st.installation, root});
-                        if (terminal(stored) || has_open_attempt(stored))
+                        if (terminal(st.ports.milestones, session, stored) ||
+                            has_open_attempt(stored))
                             continue;
                         auto selected = select_chain(stored, st.limits);
                         auto *chosen = std::get_if<Selected>(&selected);
@@ -783,7 +786,6 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             (void)s.execute(
                 {"INSERT INTO main.subathon_rule_chain_seam_failure DEFAULT VALUES", {}});
         try {
-            std::vector<StagedGroup> groups;
             std::shared_ptr<LoadedCapture> release_capture;
             if (purpose == chain::UnitPurpose::event_pass) {
                 const auto anchor_capture = oc.captures->at(anchor.capture);
@@ -851,7 +853,6 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                     chain::chain_action_submit(unit, propose, submit_named, submit_other));
                 if (auto *complete = std::get_if<core::RuleStagedPass>(&pass))
                     staged = std::move(*complete);
-                groups = st.ports.milestones.stage(s, anchor);
                 prepared = owner_fault ? chain::UnitResult{chain::Conflict{}}
                            : staged    ? chain::prepare_unit(unit, staged)
                                        : chain::UnitResult{chain::RolledBack{}};
@@ -861,9 +862,13 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                 const auto stored = store::read_chain(s, oc.key);
                 const auto unit_row = std::ranges::find_if(
                     stored.units, [&](const auto &u) { return u.unit == source_unit; });
-                if (unit_row == stored.units.end() || !unit_row->pass_document)
+                if (unit_row == stored.units.end())
                     refuse(ChainRefusal::history_unavailable);
-                const auto staged_list = codec::decode_pass(*unit_row->pass_document).groups;
+                const auto owned = st.ports.milestones.staged(s, unit_row->operation_scope,
+                                                              unit_row->operation_ref);
+                if (!owned)
+                    refuse(ChainRefusal::unavailable); // The group owner cannot answer.
+                const auto &staged_list = *owned;
                 for (std::uint32_t rank = 0; rank < staged_list.size(); ++rank) {
                     const auto &group = staged_list[rank];
                     if (std::ranges::any_of(stored.occurrences, [&](const auto &o) {
@@ -947,15 +952,12 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             const QVariant no_int(QMetaType::fromType<qint64>());
             QVariant document = none;
             if (publication->pass) {
-                codec::PassDocument pass{*publication->pass, {}, {}};
+                codec::PassDocument pass{*publication->pass, {}};
                 for (const auto &suppression : publication->named_suppressions)
                     pass.suppressions.push_back(
                         {suppression.action,
                          std::holds_alternative<chain::RetainedPolicyExceedsProfile>(
                              suppression.stop)});
-                for (const auto &group : groups)
-                    pass.groups.push_back(
-                        {group.occurrence_ref, group.milestone_ref, group.queue_order});
                 const auto encoded = codec::encode_pass(pass);
                 if (std::size_t(encoded.size()) > st.limits.pass_bytes)
                     refuse(ChainRefusal::resource_limit);
@@ -996,6 +998,11 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                      {bytes(oc.key.installation), bytes(oc.key.root),
                       bytes(publication->cutoff->last.binding.event),
                       qint64(int(publication->cutoff->reason)), bytes(unit_ref)}});
+            // The group owner stages the source event's groups under this unit's operation,
+            // once that operation and the unit row exist (1026.12 Q1026-GRP, T1026b1-9); they
+            // are read back through MilestonePort::staged().
+            if (purpose == chain::UnitPurpose::event_pass)
+                (void)st.ports.milestones.stage(s, anchor);
         } catch (const UnitRefusal &refusal) {
             refused = refusal.reason;
             s.rollback();
@@ -1099,9 +1106,9 @@ NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
         if (oc.conflict || oc.capacity || oc.unavailable)
             continue;
         const auto stored = store::read_chain(s, oc.key);
-        const auto groups = staged_groups(stored);
+        const auto groups = staged_groups(st.ports.milestones, s, stored);
         if (!groups)
-            continue;
+            continue; // The group owner cannot answer: the chain is held this turn.
         for (const auto &unit : stored.units) {
             const auto found = groups->find(unit.unit);
             if (found == groups->end())
@@ -1255,13 +1262,17 @@ chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
 // without a roots row has no admitted profile or limits; ChainRows says how to read those.
 std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
     auto &st = *state_;
-    auto stored =
-        read_work(st.writer, [&](const SqliteWorkSession &s) { return store::read_chain(s, key); });
+    auto read = read_work(st.writer, [&](const SqliteWorkSession &s) {
+        auto chain_rows = store::read_chain(s, key);
+        const auto done = terminal(st.ports.milestones, s, chain_rows);
+        return std::pair{std::move(chain_rows), done};
+    });
+    const auto *stored = read ? &read->first : nullptr;
     if (!stored || (!stored->root && stored->attempts.empty()))
         return std::nullopt;
     ChainRows out;
     out.key = key;
-    out.terminal = terminal(*stored);
+    out.terminal = read->second;
     if (stored->root)
         out.admitted_profile = stored->root->profile;
     try {

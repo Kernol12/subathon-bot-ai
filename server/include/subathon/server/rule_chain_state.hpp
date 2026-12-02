@@ -146,6 +146,9 @@ struct StagedGroup {
 class MilestonePort {
   public:
     virtual ~MilestonePort() = default;
+    // Stages the groups of `source`'s committed pass under its unit's own operation. The host
+    // calls it inside the unit's transaction only after that operation and the `_units` row
+    // exist (1026.12 Q1026-GRP, T1026b1-9); the host reads groups back only through staged().
     [[nodiscard]] virtual std::vector<StagedGroup> stage(const SqliteWorkSession &,
                                                          const chain::EventBinding &source) = 0;
     [[nodiscard]] virtual std::optional<GroupState> state(const SqliteWorkSession &,
