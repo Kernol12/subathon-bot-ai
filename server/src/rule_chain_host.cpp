@@ -587,9 +587,12 @@ ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &port) {
 // VerifiedNew candidates turn by turn. `unavailable` means only that startup did not complete.
 ChainRefusal RuleChainHost::start() {
     auto &st = *state_;
+    // Startup runs once per host. Only a restart, a new host on a reopened writer, clears the
+    // stopped latch and the holds (1026.11, I1026-RB c): a second start() changes nothing.
+    if (st.started)
+        return ChainRefusal::unavailable;
     auto refusal = ChainRefusal::unavailable;
     st.chains.clear();
-    st.stopped = false;
     const auto result =
         st.writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
             const auto session = context.begin();
@@ -639,6 +642,7 @@ ChainRefusal RuleChainHost::start() {
         st.chains.clear();
         return ChainRefusal::unavailable;
     }
+    st.started = refusal == ChainRefusal::none;
     return refusal;
 }
 

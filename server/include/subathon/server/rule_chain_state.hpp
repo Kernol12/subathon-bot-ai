@@ -304,7 +304,9 @@ class RuleChainHost {
     // head is the current RULES-007 head, [65]), step 2 (an uncleared restore marker holds
     // generation and dispatch) and step 3 (open the non-terminal chains with runnable work).
     // Stored chain state is never a cause of `unavailable` ([66]): it means only that startup
-    // did not complete, and no turn may run. start() reads no ArrivalPort.
+    // did not complete, and no turn may run. start() reads no ArrivalPort. It runs once per host:
+    // after a completed start, it returns `unavailable` and changes nothing; only a restart (a
+    // new host) clears the stopped latch and the holds (R1026b1-8).
     [[nodiscard]] ChainRefusal start();
     // One authoritative queue turn: a pending intake's first unit, a release
     // unit or an event pass in restart order (§6), or idle.

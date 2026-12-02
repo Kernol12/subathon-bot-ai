@@ -81,6 +81,7 @@ struct HostState {
     // Acceptance-only seam (ChainStoreAccess): faults for the next §5 unit transaction.
     std::optional<server::testing::WorkControlFault> unit_fault;
     bool fail_unit = false;
+    bool started = false; // A completed start(); a second one is refused (R1026b1-8).
 };
 
 } // namespace subathon::server::rule_chain_state::host
