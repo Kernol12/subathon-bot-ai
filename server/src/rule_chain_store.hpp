@@ -34,6 +34,7 @@ struct StoredUnit {
     core::ReceiptId receipt;
     std::string operation_scope;
     std::string operation_ref;
+    std::optional<std::int64_t> pass_format; // The pass codec; read, never assumed (V1026b1-5).
     std::optional<QByteArray> pass_document;
 };
 struct StoredAttempt {

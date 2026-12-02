@@ -90,12 +90,13 @@ StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &
     for (const auto &r :
          select(session,
                 QStringLiteral("SELECT unit_ref,sequence,purpose,anchor_ref,receipt_id,"
-                               "operation_scope,operation_ref,pass_document FROM "
+                               "operation_scope,operation_ref,pass_document,pass_format FROM "
                                "main.subathon_rule_chain_units") +
                     where + " ORDER BY sequence",
                 key))
         out.units.push_back({text(r[0]), u32(r[1]), purpose(r[2]), text(r[3]), receipt(r[4]),
                              text(r[5]), text(r[6]),
+                             r[8].isNull() ? std::nullopt : std::optional{r[8].toLongLong()},
                              r[7].isNull() ? std::nullopt : std::optional{r[7].toByteArray()}});
     for (const auto &r : select(session,
                                 QStringLiteral("SELECT unit_ref,purpose,anchor_ref,receipt_id FROM "

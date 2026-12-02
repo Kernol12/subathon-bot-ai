@@ -75,6 +75,15 @@ std::shared_ptr<LoadedCapture> decode_capture(const store::StoredCapture &row,
     return capture;
 }
 
+// A stored pass, decoded only under the format that names its codec: RCP1 is format 0
+// (codec::pass_format); any other format is unreadable history, whatever its bytes (§3.1, C5,
+// V1026b1-5).
+codec::PassDocument decode_stored_pass(const store::StoredUnit &unit) {
+    if (unit.pass_format != codec::pass_format)
+        throw codec::ChainDocumentFailure();
+    return codec::decode_pass(*unit.pass_document);
+}
+
 struct Selected {
     chain::ModeledHistory history;
     std::shared_ptr<Captures> captures;
@@ -140,7 +149,7 @@ std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stor
             chain::Publication publication;
             publication.identity = {unit.unit, stored.key, unit.anchor, unit.purpose};
             if (unit.pass_document) {
-                auto document = codec::decode_pass(*unit.pass_document);
+                auto document = decode_stored_pass(unit);
                 publication.pass = std::move(document.pass);
                 for (const auto &suppression : document.suppressions) {
                     if (!suppression.policy_exceeds_profile && !cutoff)
@@ -1333,7 +1342,7 @@ std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
         for (const auto &unit : stored->units) {
             std::optional<core::RuleCommittedPass> pass;
             if (unit.pass_document)
-                pass = codec::decode_pass(*unit.pass_document).pass;
+                pass = decode_stored_pass(unit).pass;
             out.units.push_back({unit.unit, unit.sequence, unit.purpose, unit.anchor, unit.receipt,
                                  unit.operation_ref, std::move(pass)});
         }
