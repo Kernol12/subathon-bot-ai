@@ -504,8 +504,15 @@ void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
     std::vector<DeliveryCapture> captures;
     if (cutoff) {
         const auto notice = keys::cutoff_notice(key.root, cutoff->last.ordinal);
-        QByteArray document("RCN1");
-        document.append(bytes(cutoff->last.binding.event));
+        // RCN1, job-internal (1026.12): the magic, the root ref and the cutoff's last event ref
+        // each as a u32 big-endian length and its bytes, then that event's ordinal as a u32
+        // big-endian. Lossless: every field is framed.
+        review_detail::Encode framed;
+        framed.raw(QByteArrayView("RCN1"));
+        framed.b(key.root);
+        framed.b(cutoff->last.binding.event);
+        framed.u32(cutoff->last.ordinal);
+        const auto document = framed.data;
         bundle.jobs.push_back(
             {notice, std::nullopt, std::nullopt, std::nullopt, {delivery_job_format, document}});
         captures.push_back({notice, "rule-chain.notice",
