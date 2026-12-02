@@ -241,7 +241,7 @@ class Api013Tests final : public QObject {
                     AuthFailure::elapsed_unavailable, "Same-owner regression refuses");
         });
     }
-    // HC07 (C:74, C:76, C:597): reduced stage cap 2; 65536 fits, 65537 refuses.
+    // HC07 (R:242, C:74, C:76, C:78): cap 2 counts admission's first-stage record; 65537 refuses.
     void A10_stage_cap_data() {
         QTest::addColumn<bool>("bytes");
         QTest::newRow("records") << false;
@@ -260,14 +260,14 @@ class Api013Tests final : public QObject {
                         AuthFailure::resource_limit, "65537 refuses before copy");
                 return (void)ok(q1.try_stage(StageKind::initial_read, payload(fits)), "65536 fits");
             }
-            auto q2 = r.admit(p);
-            auto q3 = r.admit(p);
             (void)ok(q1.try_stage(StageKind::initial_read, payload("a")), "Stage record 1");
+            auto q2 = r.admit(p);
             (void)ok(q2.try_stage(StageKind::initial_read, payload("b")), "Stage record 2");
-            refused(q3.try_stage(StageKind::initial_read, payload("c")),
-                    AuthFailure::resource_limit, "Third stage record refuses");
+            refused(r.begin(p), AuthFailure::resource_limit, "Third admission refuses");
+            require(r.inspect_auth().requests == 2 && r.inspect_auth().stage_records == 2,
+                    "Refused admission reserves nothing");
             r.wait([&] { return r.consumer->completions == 2; }, "Both stages complete");
-            require(r.consumer->bodies == 2, "The refused stage is never retried on release");
+            require(r.consumer->bodies == 2, "Only the two posted stages run; no retry on release");
         });
     }
     // HC10 (C:75, C:600): reduced attempt credit 3 counts a refused attempt; no reuse.

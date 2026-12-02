@@ -2,8 +2,8 @@
 // API-013 (#600): bounded host authentication continuation, the additive surface of
 // docs/contracts/host-auth-continuations-v1.md as rebased (…-rebase.md, cited R:) and
 // corrected (…-rebase-corrections.md RC1-RC16, …-corrections-2.md RC17-RC19).
-// Server-private: it names the SESSION-010 handoff. Tests stage: every operation
-// is an explicit NotImplemented stub until the implementation stage.
+// Server-private: it names the SESSION-010 handoff. Tests stage: the definitions are the
+// inert test-only successes of tests/qt/api_013/stub.cpp until the implementation stage.
 #pragma once
 #include "session_ingress.hpp"
 
