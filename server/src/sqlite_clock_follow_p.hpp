@@ -7,10 +7,80 @@
 // the owner appends the kind-0 root, moves the slot by CAS and reads the full
 // closure back in the same session, before the caller's COMMIT.
 #include "sqlite_application_bundle_access_p.hpp"
+#include "sqlite_guarded_projection.hpp"
 
 #include <optional>
 
 namespace subathon::server::bundle_access {
+
+// STORAGE-025 C11: the clock checkpoint readers' guarded rows. Every selected column is
+// one bare entry, so value cells keep main's positions 0..n-1 and each column's typeof
+// and length companions follow (C1). `kinds` holds one letter per column: s (scalar),
+// r (ref, reference_bytes) or d (document, clock_document_bytes).
+struct ClockCell {
+    qsizetype value, type;
+};
+struct ClockSelect {
+    SqlStatement statement;
+    QList<ClockCell> cells;
+};
+inline ClockSelect clock_select(const QStringList &columns, const char *kinds, const QString &tail,
+                                QList<QVariant> bindings = {}) {
+    Q_ASSERT(qsizetype(std::char_traits<char>::length(kinds)) == columns.size());
+    guarded_sql::Bounds bounds;
+    bounds.document = guarded_sql::clock_document_bytes;
+    auto p = guarded_sql::Projection::bare(bounds, columns.size());
+    ClockSelect out;
+    for (qsizetype i = 0; i < columns.size(); ++i) {
+        const auto &c = columns[i];
+        if (kinds[i] == 's') {
+            const auto e = p.scalar(c);
+            out.cells.append({e.value, e.type});
+        } else if (kinds[i] == 'r') {
+            const auto e = p.ref(c);
+            out.cells.append({e.value, e.type});
+        } else {
+            const auto e = p.document(c);
+            out.cells.append({e.value, e.type});
+        }
+    }
+    out.statement = p.select(tail, std::move(bindings));
+    return out;
+}
+// A row's main cells: its width counts main's cells only (C11), never the companions.
+inline qsizetype main_width(const SqlRow &row, const ClockSelect &select) {
+    return row.size() - 2 * select.cells.size();
+}
+inline SqlRow main_cells(const SqlRow &row, const ClockSelect &select) {
+    return row.first(std::min(row.size(), select.cells.size()));
+}
+inline bool stored_as(const SqlRow &row, ClockCell cell, const char *type) {
+    const auto &t = row[cell.type];
+    return t.metaType().id() == QMetaType::QString && t.toString() == type;
+}
+// C4 for the C11 consumers: an expected NULL matches only typeof 'null', an expected
+// integer only typeof 'integer' with an equal value, an expected BLOB only typeof 'blob'
+// with equal bytes, so a withheld value never matches.
+inline bool same_cells(const SqlRow &actual, const ClockSelect &select, const SqlRow &expected) {
+    if (expected.size() != select.cells.size() || main_width(actual, select) != expected.size())
+        return false;
+    for (qsizetype i = 0; i < expected.size(); ++i) {
+        const auto cell = select.cells[i];
+        const auto &have = actual[cell.value];
+        const auto &want = expected[i];
+        if (want.isNull()) {
+            if (!stored_as(actual, cell, "null"))
+                return false;
+        } else if (want.metaType().id() == QMetaType::LongLong) {
+            if (!stored_as(actual, cell, "integer") || have.toLongLong() != want.toLongLong())
+                return false;
+        } else if (!stored_as(actual, cell, "blob") || have.metaType() != want.metaType() ||
+                   have != want) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // One statement's rows and the result value bytes the writer metered for it.
 struct ClockWitness {
