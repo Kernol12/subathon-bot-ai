@@ -289,6 +289,7 @@ class Cutoff(unittest.TestCase):
             self.assert_reset_prefix(c, WIRE_10[:4])
             p.wait("closed", connection=c.id)
             calls = self.records(p, c)["host"]["calls"]
+            p.retire(0)  # boundary l.245–252: not_owned only for a fully retired binding
             r = p.control("request_write", connection=c.id)
             self.assertEqual((r["status"], r.get("reason")), ("unavailable", "not_owned"))
             self.assertEqual(self.records(p, c)["host"]["calls"], calls)
@@ -340,6 +341,32 @@ class Cutoff(unittest.TestCase):
         self.assertEqual((refused["status"], refused.get("reason")), ("unavailable", "resource_limit"))
         self.assertEqual(self.records(p, c)["shim"]["passed"], 0)
 
+    # C5-try_send (advisor 1023.16, R1023T-4) — §C5 "an application message is admitted while
+    # the pending wire bytes plus its encoded size are at most application_output_bytes
+    # (1048590), and refused resource_limit otherwise. More than one message may be pending";
+    # §C8 row 1: try_send is unchanged and "§C5 admits a second message that today is refused
+    # and closes the peer". No observer; the shim refuses every send, so nothing is handed.
+    # 1048576 + 10 = 1048586; + (2 + 2) = 1048590 admitted; + (3 + 2) = 1048595 refused.
+    def test_c5_try_send_bounds_pending_output_without_observer(self):
+        p = self.start()
+        c = Peer(p)
+        self.shim(p, c, [], hold=True)
+        try:
+            self.ok(p.control("send", connection=c.id, length=MAX_PAYLOAD, octet=0x44, binary=True),
+                    "try_send 1048586 wire bytes")
+            self.ok(p.control("send_hex", connection=c.id, hex="0102", binary=True),
+                    "§C5 try_send to total 1048590")
+            refused = p.control("send_hex", connection=c.id, hex="010203", binary=True)
+            self.assertEqual((refused["status"], refused.get("reason")),
+                             ("unavailable", "resource_limit"))
+            s = p.inspect(c)
+            self.assertFalse(s["transport_closed"])
+            self.assertFalse(s["close_sent"])
+            self.assertEqual(s["current"]["application_output"], 1048590)
+            self.assertEqual(self.records(p, c)["shim"]["passed"], 0)
+        finally:
+            p.control("shim_release", connection=c.id)
+
     # E12 — §C4 "At native receipt of the first VALID peer Close, the profile calls
     # peer_close_received exactly once"; never for "a later Close of the same connection".
     def test_e12_one_notification_for_the_first_valid_close(self):
@@ -349,7 +376,11 @@ class Cutoff(unittest.TestCase):
         c.send(frame(8, close_body(1000)) + frame(8, close_body(1001)))
         self.assertEqual(c.receive(), (8, close_body(1000)))
         closed = p.wait("closed", connection=c.id)
-        self.assertEqual(closed["inspection"]["snapshot"]["first_peer_close"],
+        snapshot = closed["inspection"]["snapshot"]
+        # Both masked Close frames are 2 + 4 + 2 = 8 bytes. The binding may retire as soon as
+        # the echo drains, so consumption is read from the closed event's own snapshot.
+        self.assertEqual(snapshot["ws_bytes_consumed"], 16)
+        self.assertEqual(snapshot["first_peer_close"],
                          {"kind": "close_with_status", "code": 1000, "reason_hex": ""})
         self.assertEqual(self.records(p, c)["host"]["peer_close_notifications"], 1)
 
@@ -449,6 +480,12 @@ class Cutoff(unittest.TestCase):
 
     # C1073-4 — §C1 "Native forced closes ... on teardown (Close fully handed off) native
     # teardown under item 6, never an abort"; item 3 "No second Close is ever started."
+    # Advisor reading 1023.16 (R1023T-3): a native forced close after the one Close is fully
+    # handed off proceeds at once as today's bounded force-close, without waiting for the
+    # Close deadline, and is non-abortive (FIN, never a reset). Profile §2 l.67–69 "attempt
+    # one protocol-error Close 1002 ... then bounded force-close"; profile §3 l.129–130 "Any
+    # transport error/output failure ... force-closes on the IO loop". §C1 item 6's two
+    # triggers govern only when no forced-close cause exists.
     def test_c1073_4_read_failure_after_full_close_is_bounded_teardown(self):
         p = self.start()
         c = Peer(p)
@@ -497,6 +534,7 @@ class Cutoff(unittest.TestCase):
         else:  # native-only: closed() runs inside forceClose, so the window is empty.
             self.assertEqual((queued[0]["closed_seen_before"], queued[0]["result"]),
                              (True, {"status": "unavailable", "reason": "not_owned"}))
+        p.retire(0)  # r7 E18: "after retirement the base order applies"
         late = p.control("request_write", connection=c.id)
         self.assertEqual((late["status"], late.get("reason")), ("unavailable", "not_owned"))
 
