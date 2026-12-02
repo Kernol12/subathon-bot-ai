@@ -712,10 +712,12 @@ ChainRefusal decide_work(host::HostState &st, Read read, Write write) {
 
 // [77]: the decision audit keeps the ref and the principal, memory-only until #1112.
 // [80]: the release of stopped automatic attempts also records the stop's cause.
+// [84] (1026.25): an End chain decision also records the reason review() listed the chain under.
 void audit_decision(host::HostState &st, std::optional<chain::ChainKey> key,
-                    const Decision &decision, std::optional<StopCause> cause = std::nullopt) {
+                    const Decision &decision, std::optional<StopCause> cause = std::nullopt,
+                    std::optional<HoldReason> reason = std::nullopt) {
     st.audits.push_back({AuditKind::decision, std::move(key), decision.decision_ref,
-                         decision.principal, cause, std::nullopt});
+                         decision.principal, cause, reason});
 }
 
 } // namespace
@@ -1755,6 +1757,91 @@ RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &
     return disposition.value_or(Answer{chain::BeginDisposition::history_unavailable});
 }
 
+namespace {
+// One chain's Recovery review item, or none when it is not held (§6, [75], [76], [81], [84]). Used
+// by review() and, at decision time, by end_chains for Audit::reason (1026.25). Read only; a
+// SqliteWorkFailure propagates (the listing or decision is unavailable). Precedence: rows that do
+// not read; a rooted chain the host cannot open; an open attempt; a stopped hold; a marker hold
+// with pending events; and last, a rooted chain whose terminality is unknown only because the
+// group owner answers staged() with a typed nullopt ([84], 1026.24).
+std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession &s,
+                                   const chain::ChainKey &key, bool marker) {
+    const auto read = read_rows(s, key);
+    if (!read) // Its rows do not read, so load() itself is unavailable ([81]).
+        return HeldItem{key, std::nullopt, HoldReason::history_unavailable, {}, {},
+                        {},  std::nullopt, ChainRefusal::unavailable};
+    const auto &stored = *read;
+    if (terminal(st.ports.milestones, s, stored))
+        return std::nullopt;
+    if (stored.root) {
+        // [81] (R1026b2-2): classified as load() does. A chain open in the host is checked for
+        // readable history only (it is not reopened); any other chain is also opened in a
+        // scratch core, so one the core refuses is listed, never left out.
+        const auto answer = classify(st, key.root, stored);
+        if (answer != ChainRefusal::none)
+            return HeldItem{key,
+                            std::nullopt,
+                            HoldReason::history_unavailable,
+                            {Offer::end_chain},
+                            {},
+                            {},
+                            std::nullopt,
+                            answer};
+    }
+    const auto attempt = open_attempt_of(stored);
+    if (!stored.root) {
+        if (attempt)
+            return HeldItem{std::nullopt,    attempt->receipt,  HoldReason::first_unit,
+                            {Offer::resume}, attempt->unit,     {},
+                            std::nullopt,    ChainRefusal::none};
+        if (const auto stopped = stopped_first_unit(st, stored))
+            return HeldItem{std::nullopt,
+                            stopped->first,
+                            HoldReason::automatic_attempts_stopped,
+                            {Offer::resume},
+                            stopped->second,
+                            {},
+                            st.conflicted_receipts.at(stopped->first.value),
+                            ChainRefusal::none};
+        return std::nullopt;
+    }
+    auto pending = pending_events(stored);
+    const auto open = st.chains.find(key.root);
+    if (attempt)
+        return HeldItem{key,
+                        attempt->receipt,
+                        HoldReason::open_attempt,
+                        {Offer::resume, Offer::end_chain},
+                        attempt->unit,
+                        std::move(pending),
+                        std::nullopt,
+                        ChainRefusal::none};
+    if (open != st.chains.end() && (open->second.conflict || open->second.unavailable))
+        return HeldItem{key,
+                        std::nullopt,
+                        HoldReason::automatic_attempts_stopped,
+                        {Offer::resume, Offer::end_chain},
+                        open->second.stopped_attempt,
+                        std::move(pending),
+                        open->second.stop_cause,
+                        ChainRefusal::none};
+    if (marker && !pending.empty())
+        return HeldItem{
+            key,          std::nullopt,      HoldReason::restore_marker, {}, {}, std::move(pending),
+            std::nullopt, ChainRefusal::none};
+    if (!staged_groups(st.ports.milestones, s, stored)) // [84]: only while staged() is the cause.
+        return HeldItem{key,
+                        std::nullopt,
+                        HoldReason::groups_unavailable,
+                        {Offer::end_chain},
+                        {},
+                        {},
+                        std::nullopt,
+                        ChainRefusal::none};
+    return std::nullopt;
+}
+} // namespace
+
 // Recovery review (§6): the held work, one item per non-terminal chain or first unit, read on
 // one rolled-back session. An open attempt offers resume and, with a roots row, end_chain (C4,
 // C24: a first unit offers only resume). Under an uncleared marker a chain with pending events
@@ -1768,93 +1855,9 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     return read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<HeldItem> out;
         const bool marker = store::uncleared_marker(s);
-        for (const auto &root : store::chain_roots(s, st.installation)) {
-            const chain::ChainKey key{st.installation, root};
-            const auto read = read_rows(s, key); // A SqliteWorkFailure fails the listing.
-            if (!read) {
-                // Its rows do not read, so load() itself is unavailable ([81]).
-                out.push_back({key,
-                               std::nullopt,
-                               HoldReason::history_unavailable,
-                               {},
-                               {},
-                               {},
-                               std::nullopt,
-                               ChainRefusal::unavailable});
-                continue;
-            }
-            const auto &stored = *read;
-            if (terminal(st.ports.milestones, s, stored))
-                continue;
-            if (stored.root) {
-                // [81] (R1026b2-2): classified as load() does. A chain open in the host is checked
-                // for readable history only (it is not reopened); any other chain is also opened
-                // in a scratch core, so one the core refuses is listed, never left out.
-                const auto answer = classify(st, root, stored);
-                if (answer != ChainRefusal::none) {
-                    out.push_back({key,
-                                   std::nullopt,
-                                   HoldReason::history_unavailable,
-                                   {Offer::end_chain},
-                                   {},
-                                   {},
-                                   std::nullopt,
-                                   answer});
-                    continue;
-                }
-            }
-            const auto attempt = open_attempt_of(stored);
-            if (!stored.root) {
-                if (attempt)
-                    out.push_back({std::nullopt,
-                                   attempt->receipt,
-                                   HoldReason::first_unit,
-                                   {Offer::resume},
-                                   attempt->unit,
-                                   {},
-                                   std::nullopt,
-                                   ChainRefusal::none});
-                else if (const auto stopped = stopped_first_unit(st, stored))
-                    out.push_back({std::nullopt,
-                                   stopped->first,
-                                   HoldReason::automatic_attempts_stopped,
-                                   {Offer::resume},
-                                   stopped->second,
-                                   {},
-                                   st.conflicted_receipts.at(stopped->first.value),
-                                   ChainRefusal::none});
-                continue;
-            }
-            auto pending = pending_events(stored);
-            const auto open = st.chains.find(root);
-            if (attempt)
-                out.push_back({key,
-                               attempt->receipt,
-                               HoldReason::open_attempt,
-                               {Offer::resume, Offer::end_chain},
-                               attempt->unit,
-                               std::move(pending),
-                               std::nullopt,
-                               ChainRefusal::none});
-            else if (open != st.chains.end() && (open->second.conflict || open->second.unavailable))
-                out.push_back({key,
-                               std::nullopt,
-                               HoldReason::automatic_attempts_stopped,
-                               {Offer::resume, Offer::end_chain},
-                               open->second.stopped_attempt,
-                               std::move(pending),
-                               open->second.stop_cause,
-                               ChainRefusal::none});
-            else if (marker && !pending.empty())
-                out.push_back({key,
-                               std::nullopt,
-                               HoldReason::restore_marker,
-                               {},
-                               {},
-                               std::move(pending),
-                               std::nullopt,
-                               ChainRefusal::none});
-        }
+        for (const auto &root : store::chain_roots(s, st.installation))
+            if (auto item = chain_item(st, s, {st.installation, root}, marker))
+                out.push_back(std::move(*item));
         if (!st.ports.actions.undispatched(s)) // [78]: dispatch is held.
             out.push_back({std::nullopt,
                            std::nullopt,
@@ -2028,7 +2031,12 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
     if (keys.empty())
         return ChainRefusal::not_offered;
     // Read phase: every key is checked, and its open attempts collected, before any write.
-    std::vector<std::pair<chain::ChainKey, std::vector<std::string>>> plan;
+    struct Planned {
+        chain::ChainKey key;
+        std::vector<std::string> open;    // Its open attempts, closed with kind 2.
+        std::optional<HoldReason> reason; // [84] (1026.25): as review() lists it now, or none.
+    };
+    std::vector<Planned> plan;
     const auto read = [&](const SqliteWorkSession &s) {
         plan.clear();
         for (const auto &key : keys) {
@@ -2038,7 +2046,7 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
             // first makes the chain terminal), so the batch is refused here, in the read phase,
             // before any write; the work phase keeps its conflict answer for a write that fails.
             if (std::ranges::any_of(plan,
-                                    [&](const auto &planned) { return planned.first == key; }))
+                                    [&](const Planned &planned) { return planned.key == key; }))
                 return ChainRefusal::not_offered;
             const auto rows = read_rows(s, key);
             if (!rows)
@@ -2052,26 +2060,28 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
                     std::ranges::none_of(rows->closures,
                                          [&](const auto &c) { return c.unit == attempt.unit; }))
                     open.push_back(attempt.unit);
-            plan.emplace_back(key, std::move(open));
+            const auto item = chain_item(st, s, key, store::uncleared_marker(s));
+            plan.push_back(
+                {key, std::move(open), item ? std::optional{item->reason} : std::nullopt});
         }
         return ChainRefusal::none;
     };
     const auto write = [&](const SqliteWorkSession &s) {
-        for (const auto &[key, open] : plan) {
-            for (const auto &unit : open)
-                store::insert_closure(s, key, unit, 2, decision.decision_ref);
-            (void)s.execute(
-                {"INSERT INTO main.subathon_rule_chain_ends(installation_ref,root_ref,"
-                 "kind,decision_ref,unit_ref) VALUES(?,?,0,?,NULL)",
-                 {bytes(key.installation), bytes(key.root), bytes(decision.decision_ref)}});
+        for (const auto &planned : plan) {
+            for (const auto &unit : planned.open)
+                store::insert_closure(s, planned.key, unit, 2, decision.decision_ref);
+            (void)s.execute({"INSERT INTO main.subathon_rule_chain_ends(installation_ref,root_ref,"
+                             "kind,decision_ref,unit_ref) VALUES(?,?,0,?,NULL)",
+                             {bytes(planned.key.installation), bytes(planned.key.root),
+                              bytes(decision.decision_ref)}});
         }
     };
     const auto ended = decide_work(st, read, write);
     if (ended != ChainRefusal::none)
         return ended;
-    for (const auto &key : keys) {
-        st.chains.erase(key.root);
-        audit_decision(st, key, decision);
+    for (const auto &planned : plan) {
+        st.chains.erase(planned.key.root);
+        audit_decision(st, planned.key, decision, std::nullopt, planned.reason);
     }
     return ChainRefusal::none;
 }
