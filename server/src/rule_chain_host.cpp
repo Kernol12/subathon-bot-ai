@@ -1700,6 +1700,52 @@ ChainRefusal RuleChainHost::resume(const std::string &attempt_unit, const Decisi
     return ChainRefusal::none;
 }
 
+// End chain (§6, [21], [40]; C4, C31): in one transaction for the whole batch, each chain's open
+// attempt gets closure kind 2 and the chain an `_ends` kind 0 row, both with the one decision
+// ref; committed effects stay. The batch is not_offered, and writes nothing, when a key names no
+// chain with a roots row (a first unit, C24), a chain already terminal, or a chain whose rows do
+// not read. Every write needs only raw refs ([76]). Ended chains leave the host.
+ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
+                                       const Decision &decision) {
+    auto &st = *state_;
+    if (keys.empty())
+        return ChainRefusal::not_offered;
+    const auto ended = decide_work(st, [&](const SqliteWorkSession &s) {
+        for (const auto &key : keys) {
+            if (key.installation != st.installation)
+                return ChainRefusal::not_offered;
+            std::optional<store::StoredChain> read;
+            try {
+                read = store::read_chain(s, key);
+            } catch (const SqliteWorkFailure &) {
+                throw;
+            } catch (const std::exception &) {
+                return ChainRefusal::not_offered;
+            }
+            if (!read->root || terminal(st.ports.milestones, s, *read))
+                return ChainRefusal::not_offered;
+            for (const auto &attempt : read->attempts)
+                if (std::ranges::none_of(read->units,
+                                         [&](const auto &u) { return u.unit == attempt.unit; }) &&
+                    std::ranges::none_of(read->closures,
+                                         [&](const auto &c) { return c.unit == attempt.unit; }))
+                    store::insert_closure(s, key, attempt.unit, 2, decision.decision_ref);
+            (void)s.execute(
+                {"INSERT INTO main.subathon_rule_chain_ends(installation_ref,root_ref,"
+                 "kind,decision_ref,unit_ref) VALUES(?,?,0,?,NULL)",
+                 {bytes(key.installation), bytes(key.root), bytes(decision.decision_ref)}});
+        }
+        return ChainRefusal::none;
+    });
+    if (ended != ChainRefusal::none)
+        return ended;
+    for (const auto &key : keys) {
+        st.chains.erase(key.root);
+        audit_decision(st, key, decision);
+    }
+    return ChainRefusal::none;
+}
+
 // §6 step 2 (C19, C25): the restore owner records its marker through this repository; from
 // then on generation and dispatch are held, in this process at once.
 ChainRefusal RuleChainHost::record_marker(const std::string &marker_ref) {
