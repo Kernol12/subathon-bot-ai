@@ -127,7 +127,7 @@ struct OriginalEntries {
     ArrivalEntries arrival;
 };
 OriginalEntries original_entries(guarded_sql::Projection &p) {
-    const auto from = p.size();
+    [[maybe_unused]] const auto from = p.size();
     OriginalEntries e;
     e.receipt_id = p.id("receipt_id");
     e.provider = p.ref("provider");
@@ -136,7 +136,7 @@ OriginalEntries original_entries(guarded_sql::Projection &p) {
     e.opaque_id = p.ref("opaque_id");
     e.facts = facts_entries(p);
     e.arrival = arrival_entries(p);
-    guarded_sql::expect_columns(p, from, original_columns());
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, original_columns());
     return e;
 }
 struct AttemptEntries {
@@ -147,14 +147,14 @@ struct AttemptEntries {
     guarded_sql::Scalar disposition;
 };
 AttemptEntries attempt_entries(guarded_sql::Projection &p) {
-    const auto from = p.size();
+    [[maybe_unused]] const auto from = p.size();
     AttemptEntries e;
     e.receipt_id = p.id("receipt_id");
     e.ordinal = p.scalar("ordinal");
     e.facts = facts_entries(p);
     e.arrival = arrival_entries(p);
     e.disposition = p.scalar("disposition");
-    guarded_sql::expect_columns(p, from, attempt_columns());
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, attempt_columns());
     return e;
 }
 SqlStatement insertion(const QString &table, const QStringList &columns, QList<QVariant> values) {

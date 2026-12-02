@@ -53,7 +53,7 @@ QStringList observation_columns() {
 }
 
 ConditionEntries condition_entries(guarded_sql::Projection &p, const QString &prefix) {
-    const auto from = p.size();
+    [[maybe_unused]] const auto from = p.size();
     ConditionEntries e;
     e.monetary = p.scalar(prefix + "monetary");
     e.original_decimal = p.value(prefix + "original_decimal");
@@ -69,23 +69,23 @@ ConditionEntries condition_entries(guarded_sql::Projection &p, const QString &pr
     e.application = p.scalar(prefix + "application");
     e.reversal = p.scalar(prefix + "reversal");
     e.settlement = p.scalar(prefix + "settlement");
-    guarded_sql::expect_columns(p, from, condition_columns, prefix);
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, condition_columns, prefix);
     return e;
 }
 
 ActivityEntries activity_entries(guarded_sql::Projection &p) {
-    const auto from = p.size();
+    [[maybe_unused]] const auto from = p.size();
     ActivityEntries e;
     e.provider = p.ref("activity_provider");
     e.source_account = p.ref("activity_source_account");
     e.identifier_namespace = p.ref("activity_namespace");
     e.id = p.ref("activity_id");
-    guarded_sql::expect_columns(p, from, activity_columns);
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, activity_columns);
     return e;
 }
 
 ReceiptEntries receipt_entries(guarded_sql::Projection &p) {
-    const auto from = p.size();
+    [[maybe_unused]] const auto from = p.size();
     ReceiptEntries e;
     e.receipt_id = p.id("receipt_id");
     e.provider = p.ref("provider");
@@ -107,24 +107,24 @@ ReceiptEntries receipt_entries(guarded_sql::Projection &p) {
     e.connection_ref = p.ref("connection_ref");
     e.configuration_ref = p.ref("configuration_ref");
     e.modifier_context_ref = p.ref("modifier_context_ref");
-    guarded_sql::expect_columns(p, from, receipt_columns);
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, receipt_columns);
     return e;
 }
 
 ContributionEntries contribution_entries(guarded_sql::Projection &p) {
-    const auto from = p.size();
+    [[maybe_unused]] const auto from = p.size();
     ContributionEntries e;
     e.contribution_id = p.id("contribution_id");
     e.original_receipt_id = p.id("original_receipt_id");
     e.activity = activity_entries(p);
     e.payment_evidence = p.scalar("payment_evidence");
     e.conditions = condition_entries(p);
-    guarded_sql::expect_columns(p, from, contribution_columns());
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, contribution_columns());
     return e;
 }
 
 ObservationEntries observation_entries(guarded_sql::Projection &p) {
-    const auto from = p.size();
+    [[maybe_unused]] const auto from = p.size();
     ObservationEntries e;
     e.receipt_id = p.id("receipt_id");
     e.contribution_id = p.id("contribution_id");
@@ -133,7 +133,7 @@ ObservationEntries observation_entries(guarded_sql::Projection &p) {
     e.activity = activity_entries(p);
     e.verification_ref = p.ref("verification_ref");
     e.support = condition_entries(p, "support_");
-    guarded_sql::expect_columns(p, from, observation_columns());
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, observation_columns());
     return e;
 }
 

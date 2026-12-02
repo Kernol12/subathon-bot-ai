@@ -83,7 +83,7 @@ inline QString length_sql(const QString &c) {
 }
 // The reader's configured limits that feed the SQL literals (C2).
 struct Bounds {
-    qsizetype reference{4096};
+    qsizetype reference{reference_bytes};
     qsizetype value{262144};
     qsizetype component{16384};
     qsizetype document{262144};
@@ -239,7 +239,10 @@ class Projection {
 
 // R750I1-6: an entry builder must add exactly the reader's column list, in its order,
 // because rows decoded through the entries may come from other projections of that
-// list (for example receipt_observation_columns() in the intake recovery).
+// list (for example receipt_observation_columns() in the intake recovery). Debug
+// builds only: call it through GUARDED_SQL_EXPECT_COLUMNS, which a release build
+// (QT_NO_DEBUG) expands to nothing, so no list is built there (R750I2a-1).
+#ifndef QT_NO_DEBUG
 inline void expect_columns(const Projection &p, qsizetype from, const QStringList &list,
                            const QString &prefix = {}) {
     QStringList want;
@@ -247,9 +250,13 @@ inline void expect_columns(const Projection &p, qsizetype from, const QStringLis
         want.append(prefix + column);
     Q_ASSERT_X(p.columns(from) == want, "guarded_sql::expect_columns",
                "entry builder order differs from its column list");
-    Q_UNUSED(p);
-    Q_UNUSED(from);
-    Q_UNUSED(want);
 }
+#endif
 
 } // namespace subathon::server::guarded_sql
+
+#ifndef QT_NO_DEBUG
+#define GUARDED_SQL_EXPECT_COLUMNS(...) ::subathon::server::guarded_sql::expect_columns(__VA_ARGS__)
+#else
+#define GUARDED_SQL_EXPECT_COLUMNS(...) static_cast<void>(0)
+#endif
