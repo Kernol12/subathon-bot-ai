@@ -5,9 +5,8 @@
 #include "chain_state_cases.hpp"
 
 namespace {
-class RulesChainState : public QObject {
-    Q_OBJECT
-  private slots:
+// The case bodies. RulesChainState below runs each one as a slot through guard() (776.95).
+struct ChainCases {
     void c1CommittedRestartKeepsCutoffAndDuplicate() {
         Scenario s;
         CHAIN_OK(s.vn());
@@ -451,6 +450,9 @@ class RulesChainState : public QObject {
     }
     void c36BoundedInternalReceiptIdentity();
     void c63OperationScopeAndKeysFollowTheContract();
+    void a776StartRecoversTerminalChainAndClearedMarker();
+    void c36bInternalReceiptHasOneAttemptAndStaysRefused();
+    void c776a1PortThatEndsStartupSessionIsUnavailable();
 };
 } // namespace
 
@@ -465,7 +467,7 @@ namespace {
 // (§3.3, [52], §5 step 3) are asserted only as far as the contract fixes them (776.71 (b)):
 // 64 lowercase hex, pairwise distinct, stable across a restart, and one notice per cutoff.
 // Their derivation tuples are gate G776-2.
-void RulesChainState::c36BoundedInternalReceiptIdentity() {
+void ChainCases::c36BoundedInternalReceiptIdentity() {
     Scenario s;
     CHAIN_OK(s.vn());
     const std::string released(4096, 'q'), occurrence(4096, 'o');
@@ -573,7 +575,7 @@ std::string notice_key(std::string_view root, quint32 ordinal) {
 // Every unit of C12's chain, the root's first unit included, has operation scope I (the
 // installation) and the [63] operation ref; the cutoff unit's operation carries the notice job,
 // read back through the shipped job owner (SqliteDeliveryJobStore::lookup).
-void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
+void ChainCases::c63OperationScopeAndKeysFollowTheContract() {
     // Oracle self-check against the contract's worked examples, byte for byte.
     QCOMPARE(operation_key("root-1", "unit-2"),
              std::string("7e59367fb05390bc3c850f3b97da46a649b22a89279c3b9871a255d33c198c34"));
@@ -625,6 +627,261 @@ void RulesChainState::c63OperationScopeAndKeysFollowTheContract() {
         10000);
     QVERIFY(cut_unit_checked);
     QVERIFY(found);
+}
+} // namespace
+
+namespace {
+// 776.95: a fixture check that throws (qt_test_support::require) fails only its own row, as
+// QtTest would otherwise abort the executable at the first escaping exception.
+class RulesChainState : public QObject, ChainCases {
+    Q_OBJECT
+    void guard(void (ChainCases::*row)()) {
+        try {
+            (this->*row)();
+        } catch (const std::exception &error) {
+            QTest::qFail(error.what(), __FILE__, __LINE__);
+        } catch (...) {
+            QTest::qFail("Unknown exception", __FILE__, __LINE__);
+        }
+    }
+  private slots:
+    void c1CommittedRestartKeepsCutoffAndDuplicate() {
+        guard(&ChainCases::c1CommittedRestartKeepsCutoffAndDuplicate);
+    }
+    void c2PendingChildResumesWithoutRepeatingRoot() {
+        guard(&ChainCases::c2PendingChildResumesWithoutRepeatingRoot);
+    }
+    void c3LostAckCommittedResolvesAfterRestart() {
+        guard(&ChainCases::c3LostAckCommittedResolvesAfterRestart);
+    }
+    void c4LostAckAbsentHoldsThenResumeOrEnd() {
+        guard(&ChainCases::c4LostAckAbsentHoldsThenResumeOrEnd);
+    }
+    void c5UnreadableHistoryIsUnavailable() {
+        guard(&ChainCases::c5UnreadableHistoryIsUnavailable);
+    }
+    void c6OperationWithoutRootIsUnavailable() {
+        guard(&ChainCases::c6OperationWithoutRootIsUnavailable);
+    }
+    void c7KnownRollbackClosesWithoutReconcile() {
+        guard(&ChainCases::c7KnownRollbackClosesWithoutReconcile);
+    }
+    void c8SecondRootForOccurrenceConflicts() {
+        guard(&ChainCases::c8SecondRootForOccurrenceConflicts);
+    }
+    void c12OneCutoffAuditAndNotice() { guard(&ChainCases::c12OneCutoffAuditAndNotice); }
+    void c13MaximaRefuseAndRetainOldLimits() {
+        guard(&ChainCases::c13MaximaRefuseAndRetainOldLimits);
+    }
+    void c14SecondPassUnitRollsBackWhole() { guard(&ChainCases::c14SecondPassUnitRollsBackWhole); }
+    void c16BoundsSuppressHoldAndRefuse() { guard(&ChainCases::c16BoundsSuppressHoldAndRefuse); }
+    void a1CaptureAtAuthorMaximumAcceptedOneByteOverRefused() {
+        guard(&ChainCases::a1CaptureAtAuthorMaximumAcceptedOneByteOverRefused);
+    }
+    void c17PrepareCommitsOrClosesUnit() { guard(&ChainCases::c17PrepareCommitsOrClosesUnit); }
+    void c18NamedCapacityHoldRetriesOnceAfterReport() {
+        guard(&ChainCases::c18NamedCapacityHoldRetriesOnceAfterReport);
+    }
+    void c20UpdateRollbackLosesChainRowsOnly() {
+        guard(&ChainCases::c20UpdateRollbackLosesChainRowsOnly);
+    }
+    void c23ChildCarriesAdmissionModifierContext() {
+        guard(&ChainCases::c23ChildCarriesAdmissionModifierContext);
+    }
+    void c24FirstUnitCrashHeldByReceipt() { guard(&ChainCases::c24FirstUnitCrashHeldByReceipt); }
+    void c25RestoreMarkerHoldsGenerationUntilClearance() {
+        guard(&ChainCases::c25RestoreMarkerHoldsGenerationUntilClearance);
+    }
+    void c27PreVnIntakeWithoutConfigurationIsHeld() {
+        guard(&ChainCases::c27PreVnIntakeWithoutConfigurationIsHeld);
+    }
+    void c28FirstUnitResumeAppliesOnce() { guard(&ChainCases::c28FirstUnitResumeAppliesOnce); }
+    void c31BatchEndWithOneDecision() { guard(&ChainCases::c31BatchEndWithOneDecision); }
+    void c36BoundedInternalReceiptIdentity() {
+        guard(&ChainCases::c36BoundedInternalReceiptIdentity);
+    }
+    void c63OperationScopeAndKeysFollowTheContract() {
+        guard(&ChainCases::c63OperationScopeAndKeysFollowTheContract);
+    }
+    void a776StartRecoversTerminalChainAndClearedMarker() {
+        guard(&ChainCases::a776StartRecoversTerminalChainAndClearedMarker);
+    }
+    void c36bInternalReceiptHasOneAttemptAndStaysRefused() {
+        guard(&ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused);
+    }
+    void c776a1PortThatEndsStartupSessionIsUnavailable() {
+        guard(&ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable);
+    }
+};
+} // namespace
+
+// 776.93 / a776 revised baseline (I1026-A776, ADR-0012): part (a)'s row
+// a776StartRefusesExistingChainUntilPartB (upgrade_tests.cpp) pinned the interim `unavailable`
+// for a present chain; from part (b) on, startup recovers it (§6 steps 2-3, [66]). The seed is
+// a776's chain, plus a restore marker with its clearance (N776B-1). It is terminal under §6
+// step 3 from its rows alone: the ordinal-0 event R0 has its pass, unit U0 (purpose 0, anchor
+// R0); U0's attempt is closed by that unit row; and U0 staged no group, so no occurrence row is
+// owed. No `_ends` row is needed. The marker has a clearance, so step 2 holds nothing. The
+// configuration, capture and pass documents are opaque bytes: this row asserts nothing about
+// selecting or loading such a chain (C5 covers an unreadable history, c5 above).
+namespace {
+QByteArray bytes(const char *text) { return QByteArray(text); }
+void ChainCases::a776StartRecoversTerminalChainAndClearedMarker() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.host.reset();
+    const auto seeded = qt_test_support::run_work(
+        *s.writer,
+        [](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            const auto receipt =
+                session.execute({"SELECT receipt_id FROM subathon_receipts", {}}).at(0).at(0);
+            const auto I = bytes("I"), R = bytes("R0"), U = bytes("U0");
+            for (const auto &insert : std::vector<SqlStatement>{
+                     {"INSERT INTO subathon_rule_chain_configurations VALUES(?,?,?)",
+                      {I, bytes("cfg-seed"), bytes("C")}},
+                     {"INSERT INTO subathon_rule_chain_captures VALUES(?,?,?,?,?)",
+                      {I, R, bytes("cap-0"), bytes("cfg-seed"), bytes("P")}},
+                     {"INSERT INTO subathon_rule_chain_attempts(installation_ref,root_ref,"
+                      "unit_ref,purpose,anchor_ref,receipt_id,normalized_occurrence_ref) "
+                      "VALUES(?,?,?,0,?,?,?)",
+                      {I, R, U, R, receipt, bytes("norm-R0")}},
+                     {"INSERT INTO subathon_rule_chain_units(installation_ref,root_ref,unit_ref,"
+                      "sequence,purpose,anchor_ref,receipt_id,operation_scope,operation_ref,"
+                      "pass_format,pass_document) VALUES(?,?,?,0,0,?,?,?,?,0,?)",
+                      {I, R, U, R, receipt, bytes(seed::operation_scope),
+                       bytes(seed::operation_ref), bytes("D")}},
+                     {"INSERT INTO subathon_rule_chain_events(installation_ref,root_ref,"
+                      "event_ref,ordinal,depth,capture_ref,unit_ref,receipt_id) "
+                      "VALUES(?,?,?,0,0,?,?,?)",
+                      {I, R, R, bytes("cap-0"), U, receipt}},
+                     {"INSERT INTO subathon_rule_chain_roots VALUES(?,?,?,?,32,256,1,1,1,?)",
+                      {I, R, bytes("norm-R0"), bytes("adm-R0"), U}},
+                     {"INSERT INTO subathon_restore_markers VALUES(?)", {bytes("marker-0")}},
+                     {"INSERT INTO subathon_rule_chain_clearances VALUES(?,?)",
+                      {bytes("marker-0"), bytes("decision-0")}}})
+                (void)session.execute(insert);
+            session.commit();
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(seeded.transaction == TransactionOutcome::committed && seeded.error == WorkError::none);
+    const auto counts = [&s] {
+        std::vector<qint64> out;
+        for (const auto *table : {"roots", "events", "attempts", "closures", "units", "occurrences",
+                                  "cutoffs", "configurations", "captures", "ends", "cancellations",
+                                  "replays", "reearnings", "clearances"})
+            out.push_back(
+                s.scalar(QString("SELECT count(*) FROM subathon_rule_chain_%1").arg(table)));
+        out.push_back(s.scalar("SELECT count(*) FROM subathon_restore_markers"));
+        out.push_back(s.scalar("SELECT count(*) FROM subathon_receipts"));
+        out.push_back(s.scalar("SELECT count(*) FROM subathon_app_operations"));
+        return out;
+    };
+    const auto before = counts();
+    QCOMPARE(before.front(), qint64(1));
+    QCOMPARE(before.at(13), qint64(1)); // the clearance
+    CHAIN_OK(s.restart());
+    QVERIFY(s.host->open_chains().empty()); // terminal: not opened (§6 step 3)
+    QVERIFY(s.host->review().empty());      // cleared marker: nothing held (step 2)
+    QVERIFY(s.run().empty());               // no runnable work
+    s.host.reset();
+    QVERIFY(counts() == before);
+}
+} // namespace
+
+// I776A-1 / I776A-6 (§3.3): every internal receipt the chain writes, for child events
+// (rule-chain.event) and for the release unit (rule-chain.release), has exactly one attempt,
+// ordinal 1 and disposition 0, from the internal write path. The public intake still refuses
+// such an identity (invalid_identity, as c21e on a seeded receipt) and appends no attempt.
+namespace {
+void ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::released);
+    s.run();
+    const auto r = s.rows("R");
+    std::vector<core::ReceiptId> receipts; // E1, E1's child and X1, then the release unit
+    for (const auto &e : r.events)
+        if (e.event.ordinal > 0)
+            receipts.push_back(e.receipt);
+    for (const auto &u : r.units)
+        if (u.purpose == UnitPurpose::released_occurrences)
+            receipts.push_back(u.receipt);
+    QCOMPARE(receipts.size(), std::size_t{4});
+    const auto attempts = [&s](core::ReceiptId id, const char *filter) {
+        return s.scalar(QString("SELECT count(*) FROM subathon_receipt_attempts WHERE "
+                                "receipt_id=?%1")
+                            .arg(filter),
+                        {encode_receipt_uint64(id.value)});
+    };
+    for (const auto id : receipts) {
+        QCOMPARE(stored_identity(s, id).origin.provider, std::string(reserved));
+        QCOMPARE(attempts(id, ""), qint64(1));
+        QCOMPARE(attempts(id, " AND ordinal=1 AND disposition=0"), qint64(1));
+    }
+    auto input = Scenario::receipt("Z", reserved);
+    input.identity = stored_identity(s, receipts.front());
+    std::optional<SqliteReceiptInputError> refused;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            SqliteReceiptRepository repository(ctx);
+            try {
+                (void)ReceiptIntake(repository).ingest(input);
+            } catch (const SqliteReceiptInputFailure &failure) {
+                refused = failure.error();
+            }
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+    QCOMPARE(attempts(receipts.front(), ""), qint64(1));
+}
+
+// C776A-1 and [66]: the arrival port only reads on the host's session and never ends it. This
+// port commits that session on every call. If start() consults it, start() fails closed with
+// `unavailable`; it may also not consult it at all. The honest port then starts the same store,
+// a pending intake included, with `none`.
+class CommittingArrivals final : public ArrivalPort {
+  public:
+    explicit CommittingArrivals(ArrivalPort &inner) : inner_(inner) {}
+    int calls = 0;
+    std::vector<Arrival> pending(const SqliteWorkSession &s) override {
+        end(s);
+        return inner_.pending(s);
+    }
+    Resolved resolve(const SqliteWorkSession &s, core::ReceiptId id) override {
+        end(s);
+        return inner_.resolve(s, id);
+    }
+    std::optional<RootCapture> in_force(const SqliteWorkSession &s) override {
+        end(s);
+        return inner_.in_force(s);
+    }
+
+  private:
+    ArrivalPort &inner_;
+    void end(const SqliteWorkSession &s) {
+        ++calls;
+        s.commit();
+    }
+};
+void ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    s.host.reset();
+    CommittingArrivals port(s.arrivals);
+    {
+        RuleChainHost host(*s.writer, "I", HostPorts{port, s.actions, s.milestones}, s.limits);
+        const auto started = host.start();
+        QVERIFY2(port.calls == 0 || started == ChainRefusal::unavailable, name(started));
+    }
+    CHAIN_OK(s.restart());
 }
 } // namespace
 

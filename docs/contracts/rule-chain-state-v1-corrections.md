@@ -74,3 +74,29 @@ main-file digest and WAL before and after. The T730-4 rows follow the #943 E13/E
 | T730-4c | Head 25, built (D9) | `none`; `applied` 1; history gains row 26; reopened head 26; then `start()` returns `none` |
 | T730-4d | Head 26 | `none`; `applied` 0; history unchanged; writer open; nothing written; then `start()` returns `none` |
 | T730-5 | Withdrawn by 730.9: it tested the removed head-25 refusal. Head 25 is T730-4c | — |
+
+## [66] — §6: what `start()`'s `unavailable` means (V776A-2)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), Tier A, tests stage. Advisor decision
+[1026.1](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7325223710) point 4, on V776A-2 of PR #1022's
+replacement verification. A clarification: no header value and no behaviour beyond §6 is added.
+
+**Gap.** `start()` returns the same `unavailable` when the writer cannot run the startup read (a transient writer
+state) and, under part (a)'s interim 776.93 boundary, when chain state is present (a persistent store state).
+`ChainRefusal` has no second value that tells them apart (`server/include/subathon/server/rule_chain_state.hpp:257–261`).
+
+**Clarification.**
+- `unavailable` from `start()` means only that startup did not complete: no chain is open and no queue turn may
+  run. It does not say whether the cause is transient or persistent, and no caller may infer either. The shared
+  value is kept.
+- From RULES-008 on, stored chain state is never a cause. Terminal, held, runnable and unreadable chains, restore
+  markers with or without a clearance, and pending intakes are §6 step 2–3 and selection outcomes, reported per
+  chain or per receipt (held items in Recovery review, C5 `history_unavailable`, C6 `Unavailable`), and `start()`
+  returns `none` for them. The interim 776.93 refusal for present chain state ends with RULES-008 (I1026-PINS).
+- The remaining causes are: the writer refuses or fails the idle owner work; the startup session does not end as a
+  read-only rollback, including a port that ends the host's session (C776A-1: `ArrivalPort::pending`, `resolve`
+  and `in_force` only read on the host's session and never end it); or the startup read fails.
+- On `unavailable` the caller starts no turn and may call `start()` again after the writer's owner reopens or
+  recovers the writer. The host itself writes nothing on this path. Writes that a misbehaving port committed
+  before the refusal are outside the host's control and stay durable (C776A-1).
+- Step 1's `unsupported_version` is unchanged and stays distinct from `unavailable`.
