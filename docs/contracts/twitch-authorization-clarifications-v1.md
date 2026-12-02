@@ -2,7 +2,7 @@
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, tests and
 implementation stages. Numbered clarifications of contract r11 (PR #960 §2 and
-[the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.39. Each one makes an
+[the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.42. Each one makes an
 implied header entry, or a case that the contract leaves unmapped, explicit. C333-UNREAD and C333-UNLOADED each
 add one header value, `ApplicationState::unreadable` and `ApplicationState::unknown`. The last section lists the
 numbered corrections of the contract texts.
