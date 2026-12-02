@@ -2214,7 +2214,8 @@ void ChainCases::c1026zqTypedGroupUnavailableChainIsListed() {
 // V1026b2-8 (Codex fix round 4; §6 End chain, [40], 1026.23): a batch that names one chain twice is
 // not offered as a whole: after the first R the chain is terminal, so the second R is not endable.
 // The answer is not_offered and nothing is written: no `_ends` row, no closure, no decision audit.
-// The same chain named once is then ended.
+// The same chain named once is then ended, and its decision audit's reason is nullopt, since
+// review() listed no item for R ([84], 1026.25).
 void ChainCases::c1026zrRepeatedEndKeyIsNotOffered() {
     Scenario s;
     CHAIN_OK(s.vn());
@@ -2230,6 +2231,15 @@ void ChainCases::c1026zrRepeatedEndKeyIsNotOffered() {
     const std::vector once{s.key("R")};
     CHAIN_OK(s.host->end_chains(once, operator_decision));
     QVERIFY(s.rows("R").terminal && s.rows("R").ends.size() == 1);
+    // [84] (1026.25): review() listed no item for R (it waits on a Review group), so the decision
+    // audit's reason is nullopt.
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QVERIFY(ended->reason == std::optional<HoldReason>{});
 }
 // T1026b2-F20 ([84], 1026.24: listed only while staged() is the cause): R's pass is done and its
 // group O1-R is staged and awaiting release; no attempt, stop or marker. While the group owner
