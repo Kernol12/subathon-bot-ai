@@ -39,10 +39,18 @@ class Api013Tests final : public QObject {
             r.nothing_reserved(before, "No permit, job, request or lease without a producer");
         });
     }
-    // G4 and C:121 "auth remains unavailable": no registered budget refuses admission.
+    // G4 (R:286-288) and C:121 "auth remains unavailable": no registered budget refuses
+    // admission; a registered budget that answers unknown refuses too (C:81).
+    void A02_no_budget_data() {
+        QTest::addColumn<bool>("registered");
+        QTest::newRow("unregistered") << false;
+        QTest::newRow("unknown") << true;
+    }
     void A02_no_budget() {
-        scenario([] {
+        QFETCH(bool, registered);
+        scenario([registered] {
             AuthRig r;
+            r.budget = registered;
             r.edge = std::nullopt;
             r.start_auth();
             auto p = r.peer();
@@ -140,6 +148,8 @@ class Api013Tests final : public QObject {
         });
     }
     // HC04 (C:81, C:594) with the RC4/RC7 finish rule: lease 13000 is an equality expiry.
+    // At 13000 the completion's fresh lease check fails (C:226-229, R:79-80): complete
+    // and finish_auth never run, and no stage admits at the lease (folded from A08).
     void A07_lease_deadline_data() {
         QTest::addColumn<int>("t");
         QTest::newRow("12999") << 12999;
@@ -163,23 +173,27 @@ class Api013Tests final : public QObject {
             };
             r.at(9000);
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage at 9000");
-            r.wait([&] { return end.has_value(); }, "Completion reached finish_auth");
             if (t == 12999) {
+                r.wait([&] { return end.has_value(); }, "Completion reached finish_auth");
                 (void)ok(std::move(*end), "12999 inside the lease");
-                r.wait([&] { return r.transport->takes == 1; }, "One handoff");
-            } else {
-                refused(*end, AuthFailure::expired, "13000 is past the lease");
-                require(r.transport->handoffs == 0, "No handoff after expiry");
+                return r.wait([&] { return r.transport->takes == 1; }, "One handoff");
             }
+            r.wait([&] { return r.consumer->settled.size() == 1; }, "Accepted stage settles");
+            require(r.consumer->completions == 0 && !end && r.transport->handoffs == 0,
+                    "No complete, finish or handoff at the lease");
+            require(q.status().state == auth::RequestState::ended &&
+                        q.status().cause == AuthFailure::expired,
+                    "Q ends expired at 13000");
+            refused(q.try_stage(StageKind::initial_read, payload("b")), AuthFailure::expired,
+                    "No stage admits at lease 13000");
         });
     }
     // C:81, C:126-129: remaining budget <=2000 refuses; shorter budgets clip lease and
-    // pipeline; 15000 gives lease admission+12000.
+    // pipeline. The 15000 lease (13000) is covered by A07.
     void A08_budget_clip_data() {
         QTest::addColumn<int>("remaining");
         QTest::newRow("2000") << 2000;
         QTest::newRow("2001") << 2001;
-        QTest::newRow("15000") << 15000;
     }
     void A08_budget_clip() {
         QFETCH(int, remaining);
@@ -197,17 +211,9 @@ class Api013Tests final : public QObject {
                 return r.nothing_reserved(before, "Refused budget reserves nothing");
             }
             auto q = r.admit(p);
-            if (remaining == 2001) { // lease = min(13000, 3001 - 2000) = 1001
-                r.at(1001);
-                return refused(q.try_stage(StageKind::initial_read, payload("a")),
-                               AuthFailure::expired, "Clipped lease 1001 is an equality expiry");
-            }
-            r.at(12999);
-            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "12999 inside lease");
-            r.wait([&] { return r.inspect_auth().stage_records == 0; }, "Stage resolved");
-            r.at(13000);
-            refused(q.try_stage(StageKind::initial_read, payload("b")), AuthFailure::expired,
-                    "Lease admission+12000 expires at 13000");
+            r.at(1001); // lease = min(13000, 3001 - 2000) = 1001
+            refused(q.try_stage(StageKind::initial_read, payload("a")), AuthFailure::expired,
+                    "Clipped lease 1001 is an equality expiry");
         });
     }
     // HC06 (C:433-440, C:596): unavailable or regressing elapsed refuses.
@@ -270,15 +276,15 @@ class Api013Tests final : public QObject {
             r.start_auth();
             auto p = r.peer();
             auto q = r.admit(p);
-            const auto s1 = ok(q.try_stage(StageKind::initial_read, payload("a")), "Attempt 1");
-            r.wait([&] { return r.consumer->completions == 1; }, "Attempt 1 completes");
-            refused(q.try_stage(StageKind::upgrade_read, payload(std::string(65537, 'p'))),
-                    AuthFailure::resource_limit, "Attempt 2 refused, still counted");
+            refused(q.try_stage(StageKind::initial_read, payload(std::string(65537, 'p'))),
+                    AuthFailure::resource_limit, "Attempt 1 refused, still counted (C:75)");
+            const auto s2 = ok(q.try_stage(StageKind::initial_read, payload("a")), "Attempt 2");
+            r.wait([&] { return r.consumer->completions == 1; }, "Attempt 2 completes");
             const auto s3 = ok(q.try_stage(StageKind::upgrade_read, payload("c")), "Attempt 3");
             r.wait([&] { return r.consumer->completions == 2; }, "Attempt 3 completes");
             refused(q.try_stage(StageKind::upgrade_read, payload("d")), AuthFailure::resource_limit,
                     "Attempt 4 exceeds the credit");
-            require(s3 > s1, "Stage ordinals never wrap or reuse");
+            require(s3 > s2, "Stage ordinals never wrap or reuse");
         });
     }
     // HC42 (C:73, C:632): reduced auth cap 2; the third refuses, ordinary work still admits.

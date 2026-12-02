@@ -71,8 +71,10 @@ struct Consumer final : auth::AuthStageDispatcher {
 // The bound read of the original selection, as a consumer body makes it (C:358-359).
 inline auth::AuthResult<auth::BoundRead> bound_read(auth::AuthExecution &e) {
     auto d = e.directory().resolve_original_username();
-    if (!std::holds_alternative<auth::DirectoryAnswer>(d))
-        return AuthFailure::unavailable;
+    if (const auto *f = std::get_if<AuthFailure>(&d)) // the directory's own refusal
+        return *f;
+    if (std::holds_alternative<host::NotImplemented>(d))
+        return host::NotImplemented{};
     return e.credentials().read_bound_local_credential();
 }
 struct AuthRig : Rig {
@@ -82,7 +84,7 @@ struct AuthRig : Rig {
     std::shared_ptr<Directory> directory = std::make_shared<Directory>();
     std::unique_ptr<auth::AuthHost> auth_host;
     std::optional<std::uint64_t> edge = 16000 * ms; // C:582-584 simulated edge deadline
-    bool producer = true;
+    bool producer = true, budget = true;            // false: never registered (R4 interim, G4)
     std::string selection = "alice";
     std::uint64_t sequence = 0;
     explicit AuthRig(std::function<void(host::Options &)> configure = {})
@@ -104,7 +106,8 @@ struct AuthRig : Rig {
             AuthAccess::register_simulated_producer(*auth_host, [this](const auto &) {
                 return std::optional<auth::testing::SimulatedInput>{{selection, "synthetic-pw"}};
             });
-        AuthAccess::register_simulated_budget(*auth_host, [this] { return edge; });
+        if (budget)
+            AuthAccess::register_simulated_budget(*auth_host, [this] { return edge; });
     }
     void at(std::uint64_t t_ms) { elapsed->now = t_ms * ms; }
     si::Handoff handoff() {
@@ -146,9 +149,17 @@ struct AuthRig : Rig {
             s.commit();
             return 1;
         };
+        bool committed = false;
+        dispatch->completion = [&committed](host::CommandHandle &h, const SqliteWorkResult &w) {
+            committed = w.transaction == TransactionOutcome::committed &&
+                        w.error == WorkError::none && w.value.has_value();
+            success(h.finish(), "Change command ends");
+        };
         const auto n = dispatch->completions + 1;
         success(submit(p, "S"), "Ordinary change command");
-        wait([&] { return dispatch->completions >= n; }, "Ordinary change commits");
+        wait([&] { return dispatch->completions >= n; }, "Ordinary change completes");
+        dispatch->completion = {};
+        require(committed, "Ordinary change committed its SQL");
     }
     // Nothing of an auth request is reserved (R:205-209).
     void nothing_reserved(const host::Inspection &before, const char *where) {

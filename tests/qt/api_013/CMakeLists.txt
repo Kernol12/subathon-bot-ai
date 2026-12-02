@@ -12,12 +12,13 @@ target_link_libraries(server_api_013_continuation PRIVATE
     subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
 subathon_target_options(server_api_013_continuation)
 foreach(api_013_case IN ITEMS
-        A01_no_producer A02_no_budget A03_ordered_peer A04_original_survives_stages
+        A01_no_producer A02_no_budget:unregistered A02_no_budget:unknown
+        A03_ordered_peer A04_original_survives_stages
         A05_queue_entry_deadline:5999 A05_queue_entry_deadline:6000
         A05_queue_entry_deadline:6001 A06_pipeline_deadline:10999
         A06_pipeline_deadline:11000 A06_pipeline_deadline:11001
         A07_lease_deadline:12999 A07_lease_deadline:13000
-        A08_budget_clip:2000 A08_budget_clip:2001 A08_budget_clip:15000
+        A08_budget_clip:2000 A08_budget_clip:2001
         A09_elapsed_failure:unavailable A09_elapsed_failure:regression
         A10_stage_cap:records A10_stage_cap:payload A11_stage_attempts A12_request_cap
         A13_permit_exclusion:live A13_permit_exclusion:cancelled
