@@ -230,6 +230,8 @@ struct Authorization::State {
         // A new token cleaned up once this unit commits, or when it is dropped as stale; a held
         // unit carries it, so the cleanup never runs before the record that replaces it (V333I4-2).
         std::optional<Cleanup> on_commit;
+        // A refresh result's confirmed expiry (§1 step 5), installed with the record.
+        std::optional<std::uint64_t> expires;
     };
     // The role's queued follow-up flow (§5 l.209): at most one per role, coalesced.
     enum class Next : std::uint8_t { none, validate, refresh };
@@ -243,6 +245,10 @@ struct Authorization::State {
         std::optional<SecretBytes> stored; // the slot's exact bytes (nullopt: missing)
         Next next = Next::none;
         std::optional<Unit> unit;
+        // The confirmed expiry of g from this process's last valid validation (§2 item 3; the
+        // stored expires_utc_ms is never read for leasing, C333-EXP), and the elapsed time of the
+        // last validation request (333.53 I5b).
+        std::optional<std::uint64_t> expiry, validated_at;
     };
     std::array<Grant, 2> grants{};
     // §2: the highest ended generation per role, kept for the process lifetime (0: none), and
@@ -304,6 +310,21 @@ struct Authorization::State {
     // Single-flow admission (state §4): calls are synchronous, so no other flow is in flight; a
     // held service unit, a slot not read cleanly or store-unavailable refuse.
     [[nodiscard]] bool admitted() const { return settled() && !held(); }
+    // §2 leasable at the current generation: healthy or unverified, not ended, the current UTC
+    // known and before the confirmed expiry, and the store available. Scopes are checked per lease.
+    [[nodiscard]] bool leasable(GrantRole role) const {
+        const auto &g = grants[index_of(role)];
+        if (store_unavailable ||
+            (g.state != GrantState::healthy && g.state != GrantState::unverified) ||
+            g.generation <= ended_at[index_of(role)] || !g.expiry)
+            return false;
+        const auto now = clock.utc_ms();
+        return now && *now < *g.expiry;
+    }
+    // Records a valid validation of g: its confirmed expiry.
+    void confirmed(GrantRole role, std::uint64_t expires_utc_ms) {
+        grant(role).expiry = expires_utc_ms;
+    }
     [[nodiscard]] bool sent(GrantRole role, std::uint64_t generation) const {
         return std::ranges::find(refreshed[index_of(role)], generation) !=
                refreshed[index_of(role)].end();
@@ -443,8 +464,11 @@ struct Authorization::State {
         const bool newer = record->generation > g.generation;
         if (newer || record->state != GrantRecordState::active)
             leave(role);
-        if (newer)
+        if (newer) {
             g.next = Next::none;
+            g.expiry.reset();
+            g.validated_at.reset();
+        }
         g.generation = record->generation;
         g.user_id = record->user_id.empty() ? std::nullopt : std::optional(record->user_id);
         g.login = record->login.empty() ? std::nullopt : std::optional(record->login);
@@ -618,6 +642,10 @@ struct Authorization::State {
         switch (stage(guards, writes, std::nullopt).result) {
         case StageResult::committed:
             install(role, std::move(unit.write));
+            if (unit.expires) {
+                confirmed(role, *unit.expires);
+                grant(role).validated_at = clock.elapsed_ms();
+            }
             clean_up(std::move(unit.on_commit));
             // I333-RETRY (advisor 333.50): a not_sent clear that commits and leaves the role
             // uncertain queues the refresh again for a later turn, as §5 retries `unavailable`
@@ -655,8 +683,11 @@ struct Authorization::State {
         const auto *record = std::get_if<GrantRecord>(&decoded);
         if (!record)
             return;
-        switch (validate(record->access_token.bytes(), expectation(*record)).kind) {
+        g.validated_at = clock.elapsed_ms();
+        const auto checked = validate(record->access_token.bytes(), expectation(*record));
+        switch (checked.kind) {
         case wire::Validation::Kind::valid:
+            confirmed(role, checked.expires_utc_ms);
             if (g.generation > ended_at[index_of(role)])
                 g.state = GrantState::healthy;
             return;
@@ -748,8 +779,9 @@ struct Authorization::State {
                     next.refresh_token = std::move(*pair.refresh);
                     next.expires_utc_ms = checked.expires_utc_ms; // C333-EXP
                     next.scopes = record->scopes;
-                    run_unit(role, Unit{std::move(marker_bytes), encode_record(next),
-                                        std::move(fresh)});
+                    Unit unit{std::move(marker_bytes), encode_record(next), std::move(fresh)};
+                    unit.expires = checked.expires_utc_ms;
+                    run_unit(role, std::move(unit));
                     return;
                 }
             }
@@ -1247,6 +1279,8 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
             break;
         // Step 17: healthy g + 1 (the replaced generation ends), and audit.
         s.install(role, std::move(encoded));
+        s.confirmed(role, checked.expires_utc_ms);
+        s.grant(role).validated_at = s.clock.elapsed_ms();
         s.audit.record({Operation::link_grant, attempt.binding.account_ref,
                         outcome.decision->decision_ref, role,
                         attempt.intent == AuthorizationIntent::replace_account
@@ -1276,12 +1310,31 @@ void Authorization::register_required_scopes(GrantRole role, std::string_view co
     state_->registered[index_of(role)][std::string(consumer)] = normalized(std::move(scopes));
 }
 
-Outcome<TokenLease> Authorization::acquire_user_token(GrantRole, const ScopeSet &) {
-    return Refusal::invalid_input; // I5: leasing (state §2)
+Outcome<TokenLease> Authorization::acquire_user_token(GrantRole role, const ScopeSet &required) {
+    auto &s = *state_;
+    // State §2: a lease at g while g is leasable and required ⊆ granted; else grant_unavailable.
+    // No I/O. Calls are synchronous, so one made during a flow runs after it and sees its result.
+    if (!s.leasable(role))
+        return Refusal::grant_unavailable;
+    const auto &g = s.grant(role);
+    for (const auto &scope : required.values)
+        if (!std::ranges::binary_search(g.granted.values, scope))
+            return Refusal::grant_unavailable;
+    const auto decoded = decode_record(slot_of(role), g.stored->bytes());
+    const auto *record = std::get_if<GrantRecord>(&decoded);
+    if (!record || record->state != GrantRecordState::active)
+        return Refusal::grant_unavailable;
+    TokenLease lease;
+    lease.access_token = SecretBytes::copy_of(record->access_token.bytes());
+    lease.generation = g.generation;
+    lease.user_id = record->user_id;
+    lease.scopes = g.granted;
+    return lease;
 }
 
-bool Authorization::lease_current(GrantRole, std::uint64_t) const {
-    return false; // I5: no generation is leasable before leasing exists
+bool Authorization::lease_current(GrantRole role, std::uint64_t generation) const {
+    const auto &s = *state_;
+    return s.leasable(role) && s.grants[index_of(role)].generation == generation;
 }
 
 void Authorization::report_rejected(GrantRole, std::uint64_t) {
