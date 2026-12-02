@@ -126,6 +126,7 @@
     "build/sqlite-reference-capture-debug/tests/core_rules_007_stage1": "cxx-runtime",
     "build/sqlite-reference-capture-debug/tests/core_valuation_snapshot_codec_acceptance": "cxx-runtime",
     "build/sqlite-reference-capture-debug/tests/qt/acct_009/server_acct_009_stage1": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_006/server_api_006_disjointness": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_006/server_api_006_phase": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_006/server_api_006_policy": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_029/server_api_029_stage1": "qt-sql-test",
