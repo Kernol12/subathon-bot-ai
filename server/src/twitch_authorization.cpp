@@ -1301,6 +1301,7 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     expected.client_id = attempt.client_id;
     expected.identity = wire::Expectation::Identity::any;
     expected.scopes = attempt.scopes;
+    const auto requested = s.clock.elapsed_ms(); // the hourly timer's start (I5b, V333I5-3)
     const auto checked = s.validate(pair.access->bytes(), expected);
     switch (checked.kind) {
     case wire::Validation::Kind::valid:
@@ -1356,7 +1357,7 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
         // Step 17: healthy g + 1 (the replaced generation ends), and audit.
         s.install(role, std::move(encoded));
         s.confirmed(role, checked.expires_utc_ms);
-        s.grant(role).validated_at = s.clock.elapsed_ms();
+        s.grant(role).validated_at = requested;
         s.audit.record({Operation::link_grant, attempt.binding.account_ref,
                         outcome.decision->decision_ref, role,
                         attempt.intent == AuthorizationIntent::replace_account
