@@ -4,6 +4,7 @@
 #include "wire.hpp"
 
 #include <algorithm>
+#include <deque>
 #include <limits>
 #include <sodium.h>
 
@@ -25,7 +26,8 @@ class Reader {
         if (!take('}')) {
             do {
                 space();
-                auto name = string();
+                std::string name;
+                read_string(name);
                 expect(':');
                 out.members[name].push_back(value(1, true));
             } while (take(','));
@@ -140,9 +142,10 @@ class Reader {
         for (unsigned i = tails; i > 0; --i)
             out.push_back(static_cast<char>(0x80 | ((scalar >> (6 * (i - 1))) & 0x3f)));
     }
-    // A decoded string. Its buffer is reserved at the raw length first, which bounds the decoded
-    // length, so a decoded secret is never left behind in a reallocated block.
-    std::string string() {
+    // Decodes a string in place into `out`, which its owner wipes on every path, including a
+    // Malformed thrown halfway (R333I3-2). The buffer is reserved at the raw length first, which
+    // bounds the decoded length, so a decoded secret is never left behind in a reallocated block.
+    void read_string(std::string &out) {
         space();
         if (front() != '"')
             throw Malformed{};
@@ -150,7 +153,6 @@ class Reader {
         std::size_t raw = 0;
         while (raw < rest_.size() && rest_[raw] != '"')
             raw += rest_[raw] == '\\' ? 2 : 1;
-        std::string out;
         out.reserve(raw);
         for (auto c = byte(); c != '"'; c = byte()) {
             if (c < 0x20)
@@ -161,7 +163,6 @@ class Reader {
                 c = utf8(c);
             append_utf8(out, c);
         }
-        return out;
     }
     std::string number() {
         const auto start = rest_;
@@ -203,7 +204,7 @@ class Reader {
         switch (front()) {
         case '"':
             out.kind = JsonValue::Kind::string;
-            out.text = string();
+            read_string(out.text);
             if (!keep)
                 wipe(out.text);
             break;
@@ -212,7 +213,8 @@ class Reader {
             rest_.remove_prefix(1);
             if (!take('}')) {
                 do {
-                    (void)string();
+                    std::string name;
+                    read_string(name);
                     expect(':');
                     (void)value(depth + 1, false);
                 } while (take(','));
@@ -222,20 +224,37 @@ class Reader {
         case '[': {
             out.kind = JsonValue::Kind::array;
             rest_.remove_prefix(1);
-            std::vector<std::string> strings;
+            // A deque never relocates its elements, so no decoded element is copied into a block
+            // that is freed unwiped; every element is wiped before the deque goes (R333I3-2).
+            std::deque<std::string> strings;
+            const auto clear = [&strings] {
+                for (auto &element : strings)
+                    wipe(element);
+            };
             bool only_strings = true;
-            if (!take(']')) {
-                do {
-                    auto element = value(depth + 1, keep);
-                    if (element.kind == JsonValue::Kind::string)
-                        strings.push_back(std::move(element.text));
-                    else
-                        only_strings = false;
-                } while (take(','));
-                expect(']');
+            try {
+                if (!take(']')) {
+                    do {
+                        auto element = value(depth + 1, keep);
+                        if (element.kind == JsonValue::Kind::string)
+                            strings.push_back(std::move(element.text));
+                        else
+                            only_strings = false;
+                    } while (take(','));
+                    expect(']');
+                }
+                if (keep && only_strings) {
+                    std::vector<std::string> kept;
+                    kept.reserve(strings.size());
+                    for (auto &element : strings)
+                        kept.push_back(std::move(element));
+                    out.strings = std::move(kept);
+                }
+            } catch (...) {
+                clear();
+                throw;
             }
-            if (keep && only_strings)
-                out.strings = std::move(strings);
+            clear();
             break;
         }
         case 't':
@@ -297,14 +316,11 @@ void wipe(std::string &text) noexcept {
     text.clear();
 }
 
-JsonObject::~JsonObject() {
-    for (auto &[name, values] : members)
-        for (auto &value : values) {
-            wipe(value.text);
-            if (value.strings)
-                for (auto &element : *value.strings)
-                    wipe(element);
-        }
+JsonValue::~JsonValue() {
+    wipe(text);
+    if (strings)
+        for (auto &element : *strings)
+            wipe(element);
 }
 
 const JsonValue *JsonObject::one(std::string_view name) const {

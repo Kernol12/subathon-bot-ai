@@ -21,18 +21,27 @@ namespace subathon::server::twitch::wire {
 // --- JSON -----------------------------------------------------------------------------------
 
 // One top-level member value. Strings are decoded; numbers keep their exact token; an array of
-// strings also keeps its decoded elements. Nested values are checked for syntax only.
+// strings also keeps its decoded elements. Nested values are checked for syntax only. The value may
+// hold a decoded secret, so its destructor wipes every string it owns, including a moved-from
+// short string's inline buffer (R333I3-2); it is move-only.
 struct JsonValue {
     enum class Kind { null, boolean, number, string, array, object } kind{Kind::null};
     std::string text;                                  // decoded string, or the number token
     std::optional<std::vector<std::string>> strings;   // set when an array holds only strings
+
+    JsonValue() = default;
+    ~JsonValue();
+    JsonValue(JsonValue &&) noexcept = default;
+    JsonValue &operator=(JsonValue &&) noexcept = default;
+    JsonValue(const JsonValue &) = delete;
+    JsonValue &operator=(const JsonValue &) = delete;
 };
 
 // The top-level members of a JSON object, each name with every value it had (C333-DUP needs the
-// repetitions). Holds decoded secrets: wipe() erases them before release.
+// repetitions). Its values wipe themselves when destroyed.
 struct JsonObject {
     std::map<std::string, std::vector<JsonValue>, std::less<>> members;
-    ~JsonObject();
+    ~JsonObject() = default;
     JsonObject() = default;
     JsonObject(JsonObject &&) noexcept = default;
     JsonObject &operator=(JsonObject &&) noexcept = default;

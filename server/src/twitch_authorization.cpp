@@ -197,12 +197,12 @@ struct Authorization::State {
         constexpr std::array<Slot, 3> slots{Slot::application, Slot::broadcaster, Slot::bot};
         auto result = load(slots);
         if (const auto *failure = std::get_if<LoadFailure>(&result)) {
-            if (*failure == LoadFailure::load_failed) {
-                for (auto &grant : grants)
-                    grant.state = GrantState::uncertain;
-                return;
-            }
-            enter_store_unavailable();
+            // A slot that was not read is never shown as absent (R333I3-1): every role is
+            // uncertain after any failed load. Leasable roles end first (store-unavailable).
+            if (*failure != LoadFailure::load_failed)
+                enter_store_unavailable();
+            for (auto &grant : grants)
+                grant.state = GrantState::uncertain;
             return;
         }
         auto &loaded_slots = std::get<std::vector<LoadedSlot>>(result);
@@ -282,7 +282,7 @@ struct Authorization::State {
         header = "OAuth ";
         header += token;
         wire::wipe(token);
-        validate.headers = {{"Authorization", std::move(header)}};
+        validate.headers.emplace_back("Authorization", std::move(header)); // moved, not copied
         auto checked = http.exchange(validate);
         for (auto &[name, value] : validate.headers)
             wire::wipe(value);
