@@ -224,6 +224,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/storage_003/server_storage_033_stage1": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/storage_025/server_storage_025_clock": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/storage_025/server_storage_025_financial": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/storage_025/server_storage_025_heap_playback": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/storage_025/server_storage_025_heap_witness": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/storage_025/server_storage_025_intake": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/storage_025/server_storage_025_interruption": "qt-sql-test",

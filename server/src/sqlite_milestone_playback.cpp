@@ -67,15 +67,27 @@ PlaybackRecord prepared(const PlaybackInstance &i, const AdmissionProfile *profi
 
 std::optional<qint64> validate_stop(const SqliteWorkSession &s, const LatePlayback &wanted,
                                     const Origin &key) {
-    const auto rows = s.execute({stop_source, stop_key(wanted.track, wanted.stop)});
+    // G :15. stop_source stays main's text: playback_capacity's common_peak measures it,
+    // which is the main-equivalent width of this guarded statement (C5, 750.17).
+    const QString source(stop_source);
+    auto p = projection(6);
+    const auto occurrence_cell = p.ref("f.occurrence");
+    const auto kind_cell = p.scalar("f.origin_kind");
+    const auto scope_cell = p.ref("f.origin_scope");
+    const auto origin_cell = p.ref("f.origin_ref");
+    const auto cap_cell = p.scalar("f.playback_cap");
+    const auto decision_cell = p.ref("j.decision");
+    const auto rows = s.execute(
+        p.select(source.mid(source.indexOf("FROM ")), stop_key(wanted.track, wanted.stop)));
     const auto *row = unique(rows);
-    if (!row || verified_ref((*row)[0]) != key.occurrence || integer((*row)[1]) != key.kind ||
-        verified_ref((*row)[2]) != key.scope || verified_ref((*row)[3]) != key.operation)
+    if (!row || verified_ref(*row, occurrence_cell) != key.occurrence ||
+        integer(*row, kind_cell) != key.kind || verified_ref(*row, scope_cell) != key.scope ||
+        verified_ref(*row, origin_cell) != key.operation)
         return {};
-    const auto cap = integer((*row)[4]);
+    const auto cap = integer(*row, cap_cell);
     if (cap < 0 || cap > member_limit)
         corrupt();
-    (void)verified_ref((*row)[5]);
+    (void)verified_ref(*row, decision_cell);
     const auto &i = wanted.instance;
     if (!attempt_state(s, i.target, key, i.ordinal, i.version, i.started_attempt, true))
         return {};
@@ -86,10 +98,15 @@ QString blob_literal(const QByteArray &bytes) {
     return "X'" + QString::fromLatin1(bytes.toHex()) + "'";
 }
 
-QString instance_lookup_sql(const QByteArray &version, const QByteArray &attempt) {
+QString lookup_predicate(const QByteArray &version, const QByteArray &attempt) {
     const auto selector =
         version.isEmpty() ? QString("version IS NULL") : "version=" + blob_literal(version);
-    return "SELECT instance,CASE WHEN " + selector + " AND attempt=" + blob_literal(attempt) +
+    return selector + " AND attempt=" + blob_literal(attempt);
+}
+
+// Main's lookup text: playback_capacity's lookup_peak measures it (C5, 750.17).
+QString instance_lookup_sql(const QByteArray &version, const QByteArray &attempt) {
+    return "SELECT instance,CASE WHEN " + lookup_predicate(version, attempt) +
            " THEN capability END,length(handoff)" + lookup_instance;
 }
 
@@ -106,14 +123,29 @@ std::optional<Instance> find_instance(const SqliteWorkSession &s, const LatePlay
     args.append({i.ordinal, i.adapter, i.activation, i.runtime_generation});
     // The stored attempt/version comparison protects the exact live target.
     // The projected cell stays an integer on the eligible path.
-    const auto rows = s.execute({instance_lookup_sql(i.version, attempt_bytes(i, profile)), args});
+    // G :92: `capability` is a C3 conditional entry. Main's predicate is evaluated once,
+    // as the column m of a MATERIALIZED CTE over main's own FROM clause (SQLite flattens
+    // a plain derived table and repeats the predicate per cell, V750I2c-1); the CTE holds
+    // only the guarded cells and length(handoff), never the stored handoff (V750I2c-3).
+    // A false predicate reads typeof 'null' (absent, as main's NULL), a true one with a
+    // withheld TEXT capability refuses through integer() (C3 "Conditional presence", C4).
+    const auto predicate = lookup_predicate(i.version, attempt_bytes(i, profile));
+    auto p = projection(3);
+    const auto instance_cell = p.ref("instance");
+    const auto capability_cell =
+        p.conditional_scalar("capability", "m", "CASE WHEN " + predicate + " THEN capability END");
+    const auto handoff_size = p.computed("length(handoff)");
+    const auto rows =
+        s.execute(p.select_materialized(QString(lookup_instance).mid(1), predicate, args));
     const auto *row = unique(rows);
     if (!row)
         return {};
-    const bool exact = !(*row)[1].isNull() && integer((*row)[1]) == int(i.capability);
-    if (!(*row)[2].isNull() && (integer((*row)[2]) < 1 || integer((*row)[2]) > 4096))
+    const bool exact =
+        !absent(*row, capability_cell) && integer(*row, capability_cell) == int(i.capability);
+    if (!(*row)[handoff_size.value].isNull() &&
+        (integer((*row)[handoff_size.value]) < 1 || integer((*row)[handoff_size.value]) > 4096))
         corrupt();
-    return Instance{verified_ref((*row)[0]), exact, !(*row)[2].isNull()};
+    return Instance{verified_ref(*row, instance_cell), exact, !(*row)[handoff_size.value].isNull()};
 }
 
 bool valid_late(const LatePlayback &wanted) {
@@ -325,27 +357,33 @@ Disposition stage_playback_outcome(const SqliteWorkSession &s, PlaybackAuthority
             return Disposition::refused;
         auto args = stop_key(request.track, request.stop);
         args.append(handoff.intent);
+        auto p = projection(3); // G :329
+        const auto ordinal_cell = p.scalar("ordinal");
+        const auto outcome_cell = p.scalar("outcome");
+        const auto evidence_size = p.computed("length(evidence)");
         const auto rows = s.execute(
-            {"SELECT ordinal,outcome,length(evidence) FROM subathon_milestone_playback_evidence "
-             "WHERE installation=? AND track=? AND stop=? AND instance=? ORDER BY ordinal DESC "
-             "LIMIT 1",
-             args});
+            p.select("FROM subathon_milestone_playback_evidence "
+                     "WHERE installation=? AND track=? AND stop=? AND instance=? ORDER BY ordinal "
+                     "DESC LIMIT 1",
+                     args));
         const auto *last = unique(rows);
-        const auto ordinal = last ? integer((*last)[0]) : 0;
+        const auto ordinal = last ? integer(*last, ordinal_cell) : 0;
         if (ordinal < 0 || ordinal == std::numeric_limits<qint64>::max())
             corrupt();
-        if (last && integer((*last)[1]) == int(wanted.outcome) &&
-            integer((*last)[2]) == wanted.evidence.size()) {
+        if (last && integer(*last, outcome_cell) == int(wanted.outcome) &&
+            integer((*last)[evidence_size.value]) == wanted.evidence.size()) {
             auto exact = args;
             exact.append(ordinal);
-            const auto retained = s.execute(
-                {"SELECT evidence FROM subathon_milestone_playback_evidence WHERE "
-                 "installation=? AND track=? AND stop=? AND instance=? AND ordinal=? LIMIT 2",
-                 exact});
+            auto e = projection(1); // G :342
+            const auto evidence_cell = e.ref("evidence");
+            const auto retained = s.execute(e.select(
+                "FROM subathon_milestone_playback_evidence WHERE "
+                "installation=? AND track=? AND stop=? AND instance=? AND ordinal=? LIMIT 2",
+                exact));
             const auto *evidence = unique(retained);
             if (!evidence)
                 corrupt();
-            if (verified_ref((*evidence)[0]) == wanted.evidence)
+            if (verified_ref(*evidence, evidence_cell) == wanted.evidence)
                 return Disposition::replay;
         }
         if (ordinal > 1) {
@@ -383,19 +421,23 @@ lookup_playback_evidence(const SqliteWorkSession &s, CommandAuthority &authority
             return {};
         auto args = stop_key(request.track, request.stop);
         args.append({wanted.intent, ordinal});
+        // G :387: main's evidence CASE is ref_column's guard (C5 existing guards, 750.30).
+        auto p = projection(2);
+        const auto outcome_cell = p.scalar("outcome");
+        const auto evidence_cell = ref_entry(p, "evidence");
         const auto rows = s.execute(
-            {"SELECT outcome,CASE WHEN typeof(evidence)='blob' AND "
-             "length(evidence) BETWEEN 1 AND 4096 THEN evidence END "
-             "FROM subathon_milestone_playback_evidence "
-             "WHERE installation=? AND track=? AND stop=? AND instance=? AND ordinal=? LIMIT 2",
-             args});
+            p.select("FROM subathon_milestone_playback_evidence "
+                     "WHERE installation=? AND track=? AND stop=? AND instance=? AND ordinal=? "
+                     "LIMIT 2",
+                     args));
         const auto *row = unique(rows);
         if (!row)
             return {};
-        const auto outcome = milestone_edit_sql::enumeration((*row)[0], PlaybackOutcome::uncertain);
+        const auto outcome =
+            milestone_edit_sql::enumeration(*row, outcome_cell, PlaybackOutcome::uncertain);
         if (!selected->claimed && (outcome != PlaybackOutcome::obsolete || ordinal != 1))
             corrupt();
-        return PlaybackOutcomeRecord{outcome, verified_ref((*row)[1])};
+        return PlaybackOutcomeRecord{outcome, verified_ref(*row, evidence_cell)};
     });
 }
 
@@ -407,15 +449,17 @@ std::optional<PlaybackOutcome> retained_handoff(const SqliteWorkSession &s,
     const auto &request = wanted.selected;
     auto args = stop_key(request.track, request.stop);
     args.append(wanted.intent);
+    auto p = projection(1); // G :411
+    const auto outcome_cell = p.scalar("outcome");
     const auto rows = s.execute(
-        {"SELECT outcome FROM main.subathon_milestone_playback_evidence "
-         "WHERE installation=? AND track=? AND stop=? AND instance=? ORDER BY ordinal DESC "
-         "LIMIT 1",
-         args});
+        p.select("FROM main.subathon_milestone_playback_evidence "
+                 "WHERE installation=? AND track=? AND stop=? AND instance=? ORDER BY ordinal DESC "
+                 "LIMIT 1",
+                 args));
     if (rows.empty())
         return selected.claimed ? std::optional{PlaybackOutcome::uncertain} : std::nullopt;
     const auto outcome =
-        milestone_edit_sql::enumeration(rows.front().front(), PlaybackOutcome::uncertain);
+        milestone_edit_sql::enumeration(rows.front(), outcome_cell, PlaybackOutcome::uncertain);
     if (!selected.claimed && outcome != PlaybackOutcome::obsolete)
         corrupt();
     return outcome;
