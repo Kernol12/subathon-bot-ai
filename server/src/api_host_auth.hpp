@@ -150,7 +150,8 @@ class AuthStageDispatcher {
     virtual ~AuthStageDispatcher() = default;
     // Returns the normal envelope; nullopt is an absent envelope.
     virtual std::optional<OwnedReply> execute(AuthExecution &, StageView) = 0;
-    virtual void settle(const AuthSettlementView &) noexcept = 0;
+    // Must not throw; the host catches one that does at its boundary (C:183-191).
+    virtual void settle(const AuthSettlementView &) = 0;
     virtual void complete(AuthCompletion &, const StageResultView &) = 0;
 };
 struct AuthPorts {

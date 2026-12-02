@@ -240,7 +240,8 @@ class Api013Tests final : public QObject {
                     AuthFailure::elapsed_unavailable, "Same-owner regression refuses");
         });
     }
-    // HC07 (R:242, C:74, C:76, C:78): cap 2 counts admission's first-stage record; 65537 refuses.
+    // HC07 (R:242, C:74, C:76, C:78, C:597): cap 2 counts admission's first-stage record;
+    // 65537 refuses.
     void A10_stage_cap_data() {
         QTest::addColumn<bool>("bytes");
         QTest::newRow("records") << false;

@@ -30,3 +30,27 @@ foreach(api_013_case IN ITEMS
         LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
+# T1b: policy, cancellation, stop, settlement and finish (its own tests stage).
+add_executable(server_api_013_settlement settlement_tests.cpp stub.cpp ../api_040/stub.cpp)
+set_target_properties(server_api_013_settlement PROPERTIES AUTOMOC ON)
+target_include_directories(server_api_013_settlement PRIVATE
+    "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(server_api_013_settlement PRIVATE
+    subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
+subathon_target_options(server_api_013_settlement)
+foreach(api_013_case IN ITEMS
+        B01_handoff_deadline:12999 B01_handoff_deadline:13000 B02_policy_changed_before_entry
+        B03_revoked_during_read:disconnect B03_revoked_during_read:stop
+        B03_revoked_during_read:policy B04_guard_provenance:foreign
+        B04_guard_provenance:superseded B05_installation_rebind:a_save_E
+        B05_installation_rebind:b_read_F B05_installation_rebind:c_expected_F
+        B06_missing_directory B07_disconnect_before_entry B08_stop:before_post B08_stop:queued
+        B08_stop:worker_wait B09_commit_uncertainty B10_abnormal_envelope:absent
+        B10_abnormal_envelope:throws B11_teardown_drain B12_early_edge_closure
+        B13_no_dispatcher:none B13_no_dispatcher:other_purpose B14_settle_throws
+        B15_stage_at_lease B16_record_pool_full_later_stage)
+    add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_settlement "${api_013_case}")
+    set_tests_properties("api-013.${api_013_case}" PROPERTIES
+        LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
+        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endforeach()

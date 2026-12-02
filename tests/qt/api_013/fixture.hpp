@@ -39,7 +39,9 @@ struct LiveReadiness final : sp::ReadinessProducer {
 // Fake ACCESS-001 directory: selection -> account, port behaviour only (C:366-367).
 struct Directory final : auth::DirectoryPort {
     std::map<std::string, std::string, std::less<>> accounts{{"alice", "A"}, {"nobody", "Z"}};
+    unsigned calls = 0;
     auth::DirectoryAnswer resolve(std::string_view, std::string_view s) override {
+        ++calls;
         const auto f = accounts.find(s);
         if (f == accounts.end())
             return AccountSessionReadFailure::missing;
@@ -59,7 +61,12 @@ struct Consumer final : auth::AuthStageDispatcher {
         stages.push_back(v.stage);
         return failures.call([&] { return body ? body(e, v) : std::optional{reply("env")}; });
     }
-    void settle(const auth::AuthSettlementView &v) noexcept override { settled.push_back(v); }
+    bool throw_settle = false; // HC44: an unexpected consumer exception (C:183-191)
+    void settle(const auth::AuthSettlementView &v) override {
+        settled.push_back(v);
+        if (throw_settle)
+            throw std::runtime_error("synthetic settle failure");
+    }
     void complete(auth::AuthCompletion &c, const auth::StageResultView &v) override {
         ++completions;
         failures.call([&] {
@@ -84,7 +91,8 @@ struct AuthRig : Rig {
     std::shared_ptr<Directory> directory = std::make_shared<Directory>();
     std::unique_ptr<auth::AuthHost> auth_host;
     std::optional<std::uint64_t> edge = 16000 * ms; // C:582-584 simulated edge deadline
-    bool producer = true, budget = true;            // false: never registered (R4 interim, G4)
+    std::vector<auth::AuthPurpose> registered{auth::AuthPurpose::sign_in}; // HC41
+    bool producer = true, budget = true; // false: never registered (R4 interim, G4)
     std::string selection = "alice";
     std::uint64_t sequence = 0;
     explicit AuthRig(std::function<void(host::Options &)> configure = {})
@@ -99,9 +107,10 @@ struct AuthRig : Rig {
     void start_auth() {
         start();
         at(1000);
-        auth_host = std::make_unique<auth::AuthHost>(
-            *instance, *policy,
-            auth::AuthPorts{{{auth::AuthPurpose::sign_in, consumer}}, directory});
+        auth::AuthPorts ports{{}, directory};
+        for (const auto purpose : registered)
+            ports.dispatchers[purpose] = consumer;
+        auth_host = std::make_unique<auth::AuthHost>(*instance, *policy, std::move(ports));
         if (producer)
             AuthAccess::register_simulated_producer(*auth_host, [this](const auto &) {
                 return std::optional<auth::testing::SimulatedInput>{{selection, "synthetic-pw"}};
@@ -170,7 +179,20 @@ struct AuthRig : Rig {
                 return dispatch->completions >= n;
             },
             "Ordinary change completes");
+        dispatch->body = {}; // T600-16: only after the completion wait succeeded
         require(*committed, "Ordinary change committed its SQL");
+    }
+    // Publishes g2 with an effective change (C:258-264): the g1 pin stops being current.
+    void publish_g2() {
+        sp::Facts f = session_policy_candidate::Facts{};
+        f.limits.result_bytes = 1;
+        const auto attempt = policy->suspend();
+        require(attempt.has_value(), "Suspend g1 for a publish");
+        const auto candidate = policy->validate(*attempt, f);
+        require(candidate.has_value(), "Validate g2 facts");
+        require(policy->publish(*attempt, {*candidate, 22, f.profile, f.listener, f.configuration,
+                                           f.address}) != nullptr,
+                "Publish g2");
     }
     // Nothing of an auth request is reserved (R:205-209).
     void nothing_reserved(const host::Inspection &before, const char *where) {
