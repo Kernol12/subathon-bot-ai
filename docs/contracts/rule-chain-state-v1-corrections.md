@@ -133,3 +133,50 @@ rows, selected by `RULES_007_CHAIN_RECOVERY`). K20 in [sqlite-successor-catalog-
 §11 names K18's executables; `server_rules_007_recovery` joins them. It compiles the rules_007 fixture list under the
 same gate, with the same B3 link rules and preconditions. Nothing else in K18, K19 or K20 changes, and no row's
 behaviour changes. This record lives here because that contract is already over 300 lines.
+
+## [69] — I1026-AUTH: the authority port for rule actions (1026.4)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), Tier A. Advisor
+[1026.4](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7344231957), option A. It corrects §6 (the host
+ports, `server/include/subathon/server/rule_chain_state.hpp:240–244`) and §5 step 2 (which action checks run before an
+effect). Authority: specification l.369–371, "Creating/enabling rules cannot be used to acquire actions beyond the
+editor's delegated authority. Automatic rule execution uses explicitly authorized automation capabilities."
+
+**Gap.** Every unit runs its selected actions through the core `consume_rule_actions`, which submits an action only after
+`check_action` has evaluated the rule author's USE and GRANT from `RuleActionAuthorityFacts`
+(`core/src/rule_actions.cpp:181–235`). The host ports had no source for those facts.
+
+**Correction.**
+- **Port.** `HostPorts` gains `AuthorityPort *authority`, absent by default. It answers
+  `std::optional<RuleActionAuthorityFacts>` for one `(author, PermissionRequest)` on the unit's session, at the
+  authoritative cut of the unit's queue turn. The author is the rule's captured original author (`_captures`).
+- **Fail-closed.** No port, or an empty answer, gives `authority_unavailable` at that action's position, and the
+  existing core outcome applies: the rule stops there, earlier accepted actions of the rule keep their effects, the
+  other selected rules continue, and the unit commits its pass as usual. The host never supplies or widens facts.
+  Until the permission-graph adapter exists (the advisor's follow-up to 1026.4), production composes no port, so
+  every rule action refuses `authority_unavailable`.
+- **Bound request per payload** (the host's `RuleActionMapper`). Operation names are proposals that the adapter
+  follow-up maps to the permission catalog:
+
+  | Payload | Operation | Resources | Quantities |
+  | --- | --- | --- | --- |
+  | `RuleDeltaAction`, fixed | `rule.delta` | `target` = target_ref | `amount`, unit `milliseconds`, `micro_points` or `whole_count`, value = the fixed decimal |
+  | `RuleDeltaAction`, calculation | — | — | `unresolved_input` (no calculation owner in the host) |
+  | `RuleActivateModifier` | `rule.modifier.activate` | `definition` = definition_version_ref | — |
+  | `RuleExtendModifier` | `rule.modifier.extend` | `modifier` = modifier_ref | `duration`, unit `milliseconds`, value = duration_ms |
+  | `RuleTerminateModifier` | `rule.modifier.terminate` | `modifier` = modifier_ref | — |
+  | `RuleChatAction`, sender bot or broadcaster | `rule.chat` | `route` = route_ref, `sender` = `bot` or `broadcaster` | — |
+  | `RuleChatAction`, configured default | — | — | `unresolved_input` (the default is not resolved by the host) |
+  | `RuleAnnouncement`, `RuleAnimation` | `rule.announcement`, `rule.animation` | `presentation` or `animation` = its version ref | — |
+  | `RuleTimerControl` | `rule.timer` | `timer` = timer_ref, `command` = command_version_ref | — |
+  | `RuleNamedEvent` | `rule.emit` | `name` = event_name | — |
+  | `RuleConnectorAction` | `rule.connector` | `connection` = connection_ref, `operation` = operation_ref | — |
+
+- **The other three checks.** The sender's authority is a resource of the `rule.chat` request, so the port answers it;
+  the host's execution gate permits. The action owner checks the target and the capability when it applies the action
+  (`ActionOwner::apply`), and its refusal stops the rule at that position as `handler_refusal`; the host's target and
+  capability checks therefore pass. None of these is a second source of authority.
+- **Rows.** The b1 chain rows run with a fake port. Every existing row's rules are authored by `author`, whom the fake
+  grants USE and GRANT for each bound request's exact tuple. Two new rows cover a denied action
+  (`authorization_hold`) and an unavailable answer (`authority_unavailable`), each stopping at its position with no
+  effect while the other rule's actions run; the unavailable row also runs with no port at all.
