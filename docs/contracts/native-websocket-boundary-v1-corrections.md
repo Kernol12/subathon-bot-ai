@@ -1,6 +1,6 @@
 # Native WebSocket boundary v1: corrections for the host cutoff D
 
-#1023 (N1 and seams N-a…N-d), contract revision r5 (Codex verification fix round 2), base main
+#1023 (N1 and seams N-a…N-d), contract revision r6 (closing review fix round 1), base main
 `004e76aaf105f96ffd9681dee9595034fd434d50`. Continues the
 [native profile](native-websocket-profile-v1.md) and the
 [native boundary](native-websocket-boundary-v1.md); where a sentence there points
@@ -67,7 +67,7 @@ write check behaves as if `before_handoff` returned `write`, and no notification
 made: that is today's behaviour. A Profile call made from inside an observer call is
 refused `Unavailable{wrong_owner}` with no effect.
 
-## C1. Cutoff at D (N1; revises profile §3 l.79–81, boundary l.396–398)
+## C1. Cutoff at D (N1; revises profile §3 l.79–81 and l.127–131, boundary l.396–398 and l.403–408)
 
 A **write check** is the point immediately before each handoff of bytes to the
 kernel, and every `request_write`, including one with nothing queued. At each write
@@ -77,6 +77,15 @@ before any handoff or expiry teardown of that check. The host returns `write`
 before D. The **cutoff point** is the first write check at which the host returns
 something other than `write`; native behaviour changes only from that point on.
 A forced close that `try_admit` recorded never bypasses a write check (§C3).
+
+**Native forced closes.** With an observer, every native forced close (read-path
+protocol failure, read-side frame or message deadline expiry, abrupt peer end or
+half-close, transport failure, Close-deadline expiry) first runs one write check,
+whose decision governs as in §C3: before the cutoff point `write`, and the forced
+close proceeds as today; on `teardown` (Close fully handed off) native teardown
+under item 6, never an abort; otherwise `abort` → §C2. Such a check can be the
+cutoff point; a partial frame then aborts under item 5. After any forced close or
+abort the profile makes no further write check and hands off nothing.
 
 At the cutoff point and after it:
 
@@ -131,9 +140,10 @@ disabled; the single `::close()` happens later, in `boundedRemove` →
 `closeNativeProfile` → native `closed()` from the IO scan, and the reset reaches the
 peer there. In the native-only SDK path, retirement and `closed()` may instead run
 inside the profile's own `forceClose` call. On either path, after calling
-`forceClose` the profile uses no descriptor, observer or connection state. The profile never calls `::close()` itself. The
-kernel then discards its unsent send queue and the peer observes a reset; bytes the
-peer had already received stay received. A failing `setsockopt`, or no retained
+`forceClose` the profile uses no descriptor, observer or connection state. The
+profile never calls `::close()` itself. The kernel then discards its unsent send
+queue and the peer observes a reset; bytes the peer had already received stay
+received. A failing `setsockopt`, or no retained
 descriptor yet, still leads to `forceClose`, and is recorded as an incomplete
 close, never as success.
 
@@ -165,8 +175,10 @@ Any other decision governs instead and the recorded close is not carried out
 separately: `abort` → §C2; `close_only` → §C1 items 1–4; `teardown` → §C1 item 6.
 When the recorded close's cause makes `close_permitted` false (Close deadline
 reached, elapsed source unavailable or regressing, transport failed), `close_only`
-aborts (§C1 item 4, §C6). The write path always makes its own check; it never runs
-inside an admission step.
+aborts (§C1 item 4, §C6). Any native forced close runs this check first (§C1). The
+write path makes its own check and never runs inside an admission step. `request_write`
+keeps the boundary's refusal order (l.245–259); from a started forced close or
+abort until `closed()` it refuses `Unavailable{closed}` without a write check.
 
 `try_send` is unchanged: it behaves as `try_admit` followed by `request_write`.
 
@@ -203,7 +215,7 @@ The profile derives `WriteState` at each write check:
 | `frame_partial` | an application, Pong or Close frame has `0 < handed < size` |
 | `close_handed_off` | `close_sent` is latched and every byte of that Close is handed off |
 | `close_requested` | `close_sent` is latched and none of that Close's bytes is handed off |
-| `close_permitted` | none of: Close deadline reached, elapsed source unavailable or regressing, transport failed or terminal, control reserve unavailable |
+| `close_permitted` | none of: Close deadline reached, elapsed source unavailable or regressing, transport failed or terminal, control reserve unavailable, a native forced close is pending |
 
 Decisions the host returns (corrections-2 §1.17) and what the profile does:
 
@@ -221,11 +233,14 @@ Decisions the host returns (corrections-2 §1.17) and what the profile does:
   which may still hold that Close, so the one frame ws.v1's exception allows would
   never reach the peer.
 
+A decision that this section does not allow for the current `WriteState` is carried
+out as `abort` (e.g. `close_only` with `frame_partial` at the cutoff point, `teardown`
+before full Close handoff, `write` after a non-`write` decision).
+
 **Sticky decisions.** After the host returns `abort`, every later call of its gate
 for that connection returns `abort`; after `teardown`, it returns `teardown`; it
-never returns to `write` or `close_only`. Natively the profile makes no further
-write check after `abort` (the connection is closing), and after `teardown` or
-`close_only` it hands off nothing beyond §C1 whatever a later decision says.
+never returns to `write` or `close_only`. Natively, see §C1 for `abort` and forced
+closes; after `teardown` or `close_only` nothing beyond §C1 is handed off.
 
 ## C7. Handed-bytes observation
 
@@ -277,6 +292,8 @@ point; frames are server frames (unmasked). 4401 is `0x1131`.
 | E15 | after E1's cutoff, 1 of the 4 Close bytes handed; the Close deadline is reached (or the source fails), observed at the next write check or deadline wake (timer tick or `recheck_deadlines`) | `close_only` from the host | no further Close byte; abort (§C2); reset |
 | E16 | D passed; live transport; setting `SO_LINGER` on the retained descriptor succeeds; a 10-byte application frame, 4 bytes handed; a `try_admit` refusal has recorded an expiry-driven forced close; the next `request_write` is the first check at or after D | `abort` | the write check selects §C2; the recorded forced close is never carried out separately; `SO_LINGER {1,0}` then `forceClose`; peer observes a reset; never the complete frame, no Close; any bytes it reads are at most a prefix of those 4 |
 | E17 | after E1's cutoff, the first attempt is a zero-byte refusal; at the next writability 2 of the 4 Close bytes are handed, at the next the remaining 2; Close permitted throughout | `close_only`, then `teardown` | wire `88 02 11 31` exactly once; `ws_bytes_handed` +4; then teardown (E6); never a reset |
+| E18 | live transport; setting `SO_LINGER` on the retained descriptor succeeds; after E1's cutoff, 1 of the 4 Close bytes handed, Close permitted; the peer sends a frame with a reserved opcode; the read path's forced close runs a write check and the host returns `close_only` | `abort` (`close_permitted` false: forced close pending) | peer observes a reset; no 1002 Close; never a FIN after the Close prefix; a later `request_write` gets `Unavailable{closed}` |
+| E19 | live transport; setting `SO_LINGER` on the retained descriptor succeeds; D passed, no write check since; a 10-byte application frame, 4 bytes handed; a read-path protocol failure | `abort` (that forced close's write check is the cutoff point) | peer observes a reset; never the complete frame, no Close; any bytes it reads are at most a prefix of those 4 |
 
 When the `SO_LINGER` setup fails or no descriptor is retained, §C2 records an
 incomplete close and no peer reset is guaranteed.
