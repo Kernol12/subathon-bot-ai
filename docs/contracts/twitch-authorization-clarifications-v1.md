@@ -2,8 +2,9 @@
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, tests stage
 ([PR #1075](https://github.com/Kernol12/subathon-bot-ai/pull/1075)). Numbered clarifications of contract
-r11 (PR #960 §2 and [the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.30 to 333.34.
-They add no behaviour beyond r11; each one makes an implied header entry explicit.
+r11 (PR #960 §2 and [the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.30 to 333.36.
+They add no behaviour beyond r11; each one makes an implied header entry, or a case that state §3 leaves unmapped,
+explicit.
 
 ## C333-STAGE: the stage result carries the in-unit decision
 
@@ -43,3 +44,41 @@ Decided by advisor 333.33. State §3 maps only `shutting_down`; `writer-transact
 Decided by advisor 333.34. State §5 says the V11 write is staged, without fixing when.
 
 **C333-V11Q** — A loaded `04`'s V11 write of `03`{refresh_uncertain} at g + 1 is a follow-up flow (§5 l.209): `start()` classifies the role `uncertain` and queues it, and the first `maintain` turn for that role stages it. A queued follow-up that is not yet staged is neither a flow in flight nor a held service unit for §4 single-flow admission (l.151). If a credential change commits first, the later staging fails its guard (`stale`) and reconciles to the stored `03` (l.175–176, §3).
+
+## C333-ADAPTER: the #270-backed `GrantStore`
+
+Decided by advisors 333.35 and 333.36 (R4-Q1). State §3 defines the adapter's units, loads and outcome matrix
+without its construction or its calling thread.
+
+**C333-ADAPTER.** `SqliteGrantStore` (`detail/twitch_sqlite_grant_store.hpp`) implements `GrantStore` over one
+`SqliteWriter`, one provisioned #270 `CredentialKey`, an `installation_ref`, a `connector_ref` and the
+`AuthorityPort` whose `in_unit` it calls inside each management unit. Each slot's #270 scope is
+`{installation_ref, twitch, connector_ref, InstallationSubject, slot}` (records "Scope and slots").
+
+- **Threads.** `writer-transactions-v1.md` l.41–44: "Construct, open, execute and destroy it on the
+  authoritative Qt command/state thread. Drogon/connector threads marshal owned commands to that owner; foreign
+  submission is rejected before SQL access". The adapter is constructed and destroyed on the writer's owner
+  thread. `stage` and `load` are called on the authorization thread, a thread other than that owner: each call
+  marshals exactly one unit to the owner, admits it there with `enqueue_work`, and blocks until its completion,
+  while the owner's event loop runs.
+- **A call on the owner thread** admits no unit (it could only wait for itself) and returns `writer_terminal`
+  (loads: `writer_terminal`), under the matrix's protocol-error row.
+- The writer, the key and the authority port outlive the adapter.
+
+## C333-ORDER: authority before a stale guard
+
+Decided by advisor 333.35 (R4-Q2).
+
+> C333-ORDER — In a management unit the authority check (step 2) runs whether or not a guard differed in step 1. If it fails, the unit commits with no writes and returns `denied`, even when a guard also differs; only when it passes does a differing guard return `stale`. A no-authority unit returns `stale` for a differing guard.
+
+## C333-AEAD: an unreadable guarded slot
+
+Decided by advisor 333.36 (R4-Q3, correcting 333.35).
+
+> C333-AEAD — Inside `stage`, a guarded slot whose #270 load returns `CredentialError` cannot be shown equal to its guard: the unit commits with no writes and returns `stale` (C333-ORDER still applies first: a failed authority check returns `denied`). The record is preserved. The reconcile that follows `stale` loads the slot as `SlotUnreadable`, and the role becomes `credential_unreadable` as in example 36. A `load` of such a slot is unchanged: `SlotUnreadable` (records l.101, example 36).
+
+## C333-PUT: a `stage_put` refusal
+
+Decided by advisor 333.35 (R4-Q4).
+
+> C333-PUT — Inside a unit, a #270 `stage_put` budget refusal (`resource_limit`) or a propagating `SqliteWorkFailure` budget, statement or constraint error ends the unit as a clean known rollback: `rolled_back`. Any other `CredentialError` from `stage_put` is raised as a work exception: `writer_terminal`.
