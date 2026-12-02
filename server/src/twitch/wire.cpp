@@ -423,19 +423,19 @@ Validation classify(const std::variant<HttpResponse, TransportFailure> &reply,
     const auto *scopes = d.one("scopes");
     if (!scopes || scopes->kind != JsonValue::Kind::array || !scopes->strings)
         return mismatch(Field::scopes);
-    // The identity results (granted scopes, user_id, login) are copied into the header's plain
-    // result types only when the expectation asks for them; the setup probe asks for none.
-    ScopeSet granted;
+    // Every scope check runs on views into the wiped Texts (V333I3-7, 333.45): bounds, duplicates
+    // and equality with the expected set. Nothing is copied unless the whole reply succeeds.
+    std::vector<std::string_view> granted;
     if (!expected.any_scopes) {
         for (const auto &scope : *scopes->strings)
-            granted.values.emplace_back(scope.view());
-        std::ranges::sort(granted.values);
-        const bool bounded = granted.values.size() <= scope_count_bound &&
-                             std::ranges::all_of(granted.values, [](const std::string &s) {
+            granted.push_back(scope.view());
+        std::ranges::sort(granted);
+        const bool bounded = granted.size() <= scope_count_bound &&
+                             std::ranges::all_of(granted, [](std::string_view s) {
                                  return !s.empty() && s.size() <= scope_bound;
                              });
-        if (!bounded || std::ranges::adjacent_find(granted.values) != granted.values.end() ||
-            granted.values != expected.scopes.values)
+        if (!bounded || std::ranges::adjacent_find(granted) != granted.end() ||
+            !std::ranges::equal(granted, expected.scopes.values))
             return mismatch(Field::scopes);
     }
     const auto seconds = expires_seconds(d.one("expires_in"));
@@ -451,11 +451,15 @@ Validation classify(const std::variant<HttpResponse, TransportFailure> &reply,
         return mismatch(Field::expires_in);
     out.kind = Validation::Kind::valid;
     out.expires_utc_ms = *receipt_utc_ms + add;
+    // The only plain copies of reply bytes, made only here, after the reply has passed every
+    // check (333.44, 333.45): user_id, login and the granted scopes, the contract's non-secret
+    // identity results. The setup probe's expectation yields none of them.
     if (user_id->kind == JsonValue::Kind::string)
         out.user_id = std::string(user_id->text.view());
     if (login->kind == JsonValue::Kind::string)
         out.login = std::string(login->text.view());
-    out.scopes = std::move(granted);
+    for (const auto scope : granted)
+        out.scopes.values.emplace_back(scope);
     return out;
 }
 
@@ -512,9 +516,9 @@ int hex_digit(char c) {
     return -1;
 }
 
-std::optional<std::string> decode_component(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
+// Decodes one query component straight into a Text: the decoded length never exceeds the raw one.
+std::optional<Text> decode_component(std::string_view text) {
+    Text out(text.size());
     for (std::size_t i = 0; i < text.size(); ++i) {
         if (text[i] == '+') {
             out.push_back(' ');
@@ -554,16 +558,16 @@ std::variant<Params, Refusal> parse_query(std::string_view raw) {
             return Refusal::invalid_input;
         auto name = decode_component(segment.substr(0, equals));
         auto value = decode_component(segment.substr(equals + 1));
-        if (!name || !value || name->empty() || param(out, *name))
+        if (!name || !value || name->empty() || param(out, name->view()))
             return Refusal::invalid_input;
         out.emplace_back(std::move(*name), std::move(*value));
     }
     return out;
 }
 
-const std::string *param(const Params &params, std::string_view name) {
+const Text *param(const Params &params, std::string_view name) {
     for (const auto &[key, value] : params)
-        if (key == name)
+        if (key.view() == name)
             return &value;
     return nullptr;
 }

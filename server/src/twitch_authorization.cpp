@@ -509,7 +509,7 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     const auto *state = wire::param(params, "state");
     std::optional<std::size_t> found;
     for (std::size_t i = 0; state && i < s.attempts.size(); ++i)
-        if (s.attempts[i] && s.attempts[i]->state == *state)
+        if (s.attempts[i] && s.attempts[i]->state == state->view())
             found = i;
     if (!found)
         return Refusal::unknown_state;
