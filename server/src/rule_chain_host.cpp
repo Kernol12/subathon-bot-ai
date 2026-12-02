@@ -714,6 +714,18 @@ ChainRefusal load_answer(host::HostState &st, const store::StoredChain &stored) 
     return ChainRefusal::none;
 }
 
+// [81]: a rooted chain's answer as review() classifies it: a chain open in the host by its stored
+// history alone, any other chain as load() answers.
+ChainRefusal current_answer(host::HostState &st, const std::string &root,
+                            const store::StoredChain &stored) {
+    if (!st.chains.contains(root))
+        return load_answer(st, stored);
+    const auto selected = select_chain(stored, st.limits);
+    if (const auto *refused = std::get_if<ChainRefusal>(&selected))
+        return *refused;
+    return ChainRefusal::none;
+}
+
 // Opens one stored chain in the core and keeps it open in the host (§6 step 3, and the keyed
 // reopen after a decision, §4 Held chains). False when it does not select or open.
 bool open_stored(host::HostState &st, const store::StoredChain &stored) {
@@ -1715,14 +1727,7 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                 // [81] (R1026b2-2): classified as load() does. A chain open in the host is checked
                 // for readable history only (it is not reopened); any other chain is also opened
                 // in a scratch core, so one the core refuses is listed, never left out.
-                auto answer = ChainRefusal::none;
-                if (st.chains.contains(root)) {
-                    const auto selected = select_chain(stored, st.limits);
-                    if (const auto *refused = std::get_if<ChainRefusal>(&selected))
-                        answer = *refused;
-                } else {
-                    answer = load_answer(st, stored);
-                }
+                const auto answer = current_answer(st, root, stored);
                 if (answer != ChainRefusal::none) {
                     out.push_back({key,
                                    std::nullopt,
@@ -1839,6 +1844,16 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
             !(found->second.conflict || found->second.unavailable) ||
             found->second.stopped_attempt != name)
             return ChainRefusal::not_offered;
+        // [83]: a chain whose history no longer reads is listed as history_unavailable, not as
+        // a stopped hold, so it is not released.
+        const auto readable = read_work(st.writer, [&](const SqliteWorkSession &s) {
+            return current_answer(st, item.chain->root, store::read_chain(s, *item.chain)) ==
+                   ChainRefusal::none;
+        });
+        if (!readable)
+            return ChainRefusal::unavailable;
+        if (!*readable)
+            return ChainRefusal::not_offered;
         found->second.conflict = false;
         found->second.unavailable = false;
         audit_decision(st, found->second.key, decision, found->second.stop_cause);
@@ -1871,16 +1886,16 @@ ChainRefusal release_stopped(host::HostState &st, const HeldItem &item, const De
 
 // Resume (§6, C4, C28) names the held item as review() lists it ([79], 1026.17 Q1026-RES): a chain
 // by its key, a first unit without a roots row by its receipt, and the attempt by its unit ref
-// (refs are per chain, §3). An open attempt so named gets closure kind 1 with the decision ref;
-// its chain reopens by keyed lookup and the work runs once as a fresh attempt, or a first unit
-// becomes VerifiedNew again. An item that names no held work (an attempt already decided, a
-// mismatched key or receipt) is not_offered, the duplicate guard; it never resolves to another
-// chain.
-// [75] (1026.13 Q1026-HOLD): with no open attempt so named, resume releases the chain or first
-// unit whose automatic attempts stopped, named as Recovery review lists it. Exactly one further
-// automatic attempt follows: a new attempt row; the earlier attempts keep their kind 0 closures,
-// and no row records the decision, so its audit is memory-only (I1026-AUD). The I1026-RB anchor
-// is kept, so that attempt rolled back holds the unit again.
+// (refs are per chain, §3), and only where review() offers Resume now ([83]). An open attempt so
+// named gets closure kind 1 with the decision ref; its chain reopens by keyed lookup and the work
+// runs once as a fresh attempt, or a first unit becomes VerifiedNew again. An item that names no
+// held work (an attempt already decided, a mismatched key or receipt) is not_offered, the duplicate
+// guard; it never resolves to another chain. [75] (1026.13 Q1026-HOLD): with no open attempt so
+// named, resume releases the chain or first unit whose automatic attempts stopped, named as
+// Recovery review lists it. Exactly one further automatic attempt follows: a new attempt row; the
+// earlier attempts keep their kind 0 closures, and no row records the decision, so its audit is
+// memory-only (I1026-AUD). The I1026-RB anchor is kept, so that attempt rolled back holds the unit
+// again.
 ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decision) {
     auto &st = *state_;
     const auto &attempt_unit = item.attempt_unit;
@@ -1893,9 +1908,15 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
                 const auto attempt = open_attempt_of(stored);
                 if (!attempt || attempt->unit != attempt_unit)
                     return;
-                if (item.chain ? stored.root.has_value()
-                               : !stored.root && attempt->receipt == item.receipt)
-                    match = key;
+                if (!(item.chain ? stored.root.has_value()
+                                 : !stored.root && attempt->receipt == item.receipt))
+                    return;
+                // [83] (T1026b2-F11): only where review() offers Resume now. A rooted chain is
+                // classified as review() does ([81]); one that does not select or open is
+                // listed with end_chain only, so it is not resumed.
+                if (stored.root && current_answer(st, key.root, stored) != ChainRefusal::none)
+                    return;
+                match = key;
             } catch (const SqliteWorkFailure &) {
                 throw;
             } catch (const std::exception &) {
