@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// STORAGE-025 (#750) tests stage PR2b: interruption replacement evidence (C7 750.11,
-// 750.30, 750.35). Row IDs (K5...) and anchors are in the PR body.
+// STORAGE-025 (#750) tests stage PR2b: interruption and playback reads on the
+// STORAGE-027 populated store. K5-K8: replacement evidence (C7 750.11, 750.30, 750.35);
+// K10, K12, K13: presence and conditional presence (C3, C4); K14: N/N+1 per family
+// (750.2); W4i: the interruption W4 constants (750.2, C2); R3: the review cell reserve
+// (750.16, C5). Row IDs and anchors are in the PR body.
 // fixture.hpp first: its intake helpers name core::ContributionReview, which the
 // contribution review headers of the STORAGE-027 fixture would make ambiguous.
 #include "fixture.hpp"
@@ -46,21 +49,22 @@ Outcome staged(SqliteWriter &w, std::optional<Disposition> &out,
 }
 
 // R3: the row-unit review reserve is ceiling 512 x 104 result cells (Reserve table :531;
-// sqlite_writer.cpp:721-729), and main's replacement lookup needs exactly 312 of them
-// (measured on main; PR body, Measured literals). C5 excludes added companion cells from
-// result_cells, so B must need the same 312.
+// sqlite_writer.cpp:721-729). Main's replacement lookup returns 6 cells: the catalog row
+// (2), the v21 marker (1), the schema probe (0, LIMIT 0) and the attempt row (3). C5
+// excludes added companion cells from result_cells, so B must need the same 6.
 constexpr qsizetype review_cells = 512 * 104;
-constexpr qsizetype lookup_review_cells = 312;
-// Uses exactly `cells` review result cells with plain SELECTs of 104-column rows.
+constexpr qsizetype lookup_review_cells = 2 + 1 + 0 + 3;
+// Uses exactly `cells` review result cells with plain SELECTs of 1,000-column rows, so
+// R3's exact and one-below cases use the same number of filler rows (54 of 512).
 void consume_cells(const SqliteWorkSession &s, qsizetype cells) {
     QStringList wide;
-    for (int i = 0; i < 104; ++i)
+    for (int i = 0; i < 1000; ++i)
         wide.append("0");
-    if (const auto rows = cells / 104)
+    if (const auto rows = cells / 1000)
         (void)s.execute({"WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c) SELECT " +
                              wide.join(',') + " FROM c LIMIT ?",
                          {rows}});
-    if (const auto rest = cells % 104)
+    if (const auto rest = cells % 1000)
         (void)s.execute({"SELECT " + wide.mid(0, int(rest)).join(','), {}});
 }
 
@@ -211,7 +215,8 @@ class Storage025InterruptionTests final : public QObject {
 
     // R3 (Reserve table :531-532; 750.16): inside one row-unit review (entered through the
     // existing detail::ContributionReviewWriterAccess::meter), the replacement lookup
-    // fits when exactly its 312 cells remain, and one fewer is result_limit: the charge
+    // fits when exactly its 6 cells remain, and one cell fewer is result_limit, with the
+    // same filler rows in both cases, so the row ceiling is not the limit: the charge
     // against the review cell reserve equals main's.
     void reviewCellReserveKeepsMainCharge_data() {
         QTest::addColumn<qsizetype>("pre_consumed");
@@ -343,8 +348,8 @@ class Storage025InterruptionTests final : public QObject {
         QTest::newRow("ref-N+1") << "claim" << "route" << bytes(4097) << true;
         QTest::newRow("automation-N") << "claim" << "payload" << bytes(262144) << false;
         QTest::newRow("automation-N+1") << "claim" << "payload" << bytes(262145) << true;
-        QTest::newRow("bonus-payload-N") << "bonus" << "" << QVariant() << false;
         QTest::newRow("bonus-payload-N+1") << "bonus" << "payload" << bytes(9) << true;
+        QTest::newRow("edit-document-N") << "edit" << "pad" << QVariant() << false;
         QTest::newRow("edit-document-N+1") << "edit" << "result" << bytes(8388609) << true;
     }
     void milestoneBounds() {
@@ -373,9 +378,22 @@ class Storage025InterruptionTests final : public QObject {
                 "bonus", {"B", 175},
                 {{milestone_target_edit_fixture::b, MilestoneActionChoice::run}});
             QVERIFY(f.confirm(earn, f.preview(earn)).result.has_value());
-            side_exec(f.db.path,
-                      "UPDATE main.subathon_milestone_edit_operations SET " + assignment + "=?",
-                      {value});
+            if (assignment == "pad") {
+                // N: the committed result audit padded to exactly 8,388,608 B; the
+                // occurrence read decodes only the audit prefix (groups.cpp:225-251).
+                storage_025::Side side(f.db.path);
+                QVERIFY(side.open());
+                auto padded =
+                    side.scalar("SELECT result FROM main.subathon_milestone_edit_operations")
+                        .toByteArray();
+                padded.append(QByteArray(8388608 - padded.size(), '\0'));
+                QVERIFY(side.exec("UPDATE main.subathon_milestone_edit_operations SET result=?",
+                                  {padded}));
+            } else {
+                side_exec(f.db.path,
+                          "UPDATE main.subathon_milestone_edit_operations SET " + assignment + "=?",
+                          {value});
+            }
             o = staged(*f.db.writer, d, [](const SqliteWorkSession &s) {
                 (void)SqliteMilestoneGroupStore(s).pending();
                 return Disposition::committed;
@@ -392,17 +410,12 @@ class Storage025InterruptionTests final : public QObject {
     // constant 4096 at the replacement claim (:1457), and the bonus payload width 8 at
     // apply_replacement_bonus (:1762). Red today: the stub observation hook observes nothing.
     void interruptionConstantsEqualTheirLiterals() {
-        storage_025::Observed seen;
-        {
-            ClaimStore c;
-            std::optional<Disposition> d;
-            QVERIFY(ok(c.claim(d)));
-        }
-        {
-            BonusStore b;
-            std::optional<Disposition> d;
-            QVERIFY(ok(b.apply(d)));
-        }
+        ClaimStore c;
+        BonusStore b;
+        storage_025::Observed seen; // After setup: only the claim and the apply are observed.
+        std::optional<Disposition> d;
+        QVERIFY(ok(c.claim(d)));
+        QVERIFY(ok(b.apply(d)));
         QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
         QVERIFY(seen.has("payload", d::GuardKind::document, 262144));
         QVERIFY(seen.has("route", d::GuardKind::ref, 4096));
