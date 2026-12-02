@@ -11,12 +11,11 @@ function(twitch_001_suite target name source)
 endfunction()
 # Fixture controls; they pass before the implementation.
 twitch_001_suite(server_twitch_001_controls twitch-001.controls controls.cpp)
-# PR1 rows: the writer-outcome table, setup and the authorize URL.
-twitch_001_suite(server_twitch_001_store_outcome twitch-001.store-outcome store_outcome_tests.cpp
-    LABELS intentional-red)
+# PR1 rows: the writer-outcome table (green since I1), setup and the authorize URL.
+twitch_001_suite(server_twitch_001_store_outcome twitch-001.store-outcome store_outcome_tests.cpp)
 twitch_001_suite(server_twitch_001_setup twitch-001.setup setup_tests.cpp LABELS intentional-red)
-# PR2a: the TWA1 codec rows.
-twitch_001_suite(server_twitch_001_records twitch-001.records records_tests.cpp LABELS intentional-red)
+# PR2a: the TWA1 codec rows (green since I1).
+twitch_001_suite(server_twitch_001_records twitch-001.records records_tests.cpp)
 # PR2b: grant authorization callbacks.
 twitch_001_suite(server_twitch_001_callback twitch-001.callback callback_tests.cpp LABELS intentional-red)
 # PR2c: management against stored grants.
