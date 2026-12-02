@@ -4,7 +4,7 @@
 // holds for the rest of the process. Both stores are therefore prepared before the limit
 // is set, and this executable holds only this case.
 //
-// The late-playback lookup (sqlite_milestone_playback.cpp:92) reads only
+// The late-playback lookup (sqlite_milestone_playback.cpp:92-93) reads only
 // length(handoff) on main and refuses a handoff outside 1..4,096 B with
 // invalid_stored_data (:114-116; Refusals "Milestone and delivery"), with the predicate
 // true or false. With a 64 MiB stored handoff under a 32 MiB heap limit (M1's sizes) the
@@ -108,7 +108,7 @@ class Storage025HeapPlaybackTests final : public QObject {
     void lateHandoffOversizedUnderHeapLimit() {
         LatePlaying predicate_true(false);
         LatePlaying predicate_false(true);
-        // Not reset afterwards: SQLite ignores a hard_heap_limit that is not lower.
+        // Not reset afterwards: the pragma only accepts a positive value below the current limit.
         side_exec(predicate_true.f.db.path(), "PRAGMA hard_heap_limit=33554432");
         QCOMPARE(predicate_true.plain_read(), QString("7"));
         const auto o_true = predicate_true.late();
