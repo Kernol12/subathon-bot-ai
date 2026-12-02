@@ -194,10 +194,11 @@ class Store final {
         auto record = rows.front().second;
         record[record.size() - 1] = static_cast<char>(record.back() ^ 0x01);
         const auto scope = rows.front().first;
-        unit([scope, record](const srv::SqliteWorkSession &s) {
+        const auto work = unit([scope, record](const srv::SqliteWorkSession &s) {
             (void)s.execute({"UPDATE main.subathon_provider_credentials SET record=? WHERE scope=?",
                              {record, scope}});
         });
+        require(work.transaction == srv::TransactionOutcome::committed, "Corruption committed");
     }
     StageOutcome stage(const std::vector<SlotGuard> &guards, const std::vector<SlotWrite> &writes,
                        std::optional<UnitAuthority> check = std::nullopt) {

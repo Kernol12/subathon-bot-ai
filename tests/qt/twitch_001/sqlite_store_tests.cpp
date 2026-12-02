@@ -112,26 +112,31 @@ class TwitchSqliteStore : public QObject {
         QCOMPARE(s.peek(Slot::broadcaster).kind, 1);
         QCOMPARE(s.peek(Slot::bot).kind, 1);
     }
-    // S2, S3 (l.70, l.72): a guard that differs by one byte, or says missing, is stale.
+    // S2, S3 (l.70 "exact bytes, or missing", l.72): a guard that differs by one byte, says
+    // missing for a stored slot, or holds bytes for a missing slot (R333P4-4) is stale.
     void S2_S3_stale_guard_data() {
-        QTest::addColumn<bool>("guard_missing");
-        QTest::newRow("one_byte_differs") << false;
-        QTest::newRow("missing_but_stored") << true;
+        QTest::addColumn<int>("variant");
+        QTest::newRow("one_byte_differs") << 0;
+        QTest::newRow("missing_but_stored") << 1;
+        QTest::newRow("bytes_but_missing") << 2; // never seeded: the table stays empty
     }
     void S2_S3_stale_guard() {
-        QFETCH(bool, guard_missing);
+        QFETCH(int, variant);
         Store s(migrated);
-        s.seed(Slot::application, v1);
+        if (variant != 2)
+            s.seed(Slot::application, v1);
         const auto before = s.table();
         const auto other = flipped(v1);
-        const auto out = s.stage({guard(Slot::application, guard_missing ? nullptr : &other)},
+        const auto *held = variant == 0 ? &other : variant == 1 ? nullptr : &v1;
+        const auto out = s.stage({guard(Slot::application, held)},
                                  {put(Slot::application, application_bytes("cid-B", "sec-2"))},
                                  unit_authority(Operation::configure_application, {}, true));
         QCOMPARE(out.result, StageResult::stale);
         QVERIFY(!out.decision);
         QCOMPARE(s.table(), before);
     }
-    // S4 (l.71-72, l.91): matching guards, in-unit denial: denied, nothing written.
+    // S4 (l.71-72, l.88, l.91; ex. 4): matching guards, in-unit denial (freshness lapsed after
+    // the pre-check): denied, nothing written; require_fresh reached the in-unit check.
     void S4_in_unit_denied() {
         Store s(migrated);
         s.authority.unit.reset();
@@ -139,6 +144,7 @@ class TwitchSqliteStore : public QObject {
                                  unit_authority(Operation::configure_application, {}, true));
         QCOMPARE(out.result, StageResult::denied);
         QVERIFY(!out.decision);
+        QVERIFY(s.authority.seen_fresh); // folded in from the removed A2 (review)
         QVERIFY(s.table().empty());
     }
     // S5 (l.73-76): a guard-only slot keeps its bytes; the written slot holds the write.
@@ -190,14 +196,22 @@ class TwitchSqliteStore : public QObject {
         QCOMPARE(s.authority.in_unit_calls.load(), 1);
         QCOMPARE(s.table(), before);
     }
-    // S9 (C333-AEAD): a guarded slot whose ciphertext fails #270 authentication: stale, no
-    // writes, record preserved; a load of it stays SlotUnreadable (records l.101; ex. 36).
+    // S9 (C333-AEAD): a guarded slot whose ciphertext fails #270 authentication "cannot be shown
+    // equal to its guard", whether the guard holds its bytes or says missing (R333P4-1): stale,
+    // no writes, record preserved; a load of it stays SlotUnreadable (records l.101; ex. 36).
+    void S9_unreadable_guard_is_stale_data() {
+        QTest::addColumn<bool>("missing_guard");
+        QTest::newRow("byte_guard") << false;
+        QTest::newRow("missing_guard") << true;
+    }
     void S9_unreadable_guard_is_stale() {
+        QFETCH(bool, missing_guard);
         Store s(migrated);
         s.seed(Slot::bot, v3);
         s.corrupt_only_record();
         const auto before = s.table();
-        const auto out = s.stage({guard(Slot::bot, &v3)}, {put(Slot::bot, bot_at(4))});
+        const auto out =
+            s.stage({guard(Slot::bot, missing_guard ? nullptr : &v3)}, {put(Slot::bot, bot_at(4))});
         QCOMPARE(out.result, StageResult::stale);
         QCOMPARE(s.table(), before);
         QVERIFY(loaded_as(s.load({Slot::bot}), Slot::bot, unreadable));
@@ -211,6 +225,7 @@ class TwitchSqliteStore : public QObject {
         const auto out = s.stage({guard(Slot::bot, nullptr)}, {put(Slot::bot, v3)},
                                  unit_authority(Operation::link_grant, GrantRole::bot, false));
         QCOMPARE(out.result, StageResult::committed);
+        QVERIFY(out.decision);
         QCOMPARE(out.decision->decision_ref, std::string("in-7"));
         const auto &a = s.authority;
         QCOMPARE(a.in_unit_calls.load(), 1);
@@ -222,16 +237,6 @@ class TwitchSqliteStore : public QObject {
         QCOMPARE(a.seen_operation, Operation::link_grant);
         QVERIFY(a.seen_role == GrantRole::bot);
         QVERIFY(!a.seen_fresh);
-    }
-    // A2 (ex. 4; l.88, l.91): freshness lapsed between the pre-check and the unit: denied.
-    void A2_freshness_lapsed_in_unit() {
-        Store s(migrated);
-        s.authority.unit.reset();
-        const auto out = s.stage({guard(Slot::application, nullptr)}, {put(Slot::application, v1)},
-                                 unit_authority(Operation::configure_application, {}, true));
-        QCOMPARE(out.result, StageResult::denied);
-        QVERIFY(s.authority.seen_fresh);
-        QVERIFY(s.table().empty());
     }
     // A3 (l.104; ex. 43): a work exception inside the unit: writer_terminal, nothing landed.
     void A3_in_unit_throws() {
@@ -256,6 +261,7 @@ class TwitchSqliteStore : public QObject {
         QVERIFY(std::get_if<std::vector<LoadedSlot>>(&got));
         QCOMPARE(std::get<std::vector<LoadedSlot>>(got).size(), 3u);
         QVERIFY(loaded_as(got, Slot::broadcaster, missing));
+        QVERIFY(value_of(got, Slot::application) && value_of(got, Slot::bot));
         QCOMPARE(bytes_of(value_of(got, Slot::application)->bytes()), v1);
         QCOMPARE(bytes_of(value_of(got, Slot::bot)->bytes()), v3);
     }
