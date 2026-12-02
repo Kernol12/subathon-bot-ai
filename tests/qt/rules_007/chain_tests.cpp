@@ -407,6 +407,20 @@ struct ChainCases {
         QVERIFY(order.size() >= 2 && order.at(0) == s.event("RK", 1) &&
                 order.at(1) == s.event("RK", 2));
         QCOMPARE(passes_of_e1(), std::size_t{1}); // was: R's units.size() == 2 (1026.15)
+        // 1026.16: no rollback is injected here, so no C7 retry can add an attempt. E1 ran once:
+        // exactly one attempt anchored on it, with no closure (the pass-unit index guards the pass
+        // count; these lines guard against a second run).
+        const auto after = s.rows("R");
+        std::vector<std::string> e1_attempts;
+        for (const auto &a : after.attempts)
+            if (a.anchor == r_e1)
+                e1_attempts.push_back(a.unit);
+        QCOMPARE(e1_attempts.size(), std::size_t{1});
+        QCOMPARE(count(after.closures,
+                       [&](const ClosureRow &c) {
+                           return std::ranges::find(e1_attempts, c.unit) != e1_attempts.end();
+                       }),
+                 std::size_t{0});
         QCOMPARE(s.credit(s.event("RK", 1)), 7000);
         QCOMPARE(s.credit(s.event("RK", 2)), 7000);
         QCOMPARE(s.actions.dispatched.size(), std::size_t{1});
