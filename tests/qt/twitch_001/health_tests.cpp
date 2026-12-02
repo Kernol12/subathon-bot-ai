@@ -496,21 +496,37 @@ class TwitchHealth : public QObject {
     }
 
     // Ex. 40 (§2 l.50-57): an unknown UTC ends g; it stays ended; a refresh follows either way.
+    // T333I5-1 (333.53 I5c): the same cut-off for an `unverified` grant (§2 l.42-48, l.56-57).
     void EX40_clock_unknown_data() {
         QTest::addColumn<bool>("after_expiry");
-        QTest::newRow("returns_before_expiry") << false;
-        QTest::newRow("returns_after_expiry") << true;
+        QTest::addColumn<bool>("unverified");
+        QTest::newRow("returns_before_expiry") << false << false;
+        QTest::newRow("returns_after_expiry") << true << false;
+        QTest::newRow("unverified_returns_before_expiry") << false << true;
     }
     void EX40_clock_unknown() {
         QFETCH(bool, after_expiry);
+        QFETCH(bool, unverified);
         Harness h;
-        healthy_bot(h);
+        if (unverified) { // as EX30 variant 0: an hourly validation that is not sent
+            healthy_bot(h, bot_g1, "10800");
+            advance(h, 3600000);
+            const auto from = h.http.seen.size();
+            h.http.validate_by_token.erase("at-0");
+            h.http.fail(Endpoint::validate, TransportFailure::not_sent);
+            turns_until(h, [&] { return validations_of(h, from, "at-0") >= 1; });
+            QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::unverified);
+        } else {
+            healthy_bot(h);
+        }
         QVERIFY(h.auth->lease_current(GrantRole::bot, 1));
         const auto utc = *h.clock.utc;
         h.clock.utc.reset();
         QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
         h.auth->maintain();
         QVERIFY(ended(h, 1));
+        if (unverified)
+            QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
         h.clock.utc = utc + (after_expiry ? 5011271000ull + 1000 : 1000);
         QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
         turns_until(h, [&] { return refresh_sends(h, "rt-0") >= 1; });
@@ -687,9 +703,11 @@ class TwitchHealth : public QObject {
         near_margin(h); // healthy bot g1, confirmed expiry 200 s away: a margin refresh is due
         const auto from = h.http.seen.size();
         h.auth->report_rejected(GrantRole::bot, 1);
+        QVERIFY(h.auth->lease_current(GrantRole::bot, 1)); // unchanged until the result (T333I5-3)
         h.auth->maintain();
         QCOMPARE(validations_of(h, from, "at-0"), 1);
         QCOMPARE(h.http.count(Endpoint::token), 0);
+        QVERIFY(!ended(h, 1));
         QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
         QCOMPARE(h.auth->health(GrantRole::bot).generation, 1u);
     }
@@ -706,16 +724,17 @@ class TwitchHealth : public QObject {
         QCOMPARE(validations_of(h, from, "at-0"), 1);
     }
 
-    // 333.53 I5b: no hourly validation before one hour of elapsed time since the last validation;
-    // one once an hour has elapsed.
+    // 333.53 I5b: no hourly validation before one hour of elapsed time since the last validation,
+    // even with UTC a full hour on (T333I5-2); one once an hour of elapsed time has passed.
     void HV02_hourly_cadence_on_elapsed() {
         Harness h;
         healthy_bot(h);
         const auto from = h.http.seen.size();
-        advance(h, 3599999);
+        *h.clock.utc += 3600000;
+        *h.clock.elapsed += 3599999;
         settle(h);
         QCOMPARE(validations_of(h, from, "at-0"), 0);
-        advance(h, 1);
+        *h.clock.elapsed += 1;
         h.auth->maintain();
         QCOMPARE(validations_of(h, from, "at-0"), 1);
     }

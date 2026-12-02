@@ -276,8 +276,11 @@ struct ErasingHttp final : HttpPort {
     // Wipes the replies that no request consumed (test-owned, so not the service's copies).
     void wipe_unused() {
         for (auto &[e, queue] : replies)
-            for (auto &r : queue)
+            for (auto &r : queue) {
                 wipe(r.body.data(), r.body.size());
+                for (auto &[name, value] : r.headers)
+                    wipe(value.data(), value.size());
+            }
     }
 };
 
@@ -386,29 +389,49 @@ class TwitchErasure : public QObject {
     }
 
     // E6 (333.53 I5d; V333I3-4, C333I3-3): the probe's replies are wiped whole, response headers
-    // included. Both replies echo the application token in a header value; neither the header nor
-    // the body leaves a copy behind.
+    // included, on every exit (T333I5-4): the success path; a token 200 whose body carries no
+    // usable token (provider_unclassified, no validate); a validate reply for another client
+    // (client_mismatch). Each reply echoes the application token in a header value; neither the
+    // header nor the body leaves a copy behind.
+    void E6_probe_reply_headers_wiped_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("validated") << 0;
+        QTest::newRow("token_body_unusable") << 1;
+        QTest::newRow("validate_client_mismatch") << 2;
+    }
     void E6_probe_reply_headers_wiped() {
+        QFETCH(int, variant);
         static std::array<char, 40> storage{};
         const auto echoed = generated(storage, 333053u);
         Rig r(false);
         r.auth->start();
-        r.http.reply(Endpoint::token, 200, json({{"access_token", quoted(echoed)}}),
+        r.http.reply(Endpoint::token, 200,
+                     variant == 1 ? json({{"token_type", "\"bearer\""}})
+                                  : json({{"access_token", quoted(echoed)}}),
                      {{"X-Echo", std::string(echoed)}});
         r.http.reply(Endpoint::validate, 200,
-                     json({{"client_id", "\"cid-A\""},
+                     json({{"client_id", variant == 2 ? "\"cid-B\"" : "\"cid-A\""},
                            {"login", "null"},
                            {"scopes", "[]"},
                            {"user_id", "null"},
                            {"expires_in", "5011271"}}),
                      {{"X-Echo", std::string(echoed)}});
         std::optional<ApplicationState> state;
+        std::optional<Refusal> refused;
         const auto hits = r.scanned({echoed, secret}, [&] {
             auto out = r.auth->submit_application(binding(), "cid-A", bytes(secret), context());
             if (auto *g = std::get_if<ApplicationGuidance>(&out))
                 state = g->state;
+            if (auto *f = std::get_if<Refusal>(&out))
+                refused = *f;
         });
-        QCOMPARE(state, std::optional(ApplicationState::validated));
+        if (variant == 0)
+            QCOMPARE(state, std::optional(ApplicationState::validated));
+        else
+            QCOMPARE(refused, std::optional(variant == 1 ? Refusal::provider_unclassified
+                                                         : Refusal::client_mismatch));
+        if (variant == 1)
+            QCOMPARE(r.http.sent[Endpoint::validate], 0);
         QCOMPARE(hits.freed, 0);
         QCOMPARE(hits.live, 0);
     }
