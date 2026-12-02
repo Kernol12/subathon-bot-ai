@@ -222,6 +222,7 @@ struct Authorization::State {
         SecretBytes guard, write;
         std::optional<Cleanup> on_drop; // a new token, cleaned up when the candidate is dropped
         bool held = false;
+        bool retry = false; // a not_sent clear: its commit queues the refresh again (I333-RETRY)
     };
     // The role's queued follow-up flow (§5 l.209): at most one per role, coalesced.
     enum class Next : std::uint8_t { none, validate, refresh };
@@ -610,6 +611,12 @@ struct Authorization::State {
         switch (stage(guards, writes, std::nullopt).result) {
         case StageResult::committed:
             install(role, std::move(unit.write));
+            // I333-RETRY (advisor 333.50): a not_sent clear that commits and leaves the role
+            // uncertain queues the refresh again for a later turn, as §5 retries `unavailable`
+            // and §6 step 1 its marker. Decided from this unit's result only: a held, stale or
+            // terminal clear (store-unavailable wins) queues nothing.
+            if (unit.retry && grant(role).state == GrantState::uncertain)
+                grant(role).next = Next::refresh;
             return;
         case StageResult::not_started:
         case StageResult::rolled_back:
@@ -710,7 +717,8 @@ struct Authorization::State {
         ReplyWipe wipe(reply);
         const auto *failure = std::get_if<TransportFailure>(&reply);
         if (failure && *failure == TransportFailure::not_sent) { // clear: `02` at g
-            run_unit(role, Unit{std::move(marker_bytes), std::move(original), std::nullopt});
+            run_unit(role,
+                     Unit{std::move(marker_bytes), std::move(original), std::nullopt, false, true});
             return;
         }
         refreshed[index_of(role)].push_back(record->generation);
