@@ -2,8 +2,8 @@
 // TWITCH-001 PR2c: management against stored grants: credential change (PR #960 ex. 31-33),
 // bounds and unreadable slots (ex. 36), a held service unit (ex. 41, substitute row), terminal
 // writer outcomes (ex. 43), refusal precedence (E_C5) and a credential change with an unreadable
-// grant (C333-UNREAD), and the I4 rows R333I4-2 and I333-RETRY (333.50). State §3-§6, §7; PR
-// §4; C333-V11Q.
+// grant (C333-UNREAD), and the I4 rows R333I4-2 and I333-RETRY (333.50, 333.51). State §3-§6,
+// §7; PR §4; C333-V11Q.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -533,6 +533,44 @@ class TwitchManagement : public QObject {
         QCOMPARE(refresh_sends(h, "rt-0"), 1);
         h.auth->maintain(); // the retry
         QCOMPARE(refresh_sends(h, "rt-0"), 2);
+    }
+
+    // 333.50 condition 4, 333.51 (state §3 store-unavailable: "No provider request is sent"): the
+    // clear ends writer_terminal with its write landed, or writer_unavailable. Store-unavailable
+    // wins: no retry is queued or sent, whatever landed on disk.
+    void RT04_terminal_clear_no_retry_data() {
+        QTest::addColumn<int>("result");
+        QTest::addColumn<bool>("lands");
+        QTest::newRow("writer_terminal_landed") << int(StageResult::writer_terminal) << true;
+        QTest::newRow("writer_unavailable") << int(StageResult::writer_unavailable) << false;
+    }
+    void RT04_terminal_clear_no_retry() {
+        QFETCH(int, result);
+        QFETCH(bool, lands);
+        Harness h;
+        cleared_after_not_sent(
+            h, {{StageResult::committed, true}, {static_cast<StageResult>(result), lands}});
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        QVERIFY(!h.auth->guidance(context()).store_available);
+        if (lands)
+            QCOMPARE(h.store.values.at(Slot::bot), grant_bytes(bot_g1)); // the clear landed
+        settle(h);
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+    }
+
+    // 333.51: the clear commits, so the retry is queued; then a load ends writer_terminal (a
+    // callback's admission load) before the retry's turn. Store-unavailable wins: no send.
+    void RT05_store_unavailable_from_load_no_retry() {
+        Harness h;
+        cleared_after_not_sent(h);
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        const auto state = begin(h, GrantRole::broadcaster);
+        QVERIFY(!state.empty());
+        h.store.load_hook = [] { return std::optional(LoadFailure::writer_terminal); };
+        QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
+        QVERIFY(!h.auth->guidance(context()).store_available);
+        settle(h);
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
     }
 };
 
