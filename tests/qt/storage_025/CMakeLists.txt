@@ -37,7 +37,8 @@ storage_025_suite(server_storage_025_interruption storage-025-interruption inter
 # store. Route (a): it links the STORAGE-003 W2-W5 owner, service and writer objects, so
 # configure with -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON -DSUBATHON_BUILD_STORAGE_003_W2_W5=ON.
 if(NOT TARGET subathon_storage_003_w2_w4_owner)
-    message(FATAL_ERROR "STORAGE-025 clock suite needs SUBATHON_BUILD_STORAGE_003_W2_W5=ON")
+    message(FATAL_ERROR "STORAGE-025 clock suite needs SUBATHON_BUILD_STORAGE_003_STAGE1=ON "
+        "and SUBATHON_BUILD_STORAGE_003_W2_W5=ON")
 endif()
 storage_025_suite(server_storage_025_clock storage-025-clock clock_tests.cpp
     LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service

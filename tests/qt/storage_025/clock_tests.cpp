@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // STORAGE-025 (#750) PR3a: C11 clock checkpoint rows (L1-L6, L8) and the clock W4
-// constant, on the STORAGE-003 #834 W2-W5 store. A side connection with CHECKs
-// ignored writes the corrupt cell into the stopped store; then either the seed
-// owner runs again (its readback, sqlite_application_bundle.cpp:118,:122) or one
-// real S/Q service attempt runs the clock follow (sqlite_clock_follow.cpp:13).
-// Expected outcomes come from the PR #940 contract C11 and its refusal and
-// over-allowance tables; seed() and service() repeat w2_w4_probe_tests.cpp:30-96.
+// constant, on the STORAGE-003 #834 W2-W5 store. After the writer opened, a side
+// connection with CHECKs ignored writes the corrupt cell; then either the seed owner
+// runs again (its readback, sqlite_application_bundle.cpp:118,:122), or one real S/Q
+// service attempt runs the clock follow (sqlite_clock_follow.cpp:13) or, on a replay,
+// the closure fence (:454). Expected outcomes come from the PR #940 contract C11 and
+// its refusal and over-allowance tables; commit_unit() and seed() repeat
+// w2_w4_probe_tests.cpp:20-75, and service() follows its attempt() at :83-98.
 #include "fixture.hpp"
 
 #include "../storage_003/w2_w4_observer.hpp"
@@ -102,12 +103,17 @@ ApplicationServiceCompletion service(const DisposableFile &file, const Edit &edi
     return std::move(*done);
 }
 
-// The outcome as one comparable token: "applied", or the writer's own refusal
-// (whole-unit rollback, no owner failure detail, no response) as "refused:<WorkError>".
+// The outcome as one comparable token: "applied" or "existing_operation" (a committed
+// response), or the writer's own refusal (whole-unit rollback, no owner failure detail,
+// no response) as "refused:<WorkError>".
 QString outcome(const ApplicationServiceCompletion &c) {
     if (c.transaction == TransactionOutcome::committed && c.response &&
-        c.response->disposition == D::applied && c.work_error == WorkError::none)
-        return "applied";
+        c.work_error == WorkError::none) {
+        if (c.response->disposition == D::applied)
+            return "applied";
+        if (c.response->disposition == D::existing_operation)
+            return "existing_operation";
+    }
     if (c.transaction == TransactionOutcome::rolled_back && !c.failure && !c.response)
         return "refused:" + QString::number(int(c.work_error));
     return QString("other{transaction %1, work_error %2}")
@@ -143,14 +149,32 @@ QString seed_again(const DisposableFile &file, const Edit &edit = {},
 }
 
 // Writes one stored cell exactly as bound, CHECKs ignored, beside the open writer.
-Edit corrupt(const DisposableFile &file, const QString &sql, const QVariant &value) {
-    return [&file, sql, value] {
+// With `type`, the stored class of the slot's pending_revision is asserted after it.
+Edit corrupt(const DisposableFile &file, const QString &sql, const QVariant &value,
+             const QString &type = {}) {
+    return [&file, sql, value, type] {
         storage_025::Side side(file.path());
         require(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
                     side.exec(sql, {value}),
                 "Side edit beside the open writer");
+        require(type.isEmpty() || side.rows("SELECT typeof(pending_revision) FROM "
+                                            "main.subathon_clock_checkpoint") == SqlRows{{type}},
+                "pending_revision is stored as " + type.toStdString());
     };
 }
+// Guarded statements whose SQL holds `from`, with this entry and literal (C3 spelling).
+bool observed_in(const storage_025::Observed &seen, const QString &from, const QString &column,
+                 qsizetype bound) {
+    for (const auto &s : seen.statements)
+        if (s.sql.contains(from))
+            for (const auto &e : s.entries)
+                if (e.column == column && e.kind == subathon::server::detail::GuardKind::document &&
+                    e.bound == bound && storage_025::Observed::literal(s.sql, column, bound))
+                    return true;
+    return false;
+}
+const QString select_slot_from = "FROM main.subathon_clock_checkpoint LIMIT 2";
+const QString fence_from = "FROM main.subathon_clock_checkpoint WHERE singleton=1 LIMIT 2";
 QByteArray padded(const QByteArray &document, qsizetype size) {
     return document + QByteArray(size - document.size(), '\0');
 }
@@ -182,9 +206,9 @@ class Storage025ClockTests final : public QObject {
         check([&] {
             DisposableFile file;
             seed(file);
-            QCOMPARE(seed_again(
-                         file, text ? corrupt(file, slot_cell.arg("pending_revision"), QString("1"))
-                                    : Edit{}),
+            QCOMPARE(seed_again(file, text ? corrupt(file, slot_cell.arg("pending_revision"),
+                                                     QString("x"), "text")
+                                           : Edit{}),
                      expected);
         });
     }
@@ -224,29 +248,63 @@ class Storage025ClockTests final : public QObject {
     // L5, L6 (750.26, 750.32): TEXT and BLOB pending values are withheld scalars and
     // refuse with sql_failure; REAL is not withheld and compares as on main. On main all
     // three already refuse: the slot CAS sets revision, so SQLite re-evaluates the pending
-    // CHECK (sqlite_clock_checkpoint.cpp:132-134) and the UPDATE fails (measured, PR body).
+    // CHECK (sqlite_clock_checkpoint.cpp:132-134) and the UPDATE fails (I750T-L5, 750.45).
+    // pending_ordinal is integer 1, so only pending_revision's class breaks the CHECK; the
+    // values keep their class under the column's INTEGER affinity.
     void followPending_data() {
         QTest::addColumn<QVariant>("value");
+        QTest::addColumn<QString>("type");
         QTest::addColumn<QString>("expected");
-        QTest::newRow("L5-text") << QVariant(QString("1")) << refused(WorkError::sql_failure);
-        QTest::newRow("L5-blob") << QVariant(QByteArray("1")) << refused(WorkError::sql_failure);
-        QTest::newRow("L6-real") << QVariant(1.0) << refused(WorkError::sql_failure);
+        const auto failure = refused(WorkError::sql_failure);
+        QTest::newRow("L5-text") << QVariant(QString("x")) << "text" << failure;
+        QTest::newRow("L5-blob") << QVariant(QByteArray("1")) << "blob" << failure;
+        QTest::newRow("L6-real") << QVariant(1.5) << "real" << failure;
     }
     void followPending() {
         QFETCH(QVariant, value);
+        QFETCH(QString, type);
         QFETCH(QString, expected);
         check([&] {
             DisposableFile file;
             seed(file);
-            QCOMPARE(
-                outcome(service(file, corrupt(file, slot_cell.arg("pending_revision"), value))),
-                expected);
+            const auto edit = corrupt(file,
+                                      "UPDATE main.subathon_clock_checkpoint SET "
+                                      "pending_revision=?,pending_ordinal=1 WHERE singleton=1",
+                                      value, type);
+            QCOMPARE(outcome(service(file, edit)), expected);
         });
     }
 
-    // L8 (over-allowance table, C11): a slot document one byte over the unit's whole
-    // result allowance. Seed: WorkError::result_limit; follow: SqliteWorkFailure
-    // (result_limit) as the writer's refusal. B charges the withheld value the same (C5).
+    // L4f (R750P3A-2; C11 :452-456, 750.23): the read-only closure fence on the replay
+    // path reads the slot document (sqlite_clock_follow.cpp:454) and checks only its
+    // prefix (slot_identity, :458). After one applied attempt, the same command replays:
+    // healthy and at N (262,144 B, valid prefix) it gives existing_operation, as on main;
+    // at N+1 B withholds and refuses with sql_failure (main replays, red).
+    void fencedReplayDocument_data() {
+        QTest::addColumn<int>("size");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("healthy") << 0 << "existing_operation";
+        QTest::newRow("L4f-fence-N") << 262144 << "existing_operation";
+        QTest::newRow("L4f-fence-N+1") << 262145 << refused(WorkError::sql_failure);
+    }
+    void fencedReplayDocument() {
+        QFETCH(int, size);
+        QFETCH(QString, expected);
+        check([&] {
+            DisposableFile file;
+            seed(file);
+            QCOMPARE(outcome(service(file)), QString("applied"));
+            const auto edit =
+                size > 0 ? corrupt(file, slot_cell.arg("document"), padded(slot_document, size))
+                         : Edit{};
+            QCOMPARE(outcome(service(file, edit)), expected);
+        });
+    }
+
+    // L8 (over-allowance table, C11): a slot document larger than the unit's whole
+    // cumulative result allowance (its size is the declared allowance + 1, not an edge).
+    // Seed: WorkError::result_limit; follow: SqliteWorkFailure(result_limit) as the
+    // writer's refusal. B charges the withheld value the same (C5).
     void overAllowance_data() {
         QTest::addColumn<bool>("follow");
         QTest::newRow("L8-seed") << false;
@@ -271,7 +329,8 @@ class Storage025ClockTests final : public QObject {
     }
 
     // W4 (C2 r4): clock_document_bytes is 262,144 in the guard literal of both document
-    // entries of read_join and of the seed's select_slot. Red today: the stub observes nothing.
+    // entries of read_join, of the seed's select_slot and of the fence's slot read (:454),
+    // each picked by its own FROM clause (R750P3A-3). Red today: the stub observes nothing.
     void clockConstantEqualsItsLiteral() {
         check([&] {
             DisposableFile file;
@@ -279,11 +338,13 @@ class Storage025ClockTests final : public QObject {
             storage_025::Observed seen;
             QCOMPARE(seed_again(file), QString("already_present"));
             QCOMPARE(outcome(service(file)), QString("applied"));
+            QCOMPARE(outcome(service(file)), QString("existing_operation"));
             QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
-            using K = subathon::server::detail::GuardKind;
-            QVERIFY(seen.has("s.document", K::document, 262144));
-            QVERIFY(seen.has("e.document", K::document, 262144));
-            QVERIFY(seen.has("document", K::document, 262144));
+            const QString join_from = "FROM subathon_clock_checkpoint s LEFT JOIN";
+            QVERIFY(observed_in(seen, join_from, "s.document", 262144));
+            QVERIFY(observed_in(seen, join_from, "e.document", 262144));
+            QVERIFY(observed_in(seen, select_slot_from, "document", 262144));
+            QVERIFY(observed_in(seen, fence_from, "document", 262144));
         });
     }
 };
