@@ -214,16 +214,28 @@ class FakeActions final : public ActionOwner {
         return out;
     }
     void dispatch(const std::string &job) override { dispatched.push_back(job); }
+    // [69] owner-side checks (1026.5): permit, true and supported, unless a row scripts an
+    // execution deny for the bound actions it selects (by payload, never by request names).
+    std::function<bool(const core::RuleBoundAction &)> deny_execution;
+    core::RuleGate execution(const core::RuleBoundAction &bound, std::string_view) override {
+        return deny_execution && deny_execution(bound) ? core::RuleGate::deny
+                                                       : core::RuleGate::permit;
+    }
+    bool valid_target(const core::RuleBoundAction &) override { return true; }
+    core::RuleCapability capability(const core::RuleBoundAction &) override {
+        return core::RuleCapability::supported;
+    }
 };
 
 // I1026-AUTH ([69], spec l.369-371): the rule author's delegated automation authority. Every
 // author holds USE and GRANT for each bound request's exact tuple, as rule_simulator.cpp's
-// modelled grant, unless a row scripts otherwise: `denied` authors hold complete facts with no
-// allow row for the listed operations (authorization_hold), and `unavailable` authors get no
-// facts (authority_unavailable).
+// modelled grant, unless a row scripts otherwise: a `denied` author holds complete facts with no
+// allow row for a request that binds one of the listed resource values (authorization_hold), and
+// `unavailable` authors get no facts (authority_unavailable). No decision depends on operation,
+// slot or unit names, which [69] leaves non-normative (1026.5 (3)).
 class FakeAuthority final : public AuthorityPort {
   public:
-    std::map<std::string, std::set<std::string>> denied; // author -> operations without a grant
+    std::map<std::string, std::set<std::string>> denied; // author -> resource values not granted
     std::set<std::string> unavailable;                   // authors with no facts
     std::optional<core::RuleActionAuthorityFacts> facts(const SqliteWorkSession &,
                                                         std::string_view author,
@@ -249,7 +261,10 @@ class FakeAuthority final : public AuthorityPort {
         }
         std::vector<core::PermissionPolicyEntry> entries;
         const auto refused = denied.find(who);
-        if (refused == denied.end() || !refused->second.contains(r.operation))
+        if (refused == denied.end() ||
+            std::ranges::none_of(r.resources, [&](const core::PermissionResourceBinding &bound) {
+                return refused->second.contains(bound.resource);
+            }))
             entries.push_back({core::PermissionOrigin::individual,
                                who,
                                {},

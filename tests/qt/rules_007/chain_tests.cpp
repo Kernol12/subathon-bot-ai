@@ -5,8 +5,9 @@
 // runs RulesChainState (b1), server_rules_007_recovery runs RulesChainRecovery (b2).
 // Author permissions ([69] I1026-AUTH, spec l.369-371): every row's rules are authored by
 // `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each bound
-// action's exact tuple (rule.delta, rule.modifier.activate, rule.chat, rule.emit). Only
-// c1026a and c1026b script a denied or unavailable author; each states its own.
+// action's exact request tuple (delta, modifier activation, chat and emit actions); FakeActions
+// answers the owner-side execution, target and capability checks with permit, true and
+// supported. Only c1026a, c1026b and c1026c script otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
 namespace {
@@ -460,6 +461,7 @@ struct ChainCases {
     void c776a1PortThatEndsStartupSessionIsUnavailable();
     void c1026aDeniedActionStopsAtItsPosition();
     void c1026bUnavailableAuthorityStopsAtItsPosition();
+    void c1026cOwnerDeniedExecutionStopsAtItsPosition();
 };
 } // namespace
 
@@ -712,6 +714,9 @@ class RulesChainState : public QObject, GuardedCases {
     void c1026bUnavailableAuthorityStopsAtItsPosition() {
         guard(&ChainCases::c1026bUnavailableAuthorityStopsAtItsPosition);
     }
+    void c1026cOwnerDeniedExecutionStopsAtItsPosition() {
+        guard(&ChainCases::c1026cOwnerDeniedExecutionStopsAtItsPosition);
+    }
 };
 
 // RULES-008 sub-PR b2 (1026.3 Q6): startup recovery and operator decisions. The same case
@@ -916,11 +921,12 @@ void ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable() {
 // position with no effect, earlier accepted actions keep theirs, the other selected rules run,
 // and the unit commits its pass.
 namespace {
-// Author `limited` holds no grant for rule.chat; `author` holds every grant. S stops at its
-// chat (position 1, authorization_hold) after its +5000 and before its emit; U's +700 runs.
+// Author `limited` holds no grant for a request that binds chat route `route` (fixture chat());
+// `author` holds every grant. S stops at its chat (position 1, authorization_hold) after its
+// +5000 and before its emit; U's +700 runs.
 void ChainCases::c1026aDeniedActionStopsAtItsPosition() {
     Scenario s;
-    s.authority.denied["limited"] = {"rule.chat"};
+    s.authority.denied["limited"] = {"route"};
     CHAIN_OK(s.vn());
     auto capture = configure(
         {32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5000), chat("c"), spawn("to-a", "a")}),
@@ -970,6 +976,34 @@ void ChainCases::c1026bUnavailableAuthorityStopsAtItsPosition() {
         QCOMPARE(s.credit("R"), port ? 700 : 0);
         QVERIFY(s.run().empty());
     }
+}
+// [69] (1026.5 (1)): the owner's execution gate denies S's chat. Author `author` holds every
+// grant, so the stop comes from the owner-side gate: S stops at its chat (position 1,
+// authorization_hold, channel execution) after its +5000 and before its emit; U's +700 runs.
+void ChainCases::c1026cOwnerDeniedExecutionStopsAtItsPosition() {
+    Scenario s;
+    s.actions.deny_execution = [](const core::RuleBoundAction &bound) {
+        return std::holds_alternative<core::RuleChatAction>(bound.payload);
+    };
+    CHAIN_OK(s.vn());
+    s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {},
+                                             {add("r", 5000), chat("c"), spawn("to-a", "a")}),
+                                        rule("U", Kind::cheer, {}, {add("u", 700)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto r = s.rows("R");
+    QCOMPARE(r.events.size(), std::size_t{1});
+    QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 2);
+    const auto &stopped = r.units.at(0).pass->rules.at(0);
+    QVERIFY(stopped.captured_index == 0 && stopped.accepted.size() == 1 && stopped.stop &&
+            stopped.stop->position == 1 &&
+            stopped.stop->refusal == core::RuleActionRefusal::authorization_hold &&
+            stopped.stop->detail &&
+            stopped.stop->detail->channel == core::RuleAuthorityChannel::execution);
+    const auto &other = r.units.at(0).pass->rules.at(1);
+    QVERIFY(other.captured_index == 1 && other.accepted.size() == 1 && !other.stop);
+    QCOMPARE(s.credit("R"), 5700);
+    QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs"), qint64(0));
+    QVERIFY(s.run().empty());
 }
 } // namespace
 

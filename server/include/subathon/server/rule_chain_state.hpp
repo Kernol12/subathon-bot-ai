@@ -115,6 +115,18 @@ class ActionOwner {
     [[nodiscard]] virtual std::vector<std::string> modifiers(const SqliteWorkSession &) = 0;
     // Outbound dispatch of a committed job; held under a restore marker [29].
     virtual void dispatch(const std::string &job_ref) = 0;
+    // Owner-side checks of one bound action ([69], 1026.5), wired unchanged into the core's
+    // RuleActionChecks and run before submission, after the author's authority. The execution
+    // gate is the independent sender or execution-subject gate. An owner that does not answer
+    // keeps these defaults, which fail closed.
+    [[nodiscard]] virtual core::RuleGate execution(const core::RuleBoundAction &,
+                                                   std::string_view /*snapshot*/) {
+        return core::RuleGate::unavailable;
+    }
+    [[nodiscard]] virtual bool valid_target(const core::RuleBoundAction &) { return false; }
+    [[nodiscard]] virtual core::RuleCapability capability(const core::RuleBoundAction &) {
+        return core::RuleCapability::unavailable;
+    }
 };
 
 // Milestone owners (#867 groups, MILE-07 reset): groups a source unit staged and
@@ -241,7 +253,7 @@ struct Turn {
 // The rule author's delegated automation authority (spec l.369-371, [69] I1026-AUTH): the facts
 // for one bound action, read on the unit's session. An empty answer, or no port, gives
 // authority_unavailable at that action's position; the host never supplies or widens facts.
-// Production composes no port until the permission-graph adapter exists.
+// Production composes no port until the permission-graph adapter (#1113) exists.
 class AuthorityPort {
   public:
     virtual ~AuthorityPort() = default;
