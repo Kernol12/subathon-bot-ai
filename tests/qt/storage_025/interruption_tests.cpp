@@ -23,9 +23,9 @@ using storage_025::of;
 using storage_025::Outcome;
 
 namespace {
-// Main's exact cumulative result allowance for the healthy revision-1 lookup, measured on
-// main (PR body, Measured literals). C5 "Existing guards" charges the `:1416` CASE's
-// projected cell, so B must need the same allowance.
+// Main's exact cumulative result allowance for the healthy revision-1 lookup: 6 cells x 8 B,
+// confirmed by measurement on main (PR #1095 body, Measured literals). C5 "Existing guards"
+// charges the `:1416` CASE's projected cell, so B must need the same allowance.
 constexpr qsizetype lookup_allowance = 48;
 
 // Runs one statement on a side connection to `path` with CHECKs ignored.
@@ -367,10 +367,9 @@ class Storage025InterruptionTests final : public QObject {
             o = c.claim(d);
         } else if (store == "bonus") {
             BonusStore b;
-            if (!assignment.isEmpty())
-                side_exec(b.f.db.path(),
-                          "UPDATE main.subathon_milestone_slot_versions SET " + assignment + "=?",
-                          {value});
+            side_exec(b.f.db.path(),
+                      "UPDATE main.subathon_milestone_slot_versions SET " + assignment + "=?",
+                      {value});
             o = b.apply(d);
         } else {
             milestone_target_edit_fixture::File f;
@@ -378,22 +377,16 @@ class Storage025InterruptionTests final : public QObject {
                 "bonus", {"B", 175},
                 {{milestone_target_edit_fixture::b, MilestoneActionChoice::run}});
             QVERIFY(f.confirm(earn, f.preview(earn)).result.has_value());
-            if (assignment == "pad") {
-                // The committed result audit padded to exactly `value` bytes (N or N+1); the
-                // occurrence read decodes only the audit prefix (groups.cpp:225-251).
-                storage_025::Side side(f.db.path);
-                QVERIFY(side.open() && side.exec("PRAGMA ignore_check_constraints=ON"));
-                auto padded =
-                    side.scalar("SELECT result FROM main.subathon_milestone_edit_operations")
-                        .toByteArray();
-                padded.append(QByteArray(value.toLongLong() - padded.size(), '\0'));
-                QVERIFY(side.exec("UPDATE main.subathon_milestone_edit_operations SET result=?",
-                                  {padded}));
-            } else {
-                side_exec(f.db.path,
-                          "UPDATE main.subathon_milestone_edit_operations SET " + assignment + "=?",
-                          {value});
-            }
+            // Every edit row pads: the committed result audit padded to exactly `value`
+            // bytes (N or N+1); the occurrence read decodes only the audit prefix
+            // (groups.cpp:225-251).
+            storage_025::Side side(f.db.path);
+            QVERIFY(side.open() && side.exec("PRAGMA ignore_check_constraints=ON"));
+            auto padded = side.scalar("SELECT result FROM main.subathon_milestone_edit_operations")
+                              .toByteArray();
+            padded.append(QByteArray(value.toLongLong() - padded.size(), '\0'));
+            QVERIFY(
+                side.exec("UPDATE main.subathon_milestone_edit_operations SET result=?", {padded}));
             o = staged(*f.db.writer, d, [](const SqliteWorkSession &s) {
                 (void)SqliteMilestoneGroupStore(s).pending();
                 return Disposition::committed;
