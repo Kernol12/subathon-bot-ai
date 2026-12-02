@@ -127,6 +127,7 @@ struct OriginalEntries {
     ArrivalEntries arrival;
 };
 OriginalEntries original_entries(guarded_sql::Projection &p) {
+    const auto from = p.size();
     OriginalEntries e;
     e.receipt_id = p.id("receipt_id");
     e.provider = p.ref("provider");
@@ -135,6 +136,7 @@ OriginalEntries original_entries(guarded_sql::Projection &p) {
     e.opaque_id = p.ref("opaque_id");
     e.facts = facts_entries(p);
     e.arrival = arrival_entries(p);
+    guarded_sql::expect_columns(p, from, original_columns());
     return e;
 }
 struct AttemptEntries {
@@ -145,12 +147,14 @@ struct AttemptEntries {
     guarded_sql::Scalar disposition;
 };
 AttemptEntries attempt_entries(guarded_sql::Projection &p) {
+    const auto from = p.size();
     AttemptEntries e;
     e.receipt_id = p.id("receipt_id");
     e.ordinal = p.scalar("ordinal");
     e.facts = facts_entries(p);
     e.arrival = arrival_entries(p);
     e.disposition = p.scalar("disposition");
+    guarded_sql::expect_columns(p, from, attempt_columns());
     return e;
 }
 SqlStatement insertion(const QString &table, const QStringList &columns, QList<QVariant> values) {
@@ -578,24 +582,24 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         if (row.size() != fields * 3)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
     }
-    bool type(const SqlRow &row, qsizetype index, const char *expected) const {
-        return row[index * 3 + 1].metaType().id() == QMetaType::QString &&
-               row[index * 3 + 1].toString() == expected;
+    // STORAGE-025 decoders take their entry and read its own cells (C1); presence
+    // reads the typeof companion (C4).
+    static bool type_at(const SqlRow &row, qsizetype cell, const char *expected) {
+        return row[cell].metaType().id() == QMetaType::QString && row[cell].toString() == expected;
     }
-    // STORAGE-025 decoders take their entry (C1); presence reads typeof (C4).
     template <guarded_sql::Kind K> bool null(const SqlRow &row, guarded_sql::Entry<K> e) {
-        if (!type(row, e.index, "null"))
+        if (!type_at(row, e.type, "null"))
             return false;
-        if (!row[e.index * 3].isNull() || !row[e.index * 3 + 2].isNull())
+        if (!row[e.value].isNull() || !row[e.length].isNull())
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         return true;
     }
     template <guarded_sql::Kind K>
         requires(K == guarded_sql::Kind::scalar || K == guarded_sql::Kind::computed)
     qint64 integer(const SqlRow &row, guarded_sql::Entry<K> e) {
-        const auto &value = row[e.index * 3];
-        if (!type(row, e.index, "integer") || (value.metaType().id() != QMetaType::Int &&
-                                               value.metaType().id() != QMetaType::LongLong))
+        const auto &value = row[e.value];
+        if (!type_at(row, e.type, "integer") || (value.metaType().id() != QMetaType::Int &&
+                                                 value.metaType().id() != QMetaType::LongLong))
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         return value.toLongLong();
     }
@@ -603,9 +607,9 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
     template <guarded_sql::Kind K>
         requires guarded_sql::blob_kind<K>
     std::string string(const SqlRow &row, guarded_sql::Entry<K> e, bool required = false) {
-        const auto &value = row[e.index * 3];
-        const auto &length = row[e.index * 3 + 2];
-        if (!type(row, e.index, "blob") ||
+        const auto &value = row[e.value];
+        const auto &length = row[e.length];
+        if (!type_at(row, e.type, "blob") ||
             (length.metaType().id() != QMetaType::Int &&
              length.metaType().id() != QMetaType::LongLong) ||
             length.toLongLong() < 0)
@@ -623,7 +627,7 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
     }
     std::uint64_t id(const SqlRow &row, guarded_sql::Id e) {
         // Wrong ID length is corruption, not a configured value bound.
-        if (!type(row, e.index, "blob") || row[e.index * 3 + 2].toLongLong() != 8)
+        if (!type_at(row, e.type, "blob") || row[e.length].toLongLong() != 8)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         const auto raw = string(row, e, true);
         const auto decoded = decode_receipt_uint64(bytes(raw));

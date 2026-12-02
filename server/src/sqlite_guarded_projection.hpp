@@ -128,6 +128,13 @@ class Projection {
         return entry;
     }
     qsizetype size() const { return items_.size(); }
+    // Each entry's column or expression, in order, from entry `from` on.
+    QStringList columns(qsizetype from = 0) const {
+        QStringList out;
+        for (qsizetype i = from; i < items_.size(); ++i)
+            out.append(items_[i].column);
+        return out;
+    }
 
     // "SELECT <guarded list> <tail>" with its guard map. `tail` starts at FROM.
     SqlStatement select(const QString &tail, QList<QVariant> bindings = {}) const {
@@ -217,5 +224,20 @@ class Projection {
     qsizetype cursor_{0};
     QList<Item> items_;
 };
+
+// R750I1-6: an entry builder must add exactly the reader's column list, in its order,
+// because rows decoded through the entries may come from other projections of that
+// list (for example receipt_observation_columns() in the intake recovery).
+inline void expect_columns(const Projection &p, qsizetype from, const QStringList &list,
+                           const QString &prefix = {}) {
+    QStringList want;
+    for (const auto &column : list)
+        want.append(prefix + column);
+    Q_ASSERT_X(p.columns(from) == want, "guarded_sql::expect_columns",
+               "entry builder order differs from its column list");
+    Q_UNUSED(p);
+    Q_UNUSED(from);
+    Q_UNUSED(want);
+}
 
 } // namespace subathon::server::guarded_sql
