@@ -1116,20 +1116,30 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     }
     std::array<const SecretBytes *, 3> read{};
     std::array<std::optional<GrantRecord>, 2> records;
+    std::optional<ApplicationRecord> application; // the record read here decides (V333I4-1)
     for (const auto &slot : std::get<std::vector<LoadedSlot>>(loaded)) {
         if (std::holds_alternative<SlotUnreadable>(slot.value))
             return Refusal::credential_unreadable;
         const auto *bytes = std::get_if<SecretBytes>(&slot.value);
         read[static_cast<std::size_t>(slot.slot)] = bytes;
-        if (!bytes || slot.slot == Slot::application)
+        if (!bytes)
             continue;
+        if (slot.slot == Slot::application) {
+            auto decoded = decode_record(Slot::application, bytes->bytes());
+            auto *record = std::get_if<ApplicationRecord>(&decoded);
+            if (!record)
+                return Refusal::credential_unreadable; // C333-UNREAD (1)
+            application = std::move(*record);
+            continue;
+        }
         auto decoded = decode_record(slot.slot, bytes->bytes());
         auto *record = std::get_if<GrantRecord>(&decoded);
         if (!record)
             return Refusal::credential_unreadable; // C333-UNREAD (1)
         records[slot.slot == Slot::bot ? 1 : 0] = std::move(*record);
     }
-    if (!read[static_cast<std::size_t>(Slot::application)])
+    // Step 9 against the stored application: missing or another client is stale_application.
+    if (!application || application->client_id != attempt.client_id)
         return Refusal::stale_application;
     const auto &target = records[index_of(role)];
     const auto &other_record = records[index_of(other)];
@@ -1137,9 +1147,9 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     if (generation == last_generation)
         return Refusal::store_failed;
 
-    // Step 11: the exchange with the recorded redirect_uri (D2).
+    // Step 11: the exchange with the recorded redirect_uri (D2) and the secret just read.
     auto request = form_post(token_url, {{"client_id", bytes_of(attempt.client_id)},
-                                         {"client_secret", s.client_secret.bytes()},
+                                         {"client_secret", application->client_secret.bytes()},
                                          {"code", bytes_of(code->view())},
                                          {"grant_type", bytes_of("authorization_code")},
                                          {"redirect_uri", bytes_of(attempt.redirect_uri)}});
