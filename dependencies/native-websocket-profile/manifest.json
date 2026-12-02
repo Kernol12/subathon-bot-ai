@@ -38,7 +38,7 @@
   },
   "first_party": {
     "file": "server/src/native_websocket_profile.cpp",
-    "sha256": "a5c2dd0a0a4ec87a769b4509686d0a5457f253b59417706e6445b036a535d0ac"
+    "sha256": "acb4eb0829b8585ebb1fd30691710a5cc3ed382efbcc6c4f25fc616f7e5a4899"
   },
   "required_notices": [
     "Drogon LICENSE",
