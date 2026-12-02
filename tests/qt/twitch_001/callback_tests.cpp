@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR2b: grant authorization callbacks (PR #960 ex. 8-19 with 17a-d, ex. 42; state §7
 // l.237-282, §3 l.83-143; PR §4 callback mapping), the #333 I0 rows for C333-UNREAD (3) and
-// C333-DUP, and the I4 rows R333I3-7 and C333-EMPTY. Intended red until the implementation.
+// C333-DUP, and the I4 rows R333I3-7, C333-EMPTY, R333I4-1 and R333I4-5.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -498,6 +498,58 @@ class TwitchCallback : public QObject {
             refused_with(h.auth->complete_callback({"code=c-1&state="}), Refusal::invalid_input));
         QCOMPARE(h.http.seen.size(), 0u);
         QVERIFY(std::holds_alternative<GrantHealth>(cb(h, state)));
+    }
+
+    // R333I4-1 (state §5 l.209, §7 step 17): a start-up validation answered 401 queues a refresh
+    // of the stored `02`@1. A link of the same user commits `02`@2 before the next maintain turn.
+    // The queued follow-up belonged to g1; nothing triggers a refresh of g2, so the new grant is
+    // never refreshed and stays healthy at g2, not ended.
+    void RL01_relink_drops_queued_refresh() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        h.http.validate_by_token["at-0"] = HttpResponse{401, {}, "{}"};
+        ready(h);
+        turns_until(h, [&] { return validations_of(h, 0, "at-0") >= 1; });
+        QVERIFY(validations_of(h, 0, "at-0") >= 1);
+        const auto state = begin(h, GrantRole::broadcaster);
+        QVERIFY(!state.empty());
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        auto out = cb(h, state);
+        auto *g = std::get_if<GrantHealth>(&out);
+        QVERIFY(g);
+        QCOMPARE(g->generation, 2u);
+        settle(h);
+        QCOMPARE(refresh_sends(h, "rt-1"), 0); // the new grant's refresh token is never sent
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).generation, 2u);
+        QVERIFY(!ended(h, 2, GrantRole::broadcaster));
+    }
+
+    // R333I4-5 (C333-UNLOADED; PR §4 store_failed): after a stale link unit whose reconcile
+    // reload of the application slot fails, the application is not known. A callback for another
+    // pending attempt then refuses store_failed at step 9, never stale_application (an unknown
+    // fact is not reported as a known change), and sends no exchange.
+    void UNL03_callback_application_unknown() {
+        Harness h;
+        ready(h);
+        const auto pending = begin(h, GrantRole::broadcaster);
+        const auto state = begin(h, GrantRole::bot);
+        QVERIFY(!pending.empty() && !state.empty());
+        link_ok(h, "u-200", "[]", "botty");
+        h.store.on_unit_entry = [&] {
+            h.store.values[Slot::application] = application_bytes("cid-A", "sec-9");
+        };
+        const auto units = h.store.staged.size();
+        h.store.load_hook = [&]() -> std::optional<LoadFailure> {
+            if (h.store.staged.size() == units)
+                return std::nullopt;
+            return LoadFailure::load_failed;
+        };
+        QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
+        QCOMPARE(h.auth->guidance(context()).state, ApplicationState::unknown);
+        const auto tokens = h.http.count(Endpoint::token);
+        QVERIFY(refused_with(cb(h, pending), Refusal::store_failed));
+        QCOMPARE(h.http.count(Endpoint::token), tokens);
     }
 };
 
