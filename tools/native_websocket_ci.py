@@ -533,6 +533,45 @@ def passive_inventory(environment: dict, ctest: Path) -> dict:
     return {"methods": sorted(found), "ctest": native[0]}
 
 
+CUTOFF_SUITE = "native-websocket-cutoff.suite"
+CUTOFF_LABELS = {"native-websocket-cutoff", "acceptance", "server", "loopback"}
+CONSUMER_PROBES = {"native": "tests/native_websocket_profile/native_websocket_probe",
+                   "native-cutoff": "tests/native_websocket_profile/native_websocket_cutoff_probe",
+                   "foundation": "tests/bounded_http_foundation/bounded_http_probe"}
+
+
+def consumer_probe() -> str:
+    """The probe each consumer gates, relative to the build directory."""
+    return CONSUMER_PROBES[CONSUMER]
+
+
+def consumer_receipts(root: Path) -> Path:
+    """Per-consumer receipts. The parent native consumer keeps its original root/receipts."""
+    return root / "receipts" / CONSUMER if SUCCESSOR or CONSUMER != "native" else root / "receipts"
+
+
+def cutoff_inventory(environment: dict, ctest: Path) -> dict:
+    """#1023 native-cutoff consumer: the authored Cutoff methods and one ordinary suite."""
+    driver = REPO / "tests/native_websocket_profile/test_native_ws_cutoff.py"
+    tree = ast.parse(driver.read_text(encoding="utf-8"))
+    owner, = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Cutoff"]
+    expected = [f"Cutoff.{n.name}" for n in owner.body
+                if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")]
+    require(len(expected) == len(set(expected)) == 25, "Expected exactly 25 authored cutoff methods")
+    discovery = json.loads(run(ctest, "--test-dir", binary_directory(), "--show-only=json-v1", env=environment))
+    cutoff = [t for t in discovery["tests"] if t["name"].startswith("native-websocket-cutoff") or
+              any(p["name"] == "LABELS" and "native-websocket-cutoff" in p["value"]
+                  for p in t["properties"])]
+    require(len(cutoff) == 1 and cutoff[0]["name"] == CUTOFF_SUITE, "Expected one cutoff owning suite")
+    props = {p["name"]: p["value"] for p in cutoff[0]["properties"]}
+    require(set(props.get("LABELS", [])) == CUTOFF_LABELS and not props.get("DISABLED", False)
+            and not props.get("WILL_FAIL", False) and props.get("TIMEOUT") == 900
+            and not any(key.startswith("SKIP_") or key in ("PASS_REGULAR_EXPRESSION", "FAIL_REGULAR_EXPRESSION")
+                        for key in props),
+            "Cutoff suite must be enabled required-success with 900s bound")
+    return {"methods": sorted(expected), "ctest": cutoff[0]}
+
+
 def require_successor_marker(closure: dict, sdk: Path) -> None:
     """Refuse a stock/parent DSO before any controlled identity load."""
     symbols = closure[str((sdk / "lib/libdrogon.so.1.9.14").resolve())]["symbols"]
@@ -712,13 +751,14 @@ def check_sdk_libraries(closure: dict, sdk: Path) -> None:
 def gate(root: Path) -> None:
     sdk = (root / "sdk").resolve(strict=True)
     environment = clean_env(sdk)
-    receipts = root / "receipts" / CONSUMER if SUCCESSOR else root / "receipts"
+    receipts = consumer_receipts(root)
     seal = checked_seal(sdk)
     ctest = configured_ctest()
     ctest_identity = {"path": str(ctest), **file_identity(ctest)}
-    discovery = passive_inventory(environment, ctest)  # No probe/feature body.
-    probe = (binary_directory() / ("tests/native_websocket_profile/native_websocket_probe"
-             if CONSUMER == "native" else "tests/bounded_http_foundation/bounded_http_probe")).resolve(strict=True)
+    # No probe/feature body runs in either inventory.
+    discovery = (cutoff_inventory(environment, ctest) if CONSUMER == "native-cutoff"
+                 else passive_inventory(environment, ctest))
+    probe = (binary_directory() / consumer_probe()).resolve(strict=True)
     allowed_dirs, resolve_needed = closure_inputs(sdk)
     closure = passive_closure(probe, receipts, allowed_dirs, resolve_needed)
     check_sdk_libraries(closure, sdk)
@@ -879,14 +919,17 @@ def main() -> None:
     parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--source-seed", type=Path)
     parser.add_argument("--local-development", action="store_true")
-    parser.add_argument("--consumer", choices=("native", "foundation", "api-host"), default="native")
+    parser.add_argument("--consumer", choices=("native", "native-cutoff", "foundation", "api-host"),
+                        default="native")
     parser.add_argument("--qt-prefix", type=Path)
     args = parser.parse_args()
     SUCCESSOR = args.profile == "bounded-http-foundation"
     LOCAL_DEVELOPMENT = args.local_development
     CONSUMER = args.consumer
-    require(SUCCESSOR or not (args.source_seed or CONSUMER != "native" or
-                             (LOCAL_DEVELOPMENT and args.stage == "prepare")),
+    # native-cutoff (#1023) gates the second native probe in both lanes, like native; it
+    # selects no parent preparation of its own.
+    require(SUCCESSOR or not (args.source_seed or CONSUMER not in ("native", "native-cutoff") or
+                             (args.stage == "prepare" and (LOCAL_DEVELOPMENT or CONSUMER != "native"))),
             "Parent preparation stays Ubuntu-only; source-seed/foundation options are successor-only")
     if SUCCESSOR:
         PROFILE = REPO / "dependencies/bounded-http-foundation"

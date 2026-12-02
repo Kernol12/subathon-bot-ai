@@ -402,9 +402,7 @@ if(TARGET Drogon::Drogon)
             message(FATAL_ERROR "Successor native build-copy digest mismatch")
         endif()
     endif()
-    # The cutoff stub stays outside the digest-pinned source until #1023's implementation.
-    add_library(subathon_native_websocket_profile STATIC "${sbt_native_source}"
-        src/native_websocket_profile_cutoff_stub.cpp)
+    add_library(subathon_native_websocket_profile STATIC "${sbt_native_source}")
     target_include_directories(subathon_native_websocket_profile PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_native_websocket_profile PRIVATE Drogon::Drogon)
     subathon_target_options(subathon_native_websocket_profile)

@@ -502,9 +502,11 @@ class FakeHost final : public ws::ConnectionObserver {
         std::optional<ws::LocalClose> close;
         Json::Value then;
         bool once, used;
+        bool reenter = false; // V1023-I4: call the Profile from inside this observer call.
     };
-    FakeHost(trantor::EventLoop *loop, std::function<void(const Json::Value &)> run)
-        : loop_(loop), run_(std::move(run)) {}
+    FakeHost(trantor::EventLoop *loop, std::function<void(const Json::Value &)> run,
+             std::function<Json::Value()> reenter = {})
+        : loop_(loop), run_(std::move(run)), reenter_(std::move(reenter)) {}
     // passed: D has already passed when the script is set; otherwise pass_d sets it.
     void script(std::vector<Rule> rules, bool passed) {
         rules_ = std::move(rules);
@@ -546,6 +548,9 @@ class FakeHost final : public ws::ConnectionObserver {
             if (!chosen)
                 return {ws::WriteAction::write, std::nullopt};
             chosen->used = true;
+            // Deliberate §C0 probe: the Profile must refuse this call with wrong_owner.
+            if (chosen->reenter && reenter_ && reentries_.size() < 8)
+                reentries_.append(reenter_());
             if (!chosen->then.isNull())
                 loop_->queueInLoop([run = run_, then = chosen->then] { run(then); });
             return {chosen->action, chosen->close};
@@ -567,12 +572,15 @@ class FakeHost final : public ws::ConnectionObserver {
         v["first"] = first_;
         v["last"] = last_;
         v["queued"] = queued_;
+        v["reentries"] = reentries_;
         return v;
     }
 
   private:
     trantor::EventLoop *loop_;
     std::function<void(const Json::Value &)> run_;
+    std::function<Json::Value()> reenter_;
+    Json::Value reentries_{Json::arrayValue};
     std::vector<Rule> rules_;
     bool d_ = false;
     std::uint64_t calls_ = 0, callsAtD_ = 0, unpermittedCalls_ = 0, peerCloses_ = 0;
@@ -583,6 +591,7 @@ FakeHost::Rule parseRule(const Json::Value &j) {
     const auto name = j["action"].asString();
     FakeHost::Rule rule{{-1, -1, -1, -1}, ws::WriteAction::write, std::nullopt, j["then"],
                         j["once"].asBool(), false};
+    rule.reenter = j["reenter"].asBool();
     if (name == "close_only")
         rule.action = ws::WriteAction::close_only;
     else if (name == "abort")
@@ -1320,6 +1329,9 @@ class Harness {
             // Records whether the framework close callback (after native closed()) had
             // already run when this request was made.
             r["closed_seen_before"] = closedSeen_[id - 1];
+            // R1023I-1: the binding's state just before the call, by a nonmutating inspect
+            // (boundary l.258–261): ok while still owned, not_owned once retired.
+            r["inspect_before"] = status(profile_->inspect(connection));
             r["result"] = status(profile_->request_write(connection));
         } else
             std::_Exit(97);
@@ -1336,7 +1348,13 @@ class Harness {
                 throw std::runtime_error("attach input");
             hosts_[id - 1] = std::make_shared<FakeHost>(
                 trantor::EventLoop::getEventLoopOfCurrentThread(),
-                [this, id](const Json::Value &then) { runThen(id, then); });
+                [this, id](const Json::Value &then) { runThen(id, then); },
+                [this, id] {
+                    Json::Value r(Json::objectValue);
+                    r["global"] = status(profile_->inspect_global());
+                    r["connection"] = status(profile_->inspect(peer(id).connection));
+                    return r;
+                });
             v = result(v, status(profile_->attach_observer(connection, hosts_[id - 1])));
         } else if (op == "script") {
             std::vector<FakeHost::Rule> rules;
@@ -1361,6 +1379,16 @@ class Harness {
                                                : profile_->try_send(connection, kind, bytes(body))));
         } else if (op == "request_write") {
             v = result(v, status(profile_->request_write(connection)));
+        } else if (op == "clock_admit_pass_d") {
+            // E16 (advisor 1023.33): set the clock, try_admit and pass D in one IO-loop task,
+            // so no deadline tick can carry out the expiry between them.
+            if (!connection || !clock_ || !c["now"].isUInt64())
+                throw std::runtime_error("clock_admit_pass_d input");
+            const auto body = unhex(c["hex"]);
+            clock_->set(c["now"].asUInt64(), true);
+            v["admit"] = status(profile_->try_admit(connection, ws::MessageKind::text, bytes(body)));
+            host(id).passD();
+            v["status"] = "ok";
         } else if (op == "shim") {
             std::array<long long, cutoff_shim::maxScript> steps{};
             if (!c["steps"].isArray() || c["steps"].size() > steps.size())
@@ -1376,6 +1404,12 @@ class Harness {
                     trantor::EventLoop::getEventLoopOfCurrentThread()->queueInLoop(
                         [this, id, then] { runThen(id, then); });
                 };
+            } else if (c.isMember("sync_clock")) {
+                // V1023-I1: move the fixture clock inside the send step itself, so the next
+                // handoff in the same write callback meets the new time. No Profile call.
+                if (!clock_ || !c["sync_clock"].isUInt64())
+                    throw std::runtime_error("shim sync_clock input");
+                hook = [this, now = c["sync_clock"].asUInt64()] { clock_->set(now, true); };
             }
             cutoff_shim::arm(steps.data(), c["steps"].size(), c["hold"].asBool(),
                              c.isMember("after_step") ? c["after_step"].asUInt64()
