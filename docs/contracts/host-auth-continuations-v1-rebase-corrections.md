@@ -141,3 +141,108 @@ The rest of the argument (R:96–102) is unchanged. An E→F unit dispatched bef
 comparing stage is seen by that stage's in-transaction read or fence (and, under RC1,
 ends Q). An E→F unit dispatched later runs its body, commit, completion and any
 revocation in a later dispatch turn, after Q's decision and handoff.
+
+## Round 3 (advisor ruling 600.7)
+
+Ruling 600.7, after the re-check receipt `initial-recheck2-087136ca-bee3b2dc.md`, frames
+this round: #600 owns the publication gates; the exact public mapping of each refusal
+stays with ACCESS-008 (#585). RC6–RC9 amend RC1–RC3 by quoted text, as above.
+
+## RC6. Ordered-peer check at the IO admission point (R600C-16, amends RC2)
+
+**Old** (RC2): "The peer's ordered state is therefore checked at `try_begin_auth` (§R5), at
+every stage entry and at `finish_auth`. Once the peer is ordered, no auth stage enters and
+Q never publishes, …"
+
+**New:** "The peer's ordered state is checked authoritatively at the point where Q's auth
+`ResponseLease` is admitted on the peer's IO owner: the transport's `take()` of that lease.
+That is the same owner, and so the same serialisation domain, as `Ingress::mark_ordered`
+(corrections §1.2, unchanged). Exactly one of two orders holds:
+
+- the mark came first: the auth lease's `take()` refuses with the existing
+  `Failure::unavailable` (B:68's values and meanings unchanged; the check applies only to
+  auth-originated leases), the lease is released once, no reply byte is sent, and Q has
+  already ended at its once-only `finish_auth` decision;
+- the take came first: the reply belongs to the unordered peer and precedes the mark, and
+  so precedes any ordered `try_submit` of that peer, which §1.2 allows only after the mark.
+
+The Qt-side checks at `try_begin_auth`, at every stage entry and at `finish_auth` stay as
+early refusals. Once the peer is ordered, no auth stage enters and no auth reply byte
+reaches it, so the ordered-peer stamps, latches and close-notice order of corrections §1.3
+never meet an auth stage or an auth reply."
+
+**Old** (RC2 row): "In both, Q ends without reply." **New:** "(c) separately, with the mark
+made on IO after `finish_auth` and the handoff to the transport but before the lease's
+`take()`, the take refuses and no reply byte is sent on the peer. In all three, Q ends
+without reply."
+
+## RC7. One publication gate for refusals and successes (R600C-17, R600C-18)
+
+**Installation-comparing stage.** A stage is installation-comparing if it ended
+committed, `WorkError::none`, value present and, inside its own transaction, the host
+facade compared the installation facts with no failed comparison. That covers RC1's
+items 1–3, and also:
+
+4. a `read_bound_local_credential` whose storage answer is `missing`
+   (`sqlite_account_sessions.hpp:21–22`). The facade reads the selected installation
+   facts internally in that same transaction (`SqliteAccountSessionUnit::read_installation`,
+   never exposed to the consumer, so R600C-10 is unchanged). If Q has no stored facts yet,
+   this read stores them; otherwise they must equal the stored facts. The read needs no
+   account facts and returns only `missing` to the consumer;
+5. a `stale` save with unchanged installation facts (RC8).
+
+**Gate.** `finish_auth` declares its reply kind: `success` or nonsecret `refusal`.
+
+- A **nonsecret refusal** may finish only inside the supplied completion of an
+  installation-comparing stage (items 1–5), through `complete` as RC4 says.
+- A **success** may finish only inside the supplied completion of a comparing stage under
+  RC1 (items 1–3), as before.
+- Any other call refuses `invalid_completion`, and Q ends without reply.
+
+A refusal-kind reply installs no acceptance, advances no lineage and carries no secret;
+which fixed refusal it is, and its public bytes, belong to ACCESS-008 (#585). Absent
+account, absent credential, disabled access and an unsuccessful password therefore all
+pass the same gate. A refusal decided off the writer has no finish point until the
+consumer runs such a stage. Because every finish point is a stage that compared the
+installation facts in its own transaction, the RC5 ordering argument covers refusals as
+well, and C:394 holds by construction.
+
+**Old** (RC1): "a refused bound read or bound save (R:133–137)". **New:** "a refused bound
+read or bound save (R:133–137); a storage answer other than a value or `missing` from a
+bound read (`invalid_data`, `unavailable`, `resource_limit`); and a `missing` answer
+whose internally read installation facts differ from the stored ones". A `missing` answer
+with equal facts is not a failed comparison (item 4).
+
+## RC8. Stale save split by installation facts (R600C-19, amends RC1)
+
+**Old** (RC1): "A **failed comparison** is any of: a `stale` result from
+`replace_bound_password_upgrade`; …"
+
+**New:** "A **failed comparison** is any of: a `stale` result from
+`replace_bound_password_upgrade` whose installation facts changed; …". On every `stale`
+result the facade reads the selected installation facts internally in the same
+transaction and compares them with the stored ones:
+
+- **changed** (epoch or revision): a failed comparison; Q ends `unavailable`. HC15(a)
+  (RC1) is this case and is unchanged;
+- **unchanged** (a reset race, or a changed verifier, credential revision, account or
+  access, `sqlite_account_sessions.cpp:1248–1254`): the stage counts as
+  installation-comparing for a **nonsecret refusal only** (RC7 item 5). Q's record is
+  marked success-barred: no `success` finish is accepted for the rest of Q, from this or
+  any later stage. The consumer maps this to stale authentication (LA06, LA16;
+  `local-login-authority-v1.md:466–471`), not to `unavailable`.
+
+**Required row.** Q's save stage returns `stale` with unchanged installation facts (the
+credential revision was changed by another committed unit). Inside that stage's
+completion, `finish_auth(success)` refuses `invalid_completion` and no lease is handed
+off; separately, `finish_auth(refusal)` is accepted and one lease is handed off.
+
+## RC9. Citations and entry outcome (R600C-20)
+
+**RC3's first correction is withdrawn.** R:88 "`api_host.hpp:243`" was correct at the base
+and stays; 600.4 and R600C-13 were off by one. RC3's second correction (C:50–51) stands.
+
+**Old** (RC2): "its actual writer result is `not_started` with `missing_transaction`
+(C:248–251)". **New:** "its actual writer result is `not_started` with
+`missing_transaction`, or `not_started` with `writer_unavailable` if the writer
+fail-closed before invoking the body (C:248–251)".
