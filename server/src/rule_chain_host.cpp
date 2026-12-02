@@ -688,6 +688,22 @@ ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &port) {
 }
 
 namespace {
+// §4 Reads for one chain's rows, as load() answers: the select refusal (resource_limit or
+// history_unavailable), capacity_hold or history_unavailable when the core will not open it, or
+// none. Review() lists a chain the host has not opened with this answer ([81]).
+ChainRefusal load_answer(host::HostState &st, const store::StoredChain &stored) {
+    auto selected = select_chain(stored, st.limits);
+    if (const auto *refused = std::get_if<ChainRefusal>(&selected))
+        return *refused;
+    auto &chosen = std::get<Selected>(selected);
+    const auto opened = chain::open_chain(chosen.history.root, st.limits.profile, chosen.history,
+                                          owner_view(st, chosen.captures));
+    if (const auto *open = std::get_if<chain::OpenRefusal>(&opened))
+        return *open == chain::OpenRefusal::capacity_hold ? ChainRefusal::capacity_hold
+                                                          : ChainRefusal::history_unavailable;
+    return ChainRefusal::none;
+}
+
 // Opens one stored chain in the core and keeps it open in the host (§6 step 3, and the keyed
 // reopen after a decision, §4 Held chains). False when it does not select or open.
 bool open_stored(host::HostState &st, const store::StoredChain &stored) {
@@ -1527,17 +1543,7 @@ std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
 ChainRefusal RuleChainHost::load(const chain::ChainKey &key) const {
     auto &st = *state_;
     auto refusal = read_work(st.writer, [&](const SqliteWorkSession &s) {
-        const auto stored = store::read_chain(s, key);
-        auto selected = select_chain(stored, st.limits);
-        if (const auto *refused = std::get_if<ChainRefusal>(&selected))
-            return *refused;
-        auto &chosen = std::get<Selected>(selected);
-        const auto opened = chain::open_chain(chosen.history.root, st.limits.profile,
-                                              chosen.history, owner_view(st, chosen.captures));
-        if (const auto *open = std::get_if<chain::OpenRefusal>(&opened))
-            return *open == chain::OpenRefusal::capacity_hold ? ChainRefusal::capacity_hold
-                                                              : ChainRefusal::history_unavailable;
-        return ChainRefusal::none;
+        return load_answer(st, store::read_chain(s, key));
     });
     return refusal.value_or(ChainRefusal::unavailable);
 }
@@ -1671,6 +1677,7 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
             } catch (const SqliteWorkFailure &) {
                 throw; // The listing read itself failed.
             } catch (const std::exception &) {
+                // Its rows do not read, so load() itself is unavailable ([81]).
                 out.push_back({key,
                                std::nullopt,
                                HoldReason::history_unavailable,
@@ -1678,22 +1685,35 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                {},
                                {},
                                std::nullopt,
-                               ChainRefusal::none});
+                               ChainRefusal::unavailable});
                 continue;
             }
             const auto &stored = *read;
             if (terminal(st.ports.milestones, s, stored))
                 continue;
-            if (stored.root && !std::holds_alternative<Selected>(select_chain(stored, st.limits))) {
-                out.push_back({key,
-                               std::nullopt,
-                               HoldReason::history_unavailable,
-                               {Offer::end_chain},
-                               {},
-                               {},
-                               std::nullopt,
-                               ChainRefusal::none});
-                continue;
+            if (stored.root) {
+                // [81] (R1026b2-2): classified as load() does. A chain open in the host is checked
+                // for readable history only (it is not reopened); any other chain is also opened
+                // in a scratch core, so one the core refuses is listed, never left out.
+                auto answer = ChainRefusal::none;
+                if (st.chains.contains(root)) {
+                    const auto selected = select_chain(stored, st.limits);
+                    if (const auto *refused = std::get_if<ChainRefusal>(&selected))
+                        answer = *refused;
+                } else {
+                    answer = load_answer(st, stored);
+                }
+                if (answer != ChainRefusal::none) {
+                    out.push_back({key,
+                                   std::nullopt,
+                                   HoldReason::history_unavailable,
+                                   {Offer::end_chain},
+                                   {},
+                                   {},
+                                   std::nullopt,
+                                   answer});
+                    continue;
+                }
             }
             const auto attempt = open_attempt_of(stored);
             if (!stored.root) {
