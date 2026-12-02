@@ -266,7 +266,8 @@ stopped_first_unit(const host::HostState &st, const store::StoredChain &stored) 
 
 // The groups each committed event-pass unit staged, by unit ref, read from the group owner by
 // the unit's operation (1026.12 Q1026-GRP). An owner that cannot answer for any unit leaves the
-// chain's groups unknown (nullopt): such a chain is neither terminal nor runnable.
+// chain's groups unknown (nullopt): such a chain is not terminal, and it is blocked
+// (group_work below, [84]).
 std::optional<std::map<std::string, std::vector<StagedGroup>>>
 staged_groups(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
     std::map<std::string, std::vector<StagedGroup>> out;
@@ -279,6 +280,16 @@ staged_groups(MilestonePort &owner, const SqliteWorkSession &s, const store::Sto
         out[unit.unit] = std::move(*groups);
     }
     return out;
+}
+
+// [84] (1026.28): the one rule for "the group owner blocks this chain's next work". next_work()
+// reads a chain's staged groups before anything else it may run (§6 restart order: released or
+// skipped groups, then pending event passes), so a typed nullopt holds the chain, whether or not
+// its terminality is otherwise decided. next_work() takes its groups from here, and chain_item()
+// lists groups_unavailable exactly when this answers nullopt and no higher hold reason applies.
+std::optional<std::map<std::string, std::vector<StagedGroup>>>
+group_work(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
+    return staged_groups(owner, s, stored);
 }
 
 // §6 step 3 from rows (R1026T-1): terminal with an `_ends` kind 0 row, or when every event has
@@ -1364,9 +1375,9 @@ NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
         // any attempt, as load() reports it (T1026b1-2).
         if (!std::holds_alternative<Selected>(select_chain(stored, st.limits)))
             continue;
-        const auto groups = staged_groups(st.ports.milestones, s, stored);
+        const auto groups = group_work(st.ports.milestones, s, stored);
         if (!groups)
-            continue; // The group owner cannot answer: the chain is held this turn.
+            continue; // The group owner cannot answer: the chain is held this turn ([84]).
         for (const auto &unit : stored.units) {
             const auto found = groups->find(unit.unit);
             if (found == groups->end())
@@ -1762,8 +1773,8 @@ namespace {
 // by review() and, at decision time, by end_chains for Audit::reason (1026.25). Read only; a
 // SqliteWorkFailure propagates (the listing or decision is unavailable). Precedence: rows that do
 // not read; a rooted chain the host cannot open; an open attempt; a stopped hold; a marker hold
-// with pending events; and last, a rooted chain whose terminality is unknown only because the
-// group owner answers staged() with a typed nullopt ([84], 1026.24).
+// with pending events; and last, a rooted chain whose next work the group owner blocks
+// (group_work answers nullopt; [84], 1026.24, 1026.28).
 std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession &s,
                                    const chain::ChainKey &key, bool marker) {
     const auto read = read_rows(s, key);
@@ -1829,9 +1840,9 @@ std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession 
         return HeldItem{
             key,          std::nullopt,      HoldReason::restore_marker, {}, {}, std::move(pending),
             std::nullopt, ChainRefusal::none};
-    // [84] (V1026b2-11, 1026.27): only while staged() is the cause, so it is asked only when it
-    // alone decides terminality (§6 step 3): a pending event already makes the chain non-terminal.
-    if (pending.empty() && !staged_groups(st.ports.milestones, s, stored))
+    // [84] (V1026b2-11, 1026.28): listed exactly when the group owner blocks the chain's next work,
+    // by the same rule next_work() applies, and no higher hold reason applied above.
+    if (!group_work(st.ports.milestones, s, stored))
         return HeldItem{key,
                         std::nullopt,
                         HoldReason::groups_unavailable,
