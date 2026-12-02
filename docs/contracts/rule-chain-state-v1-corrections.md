@@ -68,7 +68,7 @@ main-file digest and WAL before and after. The T730-4 rows follow the #943 E13/E
 | --- | --- | --- |
 | T730-1 | Head 26, empty chain state, advanced from v23 and reopened | `start()` returns `none`; nothing written |
 | T730-2 | Head 25, built as in D9 (776.95 pattern) | `start()` returns `unsupported_version`; nothing written |
-| T730-3 | Head 26, opened by the shipped writer that the host is bound to. An owner-thread session on that writer shows the exact witness `verified_v26` (`open()` returning `none` alone does not establish recognition; `RuleChainHost::start()` takes no session and opens its own, `rule_chain_host.cpp:92–102`). Then one complete chain seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed; then `start()` is called on that host | `start()` returns `none` ([66], [67]); the chain, marker, clearance, receipt and operation row counts are unchanged |
+| T730-3 | Head 26, opened by the shipped writer that the host is bound to. An owner-thread session on that writer shows the exact witness `verified_v26` (`open()` returning `none` alone does not establish recognition; `RuleChainHost::start()` takes no session and opens its own, `ccf5513b:server/src/rule_chain_host.cpp:92–102`). Then one complete chain seeded through the writer as in `ccf5513b:tests/qt/rules_007/upgrade_tests.cpp:527–589` (part (a)'s `a776StartRefusesExistingChainUntilPartB`, removed by RULES-008): configuration, capture, attempt, first unit, root event and roots row, with every NOT NULL, CHECK and FK enforced and the seed committed; then `start()` is called on that host | `start()` returns `none` ([66], [67]); the chain, marker, clearance, receipt and operation row counts are unchanged |
 | T730-4a | Head 23, populated; `advance()` with the testing-friend port | `none`; report `applied` 3; history gains exactly rows 24, 25 and 26; reopened head 26; then `start()` returns `none` |
 | T730-4b | Head 24, built (776.95) | `none`; `applied` 2; history gains rows 25 and 26; reopened head 26; then `start()` returns `none` |
 | T730-4c | Head 25, built (D9) | `none`; `applied` 1; history gains row 26; reopened head 26; then `start()` returns `none` |
@@ -122,6 +122,17 @@ step 1 and `advance()` are unchanged.
   unchanged. The same correction of the fixes file's T730-3 row is
   [F20](credential-removal-repin-v26-fixes.md). T730-3's credited green belongs to #730's v26 implementation, which
   adds `verified_v26` to step 1 (1026.3 Q5).
+- **[65], T730-3 row, input cell (T1026B1-2, citations under 750.34).** RULES-008 removes the upgrade row the cell
+  cites and rewrites `start()`, so both line citations point at the fixed revision `ccf5513b`. Old:
+  > `RuleChainHost::start()` takes no session and opens its own, `rule_chain_host.cpp:92–102`). Then one complete chain
+  > seeded through the writer as in `tests/qt/rules_007/upgrade_tests.cpp:527–590` (`a776StartRefusesExistingChainUntilPartB`):
+
+  New:
+  > `RuleChainHost::start()` takes no session and opens its own, `ccf5513b:server/src/rule_chain_host.cpp:92–102`). Then one
+  > complete chain seeded through the writer as in `ccf5513b:tests/qt/rules_007/upgrade_tests.cpp:527–589` (part (a)'s
+  > `a776StartRefusesExistingChainUntilPartB`, removed by RULES-008):
+
+  The historical F9, F14, F18 and F20 quotations in the fixes file stay as they are.
 
 ## [68] — K20's named executables gain `server_rules_007_recovery` (1026.3 Q6)
 
@@ -181,8 +192,10 @@ editor's delegated authority. Automatic rule execution uses explicitly authorize
   (`core/src/rule_actions.cpp:237–257`): execution deny → `authorization_hold` (channel `execution`), unavailable →
   `authority_unavailable`; a false target → `invalid_target`; capability → `unsupported_capability` or
   `capability_unavailable`. The execution gate is the independent sender or execution-subject gate, never folded into
-  the author's request. An owner that does not answer keeps the defaults of the port, which fail closed: execution
-  `unavailable`, target `false` and capability `unavailable`. The host hard-codes none of them.
+  the author's request. An owner that does not answer keeps the port's defaults, the core's own values for a
+  missing check (1026.6): execution `unavailable` and capability `unavailable`; `checks_target()` is `false` unless
+  the owner checks targets, and while it is `false` the host leaves the core's target check empty, so the core
+  gives `unresolved_input`. The host hard-codes none of them.
 - **Rows.** The b1 chain rows run with a fake port. Every existing row's rules are authored by `author`, whom the fake
   grants USE and GRANT for each bound request's exact tuple; the fake owner answers permit, true and supported. Three
   new rows cover a denied author request (`authorization_hold`), an unavailable answer (`authority_unavailable`, also
@@ -224,8 +237,10 @@ names are non-normative. The [69] text above is the revised one. Old and new:
   > (`core/src/rule_actions.cpp:237–257`): execution deny → `authorization_hold` (channel `execution`), unavailable →
   > `authority_unavailable`; a false target → `invalid_target`; capability → `unsupported_capability` or
   > `capability_unavailable`. The execution gate is the independent sender or execution-subject gate, never folded into
-  > the author's request. An owner that does not answer keeps the defaults of the port, which fail closed: execution
-  > `unavailable`, target `false` and capability `unavailable`. The host hard-codes none of them.
+  > the author's request. An owner that does not answer keeps the port's defaults, the core's own values for a
+  > missing check (1026.6): execution `unavailable` and capability `unavailable`; `checks_target()` is `false` unless
+  > the owner checks targets, and while it is `false` the host leaves the core's target check empty, so the core
+  > gives `unresolved_input`. The host hard-codes none of them.
 - **Rows, old:**
   > grants USE and GRANT for each bound request's exact tuple. Two new rows cover a denied action
   > (`authorization_hold`) and an unavailable answer (`authority_unavailable`), each stopping at its position with no
@@ -236,3 +251,14 @@ names are non-normative. The [69] text above is the revised one. Old and new:
   > new rows cover a denied author request (`authorization_hold`), an unavailable answer (`authority_unavailable`, also
   > with no port at all) and an owner-denied execution gate (`authorization_hold`, channel `execution`), each stopping
   > at its position with no effect while the rest runs as the contract says.
+
+### [69] sync (1026.6, T1026FIX-1)
+
+Advisor [1026.6](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7344586042): an owner that gives no answer
+must not produce an answer it never gave. `ActionOwner` gains `checks_target()` (default `false`), and the host wires
+`valid_target` into the core's checks only when it returns `true`. The defaults sentence of [69], and its "New" quote in the
+1026.5 revision above, change. Old:
+  > the author's request. An owner that does not answer keeps the defaults of the port, which fail closed: execution
+  > `unavailable`, target `false` and capability `unavailable`. The host hard-codes none of them.
+
+New: as in [69] above.
