@@ -12,21 +12,26 @@ details-free active_hold. It is caught in that step, before any write, and retur
 where a returned refusal does; nothing partial commits. Inability escapes and rolls
 back (503, 996.6). Other thrown codes are unchanged.
 
-**Correction 3 (API-039, #1034; 158.7, 996.6, 996.7, 1029.1, 1029.2).** For the same
-cause, disclose_application and disclose_holds map exactly as check_reference_execution.
-After the caller-limit checks, the history decode and its operation/principal check
-(unchanged), disclosure runs execution's capture step on the historical command: the
-same SRX1, SRA1 and retained configuration reads, decodes, binding checks and rule
-evaluation. A missing retained execution, arrival or configuration document, or a
-ReferenceUnavailable evaluation, is Unknown (996.7), not invalid_data; a present but
-mismatched one is invalid_data. From that step through resolve and consume, a thrown
-failure maps as execution's whole catch does: ReferenceAuthorityInputFailure denied ->
-Denied, missing/unavailable -> Unknown, invalid_data/stale/collision ->
-ReferenceExecutionFailure(invalid_data); EffectivePermissionFailure facts_unavailable ->
-Unknown, its invalid_* and contradictory_individual codes ->
+**Correction 3 (API-039, #1034; 158.7, 996.6, 996.7, 1029.1, 1029.2, 1034.1).** For
+the same cause, disclose_application and disclose_holds map exactly as
+check_reference_execution. The mapped region runs from the historical command's
+preflight and encode (everything captured_binding does) through resolve and consume;
+the caller-limit checks, the history decode and its operation/principal check before
+it are unchanged. In that region a missing retained SRX1 or SRA1 document, or a
+ReferenceUnavailable rule evaluation, is Unknown (996.7), not invalid_data.
+Disclosure's existing binding checks are otherwise unchanged; execution-only checks
+are not added. Disclosure does not read the retained configuration document: that
+execution-only cause (missing, or present and mismatched) has no disclosure
+counterpart, and disclosure is unchanged for it (1034.1). The configuration that
+disclosure resolves (revision 3, l.98-99) is the complete configuration from
+ReferenceConfigurationSource::load. A failure thrown in the region maps as
+execution's whole catch does: ReferenceAuthorityInputFailure denied -> Denied,
+missing/unavailable -> Unknown, invalid_data/stale/collision ->
+ReferenceExecutionFailure(invalid_data); EffectivePermissionFailure facts_unavailable
+-> Unknown, its invalid_* and contradictory_individual codes ->
 ReferenceExecutionFailure(invalid_data); every non-limit ReferenceInputFailure and
 ApplicationServiceInputFailure -> ReferenceExecutionFailure(invalid_data). Denied and
 Unknown make the read false where a returned refusal does; nothing partial commits.
 Inability escapes unchanged and rolls back (503, 996.6). This replaces Correction 2's
 "Other thrown codes are unchanged". captured_binding in the policy and action ports,
-the history decode, SqliteWorkFailure, RetentionFailure and view failures are unchanged.
+SqliteWorkFailure, RetentionFailure and view failures are unchanged.
