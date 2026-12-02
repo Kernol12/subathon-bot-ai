@@ -39,6 +39,8 @@ option(SUBATHON_BUILD_MODIFIER_005_STAGE1 "Build the reviewed MODIFIER-005 accep
 option(SUBATHON_BUILD_MODIFIER_CLOCK_BASELINE "Build the modifier-clock acceptance suite explicitly" OFF)
 # Retain the reviewed baseline selector for ordinary API-011 acceptance.
 option(SUBATHON_BUILD_REFERENCE_INTAKE_BASELINE "Build reviewed API-011 Qt acceptance" OFF)
+# API-039 (#1034) tests stage: default-OFF intentional-red disclosure parity runners.
+option(SUBATHON_BUILD_API_039_STAGE1 "Build the API-039 intentional-red disclosure parity runners" OFF)
 set(SUBATHON_ACCEPTANCE_SUITES "time-credit" CACHE STRING "Acceptance suite/profile names, or all")
 option(SUBATHON_BUILD_SCHEMA_VALIDATION_TESTS "Check repository schemas and examples with the pinned Python validators" OFF)
 option(SUBATHON_BUILD_QT_PROBE "Configure Qt 6.12 Core/Test dependency discovery" OFF)

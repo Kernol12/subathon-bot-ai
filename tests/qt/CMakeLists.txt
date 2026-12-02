@@ -374,6 +374,19 @@ if(SUBATHON_BUILD_APP_ACCESS_TESTS)
         LABELS "api-038;acceptance;qt;server" TIMEOUT 180)
 endif()
 
+# API-039 (#1034) tests stage: disclosure maps every cause as execution does
+# (reference-authority-v1 Correction 3). Default-OFF and outside the app-access and
+# api-038 selections, so the CI-selected runners and their counts are unchanged.
+if(SUBATHON_BUILD_API_039_STAGE1)
+    if(NOT TARGET subathon_reference_intake)
+        message(FATAL_ERROR "API-039 runners require the app-access acceptance selection")
+    endif()
+    subathon_add_qt_suite(server_api_039_disclosure_parity
+        NAME api-039-disclosure-parity SOURCES application_access_disclosure_parity_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "api-039;acceptance;qt;server;intentional-red" TIMEOUT 900)
+endif()
+
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
     if(NOT TARGET subathon_dev_server)
         message(FATAL_ERROR "Development-server acceptance requires the subathon_dev_server target")
