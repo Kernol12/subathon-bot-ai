@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR3b: validation, health, disconnect and store failures (PR #960 ex. 27-30, 34, 35,
 // 37, 38, 40, 45-47; E_C3, E_GEN, I333-EX36-EDGE), the I5 rows of 333.53 (I5a, I5b, I5c) and
-// R333I5-1, V333I5-1 to -4. State §1-§5, §8; PR §3-§4; records l.80-86. Green since I5.
+// R333I5-1, V333I5-1 to -6. State §1-§5, §8; PR §3-§4; records l.80-86. Green since I5.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -856,6 +856,46 @@ class TwitchHealth : public QObject {
         h.clock.utc_reads.clear(); // the UTC is known again; no maintain turn
         QCOMPARE(ended(h, 1), !answer);
         QCOMPARE(h.auth->lease_current(GrantRole::bot, 1), answer);
+    }
+
+    // V333I5-6 (§2 l.49-57, §5 l.208; 333.56): one maintain turn decides a role from one UTC
+    // observation. The clock's next reads are scripted, with a flow due for the leasable bot:
+    // - margin_due: the margin refresh is due; the reads are known (pre-expiry), then unknown;
+    // - hourly_due: the hourly validation is due; the reads are known, then unknown;
+    // - expiry_crossing: the margin refresh is due; the reads stay before the expiry, then one
+    //   passes it (the crossing between the leasable and margin checks, with no subtraction on an
+    //   expired timestamp).
+    // Whatever single reading the turn uses, it acts on it: g ends (ended(1), then final once the
+    // UTC is known again with no further turn), or the due flow starts. A turn that does neither
+    // has decided from two readings.
+    void MT01_one_clock_observation_per_turn_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("margin_due") << 0;
+        QTest::newRow("hourly_due") << 1;
+        QTest::newRow("expiry_crossing") << 2;
+    }
+    void MT01_one_clock_observation_per_turn() {
+        QFETCH(int, variant);
+        Harness h;
+        if (variant == 1) {
+            healthy_bot(h);
+            advance(h, 3600000); // the hourly validation is due
+        } else {
+            near_margin(h); // confirmed expiry 200 s away: the margin refresh is due
+        }
+        const auto now = *h.clock.utc;
+        const auto from = h.http.seen.size();
+        if (variant == 2) // the expiry is 400 s after start, 200 s after `now`
+            h.clock.utc_reads = {now, now, now + 201000, now + 201000};
+        else
+            h.clock.utc_reads = {now, std::nullopt, std::nullopt, std::nullopt};
+        h.auth->maintain();
+        h.clock.utc_reads.clear(); // the UTC is known again; no further turn
+        const bool started =
+            variant == 1 ? validations_of(h, from, "at-0") >= 1 : refresh_sends(h, "rt-0") >= 1;
+        QVERIFY(ended(h, 1) || started);
+        if (ended(h, 1))
+            QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
     }
 };
 
