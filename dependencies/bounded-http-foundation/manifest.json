@@ -3,7 +3,7 @@
   "status": "implemented",
   "profile": "subathon.bounded-http-foundation.v1",
   "abi_marker": "DROGON_SUBATHON_BOUNDED_HTTP_V1",
-  "parent_manifest_sha256": "7cd29b6a50df6f1443b1a481e3d4b720ca1cbf527fcd231eb060c1691ac1548a",
+  "parent_manifest_sha256": "99a3be96b166088f1251173dff8cf733c7e606cd8b6e93c99ec82112747512f6",
   "upstreams": {
     "drogon": "3aae769cc405cf5abb9d477675c6430924f02c7c",
     "trantor": "78e480f5e138acdc05f76c55a2716718cd846364"
@@ -45,8 +45,8 @@
   ],
   "first_party": {
     "file": "server/src/native_websocket_profile.cpp",
-    "sha256": "323ff7348af7a43e4bc338550587b086795a01c44dfab4c546848f6fd0450fea",
-    "derived_sha256": "81ac910d35f766b5ea9deb291938c7537a1ce7e05a3115d2e0886db1e094c321"
+    "sha256": "e2d4b0f0bfe463383f7903474b2da117c80db492dcc1ce8f16cad4656e6254ac",
+    "derived_sha256": "11104848c68fd6f7223a48fc8927fbd2d4718d186f960e6495583b283a63328e"
   },
   "allocation_inventory": {
     "file": "RESOURCE_ACCOUNTING.md",
