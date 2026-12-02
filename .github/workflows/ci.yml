@@ -643,7 +643,7 @@ jobs:
                       "twitch-001.store-outcome.suite": "40", "twitch-001.sqlite-store.suite": "30",
                       "twitch-001.setup.suite": "32", "twitch-001.callback.suite": "29",
                       "twitch-001.management.suite": "21", "twitch-001.erasure.suite": "14",
-                      "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "68"}
+                      "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "72"}
           cases = ET.parse("build/sqlite-reference-capture-debug/twitch-001-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
