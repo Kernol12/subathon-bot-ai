@@ -2034,6 +2034,12 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
         for (const auto &key : keys) {
             if (key.installation != st.installation)
                 return ChainRefusal::not_offered;
+            // V1026b2-8 (T1026b2-F21): a key named twice is not endable the second time (the
+            // first makes the chain terminal), so the batch is refused here, in the read phase,
+            // before any write; the work phase keeps its conflict answer for a write that fails.
+            if (std::ranges::any_of(plan,
+                                    [&](const auto &planned) { return planned.first == key; }))
+                return ChainRefusal::not_offered;
             const auto rows = read_rows(s, key);
             if (!rows)
                 return ChainRefusal::not_offered;
