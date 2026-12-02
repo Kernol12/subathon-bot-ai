@@ -454,7 +454,13 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             std::lock_guard lock(context->mutex);
             record = std::make_shared<Queued>(shared_from_this());
         }
-        timer = loop->runEvery(0.005, [record] { record->owner->tick(); });
+        // The owner thread is captured by value, so a foreign thread is refused before the
+        // record is read through (V1023-I9).
+        timer = loop->runEvery(0.005, [record, owner_thread = thread] {
+            if (std::this_thread::get_id() != owner_thread)
+                return;
+            record->owner->tick();
+        });
     }
     void want_write() noexcept {
         if (auto t = tcp.lock())
@@ -790,10 +796,11 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
                 std::lock_guard lock(context->mutex);
                 record = std::make_shared<Queued>(shared_from_this());
             }
-            loop->queueInLoop([record] {
-                auto &p = *record->owner;
-                if (std::this_thread::get_id() != p.thread) // Owner-thread check first.
+            loop->queueInLoop([record, owner_thread = thread] {
+                // Owner-thread check first, before the record is read through (V1023-I9).
+                if (std::this_thread::get_id() != owner_thread)
                     return;
+                auto &p = *record->owner;
                 Entry entry(p); // Quota continuation: an outermost frame.
                 p.continuation = false;
                 if (!p.terminal && !p.guard())
