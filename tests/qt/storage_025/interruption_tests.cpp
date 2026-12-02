@@ -424,9 +424,9 @@ class Storage025InterruptionTests final : public QObject {
         ClaimStore c;
         BonusStore b;
         storage_025::Observed seen;
-        std::optional<Disposition> d;
-        QVERIFY(ok(c.claim(d)));
-        QVERIFY(ok(b.apply(d)));
+        std::optional<Disposition> disposition;
+        QVERIFY(ok(c.claim(disposition)));
+        QVERIFY(ok(b.apply(disposition)));
         QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
         QCOMPARE(seen.width_violation(), QString());
         QVERIFY(seen.ran({"FROM subathon_milestone_slot_versions WHERE installation=? AND "
