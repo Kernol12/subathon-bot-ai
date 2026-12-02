@@ -1364,6 +1364,16 @@ class Harness {
                                                : profile_->try_send(connection, kind, bytes(body))));
         } else if (op == "request_write") {
             v = result(v, status(profile_->request_write(connection)));
+        } else if (op == "clock_admit_pass_d") {
+            // E16 (advisor 1023.33): set the clock, try_admit and pass D in one IO-loop task,
+            // so no deadline tick can carry out the expiry between them.
+            if (!connection || !clock_ || !c["now"].isUInt64())
+                throw std::runtime_error("clock_admit_pass_d input");
+            const auto body = unhex(c["hex"]);
+            clock_->set(c["now"].asUInt64(), true);
+            v["admit"] = status(profile_->try_admit(connection, ws::MessageKind::text, bytes(body)));
+            host(id).passD();
+            v["status"] = "ok";
         } else if (op == "shim") {
             std::array<long long, cutoff_shim::maxScript> steps{};
             if (!c["steps"].isArray() || c["steps"].size() > steps.size())

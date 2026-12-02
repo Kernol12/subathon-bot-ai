@@ -493,10 +493,13 @@ class Cutoff(unittest.TestCase):
         k = self.stable_partial(p, c, len(BIG_WIRE))
         c.send(b"\x81")  # a peer frame starts: frame deadline T0 + 10000ms
         self.assertEqual(p.progress(c, read=1)["frame_deadline"], T0 + FRAME_NS)
-        p.set_time(T0 + FRAME_NS)
-        refused = p.control("admit", connection=c.id, hex="78")
+        # Revised baseline (I1023-9, 1023.33): clock, try_admit and D in one IO-loop task, so
+        # no deadline tick carries out the expiry before D. After D, the recorded close is
+        # handled by the next request_write or native IO turn, with the same check either way.
+        step = self.ok(p.control("clock_admit_pass_d", connection=c.id, now=T0 + FRAME_NS,
+                                 hex="78"), "fixture")
+        refused = step["admit"]
         self.assertEqual((refused["status"], refused.get("reason")), ("unavailable", "deadline_expired"))
-        self.ok(p.control("pass_d", connection=c.id), "fixture")
         p.control("request_write", connection=c.id)
         self.assert_reset_prefix(c, BIG_WIRE[:k])
         p.wait("closed", connection=c.id)
