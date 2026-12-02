@@ -370,3 +370,26 @@ Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026
   `Decision.principal` (`Audit::principal`); it is memory-only until #1112 (I1026-AUD), so a decision audit derived
   from rows after a restart has no principal.
 
+## [78] — Withheld and undispatched jobs (1026.14 Q1026-WD)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor
+[1026.14](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7351069976), K3 plus K4; specification
+l.144 (persisted queued state; no blind replay); §6 step 2, C19, C25.
+
+- **Owner jobs.** `ActionOwner` jobs are delivery-store jobs. `ActionOwner::dispatch` makes the owner's exactly-once
+  claim, with the delivery store's `queued → sending` by expected revision as the reference. A claimed job is never
+  dispatched again; `sending` and `outcome_unknown` jobs stay on the delivery owner's `recover()` path.
+- **Recovery read.** `ActionOwner::undispatched(session)` (compatible growth, as [70]) returns the owner's jobs still
+  `queued`, each with its chain and the committed unit that queued it, in committed order. Its default answers
+  `nullopt`, which holds dispatch and lists it in `review()` as `HoldReason::dispatch_unavailable`; it never means
+  "nothing to dispatch".
+- **What is dispatched.** Only `queued` jobs of committed RULES-007 units (a `_units` row exists), in committed order,
+  once each: after the unit's COMMIT in the same process, or after a restart through the recovery read. Jobs of
+  rolled-back or uncommitted units are never dispatched. A `queued` job left by a crash with no marker is dispatched
+  once after the restart (l.144: it was never performed).
+- **Marker.** An uncleared restore marker holds every one of them, also across a restart (the startup rebuild uses
+  the same read). After the clearance they dispatch once, in committed order (C25).
+- **Limitation.** Production dispatch waits for the production `ActionOwner` adapter; no production adapter exists in
+  RULES-008. [#1121](https://github.com/Kernol12/subathon-bot-ai/issues/1121) owns it, and also the general gap that no
+  production code calls `dispatch_delivery_job` for other owners' queued jobs (1026.14 points 4 and 6).
+

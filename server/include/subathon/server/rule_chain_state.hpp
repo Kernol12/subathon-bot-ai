@@ -110,14 +110,32 @@ struct ActionRequest {
     core::RuleActionPayload payload;
     std::vector<std::string> context_modifiers; // The event receipt's retained context.
 };
+// [78] (1026.14): one of the owner's jobs still `queued`, with the chain and the committed unit
+// that queued it.
+struct UndispatchedJob {
+    chain::ChainKey chain;
+    std::string unit;
+    std::string job_ref;
+};
 class ActionOwner {
   public:
     virtual ~ActionOwner() = default;
     [[nodiscard]] virtual core::RuleOwnerResult apply(const SqliteWorkSession &,
                                                       const ActionRequest &) = 0;
     [[nodiscard]] virtual std::vector<std::string> modifiers(const SqliteWorkSession &) = 0;
-    // Outbound dispatch of a committed job; held under a restore marker [29].
+    // Outbound dispatch of a committed job; held under a restore marker [29]. [78] (1026.14): the
+    // owner's jobs are delivery-store jobs, and dispatch makes the owner's exactly-once claim
+    // (queued -> sending by expected revision, as dispatch_delivery_job). A job already claimed
+    // is never dispatched again.
     virtual void dispatch(const std::string &job_ref) = 0;
+    // [78] (1026.14): the recovery read. The owner's jobs still `queued`, in committed order;
+    // `sending` and `outcome_unknown` jobs are not among them (they stay on recover()). nullopt
+    // means the owner cannot answer: dispatch is held and listed in review(), never read as
+    // "nothing to dispatch". The default answers nullopt.
+    [[nodiscard]] virtual std::optional<std::vector<UndispatchedJob>>
+    undispatched(const SqliteWorkSession &) {
+        return std::nullopt;
+    }
     // Owner-side checks of one bound action ([69], 1026.5), wired unchanged into the core's
     // RuleActionChecks and run before submission, after the author's authority. The execution
     // gate is the independent sender or execution-subject gate. An owner that does not answer
@@ -231,7 +249,10 @@ enum class HoldReason {
     // unavailable owner stopped automatic attempts. Resume releases exactly one further attempt.
     automatic_attempts_stopped,
     // [76] (1026.13 Q1026-VIS): the chain's stored history does not read (C5); listed per chain.
-    history_unavailable
+    history_unavailable,
+    // [78] (1026.14): ActionOwner::undispatched could not answer, so dispatch is held. No chain,
+    // no offers.
+    dispatch_unavailable
 };
 enum class Offer { resume, end_chain, apply_reset_cancellation };
 struct HeldItem {
