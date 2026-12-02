@@ -4,13 +4,20 @@
 // invalid_stored_data, C3 sends fixed-width and in-bound bytes(8) cells to the
 // decoder as on main, and the over-allowance table keeps result_limit. Row IDs (F1...)
 // and anchors are in the PR body.
-#include "../support/sqlite_financial_refunds_fixture.hpp"
+// fixture.hpp first: its intake helpers name core::ContributionReview, which the live
+// fixture's contribution_review.hpp would make ambiguous.
 #include "fixture.hpp"
+
+#include "../support/sqlite_financial_refunds_fixture.hpp"
+#include "../support/sqlite_live_financial_refunds_fixture.hpp"
 #include <QTest>
 
 using namespace storage_025;
 namespace fr = financial_refund_fixture;
+namespace lf = live_financial_refund_fixture;
+namespace d = subathon::server::detail;
 using fr::CK;
+using fr::D;
 using fr::Number;
 
 namespace {
@@ -86,6 +93,70 @@ void set_cell(fr::File &f, const QString &assignment, const QVariant &value) {
                               " WHERE operation_scope=X'74657374' AND operation_ref=X'7231'",
                           {value}),
             "side update of refund r1");
+}
+// An authorized target edit that lowers milestone A from 2,000 to 600, below the committed
+// score 1,100 of the live fixture, so it completes A; occurrence "a-edit" joins the prefix
+// as an edit-origin member (origin 1).
+struct AddTargetAuthority final : MilestoneEditAuthority {
+    std::optional<MilestoneEditFacts> select(const SqliteWorkSession &s, const MilestoneEditActor &,
+                                             const MilestoneEditIntent &) override {
+        const auto head = SqliteApplicationBundleStore(s).read_state();
+        require(head.has_value(), "the live head exists");
+        return MilestoneEditFacts{
+            head->configuration_ref,
+            "captures",
+            "grant",
+            {"edit-lifecycle", head->timer, head->time_debt_ms, {}, {}, {}, true, true},
+            true,
+            true,
+            true,
+            "edited-definition",
+            "edited-prefix",
+            {{"A", {"a-edit"}, {}, {}, {}}}};
+    }
+};
+// The live suite's score credit (400 + 700 other = 1,100), track A at 2,000, then the edit.
+std::unique_ptr<lf::Fixture> live_store_with_edit_member() {
+    auto f = std::make_unique<lf::Fixture>(
+        fr::OriginalCredit{
+            .amount = "400", .requested = 0, .main = 0, .cap_tail = 0, .score = 400, .count = 8000},
+        fr::FileSeed{.main_before = 15, .other_score = 700, .omit_time = true}, false);
+    f->file.write([](const auto &s) {
+        require(initialize_milestone_track(s, {lf::track,
+                                               "cfg",
+                                               "initial-definition",
+                                               "initial-prefix",
+                                               {{"A", 2000}},
+                                               std::vector<MilestoneTrackSeed::Member>{}}),
+                "track with A above the score");
+    });
+    AddTargetAuthority authority;
+    const MilestoneEditActor who{"tester", "edit-session"};
+    const MilestoneEditIntent intent{{lf::track, "add-a"},
+                                     {"tester", "decision-add-a"},
+                                     {{"A", 600}},
+                                     {{{"a-edit"}, MilestoneActionChoice::run}}};
+    std::shared_ptr<const MilestoneEditBinding> binding;
+    f->file.write([&](const auto &s) {
+        binding = preview_milestone_target_edit(s, authority, who, intent).confirmation;
+        require(binding != nullptr, "the edit is eligible");
+    });
+    f->file.write([&](const auto &s) {
+        const auto r = confirm_milestone_target_edit(s, authority, who, intent, *binding);
+        require(r.result && r.result->achievements.size() == 1, "the edit completes A");
+    });
+    require(f->file.rows("SELECT m.origin FROM subathon_milestone_prefix_members m JOIN "
+                         "subathon_milestone_prefix_heads h "
+                         "USING(installation_ref,track_ref,prefix_revision)") == SqlRows{{1}},
+            "the current prefix holds one edit-origin member");
+    return f;
+}
+// The live suite's non-crossing score refund of 100 of 400 (l7 "current-target-equality").
+FinancialEntitlement reverse_100() {
+    const auto r = fr::fraction(100, 400);
+    return lf::quote(0, 1000, 4000, false, {},
+                     {lf::link(CK::score, 1, 1, 0, 0, 100, r, 100, false),
+                      lf::link(CK::whole_count, 2, 2, 0, 0, 0, r, r * 8000, false)});
 }
 bool ok(const Outcome &o) {
     return o.caught.type.isEmpty() && o.result.transaction == TransactionOutcome::committed;
@@ -170,13 +241,77 @@ class Storage025FinancialTests final : public QObject {
         fr::File f;
         fr::Effects effects;
         const auto c = accepted(f, effects, false);
-        set_cell(f, "document=?", QByteArray(300000, 'd'));
         auto limits = fr::limits();
         limits.result_value_bytes = 131072;
         f.reopen(limits);
+        QVERIFY(ok(lookup(f, c.operation))); // Control: the healthy closure fits 131072 B.
+        set_cell(f, "document=?", QByteArray(300000, 'd'));
         const auto o = lookup(f, c.operation);
         EXPECT(o, of(WorkError::result_limit));
         QCOMPARE(o.result.error, WorkError::result_limit);
+    }
+
+    // F5, F5c (750.7 example as corrected by T2; 750.40-750.42; Over-allowance :516). A live
+    // refund always runs the :1361 milestone-crossing path, which reads the whole prefix.
+    // Above the remaining 2 MiB allowance, the edit-origin member's operation result (F5,
+    // sqlite_milestone_groups.cpp:178) or a BLOB definition target (F5c, track_read :99-102)
+    // fails the work with SqliteWorkFailure(result_limit); :1364-1365 is never reached. A
+    // 9 B BLOB target within the allowance is refused(unavailable), main's outcome.
+    void liveCrossingPathKeepsResultLimit_data() {
+        QTest::addColumn<QString>("corruption");
+        QTest::addColumn<int>("disposition"); // -1: the work fails with result_limit
+        QTest::newRow("healthy") << "" << int(D::applied);
+        QTest::newRow("F5-edit-result-over-allowance")
+            << "UPDATE subathon_milestone_edit_operations SET result=zeroblob(2097152)" << -1;
+        QTest::newRow("F5c-target-blob-over-allowance")
+            << "UPDATE subathon_milestone_definition_targets SET "
+               "target_micro_points=zeroblob(2097152)"
+            << -1;
+        QTest::newRow("F5c-target-blob-within-allowance")
+            << "UPDATE subathon_milestone_definition_targets SET target_micro_points=zeroblob(9)"
+            << int(D::unavailable);
+    }
+    void liveCrossingPathKeepsResultLimit() {
+        QFETCH(QString, corruption);
+        QFETCH(int, disposition);
+        const auto f = live_store_with_edit_member();
+        auto limits = fr::limits();
+        limits.result_value_bytes = 2097152;
+        f->file.reopen(limits);
+        if (!corruption.isEmpty()) {
+            Side side(f->file.path);
+            QVERIFY(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
+                    side.exec(corruption));
+        }
+        const auto c = f->command("cross", "100", 0);
+        std::optional<FinancialWorkReply> reply;
+        const auto o = attempt(*f->file.writer, [&](SqliteWorkContext work) {
+            const auto s = work.begin();
+            reply = f->stage(s, c, reverse_100());
+            s.commit();
+        });
+        if (disposition < 0) {
+            EXPECT(o, of(WorkError::result_limit));
+            QVERIFY2(!reply, "no reply: :1364-1365 is never reached");
+        } else {
+            QVERIFY2(ok(o) && reply, qPrintable(o.caught.text()));
+            QCOMPARE(int(reply->disposition), disposition);
+        }
+    }
+
+    // W4 constants (750.2, R750U-2; C2): fs::document_limit 262,144, the reference constant
+    // 4096 and the bytes(8) width, at refund r1's journal read (:528). Red today: the stub
+    // observation hook observes nothing.
+    void financialConstantsEqualTheirLiterals() {
+        fr::File f;
+        fr::Effects effects;
+        const auto c = accepted(f, effects, false);
+        Observed seen;
+        QVERIFY(ok(lookup(f, c.operation)));
+        QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+        QVERIFY(seen.has("document", d::GuardKind::document, 262144));
+        QVERIFY(seen.has("hold_ref", d::GuardKind::ref, 4096));
+        QVERIFY(seen.has("receipt_id", d::GuardKind::bytes, 8));
     }
 };
 

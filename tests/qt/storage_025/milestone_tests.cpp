@@ -13,6 +13,7 @@
 using namespace storage_025;
 namespace mte = milestone_target_edit_fixture;
 namespace ms = subathon::server::milestone_edit_sql;
+namespace d = subathon::server::detail;
 
 namespace {
 const auto refused = of(SqliteBundleStorageReason::invalid_stored_data);
@@ -135,6 +136,7 @@ class Storage025MilestoneTests final : public QObject {
             QVERIFY(s->exec("PRAGMA writable_schema=OFF"));
         }
         f.reopen();
+        QVERIFY(ok(read(*f.db.writer, pending))); // Control: the schema edit alone is harmless.
         const auto s = side(f.db.path);
         QVERIFY(s->exec("INSERT INTO subathon_milestone_edit_jobs VALUES(X'696e7374616c6c',"
                         "X'747261636b',X'626f6e7573',X'622d65646974','1',0,?,X'')",
@@ -144,6 +146,22 @@ class Storage025MilestoneTests final : public QObject {
                          "WHERE a.occurrence_ref=X'622d65646974'"),
                  SqlRows{{QString("text")}});
         EXPECT(read(*f.db.writer, pending), refused);
+    }
+
+    // W4 constants (750.2, R750U-2; C2): the reference constant 4096 and
+    // milestone_edit_sql::document_limit 8,388,608 at the edit occurrence read
+    // (sqlite_milestone_groups.cpp:178). Red today: the stub observation hook observes nothing.
+    void milestoneConstantsEqualTheirLiterals() {
+        mte::File f;
+        const auto earn = mte::single("bonus", {"B", 175}, {{mte::b, MilestoneActionChoice::run}});
+        QVERIFY(f.confirm(earn, f.preview(earn)).result.has_value());
+        Observed seen;
+        QVERIFY(ok(read(*f.db.writer, [](const SqliteWorkSession &s) {
+            (void)SqliteMilestoneGroupStore(s).pending();
+        })));
+        QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+        QVERIFY(seen.has("o.result", d::GuardKind::document, 8388608));
+        QVERIFY(seen.has("g.edit_ref", d::GuardKind::ref, 4096));
     }
 };
 
