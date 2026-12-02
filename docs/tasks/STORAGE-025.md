@@ -10,5 +10,5 @@ with old and new text, in the body of the implementation PR that applies it (adv
 - C8: `docs/contracts/contribution-review-writer-v1.md` Correction 4: [implementation I1](https://github.com/Kernol12/subathon-bot-ai/pull/1105#contract-corrections-75047-q1).
 - T1, private test-only hooks: [implementation I1](https://github.com/Kernol12/subathon-bot-ai/pull/1105#contract-corrections-75047-q1).
 - I750T-C10, C10 bundle path: [implementation I1](https://github.com/Kernol12/subathon-bot-ai/pull/1105#contract-corrections-75047-q1).
-- T2, the `:1361` example and Over-allowance row: implementation I2a (linked when that PR exists).
+- T2, the `:1361` example and Over-allowance row: [implementation I2a](https://github.com/Kernol12/subathon-bot-ai/pull/1107#contract-corrections-75047-q1).
 - I750T-L5, C11 l.456 and the 750.26 note: I3 (linked when that PR exists).
