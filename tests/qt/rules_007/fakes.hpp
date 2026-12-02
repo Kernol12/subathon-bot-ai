@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <set>
 #include <subathon/server/rule_chain_state.hpp>
 #include <subathon/server/sqlite_migrations.hpp>
 #include <subathon/server/sqlite_milestone_interruption.hpp>
@@ -213,6 +214,62 @@ class FakeActions final : public ActionOwner {
         return out;
     }
     void dispatch(const std::string &job) override { dispatched.push_back(job); }
+};
+
+// I1026-AUTH ([69], spec l.369-371): the rule author's delegated automation authority. Every
+// author holds USE and GRANT for each bound request's exact tuple, as rule_simulator.cpp's
+// modelled grant, unless a row scripts otherwise: `denied` authors hold complete facts with no
+// allow row for the listed operations (authorization_hold), and `unavailable` authors get no
+// facts (authority_unavailable).
+class FakeAuthority final : public AuthorityPort {
+  public:
+    std::map<std::string, std::set<std::string>> denied; // author -> operations without a grant
+    std::set<std::string> unavailable;                   // authors with no facts
+    std::optional<core::RuleActionAuthorityFacts> facts(const SqliteWorkSession &,
+                                                        std::string_view author,
+                                                        const core::PermissionRequest &r) override {
+        const std::string who(author);
+        if (unavailable.contains(who))
+            return std::nullopt;
+        std::vector<std::string> resource_slots;
+        std::vector<core::PermissionResourceConstraint> resources;
+        for (const auto &resource : r.resources) {
+            resource_slots.push_back(resource.slot);
+            resources.push_back(
+                {resource.slot, core::PermissionResourceMode::allowed_set, {resource.resource}});
+        }
+        std::vector<core::PermissionQuantityDefinition> quantity_slots;
+        std::vector<core::PermissionQuantityConstraint> quantities;
+        for (const auto &quantity : r.quantities) {
+            quantity_slots.push_back(
+                {quantity.slot, quantity.unit, core::PermissionNumberKind::rational, {}, {}, 15});
+            quantities.push_back({quantity.slot, quantity.unit,
+                                  core::PermissionQuantityMode::closed_interval, quantity.value,
+                                  quantity.value});
+        }
+        std::vector<core::PermissionPolicyEntry> entries;
+        const auto refused = denied.find(who);
+        if (refused == denied.end() || !refused->second.contains(r.operation))
+            entries.push_back({core::PermissionOrigin::individual,
+                               who,
+                               {},
+                               r.operation,
+                               core::PermissionEffect::allow,
+                               "fake-grant",
+                               std::move(resources),
+                               std::move(quantities)});
+        return core::RuleActionAuthorityFacts{"fake-authority",
+                                              {core::PermissionFactsState::complete,
+                                               "fake-catalog",
+                                               {{r.operation,
+                                                 core::PermissionOperationClass::ordinary,
+                                                 std::move(resource_slots),
+                                                 std::move(quantity_slots),
+                                                 {}}}},
+                                              {core::PermissionOwnerState::present, "fake-owner"},
+                                              {core::PermissionFactsState::complete, {}, entries},
+                                              {core::PermissionFactsState::complete, {}, entries}};
+    }
 };
 
 // Fixture seed rows for the FK `_occurrences.occurrence_ref` -> subathon_milestone_groups

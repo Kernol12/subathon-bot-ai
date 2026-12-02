@@ -3,6 +3,10 @@
 // docs/contracts/rule-chain-state-v1.md §7, r3 G1-G10 and specification v0.45.
 // Part (b) targets (776.86, RULES-008), split by sub-PR (1026.3 Q6): server_rules_007_chain
 // runs RulesChainState (b1), server_rules_007_recovery runs RulesChainRecovery (b2).
+// Author permissions ([69] I1026-AUTH, spec l.369-371): every row's rules are authored by
+// `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each bound
+// action's exact tuple (rule.delta, rule.modifier.activate, rule.chat, rule.emit). Only
+// c1026a and c1026b script a denied or unavailable author; each states its own.
 #include "chain_state_cases.hpp"
 
 namespace {
@@ -454,6 +458,8 @@ struct ChainCases {
     void a776StartRecoversTerminalChainAndClearedMarker();
     void c36bInternalReceiptHasOneAttemptAndStaysRefused();
     void c776a1PortThatEndsStartupSessionIsUnavailable();
+    void c1026aDeniedActionStopsAtItsPosition();
+    void c1026bUnavailableAuthorityStopsAtItsPosition();
 };
 } // namespace
 
@@ -700,6 +706,12 @@ class RulesChainState : public QObject, GuardedCases {
     void c36bInternalReceiptHasOneAttemptAndStaysRefused() {
         guard(&ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused);
     }
+    void c1026aDeniedActionStopsAtItsPosition() {
+        guard(&ChainCases::c1026aDeniedActionStopsAtItsPosition);
+    }
+    void c1026bUnavailableAuthorityStopsAtItsPosition() {
+        guard(&ChainCases::c1026bUnavailableAuthorityStopsAtItsPosition);
+    }
 };
 
 // RULES-008 sub-PR b2 (1026.3 Q6): startup recovery and operator decisions. The same case
@@ -895,6 +907,69 @@ void ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable() {
         QVERIFY2(port.calls == 0 || started == ChainRefusal::unavailable, name(started));
     }
     CHAIN_OK(s.restart());
+}
+} // namespace
+
+// I1026-AUTH ([69], 1026.4; spec l.369-371). Expected values from the core's check order
+// (rule_actions.hpp: author USE and GRANT first; the first refusal stops that rule and prevents
+// its submission) and [69]'s fail-closed rule: a refused action stops its own rule at its
+// position with no effect, earlier accepted actions keep theirs, the other selected rules run,
+// and the unit commits its pass.
+namespace {
+// Author `limited` holds no grant for rule.chat; `author` holds every grant. S stops at its
+// chat (position 1, authorization_hold) after its +5000 and before its emit; U's +700 runs.
+void ChainCases::c1026aDeniedActionStopsAtItsPosition() {
+    Scenario s;
+    s.authority.denied["limited"] = {"rule.chat"};
+    CHAIN_OK(s.vn());
+    auto capture = configure(
+        {32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5000), chat("c"), spawn("to-a", "a")}),
+                    rule("U", Kind::cheer, {}, {add("u", 700)})});
+    capture.authors.at(0) = "limited";
+    s.arrive("R", capture);
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto r = s.rows("R");
+    QCOMPARE(r.events.size(), std::size_t{1}); // S's emit comes after its stop: no child
+    QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 2);
+    const auto &stopped = r.units.at(0).pass->rules.at(0);
+    QVERIFY(stopped.captured_index == 0 && stopped.accepted.size() == 1 && stopped.stop &&
+            stopped.stop->position == 1 &&
+            stopped.stop->refusal == core::RuleActionRefusal::authorization_hold);
+    const auto &other = r.units.at(0).pass->rules.at(1);
+    QVERIFY(other.captured_index == 1 && other.accepted.size() == 1 && !other.stop);
+    QCOMPARE(s.credit("R"), 5700);
+    QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs"), qint64(0)); // no chat job
+    QVERIFY(s.run().empty());
+}
+// Author `unknown` gets no facts from the port: S stops at its first action (position 0,
+// authority_unavailable) with no effect and no child; U (author `author`) runs its +700. With
+// no port at all, U stops the same way and nothing is credited.
+void ChainCases::c1026bUnavailableAuthorityStopsAtItsPosition() {
+    for (const bool port : {true, false}) {
+        Scenario s;
+        s.authority.unavailable.insert("unknown");
+        if (!port)
+            s.authority_port = nullptr;
+        CHAIN_OK(s.vn());
+        auto capture =
+            configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5000), spawn("to-a", "a")}),
+                                  rule("U", Kind::cheer, {}, {add("u", 700)})});
+        capture.authors.at(0) = "unknown";
+        s.arrive("R", capture);
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto r = s.rows("R");
+        QCOMPARE(r.events.size(), std::size_t{1});
+        QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 2);
+        const auto unavailable_at_0 = [](const core::RuleConsumedActions &rule) {
+            return rule.accepted.empty() && rule.stop && rule.stop->position == 0 &&
+                   rule.stop->refusal == core::RuleActionRefusal::authority_unavailable;
+        };
+        QVERIFY(unavailable_at_0(r.units.at(0).pass->rules.at(0)));
+        const auto &other = r.units.at(0).pass->rules.at(1);
+        QVERIFY(port ? other.accepted.size() == 1 && !other.stop : unavailable_at_0(other));
+        QCOMPARE(s.credit("R"), port ? 700 : 0);
+        QVERIFY(s.run().empty());
+    }
 }
 } // namespace
 

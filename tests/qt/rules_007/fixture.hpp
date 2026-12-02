@@ -130,6 +130,9 @@ class Scenario {
     FakeArrivals arrivals;
     FakeActions actions;
     FakeMilestones milestones;
+    FakeAuthority authority;
+    // The authority port the host is made with ([69]); a row may set it to nullptr (no port).
+    AuthorityPort *authority_port = &authority;
     ChainStoreLimits limits;
     std::unique_ptr<SqliteWriter> writer;
     std::unique_ptr<RuleChainHost> host;
@@ -335,8 +338,8 @@ class Scenario {
     }
     void make() {
         successor.reopen = [this] { reopen(); };
-        host = std::make_unique<RuleChainHost>(*writer, "I",
-                                               HostPorts{arrivals, actions, milestones}, limits);
+        host = std::make_unique<RuleChainHost>(
+            *writer, "I", HostPorts{arrivals, actions, milestones, authority_port}, limits);
     }
     ChainRefusal unit_fault(faults::WorkControlFault f) {
         return subathon::server::rule_chain_state::testing::ChainStoreAccess::arm_unit_fault(*host,

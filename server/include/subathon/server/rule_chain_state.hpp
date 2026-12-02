@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <subathon/core/rule_chain.hpp>
 #include <subathon/server/sqlite_migration_manifest.hpp>
 #include <subathon/server/sqlite_writer.hpp>
@@ -237,10 +238,22 @@ struct Turn {
     bool reconciled = false; // Whether reconcile_unit was called (§5 step 4).
 };
 
+// The rule author's delegated automation authority (spec l.369-371, [69] I1026-AUTH): the facts
+// for one bound action, read on the unit's session. An empty answer, or no port, gives
+// authority_unavailable at that action's position; the host never supplies or widens facts.
+// Production composes no port until the permission-graph adapter exists.
+class AuthorityPort {
+  public:
+    virtual ~AuthorityPort() = default;
+    [[nodiscard]] virtual std::optional<core::RuleActionAuthorityFacts>
+    facts(const SqliteWorkSession &, std::string_view author, const core::PermissionRequest &) = 0;
+};
+
 struct HostPorts {
     ArrivalPort &arrivals;
     ActionOwner &actions;
     MilestonePort &milestones;
+    AuthorityPort *authority = nullptr; // Absent: every rule action is authority_unavailable.
 };
 
 // Composes the core chain, the vN repository and the ports on one writer. All
