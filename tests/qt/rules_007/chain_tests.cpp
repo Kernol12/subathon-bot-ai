@@ -2296,7 +2296,7 @@ void ChainCases::c1026ztPendingEventChainDoesNotAskTheGroupOwner() {
                a.ref == operator_decision.decision_ref;
     });
     QVERIFY(ended != audits.end());
-    QVERIFY(ended->reason != std::optional<HoldReason>{HoldReason::groups_unavailable});
+    QCOMPARE(ended->reason, std::optional<HoldReason>{});
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
