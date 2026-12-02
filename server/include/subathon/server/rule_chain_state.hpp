@@ -226,7 +226,12 @@ enum class HoldReason {
     restore_marker,
     first_unit,
     no_root_capture,
-    pending_cancellation
+    pending_cancellation,
+    // [75] (1026.13 Q1026-HOLD): a conflict, a repeated writer rollback (I1026-RB) or an
+    // unavailable owner stopped automatic attempts. Resume releases exactly one further attempt.
+    automatic_attempts_stopped,
+    // [76] (1026.13 Q1026-VIS): the chain's stored history does not read (C5); listed per chain.
+    history_unavailable
 };
 enum class Offer { resume, end_chain, apply_reset_cancellation };
 struct HeldItem {
@@ -248,6 +253,9 @@ struct Audit {
     AuditKind kind;
     std::optional<chain::ChainKey> chain;
     std::string ref;
+    // [77] (1026.13 Q1026-PERM): a decision audit's Decision.principal. Memory-only until #1112
+    // (I1026-AUD): a decision audit derived from rows after a restart has none.
+    std::optional<std::string> principal;
 };
 
 struct Decision {
@@ -324,24 +332,26 @@ class RuleChainHost {
     // The chains open in the core: those the last successful start() opened, plus later first
     // units. It reads nothing; a chain start() skipped as unreadable is reported by load().
     [[nodiscard]] std::vector<chain::ChainKey> open_chains() const;
-    // review(), notices() and audits() (advisor 1026.10, Q1026-N): an empty list is not
-    // authoritative. In b1 a failed history read returns an empty list (review() is not yet
-    // implemented; notices() and audits() then return only their in-memory items). The fix that
-    // reports such a read as unavailable comes at b2 under Q1026-N.
-    [[nodiscard]] std::vector<HeldItem> review() const;
-    [[nodiscard]] std::vector<Notice> notices() const;
-    [[nodiscard]] std::vector<Audit> audits() const;
+    // Recovery review, notices and audits (§4, §6). [73] (1026.10, 1026.13 Q1026-N): each
+    // returns nullopt when its read fails, never a non-authoritative empty list. review() lists
+    // the held work per chain or first unit; a chain whose history does not read is its own
+    // history_unavailable item ([76]), so review() is nullopt only when the listing read fails.
+    [[nodiscard]] std::optional<std::vector<HeldItem>> review() const;
+    [[nodiscard]] std::optional<std::vector<Notice>> notices() const;
+    [[nodiscard]] std::optional<std::vector<Audit>> audits() const;
     // Core view of one chain for duplicate and capacity checks (C38b, C40), on a scratch core
     // opened from the chain's rows; the live chain and the store are untouched. Mapping
     // (R1026b1-4): a chain that does not read is history_unavailable, or capacity_hold when its
     // scratch open is a capacity hold (as load()); an event not in the history is not_admitted;
-    // a begin_event refusal is returned unchanged; an event that could begin is not_admitted.
-    // That last mapping is interim (Q1026-BD): no caller may consume it before b2 replaces it,
-    // preferably with std::optional where nullopt means "could begin".
-    [[nodiscard]] chain::BeginDisposition begin_disposition(const chain::ChainKey &,
-                                                            const std::string &event) const;
+    // a begin_event refusal is returned unchanged. [74] (1026.12 Q1026-BD): an event that could
+    // begin is nullopt.
+    [[nodiscard]] std::optional<chain::BeginDisposition>
+    begin_disposition(const chain::ChainKey &, const std::string &event) const;
 
-    // Permissioned, audited operator decisions (§6, [21], [40], [43], [60]).
+    // Permissioned, audited operator decisions (§6, [21], [40], [43], [60]). [77] (1026.13
+    // Q1026-PERM), as milestone_group_decisions.hpp:8-9: the authoritative caller checks the
+    // operator's current permission before calling (#294); a Decision confers no authority. The
+    // host stores decision_ref durably and keeps the principal in the decision audit.
     [[nodiscard]] ChainRefusal resume(const std::string &attempt_unit, const Decision &);
     [[nodiscard]] ChainRefusal end_chains(std::span<const chain::ChainKey>, const Decision &);
     [[nodiscard]] ChainRefusal apply_reset_cancellation(const chain::ChainKey &,

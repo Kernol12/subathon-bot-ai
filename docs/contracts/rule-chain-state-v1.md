@@ -8,7 +8,7 @@ with corrections 153B, 154A and 155A and owner decision 130A; the shared success
 Contract only: no SQL, tests or code.
 
 Numbered corrections: [1]–[62] in the PR #938 description; [63] (gate G776-2) in §3.3 and §5, and [64] in §3.4, both under
-776.79–776.87; [65] (730.6 and 730.9 of 1 Dec, §6 step 1 and `advance()`), [66] (1026.1, what `start()`'s `unavailable` means), [67] (1026.3, [65]'s text after RULES-008), [68] (1026.3, the recovery executable), [69] (1026.4, the authority port), [70] (1026.12, staged groups from the group owner), [71] (1026.12, the RCN1 notice document) and [72] (1026.12, §3.3 Context: MCA1 and RCF1) in [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md).
+776.79–776.87; [65] (730.6 and 730.9 of 1 Dec, §6 step 1 and `advance()`), [66] (1026.1, what `start()`'s `unavailable` means), [67] (1026.3, [65]'s text after RULES-008), [68] (1026.3, the recovery executable), [69] (1026.4, the authority port), [70] (1026.12, staged groups from the group owner), [71] (1026.12, the RCN1 notice document) [72] (1026.12, §3.3 Context: MCA1 and RCF1), [73] (1026.13, the readers say unavailable), [74] (1026.12, `begin_disposition`), [75] (1026.13, stopped automatic attempts), [76] (1026.13, unreadable history in Recovery review) and [77] (1026.13, decision permission and audit) in [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md).
 
 ## 1. State owners today
 

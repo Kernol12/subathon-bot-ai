@@ -315,3 +315,58 @@ Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026
     `inspect_modifier_record_shape`.
 - **Modifier list.** An MCA1 without a cut carries no modifier list, so a child's admission-time modifier context stays
   in its capture document (`_captures`), where the read-back takes it from.
+
+## [73] — The readers say unavailable (1026.10, 1026.13 Q1026-N)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.10](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7345847605) points 1–5 and
+[1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531), shape (A).
+
+- `review()`, `notices()` and `audits()` return `std::optional<std::vector<T>>`. `nullopt` means the read failed (its
+  read-only rollback was not acknowledged, or a row did not read); an empty list is authoritative.
+- `open_chains()` reads nothing and keeps its plain list (1026.10 point 3).
+- The only callers were #1026's own test suites (1026.10 point 1), so the change is made in place; their call sites
+  unwrap behind an explicit availability check.
+
+## [74] — `begin_disposition`'s "could begin" (1026.12 Q1026-BD)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.12](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7346905087).
+
+- `begin_disposition` returns `std::optional<chain::BeginDisposition>`. `nullopt` means the event could begin; it no
+  longer reports `not_admitted` for it. The core enum is unchanged.
+- The other answers are unchanged: an unreadable chain is `history_unavailable`, or `capacity_hold` when its scratch
+  open is one; an event not in the history is `not_admitted`; a `begin_event` refusal is returned as it is.
+
+## [75] — Stopped automatic attempts in Recovery review (1026.13 Q1026-HOLD)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531); §4 l.172–173
+("at most one per restart or operator action", 776.7); 1026.8 (3b), (3c).
+
+- A unit or first unit whose automatic attempts stopped (a conflict, a repeated writer rollback under I1026-RB, or an
+  owner that could not answer) is listed in `review()` as `HoldReason::automatic_attempts_stopped`. Offers: `resume`,
+  and `end_chain` when the chain has a roots row.
+- **Resume** releases exactly one further automatic attempt: a new attempt row. The earlier attempts keep their kind 0
+  closures; no closure is written on them. If that attempt rolls back again, the unit is held again.
+- The decision has no row to carry it: its audit, with the decision ref and the principal, is memory-only under
+  I1026-AUD until #1112.
+
+## [76] — Unreadable history in Recovery review (1026.13 Q1026-VIS, 1026.11 T1026b1-2)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531).
+
+- A chain whose stored history does not read (C5) is listed in `review()` as its own item,
+  `HoldReason::history_unavailable`, so other chains stay visible. `review()` as a whole is `nullopt` only when the
+  listing read itself fails.
+- Offers: `end_chain` only when it can be written without a decoded value: a roots row exists, and the `_ends` row and
+  any kind 2 closure are keyed by refs read raw. Otherwise none.
+
+## [77] — Decision permission and audit (1026.13 Q1026-PERM)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531); sibling rule
+`milestone_group_decisions.hpp` l.8–9.
+
+- §6's "permissioned" is checked by the authoritative caller before `resume`, `end_chains`, `record_marker` and
+  `clear_marker` (the API scope gate, #294). A `Decision` confers no authority.
+- The host stores `decision_ref` durably (`_closures`, `_ends`, `_clearances`). The decision audit carries the ref and
+  `Decision.principal` (`Audit::principal`); it is memory-only until #1112 (I1026-AUD), so a decision audit derived
+  from rows after a restart has no principal.
+

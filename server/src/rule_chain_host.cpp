@@ -1420,7 +1420,7 @@ std::vector<chain::ChainKey> RuleChainHost::open_chains() const {
 
 // I1026-AUD: cutoff notices are derived from `_cutoffs` rows (their delivery jobs carry them,
 // [63]); ceiling notices are kept in memory until the durable follow-up.
-std::vector<Notice> RuleChainHost::notices() const {
+std::optional<std::vector<Notice>> RuleChainHost::notices() const {
     auto &st = *state_;
     auto derived = read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<Notice> out;
@@ -1444,7 +1444,7 @@ std::vector<Notice> RuleChainHost::notices() const {
 
 // I1026-AUD: one cutoff audit per `_cutoffs` row and one decision audit per closure or `_ends`
 // row with a decision_ref, from rows; conflict audits are kept in memory.
-std::vector<Audit> RuleChainHost::audits() const {
+std::optional<std::vector<Audit>> RuleChainHost::audits() const {
     auto &st = *state_;
     auto derived = read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<Audit> out;
@@ -1469,8 +1469,8 @@ std::vector<Audit> RuleChainHost::audits() const {
 // The core's view of one event, on a scratch copy of the chain opened from its rows, so the
 // live chain is never touched. An event that could begin reports not_admitted: no unit is
 // started and BeginDisposition has no value for it.
-chain::BeginDisposition RuleChainHost::begin_disposition(const chain::ChainKey &key,
-                                                         const std::string &event) const {
+std::optional<chain::BeginDisposition>
+RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &event) const {
     auto &st = *state_;
     auto disposition = read_work(st.writer, [&](const SqliteWorkSession &s) {
         const auto stored = store::read_chain(s, key);
