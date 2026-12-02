@@ -435,6 +435,20 @@ class TwitchSqliteStore : public QObject {
             refused(s.adapter->load(std::vector<Slot>{Slot::bot}), LoadFailure::writer_terminal));
         QCOMPARE(s.table(), before);
     }
+    // W9 (C333-PUT second sentence; C1097-1): an unguarded put over a prior bot record that fails
+    // #270 authentication. stage_put must authenticate the prior record first (storage contract
+    // `stage_put`), so it returns a CredentialError that is not a budget refusal: writer_terminal,
+    // and the table is unchanged.
+    void W9_put_over_unauthenticated_prior() {
+        Store s(migrated);
+        s.seed(Slot::bot, v3);
+        s.corrupt_only_record();
+        QCOMPARE(s.stage({guard(Slot::application, nullptr)}, {put(Slot::application, v1)}).result,
+                 StageResult::committed); // a committed precondition through the adapter
+        const auto before = s.table();
+        QCOMPARE(s.stage({}, {put(Slot::bot, bot_at(4))}).result, StageResult::writer_terminal);
+        QCOMPARE(s.table(), before);
+    }
 };
 
 QTEST_GUILESS_MAIN(TwitchSqliteStore)

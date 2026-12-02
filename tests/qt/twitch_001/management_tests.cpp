@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR2c: management against stored grants: credential change (PR #960 ex. 31-33),
 // bounds and unreadable slots (ex. 36), a held service unit (ex. 41, substitute row), terminal
-// writer outcomes (ex. 43) and refusal precedence (E_C5). State §3-§5, §7; PR §4;
-// C333-V11Q. Intended red until the implementation.
+// writer outcomes (ex. 43), refusal precedence (E_C5) and a credential change with an unreadable
+// grant (C333-UNREAD). State §3-§5, §7; PR §4; C333-V11Q. Intended red until the implementation.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -401,6 +401,36 @@ class TwitchManagement : public QObject {
         QCOMPARE(h.http.seen.size(), requests);
         QCOMPARE(h.store.loads, loads);
         QCOMPARE(h.store.staged.size(), 1u);
+    }
+
+    // I333-C333-1-C2-AFTER-CONTRACT under C333-UNREAD (1), (3) (advisor 333.39): the bot record is
+    // readable by #270 but refused by TWA1 decoding (one trailing byte), so it is unreadable. A
+    // credential change (sec-2) refuses credential_unreadable before the probe: no provider
+    // request and no unit. §4 step 1's ended() comes after the probe, so the healthy broadcaster
+    // is not ended. The bot stays uncertain (C333-AEAD as corrected) and its record is preserved.
+    void UNR03_credential_change_unreadable_grant() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        auto corrupt = grant_bytes(bot_u200);
+        corrupt.push_back(0x00);
+        h.store.values[Slot::bot] = corrupt;
+        ready(h);
+        settle(h);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
+        const auto before = h.store.values;
+        const auto requests = h.http.seen.size(), staged = h.store.staged.size();
+        const auto ended_before = h.observer.ended_calls.size();
+        probe(h);
+        QVERIFY(refused_with(change(h, "cid-A", "sec-2"), Refusal::credential_unreadable));
+        QCOMPARE(h.http.seen.size(), requests);
+        QCOMPARE(h.store.staged.size(), staged);
+        QCOMPARE(h.observer.ended_calls.size(), ended_before);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
+        QCOMPARE(h.store.values, before);
+        QCOMPARE(h.audit.facts.size(), 0u);
+        QCOMPARE(h.http.count(Endpoint::revoke), 0);
     }
 };
 

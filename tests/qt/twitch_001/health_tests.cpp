@@ -555,11 +555,12 @@ class TwitchHealth : public QObject {
     // at-1 erased and never sent again; the role state is unchanged. Whether the load is retried is
     // not asserted.
     void EX46_cleanup_load_failed() {
+        // Declared before the harness so that the load hook's capture outlives it (C1094-1).
+        std::vector<std::vector<Slot>> failed; // the slots of each load the hook failed
         Harness h;
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster);
         link_ok(h, "u-100", "[\"bits:read\"]"); // recorded {chat:read}: scope_mismatch
-        std::vector<std::vector<Slot>> failed;  // the slots of each load the hook failed
         h.store.load_hook = [&]() -> std::optional<LoadFailure> {
             if (std::ranges::find(h.events, std::string("http:validate")) == h.events.end())
                 return std::nullopt;
