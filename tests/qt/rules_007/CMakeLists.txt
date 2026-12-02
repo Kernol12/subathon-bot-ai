@@ -10,9 +10,11 @@
 if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
     message(FATAL_ERROR "RULES-007 stage 1 requires the STORAGE-021 stage option (v22 donor)")
 endif()
-# 776.86: the stage-1 cases are split by implementation part into three executables, each
-# enrolled in CI by the part that turns it fully green: upgrade (a, RULES-007), chain
-# (b, RULES-008) and milestones (c, RULES-009). They share sources, libraries and labels.
+# 776.86: the stage-1 cases are split by implementation part into executables, each
+# enrolled in CI by the part that turns it fully green: upgrade (a, RULES-007), chain and
+# recovery (b, RULES-008 sub-PRs b1 and b2, 1026.3 Q6) and milestones (c, RULES-009). They share
+# sources, libraries and labels. Recovery compiles chain_tests.cpp with RULES_007_CHAIN_RECOVERY,
+# which selects the b2 rows.
 set(rules_007_case_sources rule_chain_state_stub.cpp
     reserved_origin_paths.cpp vn_reader_controls.cpp vn_owning_ports.cpp
     "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
@@ -26,10 +28,11 @@ set(rules_007_case_libraries subathon_contribution_review subathon_sqlite_receip
     subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql
     subathon_rule_chain subathon_rule_chain_state)
 set(rules_007_case_targets)
-foreach(part upgrade chain milestones)
+foreach(part upgrade chain recovery milestones)
     string(REPLACE "milestones" "milestone" source "${part}")
-    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2); chain and milestones stay
-    # intentional red until RULES-008 (#1026) and RULES-009 (#1027).
+    string(REPLACE "recovery" "chain" source "${source}")
+    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2); chain, recovery and
+    # milestones stay intentional red until RULES-008 (#1026) and RULES-009 (#1027).
     set(labels "rules-007;acceptance;qt;server")
     if(NOT part STREQUAL "upgrade")
         string(APPEND labels ";intentional-red")
@@ -70,5 +73,8 @@ foreach(target ${rules_007_case_targets})
 endforeach()
 set_tests_properties(rules-007-upgrade.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
     ENVIRONMENT "STORAGE_021_DONOR=${CMAKE_CURRENT_BINARY_DIR}/../storage-021-donors/v22-1024.sqlite")
-# G776-2's notice read-back goes through the shipped job owner (contract [63]).
+target_compile_definitions(server_rules_007_recovery PRIVATE RULES_007_CHAIN_RECOVERY)
+# G776-2's notice read-back goes through the shipped job owner (contract [63]). Both executables
+# compile chain_tests.cpp, so both link it.
 target_link_libraries(server_rules_007_chain PRIVATE subathon_sqlite_delivery_jobs)
+target_link_libraries(server_rules_007_recovery PRIVATE subathon_sqlite_delivery_jobs)

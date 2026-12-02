@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RULES-007 examples C1-C43, C30b, C38b and A1 (776.33). Expected values come from
 // docs/contracts/rule-chain-state-v1.md §7, r3 G1-G10 and specification v0.45.
-// Part (b) target server_rules_007_chain (776.86, RULES-008).
+// Part (b) targets (776.86, RULES-008), split by sub-PR (1026.3 Q6): server_rules_007_chain
+// runs RulesChainState (b1), server_rules_007_recovery runs RulesChainRecovery (b2).
 #include "chain_state_cases.hpp"
 
 namespace {
@@ -633,8 +634,7 @@ void ChainCases::c63OperationScopeAndKeysFollowTheContract() {
 namespace {
 // 776.95: a fixture check that throws (qt_test_support::require) fails only its own row, as
 // QtTest would otherwise abort the executable at the first escaping exception.
-class RulesChainState : public QObject, ChainCases {
-    Q_OBJECT
+struct GuardedCases : ChainCases {
     void guard(void (ChainCases::*row)()) {
         try {
             (this->*row)();
@@ -644,6 +644,12 @@ class RulesChainState : public QObject, ChainCases {
             QTest::qFail("Unknown exception", __FILE__, __LINE__);
         }
     }
+};
+
+// RULES-008 sub-PR b1 (advisor 1026.3 Q6): persistence, the §5 unit protocol and internal
+// receipts. Executable server_rules_007_chain.
+class RulesChainState : public QObject, GuardedCases {
+    Q_OBJECT
   private slots:
     void c1CommittedRestartKeepsCutoffAndDuplicate() {
         guard(&ChainCases::c1CommittedRestartKeepsCutoffAndDuplicate);
@@ -653,9 +659,6 @@ class RulesChainState : public QObject, ChainCases {
     }
     void c3LostAckCommittedResolvesAfterRestart() {
         guard(&ChainCases::c3LostAckCommittedResolvesAfterRestart);
-    }
-    void c4LostAckAbsentHoldsThenResumeOrEnd() {
-        guard(&ChainCases::c4LostAckAbsentHoldsThenResumeOrEnd);
     }
     void c5UnreadableHistoryIsUnavailable() {
         guard(&ChainCases::c5UnreadableHistoryIsUnavailable);
@@ -688,6 +691,25 @@ class RulesChainState : public QObject, ChainCases {
     void c23ChildCarriesAdmissionModifierContext() {
         guard(&ChainCases::c23ChildCarriesAdmissionModifierContext);
     }
+    void c36BoundedInternalReceiptIdentity() {
+        guard(&ChainCases::c36BoundedInternalReceiptIdentity);
+    }
+    void c63OperationScopeAndKeysFollowTheContract() {
+        guard(&ChainCases::c63OperationScopeAndKeysFollowTheContract);
+    }
+    void c36bInternalReceiptHasOneAttemptAndStaysRefused() {
+        guard(&ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused);
+    }
+};
+
+// RULES-008 sub-PR b2 (1026.3 Q6): startup recovery and operator decisions. The same case
+// bodies, run by executable server_rules_007_recovery (RULES_007_CHAIN_RECOVERY).
+class RulesChainRecovery : public QObject, GuardedCases {
+    Q_OBJECT
+  private slots:
+    void c4LostAckAbsentHoldsThenResumeOrEnd() {
+        guard(&ChainCases::c4LostAckAbsentHoldsThenResumeOrEnd);
+    }
     void c24FirstUnitCrashHeldByReceipt() { guard(&ChainCases::c24FirstUnitCrashHeldByReceipt); }
     void c25RestoreMarkerHoldsGenerationUntilClearance() {
         guard(&ChainCases::c25RestoreMarkerHoldsGenerationUntilClearance);
@@ -697,17 +719,8 @@ class RulesChainState : public QObject, ChainCases {
     }
     void c28FirstUnitResumeAppliesOnce() { guard(&ChainCases::c28FirstUnitResumeAppliesOnce); }
     void c31BatchEndWithOneDecision() { guard(&ChainCases::c31BatchEndWithOneDecision); }
-    void c36BoundedInternalReceiptIdentity() {
-        guard(&ChainCases::c36BoundedInternalReceiptIdentity);
-    }
-    void c63OperationScopeAndKeysFollowTheContract() {
-        guard(&ChainCases::c63OperationScopeAndKeysFollowTheContract);
-    }
     void a776StartRecoversTerminalChainAndClearedMarker() {
         guard(&ChainCases::a776StartRecoversTerminalChainAndClearedMarker);
-    }
-    void c36bInternalReceiptHasOneAttemptAndStaysRefused() {
-        guard(&ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused);
     }
     void c776a1PortThatEndsStartupSessionIsUnavailable() {
         guard(&ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable);
@@ -885,5 +898,9 @@ void ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable() {
 }
 } // namespace
 
+#ifdef RULES_007_CHAIN_RECOVERY
+QTEST_GUILESS_MAIN(RulesChainRecovery)
+#else
 QTEST_GUILESS_MAIN(RulesChainState)
+#endif
 #include "chain_tests.moc"

@@ -158,6 +158,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/rates_016/server_rates_016_rules007_control": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/rules_007/server_rules_007_chain": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/rules_007/server_rules_007_milestones": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/rules_007/server_rules_007_recovery": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/rules_007/server_rules_007_successor_fixture": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/rules_007/server_rules_007_upgrade": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_api_038_disclosure_unknown": "qt-sql-test",
