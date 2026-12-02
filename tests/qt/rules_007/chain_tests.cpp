@@ -519,6 +519,8 @@ struct ChainCases {
     void c1026zgbOversizedChainIsListedAsLoadReportsIt();
     void c1026zlResumeNamesTheChainKeyedItem();
     void c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd();
+    void c1026znStoppedHoldWithUnreadableHistoryIsNotReleased();
+    void c1026zoStoppedHoldAfterCapacityRestartIsNotReleased();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -891,6 +893,12 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd() {
         guard(&ChainCases::c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd);
+    }
+    void c1026znStoppedHoldWithUnreadableHistoryIsNotReleased() {
+        guard(&ChainCases::c1026znStoppedHoldWithUnreadableHistoryIsNotReleased);
+    }
+    void c1026zoStoppedHoldAfterCapacityRestartIsNotReleased() {
+        guard(&ChainCases::c1026zoStoppedHoldAfterCapacityRestartIsNotReleased);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2044,6 +2052,87 @@ void ChainCases::c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd() {
     QVERIFY(r.closures.empty());
     QCOMPARE(s.credit(e1), 0);
     QCOMPARE(s.credit("R"), 5000);
+}
+// V1026b2-4 (Codex fix round 2; [83], [80], [81]): a stopped hold is released only where review()
+// offers Resume now. Both rows start from E1's unit rolled back twice (I1026-RB), which review()
+// lists as automatic_attempts_stopped with resume; the row keeps that item. Then the chain stops
+// offering Resume, and the earlier item is not_offered with nothing changed: no release (the
+// next turns run nothing), no decision audit, and no new attempt or closure.
+namespace {
+struct StoppedHold {
+    std::string e1;
+    HeldItem item;
+};
+StoppedHold stopped_hold(Scenario &s) {
+    s.arrive("R1", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                         rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    require(s.step().outcome == TurnOutcome::committed, "R1's first unit admits E1");
+    const auto e1 = s.event("R1", 1);
+    for (int i = 0; i < 2; ++i) {
+        require(s.fail_next_unit() == ChainRefusal::none, "Arm the unit failure");
+        require(s.step().outcome == TurnOutcome::rolled_back, "E1's pass rolls back");
+    }
+    const auto held = s.review();
+    const auto *item = held_chain(held, s.key("R1"));
+    require(item && item->reason == HoldReason::automatic_attempts_stopped &&
+                item->offers == (std::vector{Offer::resume, Offer::end_chain}),
+            "E1's unit is a stopped hold offering resume");
+    return {e1, *item};
+}
+std::size_t decision_audits(Scenario &s) {
+    return count(s.audits(), [](const Audit &a) { return a.kind == AuditKind::decision; });
+}
+qint64 rows_of(Scenario &s, const char *table) {
+    return s.scalar(QString("SELECT count(*) FROM subathon_rule_chain_%1 WHERE "
+                            "installation_ref=? AND root_ref=?")
+                        .arg(table),
+                    {QByteArray("I"), QByteArray("R1")});
+}
+} // namespace
+// Its history stops reading mid-session (E1's capture no longer decodes), so review() lists R1 as
+// history_unavailable with end_chain only.
+void ChainCases::c1026znStoppedHoldWithUnreadableHistoryIsNotReleased() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto hold = stopped_hold(s);
+    CHAIN_OK(s.corrupt("R1", hold.e1, Corruption::missing_capture));
+    const auto now = s.review();
+    const auto *listed = held_chain(now, s.key("R1"));
+    QVERIFY(listed && listed->reason == HoldReason::history_unavailable &&
+            listed->offers == std::vector{Offer::end_chain});
+    const auto audits = decision_audits(s);
+    const auto attempts = rows_of(s, "attempts");
+    const auto closures = rows_of(s, "closures");
+    QVERIFY(s.host->resume(hold.item, operator_decision) == ChainRefusal::not_offered);
+    QVERIFY(s.run().empty());
+    QCOMPARE(decision_audits(s), audits);
+    QCOMPARE(rows_of(s, "attempts"), attempts);
+    QCOMPARE(rows_of(s, "closures"), closures);
+    QCOMPARE(s.credit(hold.e1), 0);
+}
+// After a restart with an owned-bytes budget R1 cannot meet, R1 does not open (load()
+// capacity_hold) and review() lists it as history_unavailable with end_chain only. A stopped hold
+// is the host's own state, so the restart has also cleared it; the earlier item names nothing held.
+void ChainCases::c1026zoStoppedHoldAfterCapacityRestartIsNotReleased() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto hold = stopped_hold(s);
+    auto tight = s.limits;
+    tight.profile.owned_bytes = 1;
+    CHAIN_OK(s.restart(tight));
+    QVERIFY(s.host->load(s.key("R1")) == ChainRefusal::capacity_hold);
+    const auto now = s.review();
+    const auto *listed = held_chain(now, s.key("R1"));
+    QVERIFY(listed && listed->reason == HoldReason::history_unavailable &&
+            listed->offers == std::vector{Offer::end_chain});
+    const auto attempts = rows_of(s, "attempts");
+    const auto closures = rows_of(s, "closures");
+    QVERIFY(s.host->resume(hold.item, operator_decision) == ChainRefusal::not_offered);
+    QVERIFY(s.run().empty());
+    QCOMPARE(decision_audits(s), std::size_t{0});
+    QCOMPARE(rows_of(s, "attempts"), attempts);
+    QCOMPARE(rows_of(s, "closures"), closures);
+    QCOMPARE(s.credit(hold.e1), 0);
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
