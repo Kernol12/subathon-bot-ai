@@ -907,8 +907,9 @@ struct Authorization::State {
     // Erasure (V333I3-1, V333I3-3): every buffer that holds the secret or the token belongs to a
     // request or reply and is wiped on every exit, including exceptions. Each reply is
     // direct-initialized from exchange(), so no moved-from temporary is left behind, and each
-    // WipeOnExit is declared after the object it wipes, so it is destroyed first. The token is
-    // copied once, straight into the validate request's own header string.
+    // WipeOnExit or ReplyWipe is declared after the object it wipes, so it is destroyed first; a
+    // ReplyWipe also wipes the reply's header values (333.53 I5d). The token is copied once,
+    // straight into the validate request's own header string.
     std::optional<Refusal> probe(std::string_view id, std::span<const unsigned char> secret) {
         HttpRequest validate;
         WipeOnExit validate_wipe; // the token header, also if the token request fails midway
@@ -927,12 +928,11 @@ struct Authorization::State {
             wire::append_encoded(request.form_body, secret);
             request.form_body += "&grant_type=client_credentials";
             auto reply = http.exchange(request);
-            WipeOnExit reply_wipe;
+            ReplyWipe reply_wipe(reply); // body and header values (333.53 I5d)
             wire::wipe(request.form_body);
             auto *response = std::get_if<HttpResponse>(&reply);
             if (!response)
                 return Refusal::transport;
-            reply_wipe.add(response->body);
             const auto document =
                 response->status == 200 ? wire::read_object(response->body, token_fields)
                                         : std::nullopt;
@@ -955,11 +955,10 @@ struct Authorization::State {
             header += value->text.view();
         } // the reply, its decoded token and the form body are wiped here
         auto checked = http.exchange(validate);
-        WipeOnExit checked_wipe; // the validate reply may echo the token in an error body
+        // The validate reply may echo the token in its body or a header (333.53 I5d).
+        ReplyWipe checked_wipe(checked);
         for (auto &[name, value] : validate.headers)
             wire::wipe(value);
-        if (auto *body = std::get_if<HttpResponse>(&checked))
-            checked_wipe.add(body->body);
         wire::Expectation expected;
         expected.client_id = std::string(id);
         expected.identity = wire::Expectation::Identity::null;
