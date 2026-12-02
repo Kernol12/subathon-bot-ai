@@ -5,10 +5,12 @@
 // contribution review headers of the STORAGE-027 fixture would make ambiguous.
 #include "fixture.hpp"
 
-#include "../storage_027/command_fixture.hpp"
+#include "interruption_fixture.hpp"
 #include <QTest>
 
 namespace sf = storage_027_fixture;
+namespace si = storage_025_interruption;
+namespace d = subathon::server::detail;
 using namespace subathon::server;
 using namespace subathon::server::milestone_interruption;
 using storage_025::attempt;
@@ -21,6 +23,26 @@ namespace {
 // main (PR body, Measured literals). C5 "Existing guards" charges the `:1416` CASE's
 // projected cell, so B must need the same allowance.
 constexpr qsizetype lookup_allowance = 48;
+
+// Runs one statement on a side connection to `path` with CHECKs ignored.
+void side_exec(const QString &path, const QString &sql, const QList<QVariant> &values = {}) {
+    storage_025::Side side(path);
+    storage_025::require(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
+                             side.exec(sql, values),
+                         "side statement");
+}
+bool ok(const Outcome &o) {
+    return o.caught.type.isEmpty() && o.result.transaction == TransactionOutcome::committed;
+}
+// Runs `call` in one unit of work and keeps its disposition.
+Outcome staged(SqliteWriter &w, std::optional<Disposition> &out,
+               std::function<Disposition(const SqliteWorkSession &)> call) {
+    return attempt(w, [&out, call](SqliteWorkContext c) {
+        const auto s = c.begin();
+        out = call(s);
+        s.commit();
+    });
+}
 
 // A committed Replace leaves one successor slot version whose revision-1 attempt is queued.
 struct Successor {
@@ -51,6 +73,59 @@ struct Successor {
             if (found)
                 *found = std::move(r);
             s.commit();
+        });
+    }
+};
+
+// The released successor of K14's claim rows: application and edit released, so the
+// queued revision-1 attempt can be claimed through replacement_job (:1448-1465).
+struct ClaimStore {
+    sf::Populated f;
+    SelectedVersion version;
+    ClaimStore() {
+        si::release_application(f);
+        sf::advance_fixture(f.db);
+        sf::Authority owner;
+        const auto key = sf::replace(f);
+        const auto bound = sf::bind_replace(f.db, owner, key);
+        version =
+            sf::commit(f.db, owner, key, Disposition::committed, bound.get()).versions.front();
+        si::release_edit(f);
+    }
+    Outcome claim(std::optional<Disposition> &out) {
+        struct Any final : ReplacementDispatchAuthority {
+            bool allows(const ReplacementJob &) override { return true; }
+        };
+        return staged(f.db.writer(), out, [this](const SqliteWorkSession &s) {
+            Any dispatch;
+            return claim_replacement(s, sf::edited(f), version, 1, dispatch);
+        });
+    }
+};
+
+// The edit-origin bonus successor of the existing bonus budget test (20,000 ms, 8-byte
+// payload), selected and ready for apply_replacement_bonus.
+struct BonusStore {
+    si::BonusProducer f{true};
+    Command cmd;
+    sf::Authority authority;
+    SelectedVersion version;
+    BonusStore() {
+        sf::advance_fixture(f.db);
+        const auto target = f.target();
+        const Replacement patch{1, {MilestoneActionKind::bonus, "award", "award-20"}};
+        cmd =
+            Command{sf::edit::track, "k14-bonus", sf::edit::actor, ReplaceIntent{target, {patch}}};
+        authority.captures = {{patch, {}, {}, {}, 20000}};
+        authority.historical_bonuses = {{target, {1, f.action}, 30000}};
+        const auto preview = sf::bind_replace(f.db, authority, cmd);
+        version = sf::commit(f.db, authority, cmd, Disposition::committed, preview.get())
+                      .versions.front();
+    }
+    Outcome apply(std::optional<Disposition> &out) {
+        return staged(f.db.writer(), out, [this](const SqliteWorkSession &s) {
+            si::BonusPorts bonus(f, false);
+            return apply_replacement_bonus(s, authority, bonus, cmd, version);
         });
     }
 };
@@ -112,6 +187,177 @@ class Storage025InterruptionTests final : public QObject {
         s.set("revision=2,state=" + QString::number(int(DeliveryJobState::failed)) + ",evidence=?",
               QByteArray(4097, 'e'));
         EXPECT(s.lookup(2), of(SqliteBundleStorageReason::invalid_stored_data));
+    }
+
+    // K10 (presence :546; sqlite_milestone_interruption.cpp:290): the middle bonus slot's
+    // revision is max(edit event revision). A TEXT revision there refuses the Stop with
+    // invalid_stored_data, as on main; it is never read as "not started".
+    void bonusSlotRevision_data() {
+        QTest::addColumn<bool>("text_revision");
+        QTest::newRow("healthy") << false;
+        QTest::newRow("K10-text-revision") << true;
+    }
+    void bonusSlotRevision() {
+        QFETCH(bool, text_revision);
+        sf::Populated f({.edit_slots = 2, .middle_bonus = true});
+        sf::advance_fixture(f.db);
+        if (text_revision)
+            side_exec(f.db.path(), "INSERT INTO main.subathon_milestone_edit_events "
+                                   "VALUES(X'622d65646974',2,'x',0,NULL,NULL)");
+        sf::Authority owner;
+        const auto cmd = sf::stop("stop-k10", sf::edited(f));
+        std::optional<Disposition> d;
+        const auto o = staged(f.db.writer(), d, [&](const SqliteWorkSession &s) {
+            return stage_command(s, owner, cmd, nullptr).disposition;
+        });
+        if (text_revision) {
+            EXPECT(o, of(SqliteBundleStorageReason::invalid_stored_data));
+        } else {
+            QVERIFY2(ok(o) && d == Disposition::committed, qPrintable(o.caught.text()));
+        }
+    }
+
+    // K12, K13 (C3 "Conditional presence" :355; sqlite_milestone_playback.cpp:92): a late
+    // playback of the committed playing instance. With the stored attempt matching (the
+    // predicate true), a TEXT capability refuses with invalid_stored_data through
+    // integer() (:113), never the isNull() path to refused (:243-244). With the predicate
+    // false (the stored attempt bytes no longer match the request, which still passes
+    // validate_stop's attempt check at :80) the capability is absent and the request is
+    // refused, as on main. "healthy" is the exact instance's replay.
+    void lateCapability_data() {
+        QTest::addColumn<bool>("text_capability");
+        QTest::addColumn<bool>("other_attempt");
+        QTest::addColumn<int>("disposition"); // -1: invalid_stored_data
+        QTest::newRow("healthy") << false << false << int(Disposition::replay);
+        QTest::newRow("K12-predicate-true") << true << false << -1;
+        QTest::newRow("K13-predicate-false") << true << true << int(Disposition::refused);
+    }
+    void lateCapability() {
+        QFETCH(bool, text_capability);
+        QFETCH(bool, other_attempt);
+        QFETCH(int, disposition);
+        sf::Populated f({.audio_job = true});
+        si::release_application(f);
+        si::release_edit(f);
+        si::Dispatch dispatch;
+        f.db.write([&](const auto &s) {
+            QVERIFY(claim_milestone_edit_job(s, f.job, 1, dispatch).disposition ==
+                    DeliveryDisposition::changed);
+        });
+        sf::advance_fixture(f.db);
+        sf::Authority port;
+        PlaybackInstance playing{sf::edited(f),
+                                 1,
+                                 {},
+                                 2,
+                                 "audio-adapter",
+                                 "desktop-audio-1",
+                                 "runtime-1",
+                                 StopCapability::supported};
+        port.observed_playback = {playing};
+        const auto cmd = sf::stop("stop-playing", sf::edited(f), QueueChoice::continue_queue);
+        QCOMPARE(sf::commit(f.db, port, cmd, Disposition::committed).playback_intents.size(),
+                 size_t(1));
+        if (text_capability)
+            side_exec(f.db.path(),
+                      "UPDATE main.subathon_milestone_playback_instances SET capability='x'");
+        if (other_attempt)
+            side_exec(f.db.path(),
+                      "UPDATE main.subathon_milestone_playback_instances SET attempt=X'ff'");
+        const auto late = playing;
+        si::PlaybackOwner owner;
+        std::optional<Disposition> d;
+        const auto o = staged(f.db.writer(), d, [&](const SqliteWorkSession &s) {
+            return stage_late_playback(s, owner, {sf::edit::track, cmd.operation, late});
+        });
+        if (disposition < 0) {
+            EXPECT(o, of(SqliteBundleStorageReason::invalid_stored_data));
+        } else {
+            QVERIFY2(ok(o), qPrintable(o.caught.text()));
+            QCOMPARE(int(*d), disposition);
+        }
+    }
+
+    // K14 (750.2 N/N+1 per family; Refusals :502-503): the reference bound 4096 and
+    // automation_limit 262,144 at the replacement claim (:1448-1465), the 8-byte bonus
+    // payload at apply_replacement_bonus (:1762-1770), and the edit document bound
+    // 8,388,608 at the edit occurrence read (sqlite_milestone_groups.cpp:178). At N the
+    // value is used; at N+1 the read refuses with invalid_stored_data, as on main.
+    void milestoneBounds_data() {
+        QTest::addColumn<QString>("store");
+        QTest::addColumn<QString>("assignment");
+        QTest::addColumn<QVariant>("value");
+        QTest::addColumn<bool>("refuses");
+        const auto bytes = [](qsizetype n) { return QVariant(QByteArray(n, 'v')); };
+        QTest::newRow("ref-N") << "claim" << "route" << bytes(4096) << false;
+        QTest::newRow("ref-N+1") << "claim" << "route" << bytes(4097) << true;
+        QTest::newRow("automation-N") << "claim" << "payload" << bytes(262144) << false;
+        QTest::newRow("automation-N+1") << "claim" << "payload" << bytes(262145) << true;
+        QTest::newRow("bonus-payload-N") << "bonus" << "" << QVariant() << false;
+        QTest::newRow("bonus-payload-N+1") << "bonus" << "payload" << bytes(9) << true;
+        QTest::newRow("edit-document-N+1") << "edit" << "result" << bytes(8388609) << true;
+    }
+    void milestoneBounds() {
+        QFETCH(QString, store);
+        QFETCH(QString, assignment);
+        QFETCH(QVariant, value);
+        QFETCH(bool, refuses);
+        std::optional<Disposition> d;
+        Outcome o;
+        if (store == "claim") {
+            ClaimStore c;
+            side_exec(c.f.db.path(),
+                      "UPDATE main.subathon_milestone_slot_versions SET " + assignment + "=?",
+                      {value});
+            o = c.claim(d);
+        } else if (store == "bonus") {
+            BonusStore b;
+            if (!assignment.isEmpty())
+                side_exec(b.f.db.path(),
+                          "UPDATE main.subathon_milestone_slot_versions SET " + assignment + "=?",
+                          {value});
+            o = b.apply(d);
+        } else {
+            milestone_target_edit_fixture::File f;
+            const auto earn = milestone_target_edit_fixture::single(
+                "bonus", {"B", 175},
+                {{milestone_target_edit_fixture::b, MilestoneActionChoice::run}});
+            QVERIFY(f.confirm(earn, f.preview(earn)).result.has_value());
+            side_exec(f.db.path,
+                      "UPDATE main.subathon_milestone_edit_operations SET " + assignment + "=?",
+                      {value});
+            o = staged(*f.db.writer, d, [](const SqliteWorkSession &s) {
+                (void)SqliteMilestoneGroupStore(s).pending();
+                return Disposition::committed;
+            });
+        }
+        if (refuses) {
+            EXPECT(o, of(SqliteBundleStorageReason::invalid_stored_data));
+        } else {
+            QVERIFY2(ok(o) && d == Disposition::committed, qPrintable(o.caught.text()));
+        }
+    }
+
+    // W4 constants (750.2, R750U-2; C2): automation_limit 262,144 and the reference
+    // constant 4096 at the replacement claim (:1457), and the bonus payload width 8 at
+    // apply_replacement_bonus (:1762). Red today: the stub observation hook observes nothing.
+    void interruptionConstantsEqualTheirLiterals() {
+        storage_025::Observed seen;
+        {
+            ClaimStore c;
+            std::optional<Disposition> d;
+            QVERIFY(ok(c.claim(d)));
+        }
+        {
+            BonusStore b;
+            std::optional<Disposition> d;
+            QVERIFY(ok(b.apply(d)));
+        }
+        QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+        QVERIFY(seen.has("payload", d::GuardKind::document, 262144));
+        QVERIFY(seen.has("route", d::GuardKind::ref, 4096));
+        QVERIFY(seen.has("qualified_sender", d::GuardKind::ref, 4096));
+        QVERIFY(seen.has("payload", d::GuardKind::document, 8));
     }
 };
 
