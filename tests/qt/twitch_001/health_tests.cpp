@@ -859,15 +859,17 @@ class TwitchHealth : public QObject {
     }
 
     // V333I5-6 (§2 l.49-57, §5 l.208; 333.56): one maintain turn decides a role from one UTC
-    // observation. The clock's next reads are scripted, with a flow due for the leasable bot:
-    // - margin_due: the margin refresh is due; the reads are known (pre-expiry), then unknown;
-    // - hourly_due: the hourly validation is due; the reads are known, then unknown;
-    // - expiry_crossing: the margin refresh is due; the reads stay before the expiry, then one
-    //   passes it (the crossing between the leasable and margin checks, with no subtraction on an
-    //   expired timestamp).
-    // Whatever single reading the turn uses, it acts on it: g ends (ended(1), then final once the
-    // UTC is known again with no further turn), or the due flow starts. A turn that does neither
-    // has decided from two readings.
+    // observation. The bot is leasable with a flow due; the clock's next reads are scripted. In
+    // one maintain() the reads come in this order: the broadcaster's cutoff (#1), the bot's
+    // cutoff (#2), the broadcaster's turn (#3, #4), then the bot's turn (#5 on) (T333I5-12):
+    // - margin_due: the margin refresh is due; the bot's cutoff sees `now` (known, before the
+    //   expiry), and every read of the bot's turn is unknown;
+    // - hourly_due: the hourly validation is due; the same reads;
+    // - expiry_crossing: the margin refresh is due; reads #1-#5 are `now`, so the bot's cutoff and
+    //   its first turn check are before the expiry, and #6 on are past it: the crossing falls
+    //   between the leasable and margin checks.
+    // A turn deciding from the bot's one observation (its cutoff's `now`) starts the due flow; a
+    // turn that reads again for scheduling does not (T333I5-13). If g also ended, that is final.
     void MT01_one_clock_observation_per_turn_data() {
         QTest::addColumn<int>("variant");
         QTest::newRow("margin_due") << 0;
@@ -885,15 +887,24 @@ class TwitchHealth : public QObject {
         }
         const auto now = *h.clock.utc;
         const auto from = h.http.seen.size();
-        if (variant == 2) // the expiry is 400 s after start, 200 s after `now`
-            h.clock.utc_reads = {now, now, now + 201000, now + 201000};
-        else
-            h.clock.utc_reads = {now, std::nullopt, std::nullopt, std::nullopt};
+        if (variant == 2) { // the expiry is 400 s after start, 200 s after `now`
+            h.clock.utc_reads = {now, now, now, now, now};
+            for (int i = 0; i < 4; ++i)
+                h.clock.utc_reads.push_back(now + 201000);
+        } else {
+            h.clock.utc_reads = {now, now};
+            for (int i = 0; i < 6; ++i)
+                h.clock.utc_reads.push_back(std::nullopt);
+        }
         h.auth->maintain();
         h.clock.utc_reads.clear(); // the UTC is known again; no further turn
-        const bool started =
-            variant == 1 ? validations_of(h, from, "at-0") >= 1 : refresh_sends(h, "rt-0") >= 1;
-        QVERIFY(ended(h, 1) || started);
+        int refreshes = 0;         // refresh sends of rt-0 since `from` (T333I5-15)
+        for (auto i = from; i < h.http.seen.size(); ++i)
+            refreshes += h.http.seen[i].endpoint == Endpoint::token &&
+                         form_value_is(h.http.seen[i].form, "rt-0") &&
+                         form_value_is(h.http.seen[i].form, "cid-A");
+        const bool started = variant == 1 ? validations_of(h, from, "at-0") >= 1 : refreshes >= 1;
+        QVERIFY(started);
         if (ended(h, 1))
             QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
     }
