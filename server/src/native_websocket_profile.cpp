@@ -629,7 +629,14 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         retained_fd = fd; // Before guard(): an abort it causes may need this descriptor.
         if (guard() || !established)
             return;
+        bool handed_one = false;
         while (next_frame()) {
+            // §C1: each write check builds its WriteState from a current elapsed sample
+            // (V1023-I1). The entry guard() sampled for the first handoff; every later
+            // handoff in this callback, of any frame kind, samples again, so an expiry
+            // in between is a forced close whose one check sees close_permitted false.
+            if (handed_one && observer && guard())
+                return;
             // §C1: one write check immediately before each handoff. Its decision may
             // discard output or latch the Close, so the frame is selected again after it.
             if (!gate(false))
@@ -642,6 +649,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
                     want_write();
                 return;
             }
+            handed_one = true;
         }
         if ((received && sent) || error_drain)
             finish();
