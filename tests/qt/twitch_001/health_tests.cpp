@@ -397,6 +397,10 @@ class TwitchHealth : public QObject {
         } else if (variant == 3) { // start-up validation unanswered: uncertain
             h.store.values[Slot::broadcaster] = grant_bytes(g);
             ready(h);
+            // R333I3-3: the stored `02` is actually validated (state §5), in start() or a maintain
+            // turn; the unscripted reply (not_sent) keeps it uncertain.
+            turns_until(h, [&] { return validations_of(h, 0, "at-0") >= 1; });
+            QVERIFY(validations_of(h, 0, "at-0") >= 1);
         } else if (variant == 4) {
             h.store.values[Slot::broadcaster] = grant_bytes(with(g, 3, 1, 2, "", ""));
             ready(h);
@@ -468,6 +472,9 @@ class TwitchHealth : public QObject {
             ready(h);
             settle(h);
             if (valid) { // unknown receipt UTC: stays uncertain
+                // R333I3-3: uncertain because the validation ran and the clock was unknown (§1
+                // step 3), not because no validation was sent.
+                QVERIFY(validations_of(h, 0, "at-0") >= 1);
                 QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
                 QCOMPARE(h.store.staged.size(), 0u);
             } else { // mismatch{expires_in} → `03`{rejected}
