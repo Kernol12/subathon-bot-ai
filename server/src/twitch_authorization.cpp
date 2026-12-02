@@ -219,10 +219,17 @@ struct Authorization::State {
     // A service unit on one grant slot (§3): a queued write (V11, `03`) or a refresh result. It
     // is held after not_started or rolled_back and re-staged on each maintain turn.
     struct Unit {
+        Unit(SecretBytes guard_bytes, SecretBytes write_bytes, std::optional<Cleanup> drop = {},
+             bool retry_on_commit = false)
+            : guard(std::move(guard_bytes)), write(std::move(write_bytes)),
+              on_drop(std::move(drop)), retry(retry_on_commit) {}
         SecretBytes guard, write;
         std::optional<Cleanup> on_drop; // a new token, cleaned up when the candidate is dropped
         bool held = false;
         bool retry = false; // a not_sent clear: its commit queues the refresh again (I333-RETRY)
+        // A new token cleaned up once this unit commits, or when it is dropped as stale; a held
+        // unit carries it, so the cleanup never runs before the record that replaces it (V333I4-2).
+        std::optional<Cleanup> on_commit;
     };
     // The role's queued follow-up flow (§5 l.209): at most one per role, coalesced.
     enum class Next : std::uint8_t { none, validate, refresh };
@@ -611,6 +618,7 @@ struct Authorization::State {
         switch (stage(guards, writes, std::nullopt).result) {
         case StageResult::committed:
             install(role, std::move(unit.write));
+            clean_up(std::move(unit.on_commit));
             // I333-RETRY (advisor 333.50): a not_sent clear that commits and leaves the role
             // uncertain queues the refresh again for a later turn, as §5 retries `unavailable`
             // and §6 step 1 its marker. Decided from this unit's result only: a held, stale or
@@ -626,6 +634,7 @@ struct Authorization::State {
             return;
         case StageResult::stale:
             clean_up(std::move(unit.on_drop));
+            clean_up(std::move(unit.on_commit));
             reconcile(role);
             return;
         case StageResult::denied:
@@ -718,7 +727,7 @@ struct Authorization::State {
         const auto *failure = std::get_if<TransportFailure>(&reply);
         if (failure && *failure == TransportFailure::not_sent) { // clear: `02` at g
             run_unit(role,
-                     Unit{std::move(marker_bytes), std::move(original), std::nullopt, false, true});
+                     Unit{std::move(marker_bytes), std::move(original), std::nullopt, true});
             return;
         }
         refreshed[index_of(role)].push_back(record->generation);
@@ -745,9 +754,13 @@ struct Authorization::State {
                 }
             }
         }
-        if (auto unit = reauthorization(role, reason))
+        // §6 "then cleanup": the new token is cleaned up once the `03` unit commits.
+        if (auto unit = reauthorization(role, reason)) {
+            unit->on_commit = std::move(fresh);
             run_unit(role, std::move(*unit));
-        clean_up(std::move(fresh)); // after the `03` unit (§6 "then cleanup")
+        } else {
+            clean_up(std::move(fresh));
+        }
     }
 
     // One queued token cleanup (§3): a clean load of both grant slots, then a revoke unless a
