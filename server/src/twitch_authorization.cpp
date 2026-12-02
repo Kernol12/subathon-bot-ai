@@ -2,17 +2,14 @@
 // TWITCH-001 (#333): the Authorization service of PR #960 §2 and the state contract: guidance,
 // application setup and credential changes, begin_authorization and callbacks, start-up load and
 // validation, the follow-up queue (validation, refresh, `03` and V11 writes, token cleanup), held
-// service units, reconciliation by postimage, disconnect, store-unavailable, audit, scope
-// registration, health and the API-005 report.
-//
-// Partial until I5 (advisor 333.41, 333.46): leasing (acquire_user_token, lease_current), the
-// hourly and report_rejected validations, the expiry cutoff and the margin trigger. Each member
-// marked "I5:" below refuses Refusal::invalid_input or answers its neutral default, with no I/O
-// and no write.
+// service units, reconciliation by postimage, disconnect, leasing, the hourly and report_rejected
+// validations, the expiry cutoff, the margin refresh, store-unavailable, audit, scope
+// registration, health and the API-005 report. No member is partial any more (333.41).
 //
 // Erasure (333.43, 333.48): every token, code and secret the service holds lives in SecretBytes.
-// Request bodies and headers are wiped after each exchange (send), and reply bodies on every exit
-// (ReplyWipe); replies are read only through wire::Text.
+// Request bodies and headers are wiped after each exchange (send), and reply bodies and headers on
+// every exit (ReplyWipe); replies are read only through wire::Text. The production HttpPort
+// adapter's own buffers are #1118 (333.53).
 #include "twitch/wire.hpp"
 
 #include <algorithm>
@@ -1417,8 +1414,9 @@ void Authorization::start() { state_->load_all(); }
 void Authorization::maintain() {
     auto &s = *state_;
     // Repeats a start-up load that was load_failed, or the reload of the slots whose reconcile
-    // failed; then one flow per role (§5 l.209) and one token cleanup. I5: the hourly validation,
-    // the margin refresh and the expiry cutoff.
+    // failed; then the expiry cutoff of each role (§2), one flow per role (§5 l.209: a held or
+    // queued unit, a queued validation, report or refresh, else a due hourly validation or margin
+    // refresh) and one token cleanup.
     if (s.store_unavailable)
         return;
     if (!s.loaded) {
@@ -1530,9 +1528,6 @@ ConnectorReport Authorization::report(GrantRole role) const {
     ConnectorReport out;
     // PR #960 §3 projection; an unreadable (C333-UNREAD (2)) or not yet read (C333-UNLOADED (2))
     // application is unknown, as is any state while the store is unavailable.
-    // I5: the projection is completed with leasing (plan row I5): the hourly validation and the
-    // expiry cutoff produce the `unverified` and ended states that account_consent reads. The
-    // installation projection is final.
     switch (s.application) {
     case ApplicationState::validated:
         out.installation = ConnectorInstallation::validated;
