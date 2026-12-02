@@ -714,8 +714,8 @@ ChainRefusal decide_work(host::HostState &st, Read read, Write write) {
 // [80]: the release of stopped automatic attempts also records the stop's cause.
 void audit_decision(host::HostState &st, std::optional<chain::ChainKey> key,
                     const Decision &decision, std::optional<StopCause> cause = std::nullopt) {
-    st.audits.push_back(
-        {AuditKind::decision, std::move(key), decision.decision_ref, decision.principal, cause});
+    st.audits.push_back({AuditKind::decision, std::move(key), decision.decision_ref,
+                         decision.principal, cause, std::nullopt});
 }
 
 } // namespace
@@ -1314,7 +1314,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         oc.stopped_attempt = unit_ref;
         oc.stop_cause = StopCause::conflict;
         st.audits.push_back( // I1026-AUD: memory only.
-            {AuditKind::conflict, oc.key, unit_ref, std::nullopt, std::nullopt});
+            {AuditKind::conflict, oc.key, unit_ref, std::nullopt, std::nullopt, std::nullopt});
         turn.outcome = TurnOutcome::conflict;
     } else if (groups_unknown) {
         // T1026b1-14: held as an unavailable begin is, with its kind 0 closure and no I1026-RB
@@ -1696,14 +1696,14 @@ std::optional<std::vector<Audit>> RuleChainHost::audits() const {
             const auto stored = store::read_chain(s, {st.installation, root});
             if (stored.cutoff)
                 out.push_back({AuditKind::cutoff, stored.key, stored.cutoff->last_event,
-                               std::nullopt, std::nullopt});
+                               std::nullopt, std::nullopt, std::nullopt});
             const auto decision = [&](const std::string &ref) {
                 const bool kept = std::ranges::any_of(st.audits, [&](const Audit &a) {
                     return a.kind == AuditKind::decision && a.chain == stored.key && a.ref == ref;
                 });
                 if (!kept)
-                    out.push_back(
-                        {AuditKind::decision, stored.key, ref, std::nullopt, std::nullopt});
+                    out.push_back({AuditKind::decision, stored.key, ref, std::nullopt, std::nullopt,
+                                   std::nullopt});
             };
             for (const auto &closure : stored.closures)
                 if (closure.decision)

@@ -455,3 +455,19 @@ decision on T1026b2-F11 (Codex verification finding V1026b2-1), for this case. I
 
 - `resume` acts only on an item that `review()` would list now with `Offer::resume`. Otherwise it answers
   `not_offered` and writes nothing; a chain that `load()` refuses ([81]) offers no Resume.
+
+## [84] — A chain held by an unavailable group owner (1026.24; extends [76], [80])
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor
+[1026.24](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7354731811), option (a); Codex finding
+V1026b2-7; 1026.22.
+
+- `HoldReason` grows by `groups_unavailable` (compatible growth of #1026's own header, with no production consumer). It
+  applies to a rooted chain whose rows read and where nothing stopped, but `MilestonePort::staged()` answers a typed
+  `nullopt`, so §6 step 3's terminality is unknown. Such a chain is neither terminal nor runnable, and `review()` lists
+  it, never leaves it out (1026.11, 1026.22).
+- The item is listed only while `staged()` is the cause of the hold, never beside another hold reason for the same chain.
+- Offers: `end_chain` only (a roots row and raw refs, as [76]); never Resume: there is no attempt to resume, and the chain
+  continues by itself once `staged()` answers again. With an `_ends` row, §6 step 3 makes the groups irrelevant.
+- An End chain decision records the reason the chain was listed under in its audit (`Audit::reason`), memory-only under
+  I1026-AUD (1026.17 REL).

@@ -254,7 +254,11 @@ enum class HoldReason {
     history_unavailable,
     // [78] (1026.14): ActionOwner::undispatched could not answer, so dispatch is held. No chain,
     // no offers.
-    dispatch_unavailable
+    dispatch_unavailable,
+    // [84] (1026.24): the chain's rows read and nothing stopped, but MilestonePort::staged()
+    // answers a typed nullopt, so terminality is unknown. Listed only while that is the cause;
+    // offers end_chain only (a roots row and raw refs, as [76]), never Resume.
+    groups_unavailable
 };
 enum class Offer { resume, end_chain, apply_reset_cancellation };
 // [80] (1026.17 Q1026-REL): why a unit's or first unit's automatic attempts stopped.
@@ -296,6 +300,8 @@ struct Audit {
     std::optional<std::string> principal;
     // [80] (1026.17 Q1026-REL): for the release of stopped automatic attempts, the stop's cause.
     std::optional<StopCause> cause;
+    // [84] (1026.24): for an End chain decision, the reason review() listed the chain under.
+    std::optional<HoldReason> reason;
 };
 
 struct Decision {
