@@ -10,6 +10,7 @@
 
 #include "../support/sqlite_financial_refunds_fixture.hpp"
 #include "../support/sqlite_live_financial_refunds_fixture.hpp"
+#include "sqlite_selected_record_read.hpp"
 #include <QTest>
 
 using namespace storage_025;
@@ -21,6 +22,17 @@ using fr::D;
 using fr::Number;
 
 namespace {
+// W5's designated statements by main's whole FROM-to-end text (PR body, I750T-W5): the
+// financial journal read (sqlite_financial_refunds.cpp:528) and the selected metadata reads
+// (sqlite_selected_metadata_p.hpp:390, :405).
+// :405 shares its tail with the metadata pass (:50, P), so it is pinned by its ref entry.
+const QList<Observed::Site> w5_financial_sites{
+    {"FROM main.subathon_financial_refunds WHERE operation_scope=? AND operation_ref=?", "document",
+     d::GuardKind::document},
+    {"FROM main.subathon_app_components WHERE operation_scope=? AND operation_ref=? AND "
+     "request_ordinal=? AND target_ref IS NOT NULL LIMIT 4"},
+    {"FROM main.subathon_app_reversals WHERE operation_scope=? AND operation_ref=? LIMIT ?",
+     "original_scope", d::GuardKind::ref}};
 // Entitlement literals of the existing financial suite's first quarter refund of 5.00 of
 // 20.00 (sqlite_financial_refunds_tests.cpp first_quarter), reproduced as data.
 FinancialEntitlement first_quarter() {
@@ -312,6 +324,29 @@ class Storage025FinancialTests final : public QObject {
         QVERIFY(seen.has("document", d::GuardKind::document, 262144));
         QVERIFY(seen.has("hold_ref", d::GuardKind::ref, 4096));
         QVERIFY(seen.has("receipt_id", d::GuardKind::bytes, 8));
+    }
+
+    // W5 (750.17, 750.38; C5): refund r1's journal read (:528) and the selected read of its
+    // reversal application, which reads the reversal links (sqlite_selected_metadata_p.hpp:405)
+    // and the original's selected basis (:390), keep real width <= accounted + 10,245 B and
+    // <= 65,536 B; each designated statement ran. Red today: the stub observes nothing.
+    void guardedWidthsWithinBounds() {
+        fr::File f;
+        fr::Effects effects;
+        const auto c = accepted(f, effects, false);
+        Observed seen;
+        QVERIFY(ok(lookup(f, c.operation)));
+        QVERIFY(ok(attempt(*f.writer, [&c](SqliteWorkContext work) {
+            const auto s = work.begin();
+            require(!std::holds_alternative<selected_record_read::Failure>(
+                        selected_record_read::read_application(s, c.operation, {})),
+                    "selected refund application read");
+            s.commit();
+        })));
+        QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+        QCOMPARE(seen.width_violation(), QString());
+        for (const auto &site : w5_financial_sites)
+            QVERIFY2(seen.ran(site), qPrintable(site.tail));
     }
 };
 

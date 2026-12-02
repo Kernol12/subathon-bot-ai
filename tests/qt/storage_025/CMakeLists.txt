@@ -44,8 +44,10 @@ storage_025_suite(server_storage_025_clock storage-025-clock clock_tests.cpp
     LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
         subathon_storage_003_w2_w4_writer subathon_contribution_review
     LABELS intentional-red)
-# PR3a: intake receipt rows (L7, L8 intake) on the STORAGE-026 populated store (controls).
+# PR3a: intake receipt rows (L7, L8 intake) on the STORAGE-026 populated store (controls);
+# PR3b adds its W5 row (red with the stub).
 storage_025_suite(server_storage_025_intake storage-025-intake intake_tests.cpp
     LIBRARIES subathon_contribution_review subathon_sqlite_milestone_target_edits
         subathon_sqlite_modifier_activations subathon_refund_entitlement
-        subathon_sqlite_account_sessions)
+        subathon_sqlite_account_sessions
+    LABELS intentional-red)
