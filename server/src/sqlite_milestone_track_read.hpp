@@ -27,14 +27,21 @@ inline bool same_completion(const core::MilestoneCompletion &a,
                     b.score_micro_points, b.completion_context_ref);
 }
 
-inline core::MilestoneCompletion read_completion(const SqlRow &r, qsizetype first = 0) {
-    return {reference(r[first]), reference(r[first + 1]), integer(r[first + 2]),
-            integer(r[first + 3]), reference(r[first + 4])};
+// The five completion cells of an application group or prefix member (C1 entries).
+struct CompletionEntries {
+    guarded_sql::Ref milestone, revision;
+    guarded_sql::Scalar target, score;
+    guarded_sql::Ref context;
+};
+
+inline CompletionEntries completion_entries(guarded_sql::Projection &p, const QString &revision) {
+    return {ref_entry(p, "milestone_ref"), ref_entry(p, revision), p.scalar("target_micro_points"),
+            p.scalar("score_micro_points"), ref_entry(p, "completion_context_ref")};
 }
 
-inline QString completion_columns(const QString &revision) {
-    return ref_column("milestone_ref") + "," + ref_column(revision) +
-           ",target_micro_points,score_micro_points," + ref_column("completion_context_ref");
+inline core::MilestoneCompletion read_completion(const SqlRow &r, const CompletionEntries &e) {
+    return {reference(r, e.milestone), reference(r, e.revision), integer(r, e.target),
+            integer(r, e.score), reference(r, e.context)};
 }
 
 inline bool application_member(const SqliteWorkSession &s, const MilestoneTrackSeed::Member &m) {
@@ -43,19 +50,21 @@ inline bool application_member(const SqliteWorkSession &s, const MilestoneTrackS
                            m.completion.definition_revision_ref,
                            m.completion.completion_context_ref}))
         return false;
+    auto p = bare(6);
+    const auto completion = completion_entries(p, "definition_revision_ref");
+    const auto order = p.scalar("queue_order");
     const auto rows =
-        s.execute({"SELECT " + completion_columns("definition_revision_ref") +
-                       ",queue_order FROM main.subathon_milestone_groups g JOIN "
-                       "main.subathon_app_operations o "
-                       "USING(operation_scope,operation_ref) WHERE g.occurrence_ref=? "
-                       "AND g.operation_scope=? AND g.operation_ref=?",
-                   {blob(m.occurrence.ref), blob(m.application.operation_scope),
-                    blob(m.application.operation_ref)}});
+        s.execute(p.select("FROM main.subathon_milestone_groups g JOIN "
+                           "main.subathon_app_operations o "
+                           "USING(operation_scope,operation_ref) WHERE g.occurrence_ref=? "
+                           "AND g.operation_scope=? AND g.operation_ref=?",
+                           {blob(m.occurrence.ref), blob(m.application.operation_scope),
+                            blob(m.application.operation_ref)}));
     if (const auto *row = unique(rows)) {
-        check_application_identity(s, blob(m.occurrence.ref), integer((*row)[5]));
+        check_application_identity(s, blob(m.occurrence.ref), integer(*row, order));
         if (terminal_partition::selected(s))
             verify_partitioned_origin(s, m.application);
-        return same_completion(m.completion, read_completion(*row)) &&
+        return same_completion(m.completion, read_completion(*row, completion)) &&
                m.completion.score_micro_points >= m.completion.target_micro_points;
     }
     return false;
@@ -77,35 +86,43 @@ inline std::optional<Definition> definition(const SqliteWorkSession &s,
         where += " AND definition_revision=?";
         args.append(blob(*revision));
     }
-    const auto rows =
-        s.execute({"SELECT " + ref_column("definition_revision") + "," +
-                       ref_column("configuration_ref") + "," + ref_column("predecessor_revision") +
-                       " FROM main.subathon_milestone_definition_versions " +
-                       (revision ? QString{}
-                                 : "JOIN main.subathon_milestone_definition_heads "
-                                   "USING(installation_ref,track_ref,definition_revision) ") +
-                       "WHERE " + where,
-                   args});
+    // A P site (750.49 Q2): main's ref_column cells stay as they are. The predecessor
+    // gains the companions of its stored cell, so its presence reads typeof (C4; C7, 750.9).
+    auto p = bare(3);
+    const auto revision_cell = p.computed(ref_column("definition_revision"));
+    const auto configuration = p.computed(ref_column("configuration_ref"));
+    const auto predecessor = p.kept_ref("predecessor_revision", ref_column("predecessor_revision"));
+    const auto rows = s.execute(
+        p.select("FROM main.subathon_milestone_definition_versions " +
+                     (revision ? QString{}
+                               : "JOIN main.subathon_milestone_definition_heads "
+                                 "USING(installation_ref,track_ref,definition_revision) ") +
+                     "WHERE " + where,
+                 args));
     const auto *row = unique(rows);
     if (!row)
         return {};
-    Definition selected{reference((*row)[0]),
-                        reference((*row)[1]),
-                        (*row)[2].isNull() ? std::nullopt : std::optional(reference((*row)[2])),
+    Definition selected{reference((*row)[revision_cell.value]),
+                        reference((*row)[configuration.value]),
+                        absent(*row, predecessor) ? std::nullopt
+                                                  : std::optional(reference(*row, predecessor)),
                         {}};
     args = track_args(track);
     args.append({blob(selected.revision), collection_limit + 1});
+    auto t = bare(3);
+    const auto ordinal = t.scalar("ordinal");
+    const auto milestone = ref_entry(t, "milestone_ref");
+    const auto target_points = t.scalar("target_micro_points");
     const auto targets = s.execute(
-        {"SELECT ordinal," + ref_column("milestone_ref") +
-             ",target_micro_points FROM main.subathon_milestone_definition_targets WHERE " +
-             track_match + " AND definition_revision=? ORDER BY ordinal LIMIT ?",
-         args});
+        t.select("FROM main.subathon_milestone_definition_targets WHERE " + QString(track_match) +
+                     " AND definition_revision=? ORDER BY ordinal LIMIT ?",
+                 args));
     if (targets.size() > collection_limit)
         corrupt();
     for (const auto &target : targets) {
-        if (integer(target[0]) != qint64(selected.targets.size()) + 1)
+        if (integer(target, ordinal) != qint64(selected.targets.size()) + 1)
             corrupt();
-        selected.targets.push_back({reference(target[1]), integer(target[2])});
+        selected.targets.push_back({reference(target, milestone), integer(target, target_points)});
     }
     return selected;
 }
@@ -125,57 +142,67 @@ inline std::optional<Prefix> prefix(const SqliteWorkSession &s, const MilestoneT
         where += " AND prefix_revision=?";
         args.append(blob(*revision));
     }
+    auto p = bare(2);
+    const auto revision_entry = ref_entry(p, "prefix_revision");
+    const auto length_entry = p.scalar("prefix_length");
     const auto rows =
-        s.execute({"SELECT " + ref_column("prefix_revision") +
-                       ",prefix_length FROM main.subathon_milestone_prefix_revisions " +
-                       (revision ? QString{}
-                                 : "JOIN main.subathon_milestone_prefix_heads "
-                                   "USING(installation_ref,track_ref,prefix_revision) ") +
-                       "WHERE " + where,
-                   args});
+        s.execute(p.select("FROM main.subathon_milestone_prefix_revisions " +
+                               (revision ? QString{}
+                                         : "JOIN main.subathon_milestone_prefix_heads "
+                                           "USING(installation_ref,track_ref,prefix_revision) ") +
+                               "WHERE " + where,
+                           args));
     const auto *row = unique(rows);
     if (!row)
         return {};
-    Prefix selected{reference((*row)[0]), {}, {}};
-    const auto length = integer((*row)[1]);
+    Prefix selected{reference(*row, revision_entry), {}, {}};
+    const auto length = integer(*row, length_entry);
     if (length < 0 || length > collection_limit)
         corrupt();
     args = track_args(track);
     args.append({blob(selected.revision), length + 1});
-    const auto members =
-        s.execute({"SELECT ordinal," + completion_columns("definition_revision") + ",origin," +
-                       ref_column("operation_scope") + "," + ref_column("operation_ref") + "," +
-                       ref_column("application_occurrence_ref") + "," + ref_column("edit_ref") +
-                       "," + ref_column("edit_occurrence_ref") +
-                       " FROM main.subathon_milestone_prefix_members WHERE " + track_match +
-                       " AND prefix_revision=? ORDER BY ordinal LIMIT ?",
-                   args});
+    auto m = bare(12);
+    const auto ordinal = m.scalar("ordinal");
+    const auto completion_cells = completion_entries(m, "definition_revision");
+    const auto origin_cell = m.scalar("origin");
+    const auto scope = ref_entry(m, "operation_scope");
+    const auto operation = ref_entry(m, "operation_ref");
+    const auto application_occurrence = ref_entry(m, "application_occurrence_ref");
+    const auto edit_ref = ref_entry(m, "edit_ref");
+    const auto edit_occurrence = ref_entry(m, "edit_occurrence_ref");
+    const auto members = s.execute(m.select("FROM main.subathon_milestone_prefix_members WHERE " +
+                                                QString(track_match) +
+                                                " AND prefix_revision=? ORDER BY ordinal LIMIT ?",
+                                            args));
     if (members.size() != length)
         corrupt();
     for (const auto &member : members) {
-        if (integer(member[0]) != qint64(selected.members.size()) + 1)
+        if (integer(member, ordinal) != qint64(selected.members.size()) + 1)
             corrupt();
-        auto completion = read_completion(member, 1);
-        const auto origin = integer(member[6]);
+        auto completion = read_completion(member, completion_cells);
+        const auto origin = integer(member, origin_cell);
+        // Each origin's foreign links must be absent by their typeof, so a withheld
+        // link refuses instead of reading as absent (C4; C7, 750.9).
         if (origin == 0) {
-            if (!member[10].isNull() || !member[11].isNull() ||
+            if (!absent(member, edit_ref) || !absent(member, edit_occurrence) ||
                 !application_member(s, {completion,
-                                        {reference(member[7]), reference(member[8])},
-                                        {reference(member[9])}}))
+                                        {reference(member, scope), reference(member, operation)},
+                                        {reference(member, application_occurrence)}}))
                 corrupt();
         } else if (origin == 1) {
-            if (!member[7].isNull() || !member[8].isNull() || !member[9].isNull())
+            if (!absent(member, scope) || !absent(member, operation) ||
+                !absent(member, application_occurrence))
                 corrupt();
-            const auto edit = occurrence(s, blob(reference(member[11])));
+            const auto edit = occurrence(s, blob(reference(member, edit_occurrence)));
             if (!edit || edit->edit.track != track ||
-                edit->edit.operation_ref != reference(member[10]) ||
+                edit->edit.operation_ref != reference(member, edit_ref) ||
                 !same_completion(edit->group.achievement, completion))
                 corrupt();
         } else {
             corrupt();
         }
         selected.members.push_back(std::move(completion));
-        selected.origins.push_back(member.mid(6));
+        selected.origins.push_back(member.mid(origin_cell.value, 6)); // main's cells only
     }
     return selected;
 }
