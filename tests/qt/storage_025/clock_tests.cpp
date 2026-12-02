@@ -162,19 +162,37 @@ Edit corrupt(const DisposableFile &file, const QString &sql, const QVariant &val
                 "pending_revision is stored as " + type.toStdString());
     };
 }
-// Guarded statements whose SQL holds `from`, with this entry and literal (C3 spelling).
-bool observed_in(const storage_025::Observed &seen, const QString &from, const QString &column,
+// True when `sql` ends with the site's whole FROM-to-end tail, starting at a token
+// boundary, so `LIMIT 20`, `LIMIT 2 OFFSET 1` and a longer name never select it.
+bool at_end(const QString &sql, const QString &tail) {
+    return sql.endsWith(tail) &&
+           (sql.size() == tail.size() || sql[sql.size() - tail.size() - 1].isSpace());
+}
+// Guarded statements of one site (`tail`), with this entry and literal (C3 spelling).
+bool observed_in(const storage_025::Observed &seen, const QString &tail, const QString &column,
                  qsizetype bound) {
     for (const auto &s : seen.statements)
-        if (s.sql.contains(from))
+        if (at_end(s.sql, tail))
             for (const auto &e : s.entries)
                 if (e.column == column && e.kind == subathon::server::detail::GuardKind::document &&
                     e.bound == bound && storage_025::Observed::literal(s.sql, column, bound))
                     return true;
     return false;
 }
-const QString select_slot_from = "FROM main.subathon_clock_checkpoint LIMIT 2";
-const QString fence_from = "FROM main.subathon_clock_checkpoint WHERE singleton=1 LIMIT 2";
+// Each clock document site by its main FROM-to-end tail (V1098-1, V1098-2, R750P3A-6).
+const QString select_slot_tail = "FROM main.subathon_clock_checkpoint LIMIT 2"; // bundle.cpp:118
+const QString select_root_tail =
+    "FROM main.subathon_clock_evidence WHERE (revision=1 AND "
+    "ordinal=0) OR (operation_scope=? AND operation_ref=?) LIMIT 2"; // :122
+const QString join_tail = "FROM subathon_clock_checkpoint s LEFT JOIN subathon_app_head h ON "
+                          "h.singleton=s.singleton AND length(h.token) BETWEEN 1 AND 4096 JOIN "
+                          "subathon_clock_evidence e ON e.revision=s.revision AND "
+                          "e.ordinal=s.root_ordinal WHERE s.singleton=1 LIMIT 2"; // follow.cpp:13
+const QString own_root_tail = "FROM main.subathon_clock_evidence WHERE kind=0 AND "
+                              "operation_scope=? AND operation_ref=? ORDER BY revision,ordinal "
+                              "LIMIT 2"; // follow.cpp:429
+const QString fence_tail =
+    "FROM main.subathon_clock_checkpoint WHERE singleton=1 LIMIT 2"; // follow.cpp:454
 QByteArray padded(const QByteArray &document, qsizetype size) {
     return document + QByteArray(size - document.size(), '\0');
 }
@@ -328,9 +346,11 @@ class Storage025ClockTests final : public QObject {
         });
     }
 
-    // W4 (C2 r4): clock_document_bytes is 262,144 in the guard literal of both document
-    // entries of read_join, of the seed's select_slot and of the fence's slot read (:454),
-    // each picked by its own FROM clause (R750P3A-3). Red today: the stub observes nothing.
+    // W4 (C2 r4, C11): clock_document_bytes is 262,144 in the guard literal of all six clock
+    // document sites: the seed's select_slot and select_root, both document entries of
+    // read_join, and the fence's own-root read (:429) and slot read (:454), each statement
+    // picked by its own FROM-to-end tail (R750P3A-3, V1098-1). Red today: the stub observes
+    // nothing.
     void clockConstantEqualsItsLiteral() {
         check([&] {
             DisposableFile file;
@@ -340,11 +360,12 @@ class Storage025ClockTests final : public QObject {
             QCOMPARE(outcome(service(file)), QString("applied"));
             QCOMPARE(outcome(service(file)), QString("existing_operation"));
             QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
-            const QString join_from = "FROM subathon_clock_checkpoint s LEFT JOIN";
-            QVERIFY(observed_in(seen, join_from, "s.document", 262144));
-            QVERIFY(observed_in(seen, join_from, "e.document", 262144));
-            QVERIFY(observed_in(seen, select_slot_from, "document", 262144));
-            QVERIFY(observed_in(seen, fence_from, "document", 262144));
+            QVERIFY(observed_in(seen, select_slot_tail, "document", 262144));
+            QVERIFY(observed_in(seen, select_root_tail, "document", 262144));
+            QVERIFY(observed_in(seen, join_tail, "s.document", 262144));
+            QVERIFY(observed_in(seen, join_tail, "e.document", 262144));
+            QVERIFY(observed_in(seen, own_root_tail, "document", 262144));
+            QVERIFY(observed_in(seen, fence_tail, "document", 262144));
         });
     }
 };
