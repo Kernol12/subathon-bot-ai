@@ -255,6 +255,13 @@ enum class HoldReason {
     dispatch_unavailable
 };
 enum class Offer { resume, end_chain, apply_reset_cancellation };
+// [80] (1026.17 Q1026-REL): why a unit's or first unit's automatic attempts stopped.
+enum class StopCause {
+    conflict,           // A core or owner conflict (§5 step 2, C17).
+    writer_rollback,    // The same unit rolled back by the writer twice (I1026-RB).
+    begin_unavailable,  // The core could not begin pending work (R1026b1-1).
+    groups_unavailable, // The group owner could not answer inside a release unit (1026.12).
+};
 struct HeldItem {
     // Absent for a first unit without a roots row, and for dispatch_unavailable ([78]), whose
     // hold belongs to the owner's recovery read, not to a chain (T1026b2-W2).
@@ -264,6 +271,11 @@ struct HeldItem {
     std::vector<Offer> offers; // In Offer declaration order.
     std::string attempt_unit;
     std::vector<std::string> pending_events; // Held pending work by ordinal (§6 step 2).
+    // [80]: for automatic_attempts_stopped, the cause of the stop.
+    std::optional<StopCause> cause;
+    // [81] (R1026b2-2): for history_unavailable, what load() answers for the chain
+    // (history_unavailable, resource_limit or capacity_hold); `none` otherwise.
+    ChainRefusal load = ChainRefusal::none;
 };
 enum class NoticeKind { cutoff, held_work_ceiling, closure_ceiling };
 struct Notice {
@@ -279,6 +291,8 @@ struct Audit {
     // [77] (1026.13 Q1026-PERM): a decision audit's Decision.principal. Memory-only until #1112
     // (I1026-AUD): a decision audit derived from rows after a restart has none.
     std::optional<std::string> principal;
+    // [80] (1026.17 Q1026-REL): for the release of stopped automatic attempts, the stop's cause.
+    std::optional<StopCause> cause;
 };
 
 struct Decision {
@@ -375,7 +389,10 @@ class RuleChainHost {
     // Q1026-PERM), as milestone_group_decisions.hpp:8-9: the authoritative caller checks the
     // operator's current permission before calling (#294); a Decision confers no authority. The
     // host stores decision_ref durably and keeps the principal in the decision audit.
-    [[nodiscard]] ChainRefusal resume(const std::string &attempt_unit, const Decision &);
+    // [79] (1026.17 Q1026-RES): resume names the held item, as review() lists it: its chain key,
+    // or for a first unit without a roots row its receipt, and its attempt_unit. An item that
+    // does not match a held one is not_offered; it never resolves to another chain.
+    [[nodiscard]] ChainRefusal resume(const HeldItem &, const Decision &);
     [[nodiscard]] ChainRefusal end_chains(std::span<const chain::ChainKey>, const Decision &);
     [[nodiscard]] ChainRefusal apply_reset_cancellation(const chain::ChainKey &,
                                                         const std::string &event, const Decision &);

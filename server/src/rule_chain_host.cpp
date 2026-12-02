@@ -666,8 +666,8 @@ template <class F> ChainRefusal decide_work(host::HostState &st, F body) {
 // [77]: the decision audit keeps the ref and the principal, memory-only until #1112.
 void audit_decision(host::HostState &st, std::optional<chain::ChainKey> key,
                     const Decision &decision) {
-    st.audits.push_back(
-        {AuditKind::decision, std::move(key), decision.decision_ref, decision.principal});
+    st.audits.push_back({AuditKind::decision, std::move(key), decision.decision_ref,
+                         decision.principal, std::nullopt});
 }
 
 } // namespace
@@ -1201,7 +1201,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         oc.conflict = true;
         oc.stopped_attempt = unit_ref;
         st.audits.push_back( // I1026-AUD: memory only.
-            {AuditKind::conflict, oc.key, unit_ref, std::nullopt});
+            {AuditKind::conflict, oc.key, unit_ref, std::nullopt, std::nullopt});
         turn.outcome = TurnOutcome::conflict;
     } else if (groups_unknown) {
         // T1026b1-14: held as an unavailable begin is, with its kind 0 closure and no I1026-RB
@@ -1588,14 +1588,15 @@ std::optional<std::vector<Audit>> RuleChainHost::audits() const {
         for (const auto &root : store::chain_roots(s, st.installation)) {
             const auto stored = store::read_chain(s, {st.installation, root});
             if (stored.cutoff)
-                out.push_back(
-                    {AuditKind::cutoff, stored.key, stored.cutoff->last_event, std::nullopt});
+                out.push_back({AuditKind::cutoff, stored.key, stored.cutoff->last_event,
+                               std::nullopt, std::nullopt});
             const auto decision = [&](const std::string &ref) {
                 const bool kept = std::ranges::any_of(st.audits, [&](const Audit &a) {
                     return a.kind == AuditKind::decision && a.chain == stored.key && a.ref == ref;
                 });
                 if (!kept)
-                    out.push_back({AuditKind::decision, stored.key, ref, std::nullopt});
+                    out.push_back(
+                        {AuditKind::decision, stored.key, ref, std::nullopt, std::nullopt});
             };
             for (const auto &closure : stored.closures)
                 if (closure.decision)
@@ -1670,7 +1671,14 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
             } catch (const SqliteWorkFailure &) {
                 throw; // The listing read itself failed.
             } catch (const std::exception &) {
-                out.push_back({key, std::nullopt, HoldReason::history_unavailable, {}, {}, {}});
+                out.push_back({key,
+                               std::nullopt,
+                               HoldReason::history_unavailable,
+                               {},
+                               {},
+                               {},
+                               std::nullopt,
+                               ChainRefusal::none});
                 continue;
             }
             const auto &stored = *read;
@@ -1682,7 +1690,9 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                HoldReason::history_unavailable,
                                {Offer::end_chain},
                                {},
-                               {}});
+                               {},
+                               std::nullopt,
+                               ChainRefusal::none});
                 continue;
             }
             const auto attempt = open_attempt_of(stored);
@@ -1693,14 +1703,18 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                    HoldReason::first_unit,
                                    {Offer::resume},
                                    attempt->unit,
-                                   {}});
+                                   {},
+                                   std::nullopt,
+                                   ChainRefusal::none});
                 else if (const auto stopped = stopped_first_unit(st, stored))
                     out.push_back({std::nullopt,
                                    stopped->first,
                                    HoldReason::automatic_attempts_stopped,
                                    {Offer::resume},
                                    stopped->second,
-                                   {}});
+                                   {},
+                                   std::nullopt,
+                                   ChainRefusal::none});
                 continue;
             }
             auto pending = pending_events(stored);
@@ -1711,21 +1725,37 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                HoldReason::open_attempt,
                                {Offer::resume, Offer::end_chain},
                                attempt->unit,
-                               std::move(pending)});
+                               std::move(pending),
+                               std::nullopt,
+                               ChainRefusal::none});
             else if (open != st.chains.end() && (open->second.conflict || open->second.unavailable))
                 out.push_back({key,
                                std::nullopt,
                                HoldReason::automatic_attempts_stopped,
                                {Offer::resume, Offer::end_chain},
                                open->second.stopped_attempt,
-                               std::move(pending)});
+                               std::move(pending),
+                               std::nullopt,
+                               ChainRefusal::none});
             else if (marker && !pending.empty())
-                out.push_back(
-                    {key, std::nullopt, HoldReason::restore_marker, {}, {}, std::move(pending)});
+                out.push_back({key,
+                               std::nullopt,
+                               HoldReason::restore_marker,
+                               {},
+                               {},
+                               std::move(pending),
+                               std::nullopt,
+                               ChainRefusal::none});
         }
         if (!st.ports.actions.undispatched(s)) // [78]: dispatch is held.
-            out.push_back(
-                {std::nullopt, std::nullopt, HoldReason::dispatch_unavailable, {}, {}, {}});
+            out.push_back({std::nullopt,
+                           std::nullopt,
+                           HoldReason::dispatch_unavailable,
+                           {},
+                           {},
+                           {},
+                           std::nullopt,
+                           ChainRefusal::none});
         for (const auto &arrival : st.ports.arrivals.pending(s)) {
             const auto first = store::read_chain(s, {st.installation, arrival.root_ref});
             if (first.root || !first.attempts.empty() ||
@@ -1737,13 +1767,21 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                                HoldReason::automatic_attempts_stopped,
                                {Offer::resume},
                                arrival.root_ref,
-                               {}});
+                               {},
+                               std::nullopt,
+                               ChainRefusal::none});
                 continue;
             }
             const auto resolved = st.ports.arrivals.resolve(s, arrival.receipt);
             if (resolved.status != Resolution::resolved || !resolved.capture)
-                out.push_back(
-                    {std::nullopt, arrival.receipt, HoldReason::no_root_capture, {}, {}, {}});
+                out.push_back({std::nullopt,
+                               arrival.receipt,
+                               HoldReason::no_root_capture,
+                               {},
+                               {},
+                               {},
+                               std::nullopt,
+                               ChainRefusal::none});
         }
         return out;
     });
@@ -1801,8 +1839,9 @@ ChainRefusal release_stopped(host::HostState &st, const std::string &name,
 // automatic attempt follows: a new attempt row; the earlier attempts keep their kind 0 closures,
 // and no row records the decision, so its audit is memory-only (I1026-AUD). The I1026-RB anchor
 // is kept, so that attempt rolled back holds the unit again.
-ChainRefusal RuleChainHost::resume(const std::string &attempt_unit, const Decision &decision) {
+ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decision) {
     auto &st = *state_;
+    const auto &attempt_unit = item.attempt_unit;
     std::optional<store::StoredChain> after;
     const auto resumed = decide_work(st, [&](const SqliteWorkSession &s) {
         std::vector<chain::ChainKey> matches;

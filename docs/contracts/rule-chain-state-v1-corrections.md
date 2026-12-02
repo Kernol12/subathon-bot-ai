@@ -394,3 +394,46 @@ l.144 (persisted queued state; no blind replay); §6 step 2, C19, C25.
 - **Limitation.** Production dispatch waits for the production `ActionOwner` adapter; no production adapter exists in
   RULES-008. [#1121](https://github.com/Kernol12/subathon-bot-ai/issues/1121) owns it, and also the general gap that no
   production code calls `dispatch_delivery_job` for other owners' queued jobs (1026.14 points 4 and 6).
+
+## [79] — A qualified `resume` (1026.17 Q1026-RES)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.17](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7352453501); initial review
+R1026b2-1.
+
+- **Old:** `resume(const std::string &attempt_unit, const Decision &)`. Attempt refs are per chain (§3), and every first
+  unit's first attempt is `U1`, so the unit alone did not name one held item.
+- **New, in place:** `resume(const HeldItem &, const Decision &)`. It names the held item as `review()` lists it: its
+  chain key, or for a first unit without a roots row its receipt, and its `attempt_unit`. An item that does not match a
+  held one is `not_offered`; it never resolves to another chain. There is no second form: the only callers are
+  #1026's own suites, and #294 will be the first production caller.
+
+## [80] — The causes of stopped attempts (1026.17 Q1026-REL; extends [75])
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.17](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7352453501); initial review
+R1026b2-5.
+
+- The operator release of [75] covers every hold that stops automatic attempts until a restart or an operator action
+  (§4 l.172–173, 1026.8 (3c)): a conflict, a repeated writer rollback (I1026-RB), an unavailable begin (R1026b1-1) and
+  the group owner unable to answer inside a release unit (1026.12, T1026b1-14). A repeat holds again.
+- Each `automatic_attempts_stopped` item carries its `StopCause` (`HeldItem::cause`), so the operator knows what is
+  released; a held dispatch stays its own `dispatch_unavailable` item ([78]). The release's audit records the cause with
+  the decision ref and the principal (`Audit::cause`), memory-only under I1026-AUD.
+
+## [81] — Chains the core will not open (initial review R1026b2-2; extends [76])
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. 1026.11 (T1026b1-2): a
+skipped chain is "visible as unavailable … never just missing".
+
+- `review()` classifies a chain as `load()` does: its rows are selected (bounds, decoding) and opened in a scratch core.
+  A chain that does not select, or that the core does not open, is a `history_unavailable` item, and `HeldItem::load`
+  carries `load()`'s answer for it: `history_unavailable`, `resource_limit` or `capacity_hold`. Offers are as [76].
+
+## [82] — Decision writes that do not start (1026.17 Q1026-NS; writer-transactions-v1 l.170–180)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.17](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7352453501); initial review
+R1026b2-7.
+
+A decision or an owner's row (`resume`, `end_chains`, `record_marker`, `clear_marker`) whose work item does not start:
+- `writer_unavailable` (a terminal writer): the host stops every chain turn until a restart and answers `unavailable`;
+- `busy` (a healthy writer, no replay): `unavailable` without the stop; nothing was written, and the caller may try again;
+- any other `not_started` (an exception before BEGIN, no transaction): nothing was written, so `conflict` (1026.8 (4)).
