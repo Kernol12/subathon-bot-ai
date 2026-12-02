@@ -31,7 +31,10 @@ void advance(Harness &h, std::uint64_t ms) {
 // credential (credential_token).
 bool carried_after(const Harness &h, std::size_t from, std::string_view token) {
     for (auto i = from; i < h.http.seen.size(); ++i) {
-        if (form_value_is(h.http.seen[i].form, token))
+        const auto &url = h.http.seen[i].request.url; // R333B-2: the decoded URL query too
+        if (form_value_is(h.http.seen[i].form, token) ||
+            (url.find('?') != std::string::npos &&
+             form_value_is(decode_params(std::string_view(url).substr(url.find('?') + 1)), token)))
             return true;
         for (const auto &[name, value] : h.http.seen[i].request.headers)
             if (credential_token(value) == token)
@@ -75,6 +78,11 @@ class TwitchHealth : public QObject {
                 validate_reply("cid-A", "u-900", "botty", "[\"chat:read\"]");
         }
         ready(h);
+        // R333B-1 (PR #960 l.261; §5 l.188; records "Unknown expiry"): no lease after the load
+        // and before a validation, whatever its timing.
+        QVERIFY(refused_with(h.auth->acquire_user_token(GrantRole::bot, chat),
+                             Refusal::grant_unavailable));
+        QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
         if (variant == 1 || variant == 2) { // `rejected` (§2 l.62-63; §5 l.195)
             settle(h);
             QVERIFY(same_grant(h.store.values.at(Slot::bot), with(bot_g1, 3, 1, 2, "", "")));
@@ -511,11 +519,11 @@ class TwitchHealth : public QObject {
     void EX45_startup_load_failures() {
         QFETCH(int, failure);
         const auto f = static_cast<LoadFailure>(failure);
+        int fails = f == LoadFailure::load_failed ? 1 : 1000; // outlives h (R333B-5)
         Harness h;
         h.start_healthy(Slot::bot, bot_g1);
         ready(h);
         const auto state = begin(h, GrantRole::broadcaster); // pending before the restart
-        int fails = f == LoadFailure::load_failed ? 1 : 1000;
         h.store.load_hook = [&]() -> std::optional<LoadFailure> {
             if (fails-- > 0)
                 return f;
@@ -542,7 +550,8 @@ class TwitchHealth : public QObject {
     }
 
     // Ex. 46 (V333-30; §3 l.139-141; V333-39): a cleanup load that is load_failed: no revoke,
-    // at-1 erased and never sent again; the role state is unchanged. The retry is not asserted.
+    // at-1 erased and never sent again; the role state is unchanged. Whether the load is retried is
+    // not asserted.
     void EX46_cleanup_load_failed() {
         Harness h;
         ready(h);

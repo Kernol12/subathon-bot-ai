@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // TWITCH-001 tests: shared grant-flow helpers (begin, callback, link scripts, settle, cleanup
-// order) used by the callback and management suites.
+// order, refresh) used by the callback, management, refresh and health suites.
 #include "fixture.hpp"
 #include <algorithm>
 
