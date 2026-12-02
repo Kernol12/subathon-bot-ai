@@ -82,16 +82,6 @@ inline void ready(Harness &h) {
     h.auth->start();
     h.auth->register_required_scopes(GrantRole::broadcaster, "c1", ScopeSet{{"chat:read"}});
 }
-// The credential in a request header value: after the scheme and one space, up to the end or a
-// delimiter. The header's name and scheme stay open (tolerance); the token is compared whole.
-inline std::string credential_token(std::string_view value) {
-    const auto space = value.find(' ');
-    if (space == std::string_view::npos)
-        return {};
-    value.remove_prefix(space + 1);
-    const auto end = value.find_first_of(" ,;\t");
-    return std::string(value.substr(0, end));
-}
 // I333-REFRESH-TOKENS: a form carries `token` iff some decoded value equals it whole (D4 names
 // no form fields; values are compared exactly, never as substrings).
 inline bool form_value_is(const Params &form, std::string_view token) {

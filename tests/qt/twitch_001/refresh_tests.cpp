@@ -67,6 +67,13 @@ int validations_of(const Harness &h, std::size_t from, std::string_view token) {
             n += h.http.seen[i].endpoint == Endpoint::validate && credential_token(value) == token;
     return n;
 }
+// Index in http.seen of the first request to `e` (seen.size() when none).
+std::size_t first_request(const Harness &h, Endpoint e) {
+    for (std::size_t i = 0; i < h.http.seen.size(); ++i)
+        if (h.http.seen[i].endpoint == e)
+            return i;
+    return h.http.seen.size();
+}
 std::size_t nth_stage_event(const Harness &h, std::size_t k) {
     for (std::size_t i = 0, seen = 0; i < h.events.size(); ++i)
         if (h.events[i] == "stage" && seen++ == k)
@@ -128,6 +135,19 @@ class TwitchRefresh : public QObject {
             markers += s.outcome.result == StageResult::committed && !s.writes.empty() &&
                        same_grant(s.writes[0].second, with(bot_g1, 4, 0, 1, "at-0", "rt-0"));
         QCOMPARE(markers, 1);
+        // V1091-1 (§6 l.216-222; records l.59-63): the committed marker precedes the exchange.
+        std::size_t marker_event = h.events.size();
+        for (std::size_t k = 0; k < h.store.staged.size(); ++k)
+            if (h.store.staged[k].outcome.result == StageResult::committed &&
+                same_grant(h.store.staged[k].writes.at(0).second,
+                           with(bot_g1, 4, 0, 1, "at-0", "rt-0"))) {
+                marker_event = nth_stage_event(h, k);
+                break;
+            }
+        const auto exchange_event =
+            std::size_t(std::ranges::find(h.events, std::string("http:token")) - h.events.begin());
+        QVERIFY(marker_event < exchange_event);
+        QVERIFY(exchange_event < h.events.size());
         QCOMPARE(leases.size(), 2u);
         for (auto &out : leases) {
             auto *lease = std::get_if<TokenLease>(&out);
@@ -173,6 +193,8 @@ class TwitchRefresh : public QObject {
         }
         settle(h);
         QCOMPARE(refresh_sends(h, "rt-0"), 1); // I333-REFRESH-TOKENS: rt-0 and cid-A, whole
+        // V1091-2 (PR #960 l.251; §6 l.226): exactly at-2 is validated after the refresh exchange.
+        QVERIFY(validations_of(h, first_request(h, Endpoint::token) + 1, "at-2") >= 1);
         if (v == "valid") {
             QVERIFY(
                 same_grant(h.store.values.at(Slot::bot), with(bot_g1, 2, 0, 2, "at-2", "rt-2")));
@@ -460,17 +482,22 @@ class TwitchRefresh : public QObject {
         Harness lost;
         near_margin(lost);
         lost.http.fail(Endpoint::token, TransportFailure::outcome_unknown);
-        turns_until(lost, [&] { return lost.http.count(Endpoint::token) >= 1; });
-        const auto after = lost.http.seen.size();
         settle(lost);
         *lost.clock.utc += 3600000;
         *lost.clock.elapsed += 3600000;
         settle(lost);
         QCOMPARE(refresh_sends(lost, "rt-0"), 1);
+        // V1091-3 (PR #960 l.273; §6 l.231-233): from the request right after the actual first
+        // exchange on, no form on any endpoint carries rt-0 or at-0, and no header carries at-0.
+        const auto after = first_request(lost, Endpoint::token) + 1;
+        QVERIFY(after <= lost.http.seen.size());
         QCOMPARE(validations_of(lost, after, "at-0"), 0);
-        for (auto i = after; i < lost.http.seen.size(); ++i)
-            QVERIFY(lost.http.seen[i].endpoint != Endpoint::revoke ||
-                    !form_value_is(lost.http.seen[i].form, "at-0"));
+        for (auto i = after; i < lost.http.seen.size(); ++i) {
+            QVERIFY(!form_value_is(lost.http.seen[i].form, "rt-0"));
+            QVERIFY(!form_value_is(lost.http.seen[i].form, "at-0"));
+            for (const auto &[name, value] : lost.http.seen[i].request.headers)
+                QVERIFY(credential_token(value) != "at-0");
+        }
     }
 
     // Ex. 44 (§3 l.119-130; V333-32): a held result's re-stage ends stale; the postimage decides.
