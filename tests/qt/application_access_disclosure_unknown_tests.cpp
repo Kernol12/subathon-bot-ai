@@ -5,7 +5,8 @@
 // 996.6, 996.7, 996.10), reference-authority-v1 l.137-138 (every hold member is
 // read; any refusal discloses none) and application-service-api-v1 l.229, l.314,
 // l.640 (disclose_denied without record; active_hold without details).
-// Rows X1-X6, R1-R2, I1-I3, H1, H2 and E1 of the PR #1033 examples table.
+// Rows X1-X6, R1-R2, I1-I3, H1, H2 and E1 of the PR #1033 examples table. T1/T2
+// (API-039, #1034) follow Correction 3: a thrown denied maps to Denied.
 // Never the current implementation.
 #include "support/reference_application_adapter_fixture.hpp"
 using namespace reference_adapter_fixture;

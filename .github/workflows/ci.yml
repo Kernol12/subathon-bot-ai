@@ -955,8 +955,8 @@ jobs:
           python3 - <<'PYTHON'
           import re
           import xml.etree.ElementTree as ET
-          # API-039 (#1034): 120 reviewed invocations and both hooks.
-          expected = {"api-039-disclosure-parity.suite": 122}
+          # API-039 (#1034): 126 reviewed invocations and both hooks.
+          expected = {"api-039-disclosure-parity.suite": 128}
           cases = ET.parse("build/sqlite-reference-capture-debug/api-039-results.xml").getroot().findall("testcase")
           if len(cases) != 1 or {c.get("name") for c in cases} != set(expected):
               raise SystemExit("Missing unfiltered disclosure parity runtime results")
