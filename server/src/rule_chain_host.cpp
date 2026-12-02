@@ -1198,7 +1198,9 @@ chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
 }
 
 // The durable rows of one chain, including the attempts and closures of a first unit without a
-// roots row. Documents that do not decode leave their decoded fields empty.
+// roots row. A chain whose stored documents do not all decode, or whose rows do not link up, has
+// no rows: it is history_unavailable to load() (C5), and unknown never becomes a known value
+// (no empty pass, context or default limits; advisor 1026.9).
 std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
     auto &st = *state_;
     auto stored =
@@ -1210,43 +1212,35 @@ std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
     out.terminal = terminal(*stored);
     if (stored->root)
         out.admitted_profile = stored->root->profile;
-    std::map<std::string, std::optional<codec::CaptureDocument>> documents;
-    for (const auto &[ref, row] : stored->captures) {
-        try {
-            documents[ref] = codec::decode_capture(row.document);
-        } catch (const std::exception &) {
-            documents[ref] = std::nullopt;
-        }
-    }
-    if (!stored->events.empty()) {
-        const auto &root_capture = stored->events.front().event.binding.capture;
-        const auto row = stored->captures.find(root_capture);
-        if (row != stored->captures.end()) {
+    try {
+        std::map<std::string, codec::CaptureDocument> documents;
+        for (const auto &[ref, row] : stored->captures)
+            documents.emplace(ref, codec::decode_capture(row.document));
+        if (!stored->events.empty()) {
+            const auto &root_capture = stored->events.front().event.binding.capture;
+            const auto row = stored->captures.find(root_capture);
+            if (row == stored->captures.end())
+                return std::nullopt;
             const auto configuration = stored->configurations.find(row->second.configuration_ref);
-            try {
-                if (configuration != stored->configurations.end())
-                    out.limits = decode_rule_configuration(configuration->second).data().generation;
-            } catch (const std::exception &) {
-            }
+            if (configuration == stored->configurations.end())
+                return std::nullopt;
+            out.limits = decode_rule_configuration(configuration->second).data().generation;
         }
-    }
-    for (const auto &event : stored->events) {
-        const auto document = documents.find(event.event.binding.capture);
-        out.events.push_back({event.event, event.receipt,
-                              document != documents.end() && document->second
-                                  ? document->second->context_modifiers
-                                  : std::vector<std::string>{}});
-    }
-    for (const auto &unit : stored->units) {
-        std::optional<core::RuleCommittedPass> pass;
-        if (unit.pass_document) {
-            try {
+        for (const auto &event : stored->events) {
+            const auto document = documents.find(event.event.binding.capture);
+            if (document == documents.end())
+                return std::nullopt;
+            out.events.push_back({event.event, event.receipt, document->second.context_modifiers});
+        }
+        for (const auto &unit : stored->units) {
+            std::optional<core::RuleCommittedPass> pass;
+            if (unit.pass_document)
                 pass = codec::decode_pass(*unit.pass_document).pass;
-            } catch (const std::exception &) {
-            }
+            out.units.push_back({unit.unit, unit.sequence, unit.purpose, unit.anchor, unit.receipt,
+                                 unit.operation_ref, std::move(pass)});
         }
-        out.units.push_back({unit.unit, unit.sequence, unit.purpose, unit.anchor, unit.receipt,
-                             unit.operation_ref, std::move(pass)});
+    } catch (const std::exception &) {
+        return std::nullopt;
     }
     for (const auto &attempt : stored->attempts)
         out.attempts.push_back({attempt.unit, attempt.anchor, attempt.receipt});
@@ -1261,14 +1255,15 @@ std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
         out.occurrences.push_back({{o.source_unit, o.occurrence, o.ordinal},
                                    static_cast<OccurrenceDisposition>(o.disposition),
                                    o.event});
-    if (stored->cutoff && !stored->events.empty()) {
+    if (stored->cutoff) {
         const auto last = std::ranges::find_if(stored->events, [&](const auto &e) {
             return e.event.binding.event == stored->cutoff->last_event;
         });
-        if (last != stored->events.end())
-            out.cutoff =
-                chain::Cutoff{key, stored->events.front().event.binding.capture, last->event,
-                              out.limits, static_cast<chain::CutoffReason>(stored->cutoff->reason)};
+        if (last == stored->events.end() || stored->cutoff->reason > 2)
+            return std::nullopt;
+        out.cutoff =
+            chain::Cutoff{key, stored->events.front().event.binding.capture, last->event,
+                          out.limits, static_cast<chain::CutoffReason>(stored->cutoff->reason)};
     }
     return out;
 }
