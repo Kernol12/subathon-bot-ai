@@ -371,7 +371,8 @@ Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026
 - The host stores `decision_ref` durably (`_closures`, `_ends`, `_clearances`). The decision audit carries the ref and
   `Decision.principal` (`Audit::principal`); it is memory-only until #1112 (I1026-AUD), so a decision audit derived
   from rows after a restart has no principal.
-- **Gap (initial review R1026b2-6, 1026.17):** `audits()` derives decision audits from `_closures` and `_ends` only. A
+- **Gap (initial review R1026b2-6; the coordinator's decision, recorded on
+  [#1112](https://github.com/Kernol12/subathon-bot-ai/issues/1112#issuecomment-7353168068)):** `audits()` derives decision audits from `_closures` and `_ends` only. A
   clearance's `decision_ref` is stored in `_clearances`, but after a restart the clearance is not listed in `audits()`
   at all, not even without its principal. Deriving it from `_clearances` is left to #1112 with the other durable
   audits.
@@ -393,6 +394,9 @@ l.144 (persisted queued state; no blind replay); §6 step 2, C19, C25.
   once each: after the unit's COMMIT in the same process, or after a restart through the recovery read. Jobs of
   rolled-back or uncommitted units are never dispatched. A `queued` job left by a crash with no marker is dispatched
   once after the restart (l.144: it was never performed).
+- **Recovery read pending (R1026b2-3).** While the recovery read has not answered since startup or the last clearance,
+  no job is dispatched after its COMMIT either: it stays queued and goes out from that read, in committed order. So an
+  owner whose read answers `nullopt` holds every job.
 - **Marker.** An uncleared restore marker holds every one of them, also across a restart (the startup rebuild uses
   the same read). After the clearance they dispatch once, in committed order (C25).
 - **Limitation.** Production dispatch waits for the production `ActionOwner` adapter; no production adapter exists in
