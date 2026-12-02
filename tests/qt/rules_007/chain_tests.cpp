@@ -472,6 +472,7 @@ struct ChainCases {
     void c1026kChildContextIsMca1();
     void c1026lCutoffNoticeDocumentIsFramed();
     void c1026mUnavailableGroupsHoldTheChain();
+    void c1026nOwnBytesCapacityHoldAtBeginIsHeld();
 };
 } // namespace
 
@@ -752,6 +753,9 @@ class RulesChainState : public QObject, GuardedCases {
     }
     void c1026mUnavailableGroupsHoldTheChain() {
         guard(&ChainCases::c1026mUnavailableGroupsHoldTheChain);
+    }
+    void c1026nOwnBytesCapacityHoldAtBeginIsHeld() {
+        guard(&ChainCases::c1026nOwnBytesCapacityHoldAtBeginIsHeld);
     }
 };
 
@@ -1156,9 +1160,12 @@ void ChainCases::c1026hUndecodableChildConfigurationHasNoRows() {
     s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
                                         rule("T", Kind::named_event, "one", {add("t", 5)})}));
     s.arrive("R2", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})}));
-    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit: E1 under R2's config
-    QVERIFY(s.step().outcome == TurnOutcome::committed); // R2's first unit
-    QVERIFY(s.rows("R").events.size() == 2);
+    // 1: R's first unit admits E1 under the configuration in force, R2's (cfg-2); 2: E1's pass;
+    // 3: R2's first unit.
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QVERIFY(s.rows("R").events.size() == 2 && s.rows("R2").events.size() == 1);
     CHAIN_OK(s.corrupt("R2", "R2", Corruption::oversized_configuration));
     QVERIFY(s.host->load(s.key("R")) == ChainRefusal::resource_limit);
     QVERIFY(!s.host->rows(s.key("R")));
@@ -1220,6 +1227,11 @@ void ChainCases::c1026kChildContextIsMca1() {
     Scenario s;
     CHAIN_OK(s.vn());
     s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    // R2's configuration is the one in force when R's first unit admits E1 (§3.3, [16]), so the
+    // context links E1 to it, not to R's own configuration.
+    const auto second = configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})});
+    const auto in_force = second.configuration.data().configuration_ref;
+    s.arrive("R2", second);
     QVERIFY(s.step().outcome == TurnOutcome::committed);
     const auto child = s.rows("R").events.at(1);
     const auto &e1 = child.event.binding.event;
@@ -1247,6 +1259,8 @@ void ChainCases::c1026kChildContextIsMca1() {
     QVERIFY(decoded);
     QVERIFY(decoded->identity == internal("rule-chain.event", "R", e1));
     QVERIFY(decoded->arrival == receipt->original_arrival);
+    QCOMPARE(decoded->arrival.configuration_ref, in_force);
+    QVERIFY(document->configuration && document->configuration->reference == in_force);
     QVERIFY(decoded->event.event_ref == e1 && decoded->event.root_ref == "R" &&
             decoded->event.parent_ref == std::optional<std::string>("R"));
     QVERIFY(!decoded->cut && !decoded->decision);
@@ -1302,6 +1316,43 @@ void ChainCases::c1026mUnavailableGroupsHoldTheChain() {
     QVERIFY(s.run().empty());
     const auto r = s.rows("R");
     QVERIFY(r.occurrences.empty() && r.units.size() == 1 && !r.terminal);
+}
+
+// R1026b1-1 (§4 Reads, C18): a capacity hold is retried after capacity frees, never a conflict.
+// The smallest owned-bytes budget at which load(R) opens is found through load() itself; under it
+// the chain opens but its next pass cannot begin. That turn is held: no attempt, no closure and no
+// conflict audit, and it stays held after capacity is reported while the budget is unchanged.
+// With the default budget the same pass commits.
+void ChainCases::c1026nOwnBytesCapacityHoldAtBeginIsHeld() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    const auto defaults = s.limits; // restart(l) overwrites s.limits
+    std::size_t refused = 1, opens = defaults.profile.owned_bytes;
+    while (opens - refused > 1) {
+        const auto mid = refused + (opens - refused) / 2;
+        auto probe = defaults;
+        probe.profile.owned_bytes = mid;
+        CHAIN_OK(s.restart(probe));
+        (s.host->load(s.key("R")) == ChainRefusal::none ? opens : refused) = mid;
+    }
+    auto tight = defaults;
+    tight.profile.owned_bytes = opens;
+    CHAIN_OK(s.restart(tight));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::none);
+    const auto held = s.step();
+    QVERIFY(held.outcome == TurnOutcome::held && held.chain == s.key("R"));
+    s.host->capacity_reported();
+    QVERIFY(s.step().outcome == TurnOutcome::held);
+    const auto r = s.rows("R");
+    QVERIFY(r.closures.empty() && count(r.attempts, [&](auto &a) { return a.anchor == e1; }) == 0);
+    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    CHAIN_OK(s.restart(defaults));
+    const auto pass = s.step();
+    QVERIFY(pass.outcome == TurnOutcome::committed && pass.anchor == e1);
+    QCOMPARE(s.credit(e1), 7000);
 }
 } // namespace
 
