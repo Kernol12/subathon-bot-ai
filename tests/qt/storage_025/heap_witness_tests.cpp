@@ -46,6 +46,8 @@ class Storage025HeapWitnessTests final : public QObject {
             (void)SqliteRetainedContextStore(s).find({RetainedKind::configuration, "b"});
             s.commit();
         });
+        // A no-op: SQLite only lowers hard_heap_limit. Harmless here, because this
+        // executable holds only this case.
         QVERIFY(store.side->exec("PRAGMA hard_heap_limit=0"));
         QVERIFY2(o.caught == of(RetentionError::result_limit), qPrintable(o.caught.text()));
     }

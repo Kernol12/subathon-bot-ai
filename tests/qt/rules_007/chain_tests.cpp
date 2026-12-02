@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RULES-007 examples C1-C43, C30b, C38b and A1 (776.33). Expected values come from
 // docs/contracts/rule-chain-state-v1.md §7, r3 G1-G10 and specification v0.45.
-// Part (b) target server_rules_007_chain (776.86, RULES-008).
+// Part (b) targets (776.86, RULES-008), split by sub-PR (1026.3 Q6): server_rules_007_chain
+// runs RulesChainState (b1), server_rules_007_recovery runs RulesChainRecovery (b2).
+// Author permissions ([69] I1026-AUTH, spec l.369-371): every row with actions has its rules
+// authored by `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each
+// bound action's exact request tuple (delta, modifier activation, chat and emit actions);
+// FakeActions answers the owner-side execution, target and capability checks with permit, true and
+// supported. Only c1026a to c1026d script otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
 namespace {
@@ -453,6 +459,27 @@ struct ChainCases {
     void a776StartRecoversTerminalChainAndClearedMarker();
     void c36bInternalReceiptHasOneAttemptAndStaysRefused();
     void c776a1PortThatEndsStartupSessionIsUnavailable();
+    void c1026aDeniedActionStopsAtItsPosition();
+    void c1026bUnavailableAuthorityStopsAtItsPosition();
+    void c1026cOwnerDeniedExecutionStopsAtItsPosition();
+    void c1026dSilentTargetOwnerStopsUnresolvedInput();
+    void c1026eRepeatedRollbackHoldsUnitUntilRestart();
+    void c1026fUnreadableChainHasNoRows();
+    void c1026gFailureAfterCommitStopsAllTurns();
+    void c1026hUndecodableChildConfigurationHasNoRows();
+    void c1026iSecondStartIsRefusedAndKeepsHolds();
+    void c1026jScratchOpenCapacityHoldIsCapacityHold();
+    void c1026kChildContextIsMca1();
+    void c1026lCutoffNoticeDocumentIsFramed();
+    void c1026mUnavailableGroupsHoldTheChain();
+    void c1026nOwnBytesCapacityHoldAtBeginIsHeld();
+    void c1026oRolledBackCaptureIsNotReused();
+    void c1026pNoTurnBeforeStart();
+    void c1026qLostReadRollbackAckFailsClosed();
+    void c1026rForeignThrowBeforeCommitIsConflict();
+    void c1026sUnknownPassFormatIsUnreadable();
+    void c1026tChainUnreadableMidSessionIsNotRun();
+    void c1026uReleaseOwnerUnavailableInUnitHolds();
 };
 } // namespace
 
@@ -633,8 +660,7 @@ void ChainCases::c63OperationScopeAndKeysFollowTheContract() {
 namespace {
 // 776.95: a fixture check that throws (qt_test_support::require) fails only its own row, as
 // QtTest would otherwise abort the executable at the first escaping exception.
-class RulesChainState : public QObject, ChainCases {
-    Q_OBJECT
+struct GuardedCases : ChainCases {
     void guard(void (ChainCases::*row)()) {
         try {
             (this->*row)();
@@ -644,6 +670,12 @@ class RulesChainState : public QObject, ChainCases {
             QTest::qFail("Unknown exception", __FILE__, __LINE__);
         }
     }
+};
+
+// RULES-008 sub-PR b1 (advisor 1026.3 Q6): persistence, the §5 unit protocol and internal
+// receipts. Executable server_rules_007_chain.
+class RulesChainState : public QObject, GuardedCases {
+    Q_OBJECT
   private slots:
     void c1CommittedRestartKeepsCutoffAndDuplicate() {
         guard(&ChainCases::c1CommittedRestartKeepsCutoffAndDuplicate);
@@ -653,9 +685,6 @@ class RulesChainState : public QObject, ChainCases {
     }
     void c3LostAckCommittedResolvesAfterRestart() {
         guard(&ChainCases::c3LostAckCommittedResolvesAfterRestart);
-    }
-    void c4LostAckAbsentHoldsThenResumeOrEnd() {
-        guard(&ChainCases::c4LostAckAbsentHoldsThenResumeOrEnd);
     }
     void c5UnreadableHistoryIsUnavailable() {
         guard(&ChainCases::c5UnreadableHistoryIsUnavailable);
@@ -688,6 +717,82 @@ class RulesChainState : public QObject, ChainCases {
     void c23ChildCarriesAdmissionModifierContext() {
         guard(&ChainCases::c23ChildCarriesAdmissionModifierContext);
     }
+    void c36BoundedInternalReceiptIdentity() {
+        guard(&ChainCases::c36BoundedInternalReceiptIdentity);
+    }
+    void c63OperationScopeAndKeysFollowTheContract() {
+        guard(&ChainCases::c63OperationScopeAndKeysFollowTheContract);
+    }
+    void c36bInternalReceiptHasOneAttemptAndStaysRefused() {
+        guard(&ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused);
+    }
+    void c1026aDeniedActionStopsAtItsPosition() {
+        guard(&ChainCases::c1026aDeniedActionStopsAtItsPosition);
+    }
+    void c1026bUnavailableAuthorityStopsAtItsPosition() {
+        guard(&ChainCases::c1026bUnavailableAuthorityStopsAtItsPosition);
+    }
+    void c1026cOwnerDeniedExecutionStopsAtItsPosition() {
+        guard(&ChainCases::c1026cOwnerDeniedExecutionStopsAtItsPosition);
+    }
+    void c1026dSilentTargetOwnerStopsUnresolvedInput() {
+        guard(&ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput);
+    }
+    void c1026eRepeatedRollbackHoldsUnitUntilRestart() {
+        guard(&ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart);
+    }
+    void c1026fUnreadableChainHasNoRows() { guard(&ChainCases::c1026fUnreadableChainHasNoRows); }
+    void c1026gFailureAfterCommitStopsAllTurns() {
+        guard(&ChainCases::c1026gFailureAfterCommitStopsAllTurns);
+    }
+    void c1026hUndecodableChildConfigurationHasNoRows() {
+        guard(&ChainCases::c1026hUndecodableChildConfigurationHasNoRows);
+    }
+    void c1026iSecondStartIsRefusedAndKeepsHolds() {
+        guard(&ChainCases::c1026iSecondStartIsRefusedAndKeepsHolds);
+    }
+    void c1026jScratchOpenCapacityHoldIsCapacityHold() {
+        guard(&ChainCases::c1026jScratchOpenCapacityHoldIsCapacityHold);
+    }
+    void c1026kChildContextIsMca1() { guard(&ChainCases::c1026kChildContextIsMca1); }
+    void c1026lCutoffNoticeDocumentIsFramed() {
+        guard(&ChainCases::c1026lCutoffNoticeDocumentIsFramed);
+    }
+    void c1026mUnavailableGroupsHoldTheChain() {
+        guard(&ChainCases::c1026mUnavailableGroupsHoldTheChain);
+    }
+    void c1026nOwnBytesCapacityHoldAtBeginIsHeld() {
+        guard(&ChainCases::c1026nOwnBytesCapacityHoldAtBeginIsHeld);
+    }
+    void c1026oRolledBackCaptureIsNotReused() {
+        guard(&ChainCases::c1026oRolledBackCaptureIsNotReused);
+    }
+    void c1026pNoTurnBeforeStart() { guard(&ChainCases::c1026pNoTurnBeforeStart); }
+    void c1026qLostReadRollbackAckFailsClosed() {
+        guard(&ChainCases::c1026qLostReadRollbackAckFailsClosed);
+    }
+    void c1026rForeignThrowBeforeCommitIsConflict() {
+        guard(&ChainCases::c1026rForeignThrowBeforeCommitIsConflict);
+    }
+    void c1026sUnknownPassFormatIsUnreadable() {
+        guard(&ChainCases::c1026sUnknownPassFormatIsUnreadable);
+    }
+    void c1026tChainUnreadableMidSessionIsNotRun() {
+        guard(&ChainCases::c1026tChainUnreadableMidSessionIsNotRun);
+    }
+    void c1026uReleaseOwnerUnavailableInUnitHolds() {
+        guard(&ChainCases::c1026uReleaseOwnerUnavailableInUnitHolds);
+    }
+};
+
+// RULES-008 sub-PR b2 (1026.3 Q6): startup recovery and operator decisions. The same case
+// bodies, run by executable server_rules_007_recovery (RULES_007_CHAIN_RECOVERY).
+class RulesChainRecovery : public QObject, GuardedCases {
+    Q_OBJECT
+  private slots:
+    void c4LostAckAbsentHoldsThenResumeOrEnd() {
+        guard(&ChainCases::c4LostAckAbsentHoldsThenResumeOrEnd);
+    }
     void c24FirstUnitCrashHeldByReceipt() { guard(&ChainCases::c24FirstUnitCrashHeldByReceipt); }
     void c25RestoreMarkerHoldsGenerationUntilClearance() {
         guard(&ChainCases::c25RestoreMarkerHoldsGenerationUntilClearance);
@@ -697,17 +802,8 @@ class RulesChainState : public QObject, ChainCases {
     }
     void c28FirstUnitResumeAppliesOnce() { guard(&ChainCases::c28FirstUnitResumeAppliesOnce); }
     void c31BatchEndWithOneDecision() { guard(&ChainCases::c31BatchEndWithOneDecision); }
-    void c36BoundedInternalReceiptIdentity() {
-        guard(&ChainCases::c36BoundedInternalReceiptIdentity);
-    }
-    void c63OperationScopeAndKeysFollowTheContract() {
-        guard(&ChainCases::c63OperationScopeAndKeysFollowTheContract);
-    }
     void a776StartRecoversTerminalChainAndClearedMarker() {
         guard(&ChainCases::a776StartRecoversTerminalChainAndClearedMarker);
-    }
-    void c36bInternalReceiptHasOneAttemptAndStaysRefused() {
-        guard(&ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused);
     }
     void c776a1PortThatEndsStartupSessionIsUnavailable() {
         guard(&ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable);
@@ -885,5 +981,576 @@ void ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable() {
 }
 } // namespace
 
+// I1026-AUTH ([69], 1026.4; spec l.369-371). Expected values from the core's check order
+// (rule_actions.hpp: author USE and GRANT first; the first refusal stops that rule and prevents
+// its submission) and [69]'s fail-closed rule: a refused action stops its own rule at its
+// position with no effect, earlier accepted actions keep theirs, the other selected rules run,
+// and the unit commits its pass.
+namespace {
+// Author `limited` holds no grant for a request that binds chat route `route` (fixture chat());
+// `author` holds every grant. S stops at its chat (position 1, authorization_hold) after its
+// +5000 and before its emit; U's +700 runs.
+void ChainCases::c1026aDeniedActionStopsAtItsPosition() {
+    Scenario s;
+    s.authority.denied["limited"] = {"route"};
+    CHAIN_OK(s.vn());
+    auto capture = configure(
+        {32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5000), chat("c"), spawn("to-a", "a")}),
+                    rule("U", Kind::cheer, {}, {add("u", 700)})});
+    capture.authors.at(0) = "limited";
+    s.arrive("R", capture);
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto r = s.rows("R");
+    QCOMPARE(r.events.size(), std::size_t{1}); // S's emit comes after its stop: no child
+    QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 2);
+    const auto &stopped = r.units.at(0).pass->rules.at(0);
+    QVERIFY(stopped.captured_index == 0 && stopped.accepted.size() == 1 && stopped.stop &&
+            stopped.stop->position == 1 &&
+            stopped.stop->refusal == core::RuleActionRefusal::authorization_hold);
+    QVERIFY(stopped.stop->detail &&
+            stopped.stop->detail->channel == core::RuleAuthorityChannel::use); // T1026AUTH-4
+    const auto &other = r.units.at(0).pass->rules.at(1);
+    QVERIFY(other.captured_index == 1 && other.accepted.size() == 1 && !other.stop);
+    QCOMPARE(s.credit("R"), 5700);
+    QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs"), qint64(0)); // no chat job
+    QVERIFY(s.run().empty());
+}
+// Author `unknown` gets no facts from the port: S stops at its first action (position 0,
+// authority_unavailable) with no effect and no child; U (author `author`) runs its +700. With
+// no port at all, U stops the same way and nothing is credited.
+void ChainCases::c1026bUnavailableAuthorityStopsAtItsPosition() {
+    for (const bool port : {true, false}) {
+        Scenario s;
+        s.authority.unavailable.insert("unknown");
+        if (!port)
+            s.authority_port = nullptr;
+        CHAIN_OK(s.vn());
+        auto capture =
+            configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5000), spawn("to-a", "a")}),
+                                  rule("U", Kind::cheer, {}, {add("u", 700)})});
+        capture.authors.at(0) = "unknown";
+        s.arrive("R", capture);
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto r = s.rows("R");
+        QCOMPARE(r.events.size(), std::size_t{1});
+        QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 2);
+        const auto unavailable_at_0 = [](const core::RuleConsumedActions &rule) {
+            return rule.accepted.empty() && rule.stop && rule.stop->position == 0 &&
+                   rule.stop->refusal == core::RuleActionRefusal::authority_unavailable;
+        };
+        QVERIFY(unavailable_at_0(r.units.at(0).pass->rules.at(0)));
+        const auto &other = r.units.at(0).pass->rules.at(1);
+        QVERIFY(port ? other.accepted.size() == 1 && !other.stop : unavailable_at_0(other));
+        QCOMPARE(s.credit("R"), port ? 700 : 0);
+        QVERIFY(s.run().empty());
+    }
+}
+// [69] (1026.5 (1)): the owner's execution gate denies S's chat. Author `author` holds every
+// grant, so the stop comes from the owner-side gate: S stops at its chat (position 1,
+// authorization_hold, channel execution) after its +5000 and before its emit; U's +700 runs.
+void ChainCases::c1026cOwnerDeniedExecutionStopsAtItsPosition() {
+    Scenario s;
+    s.actions.deny_execution = [](const core::RuleBoundAction &bound) {
+        return std::holds_alternative<core::RuleChatAction>(bound.payload);
+    };
+    CHAIN_OK(s.vn());
+    s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {},
+                                             {add("r", 5000), chat("c"), spawn("to-a", "a")}),
+                                        rule("U", Kind::cheer, {}, {add("u", 700)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto r = s.rows("R");
+    QCOMPARE(r.events.size(), std::size_t{1});
+    QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 2);
+    const auto &stopped = r.units.at(0).pass->rules.at(0);
+    QVERIFY(stopped.captured_index == 0 && stopped.accepted.size() == 1 && stopped.stop &&
+            stopped.stop->position == 1 &&
+            stopped.stop->refusal == core::RuleActionRefusal::authorization_hold &&
+            stopped.stop->detail &&
+            stopped.stop->detail->channel == core::RuleAuthorityChannel::execution);
+    const auto &other = r.units.at(0).pass->rules.at(1);
+    QVERIFY(other.captured_index == 1 && other.accepted.size() == 1 && !other.stop);
+    QCOMPARE(s.credit("R"), 5700);
+    QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs"), qint64(0));
+    QVERIFY(s.run().empty());
+}
+// [69] and 1026.6: an owner without a target check (checks_target() false) gives the core no
+// target check, so an action stops before submission with unresolved_input
+// (rule_actions.cpp:247-248), never invalid_target. checks_target() answers for the owner, so
+// every rule of the unit stops at its first action: author `author` holds every grant and
+// execution and capability permit, so the target check is the first refusal. Nothing is
+// applied, no child is admitted, and the unit commits its pass.
+void ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput() {
+    Scenario s;
+    s.actions.silent_target = true;
+    CHAIN_OK(s.vn());
+    s.arrive("R",
+             configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5000), spawn("to-a", "a")}),
+                                   rule("U", Kind::cheer, {}, {add("u", 700)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto r = s.rows("R");
+    QCOMPARE(r.events.size(), std::size_t{1}); // S's emit is never checked: no child
+    QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 2);
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto &stopped = r.units.at(0).pass->rules.at(i);
+        QVERIFY(stopped.captured_index == i && stopped.accepted.empty() && stopped.stop &&
+                stopped.stop->position == 0 &&
+                stopped.stop->refusal == core::RuleActionRefusal::unresolved_input);
+    }
+    QCOMPARE(s.credit("R"), 0);
+    QVERIFY(s.run().empty());
+}
+// I1026-RB (advisor 1026.8 point 3, conditions a-c): a writer-reported rollback (C7) is retried
+// automatically once; the same unit rolled back again is held, only that unit and its chain
+// (a). It keeps its two kind 0 closures, stays non-terminal and gets no conflict audit (b), and
+// another chain still commits (a). A restart releases it: exactly one new attempt (c).
+void ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R1", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                         rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R1's first unit admits E1
+    const auto e1 = s.event("R1", 1);
+    for (int i = 0; i < 2; ++i) { // E1's pass, then its one automatic retry
+        CHAIN_OK(s.fail_next_unit());
+        const auto turn = s.step();
+        QVERIFY(turn.outcome == TurnOutcome::rolled_back && turn.chain == s.key("R1") &&
+                turn.anchor == e1);
+    }
+    s.arrive("R2", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})}));
+    const auto other = s.step(); // E1 is held, so the next unit is R2's
+    QVERIFY(other.outcome == TurnOutcome::committed && other.chain == s.key("R2"));
+    QVERIFY(s.run().empty());
+    const auto held = s.rows("R1");
+    const auto on_e1 = [&](const ChainRows &r) {
+        return count(r.attempts, [&](auto &a) { return a.anchor == e1; });
+    };
+    QVERIFY(held.units.size() == 1 && !held.terminal && on_e1(held) == 2);
+    QVERIFY(held.closures.size() == 2 && std::ranges::all_of(held.closures, [](auto &c) {
+                return c.kind == ClosureKind::rolled_back && !c.decision;
+            }));
+    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QCOMPARE(s.credit(e1), 0);
+    CHAIN_OK(s.restart());
+    const auto resumed = s.run();
+    QVERIFY(resumed.size() == 1 && resumed.at(0).outcome == TurnOutcome::committed &&
+            resumed.at(0).anchor == e1);
+    QCOMPARE(on_e1(s.rows("R1")), std::size_t{3});
+    QCOMPARE(s.credit(e1), 5);
+}
+// Unknown never becomes a known value (advisor 1026.9; AGENTS.md): a chain whose stored
+// documents do not decode is history_unavailable to load() (C5), so its durable read-back has no
+// rows either, rather than rows with an empty pass, context or default limits.
+void ChainCases::c1026fUnreadableChainHasNoRows() {
+    for (const auto c : {Corruption::undecodable_pass, Corruption::missing_capture}) {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        CHAIN_OK(s.corrupt("R", s.event("R", 1), c));
+        QVERIFY(s.host->load(s.key("R")) == ChainRefusal::history_unavailable);
+        QVERIFY(!s.host->rows(s.key("R")));
+    }
+}
+// Advisor 1026.8 point 4 and §5: after COMMIT, an outcome the host cannot classify fails closed
+// and stops every chain turn until a restart. The contract defines no error channel for it
+// (step() is not noexcept and ActionOwner::dispatch has none), so this row takes the failure to
+// reach step()'s caller. R's first unit commits (+5000, admits E1, queues a chat job); its
+// dispatch throws. No later turn runs, and nothing beyond that committed unit is written.
+void ChainCases::c1026gFailureAfterCommitStopsAllTurns() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), chat("c"), spawn("to-a", "a")}));
+    s.actions.throw_on_dispatch = true;
+    bool surfaced = false;
+    try {
+        (void)s.step();
+    } catch (const std::runtime_error &) {
+        surfaced = true;
+    }
+    QVERIFY(surfaced);
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    QVERIFY(s.run().empty());
+    const auto r = s.rows("R");
+    QVERIFY(r.units.size() == 1 && r.events.size() == 2 && r.attempts.size() == 1 &&
+            r.closures.empty());
+    QCOMPARE(s.credit("R"), 5000);
+    QCOMPARE(s.credit(r.events.at(1).event.binding.event), 0);
+}
+// R1026b1-6 (unknown never becomes known, advisor 1026.9): R's child event takes the
+// configuration in force at its admission (§3.3, [16]), here R2's configuration. When that
+// configuration's stored document no longer reads (over its bound, C16), load(R) refuses
+// (§4 Reads: bounds before decoding, resource_limit), so R's read-back has no rows either.
+void ChainCases::c1026hUndecodableChildConfigurationHasNoRows() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                        rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    s.arrive("R2", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})}));
+    // 1: R's first unit admits E1 under the configuration in force, R2's (cfg-2); 2: E1's pass;
+    // 3: R2's first unit.
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QVERIFY(s.rows("R").events.size() == 2 && s.rows("R2").events.size() == 1);
+    CHAIN_OK(s.corrupt("R2", "R2", Corruption::oversized_configuration));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::resource_limit);
+    QVERIFY(!s.host->rows(s.key("R")));
+}
+// R1026b1-8 (advisor 1026.8 point 4, 1026.11, I1026-RB c): only a restart, a new host on a reopened
+// writer, releases the stopped latch and the holds. A second start() on the same host after a
+// completed start is refused (taken here as `unavailable`: startup does not run, [66]), and the
+// hold and the latch survive it.
+void ChainCases::c1026iSecondStartIsRefusedAndKeepsHolds() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R1", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                         rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    for (int i = 0; i < 2; ++i) { // E1's pass is rolled back twice: held (I1026-RB)
+        CHAIN_OK(s.fail_next_unit());
+        QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+    }
+    QVERIFY(s.host->start() == ChainRefusal::unavailable);
+    QVERIFY(s.run().empty()); // still held
+    QCOMPARE(s.credit(s.event("R1", 1)), 0);
+    s.arrive("R2", milestones({add("r", 5000), chat("c")}));
+    s.actions.throw_on_dispatch = true;
+    bool surfaced = false;
+    try {
+        (void)s.step(); // R2's first unit commits; its dispatch fails after COMMIT: stopped
+    } catch (const std::runtime_error &) {
+        surfaced = true;
+    }
+    QVERIFY(surfaced);
+    QVERIFY(s.host->start() == ChainRefusal::unavailable);
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+}
+// R1026b1-4 (ii): begin_disposition opens the chain in a scratch core as load() does. With a
+// profile whose owned bytes cannot hold the chain, load() is capacity_hold (C16, §4 Reads), and
+// begin_disposition reports the same hold, not history_unavailable.
+void ChainCases::c1026jScratchOpenCapacityHoldIsCapacityHold() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    auto tight = s.limits;
+    tight.profile.owned_bytes = 1;
+    CHAIN_OK(s.restart(tight));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::capacity_hold);
+    QVERIFY(s.host->begin_disposition(s.key("R"), e1) == chain::BeginDisposition::capacity_hold);
+}
+} // namespace
+
+// 1026.12 Q1026-CTX: a child's internal receipt references a new MCA1 arrival-context record
+// (§3.3 Context), written by the shipped modifier_capture_detail::encode from what the host
+// holds: the receipt identity and arrival and the issued event (event, root, parent). The cut,
+// decision, original and successor are absent, never defaulted.
+#include "modifier_capture_codec.hpp"
+
+namespace {
+void ChainCases::c1026kChildContextIsMca1() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    // R2's configuration is the one in force when R's first unit admits E1 (§3.3, [16]), so the
+    // context links E1 to it, not to R's own configuration.
+    const auto second = configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})});
+    const auto in_force = second.configuration.data().configuration_ref;
+    s.arrive("R2", second);
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto child = s.rows("R").events.at(1);
+    const auto &e1 = child.event.binding.event;
+    std::optional<core::ReceiptRecord> receipt;
+    std::optional<RetainedDocument> document;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            receipt = read_receipt(session, child.receipt);
+            if (receipt)
+                document = SqliteRetainedContextStore(session).find(
+                    {RetainedKind::arrival_context,
+                     receipt->original_arrival.modifier_context_ref});
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(receipt && document);
+    std::optional<modifier_capture_detail::DecodedCapture> decoded;
+    try {
+        core::ModifierStackLimits limits{262144, 262144, 65536}; // modifier_capture.cpp:401
+        decoded = modifier_capture_detail::decode(*document, false, limits);
+    } catch (...) {
+    }
+    QVERIFY(decoded);
+    QVERIFY(decoded->identity == internal("rule-chain.event", "R", e1));
+    QVERIFY(decoded->arrival == receipt->original_arrival);
+    QCOMPARE(decoded->arrival.configuration_ref, in_force);
+    QVERIFY(document->configuration && document->configuration->reference == in_force);
+    QVERIFY(decoded->event.event_ref == e1 && decoded->event.root_ref == "R" &&
+            decoded->event.parent_ref == std::optional<std::string>("R"));
+    QVERIFY(!decoded->cut && !decoded->decision);
+}
+
+// 1026.12: the cutoff notice job's document (RCN1, job-internal) is framed losslessly: the magic,
+// then the root ref and the cutoff's last event ref, each as a u32 big-endian length and its
+// bytes, then that event's ordinal as a u32 big-endian. Built here from that layout (C12 shape).
+void ChainCases::c1026lCutoffNoticeDocumentIsFramed() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R",
+             configure({2, 256}, {rule("S", Kind::cheer, {}, {spawn("a", "a"), spawn("b", "b")}),
+                                  rule("A", Kind::named_event, "a", {spawn("a2", "a2")}),
+                                  rule("B", Kind::named_event, "b", {spawn("b2", "b2")})}));
+    s.run();
+    const auto r = s.rows("R");
+    QVERIFY(r.cutoff && r.cutoff->last.ordinal == 3);
+    std::optional<QByteArray> body;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            const auto unit = session.execute(
+                {"SELECT unit_ref FROM subathon_rule_chain_cutoffs WHERE installation_ref=? AND "
+                 "root_ref=?",
+                 {QByteArray("I"), QByteArray("R")}});
+            if (unit.size() == 1) {
+                const auto ref = unit[0][0].toByteArray().toStdString();
+                if (const auto job = SqliteDeliveryJobStore(session).lookup(
+                        {{"I", operation_key("R", ref)}, notice_key("R", 3)}))
+                    body = job->action_document;
+            }
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(body);
+    QCOMPARE(*body,
+             QByteArray("RCN1") + field("R") + field(r.cutoff->last.binding.event) + be32(3));
+}
+
+// 1026.12 Q1026-GRP: a release and terminality read a source unit's groups from the group owner
+// (MilestonePort::staged). An owner that cannot answer holds the chain: no release unit runs and
+// the chain is not terminal, as it would be if it had no groups.
+void ChainCases::c1026mUnavailableGroupsHoldTheChain() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    s.milestones.staged_unavailable = true;
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::released);
+    QVERIFY(s.run().empty());
+    const auto r = s.rows("R");
+    QVERIFY(r.occurrences.empty() && r.units.size() == 1 && !r.terminal);
+}
+
+// R1026b1-1 (§4 Reads, C18): a capacity hold is retried after capacity frees, never a conflict.
+// The smallest owned-bytes budget at which load(R) opens is found through load() itself; under it
+// the chain opens but its next pass cannot begin. That turn is held: no attempt, no closure and no
+// conflict audit, and it stays held after capacity is reported while the budget is unchanged.
+// With the default budget the same pass commits.
+void ChainCases::c1026nOwnBytesCapacityHoldAtBeginIsHeld() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    const auto defaults = s.limits; // restart(l) overwrites s.limits
+    std::size_t refused = 1, opens = defaults.profile.owned_bytes;
+    while (opens - refused > 1) {
+        const auto mid = refused + (opens - refused) / 2;
+        auto probe = defaults;
+        probe.profile.owned_bytes = mid;
+        CHAIN_OK(s.restart(probe));
+        (s.host->load(s.key("R")) == ChainRefusal::none ? opens : refused) = mid;
+    }
+    auto tight = defaults;
+    tight.profile.owned_bytes = opens;
+    CHAIN_OK(s.restart(tight));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::none);
+    const auto held = s.step();
+    QVERIFY(held.outcome == TurnOutcome::held && held.chain == s.key("R"));
+    s.host->capacity_reported();
+    QVERIFY(s.step().outcome == TurnOutcome::held);
+    const auto r = s.rows("R");
+    QVERIFY(r.closures.empty() && count(r.attempts, [&](auto &a) { return a.anchor == e1; }) == 0);
+    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    CHAIN_OK(s.restart(defaults));
+    const auto pass = s.step();
+    QVERIFY(pass.outcome == TurnOutcome::committed && pass.anchor == e1);
+    QCOMPARE(s.credit(e1), 7000);
+}
+} // namespace
+
+// Codex fix round 1 (verification of a75c5deb, session 01a2371a).
+namespace {
+// V1026b1-1 (§3.3, [16]; §5 step 2): a rolled-back unit admitted nothing, so its retry captures
+// the configuration in force at the retry and writes its own capture row. E1's pass proposes E2
+// and writes E2's capture and event, then the group owner's stage() fails with a SQL error, so
+// the writer rolls the unit back (a C7 known rollback). R2's arrival then makes R2's
+// configuration the one in force. The automatic retry commits, and E2's stored capture names
+// R2's configuration.
+void ChainCases::c1026oRolledBackCaptureIsNotReused() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R",
+             configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                   rule("T", Kind::named_event, "one", {spawn("to-two", "two")})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit admits E1
+    const auto e1 = s.event("R", 1);
+    s.milestones.fail_stage = true;
+    const auto failed = s.step();
+    QVERIFY(failed.outcome == TurnOutcome::rolled_back && failed.anchor == e1);
+    QCOMPARE(s.rows("R").events.size(), std::size_t{2});
+    const auto second = configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})});
+    const auto in_force = second.configuration.data().configuration_ref;
+    s.arrive("R2", second);
+    const auto retry = s.step(); // R's pending pass comes before R2's first unit (§6 order)
+    QVERIFY(retry.outcome == TurnOutcome::committed && retry.anchor == e1);
+    const auto r = s.rows("R");
+    QCOMPARE(r.events.size(), std::size_t{3});
+    const auto &e2 = r.events.at(2).event.binding;
+    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_captures WHERE installation_ref=? "
+                      "AND root_ref=? AND capture_ref=? AND configuration_ref=?",
+                      {QByteArray("I"), QByteArray("R"), QByteArray::fromStdString(e2.capture),
+                       QByteArray::fromStdString(in_force)}),
+             qint64(1));
+}
+// V1026b1-2 ([66]): until start() has completed, no turn may run. A host on a vN store with a
+// pending intake that was never started runs no turn (outcome stopped) and writes nothing; once
+// started, the same host runs the first unit.
+void ChainCases::c1026pNoTurnBeforeStart() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    s.host.reset();
+    RuleChainHost host(*s.writer, "I", HostPorts{s.arrivals, s.actions, s.milestones, &s.authority},
+                       s.limits);
+    QVERIFY(host.step().outcome == TurnOutcome::stopped);
+    QVERIFY(!host.rows(s.key("R")));
+    QCOMPARE(s.credit("R"), 0);
+    CHAIN_OK(host.start());
+    QVERIFY(host.step().outcome == TurnOutcome::committed);
+    QCOMPARE(s.credit("R"), 5000);
+}
+// V1026b1-3 (§5 step 4, C3): a read whose read-only rollback is not acknowledged has no known
+// end, so nothing it read is returned. The next ROLLBACK's acknowledgement is lost (the writer's
+// own seam): a turn fails closed (stopped, also on the next step), and load() is unavailable
+// rather than `none`. A restart reads the committed rows.
+void ChainCases::c1026qLostReadRollbackAckFailsClosed() {
+    for (const bool turn : {true, false}) {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5)})}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed); // nothing is left to run
+        QVERIFY(faults::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                    *s.writer, faults::WorkControlFault::lose_next_rollback_ack) ==
+                StorageError::none);
+        if (turn) {
+            QVERIFY(s.step().outcome == TurnOutcome::stopped);
+            QVERIFY(s.step().outcome == TurnOutcome::stopped);
+        } else {
+            QVERIFY(s.host->load(s.key("R")) == ChainRefusal::unavailable);
+        }
+        CHAIN_OK(s.restart());
+        QCOMPARE(s.rows("R").units.size(), std::size_t{1});
+        QCOMPARE(s.credit("R"), 5);
+    }
+}
+// V1026b1-4 (1026.8 (4), §5 step 2): an owner failure before COMMIT is deterministic whatever its
+// type, so a throw outside std::exception closes E1's pass as a conflict, as C17: one kind 0
+// closure without a decision, a conflict audit, no effect and no automatic retry.
+void ChainCases::c1026rForeignThrowBeforeCommitIsConflict() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    s.actions.throw_foreign = true; // E1's pass: A's +7000 throws, once
+    const auto turn = s.step();
+    QVERIFY(turn.outcome == TurnOutcome::conflict && turn.anchor == e1);
+    const auto r = s.rows("R");
+    QVERIFY(r.units.size() == 1 && r.closures.size() == 1 &&
+            r.closures.at(0).kind == ClosureKind::rolled_back && !r.closures.at(0).decision);
+    QVERIFY(has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(s.run().empty());
+    QCOMPARE(s.credit(e1), 0);
+}
+// V1026b1-5 (a) (§3.1, C5): pass_format names the pass codec; the only one is RCP1, format 0
+// (rule_chain_codec.hpp). A pass row with any other format is unreadable history even when its
+// bytes are RCP1: load() is history_unavailable, there are no rows, the receipt selects
+// Unavailable, and after a restart E1's pass does not run.
+void ChainCases::c1026sUnknownPassFormatIsUnreadable() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto k = s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    QCOMPARE(s.scalar("UPDATE subathon_rule_chain_units SET pass_format=1 WHERE "
+                      "installation_ref=? AND root_ref=? AND anchor_ref=? RETURNING 1",
+                      {QByteArray("I"), QByteArray("R"), QByteArray("R")}),
+             qint64(1));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::history_unavailable);
+    QVERIFY(!s.host->rows(s.key("R")));
+    CHAIN_OK(s.restart());
+    QVERIFY(std::holds_alternative<chain::Unavailable>(s.host->select(k)));
+    QVERIFY(s.run().empty());
+    QCOMPARE(s.credit(e1), 0);
+}
+// V1026b1-5 (b) (C5, 1026.11, T1026b1-2): a chain open in the host whose history stops reading
+// mid-session is not run from what the host cached; it is held as load() reports it, before any
+// attempt. E1's capture, or the pass of the unit that admitted E1, stops decoding: E1's pass does
+// not run, no attempt is written and load() is history_unavailable.
+void ChainCases::c1026tChainUnreadableMidSessionIsNotRun() {
+    for (const auto c : {Corruption::missing_capture, Corruption::undecodable_pass}) {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto e1 = s.event("R", 1);
+        CHAIN_OK(s.corrupt("R", e1, c));
+        for (const auto &turn : s.run())
+            QVERIFY(turn.outcome != TurnOutcome::committed);
+        QCOMPARE(s.credit(e1), 0);
+        QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_attempts WHERE "
+                          "installation_ref=? AND root_ref=?",
+                          {QByteArray("I"), QByteArray("R")}),
+                 qint64(1));
+        QVERIFY(s.host->load(s.key("R")) == ChainRefusal::history_unavailable);
+    }
+}
+// V1026b1-6 (1026.12 Q1026-GRP): a group owner that cannot answer holds the chain, also inside
+// the release unit's own transaction. The owner answers staged() when the release is chosen and
+// not inside the unit: the unit rolls back and is held. Its attempt is closed with kind 0 and no
+// decision (so it is not an open attempt), nothing else is written, there is no conflict audit,
+// and no automatic attempt follows. After a restart with an owner that answers, O1-R is released.
+void ChainCases::c1026uReleaseOwnerUnavailableInUnitHolds() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::released);
+    s.milestones.staged_unavailable_in_unit = true;
+    const auto held = s.step();
+    QVERIFY(held.outcome == TurnOutcome::held && held.purpose == UnitPurpose::released_occurrences);
+    const auto r = s.rows("R");
+    QVERIFY(r.units.size() == 1 && r.occurrences.empty() && !r.terminal);
+    QVERIFY(r.closures.size() == 1 && r.closures.at(0).kind == ClosureKind::rolled_back &&
+            !r.closures.at(0).decision);
+    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(s.run().empty());
+    s.milestones.staged_unavailable_in_unit = false;
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(disposition(s.rows("R"), "O1-R") == OccurrenceDisposition::admitted);
+    QCOMPARE(s.credit(s.event("R", 1)), 1000);
+}
+} // namespace
+
+#ifdef RULES_007_CHAIN_RECOVERY
+QTEST_GUILESS_MAIN(RulesChainRecovery)
+#else
 QTEST_GUILESS_MAIN(RulesChainState)
+#endif
 #include "chain_tests.moc"

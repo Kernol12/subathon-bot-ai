@@ -30,7 +30,8 @@ enum class SqliteReceiptInputError {
 // RULES-007 (#776) §3.3: the origin provider reserved for internal receipts. Every connector
 // and intake write path refuses it with invalid_identity: creating a receipt, appending an
 // attempt to a stored internal receipt (an intake retry, I776A-1) and write_managed_receipt.
-// Lookups by identity stay open.
+// Lookups by identity stay open. Only the rule-chain host writes internal receipts, through
+// write_internal_receipt (server/src/sqlite_internal_receipts.hpp, RULES-008).
 inline constexpr std::string_view reserved_internal_provider = "subathon.internal";
 
 class SqliteReceiptInputFailure final : public std::invalid_argument {

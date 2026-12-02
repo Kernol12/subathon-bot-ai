@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// RULES-007 §3 rows (RULES-008 #1026): raw reads of one chain's vN rows and the small writes
+// the host makes outside a unit, on the caller's session. No decoding happens here; the host
+// bounds and decodes documents (§4 Reads). Shared by the host and the testing seam.
+#include <QByteArray>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <subathon/core/rule_chain.hpp>
+#include <subathon/server/sqlite_writer.hpp>
+#include <vector>
+
+namespace subathon::server::rule_chain_state::store {
+namespace chain = core::rule_chain;
+
+struct StoredRoot {
+    std::string normalized_occurrence;
+    std::string admission;
+    chain::ChainProfile profile;
+    std::string first_unit;
+};
+struct StoredEvent {
+    chain::AdmittedEvent event;
+    core::ReceiptId receipt;
+    std::string unit;
+};
+struct StoredUnit {
+    std::string unit;
+    std::uint32_t sequence = 0;
+    chain::UnitPurpose purpose = chain::UnitPurpose::event_pass;
+    std::string anchor;
+    core::ReceiptId receipt;
+    std::string operation_scope;
+    std::string operation_ref;
+    std::optional<std::int64_t> pass_format; // The pass codec; read, never assumed (V1026b1-5).
+    std::optional<QByteArray> pass_document;
+};
+struct StoredAttempt {
+    std::string unit;
+    chain::UnitPurpose purpose = chain::UnitPurpose::event_pass;
+    std::string anchor;
+    std::optional<core::ReceiptId> receipt;
+};
+struct StoredClosure {
+    std::string unit;
+    int kind = 0;
+    std::optional<std::string> decision;
+};
+struct StoredEnd {
+    int kind = 0;
+    std::optional<std::string> decision;
+};
+struct StoredCancellation {
+    std::string event;
+    int kind = 0;
+    std::optional<std::string> unit;
+};
+struct StoredOccurrence {
+    std::string source_unit;
+    std::string occurrence;
+    std::uint32_t ordinal = 0;
+    std::string parent;
+    std::string unit;
+    int disposition = 0;
+    std::optional<std::string> event;
+    std::optional<std::string> capture;
+};
+struct StoredCutoff {
+    std::string last_event;
+    int reason = 0;
+    std::string unit;
+};
+struct StoredCapture {
+    std::string configuration_ref;
+    QByteArray document;
+};
+
+// Every row of one chain (installation_ref, root_ref), each table in key order.
+struct StoredChain {
+    chain::ChainKey key;
+    std::optional<StoredRoot> root;
+    std::vector<StoredEvent> events; // Ordinal order.
+    std::vector<StoredUnit> units;   // Sequence order.
+    std::vector<StoredAttempt> attempts;
+    std::vector<StoredClosure> closures;
+    std::vector<StoredEnd> ends;
+    std::vector<StoredCancellation> cancellations;
+    std::vector<StoredOccurrence> occurrences;
+    std::optional<StoredCutoff> cutoff;
+    std::map<std::string, StoredCapture> captures;    // By capture_ref.
+    std::map<std::string, QByteArray> configurations; // By configuration_ref, as referenced.
+};
+
+[[nodiscard]] QByteArray bytes(const std::string &value);
+[[nodiscard]] std::string text(const QVariant &cell);
+
+// Throws std::runtime_error on a cell that does not decode (a malformed stored row).
+[[nodiscard]] StoredChain read_chain(const SqliteWorkSession &, const chain::ChainKey &);
+// Root refs of the installation's chains: a roots row, or an attempt without one.
+[[nodiscard]] std::vector<std::string> chain_roots(const SqliteWorkSession &,
+                                                   const std::string &installation);
+// The root bound to a normalized occurrence, if any (§3 _roots UNIQUE).
+[[nodiscard]] std::optional<std::string>
+root_for_occurrence(const SqliteWorkSession &, const std::string &installation,
+                    const std::string &normalized_occurrence);
+// An original application operation exists for the receipt (§6 VerifiedNew, C6).
+[[nodiscard]] bool receipt_has_operation(const SqliteWorkSession &, core::ReceiptId);
+// A first-unit attempt for the receipt that has neither a unit nor a closure row (C24).
+[[nodiscard]] bool receipt_has_open_attempt(const SqliteWorkSession &,
+                                            const std::string &installation, core::ReceiptId);
+[[nodiscard]] std::uint32_t attempt_count(const SqliteWorkSession &, const chain::ChainKey &);
+[[nodiscard]] std::uint32_t unit_count(const SqliteWorkSession &, const chain::ChainKey &);
+[[nodiscard]] std::uint32_t closure_count(const SqliteWorkSession &, const chain::ChainKey &);
+// Restore markers without a clearance (§6 step 2).
+[[nodiscard]] bool uncleared_marker(const SqliteWorkSession &);
+
+void insert_attempt(const SqliteWorkSession &, const chain::ChainKey &, const std::string &unit,
+                    chain::UnitPurpose, const std::string &anchor,
+                    std::optional<core::ReceiptId> receipt,
+                    const std::optional<std::string> &normalized_occurrence);
+void insert_closure(const SqliteWorkSession &, const chain::ChainKey &, const std::string &unit,
+                    int kind, const std::optional<std::string> &decision);
+
+} // namespace subathon::server::rule_chain_state::store
