@@ -66,9 +66,11 @@ RF(core::ReceiptArrival, v.server_timestamp_utc_ms, v.connection_ref, v.configur
    v.modifier_context_ref)
 RF(core::EvidenceReviewDecision, v.choice, v.decision_ref, v.actor_ref)
 RF(core::EvidenceAdmission, v.policy, v.policy_ref, v.review_decision)
+RF(core::SettlementReviewDecision, v.choice, v.decision_ref, v.actor_ref)
+RF(core::SettlementAdmission, v.policy, v.policy_ref, v.reason, v.review_decision)
 RF(core::ContributionValuation, v.monetary, v.original_money, v.resolution_ref, v.missing_rate)
 RF(core::ContributionConditions, v.valuation, v.review, v.evidence_admission, v.application,
-   v.reversal, v.settlement)
+   v.reversal, v.settlement, v.settlement_admission)
 RF(core::ContributionState, v.payment_evidence, v.conditions)
 RF(core::PlanEvent, v.event_ref, v.parent_event_ref, v.root_event_ref, v.receipt_id, v.identity,
    v.facts, v.arrival, v.contribution_id)

@@ -395,7 +395,7 @@ owned copy BEFORE encoding/copy/queue; input span need live only for this call.
 Refusal changes no application output; invalid local Text/input is invalid_input.
 Use the native profile's separate control reserve. `start_close` validates LocalClose
 under the frozen set/direction/reason rules, latches its first deadline and native
-state on the IO loop, and enqueues at most one Close behind already admitted output.
+state on the IO loop, and enqueues at most one Close behind already admitted output. From a host cutoff D on, [corrections](native-websocket-boundary-v1-corrections.md) §C1 governs (#1023).
 Repeated calls return already_closing without rewriting peer observation or resetting
 time. It does not prematurely half-close away the peer handshake. A legal peer frame
 sequence after local Close is parsed and its data discarded without delivery; that

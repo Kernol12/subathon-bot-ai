@@ -102,8 +102,8 @@ class SelectedMetadata : public Access {
         charge(b, fixed, items);
         charge(b, sum(r, indices));
     }
-    SqlRow route(const QString &t, const QStringList &cols, const QString &w, Values b) {
-        return *one(t, cols, w, std::move(b), true);
+    SqlRow route(const QString &t, const guarded_sql::Projection &p, const QString &w, Values b) {
+        return *one(t, p, w, std::move(b), true);
     }
     void retained(const std::string &ref, bool context = false) {
         if (!retained_keys.insert({context, ref}).second)
@@ -118,8 +118,10 @@ class SelectedMetadata : public Access {
         measured(b, r,
                  context ? std::initializer_list<int>{0, 1, 2} : std::initializer_list<int>{0, 1});
         if (context && !null(r, 2)) {
-            auto link = route(table, {"configuration_ref"}, "reference=?", {bytes(ref)});
-            retained(string(link, 0, limits_.reference_bytes, true));
+            auto p = projection();
+            const auto configuration_ref = p.ref("configuration_ref");
+            auto link = route(table, p, "reference=?", {bytes(ref)});
+            retained(string(link, configuration_ref, true));
         }
     }
     Budget receipt(ReceiptId rid) {
@@ -130,10 +132,12 @@ class SelectedMetadata : public Access {
                                "receipt_id=?", b);
         Budget budget;
         measured(budget, r, {1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19}, 20);
-        auto links = route("subathon_receipts", {"configuration_ref", "modifier_context_ref"},
-                           "receipt_id=?", b);
-        retained(string(links, 0, limits_.reference_bytes, true));
-        retained(string(links, 1, limits_.reference_bytes, true), true);
+        auto p = projection();
+        const auto configuration_ref = p.ref("configuration_ref");
+        const auto modifier_context_ref = p.ref("modifier_context_ref");
+        auto links = route("subathon_receipts", p, "receipt_id=?", b);
+        retained(string(links, configuration_ref, true));
+        retained(string(links, modifier_context_ref, true), true);
         receipts.emplace(rid.value, budget);
         return budget;
     }
@@ -156,17 +160,20 @@ class SelectedMetadata : public Access {
             full ? contribution_columns() : QStringList{"contribution_id", "original_receipt_id"};
         required_meta("subathon_contributions", cols, full ? "uuRRRRiiVVRiiirIRRiii" : "uu",
                       "contribution_id=?", b);
-        auto r = route("subathon_contributions", {"original_receipt_id"}, "contribution_id=?", b);
+        auto p = projection();
+        const auto original_receipt = p.id("original_receipt_id");
+        auto r = route("subathon_contributions", p, "contribution_id=?", b);
         if (!full) {
             required_meta(
                 "subathon_receipts",
                 {"receipt_id", "provider", "source_account", "identifier_namespace", "opaque_id"},
-                "urrrr", "receipt_id=?", {encode_plan_revision_uint64(id(r, 0, true))});
+                "urrrr", "receipt_id=?",
+                {encode_plan_revision_uint64(id(r, original_receipt, true))});
             return;
         }
-        auto receipt_budget = receipt(ReceiptId{id(r, 0, true)});
+        auto receipt_budget = receipt(ReceiptId{id(r, original_receipt, true)});
         if (full) {
-            auto ob = Values{encode_plan_revision_uint64(id(r, 0, true))};
+            auto ob = Values{encode_plan_revision_uint64(id(r, original_receipt, true))};
             auto obs = required_meta("subathon_contribution_observations", observation_columns(),
                                      "uUiiRRRRRIVVRIIIRIRRIII", "receipt_id=?", ob);
             auto current = required_meta("subathon_contributions", contribution_columns(),
@@ -196,11 +203,13 @@ class SelectedMetadata : public Access {
                       "plan_ref=? AND revision=(SELECT revision FROM main.subathon_plan_revisions "
                       "WHERE plan_ref=? ORDER BY revision DESC LIMIT 1)",
                       {bytes(key.plan_ref), bytes(key.plan_ref)});
-        auto header = route("subathon_plan_headers", {"receipt_id", "contribution_id"},
-                            "plan_ref=?", {bytes(key.plan_ref)});
-        auto receipt_budget = receipt(ReceiptId{id(header, 0, true)});
-        if (!null(header, 1))
-            contribution(ContributionId{id(header, 1)});
+        auto hp = projection();
+        const auto header_receipt = hp.id("receipt_id");
+        const auto header_contribution = hp.id("contribution_id");
+        auto header = route("subathon_plan_headers", hp, "plan_ref=?", {bytes(key.plan_ref)});
+        auto receipt_budget = receipt(ReceiptId{id(header, header_receipt, true)});
+        if (!null(header, header_contribution))
+            contribution(ContributionId{id(header, header_contribution)});
         auto revision = required_meta("subathon_plan_revisions", revision_columns,
                                       "ruUiiVVRiiirIRRiiiiRVVVVVRRIIRIRVR", w, b);
         Budget out = receipt_budget;
@@ -213,10 +222,13 @@ class SelectedMetadata : public Access {
             charge(out, 1);
         // The owning decoder selects one immutable revision and a direct parent,
         // never audits every revision in this private read policy.
-        auto parent = route("subathon_plan_revisions", {"parent_revision"}, w, b);
-        if (!null(parent, 0))
+        auto pp = projection();
+        const auto parent_revision = pp.id("parent_revision");
+        auto parent = route("subathon_plan_revisions", pp, w, b);
+        if (!null(parent, parent_revision))
             required_meta("subathon_plan_revisions", {"plan_ref", "revision"}, "ru", w,
-                          {bytes(key.plan_ref), encode_plan_revision_uint64(id(parent, 0, true))});
+                          {bytes(key.plan_ref),
+                           encode_plan_revision_uint64(id(parent, parent_revision, true))});
         for (const auto &[t, cols, schema] :
              std::array{std::tuple{QString("subathon_plan_rules"), rule_columns,
                                    std::string_view("ruirriv")},
@@ -246,8 +258,10 @@ class SelectedMetadata : public Access {
         }
         auto r = required_meta("subathon_app_states", app_states_columns, "rrvriiiiiii", "token=?",
                                {bytes(token)});
-        auto links = route("subathon_app_states", {"configuration_ref"}, "token=?", {bytes(token)});
-        retained(string(links, 0, limits_.reference_bytes, true));
+        auto sp = projection();
+        const auto configuration_ref = sp.ref("configuration_ref");
+        auto links = route("subathon_app_states", sp, "token=?", {bytes(token)});
+        retained(string(links, configuration_ref, true));
         auto balances = rows(
             "subathon_app_balances",
             scalar_only ? QStringList{"token", "balance_kind", "target_ref"} : app_balances_columns,
@@ -285,20 +299,23 @@ class SelectedMetadata : public Access {
         auto &out = output ? *output : local;
         measured(out, r, {0, 1, 4, 5, 6, 7, 8, 11, 12, 13, 14}, 2);
         if (selected_basis) {
-            const auto format = route("subathon_app_results", {"format_ref"}, w, b);
+            auto fp = projection();
+            const auto format_ref = fp.ref("format_ref");
+            const auto format = route("subathon_app_results", fp, w, b);
             // SAR2 binds the complete physical effect and job vectors, even
             // when reached through a selected reversal basis.
-            if (string(format, 0, limits_.reference_bytes, true) ==
-                terminal_partition::result_format)
+            if (string(format, format_ref, true) == terminal_partition::result_format)
                 selected_basis.reset();
         }
-        auto routes =
-            route("subathon_app_operations",
-                  {"plan_ref", "plan_revision", "head_token", "before_token", "after_token"}, w, b);
-        for (int i = 2; i < 5; ++i)
-            state_source(string(routes, i, limits_.reference_bytes, true), &out,
-                         selected_basis.has_value());
-        plan_source({string(routes, 0, limits_.reference_bytes, true), id(routes, 1, true)});
+        auto routes_p = projection();
+        const auto plan_ref = routes_p.ref("plan_ref");
+        const auto plan_revision = routes_p.id("plan_revision");
+        const std::array tokens{routes_p.ref("head_token"), routes_p.ref("before_token"),
+                                routes_p.ref("after_token")};
+        auto routes = route("subathon_app_operations", routes_p, w, b);
+        for (const auto &token : tokens)
+            state_source(string(routes, token, true), &out, selected_basis.has_value());
+        plan_source({string(routes, plan_ref, true), id(routes, plan_revision, true)});
         auto cs = rows("subathon_app_contributions", app_contributions_columns,
                        "rruiiVVRiiirIRRiiii", w, b);
         if (!cs.isEmpty()) {
@@ -386,56 +403,63 @@ class SelectedMetadata : public Access {
             charge(out, 0, size_t(components.size()));
             for (const auto &component : components)
                 measured(out, component, {6}, 9);
+            auto tp = projection();
+            const auto before_token = tp.ref("before_token");
+            const auto component_kind = tp.scalar("component_kind");
+            const auto target_ref = tp.ref("target_ref");
             auto targets =
-                execute({"SELECT " + projection({"before_token", "component_kind", "target_ref"}) +
-                             " FROM main.subathon_app_components WHERE " + w +
-                             " AND request_ordinal=? AND target_ref IS NOT NULL LIMIT 4",
-                         selected_bindings});
+                execute(tp.select("FROM main.subathon_app_components WHERE " + w +
+                                      " AND request_ordinal=? AND target_ref IS NOT NULL LIMIT 4",
+                                  selected_bindings));
             for (const auto &target : targets)
                 required_meta("subathon_app_balances", app_balances_columns, "riri",
                               "token=? AND balance_kind=? AND target_ref=?",
-                              {bytes(string(target, 0, limits_.reference_bytes, true)),
-                               integer(target, 1),
-                               bytes(string(target, 2, limits_.reference_bytes, true))});
+                              {bytes(string(target, before_token, true)),
+                               integer(target, component_kind),
+                               bytes(string(target, target_ref, true))});
         }
         if (integer(r, 2) == 1) {
-            const QStringList cols{"original_scope", "original_operation",
-                                   "original_request_ordinal", "original_component_kind",
-                                   "basis_position"};
-            auto links = execute({"SELECT " + projection(cols) +
-                                      " FROM main.subathon_app_reversals WHERE " + w + " LIMIT ?",
-                                  [&] {
-                                      auto v = b;
-                                      v.append(qint64(limits_.links_per_bundle + 1));
-                                      return v;
-                                  }()});
+            auto lp = projection();
+            const auto original_scope = lp.ref("original_scope");
+            const auto original_operation = lp.ref("original_operation");
+            const auto original_ordinal = lp.scalar("original_request_ordinal");
+            const auto original_kind = lp.scalar("original_component_kind");
+            const auto basis_position = lp.scalar("basis_position");
+            auto links =
+                execute(lp.select("FROM main.subathon_app_reversals WHERE " + w + " LIMIT ?", [&] {
+                    auto v = b;
+                    v.append(qint64(limits_.links_per_bundle + 1));
+                    return v;
+                }()));
             for (const auto &link : links) {
-                const ApplicationOperationKey original{
-                    string(link, 0, limits_.reference_bytes, true),
-                    string(link, 1, limits_.reference_bytes, true)};
+                const ApplicationOperationKey original{string(link, original_scope, true),
+                                                       string(link, original_operation, true)};
                 // Reversal bases are original operations; reject cycles and a
                 // reversal-of-reversal before expanding any further closure.
                 auto op = required_meta("subathon_app_operations", {"operation_kind"}, "i",
                                         operation_where(), operation_values(original));
-                if (integer(op, 0) != 0 || !application(original, nullptr, integer(link, 2)))
+                if (integer(op, 0) != 0 ||
+                    !application(original, nullptr, integer(link, original_ordinal)))
                     throw Failure::invalid_data;
                 Values basis{bytes(original.operation_scope), bytes(original.operation_ref),
-                             integer(link, 2), integer(link, 3)};
+                             integer(link, original_ordinal), integer(link, original_kind)};
                 const auto where_ = basis_where();
                 auto head = required_meta("subathon_app_reversal_heads", app_reversal_heads_columns,
                                           "rriiiirri", where_, basis);
                 (void)head;
-                auto last =
-                    route("subathon_app_reversal_heads",
-                          {"last_scope", "last_operation", "last_request_ordinal"}, where_, basis);
+                auto hp = projection();
+                const auto last_scope = hp.ref("last_scope");
+                const auto last_operation = hp.ref("last_operation");
+                const auto last_ordinal = hp.scalar("last_request_ordinal");
+                auto last = route("subathon_app_reversal_heads", hp, where_, basis);
                 auto last_bindings =
-                    Values{bytes(string(last, 0, limits_.reference_bytes, true)),
-                           bytes(string(last, 1, limits_.reference_bytes, true)), integer(last, 2)};
+                    Values{bytes(string(last, last_scope, true)),
+                           bytes(string(last, last_operation, true)), integer(last, last_ordinal)};
                 last_bindings.append(basis);
                 required_meta("subathon_app_reversals", app_reversals_columns, "rrirriiicccccciiii",
                               operation_where() + " AND request_ordinal=? AND " + where_,
                               last_bindings);
-                auto position = integer(link, 4);
+                auto position = integer(link, basis_position);
                 if (position < 1)
                     throw Failure::invalid_data;
                 if (position > 1) {

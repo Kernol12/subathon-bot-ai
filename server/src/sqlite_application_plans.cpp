@@ -376,35 +376,30 @@ class Access final : public PlanReader<Access, Reason> {
                                                         std::uint64_t revision, const Header &h,
                                                         bool v23 = false,
                                                         bool initial_anchor = false) {
-        auto columns = revision_columns;
-        if (v23)
-            columns.append("valuation_format");
+        auto p = plan_projection();
+        const auto e = revision_entries(p, v23);
         const auto rows = execute(
-            {"SELECT " + projection(columns) +
-                 " FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
-             {bytes(ref), encode_plan_revision_uint64(revision)}});
+            p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
+                     {bytes(ref), encode_plan_revision_uint64(revision)}));
         if (rows.isEmpty())
             return std::nullopt;
         if (rows.size() != 1)
             fail(Reason::invalid_stored_data);
         const auto &row = rows.front();
         if (v23) {
-            shape(row, columns.size());
-            if (enumeration(row, revision_columns.size(), 1) == 1) {
+            shape(row, p.size());
+            if (enumeration(row, *e.valuation_format, 1) == 1) {
                 if (!initial_anchor)
                     fail(Reason::invalid_stored_data);
-                key(row, ref, 1);
-                if (!null(row, 2))
+                key(row, e.key, ref, 1);
+                if (!null(row, e.parent_revision) || !override_absent(row, e))
                     fail(Reason::invalid_stored_data);
-                for (qsizetype i = 30; i < 34; ++i)
-                    if (!null(row, i))
-                        fail(Reason::invalid_stored_data);
                 CapturedPlanRevision anchor;
                 anchor.revision = 1;
                 return anchor;
             }
         }
-        auto r = scalar(row, ref, h, columns.size());
+        auto r = scalar(row, e, ref, h, p.size());
         if (r.revision != revision)
             fail(Reason::invalid_stored_data);
         return r;
@@ -415,14 +410,16 @@ class Access final : public PlanReader<Access, Reason> {
         summary(ref, h);
         std::uint64_t previous = 0;
         for (;;) {
-            const auto rows = execute({"SELECT " + projection(revision_columns) +
-                                           " FROM main.subathon_plan_revisions WHERE plan_ref=? "
-                                           "AND revision>? ORDER BY revision LIMIT 64",
-                                       {bytes(ref), encode_plan_revision_uint64(previous)}});
+            auto p = plan_projection();
+            const auto e = revision_entries(p);
+            const auto rows =
+                execute(p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? "
+                                 "AND revision>? ORDER BY revision LIMIT 64",
+                                 {bytes(ref), encode_plan_revision_uint64(previous)}));
             if (rows.isEmpty())
                 break;
             for (const auto &row : rows) {
-                auto r = scalar(row, ref, h);
+                auto r = scalar(row, e, ref, h, p.size());
                 if (previous == std::numeric_limits<std::uint64_t>::max() ||
                     r.revision != previous + 1)
                     fail(Reason::invalid_stored_data);

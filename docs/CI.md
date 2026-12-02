@@ -45,7 +45,9 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   build only read it.
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
   and libsodium archives by SHA-256, Boost 1.83 headers by package version. Qt 6.12
-  is required; Ubuntu's older system Qt is not substituted.
+  is required; Ubuntu's older system Qt is not substituted. SQLite comes with that Qt
+  archive's SQL plugin; the writer requires SQLite 3.43.0 or later (STORAGE-025), and
+  the `storage-025-large-value` check prints the version CI observes.
 - Nothing is cached between runs. Add caching only with a reviewed design, because
   the native recipe seals every SDK file before use.
 - Add a suite to the matching job when its module lands. Add Windows/MSVC, Qt/QML,

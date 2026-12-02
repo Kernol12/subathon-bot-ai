@@ -415,6 +415,24 @@ class Storage025InterruptionTests final : public QObject {
         QVERIFY(seen.has("qualified_sender", d::GuardKind::ref, 4096));
         QVERIFY(seen.has("payload", d::GuardKind::document, 8));
     }
+
+    // W5 (750.17, 750.38; C5): the replacement claim and the bonus apply keep real width <=
+    // accounted + 10,245 B and <= 65,536 B for every guarded statement; the claim's slot
+    // read (sqlite_milestone_interruption.cpp:1457), pinned by its route entry, ran. Red
+    // today: the stub observes nothing.
+    void guardedWidthsWithinBounds() {
+        ClaimStore c;
+        BonusStore b;
+        storage_025::Observed seen;
+        std::optional<Disposition> d;
+        QVERIFY(ok(c.claim(d)));
+        QVERIFY(ok(b.apply(d)));
+        QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+        QCOMPARE(seen.width_violation(), QString());
+        QVERIFY(seen.ran({"FROM subathon_milestone_slot_versions WHERE installation=? AND "
+                          "track=? AND version=? LIMIT 2",
+                          "route", d::GuardKind::ref}));
+    }
 };
 
 QTEST_GUILESS_MAIN(Storage025InterruptionTests)

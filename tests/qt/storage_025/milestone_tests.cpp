@@ -163,6 +163,29 @@ class Storage025MilestoneTests final : public QObject {
         QVERIFY(seen.has("o.result", d::GuardKind::document, 8388608));
         QVERIFY(seen.has("g.edit_ref", d::GuardKind::ref, 4096));
     }
+
+    // W5 (750.17, 750.38; C5): the pending groups read keeps real width <= accounted +
+    // 10,245 B and <= 65,536 B for every guarded statement; the edit occurrence read
+    // (sqlite_milestone_groups.cpp:178) ran. Red today: the stub observes nothing.
+    void guardedWidthsWithinBounds() {
+        mte::File f;
+        const auto earn = mte::single("bonus", {"B", 175}, {{mte::b, MilestoneActionChoice::run}});
+        QVERIFY(f.confirm(earn, f.preview(earn)).result.has_value());
+        Observed seen;
+        QVERIFY(ok(read(*f.db.writer, [](const SqliteWorkSession &s) {
+            (void)SqliteMilestoneGroupStore(s).pending();
+        })));
+        QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
+        QCOMPARE(seen.width_violation(), QString());
+        QVERIFY(seen.ran(
+            {"FROM main.subathon_milestone_edit_occurrences g LEFT JOIN "
+             "main.subathon_milestone_edit_operations o USING(installation_ref,track_ref,edit_ref) "
+             "LEFT JOIN main.subathon_milestone_definition_targets t ON "
+             "(t.installation_ref,t.track_ref,t.definition_revision,t.milestone_ref)=(g."
+             "installation_ref,g.track_ref,g.definition_revision,g.milestone_ref) LEFT JOIN "
+             "main.subathon_milestone_edit_choices c ON c.occurrence_ref=g.occurrence_ref WHERE "
+             "g.occurrence_ref=?"}));
+    }
 };
 
 QTEST_GUILESS_MAIN(Storage025MilestoneTests)

@@ -16,7 +16,7 @@ option(SUBATHON_BUILD_MILESTONE_006_SLICE2 "Build the remaining MILESTONE-006 St
 option(SUBATHON_BUILD_MILESTONE_006_STAGE1 "Build the opt-in MILESTONE-006 Stage 1 fixtures" OFF)
 option(SUBATHON_BUILD_STREAMELEMENTS_001_STAGE1 "Build offline StreamElements adapter acceptance tests" OFF)
 option(SUBATHON_BUILD_STREAMELEMENTS_002_STAGE1 "Build the StreamElements payment identity baseline (intentional red)" OFF)
-option(SUBATHON_BUILD_ACCT_012_STAGE1 "Build the ACCT-012 settlement policy baseline (intentional red)" OFF)
+option(SUBATHON_BUILD_ACCT_012_STAGE1 "Build the ACCT-012 settlement policy suites (PR-I2 suites intentional red)" OFF)
 option(SUBATHON_BUILD_STORAGE_003_STAGE1 "Build the reviewed STORAGE-003 structural baseline" OFF)
 option(SUBATHON_BUILD_API_036_STAGE1 "Build the API-036 acceptance suites" OFF)
 option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer tests (intentional red; with the api-host suite)" OFF)
