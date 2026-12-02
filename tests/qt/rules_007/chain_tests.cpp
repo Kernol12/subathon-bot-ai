@@ -486,6 +486,9 @@ struct ChainCases {
     void c1026ybConflictHoldIsListedAndReleasedOnce();
     void c1026zDecisionsNotOfferedWriteNothing();
     void c1026zbWithheldJobSurvivesRestart();
+    void c1026zcQueuedJobDispatchesOnceAfterRestart();
+    void c1026zdSendingJobIsNotDispatchedAgain();
+    void c1026zeUnavailableDispatchReadIsHeldAndListed();
 };
 } // namespace
 
@@ -830,6 +833,15 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zbWithheldJobSurvivesRestart() {
         guard(&ChainCases::c1026zbWithheldJobSurvivesRestart);
+    }
+    void c1026zcQueuedJobDispatchesOnceAfterRestart() {
+        guard(&ChainCases::c1026zcQueuedJobDispatchesOnceAfterRestart);
+    }
+    void c1026zdSendingJobIsNotDispatchedAgain() {
+        guard(&ChainCases::c1026zdSendingJobIsNotDispatchedAgain);
+    }
+    void c1026zeUnavailableDispatchReadIsHeldAndListed() {
+        guard(&ChainCases::c1026zeUnavailableDispatchReadIsHeldAndListed);
     }
 };
 } // namespace
@@ -1766,6 +1778,77 @@ void ChainCases::c1026zbWithheldJobSurvivesRestart() {
     s.run();
     QCOMPARE(s.actions.dispatched.size(), std::size_t{1});
     QCOMPARE(s.credit("RK"), 60000);
+}
+} // namespace
+
+// [78] (1026.14 Q1026-WD; specification l.144: persisted queued state, no blind replay). Jobs
+// still queued after a restart are dispatched exactly once; claimed (sending) jobs never again.
+namespace {
+// RK's first unit commits (+60000) and its dispatch fails as the row scripts; the failure reaches
+// step()'s caller (I1026-EXC) and the host stops until a restart.
+bool commit_then_fail_dispatch(Scenario &s) {
+    try {
+        (void)s.step();
+    } catch (const std::runtime_error &) {
+        return true;
+    }
+    return false;
+}
+// (b) No marker: the crash falls between the unit's COMMIT and its dispatch, so RK/hello is still
+// queued. After the restart it is dispatched once, and a later restart does not repeat it.
+void ChainCases::c1026zcQueuedJobDispatchesOnceAfterRestart() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("RK", milestones({add("r", 60000), chat("hello")}));
+    s.actions.throw_on_dispatch = true; // before the claim
+    QVERIFY(commit_then_fail_dispatch(s));
+    QVERIFY(s.actions.dispatched.empty() && s.actions.claimed.empty());
+    s.actions.throw_on_dispatch = false;
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(s.actions.dispatched == std::vector<std::string>{"RK/hello"});
+    CHAIN_OK(s.restart());
+    s.run();
+    QCOMPARE(s.actions.dispatched.size(), std::size_t{1});
+    QCOMPARE(s.credit("RK"), 60000);
+}
+// (c) RK queues RK/one then RK/two. RK/one's claim commits and its start fails, so it is sending;
+// RK/two is never reached and stays queued. After the restart only RK/two is dispatched, once;
+// RK/one stays on the delivery owner's recover() path.
+void ChainCases::c1026zdSendingJobIsNotDispatchedAgain() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("RK", milestones({add("r", 60000), chat("one"), chat("two")}));
+    s.actions.claim_then_throw = true;
+    QVERIFY(commit_then_fail_dispatch(s));
+    QVERIFY(s.actions.dispatched.empty() && s.actions.claimed == std::set<std::string>{"RK/one"});
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(s.actions.dispatched == std::vector<std::string>{"RK/two"});
+    QVERIFY((s.actions.claimed == std::set<std::string>{"RK/one", "RK/two"}));
+}
+// (d) The owner cannot answer its recovery read: nothing is dispatched, and review() lists the held
+// dispatch (dispatch_unavailable, no chain, no offers). When the owner answers again, after a
+// restart, RK/hello is dispatched once.
+void ChainCases::c1026zeUnavailableDispatchReadIsHeldAndListed() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("RK", milestones({add("r", 60000), chat("hello")}));
+    s.actions.throw_on_dispatch = true;
+    QVERIFY(commit_then_fail_dispatch(s));
+    s.actions.throw_on_dispatch = false;
+    s.actions.undispatched_unavailable = true;
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(s.actions.dispatched.empty());
+    const auto held = s.review();
+    QVERIFY(std::ranges::any_of(held, [](const HeldItem &h) {
+        return h.reason == HoldReason::dispatch_unavailable && !h.chain && h.offers.empty();
+    }));
+    s.actions.undispatched_unavailable = false;
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(s.actions.dispatched == std::vector<std::string>{"RK/hello"});
 }
 } // namespace
 
