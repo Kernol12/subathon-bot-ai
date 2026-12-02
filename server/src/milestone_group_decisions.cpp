@@ -55,6 +55,12 @@ template <typename Enum> Enum read_enum(const QVariant &value, Enum upper) {
         corrupt();
     return Enum(raw);
 }
+// The entry decoder (C4): typeof first, then the same range.
+template <typename Enum> Enum read_enum(const SqlRow &row, guarded_sql::Scalar e, Enum upper) {
+    if (!stored_type(row, e, "integer"))
+        corrupt();
+    return read_enum(row[e.value], upper);
+}
 
 struct DecisionLane {
     QString groups = "main.subathon_milestone_groups";
@@ -74,11 +80,12 @@ DecisionLane lane(const SqliteWorkSession &session, const QByteArray &key) {
             return {"main.subathon_milestone_edit_occurrences",
                     "main.subathon_milestone_edit_choices",
                     "main.subathon_milestone_edit_refund_decisions", true, interruptions};
+        auto p = bare(1);
+        const auto order = p.scalar("queue_order");
         const auto app = session.execute(
-            {"SELECT queue_order FROM main.subathon_milestone_groups WHERE occurrence_ref=?",
-             {key}});
+            p.select("FROM main.subathon_milestone_groups WHERE occurrence_ref=?", {key}));
         if (const auto *row = unique_row(app))
-            ed::check_application_identity(session, key, integer(row->front()));
+            ed::check_application_identity(session, key, integer(*row, order));
     }
     DecisionLane result;
     result.interruptions = interruptions;
@@ -87,31 +94,32 @@ DecisionLane lane(const SqliteWorkSession &session, const QByteArray &key) {
 
 Disposition disposition(const SqliteWorkSession &session, const QByteArray &occurrence,
                         const DecisionLane &selected) {
+    auto p = bare(3);
+    const auto released_cell = p.scalar("g.released");
+    const auto skipped_cell = p.computed(
+        "(EXISTS(SELECT 1 FROM " + selected.choices +
+        " d WHERE d.occurrence_ref=g.occurrence_ref AND (d.choice=2 OR d.resolution=1)) OR "
+        "EXISTS(SELECT 1 FROM " +
+        selected.refunds +
+        " d WHERE d.occurrence_ref=g.occurrence_ref AND (d.policy=2 OR d.resolution=1)))");
+    const auto held_cell = p.computed(
+        "(EXISTS(SELECT 1 FROM " + selected.choices +
+        " d WHERE d.occurrence_ref=g.occurrence_ref AND d.choice=1 AND " + active +
+        ") OR EXISTS(SELECT 1 FROM " + selected.refunds +
+        " d WHERE d.occurrence_ref=g.occurrence_ref AND d.policy=1 AND " + active + "))");
     const auto rows = session.execute(
-        {"SELECT g.released,"
-         "(EXISTS(SELECT 1 FROM " +
-             selected.choices +
-             " d WHERE d.occurrence_ref=g.occurrence_ref AND (d.choice=2 OR d.resolution=1)) OR "
-             "EXISTS(SELECT 1 FROM " +
-             selected.refunds +
-             " d WHERE d.occurrence_ref=g.occurrence_ref AND (d.policy=2 OR d.resolution=1))),"
-             "(EXISTS(SELECT 1 FROM " +
-             selected.choices + " d WHERE d.occurrence_ref=g.occurrence_ref AND d.choice=1 AND " +
-             active + ") OR EXISTS(SELECT 1 FROM " + selected.refunds +
-             " d WHERE d.occurrence_ref=g.occurrence_ref AND d.policy=1 AND " + active +
-             ")) FROM " + selected.groups + " g WHERE g.occurrence_ref=?",
-         {occurrence}});
+        p.select("FROM " + selected.groups + " g WHERE g.occurrence_ref=?", {occurrence}));
     const auto *row = unique_row(rows);
     if (!row)
         return Disposition::absent_or_released;
-    const auto released = integer((*row)[0]);
+    const auto released = integer(*row, released_cell);
     if (released == 1)
         return Disposition::absent_or_released;
     if (released != 0)
         corrupt();
-    if (integer((*row)[1]) == 1)
+    if (integer((*row)[skipped_cell.value]) == 1)
         return Disposition::skipped;
-    return integer((*row)[2]) == 1 ? Disposition::held : Disposition::ready;
+    return integer((*row)[held_cell.value]) == 1 ? Disposition::held : Disposition::ready;
 }
 
 void end_other_holds(const SqliteWorkSession &session, const DecisionLane &lane,
@@ -135,28 +143,39 @@ struct HoldHistory {
     std::optional<MilestoneSkipProvenance> ended;
 };
 
-QString history_columns() {
-    return "resolution," + ref_column("resolution_actor_ref") + "," + ref_column("resolution_ref") +
-           ",ended_by_skip_kind," + ref_column("ended_by_skip_ref");
+// The five hold-history cells of an acceptance or refund decision (C1 entries).
+struct HistoryEntries {
+    guarded_sql::Scalar resolution;
+    guarded_sql::Ref actor, decision;
+    guarded_sql::Scalar skip_kind;
+    guarded_sql::Ref skip_ref;
+};
+
+HistoryEntries history_entries(guarded_sql::Projection &p) {
+    return {p.scalar("resolution"), ref_entry(p, "resolution_actor_ref"),
+            ref_entry(p, "resolution_ref"), p.scalar("ended_by_skip_kind"),
+            ref_entry(p, "ended_by_skip_ref")};
 }
 
-HoldHistory hold_history(const SqlRow &row, qsizetype start, bool can_hold) {
+// Every presence decision reads the typeof companion, so a withheld non-NULL cell
+// refuses instead of reading as absent (C4; C7, 750.11).
+HoldHistory hold_history(const SqlRow &row, const HistoryEntries &e, bool can_hold) {
     HoldHistory result;
-    if (!row[start].isNull()) {
-        if (!can_hold || !row[start + 3].isNull() || !row[start + 4].isNull())
+    if (!absent(row, e.resolution)) {
+        if (!can_hold || !absent(row, e.skip_kind) || !absent(row, e.skip_ref))
             corrupt();
-        result.resolution = read_enum(row[start], Resolution::skip);
+        result.resolution = read_enum(row, e.resolution, Resolution::skip);
         result.evidence =
-            MilestoneDecisionEvidence{reference(row[start + 1]), reference(row[start + 2])};
-    } else if (!row[start + 1].isNull() || !row[start + 2].isNull()) {
+            MilestoneDecisionEvidence{reference(row, e.actor), reference(row, e.decision)};
+    } else if (!absent(row, e.actor) || !absent(row, e.decision)) {
         corrupt();
     }
-    if (!row[start + 3].isNull()) {
+    if (!absent(row, e.skip_kind)) {
         if (!can_hold)
             corrupt();
-        result.ended = MilestoneSkipProvenance{read_enum(row[start + 3], SkipOrigin::refund_policy),
-                                               reference(row[start + 4])};
-    } else if (!row[start + 4].isNull()) {
+        result.ended = MilestoneSkipProvenance{
+            read_enum(row, e.skip_kind, SkipOrigin::refund_policy), reference(row, e.skip_ref)};
+    } else if (!absent(row, e.skip_ref)) {
         corrupt();
     }
     return result;
@@ -180,14 +199,19 @@ void validate_skip_source(const SqliteWorkSession &session, const DecisionLane &
         corrupt();
 }
 
+// A refund decision row: scores, target, policy and its hold history.
+struct RefundEntries {
+    guarded_sql::Scalar before, after, target, policy;
+    HistoryEntries history;
+};
+
 SqlRows refund_rows(const SqliteWorkSession &session, const QByteArray &occurrence,
-                    const QByteArray &refund, const DecisionLane &lane) {
-    return session.execute(
-        {"SELECT score_before_micro_points,score_after_micro_points,current_target_micro_points,"
-         "policy," +
-             history_columns() + " FROM " + lane.refunds +
-             " WHERE occurrence_ref=? AND refund_ref=?",
-         {occurrence, refund}});
+                    const QByteArray &refund, const DecisionLane &lane, RefundEntries &e) {
+    auto p = bare(9);
+    e = {p.scalar("score_before_micro_points"), p.scalar("score_after_micro_points"),
+         p.scalar("current_target_micro_points"), p.scalar("policy"), history_entries(p)};
+    return session.execute(p.select(
+        "FROM " + lane.refunds + " WHERE occurrence_ref=? AND refund_ref=?", {occurrence, refund}));
 }
 
 } // namespace
@@ -278,29 +302,34 @@ void SqliteMilestoneGroupDecisions::record_acceptance(
             corrupt();
         if (current == Catalog::edits && terminal_partition::selected(session_))
             verify_partitioned_origin(session_, origin);
+        auto p = bare(5);
+        const auto present = p.computed("g.occurrence_ref IS NOT NULL");
+        const auto occurrence = ref_entry(p, "g.occurrence_ref");
+        const auto released = p.scalar("g.released");
+        const auto refunded =
+            p.computed("EXISTS(SELECT 1 FROM main.subathon_milestone_refund_decisions AS d "
+                       "WHERE d.occurrence_ref=g.occurrence_ref)");
+        const auto order = p.scalar("g.queue_order");
         const auto groups = session_.execute(
-            {"SELECT g.occurrence_ref IS NOT NULL," + ref_column("g.occurrence_ref") +
-                 ",g.released,EXISTS(SELECT 1 FROM main.subathon_milestone_refund_decisions AS d "
-                 "WHERE d.occurrence_ref=g.occurrence_ref),g.queue_order "
-                 "FROM main.subathon_app_operations AS o "
-                 "LEFT JOIN main.subathon_milestone_groups AS g "
-                 "ON g.operation_scope=o.operation_scope AND g.operation_ref=o.operation_ref "
-                 "WHERE o.operation_scope=? AND o.operation_ref=?",
-             {blob(origin.operation_scope), blob(origin.operation_ref)}});
+            p.select("FROM main.subathon_app_operations AS o "
+                     "LEFT JOIN main.subathon_milestone_groups AS g "
+                     "ON g.operation_scope=o.operation_scope AND g.operation_ref=o.operation_ref "
+                     "WHERE o.operation_scope=? AND o.operation_ref=?",
+                     {blob(origin.operation_scope), blob(origin.operation_ref)}));
         if (groups.empty() || groups.size() > qsizetype(list_limit))
             invalid();
 
         std::vector<std::string> refs;
         refs.reserve(std::size_t(groups.size()));
         for (const auto &group : groups) {
-            if (integer(group[0]) == 0)
+            if (integer(group[present.value]) == 0)
                 continue; // The originating operation has no groups.
             // Paused acceptance is initial enrollment, before release/refund.
-            if (integer(group[2]) != 0 || integer(group[3]) != 0)
+            if (integer(group, released) != 0 || integer(group[refunded.value]) != 0)
                 invalid();
-            auto key = reference(group[1]);
+            auto key = reference(group, occurrence);
             if (current == Catalog::edits)
-                ed::check_application_identity(session_, blob(key), integer(group[4]));
+                ed::check_application_identity(session_, blob(key), integer(group, order));
             refs.push_back(std::move(key));
         }
         if (!exact_choices(acceptance, Occurrences(refs.begin(), refs.end())))
@@ -327,12 +356,13 @@ void SqliteMilestoneGroupDecisions::observe_refund(const MilestoneRefundObservat
         const auto occurrence = blob(input.occurrence.ref);
         const auto selected = lane(session_, occurrence);
         const auto refund = blob(input.refund_ref);
-        const auto existing = refund_rows(session_, occurrence, refund, selected);
+        RefundEntries e;
+        const auto existing = refund_rows(session_, occurrence, refund, selected, e);
         if (const auto *row = unique_row(existing)) {
-            if (integer((*row)[0]) != input.score_before_micro_points ||
-                integer((*row)[1]) != input.score_after_micro_points ||
-                integer((*row)[2]) != input.current_target_micro_points ||
-                read_enum((*row)[3], Policy::skip) != input.policy)
+            if (integer(*row, e.before) != input.score_before_micro_points ||
+                integer(*row, e.after) != input.score_after_micro_points ||
+                integer(*row, e.target) != input.current_target_micro_points ||
+                read_enum(*row, e.policy, Policy::skip) != input.policy)
                 invalid();
             return;
         }
@@ -409,19 +439,22 @@ SqliteMilestoneGroupDecisions::active_holds(const MilestoneOccurrenceKey &key) c
         if (disposition(session_, occurrence, selected) != Disposition::held)
             return result;
 
-        const auto rows =
-            session_.execute({"SELECT cause," + ref_column("source") +
-                                  " FROM (SELECT 0 AS cause,decision_ref AS source FROM " +
-                                  selected.choices + " WHERE occurrence_ref=? AND choice=1 AND " +
-                                  active + " UNION ALL SELECT 1,refund_ref FROM " +
-                                  selected.refunds + " WHERE occurrence_ref=? AND policy=1 AND " +
-                                  active + ") ORDER BY cause,source LIMIT 4097",
-                              {occurrence, occurrence}});
+        auto p = bare(2);
+        const auto cause = p.computed("cause");
+        const auto source = ref_entry(p, "source");
+        const auto rows = session_.execute(
+            p.select("FROM (SELECT 0 AS cause,decision_ref AS source FROM " + selected.choices +
+                         " WHERE occurrence_ref=? AND choice=1 AND " + active +
+                         " UNION ALL SELECT 1,refund_ref FROM " + selected.refunds +
+                         " WHERE occurrence_ref=? AND policy=1 AND " + active +
+                         ") ORDER BY cause,source LIMIT 4097",
+                     {occurrence, occurrence}));
         if (rows.size() > qsizetype(list_limit))
             throw SqliteBundleStorageFailure(SqliteBundleStorageReason::result_limit);
         result.reserve(std::size_t(rows.size()));
         for (const auto &row : rows)
-            result.push_back({read_enum(row[0], Cause::refund_review), reference(row[1])});
+            result.push_back(
+                {read_enum(row[cause.value], Cause::refund_review), reference(row, source)});
         return result;
     });
 }
@@ -439,19 +472,23 @@ SqliteMilestoneGroupDecisions::acceptance_audit(const MilestoneOccurrenceKey &ke
     return guarded(session_, [&]() -> std::optional<MilestoneAcceptanceAudit> {
         if (lane(session_, blob(key.ref)).edit)
             return std::nullopt; // Edits have no paused-input disposition.
+        auto p = bare(9);
+        const auto mode = p.scalar("mode");
+        const auto choice_cell = p.scalar("choice");
+        const auto actor = ref_entry(p, "actor_ref");
+        const auto decision = ref_entry(p, "decision_ref");
+        const auto history_cells = history_entries(p);
         const auto rows = session_.execute(
-            {"SELECT mode,choice," + ref_column("actor_ref") + "," + ref_column("decision_ref") +
-                 "," + history_columns() +
-                 " FROM main.subathon_milestone_acceptance_decisions WHERE occurrence_ref=?",
-             {blob(key.ref)}});
+            p.select("FROM main.subathon_milestone_acceptance_decisions WHERE occurrence_ref=?",
+                     {blob(key.ref)}));
         const auto *row = unique_row(rows);
         if (!row)
             return std::nullopt;
-        const auto choice = read_enum((*row)[1], Choice::skip);
-        auto history = hold_history(*row, 4, choice == Choice::defer);
-        return MilestoneAcceptanceAudit{read_enum((*row)[0], Mode::silent),
+        const auto choice = read_enum(*row, choice_cell, Choice::skip);
+        auto history = hold_history(*row, history_cells, choice == Choice::defer);
+        return MilestoneAcceptanceAudit{read_enum(*row, mode, Mode::silent),
                                         choice,
-                                        {reference((*row)[2]), reference((*row)[3])},
+                                        {reference(*row, actor), reference(*row, decision)},
                                         history.resolution,
                                         std::move(history.evidence),
                                         std::move(history.ended)};
@@ -464,20 +501,21 @@ SqliteMilestoneGroupDecisions::refund_audit(const MilestoneOccurrenceKey &key,
     return guarded(session_, [&]() -> std::optional<MilestoneRefundAudit> {
         const auto occurrence = blob(key.ref);
         const auto selected = lane(session_, occurrence);
-        const auto rows = refund_rows(session_, occurrence, blob(refund), selected);
+        RefundEntries e;
+        const auto rows = refund_rows(session_, occurrence, blob(refund), selected, e);
         const auto *row = unique_row(rows);
         if (!row)
             return std::nullopt;
-        const auto before = integer((*row)[0]);
-        const auto after = integer((*row)[1]);
-        const auto target = integer((*row)[2]);
+        const auto before = integer(*row, e.before);
+        const auto after = integer(*row, e.after);
+        const auto target = integer(*row, e.target);
         if (before < target || after >= target)
             corrupt();
         // For ordered signed operands this unsigned difference is exact,
         // including INT64_MAX - INT64_MIN.
         const auto deficit = std::uint64_t(target) - std::uint64_t(after);
-        const auto policy = read_enum((*row)[3], Policy::skip);
-        auto history = hold_history(*row, 4, policy == Policy::review);
+        const auto policy = read_enum(*row, e.policy, Policy::skip);
+        auto history = hold_history(*row, e.history, policy == Policy::review);
         validate_skip_source(session_, selected, occurrence, history);
         return MilestoneRefundAudit{policy,
                                     target,

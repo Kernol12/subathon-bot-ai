@@ -586,10 +586,13 @@ MilestoneEditReply reconcile(const SqliteWorkSession &s, const MilestoneEditInte
         (classification.unfinished && !facts.unfinished_grant))
         return {Status::denied, {}};
 
-    const auto rows = s.execute({"SELECT suffix_ordinal," + ref_column("occurrence_ref") +
-                                     " FROM main.subathon_milestone_edit_occurrences WHERE " +
-                                     edit_match + " ORDER BY suffix_ordinal LIMIT 4097",
-                                 edit_args(intent.key)});
+    auto p = bare(2);
+    const auto suffix_cell = p.scalar("suffix_ordinal");
+    const auto occurrence_cell = ref_entry(p, "occurrence_ref");
+    const auto rows =
+        s.execute(p.select("FROM main.subathon_milestone_edit_occurrences WHERE " +
+                               QString(edit_match) + " ORDER BY suffix_ordinal LIMIT 4097",
+                           edit_args(intent.key)));
     if (rows.size() > collection_limit ||
         (completed &&
          completed->members.size() != previous->members.size() + std::size_t(rows.size())) ||
@@ -609,9 +612,9 @@ MilestoneEditReply reconcile(const SqliteWorkSession &s, const MilestoneEditInte
     GroupResultSize result_size;
     for (const auto &row : rows) {
         const auto index = result.achievements.size();
-        if (integer(row[0]) != qint64(index) + 1)
+        if (integer(row, suffix_cell) != qint64(index) + 1)
             corrupt();
-        const auto ref = reference(row[1]);
+        const auto ref = reference(row, occurrence_cell);
         auto selected = occurrence(s, blob(ref), true);
         if (!selected || selected->edit != intent.key ||
             previous->members.size() + index >= next->targets.size() ||
@@ -1188,9 +1191,13 @@ MilestoneStrandedPage stranded_milestone_delivery(const SqliteWorkSession &s,
         }
         if (current != Catalog::edits)
             return page;
-        QString sql = "SELECT " + ref_column("installation_ref") + "," + ref_column("track_ref") +
-                      "," + ref_column("edit_ref") + "," + ref_column("occurrence_ref") +
-                      ",action_ordinal FROM main.subathon_milestone_edit_jobs";
+        auto p = bare(5);
+        const auto installation = ref_entry(p, "installation_ref");
+        const auto track = ref_entry(p, "track_ref");
+        const auto edit = ref_entry(p, "edit_ref");
+        const auto occurrence_cell = ref_entry(p, "occurrence_ref");
+        const auto ordinal = p.scalar("action_ordinal");
+        QString sql = "FROM main.subathon_milestone_edit_jobs";
         QList<QVariant> args;
         if (edit_after) {
             sql += " WHERE (installation_ref,track_ref,edit_ref,occurrence_ref,action_ordinal)"
@@ -1201,11 +1208,12 @@ MilestoneStrandedPage stranded_milestone_delivery(const SqliteWorkSession &s,
         sql +=
             " ORDER BY installation_ref,track_ref,edit_ref,occurrence_ref,action_ordinal LIMIT ?";
         args.append(qint64(limit - examined));
-        const auto rows = s.execute({sql, args});
+        const auto rows = s.execute(p.select(sql, args));
         for (const auto &row : rows) {
-            MilestoneEditJobKey key{{{reference(row[0]), reference(row[1])}, reference(row[2])},
-                                    {reference(row[3])},
-                                    integer(row[4])};
+            MilestoneEditJobKey key{
+                {{reference(row, installation), reference(row, track)}, reference(row, edit)},
+                {reference(row, occurrence_cell)},
+                integer(row, ordinal)};
             if (key.action_ordinal < 1)
                 corrupt();
             const auto selected = select_job(s, key, false);
