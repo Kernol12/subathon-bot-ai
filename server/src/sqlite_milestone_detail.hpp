@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "sqlite_terminal_partition.hpp"
+#include "sqlite_guarded_projection.hpp"
 #include "sqlite_milestone_interruption_schema.hpp"
 #include "sqlite_successor_readers.hpp"
+#include "sqlite_terminal_partition.hpp"
 
 #include <QMetaType>
 #include <string_view>
@@ -47,7 +48,9 @@ template <typename Work> auto guarded(const SqliteWorkSession &session, Work wor
     }
 }
 
-inline bool bounded_ref(std::string_view ref) { return !ref.empty() && ref.size() <= 4096; }
+inline bool bounded_ref(std::string_view ref) {
+    return !ref.empty() && ref.size() <= size_t(guarded_sql::reference_bytes);
+}
 
 inline QByteArray blob(std::string_view ref) {
     if (!bounded_ref(ref))
@@ -56,8 +59,8 @@ inline QByteArray blob(std::string_view ref) {
 }
 
 inline QString ref_column(const QString &column) {
-    return "CASE WHEN typeof(" + column + ")='blob' AND length(" + column +
-           ") BETWEEN 1 AND 4096 THEN " + column + " END";
+    return "CASE WHEN typeof(" + column + ")='blob' AND length(" + column + ") BETWEEN 1 AND " +
+           QString::number(guarded_sql::reference_bytes) + " THEN " + column + " END";
 }
 
 inline QString integer_column(const QString &column) {
@@ -78,6 +81,18 @@ inline qint64 integer(const QVariant &cell) {
     if (cell.isNull() || (type != QMetaType::Int && type != QMetaType::LongLong))
         corrupt();
     return cell.toLongLong();
+}
+
+// STORAGE-025 entry decoders for bare guarded projections (C1). A withheld value is
+// a NULL value cell, which reference() and integer() refuse exactly as they refuse
+// the fetched value main read (invalid_stored_data). Presence reads typeof (C4).
+inline std::string reference(const SqlRow &row, guarded_sql::Ref e) {
+    return reference(row[e.value]);
+}
+inline qint64 integer(const SqlRow &row, guarded_sql::Scalar e) { return integer(row[e.value]); }
+template <guarded_sql::Kind K> bool absent(const SqlRow &row, guarded_sql::Entry<K> e) {
+    const auto &type = row[e.type];
+    return type.metaType().id() == QMetaType::QString && type.toString() == "null";
 }
 
 enum class Catalog { independent, groups, decisions, edits };

@@ -37,8 +37,11 @@ inline qsizetype accounted_utf8_bytes(const SqlStatement &statement) {
 namespace subathon::server::guarded_sql {
 using Kind = detail::GuardKind;
 
-// C2 named sources that have no configured limit field.
+// C2 named sources that have no configured limit field: the id and `bytes` width,
+// and the milestone/financial reference bound (it replaces the 4096 literals in
+// milestone_sql::bounded_ref, milestone_sql::ref_column and delivery_jobs.cpp).
 inline constexpr qsizetype id_bytes = 8;
+inline constexpr qsizetype reference_bytes = 4096;
 
 // One projection entry (C1): its position, the bound its SQL literal carries and the
 // cells it emitted (value, typeof, length). Decoders take the entry, so a decoder of
@@ -56,13 +59,18 @@ using Component = Entry<Kind::component>;
 using Document = Entry<Kind::document>;
 using Scalar = Entry<Kind::scalar>;
 using Computed = Entry<Kind::computed>;
+using Bytes = Entry<Kind::bytes>;
 template <Kind K>
 inline constexpr bool blob_kind = K == Kind::id || K == Kind::ref || K == Kind::value ||
                                   K == Kind::component || K == Kind::document;
 
 // The C3 value cell: a blob-kind entry withholds TEXT and any BLOB over `bound`; a
-// scalar entry withholds TEXT and BLOB. INTEGER, REAL and NULL always pass (750.29).
+// scalar entry withholds TEXT and BLOB; a `bytes` entry withholds only TEXT or BLOB
+// over `bound`. INTEGER, REAL and NULL always pass (750.29).
 inline QString value_sql(const QString &c, Kind kind, qsizetype bound) {
+    if (kind == Kind::bytes) // any fixed-width cell, or TEXT/BLOB within N bytes (C3)
+        return "CASE WHEN typeof(" + c + ") NOT IN('text','blob') OR octet_length(" + c +
+               ")<=" + QString::number(bound) + " THEN " + c + " END";
     if (kind == Kind::scalar)
         return "CASE WHEN typeof(" + c + ") NOT IN('text','blob') THEN " + c + " END";
     return "CASE WHEN typeof(" + c + ")<>'text' AND (typeof(" + c + ")<>'blob' OR length(" + c +
@@ -109,6 +117,10 @@ class Projection {
         return make<Kind::document>(column, bounds_.document);
     }
     Scalar scalar(const QString &column) { return make<Kind::scalar>(column, -1); }
+    // A cell whose decoder takes any storage class as bytes (`toByteArray()`), C1 `bytes`.
+    Bytes bytes(const QString &column, qsizetype width = id_bytes) {
+        return make<Kind::bytes>(column, width);
+    }
     // Bare sites only: main projected `c,typeof(c)`; the typeof cell is an existing one.
     Scalar scalar_with_typeof(const QString &column) {
         Q_ASSERT(layout_ == Layout::bare);

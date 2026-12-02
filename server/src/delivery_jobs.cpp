@@ -2,6 +2,7 @@
 #include <subathon/server/delivery_jobs.hpp>
 
 #include "sqlite_delivery_event_read.hpp"
+#include "sqlite_guarded_projection.hpp"
 
 #include <QMetaType>
 #include <limits>
@@ -66,8 +67,8 @@ constexpr auto key_match = "operation_scope=? AND operation_ref=? AND job_ref=?"
 // Bound the materialized value in SQLite, before the driver allocates a BLOB.
 // An out-of-contract ref projects as NULL and is rejected by the decoder.
 QString ref_column(const QString &column) {
-    return "CASE WHEN typeof(" + column + ")='blob' AND length(" + column +
-           ") BETWEEN 1 AND 4096 THEN " + column + " END";
+    return "CASE WHEN typeof(" + column + ")='blob' AND length(" + column + ") BETWEEN 1 AND " +
+           QString::number(guarded_sql::reference_bytes) + " THEN " + column + " END";
 }
 
 std::int64_t integer(const QVariant &cell) {
