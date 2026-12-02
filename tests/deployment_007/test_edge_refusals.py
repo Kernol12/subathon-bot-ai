@@ -6,15 +6,16 @@ import socket
 import ssl
 import unittest
 
-from edge_harness import (ADDRESS, BEARER, TARGET, Z, EdgeCase, by_name, expected,
+from edge_harness import (ADDRESS, BEARER, TARGET, Z, EdgeCase, by_name, expected, forms,
                           read_response, request)
-from test_edge_logs import forms
 
 AUTH = b'Authorization: ' + BEARER
-REFUSED = (400, True, 0)  # Go parser 400 (ST l.168, AI l.408): status, close, zero dispatch
-# ST l.202-204: the explicit refusal route is static_response 400, close=true, EMPTY body
-# and zero dispatch, so nothing may follow the parsed response (T592-16).
-ROUTE_REFUSED = (400, True, 0, b'')
+# Go parser 400 (ST l.168, AI l.408): status, close, zero dispatch, no CORS (AI l.413 I16).
+REFUSED = (400, True, 0, [])
+# The explicit refusal route (ST l.202-204, see EdgeCase.route_refusal): 400, close, zero
+# dispatch, EMPTY body and nothing after it (T592-16/-18), no interim 1xx, the fixed
+# `Cache-Control: no-store`, no CORS field and no echoed target or credential.
+ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [])
 
 
 def fixed(response):
@@ -88,8 +89,8 @@ class Framing(EdgeCase):
 
     def test_f05_unsupported_coding(self):  # ST l.205 Go may emit fixed 501; AI l.408
         data = request(AUTH, b'Transfer-Encoding: gzip, chunked', method=b'POST', body=b'0\r\n\r\n')
-        status, closed, count = self.refusal(data)
-        self.assertEqual((status in (400, 501), closed, count), (True, True, 0))
+        status, closed, count, access = self.refusal(data)
+        self.assertEqual((status in (400, 501), closed, count, access), (True, True, 0, []))
 
     def test_f06_hop_fields_even_empty(self):  # ST l.173, l.199-204
         for name, value in ((b'Upgrade', b'websocket'), (b'Trailer', b'X-Late'), (b'TE', b'trailers'),
@@ -109,10 +110,8 @@ class Framing(EdgeCase):
         for line in (b'Expect:', b'Expect: 100-continue'):
             with self.subTest(field=line):
                 self.edge.observer.reset()
-                response = self.edge.send(request(AUTH, line))
-                self.assertEqual((response.status, response.closed, response.interim,
-                                  len(self.edge.observer.dispatches()), response.trailing),
-                                 (400, True, [], 0, b''))
+                # The route tuple includes the interim list: no `100 Continue` (l.173).
+                self.assertEqual(self.route_refusal(request(AUTH, line)), ROUTE_REFUSED)
 
     def test_f09_http_3_0_request_line(self):  # ST l.205-209, l.595: Go 505/close, no echo
         response = self.edge.send(request(AUTH, version=b'HTTP/3.0'))
@@ -140,6 +139,7 @@ class Framing(EdgeCase):
         with socket.create_connection((ADDRESS, self.edge.port), timeout=5) as peer:
             peer.sendall(request(AUTH))
             response = read_response(peer)
+        self.edge.responses.append(response)  # also under the I16 CORS check in tearDown
         self.assertEqual((len(self.edge.observer.dispatches()), b'location' in response.raw.lower()),
                          (0, False))
 

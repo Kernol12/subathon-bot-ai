@@ -8,11 +8,12 @@ import ssl
 import time
 import unittest
 
-from edge_harness import ADDRESS, BEARER, TARGET, EdgeCase, expected, request, tcp_sockets
+from edge_harness import ADDRESS, BEARER, TARGET, EdgeCase, cors, expected, request, tcp_sockets
 
 AUTH = b'Authorization: ' + BEARER
-REFUSED = (400, True, 0)  # Go parser 400: status, close, zero dispatch
-ROUTE_REFUSED = (400, True, 0, b'')  # ST l.202-204: refusal route, EMPTY body (T592-16)
+REFUSED = (400, True, 0, [])  # Go parser 400: status, close, zero dispatch, no CORS (AI l.413)
+# ST l.202-204 refusal route (EdgeCase.route_refusal): empty body, no 1xx, no-store, no CORS, no echo.
+ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [])
 
 
 def pad(total):
@@ -26,15 +27,17 @@ def with_host(host, *fields):
 
 class Budgets(EdgeCase):
     def refused(self, data, **kwargs):
-        """(2xx?, closed, dispatches): an oversize refusal is (False, True, 0)."""
+        """(2xx?, closed, dispatches, Access-Control-* names): an oversize refusal is
+        (False, True, 0, []). The status is any non-2xx (ST l.251 "parser refusal/close");
+        no CORS permission on parser-limit paths (AI l.413 I16)."""
         response = self.edge.send(data, **kwargs)
         success = response.status is not None and 200 <= response.status < 300
-        return success, response.closed, len(self.edge.observer.dispatches())
+        return success, response.closed, len(self.edge.observer.dispatches()), cors(response)
 
     def test_b1_head_over_40960_whole(self):  # ST l.251, l.598; AI l.406 (I09), l.421 (I24)
         data = pad(40961)
         self.assertEqual(len(data), 40961)
-        self.assertEqual(self.refused(data), (False, True, 0))
+        self.assertEqual(self.refused(data), (False, True, 0, []))
 
     def test_b2_head_over_40960_split_or_many_fields(self):  # AI l.438-439; ST l.251
         many = request(AUTH, *(b'X-F%04d: aaaaaaaaaa' % i for i in range(2000)))
@@ -42,7 +45,7 @@ class Budgets(EdgeCase):
         for name, data, pieces in (('bytewise', pad(40961), 40961), ('fields', many, 1)):
             with self.subTest(head=name):
                 self.edge.observer.reset()
-                self.assertEqual(self.refused(data, pieces=pieces), (False, True, 0))
+                self.assertEqual(self.refused(data, pieces=pieces), (False, True, 0, []))
 
     def test_b3_head_30000_control(self):  # ST l.251: kept clear of the 32768 bound
         value = b'a' * (30000 - 149 - 9)  # P1 is 149 bytes; `X-Pad: ` + CRLF adds 9
@@ -54,14 +57,14 @@ class Budgets(EdgeCase):
         response = self.edge.send(data)
         success = response.status is not None and 200 <= response.status < 300
         complete = sum(len(d.body) == 4097 for d in self.edge.observer.dispatches())
-        self.assertEqual((success, complete), (False, 0))
+        self.assertEqual((success, complete, cors(response)), (False, 0, []))  # AI l.413 I16
 
     def test_b5_large_chunked_body(self):  # ST l.169, l.253-254; G11: read_timeout 15 s + 2
         body = (b'4000\r\n' + b'a' * 0x4000 + b'\r\n') * 64 + b'0\r\n\r\n'
         start = time.monotonic()
         data = request(AUTH, b'Transfer-Encoding: chunked', method=b'POST', body=body)
-        success, _, count = self.refused(data)
-        self.assertEqual((success, count, time.monotonic() - start <= 17), (False, 0, True))
+        success, _, count, access = self.refused(data)
+        self.assertEqual((success, count, time.monotonic() - start <= 17, access), (False, 0, True, []))
 
     def test_b6_trickled_head(self):  # ST l.254 read_header_timeout 10 s; G11: + 2 s
         closed_at = None

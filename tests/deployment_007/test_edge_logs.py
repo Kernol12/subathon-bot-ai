@@ -4,15 +4,14 @@ and every file under its disposable work tree is scanned for synthetic canaries 
 percent-encoded and base64 form (advisor 592.1 Q9, 592.3 point 3). Output need not be
 empty. ST = session-transport-v1 R2, AI = account-ingress v1 r2."""
 import base64
-import re
 import shutil
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from urllib.parse import unquote_to_bytes
 
-from edge_harness import BEARER, Edge, EdgeCase, by_name, expected, read_response, request
+from edge_harness import (BEARER, Edge, EdgeCase, by_name, expected, forms, read_response,
+                          request, token)  # noqa: F401 (token, forms: the scanner under S1)
 
 SINK_LIMIT = 8 << 20  # bounded observation: a larger sink is a failure (AI l.447)
 NAMES = (b'cookie', b'auth', b'expect', b'path', b'query', b'header', b'body', b'forwarded')
@@ -63,22 +62,6 @@ def canary_dispatch(c, target=None):
 
 def dispatched(edge):
     return [(d.method, d.target, by_name(d.fields), d.body) for d in edge.observer.dispatches()]
-
-
-def token(canary):
-    return re.compile(rb'(?<![A-Za-z0-9_-])' + re.escape(canary) + rb'(?![A-Za-z0-9_-])')
-
-
-def forms(blob, canary):
-    """Forms of `canary` in `blob`: raw and percent-decoded as whole tokens; base64 by the
-    alignment-stable inner part for each of the three byte alignments."""
-    found = [name for name, text in (('raw', blob), ('percent', unquote_to_bytes(blob)))
-             if token(canary).search(text)]
-    for k in range(3):
-        inner = canary[k:]
-        if base64.b64encode(inner[:len(inner) // 3 * 3]) in blob:
-            found.append(f'base64-{k}')
-    return found
 
 
 def sink(edge):

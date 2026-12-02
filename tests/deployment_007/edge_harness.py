@@ -7,9 +7,11 @@ stderr), one observer and one Caddy process. The observer records every request 
 and body Caddy forwards, byte-exact, so rows assert what the edge returns to the client
 and what it dispatches. All data is synthetic; nothing here prints request bytes.
 """
+import base64
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import ssl
@@ -19,6 +21,7 @@ import tempfile
 import threading
 import time
 import unittest
+from urllib.parse import unquote_to_bytes
 
 CADDY_SHA256 = '4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6'  # 2.10.2
 CONFIG = Path(__file__).resolve().parents[2] / 'deploy' / 'caddy' / 'Caddyfile'
@@ -70,15 +73,30 @@ class Dispatch:
         self.fields, self.body, self.peer = fields, body, peer
 
 
-def _read_until(sock, buffer, marker, limit):
-    while marker not in buffer:
-        if len(buffer) > limit:
-            return None
-        chunk = sock.recv(65536)
-        if not chunk:
-            return None
-        buffer += chunk
-    return buffer
+def token(canary):
+    return re.compile(rb'(?<![A-Za-z0-9_-])' + re.escape(canary) + rb'(?![A-Za-z0-9_-])')
+
+
+def forms(blob, canary):
+    """Forms of `canary` in `blob`: raw and percent-decoded as whole tokens; base64 by the
+    alignment-stable inner part for each of the three byte alignments (592.3 point 3)."""
+    found = [name for name, text in (('raw', blob), ('percent', unquote_to_bytes(blob)))
+             if token(canary).search(text)]
+    for k in range(3):
+        inner = canary[k:]
+        if base64.b64encode(inner[:len(inner) // 3 * 3]) in blob:
+            found.append(f'base64-{k}')
+    return found
+
+
+def cors(response):
+    """Every Access-Control-* field name in a response, as whole lowercase names."""
+    return sorted(name for name in by_name(response.fields) if name.startswith(b'access-control-'))
+
+
+def _fields(lines):
+    """(name, value) per field line; a line without a colon stays visible as (line, None)."""
+    return [(p[0], p[1].strip(b' \t') if len(p) == 2 else None) for p in (r.split(b':', 1) for r in lines)]
 
 
 class Observer:
@@ -89,6 +107,7 @@ class Observer:
         self.port = self.listener.getsockname()[1]
         self.lock = threading.Lock()
         self.records = []
+        self.pending = {}  # per connection: received bytes that have not formed a head yet
         self.connections = 0  # accepted backend connections since the last reset
         self.complete = 0  # requests received in full (head and body) since the last reset
         self.hold = False  # True: answer nothing until `release`, then reset the connection
@@ -99,6 +118,7 @@ class Observer:
     def reset(self):
         with self.lock:
             self.records = []
+            self.pending = {}
             self.connections = 0
             self.complete = 0
 
@@ -113,9 +133,12 @@ class Observer:
         return False
 
     def dispatches(self, settle=0.3):
+        """Recorded requests, plus one empty marker per connection holding bytes that never
+        formed a head (partial, bare-LF or oversized): any bytes arriving count as dispatch."""
         time.sleep(settle)
         with self.lock:
-            return list(self.records)
+            return list(self.records) + [Dispatch(None, None, None, [], b'')
+                                         for data in self.pending.values() if data]
 
     def close(self):
         self.closing = True
@@ -132,37 +155,47 @@ class Observer:
             threading.Thread(target=self._serve, args=(peer,), daemon=True).start()
 
     def _serve(self, peer):
-        buffer = b''
-        address = peer.getpeername()
+        key, address, buffer = object(), peer.getpeername(), b''
+
+        def fill(done, limit, head=False):
+            nonlocal buffer
+            while not done():
+                chunk = peer.recv(65536) if len(buffer) <= limit else b''
+                if not chunk:
+                    return False
+                buffer += chunk
+                if head:
+                    with self.lock:
+                        self.pending[key] = buffer
+            return True
+
         with peer:
             peer.settimeout(20)
             try:
                 while True:
-                    buffer = _read_until(peer, buffer, b'\r\n\r\n', HEAD_LIMIT)
-                    if buffer is None:
+                    if not fill(lambda: b'\r\n\r\n' in buffer, HEAD_LIMIT, head=True):
                         return
                     head, buffer = buffer.split(b'\r\n\r\n', 1)
                     line, *raw_fields = head.split(b'\r\n')
-                    method, target, version = line.split(b' ', 2)
-                    fields = [tuple(part.strip(b' \t') if i else part for i, part in
-                                    enumerate(raw.split(b':', 1))) for raw in raw_fields]
+                    method, target, version = (line.split(b' ', 2) + [None, None])[:3]
+                    fields = _fields(raw_fields)
                     record = Dispatch(method, target, version, fields, b'', address)
                     with self.lock:
                         self.records.append(record)
+                        self.pending[key] = b''
                     names = by_name(fields)
-                    if b'chunked' in b','.join(names.get(b'transfer-encoding', [])).lower():
-                        buffer = _read_until(peer, buffer, b'0\r\n\r\n', BODY_LIMIT)
-                        if buffer is None:
+                    coding = b','.join(v or b'' for v in names.get(b'transfer-encoding', []))
+                    if b'chunked' in coding.lower():
+                        if not fill(lambda: b'0\r\n\r\n' in buffer, BODY_LIMIT):
                             return
                         record.body, buffer = buffer.split(b'0\r\n\r\n', 1)
                     else:
                         length = int(names.get(b'content-length', [b'0'])[0])
-                        while len(buffer) < length:
-                            chunk = peer.recv(65536)
-                            if not chunk:
-                                return
-                            buffer += chunk
+                        if not fill(lambda: len(buffer) >= length, BODY_LIMIT):
+                            return
                         record.body, buffer = buffer[:length], buffer[length:]
+                    with self.lock:
+                        self.pending[key] = buffer
                     with self.lock:
                         self.complete += 1
                     if self.hold:  # S5: keep the edge mid-request, then reset (RST) the peer
@@ -171,7 +204,7 @@ class Observer:
                         return
                     peer.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n'
                                  b'Content-Length: 4\r\n\r\ndiag')
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError):
                 return
 
 
@@ -184,7 +217,7 @@ class Response:
 def _parse_head(head):
     line, *rows = head.split(b'\r\n')
     status = int(line.split(b' ')[1])
-    return status, [tuple(part.strip() for part in row.split(b':', 1)) for row in rows]
+    return status, _fields(rows)
 
 
 class Edge:
@@ -204,6 +237,7 @@ class Edge:
         self.work = Path(tempfile.mkdtemp(prefix='deployment007-'))
         self.work.chmod(0o700)
         self.caddy = None
+        self.responses = []
         self.observer = Observer()
         try:
             self._pki()
@@ -279,7 +313,9 @@ class Edge:
                     time.sleep(delay)
             except (ssl.SSLError, OSError):
                 pass  # the edge may answer and close before all octets are sent
-            return read_response(peer)
+            response = read_response(peer)
+            self.responses.append(response)  # checked for CORS fields after each row
+            return response
 
     def listening_ports(self):
         """TCP ports the Caddy process listens on."""
@@ -393,6 +429,12 @@ class EdgeCase(unittest.TestCase):
 
     def setUp(self):
         self.edge.observer.reset()
+        self.edge.responses = []
+
+    def tearDown(self):
+        # AI l.413 (I16): no access-control permission on ANY path, so every response a
+        # row received through Edge.send is checked, whatever the row itself compares.
+        self.assertEqual([(i, cors(r)) for i, r in enumerate(self.edge.responses) if cors(r)], [])
 
     def forward(self, data, **kwargs):
         """Send, then return (status, [by_name(fields) of each dispatch]) for whole comparison."""
@@ -400,13 +442,18 @@ class EdgeCase(unittest.TestCase):
         return response.status, [by_name(d.fields) for d in self.edge.observer.dispatches()]
 
     def refusal(self, data, **kwargs):
-        """Send, then return (status, closed, dispatch count)."""
+        """Send, then return (status, closed, dispatch count, Access-Control-* names).
+        AI l.413 (I16): no access-control permission on ANY path, parser errors included."""
         response = self.edge.send(data, **kwargs)
-        return response.status, response.closed, len(self.edge.observer.dispatches())
+        return response.status, response.closed, len(self.edge.observer.dispatches()), cors(response)
 
     def route_refusal(self, data, **kwargs):
-        """refusal() plus every byte after the parsed response: the explicit Caddy refusal
-        route has an empty body (ST l.204), so a refused route row expects b''."""
+        """The explicit refusal route (ST l.202-204): "static_response … close=true, empty
+        body and fixed no-store headers; no request placeholder in responses". Returns
+        (status, closed, dispatches, body and trailing bytes, interim 1xx, Cache-Control
+        values, Access-Control-* names, echoed request target or credential)."""
         response = self.edge.send(data, **kwargs)
+        echoed = [value for value in (data.split(b' ', 2)[1], Z) if forms(response.raw, value)]
         return (response.status, response.closed, len(self.edge.observer.dispatches()),
-                response.trailing)
+                response.body + response.trailing, response.interim,
+                by_name(response.fields).get(b'cache-control'), cors(response), echoed)
