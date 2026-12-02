@@ -451,6 +451,8 @@ struct ChainCases {
     void c36BoundedInternalReceiptIdentity();
     void c63OperationScopeAndKeysFollowTheContract();
     void a776StartRecoversTerminalChainAndClearedMarker();
+    void c36bInternalReceiptHasOneAttemptAndStaysRefused();
+    void c776a1PortThatEndsStartupSessionIsUnavailable();
 };
 } // namespace
 
@@ -704,6 +706,12 @@ class RulesChainState : public QObject, ChainCases {
     void a776StartRecoversTerminalChainAndClearedMarker() {
         guard(&ChainCases::a776StartRecoversTerminalChainAndClearedMarker);
     }
+    void c36bInternalReceiptHasOneAttemptAndStaysRefused() {
+        guard(&ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused);
+    }
+    void c776a1PortThatEndsStartupSessionIsUnavailable() {
+        guard(&ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable);
+    }
 };
 } // namespace
 
@@ -779,6 +787,101 @@ void ChainCases::a776StartRecoversTerminalChainAndClearedMarker() {
     QVERIFY(s.run().empty());               // no runnable work
     s.host.reset();
     QVERIFY(counts() == before);
+}
+} // namespace
+
+// I776A-1 / I776A-6 (§3.3): every internal receipt the chain writes, for child events
+// (rule-chain.event) and for the release unit (rule-chain.release), has exactly one attempt,
+// ordinal 1 and disposition 0, from the internal write path. The public intake still refuses
+// such an identity (invalid_identity, as c21e on a seeded receipt) and appends no attempt.
+namespace {
+void ChainCases::c36bInternalReceiptHasOneAttemptAndStaysRefused() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::released);
+    s.run();
+    const auto r = s.rows("R");
+    std::vector<core::ReceiptId> receipts; // E1, E1's child and X1, then the release unit
+    for (const auto &e : r.events)
+        if (e.event.ordinal > 0)
+            receipts.push_back(e.receipt);
+    for (const auto &u : r.units)
+        if (u.purpose == UnitPurpose::released_occurrences)
+            receipts.push_back(u.receipt);
+    QCOMPARE(receipts.size(), std::size_t{4});
+    const auto attempts = [&s](core::ReceiptId id, const char *filter) {
+        return s.scalar(QString("SELECT count(*) FROM subathon_receipt_attempts WHERE "
+                                "receipt_id=?%1")
+                            .arg(filter),
+                        {encode_receipt_uint64(id.value)});
+    };
+    for (const auto id : receipts) {
+        QCOMPARE(stored_identity(s, id).origin.provider, std::string(reserved));
+        QCOMPARE(attempts(id, ""), qint64(1));
+        QCOMPARE(attempts(id, " AND ordinal=1 AND disposition=0"), qint64(1));
+    }
+    auto input = Scenario::receipt("Z", reserved);
+    input.identity = stored_identity(s, receipts.front());
+    std::optional<SqliteReceiptInputError> refused;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            SqliteReceiptRepository repository(ctx);
+            try {
+                (void)ReceiptIntake(repository).ingest(input);
+            } catch (const SqliteReceiptInputFailure &failure) {
+                refused = failure.error();
+            }
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+    QCOMPARE(attempts(receipts.front(), ""), qint64(1));
+}
+
+// C776A-1 and [66]: the arrival port only reads on the host's session and never ends it. This
+// port commits that session on every call. If start() consults it, start() fails closed with
+// `unavailable`; it may also not consult it at all. The honest port then starts the same store,
+// a pending intake included, with `none`.
+class CommittingArrivals final : public ArrivalPort {
+  public:
+    explicit CommittingArrivals(ArrivalPort &inner) : inner_(inner) {}
+    int calls = 0;
+    std::vector<Arrival> pending(const SqliteWorkSession &s) override {
+        end(s);
+        return inner_.pending(s);
+    }
+    Resolved resolve(const SqliteWorkSession &s, core::ReceiptId id) override {
+        end(s);
+        return inner_.resolve(s, id);
+    }
+    std::optional<RootCapture> in_force(const SqliteWorkSession &s) override {
+        end(s);
+        return inner_.in_force(s);
+    }
+
+  private:
+    ArrivalPort &inner_;
+    void end(const SqliteWorkSession &s) {
+        ++calls;
+        s.commit();
+    }
+};
+void ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    s.host.reset();
+    CommittingArrivals port(s.arrivals);
+    {
+        RuleChainHost host(*s.writer, "I", HostPorts{port, s.actions, s.milestones}, s.limits);
+        const auto started = host.start();
+        QVERIFY2(port.calls == 0 || started == ChainRefusal::unavailable, name(started));
+    }
+    CHAIN_OK(s.restart());
 }
 } // namespace
 
