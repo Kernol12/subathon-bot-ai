@@ -20,7 +20,7 @@ STOCK_505 = b'505 HTTP Version Not Supported: unsupported protocol version'
 # dispatch, EMPTY body and nothing after it (T592-16/-18), no interim 1xx, the fixed
 # `Cache-Control: no-store`, no CORS field, no echoed target or credential, and no
 # response field carrying the row's own distinctive input or request version (T592-21).
-ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [], [])
+ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [], [], True)
 
 
 def fixed(response):

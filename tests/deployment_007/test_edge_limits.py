@@ -15,7 +15,7 @@ AUTH = b'Authorization: ' + BEARER
 # (V592-11) and no byte after a framed body (V592-10); see EdgeCase.refusal.
 REFUSED = (400, True, 0, [], True, b'')
 # ST l.202-204 refusal route (EdgeCase.route_refusal): empty body, no 1xx, no-store, no CORS, no echo.
-ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [], [])
+ROUTE_REFUSED = (400, True, 0, b'', [], [b'no-store'], [], [], [], True)
 
 
 def pad(total):

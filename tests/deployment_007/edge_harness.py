@@ -498,7 +498,8 @@ class EdgeCase(unittest.TestCase):
         body and fixed no-store headers; no request placeholder in responses". Returns
         (status, closed, dispatches, body and trailing bytes, interim 1xx, Cache-Control
         values, Access-Control-* names, echoed request target or credential, response
-        fields echoing this row's own `inputs` or its request version; T592-21)."""
+        fields echoing this row's own `inputs` or its request version, T592-21; whole declared
+        body received, so a declared length cut by reset or EOF fails, R592-7-1)."""
         response = self.edge.send(data, **kwargs)
         echoed = [value for value in (data.split(b' ', 2)[1], Z) if forms(response.raw, value)]
         own = (*inputs, data.split(b'\r\n', 1)[0].split(b'\n', 1)[0].rsplit(b' ', 1)[-1])
@@ -510,4 +511,5 @@ class EdgeCase(unittest.TestCase):
                   (item.lower() in name.lower() and name.lower() != b'content-length')]
         return (response.status, response.closed, len(self.edge.observer.dispatches()),
                 response.body + response.trailing, response.interim,
-                by_name(response.fields).get(b'cache-control'), cors(response), echoed, fields)
+                by_name(response.fields).get(b'cache-control'), cors(response), echoed, fields,
+                complete(response))
