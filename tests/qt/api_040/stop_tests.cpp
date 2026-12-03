@@ -878,24 +878,49 @@ class Api040StopTests final : public QObject {
             const auto trip = std::make_shared<Tripwire>();
             if (entry)
                 use_tripwire(r, trip);
-            auto [p, ref] = ordered(r);
-            struct Disarm { // the action borrows this frame
+            // entry (advisor 1020.31): P's IO wake records the consumed stop fences each time
+            // the host wakes P's IO owner, so a Close started before the fence shows. Static:
+            // it outlives every post of this process's host; `rig` gates it to this frame.
+            struct WakeProbe {
+                std::atomic<ORig *> rig{nullptr};
+                std::atomic<unsigned> posts{0}, before_fence{0};
+                static void post(void *c) noexcept {
+                    auto &w = *static_cast<WakeProbe *>(c);
+                    if (auto *rig = w.rig.load()) {
+                        ++w.posts;
+                        if (rig->instance->inspect().stop_fences == 0)
+                            ++w.before_fence;
+                    }
+                }
+            };
+            static WakeProbe probe;
+            r.start();
+            auto p = r.peer();
+            success(r.transport->on_io([&] {
+                return r.transport->ingress->mark_ordered(
+                    p, entry ? host::OrderedWake{&probe, &WakeProbe::post} : r.wake_binding());
+            }),
+                    "Mark P");
+            auto ref = r.ref_of(p);
+            r.elapsed->now = t;
+            struct Disarm { // the action and the probe borrow this frame
                 Tripwire &t;
-                ~Disarm() { t.armed = false; }
+                ~Disarm() {
+                    t.armed = false;
+                    probe.rig = nullptr;
+                }
             } disarm{*trip};
             r.transport->hold_network = true;
-            // entry (V1020I-8): IO steps inside C1's cancellation event, which the host emits
-            // on Qt right after the entry section and before any later turn can consume the
-            // fence, so the early stop latch is observed without the fence.
+            // entry: IO steps inside C1's cancellation event, IO's first turn after the
+            // fence's wake (V1020I-8, 1020.31).
             std::optional<host::Result<host::OrderedStep>> early;
-            std::size_t fences_at_step = 0;
             if (entry) {
+                probe.rig = &r;
                 trip->at = t;
                 trip->action = [&r] { r.instance->request_stop(); };
                 r.log->set_observer([&](const hooks::Event &e) {
                     if (e.kind != K::command_cancelled || early)
                         return;
-                    fences_at_step = r.log->count(K::stop_consumed);
                     early = r.transport->on_io(
                         [&] { return r.transport->ingress->ordered_step(p, r.native); });
                 });
@@ -910,11 +935,21 @@ class Api040StopTests final : public QObject {
                 require(std::holds_alternative<host::Admitted>(r.submit(p, "1")),
                         "Before the stop fence: ordered try_submit admitted");
             }
-            if (entry)
-                require(fences_at_step == 0 && std::holds_alternative<host::OrderedStep>(*early),
-                        "IO stepped before the stop fence was consumed");
             require(QTest::qWaitFor([&] { return r.log->count(K::stop_consumed) == 1; }, wait_ms),
                     "Stop fence");
+            if (entry) {
+                // The fence comes first: admission closes and the fence increments, then
+                // queued commands are cancelled (api-host-lifecycle-v1.md l.237-239;
+                // corrections §1.8 l.236-237).
+                require(r.log->position(K::stop_consumed) < r.log->position(K::command_cancelled),
+                        "Order: stop_consumed before C1's command_cancelled");
+                // No Close starts before the fence: IO is woken for P only after it (§1.8
+                // l.239-241, "on its first turn after the wake at the fence").
+                require(probe.posts > 0 && probe.before_fence == 0,
+                        "No Close before the fence: every IO wake of P follows it");
+                require(std::holds_alternative<host::OrderedStep>(*early),
+                        "IO stepped at C1's cancellation");
+            }
             const auto s = entry ? std::get<host::OrderedStep>(*early) : r.step(p);
             require(s.kind == Kind::close && s.cause == host::LatchCause::stop,
                     "The fence latches stop, not missed");
