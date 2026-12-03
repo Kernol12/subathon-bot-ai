@@ -42,35 +42,33 @@
     },
     {
       "name": "libssl-dev",
-      "version": "3.0.13-0ubuntu3.16",
+      "version": "3.0.13-0ubuntu3.18",
       "architecture": "amd64",
-      "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl-dev_3.0.13-0ubuntu3.16_amd64.deb",
-      "bytes": 2408684,
-      "sha256": "2b4734df0475e305ac03abb0a2cc5659651ed37ef02d967a1c4033a154cf714b",
+      "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl-dev_3.0.13-0ubuntu3.18_amd64.deb",
+      "bytes": 2409628,
+      "sha256": "a45c99ce55d665a421ad64762bd9d764c6036e0c88fe8355108522497989e74e",
       "copyright_path": "/usr/share/doc/libssl-dev/copyright",
       "copyright_sha256": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35",
       "copyright_link": "../libssl3t64/copyright",
       "copyright_resolved_path": "/usr/share/doc/libssl3t64/copyright",
-      "depends": "libssl3t64 (= 3.0.13-0ubuntu3.16)",
+      "depends": "libssl3t64 (= 3.0.13-0ubuntu3.18)",
       "ubuntu_suites": [
-        "noble-updates",
         "noble-security"
       ]
     },
     {
       "name": "libssl3t64",
-      "version": "3.0.13-0ubuntu3.16",
+      "version": "3.0.13-0ubuntu3.18",
       "architecture": "amd64",
-      "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.16_amd64.deb",
-      "bytes": 1945300,
-      "sha256": "219f43b1cd836a4da550938db5fda93160d269d39a4edcf1f1ce698a470db797",
+      "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.18_amd64.deb",
+      "bytes": 1944668,
+      "sha256": "c2c941886904b537c1ce781eb0f6a4ff212c57daa699a1c721863693422049b9",
       "copyright_path": "/usr/share/doc/libssl3t64/copyright",
       "copyright_sha256": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35",
       "copyright_link": null,
       "copyright_resolved_path": "/usr/share/doc/libssl3t64/copyright",
       "depends": "libc6 (>= 2.38)",
       "ubuntu_suites": [
-        "noble-updates",
         "noble-security"
       ]
     },
