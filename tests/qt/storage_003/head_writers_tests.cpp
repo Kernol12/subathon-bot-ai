@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #949 tests stage T1 (advisor 949.1, 949.2): criterion H1, the refund timer resolution
-// (server/src/sqlite_financial_refunds.cpp:1527-1645, head write at :1636), through both
+// (server/src/sqlite_financial_refunds.cpp:1549-1693, head write at :1666), through both
 // callers, and its replay fence. Examples: build/evidence/949/tests-t1/examples-<commit>.md, the
 // copy frozen for each reviewed commit (author working copy: build/949/examples.md).
 //
@@ -23,7 +23,11 @@
 // H2-d23 and H2-d25 are intended red on main (COMMIT sql_failure); H2-c1 and H2-c2 are controls.
 // Scope source S6, PR #1003 body: "The financial stage (`sqlite_financial_refunds.cpp:1405` and
 // the timer resolution at `:1556`) stays with #949." No H2-b: the acceptance's head statement
-// (sqlite_application_bundle_access.cpp:1919) has the same text H1-b already pins.
+// (sqlite_application_bundle_access.cpp:1920) has the same text H1-b already pins.
+//
+// IN-a, IN-b and IN-c (R949I-1, advisor 949.4): intended red until the typed-installation check;
+// a consistent rewrite of the slot and root installation to Z refuses the H1 replay, the fresh H1
+// and the fresh H2 (#834 correction 03).
 //
 // Correction T1-1: examples rows H1-b1/b2 ("pre-fix control") are one durable row here. The
 // pre-fix behaviour of both callers is the recorded red of H1-a1/a2; H1-b pins the schema
@@ -137,11 +141,11 @@ class Storage003HeadWritersTests final : public QObject {
         const auto before = head_of(*store).token;
         SqliteWriter writer;
         require(writer.open(store->path(), finance::limits()) == StorageError::none,
-                "FN: open the slotted store");
+                "FN/IN-a: open the slotted store");
         const auto o = attempt(writer, [&](const auto &s) { return family_.resolve_live(s); });
         s3::shutdown_writer(writer);
         require(o.result.transaction == TransactionOutcome::committed,
-                "FN precondition: H1-a2 commits" + describe(o));
+                "FN/IN-a precondition: H1-a2 commits" + describe(o));
         const auto after = head_of(*store).token;
         return {std::move(store), before, after};
     }
@@ -350,7 +354,7 @@ class Storage003HeadWritersTests final : public QObject {
     }
 
     // H1-b (867.1, v22 schema): the writer's own head statement
-    // (sqlite_financial_refunds.cpp:1661) without the slot CAS passes the head trigger but
+    // (sqlite_financial_refunds.cpp:1666) without the slot CAS passes the head trigger but
     // fails the deferred slot FK at COMMIT: sql_failure, nothing changes, the writer is reusable.
     void h1bUnfollowedHeadMoveFailsAtCommit() {
         s3::check([this] {
