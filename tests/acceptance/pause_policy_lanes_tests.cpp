@@ -341,4 +341,66 @@ TEST(PausePolicyLanesAcceptance, HeaderUnnamedEnumValuesRefuse) {
     EXPECT_THROW((void)clear_pause_signal_pending({}, static_cast<PauseSignalLane>(99)),
                  std::invalid_argument);
 }
+
+// Class-closing sweep (advisor 1133.4; build/core-009/t1-refusal-sweep.md). Each
+// assertion drives one call with every other input valid.
+
+// R1133T1-3, pause_policy.hpp:83 ("Throws std::invalid_argument for invalid ... stream
+// delays"); the client lane validates only the client delay (:94).
+TEST(PausePolicyLanesAcceptance, HeaderStreamDelaysRefuseOnStreamLaneOnly) {
+    const auto negative_offline = delays(-1, 30'000);
+    EXPECT_THROW((void)observe_stream_signal({}, negative_offline, {0, StreamStatus::Online}),
+                 std::invalid_argument);
+    EXPECT_NO_THROW(
+        (void)observe_client_signal({}, negative_offline, {0, ClientConnectivity::Connected}));
+    const auto negative_timeout = delays(30'000, 30'000, -1);
+    EXPECT_THROW((void)observe_stream_signal({}, negative_timeout, {0, StreamStatus::Unknown}),
+                 std::invalid_argument);
+    EXPECT_NO_THROW(
+        (void)observe_client_signal({}, negative_timeout, {0, ClientConnectivity::Connected}));
+    // Unknown pending at its timeout, and Unknown pending with the timeout disabled.
+    EXPECT_THROW((void)observe_stream_signal(
+                     {.stream_unknown_pending_ms = 30'000, .stream_unknown_notice = true},
+                     delays(30'000, 30'000, 30'000), {0, StreamStatus::Unknown}),
+                 std::invalid_argument);
+    EXPECT_THROW(
+        (void)observe_stream_signal({.stream_unknown_pending_ms = 1, .stream_unknown_notice = true},
+                                    defaults, {0, StreamStatus::Unknown}),
+        std::invalid_argument);
+}
+
+// R1133T1-4, pause_policy.hpp:83 and :95 ("Validates the whole state shape"), :101 and
+// :106 ("invalid state shape"). P23 holds the StreamOffline-with-own-pending shape. The
+// enabled timeout keeps every delay valid, so only the shape is invalid.
+TEST(PausePolicyLanesAcceptance, HeaderMalformedStateShapesRefuseInEveryNewCall) {
+    const auto config = delays(30'000, 30'000, 30'000);
+    const std::vector<PauseState> malformed{
+        {.reasons = {DesignatedClientDisconnected}, .client_disconnect_pending_ms = 5},
+        {.reasons = {StreamStatusUnknown},
+         .stream_unknown_pending_ms = 5,
+         .stream_unknown_notice = true},
+        {.stream_offline_pending_ms = -1},
+        {.client_disconnect_pending_ms = -1},
+        {.stream_unknown_pending_ms = -1, .stream_unknown_notice = true},
+        {.stream_unknown_pending_ms = 1, .stream_unknown_notice = false}};
+    for (std::size_t index = 0; index < malformed.size(); ++index) {
+        SCOPED_TRACE(testing::Message() << "malformed shape " << index);
+        const auto &state = malformed[index];
+        EXPECT_THROW((void)observe_stream_signal(state, config, {0, StreamStatus::Online}),
+                     std::invalid_argument);
+        EXPECT_THROW((void)observe_client_signal(state, config, {0, ClientConnectivity::Connected}),
+                     std::invalid_argument);
+        EXPECT_THROW((void)clear_pause_signal_pending(state, PauseSignalLane::Stream),
+                     std::invalid_argument);
+        EXPECT_THROW((void)clear_pause_signal_pending(state, PauseSignalLane::Client),
+                     std::invalid_argument);
+        EXPECT_THROW((void)clear_pause_pending_at_restart(state), std::invalid_argument);
+    }
+}
+
+// R1133T1-5, pause_policy.hpp:95 ("Throws std::invalid_argument for ... elapsed").
+TEST(PausePolicyLanesAcceptance, HeaderClientUnknownNegativeElapsedRefuses) {
+    EXPECT_THROW((void)observe_client_signal({}, defaults, {-1, ClientConnectivity::Unknown}),
+                 std::invalid_argument);
+}
 } // namespace
