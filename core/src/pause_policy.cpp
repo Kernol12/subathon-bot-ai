@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <subathon/core/core_seam_not_implemented.hpp>
 #include <subathon/core/pause_policy.hpp>
 
 namespace subathon::core {
@@ -111,4 +112,21 @@ PauseState observe_pause_signals(const PauseState &state, const PauseConfig &con
     }
     return proposal;
 }
+
+// CORE-009 test-stage stubs for the split lanes; the implementation stage replaces them.
+PauseState observe_stream_signal(const PauseState &, const PauseConfig &,
+                                 const StreamSignalObservation &) {
+    throw CoreSeamNotImplemented{};
+}
+
+PauseState observe_client_signal(const PauseState &, const PauseConfig &,
+                                 const ClientSignalObservation &) {
+    throw CoreSeamNotImplemented{};
+}
+
+PauseState clear_pause_signal_pending(const PauseState &, PauseSignalLane) {
+    throw CoreSeamNotImplemented{};
+}
+
+PauseState clear_pause_pending_at_restart(const PauseState &) { throw CoreSeamNotImplemented{}; }
 } // namespace subathon::core
