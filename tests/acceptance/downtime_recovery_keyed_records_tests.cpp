@@ -343,6 +343,9 @@ std::vector<Case> snapshot_faults() {
              [](Ctx &c) { c.snapshot.review.episode_ref = long_ref; }, Want::InputLimit},
             {"empty snapshot episode", [](Ctx &c) { c.snapshot.review.episode_ref.clear(); },
              Want::InvalidInput},
+            // R1133T2b-14 (1133.14): caller RecordRef versions, before access (l.177-179, l.203).
+            {"snapshot record version 2", [](Ctx &c) { c.snapshot.record.version = 2; },
+             Want::UnknownVersion},
             {"snapshot without RecoveryReview", [](Ctx &c) { c.snapshot.review.pause = {}; },
              Want::NoReviewPending}};
 }
@@ -353,6 +356,8 @@ std::vector<Case> wait_binding_faults() {
             {"snapshot facts F2", [](Ctx &c) { c.snapshot.review.facts_bundle_ref = "F2"; },
              Want::RecordMismatch}};
 }
+// R1133T2b-13: a Freeze-policy record has no Review hold: StaleReview (legacy l.711).
+void without_hold(Ctx &c) { c = context(Policy::Freeze, *c.command.command.choice); }
 // Resolve faults (header l.288-295 and the legacy rules it keeps).
 std::vector<Case> resolve_faults() {
     return {{"access Denied", [](Ctx &c) { c.access = RecoveryReviewAccessRefusal::Denied; },
@@ -393,6 +398,11 @@ std::vector<Case> resolve_faults() {
              [](Ctx &c) { c.command.command.operation_ref.clear(); }, Want::InvalidInput},
             // R1133T2b-10: the current timer moved since the hold (legacy consistent_hold,
             // downtime_recovery.cpp l.632-641, applied at l.711; header l.294).
+            {"command record version 2", [](Ctx &c) { c.command.expected_record.version = 2; },
+             Want::UnknownVersion},
+            {"authorization record version 2", [](Ctx &c) { c.auth().record.version = 2; },
+             Want::UnknownVersion},
+            {"record without a Review hold", without_hold, Want::StaleReview},
             {"snapshot timer moved since the hold",
              [](Ctx &c) { --c.snapshot.review.current.values.timer.main_remaining_ms; },
              Want::StaleReview},
