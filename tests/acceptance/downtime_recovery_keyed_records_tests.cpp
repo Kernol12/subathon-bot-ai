@@ -379,6 +379,23 @@ std::vector<Case> resolve_faults() {
                  c.echo();
              },
              Want::InputLimit},
+            // R1133T2b-9: each fault only in the command or only in the authorization, never
+            // echoed, so each call's own bounds and validation must refuse it (header l.35-41;
+            // legacy charge(command) l.150, charge(access) l.161, validate(command) l.353).
+            {"operation over the reference limit, command only",
+             [](Ctx &c) { c.command.command.operation_ref = long_ref; }, Want::InputLimit},
+            {"operation over the reference limit, authorization only",
+             [](Ctx &c) { c.auth().authorization.command.operation_ref = long_ref; },
+             Want::InputLimit},
+            {"command record ref over the reference limit, command only",
+             [](Ctx &c) { c.command.expected_record.record_ref = long_ref; }, Want::InputLimit},
+            {"empty operation, command only",
+             [](Ctx &c) { c.command.command.operation_ref.clear(); }, Want::InvalidInput},
+            // R1133T2b-10: the current timer moved since the hold (legacy consistent_hold,
+            // downtime_recovery.cpp l.632-641, applied at l.711; header l.294).
+            {"snapshot timer moved since the hold",
+             [](Ctx &c) { --c.snapshot.review.current.values.timer.main_remaining_ms; },
+             Want::StaleReview},
             {"authorization record ref over the reference limit",
              [](Ctx &c) { c.auth().record.record_ref = long_ref; }, Want::InputLimit},
             {"command record other",
