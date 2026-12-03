@@ -125,6 +125,8 @@ class HostAccess final {
     // API-040 600.8/600.9, Qt owner only: the production auth-admission latch (RC10, RC15).
     // One host-lock section: an ordered peer refuses ordered_peer with nothing reserved;
     // otherwise the peer's submitted latch is set (idempotent) and admitted is returned.
+    // A closed peer, a lease of another host, or a call off the Qt owner returns
+    // disconnected; off the owner nothing is read or changed (C1020T-4).
     static AuthLatch admit_auth_submission(Host &, const PeerLease &);
 };
 } // namespace subathon::server::api_host::testing

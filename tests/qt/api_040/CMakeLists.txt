@@ -1,20 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# API-040 (#1020) tests PR1 to PR3, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF), not in
-# CI. stub.cpp: inert Correction 1 definitions for the API-040 test targets only (see its header).
+# API-040 (#1020) ordered-peer acceptance, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF),
+# against the production Correction 1 in subathon_api_host. Every row is ordinary acceptance.
+# `controls`: the rows that already passed before production existed; a record, no label.
 # One process per row: the native profile installs once per process (as api-host).
 function(api_040_suite target source controls)
-    add_executable(${target} ${source} stub.cpp)
+    add_executable(${target} ${source})
     set_target_properties(${target} PROPERTIES AUTOMOC ON)
     target_link_libraries(${target} PRIVATE subathon_api_host Qt6::Test subathon_test_fixtures)
     subathon_target_options(${target})
     foreach(api_040_case IN LISTS ARGN)
-        set(api_040_labels "api-040;acceptance;qt;server")
-        if(NOT api_040_case IN_LIST controls)
-            list(APPEND api_040_labels intentional-red)
-        endif()
         add_test(NAME "api-040.${api_040_case}" COMMAND ${target} "${api_040_case}")
         set_tests_properties("api-040.${api_040_case}" PROPERTIES
-            LABELS "${api_040_labels}" TIMEOUT 180
+            LABELS "api-040;acceptance;qt;server" TIMEOUT 180
             ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
     endforeach()
 endfunction()
