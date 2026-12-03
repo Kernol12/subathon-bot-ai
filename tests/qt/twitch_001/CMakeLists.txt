@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # TWITCH-001 (#333), opt-in (SUBATHON_BUILD_TWITCH_001_STAGE1, default OFF). Every suite links the
-# production targets; since I3 the service is production code too, and members not yet
-# implemented refuse inside it (advisor 333.41). Suites still labelled intentional-red are red
-# until their I-PR; the qt CI job runs the others (-LE '^intentional-red$').
+# production targets; since I3 the service is production code too. Since I5 every suite is green
+# and run by the qt CI job (-LE '^intentional-red$').
 function(twitch_001_suite target name source)
     cmake_parse_arguments(ARG "" "" "LABELS" ${ARGN})
     subathon_add_qt_suite(${target} NAME ${name} SOURCES ${source}
@@ -21,10 +20,10 @@ twitch_001_suite(server_twitch_001_records twitch-001.records records_tests.cpp)
 twitch_001_suite(server_twitch_001_callback twitch-001.callback callback_tests.cpp)
 # PR2c: management against stored grants (green since I4).
 twitch_001_suite(server_twitch_001_management twitch-001.management management_tests.cpp)
-# PR3a: leasing and grant refresh (I5).
-twitch_001_suite(server_twitch_001_refresh twitch-001.refresh refresh_tests.cpp LABELS intentional-red)
-# PR3b: validation, health, disconnect and store failures (I5: leasing and hourly validation).
-twitch_001_suite(server_twitch_001_health twitch-001.health health_tests.cpp LABELS intentional-red)
+# PR3a: leasing and grant refresh (green since I5).
+twitch_001_suite(server_twitch_001_refresh twitch-001.refresh refresh_tests.cpp)
+# PR3b: validation, health, disconnect and store failures (green since I5).
+twitch_001_suite(server_twitch_001_health twitch-001.health health_tests.cpp)
 # The 333.43 erasure gate (advisor 333.48; green since I4). It replaces the global operator new/delete to scan freed
 # and live heap blocks, so it is left out of any build whose sanitizer replaces the allocator too
 # (the two would conflict, and the scan would no longer see every block).

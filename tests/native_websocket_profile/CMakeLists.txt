@@ -42,14 +42,14 @@ subathon_target_options(native_websocket_cutoff_probe)
 set_target_properties(native_websocket_cutoff_probe PROPERTIES
     BUILD_RPATH "${sbt_drogon_root}/lib")
 
-# Intended red until #1023's implementation; the native CI job selects only
-# '^native-websocket-profile$', so this suite is built there but not run.
+# Ordinary passing acceptance since #1023's implementation. The native CI job gates it
+# with the native-cutoff consumer and runs '^native-websocket-cutoff$' in both lanes.
 add_test(NAME native-websocket-cutoff.suite
     COMMAND "${CMAKE_COMMAND}" -E env
         "LD_LIBRARY_PATH=${sbt_drogon_root}/lib"
         "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_native_ws_cutoff.py"
         --probe "$<TARGET_FILE:native_websocket_cutoff_probe>" --lane ${sbt_native_ws_lane} -v)
-# 21 methods (several with subtests), each probe at most 10s plus cleanup, with margin.
+# 25 methods (several with subtests), each probe at most 10s plus cleanup, with margin.
 set_tests_properties(native-websocket-cutoff.suite PROPERTIES
-    LABELS "native-websocket-cutoff;acceptance;server;loopback;intentional-red"
+    LABELS "native-websocket-cutoff;acceptance;server;loopback"
     TIMEOUT 900)

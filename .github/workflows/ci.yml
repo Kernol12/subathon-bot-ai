@@ -586,9 +586,10 @@ jobs:
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
       - name: Run STORAGE-025 guarded shared-reader acceptance
-        # Suites whose implementation has not landed keep intentional-red (advisor 750.47 Q4).
+        # Every storage-025 suite is implemented since I3, so none keeps intentional-red
+        # and the step no longer excludes it (advisor 750.47 Q4).
         run: >-
-          ctest --preset sqlite-reference-capture-debug -L '^storage-025$' -LE '^intentional-red$'
+          ctest --preset sqlite-reference-capture-debug -L '^storage-025$'
           --output-on-failure --no-tests=error --verbose
       - name: Run rate sync publication catalog controls
         run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
@@ -642,7 +643,8 @@ jobs:
           expected = {"twitch-001.controls.suite": "4", "twitch-001.records.suite": "29",
                       "twitch-001.store-outcome.suite": "40", "twitch-001.sqlite-store.suite": "30",
                       "twitch-001.setup.suite": "32", "twitch-001.callback.suite": "29",
-                      "twitch-001.management.suite": "21", "twitch-001.erasure.suite": "11"}
+                      "twitch-001.management.suite": "21", "twitch-001.erasure.suite": "14",
+                      "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "77"}
           cases = ET.parse("build/sqlite-reference-capture-debug/twitch-001-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1312,6 +1314,15 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \
             LD_LIBRARY_PATH="$RUNNER_TEMP/native-ws-candidate4/sdk/lib" \
             "$ctest_command" --preset native-websocket-profile-debug -L '^native-websocket-profile$' --no-tests=error --verbose
+      - name: Gate the native-cutoff consumer against candidate4 (#1023)
+        # Same passive inventory/ELF closure/identity gate as native44, for the cutoff probe.
+        run: python3 tools/native_websocket_ci.py gate --root "$RUNNER_TEMP/native-ws-candidate4" --consumer native-cutoff
+      - name: Run required-success native-cutoff synthetic loopback acceptance
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/native-ws-candidate4/receipts/native-cutoff/ctest-command.txt")"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+            LD_LIBRARY_PATH="$RUNNER_TEMP/native-ws-candidate4/sdk/lib" \
+            "$ctest_command" --preset native-websocket-profile-debug -L '^native-websocket-cutoff$' --no-tests=error --verbose
       - name: Run existing infrastructure and tooling
         run: ctest --preset native-websocket-profile-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Prepare and seal the bounded HTTP successor SDK
@@ -1398,6 +1409,18 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
             LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
             "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^native-websocket-profile$' --no-tests=error --verbose
+      - name: Gate the native-cutoff consumer against the successor (#1023)
+        # Bounded SDK build on the stock close path; the bounded close path is #1120.
+        run: >-
+          python3 tools/native_websocket_ci.py gate --profile bounded-http-foundation
+          --root "$RUNNER_TEMP/bounded-http-foundation"
+          --build-dir build/bounded-http-foundation-debug --consumer native-cutoff
+      - name: Run required-success native-cutoff synthetic loopback acceptance against the successor
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native-cutoff/ctest-command.txt")"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+            LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+            "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^native-websocket-cutoff$' --no-tests=error --verbose
       - name: Gate the foundation consumer against the same successor
         run: >-
           python3 tools/native_websocket_ci.py gate --profile bounded-http-foundation

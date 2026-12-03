@@ -4,9 +4,11 @@
 // the statically linked first-party profile objects; SDK DSOs and native44 are untouched.
 // Unarmed, every call passes straight to the real send. Armed, each call consumes one
 // script step: a cap k >= 1 hands at most k bytes to the kernel, -1 refuses with EAGAIN
-// and zero bytes; an optional hook runs right after one chosen step (it only queues
-// work on the IO loop). After the script, "hold" refuses with EAGAIN (bounded, see below) and
-// otherwise calls pass through. All calls run on the single IO loop thread.
+// and zero bytes; an optional hook runs right after one chosen step. The hook either
+// queues work on the IO loop or, for sync_clock (V1023-I1), stores a new time in the
+// fixture's manual clock synchronously; it never calls the Profile. After the script,
+// "hold" refuses with EAGAIN (bounded, see below) and otherwise calls pass through.
+// All calls run on the single IO loop thread.
 #include "cutoff_send_shim.hpp"
 
 #include <algorithm>
@@ -80,8 +82,9 @@ extern "C" ssize_t __wrap_send(int fd, const void *data, size_t size, int flags)
         errno = error;
         return result;
     } else if (state.hold) {
-        // E18's one busy loop (advisor 1023.11 Q3): level-triggered writability retries
-        // here. Exceeding the bound ends the probe, which fails the row explicitly.
+        // The hold's busy loop (advisor 1023.11 Q3; used by E18, E12 and C5-try_send):
+        // level-triggered writability retries here. Exceeding the bound ends the probe,
+        // which fails the row explicitly.
         if (++state.hold_refusals > holdBound)
             std::_Exit(96);
         errno = EAGAIN;

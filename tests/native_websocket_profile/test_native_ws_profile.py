@@ -251,11 +251,20 @@ class Probe:
         return result["snapshot"]
 
     def retire(self, owners):
-        for _ in range(64):
+        # Revised baseline (I1023-10, R1023I-7; #1023 advisor 1023.33/1023.35): a cancelled
+        # 5 ms timer record still counts until the SDK removes it (boundary l.358-359), which
+        # can outlast 64 fast barriers. Paced at 10 ms per non-matching snapshot, ending at a
+        # 1 s monotonic deadline or after 100 passes. Budget: 100 passes x 2 controls = 200,
+        # under the probe's 512-command quota.
+        deadline = time.monotonic() + 1.0
+        for _ in range(100):
             self.control("barrier")
             value = self.global_snapshot()
             if value["owners_live_or_retiring"] == owners:
                 return value
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
         raise AssertionError("actual retirement not observed; barrier is not retirement proof")
 
     def set_time(self, now, *, unavailable=False):
