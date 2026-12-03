@@ -242,19 +242,22 @@ class Storage003HeadWritersTests final : public QObject {
         });
     }
 
-    // FN-3 (R949T-1): the own root is still found by its key but does not echo the retained
-    // resolution. #949's criterion: the `existing` replay checks that the resolution's own root
-    // echoes the retained result; r5's closure fence (PR #1003 "Closure fence"): the record's
-    // own root "must echo it exactly". Its document names the retained before-state as the
-    // after ref (independent encoder, counters 1,1,2,2 kept); the row keeps its key, base and
-    // configuration, so every FK stays valid.
+    // FN-3 (R949T-1, V949T-1): the own root is still found by its key but does not echo the
+    // retained resolution. #949's criterion: the `existing` replay checks that the resolution's
+    // own root echoes the retained result; r5's closure fence (PR #1003 "Closure fence"): the
+    // record's own root "must echo it exactly". Only the document's BEFORE ref changes (to the
+    // after token; independent encoder). The current cut stays coherent: the head is still the
+    // resolution's after-state, the document's after ref, scope, ref and counters (1,1,2,2,
+    // revision 2) still match the slot and the row (sqlite_clock_follow.cpp:300-314), and the
+    // row keeps its key, base and configuration, so every FK stays valid. Only the comparison
+    // with the retained resolution's before-state (:496) can refuse it.
     void fn3NonEchoingRootRefusesReplay() {
         s3::check([this] {
             const auto resolved = resolved_store();
             const auto scope = QByteArray::fromStdString(family_.closure->operation.operation_scope);
             const auto ref = QByteArray::fromStdString(family_.closure->operation.operation_ref);
             const auto wrong =
-                root_document(scope, ref, resolved.before, resolved.before, {1, 1, 2, 2});
+                root_document(scope, ref, resolved.after, resolved.after, {1, 1, 2, 2});
             require(wrong != root_document(scope, ref, resolved.before, resolved.after,
                                            {1, 1, 2, 2}),
                     "FN-3: the edited document differs from the echoing one");
