@@ -1017,7 +1017,11 @@ struct Engine : std::enable_shared_from_this<Engine> {
                 if (std::exchange(r->wake_counted, false))
                     --wake_work;
             } else if (o) // an ordered peer never skips a command (§1.3)
-                latched = latch(*o, LatchCause::missed);
+                // A stop request denies entry as in v1, also before the fence is consumed
+                // (no sample under a published fatal). Its cause is stop, never missed, so
+                // the Close is the one the fence would latch (V1020I-6; §1.6, §1.8).
+                latched =
+                    latch(*o, *denied == Failure::stopping ? LatchCause::stop : LatchCause::missed);
         }
         if (latched)
             post(o->wake);
@@ -1688,8 +1692,11 @@ Result<Admitted> Ingress::try_submit(const PeerLease &p, std::span<const std::by
     if (p.impl_->engine.lock().get() != &e)
         return Failure::unavailable;
     auto peer = p.impl_->peer;
+    auto *o = peer->ordered.get(); // written only on this IO owner, by mark_ordered
     std::optional<Failure> refusal;
-    if (e.stopping())
+    // v1 refuses on the stop request; an ordered peer only at or after the consumed stop
+    // fence, read in the section below (V1020I-5; base §5 l.237-238, corrections §1.3).
+    if (!o && e.stopping())
         refusal = Failure::stopping;
     else if (!peer->live.load())
         refusal = Failure::disconnected;
@@ -1702,7 +1709,6 @@ Result<Admitted> Ingress::try_submit(const PeerLease &p, std::span<const std::by
             e.revoke_peer(peer);
         }
     }
-    auto *o = peer->ordered.get(); // written only on this IO owner, by mark_ordered
     bool latched = false;
     // The record and its input copy are allocated before the section (R1020I-1): the
     // section is a fence section on an ordered peer and allocates nothing (§1.6). A failed
@@ -1724,7 +1730,7 @@ Result<Admitted> Ingress::try_submit(const PeerLease &p, std::span<const std::by
         std::lock_guard lock(e.mutex);
         const auto &l = e.options.limits;
         peer->submitted = true; // the mark window closes at the first submission (§1.2)
-        if (e.stopping())
+        if (o ? e.snapshot.stop_fences != 0 : e.stopping()) // the fence latched stop on o
             refusal = Failure::stopping;
         else if (!peer->live.load() || (o && !o->open())) // latched: later ones refuse
             refusal = Failure::disconnected;
