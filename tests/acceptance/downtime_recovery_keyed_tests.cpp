@@ -205,9 +205,10 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
         preview_downtime_recovery(exact.input().original)));
 }
 
-// T2c fixture self-check (advisor 1133.8): each inherited legacy case is the reviewed
-// legacy preview's own refusal on the same original input, for every policy, so it is a
-// genuine single fault of the stated type. No keyed call.
+// T2c fixture self-check (advisor 1133.8): each inherited legacy case is a legacy refusal of
+// the stated type: the reviewed legacy preview refuses the same original input with that
+// refusal, for every policy. No keyed call. It cannot show that a case is a single fault;
+// that comes from construction and the per-case driver (t2c-refusal-sweep.md).
 TEST(DowntimeRecoveryKeyed, K10InheritedCasesAreLegacyRefusals) {
     for (const auto policy : policies)
         for (const auto &fault : legacy_faults()) {

@@ -317,7 +317,13 @@ inline RecoveryContinuousGap &gap_of(RecoveryKeyedInput &in) {
             Want::want                                                                             \
     }
 inline std::vector<InputCase> legacy_faults() {
-    static const std::vector<ScheduleZoneTransition> sixty_five(65, {t0, 0});
+    // 65 strictly increasing transitions inside coverage at offset 0: only the count fails.
+    static const auto sixty_five = [] {
+        std::vector<ScheduleZoneTransition> rows;
+        for (std::int64_t i = 1; i <= 65; ++i)
+            rows.push_back({t0 - 10 * day + i, 0});
+        return rows;
+    }();
     static const std::vector<ScheduleZoneTransition> at_start{{t0 - 10 * day, 0}};
     static const std::vector<ScheduleZoneTransition> after_end{{t0 + 400'000'000'001, 0}};
     static const std::vector<ScheduleZoneTransition> wide_offset{{t0, 86'401}};
@@ -356,8 +362,9 @@ inline std::vector<InputCase> legacy_faults() {
             KEYED_LEGACY("unnamed policy", InvalidInput, o.policy = static_cast<Policy>(99)),
             KEYED_LEGACY("unnamed lifecycle", InvalidInput,
                          o.timer.lifecycle = static_cast<TimerLifecycle>(99)),
-            KEYED_LEGACY("unnamed phase", InvalidInput,
-                         o.timer.phase = static_cast<CountdownPhase>(99)),
+            KEYED_LEGACY("unnamed phase", InvalidInput, o.timer.main_remaining_ms = 0;
+                         o.timer.phase =
+                             static_cast<CountdownPhase>(99)), // Main 0: Grace clause holds
             KEYED_LEGACY("unnamed end mode", InvalidInput,
                          o.config.end_mode = static_cast<TimerEndMode>(99)),
             KEYED_LEGACY("unnamed grace reuse", InvalidInput,
@@ -377,6 +384,20 @@ inline std::vector<InputCase> legacy_faults() {
                                     .stream_offline_pending_ms = 5}),
             KEYED_LEGACY("negative pending", InvalidInput,
                          o.pause = {.client_disconnect_pending_ms = -1}),
+            // validate_pending per field (pause_policy.cpp l.7-12, R1133T2c-3).
+            KEYED_LEGACY("negative StreamOffline pending", InvalidInput,
+                         o.pause = {.stream_offline_pending_ms = -1}),
+            KEYED_LEGACY(
+                "negative StreamStatusUnknown pending", InvalidInput,
+                o.pause = {.stream_unknown_pending_ms = -1, .stream_unknown_notice = true}),
+            KEYED_LEGACY("client pending while DesignatedClientDisconnected is active",
+                         InvalidInput,
+                         o.pause = {.reasons = {PauseReason::DesignatedClientDisconnected},
+                                    .client_disconnect_pending_ms = 5}),
+            KEYED_LEGACY("Unknown pending while StreamStatusUnknown is active", InvalidInput,
+                         o.pause = {.reasons = {PauseReason::StreamStatusUnknown},
+                                    .stream_unknown_pending_ms = 5,
+                                    .stream_unknown_notice = true}),
             KEYED_LEGACY("Unknown pending without notice", InvalidInput,
                          o.pause = {.stream_unknown_pending_ms = 1}),
             // validate_clock.
@@ -385,7 +406,13 @@ inline std::vector<InputCase> legacy_faults() {
             KEYED_LEGACY("empty gap evidence ref", InvalidInput, gap_of(in).evidence_ref.clear()),
             KEYED_LEGACY("gap endpoint not the restart observation", InvalidInput,
                          gap_of(in).restart = at(8'499)),
-            KEYED_LEGACY("restart before checkpoint", InvalidInput, f.restart = -1; in = f.input()),
+            // Schedule facts unavailable, so only validate_clock's gap ordering fires.
+            KEYED_LEGACY("restart before checkpoint", InvalidInput, f.restart = -1;
+                         f.legacy_unavailable = RecoveryScheduleUnavailable::Coverage;
+                         in = f.input()),
+            // R1133T2c-2 (a): validate_schedule's own ordering, with no gap asserted.
+            KEYED_LEGACY("coverage restart UTC before checkpoint UTC", InvalidInput, f.gap = false;
+                         f.restart = -1; in = f.input()),
             KEYED_LEGACY("gap beyond the signed range", InvalidInput,
                          o.checkpoint.utc =
                              gap_of(in).checkpoint = {std::numeric_limits<std::int64_t>::min()}),
@@ -430,7 +457,9 @@ inline std::vector<InputCase> legacy_faults() {
                          f.delivery.retained_delivery_keys = 1; in = f.input()),
             KEYED_LEGACY("empty retained ref", InvalidInput,
                          add_retained(f, in, {expired("", -day, 1'000 - day)}, 1)),
+            // The window is open at the checkpoint, so the Schedule pause keeps l.327-328 true.
             KEYED_LEGACY("retained start after checkpoint", InvalidInput,
+                         f.pause = {.reasons = {PauseReason::Schedule}};
                          add_retained(f, in, {expired("U", 1'000, 2'000)}, 1)),
             KEYED_LEGACY("retained empty window", InvalidInput,
                          add_retained(f, in, {expired("U", -day, -day)}, 1)),
@@ -465,6 +494,11 @@ inline std::vector<InputCase> legacy_faults() {
                          add_retained(f, in, {expired("U", -day, 1'000 - day, at(-day - 1))}, 1)),
             KEYED_LEGACY("open retained window without the Schedule pause", InvalidInput,
                          add_retained(f, in, {expired("U", -1'000, 2'000)}, 1)),
+            KEYED_LEGACY("unnamed fold run in a retained key", InvalidInput, // R1133T2c-2 (b)
+                         add_retained(f, in,
+                                      {{"U", key(-day, static_cast<ScheduleFoldRun>(99)),
+                                        window(-day, 1'000 - day), nullopt}},
+                                      1)),
             KEYED_LEGACY("unnamed fold run in a delivered key", InvalidInput,
                          f.delivered[0] = {key(2'000 - day, static_cast<ScheduleFoldRun>(99))};
                          f.delivery.retained_delivery_keys = 1; in = f.input()),
