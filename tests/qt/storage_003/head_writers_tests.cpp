@@ -221,12 +221,15 @@ class Storage003HeadWritersTests final : public QObject {
     }
 
     // RF-1..3 (r5): drift and a missing root fail the unit as sql_failure, counter exhaustion
-    // as the writer's own resource_limit, each before any write.
+    // as the writer's own resource_limit, each before any write. RF-2 (correction 4): with
+    // valid FKs the join (sqlite_clock_follow.cpp:24-28) cannot come back empty, so r5's "a slot
+    // without its root refuses" is reached by the coherence check (:296-317): the joined root
+    // is not the head's (its base is another state).
     void rf1DriftRefusesBeforeWrites() {
         s3::check([this] { refuses({.main_drift = 1}, WorkError::sql_failure, "RF-1"); });
     }
     void rf2MissingRootRefusesBeforeWrites() {
-        s3::check([this] { refuses({.omit_root = true}, WorkError::sql_failure, "RF-2"); });
+        s3::check([this] { refuses({.foreign_root = true}, WorkError::sql_failure, "RF-2"); });
     }
     void rf3ExhaustedCountersRefuseBeforeWrites() {
         s3::check([this] { refuses({.exhausted = true}, WorkError::resource_limit, "RF-3"); });

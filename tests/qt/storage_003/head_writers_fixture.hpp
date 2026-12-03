@@ -11,6 +11,7 @@
 #include "../storage_035/successor_support.hpp"
 #include "../storage_036/reader_stores.hpp"
 
+#include <algorithm>
 #include <limits>
 
 namespace head_writers {
@@ -122,7 +123,11 @@ inline Head head_of(const s3::DisposableFile &file) {
 // Fixture edits to the slotted store. Each one names the r5 refusal it provokes.
 struct Seed {
     qint64 main_drift{0};  // RF-1: slot Main differs from the head's
-    bool omit_root{false}; // RF-2: the slot's root row is absent (FK checks off)
+    // RF-2 (correction 4): the slot has no root of its own. With FK checks on, the slot's
+    // FOREIGN KEY(revision,root_ordinal) (sqlite_v22_catalog.cpp:458-459) requires an evidence
+    // row there, so the kind-0 root at the slot's revision sits on another existing state
+    // (its own token and configuration, FK to subathon_app_states, :460-461) instead.
+    bool foreign_root{false};
     bool exhausted{false}; // RF-3: g = r = 2^63-1
 };
 
@@ -132,13 +137,22 @@ inline void seed_slot(const s3::DisposableFile &file, Seed seed = {}) {
     const auto h = head_of(file);
     const qint64 r = seed.exhausted ? max_counter : 1;
     const std::array<qint64, 4> counters{r - 1, r - 1, r, r};
-    const auto root = root_row(r, h.token, h.configuration, "S", "J",
-                               root_document("S", "J", h.token, h.token, counters));
+    auto base = h.token, configuration = h.configuration;
+    if (seed.foreign_root) {
+        const auto other = s3::read_stopped(
+            file, "SELECT token,configuration_ref FROM subathon_app_states ORDER BY token", 64);
+        const auto at = std::ranges::find_if(other, [&](const auto &row) {
+            return row[0].toByteArray() != h.token;
+        });
+        require(at != other.end(), "RF-2: the store holds another state");
+        base = (*at)[0].toByteArray();
+        configuration = (*at)[1].toByteArray();
+    }
+    const auto root = root_row(r, base, configuration, "S", "J",
+                               root_document("S", "J", base, base, counters));
     const auto slot = slot_row(h.token, h.configuration, r, r, h.main + seed.main_drift, h.grace);
     detached(file.path(), [&](QSqlQuery &q) {
-        require(q.exec(seed.omit_root ? "PRAGMA foreign_keys=OFF" : "PRAGMA foreign_keys=ON") &&
-                    q.exec("BEGIN"),
-                "Begin the fixture slot");
+        require(q.exec("PRAGMA foreign_keys=ON") && q.exec("BEGIN"), "Begin the fixture slot");
         const auto insert = [&](const char *table, const SqlRow &row) {
             QStringList marks;
             for (qsizetype i = 0; i < row.size(); ++i)
@@ -149,8 +163,7 @@ inline void seed_slot(const s3::DisposableFile &file, Seed seed = {}) {
                 q.addBindValue(value);
             require(q.exec() && q.numRowsAffected() == 1, QString("Insert into ") + table);
         };
-        if (!seed.omit_root)
-            insert("subathon_clock_evidence", root);
+        insert("subathon_clock_evidence", root);
         insert("subathon_clock_checkpoint", slot);
         require(q.exec("COMMIT"), "Commit the fixture slot");
     });
