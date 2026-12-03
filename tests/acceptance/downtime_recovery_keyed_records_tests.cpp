@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// CORE-009 T2b: keyed replay, Review wait and resolution v1 (#1133). One test per frozen
+// oracle row R01-R08, W01-W02 and V01-V06 (examples-b9d7e177.md), and the S refusal sweep.
+// Stored records are built from the oracle's literal values, with the reviewed legacy
+// preview where the oracle or header l.159-160 says an available closure's preview equals
+// it (advisor 1133.7). No record comes from the keyed preview under test. Each refusal
+// case changes exactly one input of a baseline first shown valid.
+#include "downtime_recovery_keyed_fixture.hpp"
+
+namespace {
+using namespace keyed_fixture;
+constexpr auto entered = RecoveryScheduleMembership::Entered;
+constexpr auto left = RecoveryScheduleMembership::Left;
+const RecoveryKeyedRow s_row = row("S", key(2'000), 2'000, 6'000);
+
+using Builder = std::function<RecoveryKeyedPreview(const RecoveryKeyedInput &)>;
+// Oracle K01 (any policy, restart 8,500): closure, trace and choices are K01's literals;
+// the available closure's preview is the legacy preview (K01; header l.159-160).
+RecoveryKeyedPreview k01_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            legacy_of(in.original),
+            RecoveryKeyedClosure{{}, {s_row}, {window(2'000, 6'000)}},
+            {{at(2'000), entered}, {at(6'000), left}},
+            {Choice::Freeze, Choice::CountElapsed}};
+}
+// Oracle K03, all literal: unavailable at frontier 0, Freeze Main 3,500 with no pause,
+// Review hold, no Count, legacy tag ReconstructionLimit, admitted Freeze only.
+RecoveryKeyedPreview k03_record(const RecoveryKeyedInput &) {
+    const RecoveryTimerProposal freeze{main_at(3'500), {}, {}, {}};
+    const RecoveryTimerProposal hold{
+        main_at(3'500), {.reasons = {PauseReason::RecoveryReview}}, {}, {}};
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            {{"L", "C", "R", "F"},
+             Policy::CountElapsed,
+             freeze,
+             nullopt,
+             hold,
+             RecoveryDeadlineStatus::Disabled,
+             nullopt,
+             RecoveryScheduleUnavailable::ReconstructionLimit},
+            RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, at(0)},
+            {},
+            {Choice::Freeze}};
+}
+// Oracle K09: empty closure, no trace, Freeze and Count; legacy preview (header l.159-160).
+RecoveryKeyedPreview k09_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            legacy_of(in.original),
+            RecoveryKeyedClosure{},
+            {},
+            {Choice::Freeze, Choice::CountElapsed}};
+}
+// Oracle K05: the row for day d starts at d days + 1,000 and lasts 1,000 ms.
+RecoveryKeyedClosure k05_closure(std::int64_t count) {
+    RecoveryKeyedClosure closure;
+    for (std::int64_t d = 0; d < count; ++d) {
+        const auto start = d * day + 1'000;
+        closure.selected.push_back(
+            row(std::string(recovery_max_reference_bytes, 'k'), key(start), start, start + 1'000));
+        closure.merged.push_back(window(start, start + 1'000));
+    }
+    return closure;
+}
+// R07 (K05R): K05's 4,054 rows, gap Unknown so Freeze only, legacy preview.
+RecoveryKeyedPreview k05r_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1, "D", "E", legacy_of(in.original), k05_closure(4'054), {},
+            {Choice::Freeze}};
+}
+// R03: K08's input without the deadline selects S and S2 [7,200, 7,700). Count runs
+// 0-2,000, 6,000-7,200 and 7,700-8,000 (Main 3,500 spent), then Grace, still Active, so
+// all four edges apply (r3 l.141, l.161-162). The test first replays it unchanged.
+RecoveryKeyedPreview two_key_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            legacy_of(in.original),
+            RecoveryKeyedClosure{{},
+                                 {s_row, row("S2", key(7'200), 7'200, 7'700)},
+                                 {window(2'000, 6'000), window(7'200, 7'700)}},
+            {{at(2'000), entered}, {at(6'000), left}, {at(7'200), entered}, {at(7'700), left}},
+            {Choice::Freeze, Choice::CountElapsed}};
+}
+
+// A baseline whose every input is valid: record, snapshot, command and authorization all
+// bound to record "record", Review pending, decision observed at 9,000.
+struct Ctx {
+    Fixture f;
+    RecoveryKeyedInput input;
+    RecoveryKeyedRecord record;
+    RecoveryKeyedReviewSnapshot snapshot;
+    RecoveryKeyedReviewCommand command;
+    RecoveryKeyedReviewAccess access;
+
+    RecoveryKeyedReviewAuthorization &auth() {
+        return std::get<RecoveryKeyedReviewAuthorization>(access);
+    }
+    void echo() {
+        auth().authorization.command = command.command;
+        auth().record = command.expected_record;
+    }
+    void rebind(RecoveryKeyedRecordRef ref) {
+        record.ref = snapshot.record = command.expected_record = ref;
+        echo();
+    }
+};
+Ctx context(Policy policy, Choice choice = Choice::Freeze, Fixture fixture = {},
+            const Builder &build = k01_record) {
+    Ctx c{std::move(fixture), {}, {}, {}, {}, RecoveryReviewAccessRefusal::Denied};
+    c.f.policy = policy;
+    c.input = c.f.input();
+    c.record = {{"record", recovery_keyed_version_v1}, build(c.input)};
+    c.snapshot = {{"episode",
+                   "L",
+                   "F",
+                   {"rev", {c.record.preview.preview.freeze.timer, 0, nullopt, c.f.config}},
+                   {.reasons = {PauseReason::RecoveryReview}},
+                   {"o-decision", at(9'000)}},
+                  c.record.ref};
+    c.command = {{"op", "episode", "rev", "F", choice, nullopt, "reviewed"}, c.record.ref};
+    c.access = RecoveryKeyedReviewAuthorization{
+        {c.command.command, "rev", "o-decision", "actor", "perm", nullopt}, c.record.ref};
+    return c;
+}
+// K03 episode: K02 with 16,384 retained keys, configured Count, record from oracle K03.
+Ctx k03(Choice choice = Choice::Freeze) {
+    return context(Policy::CountElapsed, choice, k02(16'384), k03_record);
+}
+
+auto replay(Ctx &c) { return replay_keyed_downtime_recovery(c.input, c.record); }
+auto wait_on(Ctx &c) { return observe_keyed_recovery_review_wait(c.input, c.record, c.snapshot); }
+auto resolve(Ctx &c) {
+    return resolve_keyed_recovery_review(c.input, c.record, c.snapshot, c.command, c.access);
+}
+void refuses_replay(Ctx &c, Want w) { expect_refused<RecoveryKeyedReplayRefusal>(replay(c), w); }
+void refuses_wait(Ctx &c, Want w) { expect_refused<RecoveryKeyedWaitRefusal>(wait_on(c), w); }
+// An original input already in Review is StaleReview in resolve (header l.292-293).
+void refuses_resolve(Ctx &c, Want w) {
+    expect_refused<RecoveryKeyedReviewRefusal>(
+        resolve(c), w == Want::ReviewAlreadyPending ? Want::StaleReview : w);
+}
+
+struct Case {
+    std::string name;
+    std::function<void(Ctx &)> fault;
+    Want want;
+};
+std::vector<Case> caller_input_faults() {
+    std::vector<Case> cases;
+    for (const auto &input : input_faults())
+        cases.push_back(
+            {input.name, [fault = input.fault](Ctx &c) { fault(c.f, c.input); }, input.want});
+    return cases;
+}
+RecoveryKeyedClosure &rows(Ctx &c) {
+    return std::get<RecoveryKeyedClosure>(c.record.preview.keyed);
+}
+// The stored record (header l.43-52, l.177-180, l.221-223).
+std::vector<Case> record_faults() {
+    return {
+        {"16,385 selected rows",
+         [](Ctx &c) { rows(c).selected.resize(16'385, rows(c).selected.at(0)); }, Want::InputLimit},
+        {"16,385 merged windows",
+         [](Ctx &c) { rows(c).merged.resize(16'385, rows(c).merged.at(0)); }, Want::InputLimit},
+        {"three admitted choices",
+         [](Ctx &c) { c.record.preview.admitted_choices.push_back(Choice::Freeze); },
+         Want::InputLimit},
+        {"five Freeze transitions",
+         [](Ctx &c) {
+             c.record.preview.preview.freeze.transitions.assign(
+                 5, {TimerTransition::Finished, at(8'500), RecoveryTransitionBasis::ObservedUtc});
+         },
+         Want::InputLimit},
+        {"record_ref over the reference limit", [](Ctx &c) { c.record.ref.record_ref = long_ref; },
+         Want::InputLimit},
+        {"row schedule_ref over the reference limit",
+         [](Ctx &c) { rows(c).selected.at(0).schedule_ref = long_ref; }, Want::InputLimit},
+        {"preview over 16 MiB: 4,100 rows of 4,096-byte refs",
+         [](Ctx &c) {
+             auto wide = rows(c).selected.at(0);
+             wide.schedule_ref.assign(recovery_max_reference_bytes, 'r');
+             rows(c).selected.assign(4'100, wide);
+         },
+         Want::InputLimit},
+        {"record ref version 0", [](Ctx &c) { c.record.ref.version = 0; }, Want::UnknownVersion},
+        {"record ref version 2", [](Ctx &c) { c.record.ref.version = 2; }, Want::UnknownVersion},
+        {"preview version 2", [](Ctx &c) { c.record.preview.version = 2; }, Want::UnknownVersion},
+        {"selected row run Second",
+         [](Ctx &c) { rows(c).selected.at(0).occurrence.run = ScheduleFoldRun::Second; },
+         Want::RecordMismatch}};
+}
+// The Review snapshot (header l.35-41, l.244-247).
+std::vector<Case> snapshot_faults() {
+    return {{"snapshot record other than record.ref",
+             [](Ctx &c) { c.snapshot.record.record_ref = "other"; }, Want::RecordMismatch},
+            {"snapshot record ref over the reference limit",
+             [](Ctx &c) { c.snapshot.record.record_ref = long_ref; }, Want::InputLimit},
+            {"snapshot episode over the reference limit",
+             [](Ctx &c) { c.snapshot.review.episode_ref = long_ref; }, Want::InputLimit},
+            {"empty snapshot episode", [](Ctx &c) { c.snapshot.review.episode_ref.clear(); },
+             Want::InvalidInput},
+            {"snapshot without RecoveryReview", [](Ctx &c) { c.snapshot.review.pause = {}; },
+             Want::NoReviewPending}};
+}
+// Wait-only binding to the admitted record (header l.244-247).
+std::vector<Case> wait_binding_faults() {
+    return {{"snapshot lineage L2", [](Ctx &c) { c.snapshot.review.timer_lineage = "L2"; },
+             Want::RecordMismatch},
+            {"snapshot facts F2", [](Ctx &c) { c.snapshot.review.facts_bundle_ref = "F2"; },
+             Want::RecordMismatch}};
+}
+// Resolve faults (header l.288-295 and the legacy rules it keeps).
+std::vector<Case> resolve_faults() {
+    return {{"access Denied", [](Ctx &c) { c.access = RecoveryReviewAccessRefusal::Denied; },
+             Want::AccessDenied},
+            {"access Unknown", [](Ctx &c) { c.access = RecoveryReviewAccessRefusal::Unknown; },
+             Want::AccessUnknown},
+            {"empty actor", [](Ctx &c) { c.auth().authorization.actor_ref.clear(); },
+             Want::InvalidInput},
+            {"empty operation",
+             [](Ctx &c) {
+                 c.command.command.operation_ref.clear();
+                 c.echo();
+             },
+             Want::InvalidInput},
+            {"operation over the reference limit",
+             [](Ctx &c) {
+                 c.command.command.operation_ref = long_ref;
+                 c.echo();
+             },
+             Want::InputLimit},
+            {"command record ref over the reference limit",
+             [](Ctx &c) {
+                 c.command.expected_record.record_ref = long_ref;
+                 c.echo();
+             },
+             Want::InputLimit},
+            {"authorization record ref over the reference limit",
+             [](Ctx &c) { c.auth().record.record_ref = long_ref; }, Want::InputLimit},
+            {"command record other",
+             [](Ctx &c) {
+                 c.command.expected_record.record_ref = "other";
+                 c.echo();
+             },
+             Want::StaleReview},
+            {"authorization record other", [](Ctx &c) { c.auth().record.record_ref = "other"; },
+             Want::StaleReview},
+            {"stale revision",
+             [](Ctx &c) {
+                 c.command.command.expected_revision = "rev-old";
+                 c.echo();
+             },
+             Want::StaleReview},
+            {"snapshot lineage L2", [](Ctx &c) { c.snapshot.review.timer_lineage = "L2"; },
+             Want::StaleReview},
+            {"no choice",
+             [](Ctx &c) {
+                 c.command.command.choice.reset();
+                 c.echo();
+             },
+             Want::ChoiceUnavailable},
+            {"deadline unknown at decision",
+             [](Ctx &c) {
+                 c.snapshot.review.current.values.config.hard_end_utc_ms = t0 + 20'000;
+                 c.snapshot.review.observed_at.utc.reset();
+             },
+             Want::DeadlineUnknown},
+            {"deadline reached at decision",
+             [](Ctx &c) { c.snapshot.review.current.values.config.hard_end_utc_ms = t0 + 9'000; },
+             Want::WaitObservationRequired},
+            {"correction without correction access",
+             [](Ctx &c) {
+                 c.command.command.correction = TimerSignedDelta{1'000, nullopt};
+                 c.echo();
+             },
+             Want::CorrectionUnavailable}};
+}
+std::vector<Case> joined(std::vector<std::vector<Case>> groups) {
+    std::vector<Case> all;
+    for (auto &group : groups)
+        all.insert(all.end(), group.begin(), group.end());
+    return all;
+}
+
+// ---- R: durable replay ----
+
+TEST(DowntimeRecoveryKeyedRecords, R01ReplayReturnsEqualPreview) {
+    auto c = context(Policy::CountElapsed);
+    const auto result = replay(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
+    expect_same(std::get<RecoveryKeyedPreview>(result), c.record.preview);
+}
+
+TEST(DowntimeRecoveryKeyedRecords, R02UnavailableRecordReplaysAcrossReboot) {
+    auto c = k03();
+    const auto result = replay(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
+    expect_same(std::get<RecoveryKeyedPreview>(result), c.record.preview);
+    EXPECT_FALSE(std::get<RecoveryKeyedPreview>(result).preview.count_elapsed);
+}
+
+TEST(DowntimeRecoveryKeyedRecords, R03AnyRecordDifferenceIsMismatch) {
+    const std::vector<std::function<void(RecoveryKeyedPreview &)>> edits{
+        [](auto &p) {
+            std::get<RecoveryKeyedClosure>(p.keyed).selected.at(0).occurrence.run =
+                ScheduleFoldRun::Second;
+        },
+        [](auto &p) { p.count_schedule_trace.push_back({at(7'000), entered}); },
+        [](auto &p) { p.preview.count_elapsed.reset(); }};
+    for (std::size_t i = 0; i < edits.size(); ++i) {
+        SCOPED_TRACE(i);
+        auto c = context(Policy::CountElapsed);
+        edits[i](c.record.preview);
+        refuses_replay(c, Want::RecordMismatch);
+    }
+    Fixture two;
+    two.add("S2", 7'200, 500);
+    auto c = context(Policy::CountElapsed, Choice::Freeze, two, two_key_record);
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replay(c))); // unchanged control
+    auto &selected = rows(c).selected;
+    std::swap(selected[0], selected[1]);
+    refuses_replay(c, Want::RecordMismatch);
+}
+
+TEST(DowntimeRecoveryKeyedRecords, R04UnknownRecordVersion) {
+    auto ref = context(Policy::CountElapsed);
+    ref.record.ref.version = 2;
+    refuses_replay(ref, Want::UnknownVersion);
+    auto preview = context(Policy::CountElapsed);
+    preview.record.preview.version = 2;
+    refuses_replay(preview, Want::UnknownVersion);
+}
+
+TEST(DowntimeRecoveryKeyedRecords, R05OriginalInputAlreadyInReview) {
+    auto c = context(Policy::CountElapsed);
+    c.input.original.pause.reasons = {PauseReason::RecoveryReview};
+    refuses_replay(c, Want::ReviewAlreadyPending);
+    refuses_wait(c, Want::ReviewAlreadyPending);
+    expect_refused<RecoveryKeyedReviewRefusal>(resolve(c), Want::StaleReview);
+}
+
+TEST(DowntimeRecoveryKeyedRecords, R06OversizedStoredRecordWithBoundedInput) {
+    const std::vector<std::function<void(Ctx &)>> oversized{
+        [](Ctx &c) { rows(c).selected.at(0).schedule_ref = long_ref; },
+        [](Ctx &c) { c.record.ref.record_ref = long_ref; },
+        [](Ctx &c) { rows(c).selected.resize(16'385, rows(c).selected.at(0)); }};
+    for (std::size_t i = 0; i < oversized.size(); ++i) {
+        SCOPED_TRACE(i);
+        auto c = context(Policy::CountElapsed);
+        oversized[i](c);
+        refuses_replay(c, Want::InputLimit);
+        refuses_wait(c, Want::InputLimit);
+        refuses_resolve(c, Want::InputLimit);
+    }
+}
+
+// K05R: K05 under Review (its hold adds 25 bytes; preview part 16,775,520).
+Ctx k05r() {
+    auto c = context(Policy::Review, Choice::Freeze, k05(4'053), k05r_record);
+    c.rebind({std::string(recovery_max_reference_bytes, 'r'), recovery_keyed_version_v1});
+    return c;
+}
+
+TEST(DowntimeRecoveryKeyedRecords, R07FittingPreviewWithMaximumRecordRefReplays) {
+    auto c = k05r();
+    ASSERT_TRUE(c.record.preview.preview.review_hold);
+    EXPECT_EQ(c.record.preview.preview.review_hold->pause.reasons,
+              (PauseReasons{PauseReason::Schedule, PauseReason::RecoveryReview}));
+    const auto replayed = replay(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replayed));
+    expect_same(std::get<RecoveryKeyedPreview>(replayed), c.record.preview);
+    const auto waited = wait_on(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(waited));
+    const auto legacy = observe_recovery_review_wait(c.snapshot.review);
+    ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(legacy));
+    expect_proposal(std::get<RecoveryReviewWait>(waited).held,
+                    std::get<RecoveryReviewWait>(legacy).held);
+    const auto resolved = resolve(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolved));
+    const auto &resolution = std::get<RecoveryKeyedReviewResolution>(resolved);
+    EXPECT_EQ(resolution.record, c.record.ref);
+    expect_proposal(resolution.resolution.selected_at_restart, c.record.preview.preview.freeze);
+}
+
+TEST(DowntimeRecoveryKeyedRecords, R08Stored4055RowClosureStaysRefused) {
+    auto c = k05r();
+    rows(c) = k05_closure(4'055);
+    c.rebind({"x", recovery_keyed_version_v1});
+    refuses_replay(c, Want::InputLimit);
+    refuses_wait(c, Want::InputLimit);
+    refuses_resolve(c, Want::InputLimit);
+}
+
+// ---- W: Review wait ----
+
+TEST(DowntimeRecoveryKeyedRecords, W01WaitAfterReplayEqualsLegacyWait) {
+    auto c = k03();
+    c.snapshot.review.observed_at = {"o-wait", at(6'000)};
+    const auto waited = wait_on(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(waited));
+    const auto legacy = observe_recovery_review_wait(c.snapshot.review);
+    ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(legacy));
+    EXPECT_EQ(std::get<RecoveryReviewWait>(waited).deadline,
+              std::get<RecoveryReviewWait>(legacy).deadline);
+    expect_proposal(std::get<RecoveryReviewWait>(waited).held,
+                    std::get<RecoveryReviewWait>(legacy).held);
+    expect_timer(std::get<RecoveryReviewWait>(waited).held.timer, main_at(3'500));
+}
+
+TEST(DowntimeRecoveryKeyedRecords, W02WaitRefusalsAndSnapshotBinding) {
+    for (const auto &fault :
+         joined({{snapshot_faults().at(0), snapshot_faults().back()}, wait_binding_faults()})) {
+        SCOPED_TRACE(fault.name);
+        auto c = k03();
+        fault.fault(c);
+        refuses_wait(c, fault.want);
+    }
+}
+
+// ---- V: keyed resolution ----
+
+TEST(DowntimeRecoveryKeyedRecords, V01CountNotAdmittedForKeyedOnlyEpisode) {
+    auto c = k03(Choice::CountElapsed);
+    refuses_resolve(c, Want::ChoiceUnavailable);
+}
+
+TEST(DowntimeRecoveryKeyedRecords, V02AuthorizedFreezeOnKeyedOnlyEpisode) {
+    auto c = k03();
+    const auto result = resolve(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(result));
+    const auto &resolution = std::get<RecoveryKeyedReviewResolution>(result);
+    EXPECT_EQ(resolution.record, (RecoveryKeyedRecordRef{"record", recovery_keyed_version_v1}));
+    expect_timer(resolution.resolution.selected_at_restart.timer, main_at(3'500));
+    EXPECT_TRUE(resolution.resolution.selected_at_restart.progression.empty());
+    expect_timer(resolution.resolution.resolved.timer, main_at(3'500));
+    expect_pause(resolution.resolution.pause, {});
+}
+
+TEST(DowntimeRecoveryKeyedRecords, V03AuthorityBinding) {
+    auto record = k03();
+    record.auth().record.record_ref = "other";
+    refuses_resolve(record, Want::StaleReview);
+    auto revision = k03();
+    revision.command.command.expected_revision = "rev-old";
+    revision.echo();
+    refuses_resolve(revision, Want::StaleReview);
+}
+
+// Header l.288-290: a denied or unknown caller gets no stored-record refusal.
+TEST(DowntimeRecoveryKeyedRecords, V04NoStoredRecordRefusalWithoutAuthority) {
+    const std::vector<std::function<void(Ctx &)>> stored{
+        [](Ctx &c) {
+            std::get<RecoveryKeyedUnavailability>(c.record.preview.keyed).reason = Keyed::Source;
+        },
+        [](Ctx &c) { c.record.ref.version = 2; },
+        [](Ctx &c) {
+            c.record.preview.keyed =
+                RecoveryKeyedClosure{{}, {row(long_ref, key(2'000), 2'000, 6'000)}, {}};
+        },
+        [](Ctx &c) { c.record.ref.record_ref = long_ref; },
+        [](Ctx &c) {
+            c.record.preview.keyed =
+                RecoveryKeyedClosure{{}, std::vector<RecoveryKeyedRow>(16'385, s_row), {}};
+        }};
+    for (const auto refusal :
+         {RecoveryReviewAccessRefusal::Denied, RecoveryReviewAccessRefusal::Unknown})
+        for (std::size_t i = 0; i < stored.size(); ++i) {
+            SCOPED_TRACE(testing::Message() << static_cast<int>(refusal) << " / " << i);
+            auto c = k03();
+            stored[i](c);
+            c.access = refusal;
+            refuses_resolve(c, refusal == RecoveryReviewAccessRefusal::Denied
+                                   ? Want::AccessDenied
+                                   : Want::AccessUnknown);
+        }
+}
+
+TEST(DowntimeRecoveryKeyedRecords, V05CountResolutionWithoutSchedule) {
+    Fixture f;
+    f.schedules.clear();
+    f.delivered.clear();
+    f.timer = main_at(9'000);
+    f.restart = 4'000;
+    auto c = context(Policy::Review, Choice::CountElapsed, std::move(f), k09_record);
+    expect_timer(c.record.preview.preview.freeze.timer, main_at(9'000));
+    const auto waited = wait_on(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(waited));
+    expect_timer(std::get<RecoveryReviewWait>(waited).held.timer, main_at(9'000));
+    const auto result = resolve(c);
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(result));
+    expect_timer(std::get<RecoveryKeyedReviewResolution>(result).resolution.resolved.timer,
+                 main_at(5'000));
+}
+
+TEST(DowntimeRecoveryKeyedRecords, V06RecordBindingInResolve) {
+    auto command = k03();
+    command.command.expected_record.record_ref = "other";
+    command.echo();
+    refuses_resolve(command, Want::StaleReview);
+    auto snapshot = k03();
+    snapshot.snapshot.record.record_ref = "other";
+    refuses_resolve(snapshot, Want::RecordMismatch);
+}
+
+// ---- S: refusal sweep (clause coverage: build/core-009/t2b-refusal-sweep.md) ----
+
+TEST(DowntimeRecoveryKeyedRecords, S1ReplayRefusalsForEveryPolicy) {
+    for (const auto policy : policies) {
+        auto base = context(policy);
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replay(base)));
+        for (const auto &fault : joined({caller_input_faults(), record_faults()})) {
+            SCOPED_TRACE(testing::Message()
+                         << fault.name << ", policy " << static_cast<int>(policy));
+            auto c = context(policy);
+            fault.fault(c);
+            refuses_replay(c, fault.want);
+        }
+    }
+}
+
+TEST(DowntimeRecoveryKeyedRecords, S2WaitRefusalsForEveryPolicy) {
+    for (const auto policy : policies) {
+        auto base = context(policy);
+        ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(wait_on(base)));
+        for (const auto &fault : joined({caller_input_faults(), record_faults(), snapshot_faults(),
+                                         wait_binding_faults()})) {
+            SCOPED_TRACE(testing::Message()
+                         << fault.name << ", policy " << static_cast<int>(policy));
+            auto c = context(policy);
+            fault.fault(c);
+            refuses_wait(c, fault.want);
+        }
+    }
+}
+
+// Resolution needs a Review hold, so the policy is Review; every choice value runs.
+TEST(DowntimeRecoveryKeyedRecords, S3ResolveRefusalsForEveryChoice) {
+    for (const auto choice : {Choice::Freeze, Choice::CountElapsed}) {
+        auto base = context(Policy::Review, choice);
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(base)));
+        for (const auto &fault : joined(
+                 {caller_input_faults(), record_faults(), snapshot_faults(), resolve_faults()})) {
+            SCOPED_TRACE(testing::Message()
+                         << fault.name << ", choice " << static_cast<int>(choice));
+            auto c = context(Policy::Review, choice);
+            fault.fault(c);
+            refuses_resolve(c, fault.want);
+        }
+        auto denied = context(Policy::Review, choice);
+        denied.command.command.correction = TimerSignedDelta{1'000, nullopt};
+        denied.echo();
+        denied.auth().authorization.correction_access =
+            TimerEditorialAccess{TimerEditorialAccessState::denied, nullopt};
+        const auto result = resolve(denied);
+        ASSERT_TRUE(std::holds_alternative<RecoveryCorrectionRefusal>(result));
+        EXPECT_EQ(std::get<RecoveryCorrectionRefusal>(result).editorial_disposition,
+                  TimerEditorialDisposition::access_denied);
+    }
+}
+
+// Pairwise order where header l.177-182 and l.244-247 state it.
+TEST(DowntimeRecoveryKeyedRecords, S4RefusalOrder) {
+    auto version = context(Policy::Review);
+    version.input.version = 2;
+    version.access = RecoveryReviewAccessRefusal::Denied;
+    refuses_resolve(version, Want::UnknownVersion);
+    auto stored = context(Policy::Review);
+    stored.record.ref.record_ref = long_ref;
+    stored.record.ref.version = 2;
+    refuses_replay(stored, Want::InputLimit);
+    auto mismatch = context(Policy::Review);
+    mismatch.record.preview.version = 2;
+    rows(mismatch).selected.at(0).occurrence.run = ScheduleFoldRun::Second;
+    refuses_replay(mismatch, Want::UnknownVersion);
+    auto binding = context(Policy::Review);
+    binding.snapshot.review.timer_lineage = "L2";
+    binding.snapshot.review.pause = {};
+    refuses_wait(binding, Want::RecordMismatch);
+}
+} // namespace
