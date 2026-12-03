@@ -3,6 +3,7 @@
 // the closing contract review's §5 list and the T1a carry list (T600-6, T600-11, C600T-3).
 // Same sources and timing as T1a (continuation_tests.cpp): Q admitted at 1000 ms, edge
 // 16000 ms, lease 13000 ms. Finish rule: RC4 and RC7. Admitted-path rows are simulated (R4).
+// Round 7 (owner item F): B17/B18, HC41 foreign phase under RC20 (…-corrections-3.md).
 #include "fixture.hpp"
 
 using namespace api013;
@@ -18,6 +19,28 @@ void read_then(AuthRig &r, std::function<void()> during = {}) {
 }
 void require_ended(const auth::AuthRequestHandle &q, AuthFailure cause, const char *where) {
     require(q.status().state == auth::RequestState::ended && q.status().cause == cause, where);
+}
+// RC20: everything a foreign-kind refusal must leave as it was (no record, copy, job, permit,
+// association, response reserve or writer unit).
+struct Snapshot {
+    auth::testing::AuthInspection a;
+    std::uint64_t associations, response_capacity, units;
+};
+Snapshot snapshot(AuthRig &r) {
+    const auto h = r.instance->inspect();
+    return {r.inspect_auth(), h.associations, h.response.capacity, h.accepted_units};
+}
+bool unchanged(const Snapshot &b, const Snapshot &a) {
+    return b.a.requests == a.a.requests && b.a.stage_records == a.a.stage_records &&
+           b.a.jobs == a.a.jobs && b.a.permit_acquisitions == a.a.permit_acquisitions &&
+           b.a.permit_releases == a.a.permit_releases &&
+           b.a.stage_copy_bytes == a.a.stage_copy_bytes && b.a.permit_held == a.a.permit_held &&
+           b.associations == a.associations && b.response_capacity == a.response_capacity &&
+           b.units == a.units;
+}
+// RC20 example rows: the sign_in consumer registers {initial_read, accept_verified}.
+void register_two(AuthRig &r) {
+    r.consumer->kinds = {StageKind::initial_read, StageKind::accept_verified};
 }
 const QString epoch_f = QStringLiteral("UPDATE subathon_account_installation SET "
                                        "session_epoch_ref=X'46'");
@@ -435,6 +458,105 @@ class Api013SettlementTests final : public QObject {
             const auto before = r.instance->inspect();
             refused(r.begin(p), AuthFailure::unavailable, "Missing registration refuses");
             r.nothing_reserved(before, "No job ownership or post without a dispatcher");
+        });
+    }
+    // HC41 foreign phase (C:631 "Host phase rejects before execute" as RC20 corrects it;
+    // C:154-155, C:358): each kind outside the registered list, one try_stage call per row,
+    // from the handle or from a committed stage's completion, refuses unavailable and leaves
+    // every reservation, Q and the writer as they were. Values 6 and 255 are outside the six
+    // named kinds (RC20: never members). Mutant: a host that skips the membership check
+    // posts the stage; its body runs and the row fails.
+    void B17_foreign_phase_data() {
+        QTest::addColumn<int>("kind");
+        QTest::addColumn<bool>("in_completion");
+        const std::pair<const char *, int> kinds[] = {
+            {"upgrade_read", static_cast<int>(StageKind::upgrade_read)},
+            {"upgrade_check_before", static_cast<int>(StageKind::upgrade_check_before)},
+            {"upgrade_check_after", static_cast<int>(StageKind::upgrade_check_after)},
+            {"save_upgrade", static_cast<int>(StageKind::save_upgrade)},
+            {"value_6", 6},
+            {"value_255", 255}};
+        for (const bool c : {false, true})
+            for (const auto &[name, k] : kinds)
+                QTest::newRow((std::string(c ? "completion_" : "handle_") + name).c_str())
+                    << k << c;
+    }
+    void B17_foreign_phase() {
+        QFETCH(int, kind);
+        QFETCH(bool, in_completion);
+        scenario([kind, in_completion] {
+            AuthRig r;
+            register_two(r);
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            const auto k = static_cast<StageKind>(kind);
+            if (!in_completion) {
+                const auto before = snapshot(r);
+                refused(q.try_stage(k, payload("x")), AuthFailure::unavailable,
+                        "Foreign kind from the handle refuses unavailable");
+                require(unchanged(before, snapshot(r)),
+                        "Refusal reserves, copies and posts nothing");
+                QTest::qWait(200); // bounded drain: a posted foreign stage would run here
+                require(r.consumer->bodies == 0 && r.consumer->settled.empty() &&
+                            r.consumer->completions == 0 && r.directory->calls == 0,
+                        "No body, settle, completion or lookup after the refusal");
+                require(q.status().state == auth::RequestState::live && !q.status().cause,
+                        "Q stays live with no cause");
+                (void)ok(q.try_stage(StageKind::initial_read, payload("a")),
+                         "A registered stage still admits after the refusal");
+                r.wait([&] { return r.consumer->bodies == 1; }, "The registered stage runs");
+                return;
+            }
+            read_then(r);
+            std::optional<auth::AuthResult<std::uint64_t>> later;
+            std::optional<Snapshot> before, after;
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
+                if (later)
+                    return;
+                before = snapshot(r);
+                later = c.try_stage(k, payload("x"));
+                after = snapshot(r);
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Registered first stage");
+            r.wait([&] { return later.has_value(); }, "The first stage's completion runs");
+            refused(*later, AuthFailure::unavailable,
+                    "Foreign kind from the completion refuses unavailable");
+            require(unchanged(*before, *after), "Refusal reserves, copies and posts nothing");
+            QTest::qWait(200); // bounded drain: a posted foreign stage would run here
+            require(r.consumer->bodies == 1 && r.consumer->settled.size() == 1 &&
+                        r.consumer->completions == 1,
+                    "Only the first stage ran; no foreign body or settle");
+            require(q.status().state == auth::RequestState::live && !q.status().cause,
+                    "Q stays live with no cause");
+        });
+    }
+    // RC20 control: both registered kinds admit, from the handle and from a completion, and
+    // each body sees the posted kind.
+    void B18_registered_phase() {
+        scenario([] {
+            AuthRig r;
+            register_two(r);
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            std::vector<StageKind> seen;
+            r.consumer->body = [&seen](auth::AuthExecution &, auth::StageView v) {
+                seen.push_back(v.kind);
+                return std::optional{reply("env")};
+            };
+            std::optional<auth::AuthResult<std::uint64_t>> second;
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
+                if (!second)
+                    second = c.try_stage(StageKind::accept_verified, payload("b"));
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")),
+                     "Registered initial_read admits from the handle");
+            r.wait([&] { return second.has_value(); }, "The first stage's completion runs");
+            (void)ok(std::move(*second), "Registered accept_verified admits from the completion");
+            r.wait([&] { return seen.size() == 2; }, "Both registered stages run");
+            require(seen[0] == StageKind::initial_read && seen[1] == StageKind::accept_verified,
+                    "Each body sees the posted kind");
         });
     }
     // HC44 (C:183-191, C:634): settle throws once; actual outcome kept, the consumer

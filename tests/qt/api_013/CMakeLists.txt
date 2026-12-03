@@ -52,7 +52,14 @@ foreach(api_013_case IN ITEMS
         B10_abnormal_envelope:absent
         B10_abnormal_envelope:throws B11_teardown_drain B12_early_edge_closure
         B13_no_dispatcher B14_settle_throws
-        B15_stage_at_lease B16_record_pool_full_later_stage)
+        B15_stage_at_lease B16_record_pool_full_later_stage
+        B17_foreign_phase:handle_upgrade_read B17_foreign_phase:handle_upgrade_check_before
+        B17_foreign_phase:handle_upgrade_check_after B17_foreign_phase:handle_save_upgrade
+        B17_foreign_phase:handle_value_6 B17_foreign_phase:handle_value_255
+        B17_foreign_phase:completion_upgrade_read B17_foreign_phase:completion_upgrade_check_before
+        B17_foreign_phase:completion_upgrade_check_after B17_foreign_phase:completion_save_upgrade
+        B17_foreign_phase:completion_value_6 B17_foreign_phase:completion_value_255
+        B18_registered_phase)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_settlement "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180

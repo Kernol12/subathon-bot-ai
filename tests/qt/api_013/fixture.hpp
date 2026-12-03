@@ -64,6 +64,12 @@ struct Consumer final : auth::AuthStageDispatcher {
         stages.push_back(v.stage);
         return failures.call([&] { return body ? body(e, v) : std::optional{reply("env")}; });
     }
+    // RC20: the compiled stage-kind list, read once at binding; a row narrows it before
+    // start_auth. All six by default, so the other rows keep their registration.
+    std::vector<StageKind> kinds{StageKind::initial_read,        StageKind::accept_verified,
+                                 StageKind::upgrade_read,        StageKind::upgrade_check_before,
+                                 StageKind::upgrade_check_after, StageKind::save_upgrade};
+    std::span<const StageKind> stage_kinds() const noexcept override { return kinds; }
     bool throw_settle = false; // HC44: an unexpected consumer exception (C:183-191)
     void settle(const auth::AuthSettlementView &v) override {
         settled.push_back(v);
