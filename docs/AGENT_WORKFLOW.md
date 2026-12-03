@@ -240,8 +240,10 @@ subdirectory per session.
     paths and removes nothing. If you cannot verify this, leave the tree in
     place and report it.
   - Keep the review session's build trees while its latest posted verdict or a
-    pending review stage requires that same session to re-check. Clean up once
-    its review is posted and neither requires another re-check from that session.
+    pending review stage requires that same session to re-check. Clean an exact
+    build tree that is verified to belong to the review session only after its
+    review is posted, it owes no re-check, and no session or pending stage needs
+    the tree, including under another task.
   - The coordinator cleans one exact build tree per command, with no glob and no
     force option.
   - It cleans nothing that the checkpoint, the advisor page or an open
@@ -302,19 +304,16 @@ subdirectory per session.
     unless "Closed tasks" below applies.
   - **Closed tasks (owner decision, 2026-12-03, "Q: yes").** For a task whose
     issue is closed and that has no open or parked pull request, this rule
-    replaces the assignment record and nothing else. Identify exactly one
-    merged pull request of that task, by the worktree's checked-out branch
-    being that pull request's head branch in the same repository, or by its
-    detached HEAD being listed among that pull request's commits. Read back
-    that pull request's merge commit first. Before a removal, confirm that the
+    replaces the assignment record and nothing else. Find every pull request
+    in the repository, merged or not, whose head branch in the same repository
+    is the worktree's checked-out branch, or whose commits include its
+    detached HEAD. There must be exactly one, it must be merged, and it must
+    belong to that closed task. Read back that pull request's merge commit
+    first. Before a removal, confirm that the
     issue is still closed and that no current assignment, session, pending
     stage, or open or parked pull request needs the worktree, including work
-    tracked under another issue. Verify that the worktree's current HEAD is an
-    ancestor of the current `main` on GitHub, after a fetch; a squash or rebase
-    merge alone does not satisfy this check, and the local `main` branch does
-    not count. The worktree may then go when it holds no uncommitted or
-    unpushed work, including an untracked file, its records are saved and
-    checked as below, and no other case under "What stays" applies. Keep and
+    tracked under another issue. The worktree may then go when its records are
+    saved and checked as below and no other case under "What stays" applies. Keep and
     report the worktree when the match is ambiguous, when its path or branch
     was reused for other work, when its HEAD is on the first-parent history of
     `main`, because it may then be a new session's start, or when any of
@@ -348,24 +347,28 @@ subdirectory per session.
     After checking the worktree for records, skip steps 1 to 3 when there are
     none. Make no directory for that worktree under `build/evidence/`, and
     write "no records to save" in its line of the task's removal record.
-    1. List the records in the worktree and write the path and the SHA-256 hash
-       of each regular file, taken from the worktree, into a list.
+    1. List the records in the worktree and write the path, the SHA-256 hash
+       and the executable bit of each regular file, taken from the worktree,
+       into two lists: the hashes and the executable bits.
     2. Make a new directory `build/evidence/TASK-ID/<worktree directory name>/`
        in the primary checkout. `build/` there is ignored and is never
        committed. If a directory of that name exists, leave it as it is and add
-       a suffix to the new one. Store the list from step 1 in it as
-       `SHA256SUMS`, and copy the records, keeping relative paths, into its
-       subdirectory `files/`.
+       a suffix to the new one. Store the lists from step 1 in it as
+       `SHA256SUMS` and `MODES`, and copy the records, keeping relative paths
+       and executable bits, into its subdirectory `files/`.
     3. Check that the relative paths of the regular files under `files/` are
        exactly the paths in `SHA256SUMS`, with none missing and none extra, and
-       that every hash matches.
+       that each copied file matches the original's SHA-256 hash in
+       `SHA256SUMS` and its executable bit in `MODES`.
 
     If a record is a symbolic link or another special file, if any record
     cannot be copied, or if either check in step 3 fails, keep the worktree and
     report why.
   - **What stays.** A worktree stays, and is reported, in each of these cases:
-    it holds uncommitted or unpushed work, including an untracked file; a
-    running session uses it; it contains another registered worktree; it
+    it holds uncommitted or unpushed work, including an untracked file; its
+    current HEAD is not an ancestor of the current `main` on GitHub, checked
+    after a fetch, where the local `main` branch does not count and a squash or
+    rebase merge alone does not satisfy the check; a running session uses it; it contains another registered worktree; it
     cannot be matched to a merged pull request; its task is security-blocked or
     is handled on the advisor's Claude track; it holds material that must be
     kept and that has not been saved and checked as above; or the checkpoint,
@@ -396,7 +399,14 @@ subdirectory per session.
   the same conditions. It deletes a branch only when all its commits are in
   `main`, no worktree or session uses it and no open or parked PR or pending stage
   needs it. "In `main`" means that the current tip of the exact local or remote
-  branch is an ancestor of the current `main` on GitHub, after a fetch. Otherwise it keeps the branch and reports it; it never forces a
+  branch is an ancestor of the current `main` on GitHub, after a fetch. It
+  deletes the branch only if it still belongs to the merged pull request, and
+  the deletion is conditional on the branch tip still being the exact commit
+  that was verified. For a local branch, read the tip again directly before
+  `git branch -d`. For a remote branch, name the verified commit as the expected
+  value in the delete command, so that GitHub refuses the deletion when the tip
+  has moved; when no such condition can be given, keep the branch and report
+  it. Otherwise it keeps the branch and reports it; it never forces a
   deletion.
 - When a task stops without a merge, the coordinator applies the same checks and
   deletes only what no pending stage needs.
