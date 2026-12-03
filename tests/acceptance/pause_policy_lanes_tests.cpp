@@ -303,6 +303,17 @@ TEST(PausePolicyLanesAcceptance, E02SplitLanesRefuseWhereCombinedRefuses) {
     EXPECT_EQ(cells.size(), 360U);
     EXPECT_EQ(refused, 150U);
 
+    // Each lane's own expired pending, exactly at its delay, with the rest valid
+    // (V1133T1-1). Combined rule `pending >= delay` refuses (validate_delay in pause_policy.cpp,
+    // l.24 on main); pause_policy.hpp:83 and :95 keep it per lane ("stream delays", "client
+    // delay").
+    EXPECT_THROW((void)observe_stream_signal({.stream_offline_pending_ms = 30'000}, defaults,
+                                             {0, StreamStatus::Offline}),
+                 std::invalid_argument);
+    EXPECT_THROW((void)observe_client_signal({.client_disconnect_pending_ms = 30'000}, defaults,
+                                             {0, ClientConnectivity::Disconnected}),
+                 std::invalid_argument);
+
     // V1133C-4: negative elapsed on an otherwise valid empty state. Whichever lane runs
     // first must refuse, so each lane is also asserted alone (R1133T1-1).
     for (const auto status : {StreamStatus::Online, StreamStatus::Offline, StreamStatus::Unknown})
@@ -316,5 +327,18 @@ TEST(PausePolicyLanesAcceptance, E02SplitLanesRefuseWhereCombinedRefuses) {
             EXPECT_THROW((void)stream_then_client({}, defaults, input), std::invalid_argument);
             EXPECT_THROW((void)client_then_stream({}, defaults, input), std::invalid_argument);
         }
+}
+
+// No oracle row names unnamed enum values; the approved header requires the refusal:
+// pause_policy.hpp:83 and :95 ("Throws std::invalid_argument for ... enum") and :101
+// ("Throws std::invalid_argument for an invalid state shape or lane") (V1133T1-2).
+TEST(PausePolicyLanesAcceptance, HeaderUnnamedEnumValuesRefuse) {
+    EXPECT_THROW((void)observe_stream_signal({}, defaults, {0, static_cast<StreamStatus>(99)}),
+                 std::invalid_argument);
+    EXPECT_THROW(
+        (void)observe_client_signal({}, defaults, {0, static_cast<ClientConnectivity>(99)}),
+        std::invalid_argument);
+    EXPECT_THROW((void)clear_pause_signal_pending({}, static_cast<PauseSignalLane>(99)),
+                 std::invalid_argument);
 }
 } // namespace
