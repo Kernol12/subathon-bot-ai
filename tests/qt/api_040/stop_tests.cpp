@@ -106,6 +106,24 @@ class Tripwire final : public native_ws::ElapsedSource {
         return inner->sample();
     }
 };
+// Replaces r's cold host by one whose elapsed source is `trip` (the Hooks.elapsed seam),
+// as ORig builds it otherwise.
+void use_tripwire(ORig &r, const std::shared_ptr<Tripwire> &trip) {
+    trip->inner = r.elapsed;
+    host::Options o;
+    o.store_path = r.store.path.toStdString();
+    o.writer_limits = account_sessions_fixture::limits();
+    o.writer_limits.pending_batches = 128;
+    o.ordered_close = miss_close;
+    r.instance.reset();
+    r.instance =
+        hooks::HostAccess::create(std::move(o), std::make_unique<TransportOwner>(r.transport),
+                                  std::make_unique<ScriptDispatcher>(r.script),
+                                  {trip, [l = r.log, w = r.wake_count](const auto &e) {
+                                       (void)w;
+                                       l->add(e);
+                                   }});
+}
 Peer ordered(ORig &r) {
     r.start();
     auto p = r.peer();
@@ -838,6 +856,53 @@ class Api040StopTests final : public QObject {
             require(r.log->count(K::command_admitted) == admitted && r.script->woke == 0,
                     "The latch cancels the wake: no wake command stamped");
             r.stop();
+        });
+    }
+    // Fix round 3, V1020I-5 and V1020I-6: a stop request the Qt owner has not consumed yet
+    // changes nothing for an ordered peer. "The first consumed stop request closes
+    // application admission" (api-host-lifecycle-v1.md l.237-238), and the stop fence
+    // latches stop on every open ordered peer (corrections §1.8, l.236-238; first cause,
+    // §1.6 l.154-155). submit: try_submit after request_stop, before the fence, on an open
+    // peer with capacity is admitted (corrections §1.3 l.72-73: stopping finds the latch
+    // already set). entry: a request arriving inside entry's own sample (between
+    // consume_stop and the entry section) latches no missed; the fence then latches stop.
+    void STOP_REQUEST_RACE_data() {
+        QTest::addColumn<bool>("entry");
+        QTest::newRow("submit") << false;
+        QTest::newRow("entry") << true;
+    }
+    void STOP_REQUEST_RACE() {
+        QFETCH(bool, entry);
+        scenario([&] {
+            ORig r;
+            const auto trip = std::make_shared<Tripwire>();
+            if (entry)
+                use_tripwire(r, trip);
+            auto [p, ref] = ordered(r);
+            struct Disarm { // the action borrows this frame
+                Tripwire &t;
+                ~Disarm() { t.armed = false; }
+            } disarm{*trip};
+            r.transport->hold_network = true;
+            if (entry) {
+                trip->at = t;
+                trip->action = [&r] { r.instance->request_stop(); };
+                trip->armed = true; // the next Qt sample is entry's, for C1
+                success(r.submit(p, "1"), "C1 admitted before any stop request");
+                require(QTest::qWaitFor([&] { return trip->fired.load(); }, wait_ms),
+                        "Stop requested inside entry's sample");
+            } else {
+                r.instance->request_stop();
+                require(r.log->count(K::stop_consumed) == 0, "Stop requested, fence not yet run");
+                require(std::holds_alternative<host::Admitted>(r.submit(p, "1")),
+                        "Before the stop fence: ordered try_submit admitted");
+            }
+            require(QTest::qWaitFor([&] { return r.log->count(K::stop_consumed) == 1; }, wait_ms),
+                    "Stop fence");
+            const auto s = r.step(p);
+            require(s.kind == Kind::close && s.cause == host::LatchCause::stop,
+                    "The fence latches stop, not missed");
+            require(r.script->entered.back() == "R", "C1 never entered");
         });
     }
 };

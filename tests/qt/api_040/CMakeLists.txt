@@ -64,7 +64,8 @@ api_040_suite(server_api_040_stop stop_tests.cpp ""
     OC63_stop_before_diagnostic OC70_rearm_after_stamp OC71_stop_after_close_notice
     C040P1_1_push_without_time C040P1_2_refusal_order_pairs:mark
     C040P1_2_refusal_order_pairs:push
-    STOP_FENCE_ORDER:push STOP_FENCE_ORDER:mark WAKE_STAMP_AFTER_IO_LATCH)
+    STOP_FENCE_ORDER:push STOP_FENCE_ORDER:mark WAKE_STAMP_AFTER_IO_LATCH
+    STOP_REQUEST_RACE:submit STOP_REQUEST_RACE:entry)
 # PR3: IO cutoff at D, peer Close and native seams, plus I1020-WAKE-4. OC29 is a
 # control (a documented limitation, 1020.24).
 api_040_suite(server_api_040_cutoff cutoff_tests.cpp "OC29_check_before_cutoff"
