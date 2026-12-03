@@ -306,7 +306,7 @@ class Storage003HeadWritersTests final : public QObject {
     }
 
     // H1-b (867.1, v22 schema): the writer's own head statement
-    // (sqlite_financial_refunds.cpp:1636) without the slot CAS passes the head trigger but
+    // (sqlite_financial_refunds.cpp:1661) without the slot CAS passes the head trigger but
     // fails the deferred slot FK at COMMIT: sql_failure, nothing changes, the writer is reusable.
     void h1bUnfollowedHeadMoveFailsAtCommit() {
         s3::check([this] {
