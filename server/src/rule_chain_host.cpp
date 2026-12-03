@@ -293,11 +293,17 @@ group_work(MilestonePort &owner, const SqliteWorkSession &s, const store::Stored
     return staged_groups(owner, s, stored);
 }
 
+// An `_ends` kind 0 row: the chain is terminal from its own rows, with no port read.
+bool ended(const store::StoredChain &stored) {
+    return std::ranges::any_of(stored.ends, [](const auto &end) { return end.kind == 0; });
+}
+
 // §6 step 3 from rows (R1026T-1): terminal with an `_ends` kind 0 row, or when every event has
 // its pass unit or a cancellation, no attempt is open and every group of its source units has
-// an occurrence row. Unknown groups are not terminal.
+// an occurrence row. Unknown groups are not terminal. The group owner is read last, and only
+// for a chain that memory_hold() does not already hold (V1026b2-17).
 bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
-    if (std::ranges::any_of(stored.ends, [](const auto &end) { return end.kind == 0; }))
+    if (ended(stored))
         return true;
     if (!stored.root || has_open_attempt(stored))
         return false;
@@ -1371,6 +1377,46 @@ enum class WorkHold { none, stopped, capacity, history, groups };
 // The stop is the chain's in-memory state, so item_of() checks it before a restore marker and
 // without reading the group owner (V1026b2-15, 1026.31).
 bool stopped_hold(const OpenChain *oc) { return oc && (oc->conflict || oc->unavailable); }
+
+// The uncleared-marker read of one session (§6 step 2), made at most once and only when a
+// classification needs it, so it never runs before a chain's stop is classified (round 8).
+class MarkerRead {
+  public:
+    explicit MarkerRead(const SqliteWorkSession &s) : s_(s) {}
+    bool operator()() {
+        if (!value_)
+            value_ = store::uncleared_marker(s_);
+        return *value_;
+    }
+
+  private:
+    const SqliteWorkSession &s_;
+    std::optional<bool> value_;
+};
+
+// The holds known without a port read, in the approved precedence (round 8, the owner's;
+// V1026b2-17, 1026.30, 1026.33): the chain's in-memory stop, then an uncleared marker with
+// pending events (the marker is read only here, after the stop). A chain held either way is not
+// terminal: a stopped attempt's work did not commit, so its event has no pass or its released
+// groups have no occurrence row, and a pending event has no pass (§6 step 3). item_of() and
+// end_chains() therefore classify it here and ask terminal(), which reads the group owner,
+// only for a chain with neither.
+enum class MemoryHold { none, stopped, marker };
+MemoryHold memory_hold(const host::HostState &st, const chain::ChainKey &key,
+                       const store::StoredChain &stored, MarkerRead &marker) {
+    const auto open = st.chains.find(key.root);
+    if (stopped_hold(open == st.chains.end() ? nullptr : &open->second))
+        return MemoryHold::stopped;
+    if (!pending_events(stored).empty() && marker())
+        return MemoryHold::marker;
+    return MemoryHold::none;
+}
+// terminal(), asked only when memory_hold() found no hold; a held chain is terminal only by an
+// `_ends` row.
+bool terminal_unless_held(host::HostState &st, const SqliteWorkSession &s,
+                          const store::StoredChain &stored, MemoryHold hold) {
+    return hold == MemoryHold::none ? terminal(st.ports.milestones, s, stored) : ended(stored);
+}
 WorkHold next_work_hold(host::HostState &st, const OpenChain *oc, const SqliteWorkSession &s,
                         const store::StoredChain &stored,
                         std::optional<StagedGroupsByUnit> *groups = nullptr) {
@@ -1808,16 +1854,18 @@ namespace {
 // Precedence: rows that do not read; a rooted chain the host cannot open; an open attempt; a stop
 // (the in-memory state); an uncleared marker with pending events; then, through next_work_hold, a
 // capacity hold (no item, 1026.29) and the group owner blocking the next work ([84], 1026.28).
-// The group owner is read only after the stop and the marker (V1026b2-15, 1026.31).
-// Read only; a SqliteWorkFailure always propagates.
+// The stop and the marker are classified by memory_hold() before any port read, so the group
+// owner (terminal(), next_work_hold()) is read only for a chain neither holds (V1026b2-15,
+// V1026b2-17; 1026.31, 1026.33). Read only; a SqliteWorkFailure always propagates.
 std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
-                                const chain::ChainKey &key, bool marker, bool strict) {
+                                const chain::ChainKey &key, MarkerRead &marker, bool strict) {
     const auto read = strict ? std::optional{store::read_chain(s, key)} : read_rows(s, key);
     if (!read) // Its rows do not read, so load() itself is unavailable ([81]).
         return HeldItem{key, std::nullopt, HoldReason::history_unavailable, {}, {},
                         {},  std::nullopt, ChainRefusal::unavailable};
     const auto &stored = *read;
-    if (terminal(st.ports.milestones, s, stored))
+    const auto hold = memory_hold(st, key, stored, marker);
+    if (terminal_unless_held(st, s, stored, hold))
         return std::nullopt;
     if (stored.root) {
         // [81] (R1026b2-2): classified as load() does. A chain open in the host is checked for
@@ -1864,7 +1912,7 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
                         ChainRefusal::none};
     const auto open = st.chains.find(key.root);
     const OpenChain *oc = open == st.chains.end() ? nullptr : &open->second;
-    if (stopped_hold(oc))
+    if (hold == MemoryHold::stopped)
         return HeldItem{key,
                         std::nullopt,
                         HoldReason::automatic_attempts_stopped,
@@ -1873,7 +1921,7 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
                         std::move(pending),
                         oc->stop_cause,
                         ChainRefusal::none};
-    if (marker && !pending.empty())
+    if (hold == MemoryHold::marker)
         return HeldItem{
             key,          std::nullopt,      HoldReason::restore_marker, {}, {}, std::move(pending),
             std::nullopt, ChainRefusal::none};
@@ -1891,11 +1939,11 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
     return std::nullopt;
 }
 std::optional<HeldItem> chain_item(host::HostState &st, const SqliteWorkSession &s,
-                                   const chain::ChainKey &key, bool marker) {
+                                   const chain::ChainKey &key, MarkerRead &marker) {
     return item_of(st, s, key, marker, false);
 }
 std::optional<HeldItem> strict_item(host::HostState &st, const SqliteWorkSession &s,
-                                    const chain::ChainKey &key, bool marker) {
+                                    const chain::ChainKey &key, MarkerRead &marker) {
     return item_of(st, s, key, marker, true);
 }
 } // namespace
@@ -1912,7 +1960,7 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     auto &st = *state_;
     return read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<HeldItem> out;
-        const bool marker = store::uncleared_marker(s);
+        MarkerRead marker(s);
         for (const auto &root : store::chain_roots(s, st.installation))
             if (auto item = chain_item(st, s, {st.installation, root}, marker))
                 out.push_back(std::move(*item));
@@ -1980,7 +2028,7 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
     std::optional<StopCause> cause;
     std::optional<store::StoredChain> after;
     const auto read = [&](const SqliteWorkSession &s) {
-        const bool marker = store::uncleared_marker(s);
+        MarkerRead marker(s);
         const auto take = [&](const HeldItem &now, const chain::ChainKey &key) {
             if (now.attempt_unit != item.attempt_unit)
                 return;
@@ -2072,6 +2120,7 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
     std::vector<Planned> plan;
     const auto read = [&](const SqliteWorkSession &s) {
         plan.clear();
+        MarkerRead marker(s);
         for (const auto &key : keys) {
             if (key.installation != st.installation)
                 return ChainRefusal::not_offered;
@@ -2084,7 +2133,10 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
             // Strict (round 6): a read or classification that throws is not_offered for the
             // whole batch, a SqliteWorkFailure unavailable; nothing is written (1026.21).
             const auto rows = std::optional{store::read_chain(s, key)};
-            if (!rows->root || terminal(st.ports.milestones, s, *rows))
+            // A stopped or marker-held chain is classified before the group owner is read, so a
+            // failing owner read cannot refuse it (V1026b2-17, 1026.33).
+            if (!rows->root ||
+                terminal_unless_held(st, s, *rows, memory_hold(st, key, *rows, marker)))
                 return ChainRefusal::not_offered;
             std::vector<std::string> open;
             for (const auto &attempt : rows->attempts)
@@ -2093,7 +2145,7 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
                     std::ranges::none_of(rows->closures,
                                          [&](const auto &c) { return c.unit == attempt.unit; }))
                     open.push_back(attempt.unit);
-            const auto item = strict_item(st, s, key, store::uncleared_marker(s));
+            const auto item = strict_item(st, s, key, marker);
             plan.push_back(
                 {key, std::move(open), item ? std::optional{item->reason} : std::nullopt});
         }
