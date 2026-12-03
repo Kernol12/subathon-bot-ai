@@ -530,6 +530,7 @@ struct ChainCases {
     void c1026zvMarkerHoldPrecedesGroupOwnerRead();
     void c1026zwStopHoldPrecedesGroupOwnerTerminalityRead();
     void c1026zxStoppedChainResumesWithoutGroupOwnerRead();
+    void c1026zyStopPrecedesRestoreMarker();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -935,6 +936,9 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zxStoppedChainResumesWithoutGroupOwnerRead() {
         guard(&ChainCases::c1026zxStoppedChainResumesWithoutGroupOwnerRead);
+    }
+    void c1026zyStopPrecedesRestoreMarker() {
+        guard(&ChainCases::c1026zyStopPrecedesRestoreMarker);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2465,6 +2469,39 @@ void ChainCases::c1026zxStoppedChainResumesWithoutGroupOwnerRead() {
             released.occurrences.at(0).occurrence.occurrence == "O1-R");
     s.run();
     QVERIFY(s.rows("R").terminal);
+}
+// Green guard (advisor 1026.34; T1026b2-r8-1, T1026b2-r7-2): the stop precedes the restore marker
+// (1026.30, 1026.31; item_of's precedence, rule_chain_host.cpp l.1854-1855). As c1026y, E1's pass
+// rolls back twice (I1026-RB), so R's automatic attempts stop with the cause writer_rollback and
+// E1 stays pending; then the restore owner records a marker, an uncleared marker with pending
+// events. review() lists R once, as automatic_attempts_stopped with cause writer_rollback and
+// pending {E1}, and ending R records that reason in its decision audit.
+void ChainCases::c1026zyStopPrecedesRestoreMarker() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                        rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit admits E1
+    for (int i = 0; i < 2; ++i) {
+        CHAIN_OK(s.fail_next_unit());
+        QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+    }
+    CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
+    const auto held = s.review();
+    QCOMPARE(count(held, [&](const HeldItem &h) { return h.chain == s.key("R"); }), std::size_t{1});
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r && r->reason == HoldReason::automatic_attempts_stopped);
+    QVERIFY(r->cause == StopCause::writer_rollback);
+    QVERIFY(r->pending_events == std::vector{s.event("R", 1)});
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::automatic_attempts_stopped});
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
