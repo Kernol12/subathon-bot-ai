@@ -34,7 +34,7 @@
     "Scope: STORAGE-043 (#1139, filed under advisor 949.5 from R949I-6) makes the H2 refund replay in accept_refund (server/src/sqlite_financial_refunds.cpp) run clock_closure_fence with the command's typed principal.installation_ref after match_refund and before the disclosure check, as #949's H1 replay and #834's historical() do (PR #1003, \"Closure fence\" and \"Numbered r5 correction 03\"). The production change is +6/-0: four comment lines and the two-line call. Synthetic fixtures only.",
     "No contract stage: the contract is PR #1003's merged body sections named above, and the issue body names the three test shapes (FN-3 and IN-a shapes plus a matching replay). No contract file or contract review exists.",
     "Commit chain on PR #1148 from main 79492849: c873c178 (tests) -> 539075e5 (RP-d rows, test-only) -> 33dac0a1 (fence call) -> 3904702c (CI count 33) -> 95621d2a (RP-h rows, test-only) -> 5009aea3a51e34b1aa4b40b508bcb4c9f7252977 (CI count 35). Tests and implementation share PR #1148. The PR head on GitHub was read back as 5009aea3 with these six commits when this record was drafted.",
-    "Tests packet paths: c873c178 changed only tests/qt/storage_003/head_writers_tests.cpp (+128). That file changed again at 539075e5 (RP-d) and 95621d2a (RP-h), both test-only commits with their own test reviews inside the implementation stage, so no tests-stage path is byte-identical from c873c178 to 5009aea3. The tests packet records the file at its reviewed tests revision, and the implementation packet binds it at the head. Unlike the STORAGE-044 and TWITCH-001 precedents, no unchanged tests-stage path exists to bind instead.",
+    "Tests stage bound at the head (advisor 1139.3, precedent STORAGE-021). The tests stage was reviewed at c873c178, which changed only tests/qt/storage_003/head_writers_tests.cpp (+128), by Claude initial b81a3398, Codex 01a23b88 and Claude closing 223e9bff (all approved); those three receipts stay in the tests packet as history. The head file is that file plus two test-only additions, each reviewed on its own: RP-d 539075e5 (advisor 1139.1, test review c605cd55-e23e-48d2-a4e3-2e334a08ea4e, comment 7376143768) and RP-h 95621d2a (C1139I-1, test review 55674eff, comment 7377334529). git diff --numstat c873c178 5009aea3 -- tests gives +127/-0: head_writers_tests.cpp +83/-0 and head_writers_fixture.hpp +44/-0. The tests packet binds head_writers_tests.cpp at 5009aea3, approved there by the RP-h test review 55674eff, the Codex re-check 01a23bbb and the fresh closing review 79d06bbf. The RP-h test review has no receipt phase in the schema (one initial per stage; verification is Codex), so it is cited here and in evidence, not as a packet review. head_writers_fixture.hpp is bound in the implementation packet only.",
     "Intended red (ADR-0014 point 1), recorded on PR #1148. c873c178 (comment 7375984171): exit 4, 27 passed, 4 failed, 0 skipped; RP-e1/e2 and RP-i1/i2 fail at their refusal assertion (head_writers_tests.cpp:392) with (transaction 1, error 0, returned 1); RP-c1/c2 and the 25 #949 cases pass; log intended-red-c873c178.log SHA-256 cd612c1006d93629bdc79afef88fce0fbeded3429aeee696a2ffe1a1b1cc432f. 539075e5 (comment 7376144116): exit 6, 27 passed, 6 failed; RP-d1/d2 fail at l.393 (main returns denied_disclosure instead of the fence refusal), RP-e and RP-i fail as before; log intended-red-rpd-539075e5.log SHA-256 b883ee039958e23e5fe588ab7ddd6bcefa1a5a55edf9bc74b09245c75436f56a.",
     "Test-only commits inside the implementation stage, each reviewed before the commit that follows it. RP-d (advisor 1139.1, from C1139T-1: Authority::disclosure is settable, so \"fence before disclosure\" is pinned): test review c605cd55-e23e-48d2-a4e3-2e334a08ea4e at 539075e5 approved (R1139D-1, R1139D-2; comment 7376143768), then the red above. RP-h (fix round 1 for blocker C1139I-1, advisor 1139.2, a 1026.26 green guard): test review 55674eff at 5009aea3 approved with no findings (comment 7377334529); the current-head mutant (mutate_h.py) gives exit 2, 33 passed, 2 failed, exactly RP-h1/h2 at l.487, log mutant-current-head-5009aea3.log SHA-256 2c676f18c4fc1073ff2c5a5ab4dc8cc8bc6e56b1942651ed9000c4bf7647f460, row comparison row-compare-5009aea3.txt SHA-256 51e4309b0560f01629e2e6ce3406cecb93389695e2f5a4700c71d15c148035f0.",
     "CI count history (R1139D-1, R1139I-2): storage-003-head-writers.suite at ci.yml:565 went 25 (main) -> 31 (planned with the tests, R1139T-1, V1139T-1, C1139T-2) -> 33 (after RP-d, 3904702c) -> 35 (after RP-h, 5009aea3). The value 33 at 3904702c follows R1139D-1 and is not a deviation from the carried value 31.",
@@ -61,7 +61,7 @@
     ],
     "stages": {
       "tests": {
-        "revision": "c873c178bf732f1e9e8f86185493b6f3236b1818",
+        "revision": "5009aea3a51e34b1aa4b40b508bcb4c9f7252977",
         "authors": [
           "git:Kernol12"
         ],
@@ -110,6 +110,34 @@
             "findings": [
               "C1139T-1",
               "C1139T-2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23bbb-a3e7-75a0-963c-4798befdf4d7",
+            "revision": "5009aea3a51e34b1aa4b40b508bcb4c9f7252977",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7377334938",
+            "findings": [
+              "V1139I-3",
+              "V1139I-4"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:79d06bbf-c3bf-4603-a628-353daa887cb2",
+            "revision": "5009aea3a51e34b1aa4b40b508bcb4c9f7252977",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7377335339",
+            "findings": [
+              "C1139I-5",
+              "C1139I-6"
             ],
             "blocking_findings": []
           }
