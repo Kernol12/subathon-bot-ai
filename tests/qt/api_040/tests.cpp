@@ -39,6 +39,17 @@ template <class F> std::size_t large_allocations(std::size_t n, F f) {
 void require_items(const ORig &r, std::vector<Item> expected, const char *where) {
     require(r.native.items == expected, where);
 }
+// 600.8/600.9 (advisor 1020.25 Q1): one auth admission through the testing seam, Qt owner.
+hooks::AuthLatch auth(ORig &r, const host::PeerLease &p) {
+    return hooks::HostAccess::admit_auth_submission(*r.instance, p);
+}
+// Charges a refused auth latch must leave unchanged ("nothing reserved", RC15).
+auto charges(ORig &r) {
+    const auto s = r.instance->inspect();
+    return std::tuple{s.associations,    s.association_charge, s.input.capacity,
+                      s.input.copies,    s.input.metadata,     s.response.capacity,
+                      s.response.copies, s.response.metadata};
+}
 } // namespace
 class Api040Tests final : public QObject {
     Q_OBJECT
@@ -518,6 +529,94 @@ class Api040Tests final : public QObject {
             require_released(r, "Admission releases associations and the response pool");
             success(r.submit(u, "2"), "U admitted after release");
             r.resolved(2);
+            r.stop();
+        });
+    }
+    // Implementation test-only commit (advisor 1020.25 Q1), through the auth seam.
+    // 600.8: an auth admission counts as a submission; mark then refuses
+    // invalid_completion permanently and the peer stays unordered
+    // (host-auth-continuations-v1-rebase-corrections.md:204-209; corrections-2.md:24, :29-30).
+    void R600_8_auth_admission_then_mark() {
+        scenario([] {
+            ORig r;
+            r.start();
+            auto p = r.peer();
+            require(auth(r, p) == hooks::AuthLatch::admitted, "Auth admission on a live peer");
+            failure(r.mark(p), host::Failure::invalid_completion, "Mark after auth admission");
+            failure(r.mark(p), host::Failure::invalid_completion, "Mark refused permanently");
+            r.submit_all(p, {"1"});
+            r.resolved(1);
+            require(QTest::qWaitFor([&] { return r.transport->takes == 1; }, wait_ms) &&
+                        r.native.items.empty() && r.instance->inspect().diagnostic_reserves == 0,
+                    "Peer stays unordered: v1 handoff, no reserve");
+            r.stop();
+        });
+    }
+    // 600.9: mark first; the auth latch refuses ordered_peer with nothing reserved and P
+    // stays ordered (host-auth-continuations-v1-rebase-corrections.md:218-219, :282-284).
+    void R600_9_mark_then_auth() {
+        scenario([] {
+            ORig r;
+            r.start();
+            auto p = r.peer();
+            success(r.mark(p), "Mark P");
+            const auto before = charges(r);
+            require(auth(r, p) == hooks::AuthLatch::ordered_peer,
+                    "Auth on an ordered peer: ordered_peer");
+            require(charges(r) == before, "Nothing reserved by the refused auth");
+            (void)r.ref_of(p); // P stays ordered: its command yields a ConnectionRef
+            r.stop();
+        });
+    }
+    // 600.9 (1020.25 Q3): mark on IO and the auth latch on Qt race; exactly one order
+    // holds (host-auth-continuations-v1-rebase-corrections.md:279-289). Mark lost:
+    // invalid_completion and P unordered. Seam lost: ordered_peer and nothing reserved
+    // (the mark's own diagnostic reserve is expected). Which order occurs is unasserted.
+    void R600_9_concurrent() {
+        scenario([] {
+            using clock = std::chrono::steady_clock;
+            ORig r;
+            r.start();
+            const auto row_bound = clock::now() + std::chrono::seconds(120);
+            for (int i = 0; i < 200; ++i) {
+                require(clock::now() < row_bound, "Row within 120 s");
+                auto p = r.peer();
+                const auto before = charges(r);
+                std::atomic<bool> ready{false}, go{false};
+                std::optional<host::Result<host::Admitted>> marked;
+                std::thread helper([&] { // blocks in on_io; the IO task spins until go
+                    marked = r.transport->on_io([&] {
+                        ready = true;
+                        const auto until = clock::now() + std::chrono::seconds(2);
+                        while (!go.load() && clock::now() < until) {
+                        }
+                        return r.transport->ingress->mark_ordered(p, r.wake_binding());
+                    });
+                });
+                const auto until = clock::now() + std::chrono::seconds(2);
+                while (!ready.load() && clock::now() < until) {
+                }
+                go = true;
+                const auto latched = auth(r, p);
+                helper.join();
+                const bool mark_won = std::holds_alternative<host::Admitted>(*marked);
+                const bool auth_won = latched == hooks::AuthLatch::admitted;
+                require(mark_won != auth_won, "Exactly one side wins");
+                if (auth_won) {
+                    failure(*marked, host::Failure::invalid_completion,
+                            "Mark lost: invalid_completion");
+                    require(auth(r, p) == hooks::AuthLatch::admitted,
+                            "Mark lost: P unordered, a second auth latch admits");
+                } else {
+                    require(latched == hooks::AuthLatch::ordered_peer, "Seam lost: ordered_peer");
+                    require(charges(r) == before, "Seam lost: nothing reserved");
+                }
+                r.disconnect(p);
+                require(
+                    QTest::qWaitFor([&] { return r.instance->inspect().diagnostic_reserves == 0; },
+                                    wait_ms),
+                    "Iteration cleanup returns the reserve");
+            }
             r.stop();
         });
     }

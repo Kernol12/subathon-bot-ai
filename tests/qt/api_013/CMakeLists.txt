@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # API-013 (#600) tests stage T1a, opt-in (SUBATHON_BUILD_API_013_STAGE1, default OFF), not
 # in CI until the implementation PR enrols it. stub.cpp: inert definitions of the proposed
-# auth surface for this target only. ../api_040/stub.cpp supplies the inert
-# Ingress::mark_ordered of #1020 until production mark_ordered exists (A03).
+# auth surface for this target only. Ingress::mark_ordered is #1020's production one (A03).
 # One process per row: the native profile installs once per process (as api-host).
-add_executable(server_api_013_continuation continuation_tests.cpp stub.cpp ../api_040/stub.cpp)
+add_executable(server_api_013_continuation continuation_tests.cpp stub.cpp)
 set_target_properties(server_api_013_continuation PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_continuation PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -31,7 +30,7 @@ foreach(api_013_case IN ITEMS
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
 # T1b: policy, cancellation, stop, settlement and finish (its own tests stage).
-add_executable(server_api_013_settlement settlement_tests.cpp stub.cpp ../api_040/stub.cpp)
+add_executable(server_api_013_settlement settlement_tests.cpp stub.cpp)
 set_target_properties(server_api_013_settlement PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_settlement PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -66,7 +65,7 @@ foreach(api_013_case IN ITEMS
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
 # T1c: secrets, elapsed time, limits and copies (its own tests stage, advisor 600.13).
-add_executable(server_api_013_resources resources_tests.cpp stub.cpp ../api_040/stub.cpp)
+add_executable(server_api_013_resources resources_tests.cpp stub.cpp)
 set_target_properties(server_api_013_resources PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_resources PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")

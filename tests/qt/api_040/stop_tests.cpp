@@ -86,6 +86,44 @@ struct Peer {
     host::PeerLease p;
     host::ConnectionRef ref;
 };
+// V1020I-1: an elapsed source that, once armed, runs `action` inside the first Qt-owner
+// sample at or after `at`, then delegates to the fixture's source. Passed through the
+// existing Hooks.elapsed seam; the action runs while the host holds no lock.
+class Tripwire final : public native_ws::ElapsedSource {
+  public:
+    std::shared_ptr<Elapsed> inner;
+    std::uint64_t at = 0;
+    std::function<void()> action;
+    mutable std::atomic<bool> armed{false}, fired{false};
+    const std::thread::id owner = std::this_thread::get_id();
+    std::variant<native_ws::ElapsedInstant, native_ws::ElapsedUnavailable>
+    sample() const noexcept override {
+        if (std::this_thread::get_id() == owner && inner->now.load() >= at &&
+            armed.exchange(false)) {
+            action();
+            fired = true;
+        }
+        return inner->sample();
+    }
+};
+// Replaces r's cold host by one whose elapsed source is `trip` (the Hooks.elapsed seam),
+// as ORig builds it otherwise.
+void use_tripwire(ORig &r, const std::shared_ptr<Tripwire> &trip) {
+    trip->inner = r.elapsed;
+    host::Options o;
+    o.store_path = r.store.path.toStdString();
+    o.writer_limits = account_sessions_fixture::limits();
+    o.writer_limits.pending_batches = 128;
+    o.ordered_close = miss_close;
+    r.instance.reset();
+    r.instance =
+        hooks::HostAccess::create(std::move(o), std::make_unique<TransportOwner>(r.transport),
+                                  std::make_unique<ScriptDispatcher>(r.script),
+                                  {trip, [l = r.log, w = r.wake_count](const auto &e) {
+                                       (void)w;
+                                       l->add(e);
+                                   }});
+}
 Peer ordered(ORig &r) {
     r.start();
     auto p = r.peer();
@@ -740,6 +778,186 @@ class Api040StopTests final : public QObject {
             failure(qt_without_time(r, [&] { return refs[2].push(reply("12345")); }),
                     host::Failure::resource_limit, "resource_limit precedes elapsed_unavailable");
             r.stop();
+        });
+    }
+    // Fix round 2, V1020I-3: push and mark refuse stopping only at or after the stop fence
+    // (corrections §1.4 table, §1.2; corrections-2 §1.12). The test thread is the Qt owner
+    // and runs no event between request_stop and the call, so the fence has not run yet.
+    void STOP_FENCE_ORDER_data() {
+        QTest::addColumn<bool>("mark");
+        QTest::newRow("push") << false;
+        QTest::newRow("mark") << true;
+    }
+    void STOP_FENCE_ORDER() {
+        QFETCH(bool, mark);
+        scenario([&] {
+            ORig r;
+            r.start();
+            auto p = r.peer();
+            std::optional<host::ConnectionRef> ref;
+            if (!mark) {
+                success(r.mark(p), "Mark P");
+                ref.emplace(r.ref_of(p));
+            }
+            r.transport->hold_network = true;
+            r.instance->request_stop();
+            require(r.log->count(K::stop_consumed) == 0, "Stop requested, fence not yet run");
+            const auto result = mark ? r.mark(p) : ref->push(reply("M"));
+            require(std::holds_alternative<host::Admitted>(result),
+                    "Before the stop fence: admitted on an open peer with capacity");
+            require(QTest::qWaitFor([&] { return r.log->count(K::stop_consumed) == 1; }, wait_ms),
+                    "Stop fence");
+            const auto s = r.step(p);
+            require(s.kind == Kind::close && s.cause == host::LatchCause::stop &&
+                        r.native.attempts.empty(),
+                    "The fence latches stop; nothing is tried");
+        });
+    }
+    // Fix round 2, V1020I-1: IO latches transport between the Qt wake service's open check
+    // and its stamp (the Tripwire runs it inside the Qt sample). The latch cancels the wake:
+    // no wake command is stamped or announced (corrections §1.6 Qt side, §1.7).
+    void WAKE_STAMP_AFTER_IO_LATCH() {
+        scenario([] {
+            ORig r;
+            const auto trip = std::make_shared<Tripwire>();
+            trip->inner = r.elapsed;
+            {
+                host::Options o;
+                o.store_path = r.store.path.toStdString();
+                o.writer_limits = account_sessions_fixture::limits();
+                o.writer_limits.pending_batches = 128;
+                o.ordered_close = miss_close;
+                r.instance.reset();
+                r.instance = hooks::HostAccess::create(
+                    std::move(o), std::make_unique<TransportOwner>(r.transport),
+                    std::make_unique<ScriptDispatcher>(r.script),
+                    {trip, [l = r.log, w = r.wake_count](const auto &e) {
+                         (void)w;
+                         l->add(e);
+                     }});
+            }
+            auto [p, ref] = ordered(r);
+            struct Disarm { // the action borrows this frame
+                Tripwire &t;
+                ~Disarm() { t.armed = false; }
+            } disarm{*trip};
+            trip->at = t + 1000 * ms;
+            trip->action = [&r, &p] {
+                r.transport->on_io([&] { r.transport->ingress->transport_closed(p); });
+            };
+            success(ref.arm_wake(1000), "Wake at t+1000");
+            const auto admitted = r.log->count(K::command_admitted);
+            trip->armed = true;
+            r.elapsed->now = t + 1000 * ms;
+            require(QTest::qWaitFor([&] { return trip->fired.load() && r.script->closed == 1; },
+                                    wait_ms),
+                    "IO latched inside the Qt sample; close notice");
+            pump();
+            require(r.log->count(K::command_admitted) == admitted && r.script->woke == 0,
+                    "The latch cancels the wake: no wake command stamped");
+            r.stop();
+        });
+    }
+    // Fix round 3, V1020I-5 and V1020I-6: a stop request the Qt owner has not consumed yet
+    // changes nothing for an ordered peer. "The first consumed stop request closes
+    // application admission" (api-host-lifecycle-v1.md l.237-238), and the stop fence
+    // latches stop on every open ordered peer (corrections §1.8, l.236-238; first cause,
+    // §1.6 l.154-155). submit: try_submit after request_stop, before the fence, on an open
+    // peer with capacity is admitted (corrections §1.3 l.72-73: stopping finds the latch
+    // already set). entry: a request arriving inside entry's own sample (between
+    // consume_stop and the entry section) latches no missed; the fence then latches stop.
+    void STOP_REQUEST_RACE_data() {
+        QTest::addColumn<bool>("entry");
+        QTest::newRow("submit") << false;
+        QTest::newRow("entry") << true;
+    }
+    void STOP_REQUEST_RACE() {
+        QFETCH(bool, entry);
+        scenario([&] {
+            ORig r;
+            const auto trip = std::make_shared<Tripwire>();
+            if (entry)
+                use_tripwire(r, trip);
+            // entry (advisor 1020.31): P's IO wake records the consumed stop fences each time
+            // the host wakes P's IO owner, so a Close started before the fence shows. Static:
+            // it outlives every post of this process's host; `rig` gates it to this frame.
+            struct WakeProbe {
+                std::atomic<ORig *> rig{nullptr};
+                std::atomic<unsigned> posts{0}, before_fence{0};
+                static void post(void *c) noexcept {
+                    auto &w = *static_cast<WakeProbe *>(c);
+                    if (auto *rig = w.rig.load()) {
+                        ++w.posts;
+                        if (rig->instance->inspect().stop_fences == 0)
+                            ++w.before_fence;
+                    }
+                }
+            };
+            static WakeProbe probe;
+            r.start();
+            auto p = r.peer();
+            success(r.transport->on_io([&] {
+                return r.transport->ingress->mark_ordered(
+                    p, entry ? host::OrderedWake{&probe, &WakeProbe::post} : r.wake_binding());
+            }),
+                    "Mark P");
+            auto ref = r.ref_of(p);
+            r.elapsed->now = t;
+            struct Disarm { // the action and the probe borrow this frame
+                Tripwire &t;
+                ~Disarm() {
+                    t.armed = false;
+                    probe.rig = nullptr;
+                }
+            } disarm{*trip};
+            r.transport->hold_network = true;
+            // entry: IO steps inside C1's cancellation event, IO's first turn after the
+            // fence's wake (V1020I-8, 1020.31).
+            std::optional<host::Result<host::OrderedStep>> early;
+            if (entry) {
+                probe.rig = &r;
+                trip->at = t;
+                trip->action = [&r] { r.instance->request_stop(); };
+                r.log->set_observer([&](const hooks::Event &e) {
+                    if (e.kind != K::command_cancelled || early)
+                        return;
+                    early = r.transport->on_io(
+                        [&] { return r.transport->ingress->ordered_step(p, r.native); });
+                });
+                trip->armed = true; // the next Qt sample is entry's, for C1
+                success(r.submit(p, "1"), "C1 admitted before any stop request");
+                require(QTest::qWaitFor([&] { return trip->fired.load() && early; }, wait_ms),
+                        "Stop requested inside entry's sample; IO stepped at C1's cancellation");
+                r.log->set_observer({});
+            } else {
+                r.instance->request_stop();
+                require(r.log->count(K::stop_consumed) == 0, "Stop requested, fence not yet run");
+                require(std::holds_alternative<host::Admitted>(r.submit(p, "1")),
+                        "Before the stop fence: ordered try_submit admitted");
+            }
+            require(QTest::qWaitFor([&] { return r.log->count(K::stop_consumed) == 1; }, wait_ms),
+                    "Stop fence");
+            if (entry) {
+                // The fence comes first: admission closes and the fence increments, then
+                // queued commands are cancelled (api-host-lifecycle-v1.md l.237-239;
+                // corrections §1.8 l.236-237).
+                require(r.log->position(K::stop_consumed) < r.log->position(K::command_cancelled),
+                        "Order: stop_consumed before C1's command_cancelled");
+                // No Close starts before the fence: IO is woken for P only after it (§1.8
+                // l.239-241, "on its first turn after the wake at the fence").
+                require(probe.posts > 0 && probe.before_fence == 0,
+                        "No Close before the fence: every IO wake of P follows it");
+                require(std::holds_alternative<host::OrderedStep>(*early),
+                        "IO stepped at C1's cancellation");
+            }
+            const auto s = entry ? std::get<host::OrderedStep>(*early) : r.step(p);
+            require(s.kind == Kind::close && s.cause == host::LatchCause::stop,
+                    "The fence latches stop, not missed");
+            // The base §5 server Close, no status and no reason (api-host-lifecycle-v1.md
+            // l.247-248 "the native profile's bounded server Close"; corrections §1.8 l.239-240).
+            require(s.close && !s.close->code && s.close->reason.empty(),
+                    "Stop's Close: present, no status, empty reason");
+            require(r.script->entered.back() == "R", "C1 never entered");
         });
     }
 };

@@ -19,7 +19,7 @@ option(SUBATHON_BUILD_STREAMELEMENTS_002_STAGE1 "Build the StreamElements paymen
 option(SUBATHON_BUILD_ACCT_012_STAGE1 "Build the ACCT-012 settlement policy suites (PR-I2 suites intentional red)" OFF)
 option(SUBATHON_BUILD_STORAGE_003_STAGE1 "Build the reviewed STORAGE-003 structural baseline" OFF)
 option(SUBATHON_BUILD_API_036_STAGE1 "Build the API-036 acceptance suites" OFF)
-option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer tests (intentional red; with the api-host suite)" OFF)
+option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer acceptance tests (with the api-host suite)" OFF)
 option(SUBATHON_BUILD_API_013_STAGE1 "Build the API-013 auth continuation tests (intentional red; with the api-host suite)" OFF)
 option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (recovery and milestones stay intentional red until RULES-008 b2/RULES-009)" OFF)
 option(SUBATHON_BUILD_STORAGE_021_STAGE1 "Build the inert STORAGE-021 private interface link target" OFF)
