@@ -205,6 +205,23 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
         preview_downtime_recovery(exact.input().original)));
 }
 
+// T2c fixture self-check (advisor 1133.8): each inherited legacy case is the reviewed
+// legacy preview's own refusal on the same original input, for every policy, so it is a
+// genuine single fault of the stated type. No keyed call.
+TEST(DowntimeRecoveryKeyed, K10InheritedCasesAreLegacyRefusals) {
+    for (const auto policy : policies)
+        for (const auto &fault : legacy_faults()) {
+            SCOPED_TRACE(testing::Message()
+                         << fault.name << ", policy " << static_cast<int>(policy));
+            Fixture f;
+            f.policy = policy;
+            auto input = f.input();
+            fault.fault(f, input);
+            expect_refused<RecoveryPreviewRefusal>(preview_downtime_recovery(input.original),
+                                                   fault.want);
+        }
+}
+
 // Order where header l.177-178 states it: InputLimit, then InvalidInput, then UnknownVersion.
 TEST(DowntimeRecoveryKeyed, K10PreviewRefusalOrder) {
     Fixture f;
