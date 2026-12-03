@@ -26,6 +26,10 @@ inline constexpr std::int64_t t0 = 1'767'225'600'000; // 2026-01-01T00:00:00.000
 inline constexpr std::int64_t day = 86'400'000;
 inline const std::string long_ref(recovery_max_reference_bytes + 1, 'x');
 inline const std::vector<Policy> policies{Policy::Freeze, Policy::CountElapsed, Policy::Review};
+// No declaration, then each valid declared reason (R1133T2a-12, -15, -16).
+inline const std::vector<std::optional<RecoveryKeyedUnavailable>> declared_states{
+    std::nullopt, RecoveryKeyedUnavailable::MultiEpoch, RecoveryKeyedUnavailable::Source,
+    RecoveryKeyedUnavailable::DeliveryCoverage, RecoveryKeyedUnavailable::UnresolvedFrontier};
 
 inline RecoveryUtcInstant at(std::int64_t offset) { return {t0 + offset}; }
 inline ScheduleOccurrenceId key(std::int64_t local, ScheduleFoldRun run = ScheduleFoldRun::First) {
@@ -335,6 +339,16 @@ inline std::vector<InputCase> input_faults() {
         {"empty restart observation ref",
          [](Fixture &, RecoveryKeyedInput &in) { in.original.restart.observation_ref.clear(); },
          Want::InvalidInput},
+        // R1133T2a-15, l.39-40: no frontier (1 byte); keyed 4+1+epoch+8+1+(1, or 2 declared), so
+        // 8,388,431 + 15 + 163 (or 16 + 162 declared) = 8,388,609; one byte less fits (K10).
+        {"absent frontier, combined input one byte over",
+         [](Fixture &f, RecoveryKeyedInput &in) {
+             add_budget_rows(f, 2'035);
+             f.delivery.last_proved_frontier.reset();
+             f.delivery.epoch_ref.assign(f.delivery.declared_unavailable ? 162 : 163, 'e');
+             in = f.input();
+         },
+         Want::InputLimit},
         {"16,385 delivered entries",
          [](Fixture &f, RecoveryKeyedInput &in) {
              for (std::int64_t i = 1; i <= 16'385; ++i)

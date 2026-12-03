@@ -175,11 +175,8 @@ TEST(DowntimeRecoveryKeyed, K09NoScheduleCountAndFreeze) {
 // Preview refusal sweep: each input fault alone on a baseline shown valid, every policy.
 TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
     // R1133T2a-12: every refusal also wins while a valid reason is declared (l.177-182).
-    const std::vector<std::optional<Keyed>> declared{nullopt, Keyed::MultiEpoch, Keyed::Source,
-                                                     Keyed::DeliveryCoverage,
-                                                     Keyed::UnresolvedFrontier};
     for (const auto policy : policies)
-        for (const auto reason : declared) {
+        for (const auto reason : declared_states) {
             SCOPED_TRACE(testing::Message()
                          << "policy " << static_cast<int>(policy) << ", declared "
                          << (reason ? static_cast<int>(*reason) : -1));
@@ -187,6 +184,11 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
             base.policy = policy;
             base.delivery.declared_unavailable = reason;
             ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
+                preview_keyed_downtime_recovery(base.input())));
+            add_budget_rows(base, 2'035); // R1133T2a-15 control: exactly 8,388,608 fits
+            base.delivery.last_proved_frontier.reset();
+            base.delivery.epoch_ref.assign(reason ? 161 : 162, 'e');
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
                 preview_keyed_downtime_recovery(base.input())));
             for (const auto &fault : input_faults()) {
                 SCOPED_TRACE(fault.name);
@@ -212,14 +214,6 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
     exact.delivery.epoch_ref.assign(155, 'e');
     EXPECT_TRUE(std::holds_alternative<DowntimeRecoveryPreview>(
         preview_downtime_recovery(exact.input().original)));
-    // R1133T2a-10 (l.39-40: an absent frontier charges 1, not 1 + 8): with no frontier the
-    // keyed fields are 4 + 1 + |epoch_ref| + 8 + 1 + 1, so 8,388,431 + 15 + 162 = 8,388,608
-    // fits and 163 bytes is 8,388,609.
-    exact.delivery.last_proved_frontier.reset();
-    exact.delivery.epoch_ref.assign(162, 'e');
-    EXPECT_NE(closure_of(preview_of(exact.input())), nullptr);
-    exact.delivery.epoch_ref.assign(163, 'e');
-    refuses_preview(exact.input(), Want::InputLimit);
 }
 
 // Order where header l.177-178 states it: InputLimit, then InvalidInput, then UnknownVersion.
@@ -326,12 +320,14 @@ TEST(DowntimeRecoveryKeyed, K13RetainedRowsEchoedWithStops) {
     expect_retained_projection(preview_of(f.input()),
                                {row("U", key(-60'000), -60'000, 60'000, at(-60'000)),
                                 row("T", key(-1'000), -1'000, 2'000)});
-    for (const auto policy : policies) { // R1133T2a-9
-        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
-        auto control = with_t({a, b}, 1);
-        control.policy = policy;
-        refuses_preview(control.input(), Want::InvalidInput);
-    }
+    for (const auto policy : policies) // R1133T2a-9, R1133T2a-16
+        for (const auto reason : declared_states) {
+            SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+            auto control = with_t({a, b}, 1);
+            control.policy = policy;
+            control.delivery.declared_unavailable = reason;
+            refuses_preview(control.input(), Want::InvalidInput);
+        }
 }
 
 // Oracle row: DeliveryContext. Header l.70-76 maps every legacy schedule fact.
@@ -369,12 +365,14 @@ TEST(DowntimeRecoveryKeyed, K15RetainedTieBreakOrder) {
                                                        row("T", key(-1'000), -1'000, 2'000)});
     // R1133T2a-2: a key is schedule_ref plus occurrence (l.113-116), so three distinct keys
     // share two occurrence IDs; 2 retained keys is below them (l.94-95).
-    for (const auto policy : policies) { // R1133T2a-9
-        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
-        auto control = with_t({x, y, z}, 2);
-        control.policy = policy;
-        refuses_preview(control.input(), Want::InvalidInput);
-    }
+    for (const auto policy : policies) // R1133T2a-9, R1133T2a-16
+        for (const auto reason : declared_states) {
+            SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+            auto control = with_t({x, y, z}, 2);
+            control.policy = policy;
+            control.delivery.declared_unavailable = reason;
+            refuses_preview(control.input(), Want::InvalidInput);
+        }
 }
 
 // r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
