@@ -987,7 +987,8 @@ struct Engine : std::enable_shared_from_this<Engine> {
         }
         consume_stop();
         std::optional<Failure> denied;
-        const auto now = stopping() ? std::nullopt : sample();
+        const bool skipped = stopping(); // no sample under any stop request
+        const auto now = skipped ? std::nullopt : sample();
         bool elapsed_failed = false, latched = false, deferred = false;
         auto *o = r->peer->ordered.get(); // set before the record's admission
         {
@@ -997,12 +998,16 @@ struct Engine : std::enable_shared_from_this<Engine> {
             // An ordered peer's latch is read in this same section (§1.6 Qt side).
             std::lock_guard lock(mutex);
             const bool retained = std::find(records.begin(), records.end(), r) != records.end();
+            // One stop observation decides this section (V1020I-11, advisor 1020.32). For an
+            // ordered peer it includes the pre-lock read that skipped the sample, so `!now`
+            // below can never stand for a stop; unordered peers keep the v1 read here.
+            const bool stop = (o && skipped) || stopping();
             // An ordered command is decided at the consumed stop fence (advisor 1020.31): a
             // request not yet consumed neither enters nor cancels it, and nothing is sampled
             // or latched; the next turn's consume_stop() fences and latches stop first.
-            if (o && stopping() && snapshot.stop_fences == 0 && !snapshot.owner_cleanup)
+            if (o && stop && snapshot.stop_fences == 0 && !snapshot.owner_cleanup)
                 deferred = true;
-            else if (stopping())
+            else if (stop)
                 denied = Failure::stopping;
             else if (!retained || !r->peer->live.load() || (o && !o->open()))
                 denied = Failure::disconnected;
