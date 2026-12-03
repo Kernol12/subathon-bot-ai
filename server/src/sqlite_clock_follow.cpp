@@ -267,6 +267,12 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
 
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const PreparedApplicationBundle &bundle) {
+    return clock_follow_basis(access, head, bundle.intent.operation, bundle.after);
+}
+
+std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
+                                              const ApplicationOperationKey &operation,
+                                              const ApplicationStateSnapshot &next) {
     if (!governed_checkpoint(access.session_))
         return std::nullopt;
     const auto join = read_join();
@@ -320,9 +326,8 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
         revision == std::numeric_limits<qint64>::max())
         detail::CatalogWriterAccess::refuse_limit(access.session_);
 
-    const auto &operation = bundle.intent.operation;
-    const auto after = bytes(bundle.after.token);
-    const auto after_configuration = bytes(bundle.after.configuration_ref);
+    const auto after = bytes(next.token);
+    const auto after_configuration = bytes(next.configuration_ref);
     const auto document = clock_root_document(operation, token, after, generation, revision,
                                               generation + 1, revision + 1);
     const auto null = null_integer();
@@ -355,9 +360,8 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
                   "base_token=? AND configuration_ref=? AND generation=? AND revision=? AND "
                   "root_ordinal=0",
                   {after, after_configuration, generation + 1, revision + 1,
-                   qint64(bundle.after.timer.main_remaining_ms),
-                   qint64(bundle.after.timer.grace_remaining_ms), token, configuration, generation,
-                   revision}};
+                   qint64(next.timer.main_remaining_ms), qint64(next.timer.grace_remaining_ms),
+                   token, configuration, generation, revision}};
     // The readback keeps cadence, ledger, pending pair and slot document.
     follow.after = follow.before;
     follow.after[head_token] = after;
@@ -365,8 +369,8 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
     follow.after[slot_configuration] = after_configuration;
     follow.after[slot_generation] = generation + 1;
     follow.after[slot_revision] = revision + 1;
-    follow.after[slot_main] = qint64(bundle.after.timer.main_remaining_ms);
-    follow.after[slot_grace] = qint64(bundle.after.timer.grace_remaining_ms);
+    follow.after[slot_main] = qint64(next.timer.main_remaining_ms);
+    follow.after[slot_grace] = qint64(next.timer.grace_remaining_ms);
     follow.after[root_scope] = bytes(operation.operation_scope);
     follow.after[root_operation] = bytes(operation.operation_ref);
     follow.after[root_base] = after;
@@ -399,13 +403,29 @@ ClockWitness clock_joined(const SqliteWorkSession &session) {
     return main_witness(metered(session, join.statement), join);
 }
 
-ClockReadback clock_readback(Access &access, const ClockFollow &follow,
-                             const PreparedApplicationBundle &bundle) {
+namespace {
+// The joined head/slot/root row read back in the session must be the follow's after-cut.
+ClockWitness joined_readback(Access &access, const ClockFollow &follow) {
     const auto join = read_join();
     auto joined = metered(access.session_, join.statement);
     if (joined.rows.size() != 1 || !same_row(joined.rows.front(), join, follow.after))
         refuse_unit(access.session_);
-    joined = main_witness(std::move(joined), join);
+    return main_witness(std::move(joined), join);
+}
+
+// Root append and slot CAS after the caller's checked head witness.
+void move_cut(Access &access, const ClockFollow &follow, ClockWitness &root_changes,
+              ClockWitness &slot_changes) {
+    clock_append_root(access.session_, follow);
+    root_changes = clock_changes(access.session_);
+    clock_move_slot(access.session_, follow);
+    slot_changes = clock_changes(access.session_);
+}
+} // namespace
+
+ClockReadback clock_readback(Access &access, const ClockFollow &follow,
+                             const PreparedApplicationBundle &bundle) {
+    auto joined = joined_readback(access, follow);
     auto record = access.lookup(bundle.intent.operation);
     if (!record)
         refuse_unit(access.session_);
@@ -416,26 +436,48 @@ ClockReadback clock_readback(Access &access, const ClockFollow &follow,
 
 ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
                                 const PreparedApplicationBundle &bundle) {
+    return clock_follow(access, follow, bundle, clock_changes(access.session_));
+}
+
+ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
+                                const PreparedApplicationBundle &bundle,
+                                ClockWitness head_changes) {
     ClockFollowWitness witness;
-    witness.head_changes = clock_changes(access.session_);
-    clock_append_root(access.session_, follow);
-    witness.root_changes = clock_changes(access.session_);
-    clock_move_slot(access.session_, follow);
-    witness.slot_changes = clock_changes(access.session_);
+    witness.head_changes = std::move(head_changes);
+    move_cut(access, follow, witness.root_changes, witness.slot_changes);
     witness.readback = clock_readback(access, follow, bundle);
     return witness;
+}
+
+ClockWitness clock_follow(Access &access, const ClockFollow &follow,
+                          const std::function<bool()> &own_record) {
+    (void)clock_changes(access.session_);
+    ClockWitness root_changes, slot_changes;
+    move_cut(access, follow, root_changes, slot_changes);
+    auto joined = joined_readback(access, follow);
+    if (!own_record())
+        refuse_unit(access.session_);
+    return joined;
 }
 
 void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
                          const RecordedApplicationBundle &record,
                          const std::optional<std::string> &installation) {
+    clock_closure_fence(session, limits, record.intent.operation, record.persisted_head,
+                        record.after, installation);
+}
+
+void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
+                         const ApplicationOperationKey &operation,
+                         const ApplicationStateSnapshot &persisted,
+                         const ApplicationStateSnapshot &next,
+                         const std::optional<std::string> &installation) {
     if (!governed_checkpoint(session))
         return;
-    const auto &operation = record.intent.operation;
     const auto scope = bytes(operation.operation_scope);
     const auto ref = bytes(operation.operation_ref);
-    const auto before = bytes(record.persisted_head.token);
-    const auto after = bytes(record.after.token);
+    const auto before = bytes(persisted.token);
+    const auto after = bytes(next.token);
     // The record's own root, by key, ordered and bounded: a second row is
     // a truncated or duplicated selection and refuses.
     // C11 :429, as select_root (21 entries).
@@ -498,13 +540,12 @@ void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLim
         body->counters[1] == std::numeric_limits<qint64>::max() ||
         body->counters[2] != body->counters[0] + 1 || body->counters[3] != body->counters[1] + 1 ||
         !bounded(3) || !bounded(4) || !bounded(5) || !is_integer(row, own_select, 8) ||
-        !same_row(row, own_select,
-                  {revision, qint64(0), qint64(0), row[3],
-                   row[4],   row[5],    after,     bytes(record.after.configuration_ref),
-                   row[8],   scope,     ref,       null,
-                   null,     null,      null,      qint64(1),
-                   null,     null,      null,      qint64(1),
-                   row[20]}))
+        !same_row(row, own_select, {revision, qint64(0), qint64(0), row[3],
+                                    row[4],   row[5],    after,     bytes(next.configuration_ref),
+                                    row[8],   scope,     ref,       null,
+                                    null,     null,      null,      qint64(1),
+                                    null,     null,      null,      qint64(1),
+                                    row[20]}))
         refuse_unit(session);
 }
 

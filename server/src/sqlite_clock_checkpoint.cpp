@@ -14,6 +14,7 @@
 #include <QSqlRecord>
 #include <algorithm>
 #include <limits>
+#include <utility>
 #include <subathon/server/sqlite_milestone_interruption.hpp>
 
 namespace subathon::server::detail {
@@ -403,8 +404,22 @@ void settle(ClockFixtureArmReceipt &receipt, ClockFixtureFailureSite site,
 }
 } // namespace
 
-// #949 T2 tests-stage stub (advisor 949.3): records nothing until the implementation.
-std::vector<ClockFinancialReadback> take_clock_financial_readbacks() { return {}; }
+// #949 H2-r (advisor 949.3): the financial acceptance's same-session readbacks, recorded by the
+// fixture variant of sqlite_financial_refunds.cpp at its real readback call.
+namespace {
+std::vector<ClockFinancialReadback> &financial_readbacks() {
+    static std::vector<ClockFinancialReadback> recorded;
+    return recorded;
+}
+} // namespace
+
+void record_clock_financial_readback(ClockFinancialReadback readback) {
+    financial_readbacks().push_back(std::move(readback));
+}
+
+std::vector<ClockFinancialReadback> take_clock_financial_readbacks() {
+    return std::exchange(financial_readbacks(), {});
+}
 
 StorageError arm_clock_checkpoint_fixture(SqliteWriter &writer, ClockFixtureArm arm,
                                           const ApplicationOperationKey &operation) {

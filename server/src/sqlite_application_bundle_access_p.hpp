@@ -280,7 +280,8 @@ class Access : public sqlite_row_values::PlanReader<Access, Reason>,
     // On the routed heads (routed_successor: 22, 23, v24 and v25) the governed stage also
     // follows the checkpoint slot (sqlite_clock_follow_p.hpp). A non-null `caller_follow` stops
     // after the head CAS and hands the checked transition to the caller, which completes it in the
-    // same unit; only the acceptance-only owner variant does that.
+    // same unit: the acceptance-only owner variant, and the financial acceptance (#949 H2), whose
+    // readback needs the refund row it writes after the stage.
     ApplicationBundleStageResult stage(const PreparedApplicationBundle &b, bool financial = false,
                                        std::optional<ClockFollow> *caller_follow = nullptr);
 };

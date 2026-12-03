@@ -114,11 +114,25 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
         message(FATAL_ERROR
             "The #949 head-writer runner requires the STORAGE-021, -027 and -035 stage options")
     endif()
+    # #949 H2-r (R949T2-5): the refund writer source with the acceptance-only recording at the
+    # financial acceptance's real readback call. It defines every symbol of its ordinary archive
+    # member, so the linker never extracts the ordinary sqlite_financial_refunds object here, and
+    # that ordinary object carries no recording.
+    add_library(subathon_storage_003_head_writers_refunds OBJECT
+        "${PROJECT_SOURCE_DIR}/server/src/sqlite_financial_refunds.cpp")
+    target_compile_definitions(subathon_storage_003_head_writers_refunds PRIVATE
+        SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS)
+    target_link_libraries(subathon_storage_003_head_writers_refunds PRIVATE
+        subathon_sqlite_milestone_groups subathon_original_application_service
+        subathon_refund_entitlement subathon_sqlite_modifier_activations)
+    subathon_target_options(subathon_storage_003_head_writers_refunds)
+
     subathon_add_qt_suite(server_storage_003_head_writers
         NAME storage-003-head-writers
         SOURCES head_writers_tests.cpp ../storage_021/fake_ops02_update_hold.cpp
             ../storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_writer
+            subathon_storage_003_head_writers_refunds
             subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support subathon_contribution_review
             subathon_sqlite_reference_authority subathon_sqlite_milestone_target_edits
