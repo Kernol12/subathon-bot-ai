@@ -10,8 +10,8 @@ import time
 import unittest
 from pathlib import Path
 
-from edge_harness import (BEARER, Edge, EdgeCase, by_name, expected, forms, read_response,
-                          request, token)  # noqa: F401 (token, forms: the scanner under S1)
+from edge_harness import (BEARER, Edge, EdgeCase, by_name, echoes, expected, forms, heads,
+                          read_response, request, token)  # noqa: F401 (token, forms: S1's scanner)
 
 SINK_LIMIT = 8 << 20  # bounded observation: a larger sink is a failure (AI l.447)
 NAMES = (b'cookie', b'auth', b'expect', b'path', b'query', b'header', b'body', b'forwarded')
@@ -117,11 +117,14 @@ class Secrets(EdgeCase):
                     canary_request(c, b'X-Pad: ' + b'a' * 40960),
                     canary_request(c, target=b'https://timer.example/' + c[b'path']))
         responses = [self.edge.send(data) for data in requests]
-        # Every full response (read to EOF) through the same scanner, plus whole CORS names.
+        # Every full response (read to EOF) through the scanner, an embedded complete canary
+        # included (V592-7); every field of every head, interim 1xx heads included, by whole
+        # CORS name (V592-9); and the pre-round raw `access-control-allow` scan (V592-7).
         leaks = [(i, name, form) for i, r in enumerate(responses) for name, canary in c.items()
-                 for form in forms(r.raw, canary)]
-        leaks += [(i, field) for i, r in enumerate(responses) for field in by_name(r.fields)
-                  if field.startswith(b'access-control-')]
+                 for form in echoes(r.raw, canary)]
+        leaks += [(i, h, field) for i, r in enumerate(responses) for h, fields in enumerate(heads(r))
+                  for field, _ in fields if field.lower().startswith(b'access-control-')]
+        leaks += [(i, 'raw-cors') for i, r in enumerate(responses) if b'access-control-allow' in r.raw.lower()]
         self.assertEqual((hits(self.edge, c), leaks), ([], []))
 
     def test_s4_debug_trace_and_export_attempts(self):  # ST l.288-290, l.600; AI l.416; G9

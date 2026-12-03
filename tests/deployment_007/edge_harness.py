@@ -91,9 +91,25 @@ def forms(blob, canary):
     return found
 
 
+def echoes(blob, value):
+    """Echo forms of a rejected input in a response: forms(), plus the complete `value`
+    embedded anywhere, raw or percent-decoded, whatever bytes surround it (V592-7; the
+    pre-round `value in raw` check). Only the whole value counts, never a fragment."""
+    embedded = [name for name, text in (('raw-embedded', blob), ('percent-embedded', unquote_to_bytes(blob)))
+                if value in text]
+    return forms(blob, value) + embedded
+
+
+def heads(response):
+    """Field lists of every head received: each interim 1xx head, then the final head."""
+    return [*response.interim_fields, response.fields]
+
+
 def cors(response):
-    """Every Access-Control-* field name in a response, as whole lowercase names."""
-    return sorted(name for name in by_name(response.fields) if name.startswith(b'access-control-'))
+    """Every Access-Control-* field name in every head of a response, interim 1xx heads
+    included (V592-9), as whole lowercase names, compared field by field."""
+    return sorted(name.lower() for fields in heads(response) for name, _ in fields
+                  if name.lower().startswith(b'access-control-'))
 
 
 def _fields(lines):
@@ -211,9 +227,11 @@ class Observer:
 
 
 class Response:
-    def __init__(self, status, interim, fields, body, raw, closed):
+    def __init__(self, status, interim, fields, body, raw, closed, interim_fields=(), trailing=b''):
         self.status, self.interim, self.fields = status, interim, fields
         self.body, self.raw, self.closed = body, raw, closed
+        self.interim_fields = list(interim_fields)  # parsed fields of each interim 1xx head
+        self.trailing = trailing  # bytes received after the declared body
 
 
 def _parse_head(head):
@@ -381,9 +399,11 @@ def read_response(peer):
     """One final response (after any 1xx), its raw bytes and whether the peer then closed."""
     # `closed` is True only on an observed EOF or reset, never on silence (V592-1).
     # `raw` keeps every byte received, read on to EOF after the response (V592-4).
+    # Body and trailing bytes are cut from `raw` on every exit, so a reset after the
+    # final head keeps every byte already received (V592-8).
     peer.settimeout(5)
-    raw, interim, status, fields, body = b'', [], None, [], b''
-    trailing, mark = b'', None
+    raw, interim, interim_fields, status, fields = b'', [], [], None, []
+    start, length = 0, 0
 
     def more():
         nonlocal raw
@@ -392,26 +412,22 @@ def read_response(peer):
         return chunk
 
     try:
-        start = 0
         while status is None:
             while b'\r\n\r\n' not in raw[start:]:
                 if not more():
-                    return Response(None, interim, [], b'', raw, True)
-            head, rest = raw[start:].split(b'\r\n\r\n', 1)
+                    return Response(None, interim, [], b'', raw, True, interim_fields)
+            head = raw[start:].split(b'\r\n\r\n', 1)[0]
+            start += len(head) + 4
             code, parsed = _parse_head(head)
             if 100 <= code < 200:
                 interim.append(code)
-                start = len(raw) - len(rest)
+                interim_fields.append(parsed)
                 continue
             status, fields = code, parsed
         length = _length(fields)
-        while len(rest) < length:
-            chunk = more()
-            if not chunk:
+        while len(raw) - start < length:
+            if not more():
                 break
-            rest += chunk
-        body, mark = rest[:length], len(raw)
-        trailing = rest[length:]  # bytes after the parsed response (ST l.204 empty body)
         peer.settimeout(1)
         while more():
             if len(raw) > HEAD_LIMIT + BODY_LIMIT:
@@ -421,9 +437,11 @@ def read_response(peer):
         closed = False
     except (ssl.SSLError, ConnectionError):
         closed = True
-    response = Response(status, interim, fields, body, raw, closed)
-    response.trailing = trailing + raw[mark:] if mark is not None else b''
-    return response
+    if status is None:  # no final head: nothing counts as body
+        return Response(None, interim, [], b'', raw, closed, interim_fields)
+    payload = raw[start:]  # every byte after the final head (ST l.204 empty body)
+    return Response(status, interim, fields, payload[:length], raw, closed, interim_fields,
+                    payload[length:])
 
 
 class EdgeCase(unittest.TestCase):

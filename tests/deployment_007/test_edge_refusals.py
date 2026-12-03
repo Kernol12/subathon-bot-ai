@@ -6,7 +6,7 @@ import socket
 import ssl
 import unittest
 
-from edge_harness import (ADDRESS, BEARER, TARGET, Z, EdgeCase, by_name, expected, forms,
+from edge_harness import (ADDRESS, BEARER, TARGET, Z, EdgeCase, by_name, echoes, expected,
                           read_response, request)
 
 AUTH = b'Authorization: ' + BEARER
@@ -29,8 +29,9 @@ def fixed(response):
 
 
 def echoed(response, *inputs):
-    """Rejected inputs found anywhere in the full response, raw/percent/base64 (ST l.594-595)."""
-    return [value for value in inputs if forms(response.raw, value)]
+    """Rejected inputs found anywhere in the full response, raw/percent/base64 (ST l.594-595),
+    including a complete input embedded in a longer token (V592-7)."""
+    return [value for value in inputs if echoes(response.raw, value)]
 
 
 class ConnectionNominations(EdgeCase):
