@@ -1527,6 +1527,9 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
         advance_basis(s, link.original, link.expected_prior_position, command.operation);
     if (follow) {
         auto done = bundle_access::clock_follow(access, *follow, bundle, std::move(*head_changes));
+        // #834 correction 03 (as application_service.cpp's fresh applied record): the new root's
+        // installation is the command's typed one.
+        clock_closure_fence(s, {}, done.readback.closure, command.principal.installation_ref);
 #ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
         // Acceptance-only (#949 H2-r, advisor 949.3): the readback the follow just completed.
         detail::record_clock_financial_readback({command.operation,
@@ -1558,8 +1561,10 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
         if (time_identity(c) != time_identity(old->command))
             return refused(D::identity_conflict);
         // #949 H1 replay fence (r5 closure fence): on the routed heads the resolution's own
-        // root, selected by its key, must echo the retained result before disclosure.
-        clock_closure_fence(s, {}, c.operation, old->before, old->after);
+        // root, selected by its key, must echo the retained result and carry the command's
+        // typed installation (#834 correction 03) before disclosure.
+        clock_closure_fence(s, {}, c.operation, old->before, old->after,
+                            c.principal.installation_ref);
         if (!authority.allows(s, FinancialAuthorityUse::disclose, c.principal, c.operation,
                               c.payment))
             return refused(D::denied_disclosure);
@@ -1668,11 +1673,15 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
     };
     if (follow) {
         // The head witness, root, slot and joined readback, then this resolution read back in
-        // the same session: exactly the head it moved from and the state it moved to.
+        // the same session: exactly the staged one (command identity, timer outcome, the head
+        // it moved from and the state it moved to). Then the new root's installation is the
+        // command's typed one (#834 correction 03).
         (void)clock_follow(access, *follow, [&] {
-            return read_back() && bundle_detail::same_state(saved->before, *current) &&
+            return read_back() && time_identity(saved->command) == time_identity(c) &&
+                   saved->timer == outcome && bundle_detail::same_state(saved->before, *current) &&
                    bundle_detail::same_state(saved->after, after);
         });
+        clock_closure_fence(s, {}, c.operation, *current, after, c.principal.installation_ref);
     } else {
         if (integer(s.execute({"SELECT changes()", {}}).front().front()) != 1)
             corrupt();
