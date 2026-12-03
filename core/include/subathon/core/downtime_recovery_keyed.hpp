@@ -25,6 +25,12 @@ inline constexpr std::size_t recovery_keyed_max_schedules = 128;
 // v1 ceiling for the logical bytes of one keyed preview, including a stored one
 // supplied back as a record (r3 l.147-148, "v1 16 MiB keyed/preview/trace output").
 inline constexpr std::size_t recovery_keyed_max_output_bytes = 16'777'216;
+// Maximum logical size of a stored record: the preview at its ceiling plus the record
+// wrapper (record_ref at most recovery_max_reference_bytes, version 4). The logical
+// record has no further framing; a physical encoding is #835's, which must accept
+// exactly this maximum.
+inline constexpr std::size_t recovery_keyed_max_record_bytes =
+    recovery_keyed_max_output_bytes + recovery_max_reference_bytes + 4;
 
 // Input bounds of every keyed call (r3 l.146, l.154, l.235-237). One combined budget of
 // recovery_max_input_bytes, with recovery_max_reference_bytes per reference and the
@@ -37,10 +43,13 @@ inline constexpr std::size_t recovery_keyed_max_output_bytes = 16'777'216;
 // A stored record supplied to replay, wait or resolve is admitted against the fixed v1
 // limits before any element is read, compared or copied. First the counts: retained
 // plus selected rows and merged windows each at most recovery_max_schedule_windows, at
-// most two admitted choices and four transitions per proposal. Then record_ref as a
-// reference plus 4, and the stored preview at the output tariff below, each row ref
-// within recovery_max_reference_bytes, against recovery_keyed_max_output_bytes,
-// stopping at the first excess. Any excess is InputLimit.
+// most two admitted choices and four transitions per proposal. Then the wrapper under
+// its own limits, outside the preview ceiling: record_ref within
+// recovery_max_reference_bytes, plus 4 for the version. Then the stored preview alone
+// at the output tariff below, each row ref within recovery_max_reference_bytes,
+// against recovery_keyed_max_output_bytes exactly as at production (r3 l.147-148),
+// stopping at the first excess. Any excess is InputLimit. So every preview that
+// production admits replays under any valid record_ref.
 //
 // Output tariff (checked arithmetic, accounted before any copy). Every field the
 // preview holds is charged once. Enum and presence tags 1, instants and durations 8,
