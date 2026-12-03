@@ -1569,21 +1569,19 @@ TEST(DowntimeRecoveryKeyedRecords, I3StoredUnavailableChargesFrontierPayload) {
     }
 }
 
-// V1133I-5: resolve charges each caller RecordRef (snapshot, command, authorization) as its
-// reference plus 4 within the combined budget (header l.35-41), at the base 87e7f00b
-// legacy widths. With 2,034 budget rows the original is 161 + 2,034 x 4,122 = 8,384,309
-// (fixture, input_faults); keyed fields 23 + |epoch_ref| (as in I2); snapshot 75 (I2);
-// command 25: refs "op", "episode", "rev", "F" 13, reason 1 + "reviewed" 8, choice 2,
-// correction tag 1; access 49: tag 1, echoed command 25, refs "rev", "o-decision",
-// "actor", "perm" 22, correction_access tag 1; three RecordRefs 3 x (|ref| + 4). With
-// 7-byte refs and a 4,094-byte epoch_ref the total is exactly 8,388,608; one more byte
-// in the authorization's record_ref alone is one over.
-TEST(DowntimeRecoveryKeyedRecords, I6ResolveAuthorizationRecordRefChargedAsReferencePlusFour) {
+// V1133I-5 / V1133I-6 / V1133I-7: the resolve combined caller-input budget (header
+// l.35-41) at the base 87e7f00b legacy charge(...) widths. With 2,034 budget rows the
+// original is 161 + 2,034 x 4,122 = 8,384,309 (fixture, input_faults); keyed fields 23 +
+// |epoch_ref| (as in I2); snapshot 75 (I2); command 25: refs "op", "episode", "rev", "F"
+// 13, reason 1 + "reviewed" 8, choice 2, correction tag 1; each caller RecordRef |ref| + 4.
+// Every record reference stays bound to record.ref, and the stored preview echoes the
+// epoch_ref (it is outside the input budget), so the only fault is the extra byte.
+Ctx resolve_budget_context(std::size_t epoch, const std::string &ref) {
     Fixture f;
     add_budget_rows(f, 2'034);
-    f.delivery.epoch_ref.assign(4'094, 'e');
-    auto c =
-        context(Policy::Review, Choice::Freeze, std::move(f), [](const RecoveryKeyedInput &in) {
+    f.delivery.epoch_ref.assign(epoch, 'e');
+    auto c = context(
+        Policy::Review, Choice::Freeze, std::move(f), [epoch](const RecoveryKeyedInput &in) {
             // Retained rows echoed 1:1 in start order (header l.122-132).
             RecoveryKeyedClosure closure{{}, {s_row}, {}};
             for (std::int64_t i = 2'034; i >= 1; --i) {
@@ -1593,13 +1591,35 @@ TEST(DowntimeRecoveryKeyedRecords, I6ResolveAuthorizationRecordRefChargedAsRefer
             }
             closure.merged.push_back(window(2'000, 6'000));
             auto record = k01_record(in);
-            record.epoch_ref.assign(4'094, 'e');
+            record.epoch_ref.assign(epoch, 'e');
             record.keyed = std::move(closure);
             return record;
         });
-    c.rebind({"record7", recovery_keyed_version_v1});
-    EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
-    c.auth().record.record_ref = "record78";
-    refuses_resolve(c, Want::InputLimit);
+    c.rebind({ref, recovery_keyed_version_v1});
+    return c;
+}
+
+// Granted access 49 (base charge(access): tag 1, echoed command 25, refs "rev",
+// "o-decision", "actor", "perm" 22, correction_access tag 1) and three 7-byte RecordRefs
+// (33): epoch_ref 4,094 totals exactly 8,388,608 and resolves; 4,095 is 8,388,609.
+TEST(DowntimeRecoveryKeyedRecords, I6ResolveCombinedBudgetWithGrantedAccess) {
+    auto fits = resolve_budget_context(4'094, "record7");
+    EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(fits)));
+    auto over = resolve_budget_context(4'095, "record7");
+    refuses_resolve(over, Want::InputLimit);
+}
+
+// A refused access is charged tag 1 plus the refusal value 1 (base charge(access), the
+// else branch), and carries no authorization RecordRef. Two 40-byte RecordRefs (88) and
+// epoch_ref 4,086 total exactly 8,388,608: the access refusal, since InputLimit comes
+// first only on excess (header l.177-182); 4,087 is 8,388,609, InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I7ResolveCombinedBudgetWithRefusedAccess) {
+    const std::string ref(40, 'r');
+    auto fits = resolve_budget_context(4'086, ref);
+    fits.access = RecoveryReviewAccessRefusal::Denied;
+    refuses_resolve(fits, Want::AccessDenied);
+    auto over = resolve_budget_context(4'087, ref);
+    over.access = RecoveryReviewAccessRefusal::Denied;
+    refuses_resolve(over, Want::InputLimit);
 }
 } // namespace
