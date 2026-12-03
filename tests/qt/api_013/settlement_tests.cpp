@@ -103,6 +103,8 @@ class Api013SettlementTests final : public QObject {
                 r.publish_g2();
                 refused(q.try_stage(StageKind::initial_read, payload("a")),
                         AuthFailure::unavailable, "No post on a superseded pin");
+                // C600B-1: C:215 closes Q but does not order the close against the return.
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
             }
             require_ended(q, AuthFailure::unavailable, "Q ends unavailable after g2");
             require(r.consumer->bodies == 0 && r.directory->calls == 0, "No lookup or body");
@@ -282,7 +284,13 @@ class Api013SettlementTests final : public QObject {
                 return require(r.consumer->bodies == 0 && r.consumer->settled.empty(),
                                "No body, unit or writer result after a refused entry");
             }
-            r.wait([&] { return r.consumer->settled.size() == 1; }, "Accepted wrapper settles");
+            // T600-B8/V600B-3: settle and Q's close are both required; their order is open.
+            r.wait(
+                [&] {
+                    return r.consumer->settled.size() == 1 &&
+                           q.status().state == auth::RequestState::ended;
+                },
+                "Accepted wrapper settles and Q ends");
             const auto &s = r.consumer->settled[0];
             require(s.transaction == TransactionOutcome::not_started &&
                         s.error == WorkError::missing_transaction,
