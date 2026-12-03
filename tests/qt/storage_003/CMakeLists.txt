@@ -106,8 +106,8 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
             subathon_storage_003_w2_w4_writer subathon_contribution_review
         LABELS "storage-003-w2-w4;acceptance;qt;server" TIMEOUT 240)
 
-    # #949 T1: every direct head writer follows the clock slot at v22+ (intended red until
-    # the implementation PR). It reuses STORAGE-036's populated stores and STORAGE-035's
+    # #949: every direct head writer follows the clock slot at v22+; the Qt SQL CI job runs
+    # it. It reuses STORAGE-036's populated stores and STORAGE-035's
     # successor advance, linked like storage-036-readers (tests/qt/CMakeLists.txt:525-541).
     if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1 OR NOT SUBATHON_BUILD_STORAGE_027_STAGE1
        OR NOT SUBATHON_BUILD_STORAGE_035_STAGE1)
@@ -139,7 +139,7 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
             subathon_sqlite_modifier_activations subathon_sqlite_rate_overrides
             subathon_refund_entitlement subathon_sqlite_account_sessions
             subathon_reference_intake subathon_credential_storage
-        LABELS "storage-003-head-writers;acceptance;qt;server;intentional-red" TIMEOUT 900)
+        LABELS "storage-003-head-writers;acceptance;qt;server" TIMEOUT 900)
     target_include_directories(server_storage_003_head_writers PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" ../storage_021)
     # T2 (advisor 949.3): the H2 readback witness reads the acceptance-only observation that
