@@ -489,12 +489,23 @@ class Api040CutoffTests final : public QObject {
     // Implementation test-only commit (advisor 1020.25): rows for inherited items.
     // C040P3-1 (1023.2): at or after D, close_requested without close_permitted is abort
     // and no Close is handed (native-websocket-boundary-v1-corrections.md:227-230).
+    // R1020T-1: cause (the latch carries 4401) and echo (latch open; the requested Close
+    // is the native echo, corrections-2.md:110-112), so a gate checking close_permitted
+    // only for cause-carried Closes fails the echo row.
+    void C040P3_1_requested_not_permitted_aborts_data() {
+        QTest::addColumn<bool>("echo");
+        QTest::newRow("cause") << false;
+        QTest::newRow("echo") << true;
+    }
     void C040P3_1_requested_not_permitted_aborts() {
-        scenario([] {
+        QFETCH(bool, echo);
+        scenario([&] {
             ORig r;
             auto [p, ref] = ordered(r);
-            success(ref.fence(c4401, 1000, std::nullopt), "requested 4401, D");
-            (void)r.step(p); // the Close is latched; none of it is handed off
+            success(ref.fence(echo ? std::nullopt : std::optional(c4401), 1000, std::nullopt),
+                    echo ? "D, latch open" : "requested 4401, D");
+            if (!echo)
+                (void)r.step(p); // the Close is latched; none of it is handed off
             r.elapsed->now = D;
             const auto g = gate(r, p, {.close_requested = true, .close_permitted = false});
             require(g.action == Action::abort && !g.close,

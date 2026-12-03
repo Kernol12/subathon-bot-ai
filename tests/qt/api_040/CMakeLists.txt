@@ -84,5 +84,6 @@ api_040_suite(server_api_040_cutoff cutoff_tests.cpp "OC29_check_before_cutoff"
     OC75_close_handed_off_before_cutoff:not_permitted OC76_partial_echo_at_cutoff_aborts
     ELIG_close_at_cutoff_by_cause:missed ELIG_close_at_cutoff_by_cause:stop
     ELIG_close_at_cutoff_by_cause:echo WAKE4_wake_queue_deadline WAKE4_wake_forwards_unit
-    C040P3_1_requested_not_permitted_aborts C040P3_2_close_after_close_only_tears_down
+    C040P3_1_requested_not_permitted_aborts:cause C040P3_1_requested_not_permitted_aborts:echo
+    C040P3_2_close_after_close_only_tears_down
     GATE_STICKY:abort GATE_STICKY:teardown GATE_AFTER_CLEANUP)
