@@ -190,6 +190,8 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
             base.delivery.epoch_ref.assign(reason ? 161 : 162, 'e');
             EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
                 preview_keyed_downtime_recovery(base.input())));
+            if (policy == Policy::CountElapsed && !reason) // V1133T2a-6: keyed closure available
+                EXPECT_NE(closure_of(preview_of(base.input())), nullptr);
             for (const auto &fault : input_faults()) {
                 SCOPED_TRACE(fault.name);
                 Fixture f;
@@ -218,57 +220,61 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
 
 // Order where header l.177-178 states it: InputLimit, then InvalidInput, then UnknownVersion.
 TEST(DowntimeRecoveryKeyed, K10PreviewRefusalOrder) {
-    Fixture f;
-    auto limit = f.input();
-    limit.original.basis.timer_lineage = long_ref;
-    limit.original.basis.checkpoint_ref.clear();
-    refuses_preview(limit, Want::InputLimit);
-    auto invalid = f.input();
-    invalid.original.basis.checkpoint_ref.clear();
-    invalid.version = 2;
-    refuses_preview(invalid, Want::InvalidInput);
-    // R1133T2a-3: keyed-only bounds are InputLimit too, before validation (l.177-178,
-    // l.192-193 "refuse with InputLimit before any selection").
-    auto epoch = f.input();
-    epoch.delivery.epoch_ref = long_ref;
-    epoch.original.basis.checkpoint_ref.clear();
-    refuses_preview(epoch, Want::InputLimit);
-    Fixture many;
-    for (int i = 0; i < 128; ++i)
-        many.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
-    auto schedules = many.input();
-    schedules.original.basis.checkpoint_ref.clear();
-    refuses_preview(schedules, Want::InputLimit);
-    // R1133T2a-7: the keyed-only InvalidInput checks, the declared-reason domain
-    // (l.67-68, l.100-101) and the distinct-key count (l.94-95), sit between InputLimit
-    // and UnknownVersion (l.177-178). Each pair has exactly these two faults.
-    auto declared = f.input();
-    declared.delivery.declared_unavailable = Keyed::Coverage;
-    Fixture keys;
-    keys.delivered[0] = {key(2'000 - day)}; // one distinct key, 0 retained keys
-    for (const auto &keyed_invalid : {declared, keys.input()}) {
-        auto limit_pair = keyed_invalid;
-        limit_pair.delivery.epoch_ref = long_ref;
-        refuses_preview(limit_pair, Want::InputLimit);
-        auto version_pair = keyed_invalid;
-        version_pair.version = 2;
-        refuses_preview(version_pair, Want::InvalidInput);
+    for (const auto policy : policies) { // R1133T2c-10: every DowntimePolicy value
+        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        Fixture f;
+        f.policy = policy;
+        auto limit = f.input();
+        limit.original.basis.timer_lineage = long_ref;
+        limit.original.basis.checkpoint_ref.clear();
+        refuses_preview(limit, Want::InputLimit);
+        auto invalid = f.input();
+        invalid.original.basis.checkpoint_ref.clear();
+        invalid.version = 2;
+        refuses_preview(invalid, Want::InvalidInput);
+        // R1133T2a-3: keyed-only bounds are InputLimit too, before validation (l.177-178,
+        // l.192-193 "refuse with InputLimit before any selection").
+        auto epoch = f.input();
+        epoch.delivery.epoch_ref = long_ref;
+        epoch.original.basis.checkpoint_ref.clear();
+        refuses_preview(epoch, Want::InputLimit);
+        Fixture many = f; // f is unchanged: a default fixture under this policy
+        for (int i = 0; i < 128; ++i)
+            many.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+        auto schedules = many.input();
+        schedules.original.basis.checkpoint_ref.clear();
+        refuses_preview(schedules, Want::InputLimit);
+        // R1133T2a-7: the keyed-only InvalidInput checks, the declared-reason domain
+        // (l.67-68, l.100-101) and the distinct-key count (l.94-95), sit between InputLimit
+        // and UnknownVersion (l.177-178). Each pair has exactly these two faults.
+        auto declared = f.input();
+        declared.delivery.declared_unavailable = Keyed::Coverage;
+        Fixture keys = f;
+        keys.delivered[0] = {key(2'000 - day)}; // one distinct key, 0 retained keys
+        for (const auto &keyed_invalid : {declared, keys.input()}) {
+            auto limit_pair = keyed_invalid;
+            limit_pair.delivery.epoch_ref = long_ref;
+            refuses_preview(limit_pair, Want::InputLimit);
+            auto version_pair = keyed_invalid;
+            version_pair.version = 2;
+            refuses_preview(version_pair, Want::InvalidInput);
+        }
+        // R1133T2a-8 (advisor 1133.9): ReviewAlreadyPending comes last, after InputLimit,
+        // InvalidInput and UnknownVersion. Source: the oracle's ASSUMPTION refusal-order row
+        // (examples-b9d7e177.md l.103-104, "... then legacy") and legacy parity
+        // (preview_downtime_recovery charges, validates, then checks pending).
+        auto pending = f.input();
+        pending.original.pause.reasons = {PauseReason::RecoveryReview};
+        auto pending_limit = pending;
+        pending_limit.delivery.epoch_ref = long_ref;
+        refuses_preview(pending_limit, Want::InputLimit);
+        auto pending_invalid = pending;
+        pending_invalid.original.basis.checkpoint_ref.clear();
+        refuses_preview(pending_invalid, Want::InvalidInput);
+        auto pending_version = pending;
+        pending_version.version = 2;
+        refuses_preview(pending_version, Want::UnknownVersion);
     }
-    // R1133T2a-8 (advisor 1133.9): ReviewAlreadyPending comes last, after InputLimit,
-    // InvalidInput and UnknownVersion. Source: the oracle's ASSUMPTION refusal-order row
-    // (examples-b9d7e177.md l.103-104, "... then legacy") and legacy parity
-    // (preview_downtime_recovery charges, validates, then checks pending).
-    auto pending = f.input();
-    pending.original.pause.reasons = {PauseReason::RecoveryReview};
-    auto pending_limit = pending;
-    pending_limit.delivery.epoch_ref = long_ref;
-    refuses_preview(pending_limit, Want::InputLimit);
-    auto pending_invalid = pending;
-    pending_invalid.original.basis.checkpoint_ref.clear();
-    refuses_preview(pending_invalid, Want::InvalidInput);
-    auto pending_version = pending;
-    pending_version.version = 2;
-    refuses_preview(pending_version, Want::UnknownVersion);
 }
 
 TEST(DowntimeRecoveryKeyed, K11KeyStartingExactlyAtDeadlineIsDropped) {
