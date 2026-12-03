@@ -768,4 +768,319 @@ TEST(DowntimeRecoveryKeyedRecords, S6StoredPreviewChargesFixedFieldsAndHold) {
         refuses_resolve(c, want);
     }
 }
+
+// ---- T2d: leaf-level mismatch table (advisor 1133.10) ----
+// One isolated single-leaf edit per equality-reachable leaf of RecoveryKeyedRecord,
+// enumerated by hand from the header structs (downtime_recovery_keyed.hpp,
+// downtime_recovery.hpp, pause_policy.hpp, timer_lifecycle.hpp, recurring_schedule.hpp),
+// never from implementation code. Leaf list: the T2d leaf table in the pull request.
+// Every edit must give RecordMismatch (l.221-223) in replay and wait for each applicable
+// policy, and in authorized resolve for each admitted choice under Review.
+
+// K08 (oracle row): S plus S2 at 7,200, deadline 7,000, so Freeze, Count and the Review
+// hold all carry HardEndReached/Finished transitions and Count carries progression. Closure
+// is K08's literal; trace [Entered 2,000, Left 6,000] (both edges before D, r3 l.161-162).
+Fixture k08() {
+    Fixture f;
+    f.add("S2", 7'200, 500);
+    f.config.hard_end_utc_ms = t0 + 7'000;
+    return f;
+}
+RecoveryKeyedPreview k08_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            legacy_of(in.original),
+            RecoveryKeyedClosure{{}, {s_row}, {window(2'000, 6'000)}},
+            {{at(2'000), entered}, {at(6'000), left}},
+            {Choice::Freeze, Choice::CountElapsed}};
+}
+// K13 (oracle row): retained [B stopped, A], selected S, merged [[-1,000, 6,000)], trace
+// [Left 6,000], Freeze and Count admitted.
+Fixture k13() {
+    Fixture f;
+    f.add("T", 86'399'000, 3'000, {key(-1'000)});
+    f.retained = {{"T", key(-1'000), window(-1'000, 2'000), nullopt},
+                  {"U", key(-60'000), window(-60'000, 60'000), at(-60'000)}};
+    f.pause = {.reasons = {PauseReason::Schedule}};
+    f.delivery.retained_delivery_keys = 2;
+    return f;
+}
+RecoveryKeyedPreview k13_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            legacy_of(in.original),
+            RecoveryKeyedClosure{{row("U", key(-60'000), -60'000, 60'000, at(-60'000)),
+                                  row("T", key(-1'000), -1'000, 2'000)},
+                                 {s_row},
+                                 {window(-1'000, 6'000)}},
+            {{at(6'000), left}},
+            {Choice::Freeze, Choice::CountElapsed}};
+}
+// F with gap Unknown: the gap tag is present, no Count, so no trace and Freeze only (header
+// l.171-174); the closure is K01's literal.
+Fixture gap_unknown() {
+    Fixture f;
+    f.gap = false;
+    return f;
+}
+RecoveryKeyedPreview gap_unknown_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            legacy_of(in.original),
+            RecoveryKeyedClosure{{}, {s_row}, {window(2'000, 6'000)}},
+            {},
+            {Choice::Freeze}};
+}
+Fixture two_key() {
+    Fixture f;
+    f.add("S2", 7'200, 500);
+    return f;
+}
+
+enum class Base { K08, K08Hold, K13, GapUnknown, K03, TwoKey };
+Ctx base_context(Base base, Policy policy, Choice choice) {
+    switch (base) {
+    case Base::K08:
+    case Base::K08Hold:
+        return context(policy, choice, k08(), k08_record);
+    case Base::K13:
+        return context(policy, choice, k13(), k13_record);
+    case Base::GapUnknown:
+        return context(policy, choice, gap_unknown(), gap_unknown_record);
+    case Base::K03:
+        return context(policy, choice, k02(16'384), k03_record_for(policy));
+    case Base::TwoKey:
+        return context(policy, choice, two_key(), two_key_record);
+    }
+    return context(policy, choice);
+}
+// The hold exists only under Review for K08; the other bases run every policy.
+std::vector<Policy> policies_for(Base base) {
+    return base == Base::K08Hold ? std::vector{Policy::Review} : policies;
+}
+std::vector<Choice> choices_for(Base base) {
+    if (base == Base::GapUnknown || base == Base::K03)
+        return {Choice::Freeze};
+    return {Choice::Freeze, Choice::CountElapsed};
+}
+
+struct Leaf {
+    std::string path;
+    Base base;
+    std::function<void(RecoveryKeyedPreview &)> edit;
+    bool resolve; // false only where the edit would also make the command's choice inadmissible
+};
+DowntimeRecoveryPreview &legacy(RecoveryKeyedPreview &p) { return p.preview; }
+RecoveryKeyedClosure &closure(RecoveryKeyedPreview &p) {
+    return std::get<RecoveryKeyedClosure>(p.keyed);
+}
+// The fifteen leaves of a RecoveryTimerProposal (TimerState 5, PauseState 5, transition 3,
+// progression slice 2); `with_progression` is false for Freeze and hold, which never carry
+// a slice (downtime_recovery.hpp l.113-115), so their slice leaves are unreachable.
+void proposal_leaves(std::vector<Leaf> &leaves, const std::string &name, Base base,
+                     RecoveryTimerProposal &(*at_proposal)(RecoveryKeyedPreview &),
+                     bool with_progression) {
+    using Edit = std::function<void(RecoveryTimerProposal &)>;
+    std::vector<std::pair<std::string, Edit>> edits{
+        {"timer.lifecycle",
+         [](auto &x) {
+             x.timer.lifecycle = x.timer.lifecycle == TimerLifecycle::Active
+                                     ? TimerLifecycle::Finished
+                                     : TimerLifecycle::Active;
+         }},
+        {"timer.phase",
+         [](auto &x) {
+             x.timer.phase = x.timer.phase == CountdownPhase::Main ? CountdownPhase::Grace
+                                                                   : CountdownPhase::Main;
+         }},
+        {"timer.main_remaining_ms", [](auto &x) { ++x.timer.main_remaining_ms; }},
+        {"timer.grace_remaining_ms", [](auto &x) { ++x.timer.grace_remaining_ms; }},
+        {"timer.awaiting_confirmation",
+         [](auto &x) { x.timer.awaiting_confirmation = !x.timer.awaiting_confirmation; }},
+        {"pause.reasons", [](auto &x) { x.pause.reasons.insert(PauseReason::Manual); }},
+        {"pause.stream_offline_pending_ms", [](auto &x) { x.pause.stream_offline_pending_ms = 5; }},
+        {"pause.client_disconnect_pending_ms",
+         [](auto &x) { x.pause.client_disconnect_pending_ms = 5; }},
+        {"pause.stream_unknown_pending_ms", [](auto &x) { x.pause.stream_unknown_pending_ms = 5; }},
+        {"pause.stream_unknown_notice",
+         [](auto &x) { x.pause.stream_unknown_notice = !x.pause.stream_unknown_notice; }},
+        {"transitions[0].transition",
+         [](auto &x) { x.transitions.at(0).transition = TimerTransition::GraceExpired; }},
+        {"transitions[0].utc.ms", [](auto &x) { ++x.transitions.at(0).utc.ms; }},
+        {"transitions[0].basis", [](auto &x) {
+             auto &basis = x.transitions.at(0).basis;
+             basis = basis == RecoveryTransitionBasis::ObservedUtc
+                         ? RecoveryTransitionBasis::ReconstructedUtc
+                         : RecoveryTransitionBasis::ObservedUtc;
+         }}};
+    if (with_progression) {
+        edits.push_back({"progression[0].from.ms", [](auto &x) { ++x.progression.at(0).from.ms; }});
+        edits.push_back(
+            {"progression[0].elapsed_ms", [](auto &x) { ++x.progression.at(0).elapsed_ms; }});
+    }
+    for (auto &[member, edit] : edits)
+        leaves.push_back({name + "." + member, base,
+                          [at_proposal, edit](auto &p) { edit(at_proposal(p)); }, true});
+}
+
+std::vector<Leaf> leaf_table() {
+    using P = RecoveryKeyedPreview;
+    std::vector<Leaf> leaves{
+        {"preview.delivery_basis_ref", Base::K08, [](P &p) { p.delivery_basis_ref = "D2"; }, true},
+        {"preview.epoch_ref", Base::K08, [](P &p) { p.epoch_ref = "E2"; }, true},
+        {"preview.preview.basis.timer_lineage", Base::K08,
+         [](P &p) { legacy(p).basis.timer_lineage = "L2"; }, true},
+        {"preview.preview.basis.checkpoint_ref", Base::K08,
+         [](P &p) { legacy(p).basis.checkpoint_ref = "C2"; }, true},
+        {"preview.preview.basis.configuration_revision", Base::K08,
+         [](P &p) { legacy(p).basis.configuration_revision = "R2"; }, true},
+        {"preview.preview.basis.facts_bundle_ref", Base::K08,
+         [](P &p) { legacy(p).basis.facts_bundle_ref = "F2"; }, true},
+        {"preview.preview.policy", Base::K08,
+         [](P &p) {
+             legacy(p).policy =
+                 legacy(p).policy == Policy::Freeze ? Policy::Review : Policy::Freeze;
+         },
+         true},
+        {"preview.preview.count_elapsed (presence)", Base::K08,
+         [](P &p) { legacy(p).count_elapsed.reset(); }, true},
+        {"preview.preview.review_hold (presence)", Base::K08Hold,
+         [](P &p) { legacy(p).review_hold.reset(); }, true},
+        {"preview.preview.deadline_at_restart", Base::K08,
+         [](P &p) { legacy(p).deadline_at_restart = RecoveryDeadlineStatus::NotReached; }, true},
+        {"preview.preview.gap_unavailable (presence)", Base::K08,
+         [](P &p) { legacy(p).gap_unavailable = RecoveryGapUnavailable::Unknown; }, true},
+        {"preview.preview.gap_unavailable (value)", Base::GapUnknown,
+         [](P &p) { legacy(p).gap_unavailable = RecoveryGapUnavailable::Discontinuous; }, true},
+        {"preview.preview.schedule_unavailable (presence)", Base::K08,
+         [](P &p) { legacy(p).schedule_unavailable = RecoveryScheduleUnavailable::Coverage; },
+         true},
+        {"preview.preview.schedule_unavailable (value)", Base::K03,
+         [](P &p) { legacy(p).schedule_unavailable = RecoveryScheduleUnavailable::Coverage; },
+         true},
+        {"preview.keyed (alternative)", Base::K08,
+         [](P &p) { p.keyed = RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, at(0)}; },
+         true},
+        {"keyed.unavailability.reason", Base::K03,
+         [](P &p) { std::get<RecoveryKeyedUnavailability>(p.keyed).reason = Keyed::Source; }, true},
+        {"keyed.unavailability.last_proved_frontier (presence)", Base::K03,
+         [](P &p) { std::get<RecoveryKeyedUnavailability>(p.keyed).last_proved_frontier.reset(); },
+         true},
+        {"keyed.unavailability.last_proved_frontier.ms", Base::K03,
+         [](P &p) { ++std::get<RecoveryKeyedUnavailability>(p.keyed).last_proved_frontier->ms; },
+         true},
+        // Rows, windows and trace keep their length (1133.10).
+        {"closure.retained[0].schedule_ref", Base::K13,
+         [](P &p) { closure(p).retained.at(0).schedule_ref = "V"; }, true},
+        {"closure.retained[0].occurrence.nominal_local_start", Base::K13,
+         [](P &p) {
+             closure(p).retained.at(0).occurrence.nominal_local_start +=
+                 std::chrono::milliseconds{1};
+         },
+         true},
+        {"closure.retained[0].occurrence.run", Base::K13,
+         [](P &p) { closure(p).retained.at(0).occurrence.run = ScheduleFoldRun::Second; }, true},
+        {"closure.retained[0].original.start_utc_ms", Base::K13,
+         [](P &p) { ++closure(p).retained.at(0).original.start_utc_ms; }, true},
+        {"closure.retained[0].original.end_utc_ms", Base::K13,
+         [](P &p) { ++closure(p).retained.at(0).original.end_utc_ms; }, true},
+        {"closure.retained[0].stopped_at.ms", Base::K13,
+         [](P &p) { ++closure(p).retained.at(0).stopped_at->ms; }, true},
+        {"closure.retained[1].stopped_at (presence)", Base::K13,
+         [](P &p) { closure(p).retained.at(1).stopped_at = at(1'000); }, true},
+        {"closure.retained (order, replay of retained order)", Base::K13,
+         [](P &p) { std::swap(closure(p).retained.at(0), closure(p).retained.at(1)); }, true},
+        {"closure.selected[0].schedule_ref", Base::K08,
+         [](P &p) { closure(p).selected.at(0).schedule_ref = "S9"; }, true},
+        {"closure.selected[0].occurrence.nominal_local_start", Base::K08,
+         [](P &p) {
+             closure(p).selected.at(0).occurrence.nominal_local_start +=
+                 std::chrono::milliseconds{1};
+         },
+         true},
+        {"closure.selected[0].occurrence.run", Base::K08,
+         [](P &p) { closure(p).selected.at(0).occurrence.run = ScheduleFoldRun::Second; }, true},
+        {"closure.selected[0].original.start_utc_ms", Base::K08,
+         [](P &p) { ++closure(p).selected.at(0).original.start_utc_ms; }, true},
+        {"closure.selected[0].original.end_utc_ms", Base::K08,
+         [](P &p) { ++closure(p).selected.at(0).original.end_utc_ms; }, true},
+        {"closure.selected[0].stopped_at (presence)", Base::K08,
+         [](P &p) { closure(p).selected.at(0).stopped_at = at(3'000); }, true},
+        {"closure.selected (order)", Base::TwoKey,
+         [](P &p) { std::swap(closure(p).selected.at(0), closure(p).selected.at(1)); }, true},
+        {"closure.merged[0].start_utc_ms", Base::K08,
+         [](P &p) { ++closure(p).merged.at(0).start_utc_ms; }, true},
+        {"closure.merged[0].end_utc_ms", Base::K08,
+         [](P &p) { ++closure(p).merged.at(0).end_utc_ms; }, true},
+        {"closure.merged (order)", Base::TwoKey,
+         [](P &p) { std::swap(closure(p).merged.at(0), closure(p).merged.at(1)); }, true},
+        {"count_schedule_trace[0].utc.ms", Base::K08,
+         [](P &p) { ++p.count_schedule_trace.at(0).utc.ms; }, true},
+        {"count_schedule_trace[0].change", Base::K08,
+         [](P &p) { p.count_schedule_trace.at(0).change = left; }, true},
+        {"count_schedule_trace (order)", Base::TwoKey,
+         [](P &p) { std::swap(p.count_schedule_trace.at(1), p.count_schedule_trace.at(2)); }, true},
+        {"admitted_choices (order)", Base::K08,
+         [](P &p) { std::swap(p.admitted_choices.at(0), p.admitted_choices.at(1)); }, true},
+        // [Freeze] -> [CountElapsed] keeps the length; a resolve command could then hold an
+        // inadmissible choice as a second fault, so this leaf runs in replay and wait only.
+        {"admitted_choices[0]", Base::GapUnknown,
+         [](P &p) { p.admitted_choices.at(0) = Choice::CountElapsed; }, false}};
+    proposal_leaves(
+        leaves, "preview.preview.freeze", Base::K08,
+        [](P &p) -> RecoveryTimerProposal & { return legacy(p).freeze; }, false);
+    proposal_leaves(
+        leaves, "preview.preview.count_elapsed", Base::K08,
+        [](P &p) -> RecoveryTimerProposal & { return *legacy(p).count_elapsed; }, true);
+    proposal_leaves(
+        leaves, "preview.preview.review_hold", Base::K08Hold,
+        [](P &p) -> RecoveryTimerProposal & { return *legacy(p).review_hold; }, false);
+    return leaves;
+}
+
+// Controls: every base, unchanged, replays and waits under each applicable policy and
+// resolves under Review for each admitted choice.
+TEST(DowntimeRecoveryKeyedRecords, T2dBasesReplayUnchanged) {
+    for (const auto base :
+         {Base::K08, Base::K08Hold, Base::K13, Base::GapUnknown, Base::K03, Base::TwoKey}) {
+        for (const auto policy : policies_for(base)) {
+            SCOPED_TRACE(testing::Message() << "base " << static_cast<int>(base) << ", policy "
+                                            << static_cast<int>(policy));
+            auto c = base_context(base, policy, Choice::Freeze);
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replay(c)));
+            EXPECT_TRUE(std::holds_alternative<RecoveryReviewWait>(wait_on(c)));
+        }
+        for (const auto choice : choices_for(base)) {
+            SCOPED_TRACE(testing::Message() << "base " << static_cast<int>(base) << ", choice "
+                                            << static_cast<int>(choice));
+            auto c = base_context(base, Policy::Review, choice);
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
+        }
+    }
+}
+
+TEST(DowntimeRecoveryKeyedRecords, T2dEveryRecordLeafIsCompared) {
+    for (const auto &leaf : leaf_table()) {
+        for (const auto policy : policies_for(leaf.base)) {
+            SCOPED_TRACE(testing::Message()
+                         << leaf.path << ", policy " << static_cast<int>(policy));
+            auto c = base_context(leaf.base, policy, Choice::Freeze);
+            leaf.edit(c.record.preview);
+            refuses_replay(c, Want::RecordMismatch);
+            refuses_wait(c, Want::RecordMismatch);
+        }
+        if (!leaf.resolve)
+            continue;
+        for (const auto choice : choices_for(leaf.base)) {
+            SCOPED_TRACE(testing::Message()
+                         << leaf.path << ", choice " << static_cast<int>(choice));
+            auto c = base_context(leaf.base, Policy::Review, choice);
+            leaf.edit(c.record.preview);
+            refuses_resolve(c, Want::RecordMismatch);
+        }
+    }
+}
 } // namespace
