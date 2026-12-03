@@ -563,4 +563,20 @@ TEST(DowntimeRecoveryKeyed, K16NaturalFinishDoesNotShortenFence) {
     EXPECT_EQ(p.preview.count_elapsed->timer.lifecycle, TimerLifecycle::Finished);
     EXPECT_TRUE(p.count_schedule_trace.empty());
 }
+
+// R1133I-3 (M5b): the declared reason is validated with a legacy schedule fact too. Only
+// caller-owned reasons may be declared (header l.67-69, l.100-101); validation precedes
+// every refusal but InputLimit (l.177-178). The base (K14) is valid.
+TEST(DowntimeRecoveryKeyed, I4DeclaredCoreReasonRefusedWithLegacyFact) {
+    for (const auto policy : policies) {
+        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        Fixture f;
+        f.policy = policy;
+        f.legacy_unavailable = RecoveryScheduleUnavailable::DeliveryContext;
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
+            preview_keyed_downtime_recovery(f.input())));
+        f.delivery.declared_unavailable = Keyed::Coverage;
+        refuses_preview(f.input(), Want::InvalidInput);
+    }
+}
 } // namespace

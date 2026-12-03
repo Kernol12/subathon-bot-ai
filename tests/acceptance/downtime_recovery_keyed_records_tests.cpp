@@ -1502,4 +1502,70 @@ TEST(DowntimeRecoveryKeyedRecords, T2dAdmittedValueWithCountAvailable) {
         refuses_wait(c, Want::RecordMismatch);
     }
 }
+
+// ---- Implementation-review survivors (advisor 1133.26) ----
+
+// V1133I-2 / R1133I-1 (M2c): wait replays first (header l.244), and replay refuses an
+// original already in Review (l.224-225), before the snapshot binding (l.244-246).
+TEST(DowntimeRecoveryKeyedRecords, I1WaitReplaysBeforeSnapshotBinding) {
+    auto c = context(Policy::CountElapsed);
+    c.input.original.pause.reasons = {PauseReason::RecoveryReview};
+    c.snapshot.record.record_ref = "other";
+    refuses_wait(c, Want::ReviewAlreadyPending);
+}
+
+// R1133I-2 (M3b), header l.35-41: a caller RecordRef is charged as its reference plus 4.
+// Wait carries one, snapshot.record "record" (6 + 4). With 2,035 budget rows the original
+// input is 8,388,431 (fixture, input_faults); the keyed fields 4 + 1 + |epoch_ref| + 8 +
+// 9 + 1; the snapshot at the legacy widths (charge(snapshot), downtime_recovery.cpp) 75:
+// refs "episode", "L", "F", "rev" 12, fixed 27 + maximum 1, config 11, pause
+// {RecoveryReview} 5, observation "o-decision" 10 + 9. An epoch_ref of 69 bytes reaches
+// exactly 8,388,608; 70 is one byte over.
+Ctx budget_context(std::size_t epoch) {
+    Fixture f;
+    add_budget_rows(f, 2'035);
+    f.delivery.epoch_ref.assign(epoch, 'e');
+    return context(
+        Policy::CountElapsed, Choice::Freeze, std::move(f), [epoch](const RecoveryKeyedInput &in) {
+            // Retained rows echoed 1:1 in start order (header l.122-131).
+            RecoveryKeyedClosure closure{{}, {s_row}, {}};
+            for (std::int64_t i = 2'035; i >= 1; --i) {
+                closure.retained.push_back(row(std::string(recovery_max_reference_bytes, 'q'),
+                                               key(-i * day), -i * day, -i * day + 1'000));
+                closure.merged.push_back(window(-i * day, -i * day + 1'000));
+            }
+            closure.merged.push_back(window(2'000, 6'000));
+            auto record = k01_record(in);
+            record.epoch_ref.assign(epoch, 'e');
+            record.keyed = std::move(closure);
+            return record;
+        });
+}
+
+TEST(DowntimeRecoveryKeyedRecords, I2RecordRefChargedAsReferencePlusFour) {
+    auto fits = budget_context(69);
+    EXPECT_TRUE(std::holds_alternative<RecoveryReviewWait>(wait_on(fits)));
+    auto over = budget_context(70);
+    refuses_wait(over, Want::InputLimit);
+}
+
+// V1133I-3: the stored unavailable outcome charges the frontier as 1 + 8 (header l.64).
+// The K03 record is 76 bytes (l.54-65): version 4, refs 2, basis 4, policy 1, deadline 1,
+// gap tag 1, schedule tag 2, Freeze 19 + 4, Count tag 1, hold 1 + 19 + 5, keyed tag 1,
+// unavailability 1 + 9, one choice 1. Six Freeze slices (96) and 1,864,116 trace entries
+// (16,777,044) reach exactly 16,777,216; one more Freeze reason (1 byte) is one over.
+TEST(DowntimeRecoveryKeyedRecords, I3StoredUnavailableChargesFrontierPayload) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        auto c = k03();
+        auto &p = c.record.preview;
+        p.preview.freeze.progression.assign(6, slice);
+        p.count_schedule_trace.assign(1'864'116, {at(2'000), entered});
+        if (over)
+            p.preview.freeze.pause.reasons.insert(PauseReason::Manual);
+        const auto want = over ? Want::InputLimit : Want::RecordMismatch;
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+    }
+}
 } // namespace
