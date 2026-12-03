@@ -249,11 +249,11 @@ subdirectory per session.
     security-blocked, and nothing of an author session before that session's
     pull request is merged and read back.
   - **Author build output after the merge (owner decision, 2026-12-03, "Q:
-    yes").** When an author session's pull request is merged and read back and
-    its worktree must stay under "What stays" below, the coordinator cleans the
-    build-system output directories in that worktree under the same checks,
-    command and refusal rule as for a review session. It cleans none while a
-    later stage of the task still uses that session's build.
+    yes").** After reading back the author's merge, the coordinator cleans only
+    an exact build tree that it has verified to belong to that author session,
+    in a worktree that must stay under "What stays" below. It keeps the build
+    while any session or pending stage needs it, also under another task, and
+    applies every check, the clean command and the refusal rule above.
   - Run each clean command through the same permission check. If it is refused,
     leave the tree in place, stop and follow "Refused steps" in
     [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
@@ -279,11 +279,13 @@ subdirectory per session.
     coordinator runs this item and the branch item below for that task, and
     then for one more closed task of the backlog until the backlog is done. It
     does not wait for a free moment. Before starting any new stage, it reads
-    the free space of the file system that holds the worktrees. Below 100 GB
-    free, it first runs the pass over closed tasks, largest first, until the
-    free space is above that line or nothing more may be removed. If the free
-    space then is still below the line, the stage may start, and the
-    coordinator reports the number to the advisor for the owner's next digest.
+    the space available on the file system that holds the worktrees. Below
+    100 GB, it checks closed tasks in the order of how much space their
+    eligible worktrees can free, largest first, under the usual removal and
+    refusal rules. It stops at 100 GB or more, or when no eligible cleanup is
+    left to try. The stage may then start, also below 100 GB, and the
+    coordinator reports the available space to the advisor for the owner's
+    next digest.
   - **Older pull requests.** By the same owner decision, the coordinator uses
     these checks for a pull request that merged before the decision, including
     one whose worktrees an earlier coordinator assigned. It does this as a
@@ -299,18 +301,24 @@ subdirectory per session.
     Keep and report any worktree whose assignment cannot be verified this way,
     unless "Closed tasks" below applies.
   - **Closed tasks (owner decision, 2026-12-03, "Q: yes").** For a task whose
-    issue is closed and that has no open or parked pull request, a worktree
-    needs no assignment record. It belongs to that task when its checked-out
-    branch is the head branch of a merged pull request of that task, or when
-    its detached HEAD is a commit that GitHub lists under a merged pull request
-    of that task and is not a first-parent commit of `main`. Read back that
-    pull request's merge commit first. Such a worktree may go when every commit
-    reachable from its HEAD is in `main`, it holds no uncommitted or unpushed
-    work, including an untracked file, its records are saved and checked as
-    below, and no case under "What stays" other than the missing match
-    applies. A worktree whose HEAD is only a first-parent commit of `main`, or
-    whose branch has no merged pull request, may be a new session's start. It
-    stays and is reported.
+    issue is closed and that has no open or parked pull request, this rule
+    replaces the assignment record and nothing else. Identify exactly one
+    merged pull request of that task, by the worktree's checked-out branch
+    being that pull request's head branch in the same repository, or by its
+    detached HEAD being listed among that pull request's commits. Read back
+    that pull request's merge commit first. Before a removal, confirm that the
+    issue is still closed and that no current assignment, session, pending
+    stage, or open or parked pull request needs the worktree, including work
+    tracked under another issue. Verify that the worktree's current HEAD is an
+    ancestor of the current `main` on GitHub, after a fetch; a squash or rebase
+    merge alone does not satisfy this check, and the local `main` branch does
+    not count. The worktree may then go when it holds no uncommitted or
+    unpushed work, including an untracked file, its records are saved and
+    checked as below, and no other case under "What stays" applies. Keep and
+    report the worktree when the match is ambiguous, when its path or branch
+    was reused for other work, when its HEAD is on the first-parent history of
+    `main`, because it may then be a new session's start, or when any of
+    these checks cannot be made.
   - **When a worktree may go.** A review session's worktree may go once the pull
     request it reviewed is merged and read back, its review is posted, and
     neither its latest posted verdict nor a pending review stage requires that
@@ -327,16 +335,19 @@ subdirectory per session.
     the advisor page or an open escalation requires to be kept, even when it is
     regenerable. If you cannot tell whether a file is a regenerable build
     product, treat it as a record.
-    A file is a regenerable build product only when the build system wrote it
-    from sources that are in git at the commit the tree was built from, or
-    that are saved as records, and no handoff, receipt or review comment names
-    that file. These are always records: a `Testing/` directory, logs, notes,
-    checksums, source files and `CMakeCache.txt`. A source copy such as
-    `build/src-<sha>` is regenerable only when every file in it equals the git
-    blob at the recorded commit; otherwise the whole copy is a record.
-    When a worktree holds no records at all, make no directory for it under
-    `build/evidence/` and write "no records to save" in its line of the
-    removal record.
+    Treat a build output as a regenerable build product only when you can
+    recreate it from the recorded build command and configuration and from
+    inputs that are committed to git or saved and checked as records. Keep any
+    evidence that a handoff, receipt or review identifies, also when it names
+    only the directory. These are always records: test results, logs, notes,
+    checksums, a `Testing/` directory and `CMakeCache.txt`. Source files are
+    records too, except a verified copy of a recorded git tree such as
+    `build/src-<sha>`. For that exception, check the paths, file types,
+    contents and executable bits against the recorded commit, with no missing
+    and no extra entry. If any check fails, the whole copy is a record.
+    After checking the worktree for records, skip steps 1 to 3 when there are
+    none. Make no directory for that worktree under `build/evidence/`, and
+    write "no records to save" in its line of the task's removal record.
     1. List the records in the worktree and write the path and the SHA-256 hash
        of each regular file, taken from the worktree, into a list.
     2. Make a new directory `build/evidence/TASK-ID/<worktree directory name>/`
@@ -384,7 +395,8 @@ subdirectory per session.
   each merge read-back, that pull request's local and remote head branches under
   the same conditions. It deletes a branch only when all its commits are in
   `main`, no worktree or session uses it and no open or parked PR or pending stage
-  needs it. Otherwise it keeps the branch and reports it; it never forces a
+  needs it. "In `main`" means that the current tip of the exact local or remote
+  branch is an ancestor of the current `main` on GitHub, after a fetch. Otherwise it keeps the branch and reports it; it never forces a
   deletion.
 - When a task stops without a merge, the coordinator applies the same checks and
   deletes only what no pending stage needs.

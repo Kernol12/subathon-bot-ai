@@ -139,7 +139,7 @@ point 2 gives the reason.
 
 ## Security-blocked tasks
 
-For a refused review-session build clean, worktree removal or branch deletion
+For any refused build clean, worktree removal or branch deletion
 under "Temporary files" in [the workflow](AGENT_WORKFLOW.md), apply the
 checkpoint's cleanup provision in place of the procedure below. Stop the cleanup
 and escalate the refusal under the digest rules. The task is not parked for it

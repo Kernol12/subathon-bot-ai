@@ -260,7 +260,7 @@ and providers — default restored" and "Codex model") wherever they differ from
   preserves the evidence and parks the task, as step 1 of "Security-blocked tasks"
   in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
   to the owner under its digest rules. For cleanups, the cleanup provision
-  applies in place of parking: if the refused step is a review-session build
+  applies in place of parking: if the refused step is any build
   clean, a worktree removal or a branch deletion under "Temporary files" in
   [the workflow](../docs/AGENT_WORKFLOW.md), the coordinator stops that cleanup,
   leaves the tree, worktree or branch in place, records the exact step and
