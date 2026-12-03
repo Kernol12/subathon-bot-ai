@@ -5,6 +5,7 @@
 // preview, never from the keyed preview under test.
 #include "downtime_recovery_keyed_fixture.hpp"
 
+#include <string_view>
 #include <tuple>
 
 namespace {
@@ -285,7 +286,8 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalOrder) {
 TEST(DowntimeRecoveryKeyed, K10InputLimitOrderPairs) {
     using Edit = std::function<void(Fixture &)>;
     const std::vector<std::pair<const char *, Edit>> limits{
-        {"8 MiB combined budget", [](Fixture &f) { add_budget_rows(f, 2'100); }},
+        // V1133T2c-2: the original input fits; only the keyed fields go over (see below).
+        {"8 MiB combined budget", [](Fixture &f) { add_budget_rows(f, 2'035); }},
         {"entry ceiling",
          [](Fixture &f) {
              for (std::int64_t i = 1; i <= 16'384; ++i)
@@ -297,25 +299,37 @@ TEST(DowntimeRecoveryKeyed, K10InputLimitOrderPairs) {
              for (int i = 0; i < 128; ++i)
                  f.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
          }}};
-    const std::vector<std::pair<const char *, Edit>> later{
+    // Each partner's extra bytes: legacy (+1 reason, +9 delivered ID) or keyed (+1 enum).
+    // With 2,035 rows the original is 8,388,431 plus at most 9, under 8,388,608; epoch_ref
+    // 155 - extra keeps the combined input at 8,388,431 + extra + 23 + 155 - extra =
+    // 8,388,609, exactly one byte over (header l.35-41).
+    const std::vector<std::tuple<const char *, Edit, std::size_t>> later{
         {"negative grace duration (legacy InvalidInput)",
-         [](Fixture &f) { f.config.grace_duration_ms = -1; }},
+         [](Fixture &f) { f.config.grace_duration_ms = -1; }, 0},
         {"declared Coverage (keyed InvalidInput)",
-         [](Fixture &f) { f.delivery.declared_unavailable = Keyed::Coverage; }},
+         [](Fixture &f) { f.delivery.declared_unavailable = Keyed::Coverage; }, 1},
         {"key count below distinct keys (keyed InvalidInput)",
-         [](Fixture &f) { f.delivered[0].push_back(key(2'000 - 2 * day)); }},
-        {"version 2 (UnknownVersion)", [](Fixture &f) { f.version = 2; }},
+         [](Fixture &f) { f.delivered[0].push_back(key(2'000 - 2 * day)); }, 9},
+        {"version 2 (UnknownVersion)", [](Fixture &f) { f.version = 2; }, 0},
         {"RecoveryReview pending (ReviewAlreadyPending)",
-         [](Fixture &f) { f.pause.reasons.insert(PauseReason::RecoveryReview); }}};
+         [](Fixture &f) { f.pause.reasons.insert(PauseReason::RecoveryReview); }, 1}};
     for (std::size_t l = 0; l < limits.size(); ++l)
         for (std::size_t r = 0; r < later.size(); ++r) {
             // The 129-schedule limit pairs with the keyed-only InvalidInput checks.
             if (l == 2 && r != 1 && r != 2)
                 continue;
-            SCOPED_TRACE(testing::Message() << limits[l].first << " + " << later[r].first);
+            const auto &[name, edit, extra] = later[r];
+            SCOPED_TRACE(testing::Message() << limits[l].first << " + " << name);
             Fixture f;
             limits[l].second(f);
-            later[r].second(f);
+            edit(f);
+            if (l == 0) {
+                f.delivery.epoch_ref.assign(155 - extra, 'e');
+                // Precondition: the original input alone is within the legacy budget.
+                const auto legacy = preview_downtime_recovery(f.input().original);
+                const auto *refusal = std::get_if<RecoveryPreviewRefusal>(&legacy);
+                EXPECT_TRUE(refusal == nullptr || *refusal != RecoveryPreviewRefusal::InputLimit);
+            }
             refuses_preview(f.input(), Want::InputLimit);
         }
 }
@@ -356,13 +370,26 @@ TEST(DowntimeRecoveryKeyed, K14ReasonPrecedencePairs) {
           [](Fixture &f) { f.legacy_unavailable = RecoveryScheduleUnavailable::DeliveryContext; }},
          Keyed::DeliveryCoverage},
         {"core Coverage over ReconstructionLimit", {short_zone, over_keys}, Keyed::Coverage}};
-    for (const auto &[name, edits, winner] : rows) {
-        SCOPED_TRACE(name);
-        Fixture f;
-        for (const auto &edit : edits)
-            edit(f);
-        expect_unavailable(preview_of(f.input()), winner);
-    }
+    for (const auto policy : policies) // V1133T2c-4
+        for (const auto &[name, edits, winner] : rows) {
+            SCOPED_TRACE(testing::Message() << name << ", policy " << static_cast<int>(policy));
+            Fixture f;
+            f.policy = policy;
+            for (const auto &edit : edits)
+                edit(f);
+            expect_unavailable(preview_of(f.input()), winner);
+            // V1133T2c-4: MissingUtc from the checkpoint observation alone. With schedule facts
+            // unavailable no UTC is required (legacy l.290), so the input stays valid.
+            if (std::string_view{name} == "MissingUtc over the legacy fact") {
+                Fixture checkpoint_only;
+                checkpoint_only.policy = policy;
+                checkpoint_only.gap = false;
+                checkpoint_only.legacy_unavailable = RecoveryScheduleUnavailable::Coverage;
+                auto input = checkpoint_only.input();
+                input.original.checkpoint.utc.reset();
+                expect_unavailable(preview_of(input), Keyed::MissingUtc);
+            }
+        }
 }
 
 TEST(DowntimeRecoveryKeyed, K11KeyStartingExactlyAtDeadlineIsDropped) {

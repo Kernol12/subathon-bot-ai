@@ -406,10 +406,16 @@ inline std::vector<InputCase> legacy_faults() {
             KEYED_LEGACY("empty gap evidence ref", InvalidInput, gap_of(in).evidence_ref.clear()),
             KEYED_LEGACY("gap endpoint not the restart observation", InvalidInput,
                          gap_of(in).restart = at(8'499)),
-            // Schedule facts unavailable, so only validate_clock's gap ordering fires.
-            KEYED_LEGACY("restart before checkpoint", InvalidInput, f.restart = -1;
+            // V1133T2c-1: checkpoint INT64_MAX, restart INT64_MIN, endpoints matching, schedule
+            // facts unavailable. Unsigned distance() is 2^63 - (2^63 - 1) = 1, so only the gap
+            // ordering (l.222) fails, not the span bound (l.223-224) or l.291.
+            KEYED_LEGACY("restart before checkpoint", InvalidInput,
                          f.legacy_unavailable = RecoveryScheduleUnavailable::Coverage;
-                         in = f.input()),
+                         in = f.input();
+                         in.original.checkpoint.utc = gap_of(in).checkpoint =
+                             RecoveryUtcInstant{std::numeric_limits<std::int64_t>::max()};
+                         in.original.restart.utc = gap_of(in).restart =
+                             RecoveryUtcInstant{std::numeric_limits<std::int64_t>::min()}),
             // R1133T2c-2 (a): validate_schedule's own ordering, with no gap asserted.
             KEYED_LEGACY("coverage restart UTC before checkpoint UTC", InvalidInput, f.gap = false;
                          f.restart = -1; in = f.input()),
