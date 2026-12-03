@@ -174,6 +174,9 @@ class Api013ResourcesTests final : public QObject {
             std::optional<auth::AuthResult<std::uint64_t>> stray;
             std::thread([&] { stray = e.read(); }).join();
             refused(*stray, AuthFailure::elapsed_unavailable, "A foreign thread is no owner");
+            // T600-C13 (C:423-431, C:437): a refused foreign reader observes no time.
+            require(q.status().state == auth::RequestState::live && !q.status().cause,
+                    "A foreign read revokes nothing");
             r.elapsed->foreign_now = 1000 * ms - 2;
             refused(r.transport->on_io([&] { return e.read(); }), AuthFailure::elapsed_unavailable,
                     "Same-owner regression refuses");
