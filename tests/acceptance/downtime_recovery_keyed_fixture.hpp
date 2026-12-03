@@ -267,6 +267,15 @@ void expect_refused(const std::variant<A...> &result, Want want) {
     EXPECT_EQ(*refusal, as<R>(want));
 }
 
+// `count` retained rows of 4,096-byte refs that end before the checkpoint, each 4,122
+// input bytes at the legacy width (ref + 25 + stop tag 1), with matching retained keys.
+inline void add_budget_rows(Fixture &f, std::int64_t count) {
+    for (std::int64_t i = 1; i <= count; ++i)
+        f.retained.push_back({std::string(recovery_max_reference_bytes, 'q'), key(-i * day),
+                              window(-i * day, -i * day + 1'000), nullopt});
+    f.delivery.retained_delivery_keys = static_cast<std::size_t>(count);
+}
+
 // A fault changes exactly one caller input (a fixture rebuild changes one fact).
 struct InputCase {
     const char *name;
@@ -295,10 +304,18 @@ inline std::vector<InputCase> input_faults() {
          Want::InputLimit},
         {"combined input over 8 MiB: 2,100 retained rows of 4,096-byte refs",
          [](Fixture &f, RecoveryKeyedInput &in) {
-             for (std::int64_t i = 1; i <= 2'100; ++i)
-                 f.retained.push_back({std::string(recovery_max_reference_bytes, 'q'),
-                                       key(-i * day), window(-i * day, -i * day + 1'000), nullopt});
-             f.delivery.retained_delivery_keys = 2'100;
+             add_budget_rows(f, 2'100);
+             in = f.input();
+         },
+         Want::InputLimit},
+        // R1133T2a-1, l.35-41: the combined budget also charges the keyed fields. Legacy F is
+        // 161 (refs 4, fixed 22, config 11, pause 4, observations 21 + 18, gap 19, coverage
+        // refs 15, zone 21, S 26); 2,035 rows of 4,122 make 8,388,431. Keyed fields add
+        // 4 + 1 + |epoch_ref| + 8 + 9 + 1: 154 bytes reach exactly 8,388,608, 155 exceed it.
+        {"combined input over 8 MiB only through keyed fields: epoch_ref of 155 bytes",
+         [](Fixture &f, RecoveryKeyedInput &in) {
+             add_budget_rows(f, 2'035);
+             f.delivery.epoch_ref.assign(155, 'e');
              in = f.input();
          },
          Want::InputLimit},
@@ -329,9 +346,12 @@ inline std::vector<InputCase> input_faults() {
          },
          Want::ReviewAlreadyPending}};
     // K10 (a): only the four caller-owned reasons may be declared (l.67-68, l.100-101).
-    for (const auto reason :
-         {Keyed::Coverage, Keyed::MissingUtc, Keyed::ReconstructionLimit, static_cast<Keyed>(99)})
-        cases.push_back({"declared core-derived or unnamed reason",
+    for (const auto &[reason, name] :
+         {std::pair{Keyed::Coverage, "declared Coverage"},
+          std::pair{Keyed::MissingUtc, "declared MissingUtc"},
+          std::pair{Keyed::ReconstructionLimit, "declared ReconstructionLimit"},
+          std::pair{static_cast<Keyed>(99), "declared unnamed 99"}})
+        cases.push_back({name,
                          [reason](Fixture &, RecoveryKeyedInput &in) {
                              in.delivery.declared_unavailable = reason;
                          },
