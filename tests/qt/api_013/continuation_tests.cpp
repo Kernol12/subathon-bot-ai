@@ -101,6 +101,7 @@ class Api013Tests final : public QObject {
             r.start_auth();
             const auto row_bound = clock::now() + std::chrono::seconds(120);
             int admission_first = 0, mark_first = 0; // T600I-3: logged, never asserted
+            const auto base = r.instance->inspect(); // no auth request exists yet
             for (int i = 0; i < 200; ++i) {
                 require(clock::now() < row_bound, "Row within 120 s");
                 auto p = r.peer();
@@ -157,11 +158,18 @@ class Api013Tests final : public QObject {
                     ++mark_first;
                 }
                 r.disconnect(p);
+                // Quiescent before the next iteration's snapshots (600.17 non-flakiness): a
+                // release the host completes in a later turn lands here, never after them.
                 r.wait(
                     [&] {
                         const auto a = r.inspect_auth();
-                        return a.requests == 0 && !a.permit_held &&
-                               r.instance->inspect().diagnostic_reserves == 0;
+                        const auto hh = r.instance->inspect();
+                        return a.requests == 0 && !a.permit_held && a.stage_records == 0 &&
+                               a.jobs == 0 && a.stage_copy_bytes == 0 &&
+                               a.permit_acquisitions == a.permit_releases &&
+                               hh.diagnostic_reserves == 0 &&
+                               hh.associations == base.associations &&
+                               hh.response.capacity == base.response.capacity;
                     },
                     "Iteration cleanup ends Q and returns the reserve");
             }
