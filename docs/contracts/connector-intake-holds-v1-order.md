@@ -4,69 +4,92 @@ Part of [connector-intake-holds-v1.md](connector-intake-holds-v1.md); both files
 This file holds only the precedence lists. Every rule they order is stated once in the main file and cited here by its
 H-number. Each list runs top to bottom; the first refusal ends the input with no write.
 
-## Placement of H6 key ownership
+## Placement of H6
 
-H6 sits at the same place in every list: after the checks that classify the input and identify its target scope (the §2
-kind refusal, the H4 overflow classification, scope, and the source fence where a route checks it before routing today),
-and before every check that bounds or reads what a key's owner retained, every replay, every later fence check and every
-H7 cap. So an occupied key is `conflict` before any document limit could answer (main §6 P6–P8).
+H6 has two point probes, at the same place in every list: the key-ownership probe (the key's primary key in
+`subathon_intake_entries` and `subathon_intake_holds`) and the overflow-identity probe (`subathon_intake_hold_identity`),
+each at most 1 row. They run right after the checks that identify the input's kind and target scope (the §2 kind
+refusal, scope, and the route gates that precede routing today), and before the H4 classification, every check that
+bounds or reads what a key's owner retained, every later fence check and every H7 cap. So an occupied key or an
+overflow-held identity is `conflict` before any document limit could answer (main §6 P6–P8, O6, P11–P12). The
+identity probe is mandatory deduplication: it fails closed with `conflict`, no receipt, no credit and no hold change.
 
-**Replay survives.** Under one owner per key (H6), a retained intake entry at K means no reason-1 row exists at K, and a
-reason-1 row at K means no intake entry exists there. The H6 probe therefore never refuses the replay of an entry retained
-at K: it passes, and that entry's existing replay check returns its original outcome. At a reason-1 key only that
-overflow's own replay can match (H6 replay equality); everything else there was already a `conflict` under H6.
+**Replay survives.** One owner per key: a retained entry at K means no reason-1 row at K, and the reverse. One holder per
+identity: an identity with a receipt is never held for overflow (an overflow of it gets a conflict attempt or `conflict`,
+never a hold, H4 step 5), and an identity held for overflow never gets a receipt (H6). So neither probe refuses a legitimate
+replay. An entry-owned key hands every `Item` to `receipt_unit`'s retained-entry comparison, where an equal input replays
+with its original outcome and retained attempt (A.2b; P9, O15c); at a reason-1 key only that overflow's own replay matches.
 
 ## A. Live and history route and `AmountOverflow`
 
-For `AmountOverflow` and for a live or history `Item` with `facts.money` (`run_item`, `connector_intake_live.cpp:934–1030`;
-`receipt_unit`; the overflow writer):
+For `AmountOverflow` and for a live or history `Item` with `facts.money` (`run_item`, `connector_intake_live.cpp:920–1030`;
+history slots enter `run_item_units` directly, `connector_intake_history.cpp:593`; `receipt_unit`; the overflow writer):
 
-1. Scope (`wrong_scope`) and source fence (`stale`), as the route checks them today.
-2. H4 steps 1–4: raw amount bound (`limit_exceeded`), grammar over 512 bytes (`invalid_input`), overflow or not,
-   confirmation or aggregate (`invalid_input`). A non-overflowing `Item` leaves this list: at a reason-1 key the routing
-   read ends it `conflict` before the cut (H6); elsewhere it takes the ordinary path, where list B applies.
-3. H6 key ownership: a key owned by an intake entry, or by a reason-1 row of another overflow identity → `conflict`; the
-   same overflow identity → H6 replay (`exact_replay`) or H6 conflict. An `AmountOverflow` at an entry-owned key →
-   `conflict`.
-4. H4 step 5: an existing receipt for the identity.
-5. The other H6 identity conflicts: the same overflow identity under another key; an ordinary delivery of an identity held
-   for overflow.
-6. Retained-reference resolution (`conflict`).
-7. H7 caps (`quarantine_full`).
-8. The write: the reason-1 row and, if the payment key is unregistered, its H3 registry row.
+1. Route gates, as today: live authority (`Action::live`, `connector_intake_live.cpp:927`, `denied`), source head and fence
+   (`:928–932`, `stale`), lane (`:933–935`, `stale`) and the profile/registry binding (`:966–977`, `stale`), all before
+   the bound-key branch (`:981`). An `AmountOverflow` passes the same authority and head/fence checks first, then scope
+   (`wrong_scope`). History slots pass their fence and lane checks inside `receipt_unit`.
+2. H6 probes, before any classification, so a replay survives whatever its amount spelling:
+   a. A reason-1 row at the key: the same overflow identity with equal compared values → `exact_replay`; anything else
+      (another identity, a differing value, a non-overflowing `Item`) → `conflict`.
+   b. An intake entry at the key: an `Item`, overflowing or not, leaves list A for `receipt_unit`'s retained-entry
+      comparison (`connector_intake_live.cpp:430–445`, every retained field byte for byte): equal → its replay with the
+      original outcome and retained attempt (P9, O15c); otherwise `conflict`, no attempt (P10). An `AmountOverflow` →
+      `conflict`.
+   c. The identity is held for overflow under another key: an `Item` (overflowing or not) or an `AmountOverflow` →
+      `conflict`, no receipt, credit or hold change.
+   d. Otherwise continue.
+3. H4 steps 1–4: raw amount bound (`limit_exceeded`), grammar over 512 bytes (`invalid_input`), overflow or not,
+   confirmation or aggregate (`invalid_input`). A non-overflowing `Item` leaves this list for the ordinary path (live cut
+   and lane classification, then list B); an `AmountOverflow` that does not overflow is `invalid_input`.
+4. H4 step 5: a receipt for the identity under another key (an `Item` takes the ordinary conflict attempt; an
+   `AmountOverflow` is `conflict`).
+5. Retained-reference resolution (`conflict`).
+6. H7 caps (`quarantine_full`).
+7. The write: the reason-1 row and, if the payment key is unregistered, its H3 registry row.
 
 ## B. `admit_managed_impl`
 
-For `admit_managed` (live and history `receipt_unit`, history pages) and `recovery::admit` (both reach
-`admit_managed_impl`, `sqlite_connector_intake_receipt.cpp:568`):
+For `admit_managed` (live and history `receipt_unit`) and `recovery::admit` (both reach `admit_managed_impl`,
+`sqlite_connector_intake_receipt.cpp:568`):
 
 1. §2 kind refusal: `readback_only`, `confirmation_only` with `support`, `creation_eligible_verified_support` with
    `confirmation` → `conflict`.
 2. Scope (`local_scope`, `:576–577`) → `wrong_scope`.
-3. H6 key ownership: a reason-1 row at the key → `conflict`. An entry at the key passes (replay survives).
+3. H6 probes, in the writer transaction: a reason-1 row at the key → `conflict`; the identity held for overflow under
+   any key (`subathon_intake_hold_identity`) → `conflict`, also on fresh `recovery::admit`. An entry at the key passes.
 4. Bounds (`:578–580`): intake ref, normalized item, capture, activity → `intake_limit`.
 5. `recovery::admit` only (`:584–656`): detail and document bounds (`intake_limit`), detail shape (`conflict`), the
-   retained-closure replay (`recovered` → `exact_replay` or `conflict`; `missing` → continue as fresh), history purpose
+   history-operation bound (`:595–596`, `intake_limit`), the retained-closure replay (`recovered` → `exact_replay` or `conflict`; `missing` → continue as fresh), history purpose
    (`stale` or `conflict`) and detail match (`conflict`).
 6. Source row (`:657–659`) → `wrong_scope`.
 7. `admit_managed` only (`:660–667`): retained-entry replay (`read_attempt`) or `conflict`.
 8. Fence and page slot (`:669–671`) → `stale`.
-9. The write unit (`:675–722`): retained documents and context (`conflict`), on a created support receipt the H3 registry
-   probe and reason-0 hold row, `exact_closure_fits` (`:716`, `intake_limit`), the `before_commit` veto, and the ordinal
-   limit (`:726`, `intake_limit`).
+9. `write_managed_receipt` (`sqlite_receipts.cpp:956–975`): the reserved-origin refusal (`:960`); the prior-receipt
+   lookup; the ordinal limit (`:964–966`, reported at `sqlite_connector_intake_receipt.cpp:726` as `intake_limit`) before
+   preparation and before any write; preparation (`:967`: `preflight_intake_admission`, `sqlite_connector_intake_receipt.cpp:682`;
+   retained documents, `conflict`; `context_failure`, `:698`); the receipt create
+   or append (`:969–975`); then the extension stage: the entry, on a created support receipt the H3 registry probe and
+   reason-0 hold row, `exact_closure_fits` (`:716`, `intake_limit`) and the `before_commit` veto.
 
 ## C. Quarantine `prepare`
 
-For `stage_quarantine` (`sqlite_connector_intake.cpp:224`; `quarantine_live`, history `connector_intake_history.cpp:561`),
-`preflight_quarantine` (`:178`) and `detail::preflight_page_quarantines` (`:187`), all through `prepare` (`:139`):
+Unidentified inputs carry no receipt identity, so only the key-ownership probe applies. For `stage_quarantine`
+(`sqlite_connector_intake.cpp:224`; `quarantine_live`, history `connector_intake_history.cpp:561`) and
+`preflight_quarantine` (`:178`), through `prepare` (`:139`):
 
 1. Scope (`authorized_scope`, `:141–142`) → `wrong_scope`.
-2. H6 key ownership: a reason-1 row at the key → `conflict`. A retained quarantine entry at the key passes (replay
-   survives).
+2. H6 key ownership: a reason-1 row at the key → `conflict`. A retained quarantine entry at the key passes.
 3. Key bound and charged size (`:143–147`) → `intake_limit`.
 4. Source row and fence (`:148–150`) → `wrong_scope` or `stale`.
 5. Retained-entry replay (`:152–167`) → `exact_replay`, or `conflict` / `stale`.
 6. Occupied slot (`:169–170`) → `conflict`.
 7. History slot qualification (`:171–172`) → `stale`.
-8. Quota: per entry (`:181–183`, `:228–229`) or per page (`:212–222`) → `quarantine_full`.
+8. Quota (`:181–183`, `:228–229`) → `quarantine_full`.
 9. The insert (`:238`), for `stage_quarantine` only.
+
+The page wrapper `detail::preflight_page_quarantines` (`:187–222`) runs its own checks (`:190–209`) before `prepare`: the
+entry count against the page (`:190–191`, `intake_limit`), then per entry its binding to the page (scope, source, slot,
+revisions, continuation, page, reconnect, normalized bytes) and duplicate keys or slots (`:196–209`, `conflict`). It then calls
+`prepare(…, true)` (`:212`), which runs steps 1–6 and skips step 7's fresh-slot qualification, and finally checks the
+page's aggregate quota (`:220`, `quarantine_full`).
