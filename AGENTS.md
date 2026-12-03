@@ -58,6 +58,10 @@ chat and StreamElements integrations, the browser overlay for OBS, the desktop
 management application on Linux, English, and Frankfurter as the rate provider. The
 release scope is unchanged: everything else in the specification follows after the
 MVP and is not dropped. The rule applies to every pick of Ready work.
+Among eligible Ready `mvp` tasks, pick first a task that the first desktop task
+(#412) depends on, directly or through other tasks, because that chain sets the
+date of the MVP (owner decision, 2026-12-03). The slot and module limits are
+unchanged, and a task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
 Keep at most three In progress in different modules, including work waiting for CI
@@ -97,7 +101,10 @@ Review depth follows the three tiers in `docs/AGENT_WORKFLOW.md`: the full
 Claude → Codex → Claude cycle for accounting, authentication, migrations and
 concurrency; one independent review for other code, tests and contracts; CI only for
 documentation that changes no requirement, test, build or evidence claim. An author never approves their own work. At most two fix rounds per
-review; rounds three to five need the advisor's approval and a sixth needs the owner.
+review; rounds three to five need the advisor's approval and a sixth needs the owner,
+except for a small round as defined in `docs/AGENT_WORKFLOW.md`. When a finding repeats
+a kind of defect already found in the same task, the fix covers every place of that
+kind (the sweep rule in the same document).
 
 The issue body is the task brief. The default contract is the public header or
 schema plus an examples table in the issue or PR; write a contract file only for a

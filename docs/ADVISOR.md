@@ -63,7 +63,10 @@ lists below put them.
   review and fresh intended red.
 - **Isolation changes** that keep the setup at least as strict.
 - **Fix rounds three to five.** From round three, also check whether the task
-  should be split under that rule.
+  should be split under that rule, and require the sweep rule in
+  [the workflow](AGENT_WORKFLOW.md) when a finding repeats an earlier kind.
+- **Small rounds six to ten**, only under the conditions in
+  [the workflow](AGENT_WORKFLOW.md), each recorded in the owner's next digest.
 - **Order and priority** within the standing limits.
 
 ## Escalated to the owner
@@ -83,7 +86,8 @@ lists below put them.
 8. Anything that touches real providers, live credentials, or real chat or payments.
 9. Changes to the standing rules: slot limits, the owner's times, lifting
    `owner-hold`, dropping scope, or declaring the end phase.
-10. A sixth fix round, or a product failure that persists after the allowed rounds.
+10. A sixth or later fix round that is not a small round, every round after the
+    tenth, or a product failure that persists after the allowed rounds.
 11. A failure that cannot be classified.
 12. No dependency-ready product task left outside `end-phase`.
 13. Every Junie run, as described below.

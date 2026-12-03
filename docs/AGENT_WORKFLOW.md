@@ -111,7 +111,23 @@ The coordinator states the tier in the PR description when the task is claimed.
   the tests review before observing intended red. The pre-review run above does
   not replace that review.
 - At most two fix rounds per review. Rounds three to five need the
-  [advisor's](ADVISOR.md) approval; a sixth needs the owner.
+  [advisor's](ADVISOR.md) approval; a sixth needs the owner, except for a small
+  round as defined below.
+- **Sweep rule.** When a finding repeats a kind of defect that an earlier round of
+  the same task already found, the author does not fix only the reported place.
+  The author lists every place in the change where that kind can occur, in a table
+  in the PR, with the test or the code reading that covers each row, and fixes all
+  of them in the same round. The reviewer checks the table for missing rows before
+  anything else. A later finding of that kind in a place the table missed is
+  recorded as a sweep miss in the review receipt.
+- **Small rounds.** From the sixth round up to and including the tenth, the
+  advisor may approve a round without the owner when all of these hold: the
+  finding repeats a kind already found in the task; the fix changes only tests, or
+  only the order of existing checks, and no stored data, wire format, money, score
+  or time; the defect writes or credits nothing wrong; no test is weakened; and
+  the sweep rule was applied in the previous round or is applied in this one. The
+  advisor records each such approval in the owner's next digest. Any other sixth
+  or later round, and every round after the tenth, needs the owner.
 - A material change after approval needs a re-review of the changed part. In tier A
   that means Codex verification plus a new closing review, not a new initial review.
 - In tier A, if the initial review finds no blockers, still obtain the Codex
