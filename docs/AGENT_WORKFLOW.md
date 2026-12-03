@@ -217,8 +217,14 @@ subdirectory per session.
   yes").** When a review session has posted its review and owes no re-check, the
   coordinator cleans the build-system output directories that the session left,
   for example a CMake build tree. It does not wait for the merge.
+  - A review session builds only inside the worktree assigned to it, never in
+    the coordinator's own worktree, an author's worktree or the primary
+    checkout (owner decision, 2026-12-03, "Q: yes"). The coordinator says so in
+    every review brief and names the worktree path there and in the review
+    receipt on GitHub.
   - Clean only a build-system output directory in the worktree assigned to that
-    reviewer for the same task. The output directory may be
+    reviewer for the same task, or one that the review session nonetheless left
+    in the coordinator's own worktree. The output directory may be
     `build/TASK-ID/<session>/` itself or a directory beneath it. Before cleaning
     it, check its contents and preserve all session records, including logs, test
     results, checksums, notes and raw evidence, under the evidence rules above.
@@ -240,7 +246,14 @@ subdirectory per session.
     force option.
   - It cleans nothing that the checkpoint, the advisor page or an open
     escalation requires to be kept, nothing of a task that is parked as
-    security-blocked, and nothing of an author session.
+    security-blocked, and nothing of an author session before that session's
+    pull request is merged and read back.
+  - **Author build output after the merge (owner decision, 2026-12-03, "Q:
+    yes").** When an author session's pull request is merged and read back and
+    its worktree must stay under "What stays" below, the coordinator cleans the
+    build-system output directories in that worktree under the same checks,
+    command and refusal rule as for a review session. It cleans none while a
+    later stage of the task still uses that session's build.
   - Run each clean command through the same permission check. If it is refused,
     leave the tree in place, stop and follow "Refused steps" in
     [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
@@ -261,6 +274,16 @@ subdirectory per session.
 - **Removing a session's worktree (owner decision, 2026-12-01, "folders rule
   yes").** This item says how the coordinator applies the item above to each
   worktree.
+  - **When the pass runs (owner decision, 2026-12-03, "Q: yes").** In the same
+    turn in which a task's issue is closed, next to the epic check, the
+    coordinator runs this item and the branch item below for that task, and
+    then for one more closed task of the backlog until the backlog is done. It
+    does not wait for a free moment. Before starting any new stage, it reads
+    the free space of the file system that holds the worktrees. Below 100 GB
+    free, it first runs the pass over closed tasks, largest first, until the
+    free space is above that line or nothing more may be removed. If the free
+    space then is still below the line, the stage may start, and the
+    coordinator reports the number to the advisor for the owner's next digest.
   - **Older pull requests.** By the same owner decision, the coordinator uses
     these checks for a pull request that merged before the decision, including
     one whose worktrees an earlier coordinator assigned. It does this as a
@@ -273,7 +296,21 @@ subdirectory per session.
     path now is the one the record identifies. If the path was reused, require
     a record from that time for the current worktree. If you cannot establish
     which worktree the record identifies, keep and report the current worktree.
-    Keep and report any worktree whose assignment cannot be verified this way.
+    Keep and report any worktree whose assignment cannot be verified this way,
+    unless "Closed tasks" below applies.
+  - **Closed tasks (owner decision, 2026-12-03, "Q: yes").** For a task whose
+    issue is closed and that has no open or parked pull request, a worktree
+    needs no assignment record. It belongs to that task when its checked-out
+    branch is the head branch of a merged pull request of that task, or when
+    its detached HEAD is a commit that GitHub lists under a merged pull request
+    of that task and is not a first-parent commit of `main`. Read back that
+    pull request's merge commit first. Such a worktree may go when every commit
+    reachable from its HEAD is in `main`, it holds no uncommitted or unpushed
+    work, including an untracked file, its records are saved and checked as
+    below, and no case under "What stays" other than the missing match
+    applies. A worktree whose HEAD is only a first-parent commit of `main`, or
+    whose branch has no merged pull request, may be a new session's start. It
+    stays and is reported.
   - **When a worktree may go.** A review session's worktree may go once the pull
     request it reviewed is merged and read back, its review is posted, and
     neither its latest posted verdict nor a pending review stage requires that
@@ -290,6 +327,16 @@ subdirectory per session.
     the advisor page or an open escalation requires to be kept, even when it is
     regenerable. If you cannot tell whether a file is a regenerable build
     product, treat it as a record.
+    A file is a regenerable build product only when the build system wrote it
+    from sources that are in git at the commit the tree was built from, or
+    that are saved as records, and no handoff, receipt or review comment names
+    that file. These are always records: a `Testing/` directory, logs, notes,
+    checksums, source files and `CMakeCache.txt`. A source copy such as
+    `build/src-<sha>` is regenerable only when every file in it equals the git
+    blob at the recorded commit; otherwise the whole copy is a record.
+    When a worktree holds no records at all, make no directory for it under
+    `build/evidence/` and write "no records to save" in its line of the
+    removal record.
     1. List the records in the worktree and write the path and the SHA-256 hash
        of each regular file, taken from the worktree, into a list.
     2. Make a new directory `build/evidence/TASK-ID/<worktree directory name>/`
