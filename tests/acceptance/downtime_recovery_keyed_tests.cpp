@@ -5,6 +5,8 @@
 // preview, never from the keyed preview under test.
 #include "downtime_recovery_keyed_fixture.hpp"
 
+#include <tuple>
+
 namespace {
 using namespace keyed_fixture;
 
@@ -276,6 +278,91 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalOrder) {
     auto pending_version = pending;
     pending_version.version = 2;
     refuses_preview(pending_version, Want::UnknownVersion);
+}
+
+// R1133T2a-11 (advisor 1133.12): every InputLimit precedes every later refusal (header
+// l.177-178; pending last per 1133.9). Each row has exactly the two named faults.
+TEST(DowntimeRecoveryKeyed, K10InputLimitOrderPairs) {
+    using Edit = std::function<void(Fixture &)>;
+    const std::vector<std::pair<const char *, Edit>> limits{
+        {"8 MiB combined budget", [](Fixture &f) { add_budget_rows(f, 2'100); }},
+        {"entry ceiling",
+         [](Fixture &f) {
+             for (std::int64_t i = 1; i <= 16'384; ++i)
+                 f.retained.push_back(
+                     {"q", key(-i * day), window(-i * day, 1'000 - i * day), nullopt});
+             f.delivery.retained_delivery_keys = 16'384;
+         }},
+        {"129 schedules", [](Fixture &f) {
+             for (int i = 0; i < 128; ++i)
+                 f.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+         }}};
+    const std::vector<std::pair<const char *, Edit>> later{
+        {"negative grace duration (legacy InvalidInput)",
+         [](Fixture &f) { f.config.grace_duration_ms = -1; }},
+        {"declared Coverage (keyed InvalidInput)",
+         [](Fixture &f) { f.delivery.declared_unavailable = Keyed::Coverage; }},
+        {"key count below distinct keys (keyed InvalidInput)",
+         [](Fixture &f) { f.delivered[0].push_back(key(2'000 - 2 * day)); }},
+        {"version 2 (UnknownVersion)", [](Fixture &f) { f.version = 2; }},
+        {"RecoveryReview pending (ReviewAlreadyPending)",
+         [](Fixture &f) { f.pause.reasons.insert(PauseReason::RecoveryReview); }}};
+    for (std::size_t l = 0; l < limits.size(); ++l)
+        for (std::size_t r = 0; r < later.size(); ++r) {
+            // The 129-schedule limit pairs with the keyed-only InvalidInput checks.
+            if (l == 2 && r != 1 && r != 2)
+                continue;
+            SCOPED_TRACE(testing::Message() << limits[l].first << " + " << later[r].first);
+            Fixture f;
+            limits[l].second(f);
+            later[r].second(f);
+            refuses_preview(f.input(), Want::InputLimit);
+        }
+}
+
+// R1133T2a-14 (advisor 1133.12): header l.70-73, "The first applicable reason wins:
+// MissingUtc ..., then the declared #720 reason, then the original legacy schedule fact
+// ..., then core zone Coverage, then ReconstructionLimit". One row per pair that can occur
+// together. A legacy fact replaces the coverage facts, so it never meets core Coverage.
+TEST(DowntimeRecoveryKeyed, K14ReasonPrecedencePairs) {
+    const auto missing_utc = [](Fixture &f) { // K07's input
+        f.restart_utc = f.gap = false;
+        f.legacy_unavailable = RecoveryScheduleUnavailable::Coverage;
+        f.config.hard_end_utc_ms = t0 + 100'000;
+    };
+    const auto over_keys = [](Fixture &f) { f.delivery.retained_delivery_keys = 16'385; };
+    const auto short_zone = [](Fixture &f) { f.zone.coverage_end_utc_ms = t0 + 8'500; };
+    using Edit = std::function<void(Fixture &)>;
+    const std::vector<std::tuple<const char *, std::vector<Edit>, Keyed>> rows{
+        {"MissingUtc over declared",
+         {missing_utc, [](Fixture &f) { f.delivery.declared_unavailable = Keyed::MultiEpoch; }},
+         Keyed::MissingUtc},
+        {"MissingUtc over the legacy fact", {missing_utc}, Keyed::MissingUtc},
+        {"MissingUtc over ReconstructionLimit", {missing_utc, over_keys}, Keyed::MissingUtc},
+        {"declared over the legacy fact",
+         {[](Fixture &f) {
+             f.legacy_unavailable = RecoveryScheduleUnavailable::DeliveryContext;
+             f.delivery.declared_unavailable = Keyed::Source;
+         }},
+         Keyed::Source},
+        {"declared over core Coverage",
+         {short_zone, [](Fixture &f) { f.delivery.declared_unavailable = Keyed::MultiEpoch; }},
+         Keyed::MultiEpoch},
+        {"declared over ReconstructionLimit",
+         {over_keys, [](Fixture &f) { f.delivery.declared_unavailable = Keyed::MultiEpoch; }},
+         Keyed::MultiEpoch},
+        {"legacy fact over ReconstructionLimit",
+         {over_keys,
+          [](Fixture &f) { f.legacy_unavailable = RecoveryScheduleUnavailable::DeliveryContext; }},
+         Keyed::DeliveryCoverage},
+        {"core Coverage over ReconstructionLimit", {short_zone, over_keys}, Keyed::Coverage}};
+    for (const auto &[name, edits, winner] : rows) {
+        SCOPED_TRACE(name);
+        Fixture f;
+        for (const auto &edit : edits)
+            edit(f);
+        expect_unavailable(preview_of(f.input()), winner);
+    }
 }
 
 TEST(DowntimeRecoveryKeyed, K11KeyStartingExactlyAtDeadlineIsDropped) {
