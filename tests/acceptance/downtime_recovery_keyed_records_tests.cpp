@@ -1461,4 +1461,18 @@ TEST(DowntimeRecoveryKeyedRecords, T2dFallbackPresenceAndAdmittedValue) {
             refuses_resolve(c, Want::RecordMismatch);
         }
 }
+
+// V1133T2d-10 (advisor 1133.21): the admitted values with Count available. K08 under
+// configured CountElapsed keeps Count (qualified gap) and admits [Freeze, CountElapsed];
+// [Freeze, Freeze] and [CountElapsed, CountElapsed] each give RecordMismatch in replay and wait.
+TEST(DowntimeRecoveryKeyedRecords, T2dAdmittedValueWithCountAvailable) {
+    for (const auto choice : {Choice::Freeze, Choice::CountElapsed}) {
+        SCOPED_TRACE(static_cast<int>(choice));
+        auto c = base_context(Base::K08, Policy::CountElapsed, Choice::Freeze);
+        ASSERT_TRUE(c.record.preview.preview.count_elapsed.has_value());
+        c.record.preview.admitted_choices = {choice, choice};
+        refuses_replay(c, Want::RecordMismatch);
+        refuses_wait(c, Want::RecordMismatch);
+    }
+}
 } // namespace
