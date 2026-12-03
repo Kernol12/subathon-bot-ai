@@ -163,31 +163,32 @@ class Api013ResourcesTests final : public QObject {
             }
             auto job = ok(q.job(), "Job borrow");
             auto e = ok(job.elapsed(), "The job's scheduling facade");
-            require(ok(e.read(), "Job-owner read") == 1000 * ms,
-                    "The job owner reads the shared host source");
+            require(ok(e.read(), "Read on the Qt test thread holding the job borrow") == 1000 * ms,
+                    "The job-borrow holder on the Qt test thread reads the shared host source");
             r.elapsed->foreign_override = true;
             r.elapsed->foreign_now = 1000 * ms - 1;
-            auto io = r.transport->on_io([&] {
-                auto first = e.read();
-                r.elapsed->foreign_now = 1000 * ms - 2;
-                return std::pair{first, e.read()};
-            });
-            require(ok(std::move(io.first), "IO-owner read") == 1000 * ms - 1,
+            auto first = r.transport->on_io([&] { return e.read(); });
+            require(ok(std::move(first), "IO-owner read") == 1000 * ms - 1,
                     "An earlier cross-thread read is not a regression");
-            refused(io.second, AuthFailure::elapsed_unavailable, "Same-owner regression refuses");
+            // T600-C9: the foreign read comes before any regression could revoke Q (C:437).
             std::optional<auth::AuthResult<std::uint64_t>> stray;
             std::thread([&] { stray = e.read(); }).join();
             refused(*stray, AuthFailure::elapsed_unavailable, "A foreign thread is no owner");
+            r.elapsed->foreign_now = 1000 * ms - 2;
+            refused(r.transport->on_io([&] { return e.read(); }), AuthFailure::elapsed_unavailable,
+                    "Same-owner regression refuses");
         });
     }
     // HC17 (C:234-241, C:430-431, C:607; R2; 600.15): a transaction-scoped facade tried
-    // after its stage (the retained clock) or from a foreign thread answers unavailable before
-    // any UTC or SQL access; the job's AuthElapsed after revocation is elapsed_unavailable.
+    // after its stage (the retained clock), from a foreign thread or re-entrantly from inside
+    // the directory port answers unavailable, with no directory lookup made for it; the job's
+    // AuthElapsed after revocation is elapsed_unavailable.
     void C05_scope_misuse_data() {
         QTest::addColumn<int>("variant");
         QTest::newRow("retained_clock") << 0;
         QTest::newRow("foreign_thread") << 1;
         QTest::newRow("elapsed_revoked") << 2;
+        QTest::newRow("reentrant") << 3;
     }
     void C05_scope_misuse() {
         QFETCH(int, variant);
@@ -204,14 +205,20 @@ class Api013ResourcesTests final : public QObject {
                                "Revocation makes AuthElapsed unavailable");
             }
             std::shared_ptr<CurrentSessionClock> clock;
-            std::optional<auth::AuthResult<auth::BoundRead>> foreign;
+            std::optional<auth::AuthResult<auth::DirectoryAnswer>> foreign;
             r.consumer->body = [&](auth::AuthExecution &e, auth::StageView) {
                 if (variant == 0)
                     clock = e.clock();
-                else
+                else if (variant == 1)
                     std::thread([&] {
-                        foreign = e.credentials().read_bound_local_credential();
+                        foreign = e.directory().resolve_original_username();
                     }).join();
+                else {
+                    r.directory->during = [&] {
+                        foreign = e.directory().resolve_original_username();
+                    };
+                    (void)e.directory().resolve_original_username();
+                }
                 return std::optional{reply("env")};
             };
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage");
@@ -222,8 +229,11 @@ class Api013ResourcesTests final : public QObject {
                     std::holds_alternative<SessionSourceUnavailable>(clock->sample_current()),
                     "Retained clock is inert after its stage");
             }
-            require(foreign.has_value(), "The foreign thread called the facade");
-            refused(*foreign, AuthFailure::unavailable, "Facade refuses a foreign thread");
+            require(foreign.has_value(), "The misused facade was called");
+            refused(*foreign, AuthFailure::unavailable,
+                    variant == 1 ? "Facade refuses a foreign thread" : "Facade refuses re-entry");
+            require(r.directory->calls == (variant == 3 ? 1u : 0u),
+                    "No directory lookup for the refused call");
         });
     }
     // HC09 (C:76-77, C:99-106, C:599): reduced stage limit 4 and copy pool 8. q1's command

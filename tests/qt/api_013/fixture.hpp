@@ -40,8 +40,11 @@ struct LiveReadiness final : sp::ReadinessProducer {
 struct Directory final : auth::DirectoryPort {
     std::map<std::string, std::string, std::less<>> accounts{{"alice", "A"}, {"nobody", "Z"}};
     unsigned calls = 0;
+    std::function<void()> during; // HC17 re-entry from inside the port, run once
     auth::DirectoryAnswer resolve(std::string_view, std::string_view s) override {
         ++calls;
+        if (auto f = std::exchange(during, {}))
+            f();
         const auto f = accounts.find(s);
         if (f == accounts.end())
             return AccountSessionReadFailure::missing;
