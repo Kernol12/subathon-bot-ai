@@ -1245,6 +1245,12 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
     if (auto old = read_refund(s, command.operation)) {
         if (!match_refund(*old, command, p))
             return refused(D::identity_conflict);
+        // #1139 H2 replay fence (r5 closure fence), as the H1 replay in resolve_timer: on the
+        // routed heads the refund's own root, selected by its key, must echo the retained
+        // application and carry the command's typed installation (#834 correction 03) before
+        // disclosure.
+        clock_closure_fence(s, {}, command.operation, old->application.persisted_head,
+                            old->application.after, command.principal.installation_ref);
         if (!authority.allows(s, FinancialAuthorityUse::disclose, command.principal,
                               command.operation, c.payment))
             return refused(D::denied_disclosure);
