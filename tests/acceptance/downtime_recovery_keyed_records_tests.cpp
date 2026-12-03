@@ -1568,4 +1568,38 @@ TEST(DowntimeRecoveryKeyedRecords, I3StoredUnavailableChargesFrontierPayload) {
         refuses_wait(c, want);
     }
 }
+
+// V1133I-5: resolve charges each caller RecordRef (snapshot, command, authorization) as its
+// reference plus 4 within the combined budget (header l.35-41), at the base 87e7f00b
+// legacy widths. With 2,034 budget rows the original is 161 + 2,034 x 4,122 = 8,384,309
+// (fixture, input_faults); keyed fields 23 + |epoch_ref| (as in I2); snapshot 75 (I2);
+// command 25: refs "op", "episode", "rev", "F" 13, reason 1 + "reviewed" 8, choice 2,
+// correction tag 1; access 49: tag 1, echoed command 25, refs "rev", "o-decision",
+// "actor", "perm" 22, correction_access tag 1; three RecordRefs 3 x (|ref| + 4). With
+// 7-byte refs and a 4,094-byte epoch_ref the total is exactly 8,388,608; one more byte
+// in the authorization's record_ref alone is one over.
+TEST(DowntimeRecoveryKeyedRecords, I6ResolveAuthorizationRecordRefChargedAsReferencePlusFour) {
+    Fixture f;
+    add_budget_rows(f, 2'034);
+    f.delivery.epoch_ref.assign(4'094, 'e');
+    auto c =
+        context(Policy::Review, Choice::Freeze, std::move(f), [](const RecoveryKeyedInput &in) {
+            // Retained rows echoed 1:1 in start order (header l.122-132).
+            RecoveryKeyedClosure closure{{}, {s_row}, {}};
+            for (std::int64_t i = 2'034; i >= 1; --i) {
+                closure.retained.push_back(row(std::string(recovery_max_reference_bytes, 'q'),
+                                               key(-i * day), -i * day, -i * day + 1'000));
+                closure.merged.push_back(window(-i * day, -i * day + 1'000));
+            }
+            closure.merged.push_back(window(2'000, 6'000));
+            auto record = k01_record(in);
+            record.epoch_ref.assign(4'094, 'e');
+            record.keyed = std::move(closure);
+            return record;
+        });
+    c.rebind({"record7", recovery_keyed_version_v1});
+    EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
+    c.auth().record.record_ref = "record78";
+    refuses_resolve(c, Want::InputLimit);
+}
 } // namespace
