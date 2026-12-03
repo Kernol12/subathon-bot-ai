@@ -190,8 +190,9 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
             base.delivery.epoch_ref.assign(reason ? 161 : 162, 'e');
             EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
                 preview_keyed_downtime_recovery(base.input())));
-            if (policy == Policy::CountElapsed && !reason) // V1133T2a-6: keyed closure available
+            if (policy == Policy::CountElapsed && !reason) { // V1133T2a-6: keyed closure available
                 EXPECT_NE(closure_of(preview_of(base.input())), nullptr);
+            }
             for (const auto &fault : input_faults()) {
                 SCOPED_TRACE(fault.name);
                 Fixture f;
@@ -280,7 +281,6 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalOrder) {
 TEST(DowntimeRecoveryKeyed, K11KeyStartingExactlyAtDeadlineIsDropped) {
     expect_deadline_fence(7'000);
 }
-
 TEST(DowntimeRecoveryKeyed, K12KeyedRefuses129SchedulesLegacyAccepts) {
     Fixture f;
     for (int i = 0; i < 128; ++i)
