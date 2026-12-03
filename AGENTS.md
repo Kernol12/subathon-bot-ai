@@ -77,8 +77,9 @@ require separate authorization.
 
 Epics track child work and do not use task slots. Keep an epic Planned until
 every task in its table is linked and every child is closed, then close it and
-set Done. If a task is missing, link it and leave the epic open. Epics never
-enter Ready or In progress.
+set Done. If a task is missing, link it and leave the epic open. Whenever a
+child task closes, check its parent epic against this rule in the same turn.
+Epics never enter Ready or In progress.
 
 ## Test-first and review gates
 

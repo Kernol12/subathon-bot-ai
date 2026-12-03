@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// API-013 (#600) tests stage T1a. Rows derive from the closing contract review's §5 list over
+// host-auth-continuations-v1.md (C:), its rebase (R:) and corrections RC1-RC19. Finish rule:
+// RC4 and RC7 (not R:42 or R:90-91, C600C-1). Simulated timing per C:582-585: Q admitted at 1000
+// ms, edge deadline 16000 ms, pipeline deadline 11000 ms, lease 13000 ms, a stage admitted at 1000
+// ms enters by 6000 ms. Admitted-path rows use the test-only simulated producer (R4, R600C-3).
+#include "fixture.hpp"
+
+using namespace api013;
+namespace {
+// Q's job stays held, so the password pipeline (deadline 11000 ms) is live.
+auth::AuthRequestHandle admit_live(AuthRig &r, const host::PeerLease &p) {
+    return r.admit(p, false);
+}
+// A consumer body that makes the bound read and returns a normal envelope.
+void read_body(AuthRig &r) {
+    r.consumer->body = [](auth::AuthExecution &e, auth::StageView) {
+        (void)ok(bound_read(e), "Bound read");
+        return std::optional{reply("env")};
+    };
+}
+QString hex_sql(const char *sql) { return QString::fromLatin1(sql); }
+} // namespace
+
+class Api013Tests final : public QObject {
+    Q_OBJECT
+  private slots:
+    void init() { qt_test_support::fail_on_sql_warnings(); }
+    // R:205-209 (600.2 interim): no producer -> unavailable, nothing reserved.
+    void A01_no_producer() {
+        scenario([] {
+            AuthRig r;
+            r.producer = false;
+            r.start_auth();
+            auto p = r.peer();
+            const auto before = r.instance->inspect();
+            refused(r.begin(p), AuthFailure::unavailable, "No producer refuses unavailable");
+            r.nothing_reserved(before, "No permit, job, request or lease without a producer");
+        });
+    }
+    // G4 (R:286-288) and C:121 "auth remains unavailable": no registered budget refuses
+    // admission; a registered budget that answers unknown refuses too (C:81).
+    void A02_no_budget_data() {
+        QTest::addColumn<bool>("registered");
+        QTest::newRow("unregistered") << false;
+        QTest::newRow("unknown") << true;
+    }
+    void A02_no_budget() {
+        QFETCH(bool, registered);
+        scenario([registered] {
+            AuthRig r;
+            r.budget = registered;
+            r.edge = std::nullopt;
+            r.start_auth();
+            auto p = r.peer();
+            const auto before = r.instance->inspect();
+            refused(r.begin(p), AuthFailure::unavailable,
+                    "Missing or unknown budget refuses unavailable");
+            r.nothing_reserved(before, "No reservation without a trustworthy budget");
+        });
+    }
+    // R:257-259 (R600C-4, kept by RC10): an already ordered peer refuses ordered_peer.
+    void A03_ordered_peer() {
+        scenario([] {
+            AuthRig r([](host::Options &o) { o.ordered_close = host::CloseFrame{4500, "miss"}; });
+            r.start_auth();
+            auto p = r.peer();
+            success(r.transport->on_io([&] {
+                return r.transport->ingress->mark_ordered(p, {nullptr, [](void *) noexcept {}});
+            }),
+                    "Peer marked ordered before admission");
+            const auto before = r.instance->inspect();
+            refused(r.begin(p), AuthFailure::ordered_peer, "Ordered peer refuses ordered_peer");
+            r.nothing_reserved(before, "Ordered-peer refusal reserves nothing");
+        });
+    }
+    // HC01 (C:58-60, C:591; R:55-62): one original association across distinct stages.
+    void A04_original_survives_stages() {
+        scenario([] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            require(r.instance->inspect().associations == 1, "Q holds one association");
+            read_body(r);
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &v) {
+                require(r.instance->inspect().associations == 1, "Same original association");
+                if (v.kind == StageKind::accept_verified) // RC1 item 2: matching later read
+                    (void)ok(c.finish_auth(ReplyKind::success, reply("ok")), "Finish from item 2");
+            };
+            const auto s1 = ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage 1");
+            r.wait([&] { return r.consumer->completions == 1; }, "Stage 1 completes");
+            const auto s2 = ok(q.try_stage(StageKind::accept_verified, payload("b")), "Stage 2");
+            r.wait([&] { return r.transport->takes == 1; }, "One reply handed off and taken");
+            require(s1 != 0 && s2 != 0 && s1 != s2 &&
+                        r.consumer->stages == std::vector<std::uint64_t>{s1, s2},
+                    "Distinct stage identities, each executed once");
+            require(q.status().state == auth::RequestState::finished, "Q finished once");
+        });
+    }
+    // HC02 (C:82, C:226, C:592; R:61-69 entry, B:95): entry 5999 eligible; 6000/6001 not.
+    void A05_queue_entry_deadline_data() {
+        QTest::addColumn<int>("t");
+        QTest::newRow("5999") << 5999;
+        QTest::newRow("6000") << 6000;
+        QTest::newRow("6001") << 6001;
+    }
+    void A05_queue_entry_deadline() {
+        QFETCH(int, t);
+        scenario([t] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = admit_live(r, p);
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage admitted at 1000");
+            require(r.inspect_auth().stage_records == 1, "Stage record reserved before posting");
+            r.at(t); // the stage enters on the next owner turn
+            r.wait([&] { return r.inspect_auth().stage_records == 0; }, "Stage resolved");
+            if (t == 5999)
+                require(r.consumer->bodies == 1 && r.consumer->settled.size() == 1,
+                        "Entry at 5999 runs the body once and settles");
+            else
+                require(r.consumer->bodies == 0 && r.consumer->settled.empty(),
+                        "Entry at or after 6000: no body, no unit, no writer result");
+        });
+    }
+    // HC03 (C:80, C:437, C:593): the pipeline deadline 11000 is an equality expiry.
+    void A06_pipeline_deadline_data() {
+        QTest::addColumn<int>("t");
+        QTest::newRow("10999") << 10999;
+        QTest::newRow("11000") << 11000;
+        QTest::newRow("11001") << 11001;
+    }
+    void A06_pipeline_deadline() {
+        QFETCH(int, t);
+        scenario([t] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = admit_live(r, p);
+            r.at(t);
+            auto s = q.try_stage(StageKind::accept_verified, payload("a"));
+            if (t == 10999) {
+                (void)ok(std::move(s), "10999 may schedule the next stage");
+                require(r.inspect_auth().stage_records == 1, "Its stage record is reserved");
+            } else
+                refused(s, AuthFailure::expired, "Pipeline equality or later expires");
+        });
+    }
+    // HC04 (C:81, C:594) with the RC4/RC7 finish rule: lease 13000 is an equality expiry.
+    // At 13000 the completion's fresh lease check fails (C:226-229, R:79-80): complete
+    // and finish_auth never run, and no stage admits at the lease (folded from A08).
+    void A07_lease_deadline_data() {
+        QTest::addColumn<int>("t");
+        QTest::newRow("12999") << 12999;
+        QTest::newRow("13000") << 13000;
+    }
+    void A07_lease_deadline() {
+        QFETCH(int, t);
+        scenario([t] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p); // plaintext drained: the pipeline no longer clips
+            r.consumer->body = [&r, t](auth::AuthExecution &e, auth::StageView) {
+                (void)ok(bound_read(e), "Storing read");
+                r.at(t); // completion and finish happen at t
+                return std::optional{reply("env")};
+            };
+            std::optional<auth::AuthResult<host::Admitted>> end;
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
+                end = c.finish_auth(ReplyKind::success, reply("ok"));
+            };
+            r.at(9000);
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage at 9000");
+            if (t == 12999) {
+                r.wait([&] { return end.has_value(); }, "Completion reached finish_auth");
+                (void)ok(std::move(*end), "12999 inside the lease");
+                return r.wait([&] { return r.transport->takes == 1; }, "One handoff");
+            }
+            r.wait([&] { return r.consumer->settled.size() == 1; }, "Accepted stage settles");
+            require(r.consumer->completions == 0 && !end && r.transport->handoffs == 0,
+                    "No complete, finish or handoff at the lease");
+            require(q.status().state == auth::RequestState::ended &&
+                        q.status().cause == AuthFailure::expired,
+                    "Q ends expired at 13000");
+            refused(q.try_stage(StageKind::initial_read, payload("b")), AuthFailure::expired,
+                    "No stage admits at lease 13000");
+        });
+    }
+    // C:81, C:126-129: remaining budget <=2000 refuses; shorter budgets clip lease and
+    // pipeline. The 15000 lease (13000) is covered by A07.
+    void A08_budget_clip_data() {
+        QTest::addColumn<int>("remaining");
+        QTest::newRow("2000") << 2000;
+        QTest::newRow("2001") << 2001;
+    }
+    void A08_budget_clip() {
+        QFETCH(int, remaining);
+        scenario([remaining] {
+            AuthRig r;
+            r.edge = (1000 + std::uint64_t(remaining)) * ms;
+            r.start_auth();
+            auto p = r.peer();
+            const auto before = r.instance->inspect();
+            if (remaining == 2000) {
+                auto b = r.begin(p);
+                require(!std::holds_alternative<host::NotImplemented>(b),
+                        "UNIMPLEMENTED API-013 auth host: budget 2000");
+                require(std::holds_alternative<AuthFailure>(b), "Budget 2000 refuses admission");
+                return r.nothing_reserved(before, "Refused budget reserves nothing");
+            }
+            auto q = r.admit(p);
+            r.at(1001); // lease = min(13000, 3001 - 2000) = 1001
+            refused(q.try_stage(StageKind::initial_read, payload("a")), AuthFailure::expired,
+                    "Clipped lease 1001 is an equality expiry");
+        });
+    }
+    // HC06 (C:433-440, C:596): unavailable or regressing elapsed refuses.
+    void A09_elapsed_failure_data() {
+        QTest::addColumn<bool>("regress");
+        QTest::newRow("unavailable") << false;
+        QTest::newRow("regression") << true;
+    }
+    void A09_elapsed_failure() {
+        QFETCH(bool, regress);
+        scenario([regress] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            if (!regress) {
+                r.elapsed->available = false;
+                return refused(r.begin(p), AuthFailure::elapsed_unavailable,
+                               "Unavailable elapsed refuses admission");
+            }
+            r.elapsed->now = 1000 * ms + 100;
+            auto q = r.admit(p);
+            r.elapsed->now = 1000 * ms + 99; // same reader, 100 -> 99 ns
+            refused(q.try_stage(StageKind::initial_read, payload("a")),
+                    AuthFailure::elapsed_unavailable, "Same-owner regression refuses");
+        });
+    }
+    // HC07 (R:242, C:74, C:76, C:78, C:597): cap 2 counts admission's first-stage record;
+    // 65537 refuses.
+    void A10_stage_cap_data() {
+        QTest::addColumn<bool>("bytes");
+        QTest::newRow("records") << false;
+        QTest::newRow("payload") << true;
+    }
+    void A10_stage_cap() {
+        QFETCH(bool, bytes);
+        scenario([bytes] {
+            AuthRig r([](host::Options &o) { o.auth.stage_records = 2; });
+            r.start_auth();
+            auto p = r.peer();
+            auto q1 = r.admit(p);
+            if (bytes) {
+                const std::string fits(65536, 'p'), over(65537, 'p');
+                refused(q1.try_stage(StageKind::initial_read, payload(over)),
+                        AuthFailure::resource_limit, "65537 refuses before copy");
+                return (void)ok(q1.try_stage(StageKind::initial_read, payload(fits)), "65536 fits");
+            }
+            require(r.inspect_auth().stage_records == 1, "Admission reserves q1's first record");
+            (void)ok(q1.try_stage(StageKind::initial_read, payload("a")), "Stage record 1");
+            auto q2 = r.admit(p);
+            (void)ok(q2.try_stage(StageKind::initial_read, payload("b")), "Stage record 2");
+            refused(r.begin(p), AuthFailure::resource_limit, "Third admission refuses");
+            require(r.inspect_auth().requests == 2 && r.inspect_auth().stage_records == 2,
+                    "Refused admission reserves no request or stage record");
+            r.wait([&] { return r.consumer->completions == 2; }, "Both stages complete");
+            require(r.consumer->bodies == 2, "Only the two posted stages run; no retry on release");
+        });
+    }
+    // HC10 (C:75, C:600): reduced attempt credit 3 counts a refused attempt; no reuse.
+    void A11_stage_attempts() {
+        scenario([] {
+            AuthRig r([](host::Options &o) { o.auth.stage_attempts = 3; });
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            refused(q.try_stage(StageKind::initial_read, payload(std::string(65537, 'p'))),
+                    AuthFailure::resource_limit, "Attempt 1 refused, still counted (C:75)");
+            const auto s2 = ok(q.try_stage(StageKind::initial_read, payload("a")), "Attempt 2");
+            r.wait([&] { return r.consumer->completions == 1; }, "Attempt 2 completes");
+            const auto s3 = ok(q.try_stage(StageKind::upgrade_read, payload("c")), "Attempt 3");
+            r.wait([&] { return r.consumer->completions == 2; }, "Attempt 3 completes");
+            refused(q.try_stage(StageKind::upgrade_read, payload("d")), AuthFailure::resource_limit,
+                    "Attempt 4 exceeds the credit");
+            require(s3 > s2, "Stage ordinals never wrap or reuse");
+        });
+    }
+    // HC42 (C:73, C:632): reduced auth cap 2; the third refuses, ordinary work still admits.
+    void A12_request_cap() {
+        scenario([] {
+            AuthRig r([](host::Options &o) { o.auth.requests = 2; });
+            r.start_auth();
+            auto p = r.peer();
+            auto q1 = r.admit(p);
+            auto q2 = r.admit(p);
+            refused(r.begin(p), AuthFailure::resource_limit, "Third auth request refuses");
+            require(r.inspect_auth().requests == 2, "Two auth originals remain");
+            success(r.submit(p, "O"), "Ordinary command keeps its own association");
+        });
+    }
+    // HC27/HC28/HC20 (C:79, C:316-338, C:617-618): one permit, zero waiting jobs; a
+    // cancelled Q keeps it until its last job borrow returns; release exactly once.
+    void A13_permit_exclusion_data() {
+        QTest::addColumn<bool>("cancel");
+        QTest::newRow("live") << false;
+        QTest::newRow("cancelled") << true;
+    }
+    void A13_permit_exclusion() {
+        QFETCH(bool, cancel);
+        scenario([cancel] {
+            AuthRig r;
+            r.start_auth();
+            auto p1 = r.peer();
+            auto p2 = r.peer();
+            auto q1 = admit_live(r, p1);
+            std::optional<auth::AuthJob> helper = ok(q1.job(), "Helper borrows the job");
+            if (cancel)
+                r.disconnect(p1);
+            refused(r.begin(p2), AuthFailure::busy, "Second password work refuses busy");
+            require(r.inspect_auth().permit_held && r.inspect_auth().requests == 1,
+                    "No waiting job; the permit stays held");
+            if (!cancel)
+                q1.end_password_work();
+            helper.reset(); // the native call returns; the borrow drains
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "Permit freed after drain");
+            require(r.inspect_auth().permit_releases == 1, "Released exactly once");
+            (void)r.admit(p2);
+        });
+    }
+    // HC38 (C:226-229, C:628): entry cutoff applies at entry only; the pipeline
+    // deadline refuses further facade calls.
+    void A14_entry_versus_running_data() {
+        QTest::addColumn<int>("t");
+        QTest::newRow("6001") << 6001;
+        QTest::newRow("11000") << 11000;
+    }
+    void A14_entry_versus_running() {
+        QFETCH(int, t);
+        scenario([t] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = admit_live(r, p);
+            std::optional<auth::AuthResult<auth::BoundRead>> read;
+            r.consumer->body = [&](auth::AuthExecution &e, auth::StageView) {
+                r.at(t);
+                read = bound_read(e);
+                return std::optional{reply("env")};
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage at 1000");
+            r.at(5999);
+            r.wait([&] { return r.consumer->settled.size() == 1; }, "Stage settles");
+            require(read.has_value(), "The entered body called the facade");
+            if (t == 6001)
+                (void)ok(std::move(*read), "Passed entry cutoff alone does not expire");
+            else
+                refused(*read, AuthFailure::expired, "Pipeline equality refuses the facade");
+        });
+    }
+    // RC17 with its example row: missing stores E; after E->F the next value read fails.
+    void A15_missing_then_change() {
+        scenario([] {
+            AuthRig r;
+            r.selection = "nobody"; // account Z is absent
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            std::vector<auth::AuthResult<auth::BoundRead>> reads;
+            r.consumer->body = [&](auth::AuthExecution &e, auth::StageView) {
+                reads.push_back(bound_read(e));
+                return std::optional{reply("env")};
+            };
+            std::optional<auth::AuthResult<host::Admitted>> late;
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
+                if (r.consumer->completions > 1)
+                    late = c.finish_auth(ReplyKind::refusal, reply("no"));
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Missing stage");
+            r.wait([&] { return r.consumer->completions == 1; }, "Missing stage completes");
+            const auto *first = reads.empty() ? nullptr : std::get_if<auth::BoundRead>(&reads[0]);
+            const auto *miss = first ? std::get_if<AccountSessionReadFailure>(first) : nullptr;
+            require(reads.size() == 1 && miss && *miss == AccountSessionReadFailure::missing,
+                    "First read answers missing");
+            r.change(p, {hex_sql("INSERT INTO subathon_accounts SELECT installation_ref,X'5a',"
+                                 "application_access_enabled,session_epoch_ref,revision_ref "
+                                 "FROM subathon_accounts WHERE account_ref=X'41'"),
+                         hex_sql("INSERT INTO subathon_local_credentials SELECT "
+                                 "installation_ref,X'5a',revision_ref,verifier_format,"
+                                 "encoded_verifier FROM subathon_local_credentials WHERE "
+                                 "account_ref=X'41'"),
+                         hex_sql("UPDATE subathon_account_installation SET "
+                                 "session_epoch_ref=X'46'")});
+            (void)ok(q.try_stage(StageKind::accept_verified, payload("b")), "Value read stage");
+            r.wait([&] { return reads.size() == 2 && r.consumer->settled.size() == 2; },
+                   "Value read stage settles");
+            refused(reads[1], AuthFailure::unavailable, "F differs from stored E");
+            const auto facts = AuthAccess::original_facts(q);
+            require(facts && facts->current.installation_ref == "I" &&
+                        facts->current.session_epoch_ref == "E" && facts->revision_ref == "J",
+                    "Stored facts stay E");
+            require(q.status().state == auth::RequestState::ended &&
+                        q.status().cause == AuthFailure::unavailable && !late &&
+                        r.transport->handoffs == 0,
+                    "Q ends unavailable; no finish of either kind");
+        });
+    }
+    // RC7 items 4 and the gate: on a missing stage a refusal finishes, a success does not.
+    void A16_missing_stage_gate_data() {
+        QTest::addColumn<bool>("success");
+        QTest::newRow("refusal") << false;
+        QTest::newRow("success") << true;
+    }
+    void A16_missing_stage_gate() {
+        QFETCH(bool, success);
+        scenario([success] {
+            AuthRig r;
+            r.selection = "nobody";
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            read_body(r);
+            std::optional<auth::AuthResult<host::Admitted>> end;
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
+                end = c.finish_auth(success ? ReplyKind::success : ReplyKind::refusal, reply("no"));
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Missing stage");
+            r.wait([&] { return end.has_value(); }, "Completion reached finish_auth");
+            if (!success) {
+                (void)ok(std::move(*end), "Refusal from an installation-comparing stage");
+                return r.wait([&] { return r.transport->takes == 1; }, "One refusal handoff");
+            }
+            refused(*end, AuthFailure::invalid_completion, "Success needs RC1 items 1-3");
+            require(r.transport->handoffs == 0, "No handoff for the refused success");
+        });
+    }
+    // RC8 required row, RC11, RC12: stale with unchanged installation facts reaches
+    // complete with the success bar; success refuses, a refusal finishes. Two requests.
+    void A17_stale_unchanged_data() {
+        QTest::addColumn<bool>("success");
+        QTest::newRow("refusal") << false;
+        QTest::newRow("success") << true;
+    }
+    void A17_stale_unchanged() {
+        QFETCH(bool, success);
+        scenario([success] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            std::optional<CompleteLocalCredentialFacts> facts;
+            std::optional<auth::AuthResult<LifecycleWriteResult>> save;
+            r.consumer->body = [&](auth::AuthExecution &e, auth::StageView v) {
+                if (v.kind == StageKind::initial_read) {
+                    auto read = ok(bound_read(e), "Read A");
+                    const auto *f = std::get_if<CompleteLocalCredentialFacts>(&read);
+                    require(f != nullptr, "Read A returns A's complete facts");
+                    facts = *f;
+                    return std::optional{reply("env")};
+                }
+                require(facts.has_value(), "Storing read ran before the save stage");
+                const auto &c = facts->local.credential;
+                save = e.credentials().replace_bound_password_upgrade(
+                    {"A", "q", c.revision_ref, c.encoded_verifier, c.encoded_verifier}, "N",
+                    *facts);
+                return std::optional{reply("env")};
+            };
+            std::optional<auth::AuthResult<host::Admitted>> end;
+            std::optional<auth::StageResultView> seen;
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &v) {
+                if (v.kind != StageKind::save_upgrade)
+                    return;
+                seen = v;
+                end = c.finish_auth(success ? ReplyKind::success : ReplyKind::refusal, reply("no"));
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Storing read");
+            r.wait([&] { return r.consumer->completions == 1; }, "Storing read completes");
+            require(facts.has_value(), "Storing read returned A's facts");
+            r.change(p, {hex_sql("UPDATE subathon_local_credentials SET revision_ref=X'4d' "
+                                 "WHERE account_ref=X'41'")});
+            (void)ok(q.try_stage(StageKind::save_upgrade, payload("b")), "Save stage");
+            r.wait([&] { return end.has_value(); }, "Stale-unchanged stage reaches complete");
+            require(save && std::holds_alternative<LifecycleWriteResult>(*save) &&
+                        std::get<LifecycleWriteResult>(*save) == LifecycleWriteResult::stale,
+                    "Storage answers stale");
+            require(seen.has_value(), "Save stage reached complete");
+            require(seen->stale && seen->success_barred, "Stage result carries stale and bar");
+            if (!success) {
+                (void)ok(std::move(*end), "Refusal from a stale-unchanged stage");
+                return r.wait([&] { return r.transport->takes == 1; }, "One refusal handoff");
+            }
+            refused(*end, AuthFailure::invalid_completion, "Success barred after stale");
+            require(r.transport->handoffs == 0, "No lease for the barred success");
+        });
+    }
+};
+QTEST_GUILESS_MAIN(Api013Tests)
+#include "continuation_tests.moc"
