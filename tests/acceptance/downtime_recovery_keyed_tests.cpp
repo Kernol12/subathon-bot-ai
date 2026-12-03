@@ -228,6 +228,36 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalOrder) {
     auto schedules = many.input();
     schedules.original.basis.checkpoint_ref.clear();
     refuses_preview(schedules, Want::InputLimit);
+    // R1133T2a-7: the keyed-only InvalidInput checks, the declared-reason domain
+    // (l.67-68, l.100-101) and the distinct-key count (l.94-95), sit between InputLimit
+    // and UnknownVersion (l.177-178). Each pair has exactly these two faults.
+    auto declared = f.input();
+    declared.delivery.declared_unavailable = Keyed::Coverage;
+    Fixture keys;
+    keys.delivered[0] = {key(2'000 - day)}; // one distinct key, 0 retained keys
+    for (const auto &keyed_invalid : {declared, keys.input()}) {
+        auto limit_pair = keyed_invalid;
+        limit_pair.delivery.epoch_ref = long_ref;
+        refuses_preview(limit_pair, Want::InputLimit);
+        auto version_pair = keyed_invalid;
+        version_pair.version = 2;
+        refuses_preview(version_pair, Want::InvalidInput);
+    }
+    // R1133T2a-8 (advisor 1133.9): ReviewAlreadyPending comes last, after InputLimit,
+    // InvalidInput and UnknownVersion. Source: the oracle's ASSUMPTION refusal-order row
+    // (examples-b9d7e177.md l.103-104, "... then legacy") and legacy parity
+    // (preview_downtime_recovery charges, validates, then checks pending).
+    auto pending = f.input();
+    pending.original.pause.reasons = {PauseReason::RecoveryReview};
+    auto pending_limit = pending;
+    pending_limit.delivery.epoch_ref = long_ref;
+    refuses_preview(pending_limit, Want::InputLimit);
+    auto pending_invalid = pending;
+    pending_invalid.original.basis.checkpoint_ref.clear();
+    refuses_preview(pending_invalid, Want::InvalidInput);
+    auto pending_version = pending;
+    pending_version.version = 2;
+    refuses_preview(pending_version, Want::UnknownVersion);
 }
 
 TEST(DowntimeRecoveryKeyed, K11KeyStartingExactlyAtDeadlineIsDropped) {
@@ -279,8 +309,12 @@ TEST(DowntimeRecoveryKeyed, K13RetainedRowsEchoedWithStops) {
     expect_retained_projection(preview_of(f.input()),
                                {row("U", key(-60'000), -60'000, 60'000, at(-60'000)),
                                 row("T", key(-1'000), -1'000, 2'000)});
-    auto control = with_t({a, b}, 1);
-    refuses_preview(control.input(), Want::InvalidInput);
+    for (const auto policy : policies) { // R1133T2a-9
+        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        auto control = with_t({a, b}, 1);
+        control.policy = policy;
+        refuses_preview(control.input(), Want::InvalidInput);
+    }
 }
 
 // Oracle row: DeliveryContext. Header l.70-76 maps every legacy schedule fact.
@@ -318,8 +352,12 @@ TEST(DowntimeRecoveryKeyed, K15RetainedTieBreakOrder) {
                                                        row("T", key(-1'000), -1'000, 2'000)});
     // R1133T2a-2: a key is schedule_ref plus occurrence (l.113-116), so three distinct keys
     // share two occurrence IDs; 2 retained keys is below them (l.94-95).
-    auto control = with_t({x, y, z}, 2);
-    refuses_preview(control.input(), Want::InvalidInput);
+    for (const auto policy : policies) { // R1133T2a-9
+        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        auto control = with_t({x, y, z}, 2);
+        control.policy = policy;
+        refuses_preview(control.input(), Want::InvalidInput);
+    }
 }
 
 // r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
