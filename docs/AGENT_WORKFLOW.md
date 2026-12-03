@@ -208,8 +208,14 @@ Build directories and scratch files of a task are disposable. They go under one
 directory named after the task, for example `${TMPDIR:-/tmp}/TASK-ID/`, with one
 subdirectory per session.
 
-- A delegated author deletes its own subdirectory before it reports. For review
-  sessions, follow the build cleanup rule below and retain the session's records.
+- Before reporting, a delegated author may remove only its exact disposable
+  scratch subdirectory, after saving and checking its records and confirming
+  that no session or pending stage needs it, including under another task. The
+  same checks apply to shared task scratch, and a refused deletion stops the
+  cleanup. If a scratch directory contains a build tree or a worktree, the
+  author keeps it, and the specific cleanup rule below for that tree applies.
+  For review sessions, follow the build cleanup rule below and retain the
+  session's records.
 - Before deleting, the session writes the commands and results it relies on into its
   handoff or review comment. Raw evidence that must be kept moves to ignored private
   storage outside the task directory, and the comment says where it is.
@@ -217,8 +223,14 @@ subdirectory per session.
   yes").** When a review session has posted its review and owes no re-check, the
   coordinator cleans the build-system output directories that the session left,
   for example a CMake build tree. It does not wait for the merge.
+  - A review session builds only inside the worktree assigned to it, never in
+    the coordinator's own worktree, an author's worktree or the primary
+    checkout (owner decision, 2026-12-03, "Q: yes"). The coordinator says so in
+    every review brief and names the worktree path there and in the review
+    receipt on GitHub.
   - Clean only a build-system output directory in the worktree assigned to that
-    reviewer for the same task. The output directory may be
+    reviewer for the same task, or one that the review session nonetheless left
+    in the coordinator's own worktree. The output directory may be
     `build/TASK-ID/<session>/` itself or a directory beneath it. Before cleaning
     it, check its contents and preserve all session records, including logs, test
     results, checksums, notes and raw evidence, under the evidence rules above.
@@ -227,20 +239,37 @@ subdirectory per session.
     `ninja -C "$build_tree" -t clean`. Do not delete the directory or files in
     it with `rm` or a similar command. When a tree has no such clean command,
     leave it in place and report it.
-  - Before running the clean command, verify that every path it would remove is
-    a regenerable build product inside the exact build tree and that the command
-    preserves the tree's configuration and all required session records. For a
+  - Before either build clean, of a review build or of an author build, apply
+    the record and regeneration rules under "Save the records first" below,
+    including when a handoff, receipt or review names only a directory. Verify
+    that every path the command would remove is a regenerable build product
+    inside the exact build tree and that the command preserves the tree's
+    configuration and all required session records. For a
     Ninja tree, the dry run `ninja -C "$build_tree" -n -t clean` lists those
     paths and removes nothing. If you cannot verify this, leave the tree in
     place and report it.
   - Keep the review session's build trees while its latest posted verdict or a
-    pending review stage requires that same session to re-check. Clean up once
-    its review is posted and neither requires another re-check from that session.
+    pending review stage requires that same session to re-check. Clean an exact
+    build tree that is verified to belong to the review session only after its
+    review is posted, it owes no re-check, and no session or pending stage needs
+    the tree, including under another task.
   - The coordinator cleans one exact build tree per command, with no glob and no
     force option.
   - It cleans nothing that the checkpoint, the advisor page or an open
     escalation requires to be kept, nothing of a task that is parked as
-    security-blocked, and nothing of an author session.
+    security-blocked, and nothing of an author session before that session's
+    pull request is merged and read back.
+  - **Author build output after the merge (owner decision, 2026-12-03, "Q:
+    yes").** After reading back the author's merge, the coordinator cleans only
+    an exact build tree that it has verified to belong to that author session,
+    in a worktree that must stay under "What stays" below. It keeps the build
+    while any session or pending stage needs it, also under another task.
+    Apply every build-clean safeguard above, including the record and
+    regeneration rules, the dry run, the build tool's clean command for one
+    exact tree per command with no glob or force option, the keep rules for
+    protected material and security-blocked tasks, and the permission and
+    refusal rules. For an author build, the author's verified assignment
+    and the merge read-back establish ownership and timing.
   - Run each clean command through the same permission check. If it is refused,
     leave the tree in place, stop and follow "Refused steps" in
     [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
@@ -252,7 +281,10 @@ subdirectory per session.
   the thread listed as coordinator under "Current coordinator and advisor
   threads" in the checkpoint on `main`, and it grants no other deletion.
 - After each merge read-back the coordinator checks the worktrees it assigned to
-  that pull request under "Removing a session's worktree" below. It removes a
+  that pull request under "Removing a session's worktree" below. It verifies
+  that each exact path still holds the worktree assigned to that pull request,
+  and keeps and reports a worktree whose path was reused or whose assignment
+  cannot be verified, unless "Closed tasks" below applies. It removes a
   worktree only when no session or pending stage uses it and it holds no
   uncommitted or unpushed work. Otherwise it keeps the worktree and reports it; it
   never forces a removal. It keeps the shared task directory while any session or
@@ -261,6 +293,18 @@ subdirectory per session.
 - **Removing a session's worktree (owner decision, 2026-12-01, "folders rule
   yes").** This item says how the coordinator applies the item above to each
   worktree.
+  - **When the pass runs (owner decision, 2026-12-03, "Q: yes").** In the same
+    turn in which a task's issue is closed, next to the epic check, the
+    coordinator runs this item and the branch item below for that task, and
+    then for one more closed task of the backlog until the backlog is done. It
+    does not wait for a free moment. Before starting any new stage, it reads
+    the space available on the file system that holds the worktrees. Below
+    100 GB, it checks closed tasks in the order of how much space their
+    eligible worktrees can free, largest first, under the usual removal and
+    refusal rules. It stops at 100 GB or more, or when no eligible cleanup is
+    left to try. The stage may then start, also below 100 GB, and the
+    coordinator reports the available space to the advisor for the owner's
+    next digest.
   - **Older pull requests.** By the same owner decision, the coordinator uses
     these checks for a pull request that merged before the decision, including
     one whose worktrees an earlier coordinator assigned. It does this as a
@@ -273,7 +317,24 @@ subdirectory per session.
     path now is the one the record identifies. If the path was reused, require
     a record from that time for the current worktree. If you cannot establish
     which worktree the record identifies, keep and report the current worktree.
-    Keep and report any worktree whose assignment cannot be verified this way.
+    Keep and report any worktree whose assignment cannot be verified this way,
+    unless "Closed tasks" below applies.
+  - **Closed tasks (owner decision, 2026-12-03, "Q: yes").** For a task whose
+    issue is closed and that has no open or parked pull request, this rule
+    replaces the assignment record and nothing else. Find every pull request
+    in the repository, merged or not, whose head branch in the same repository
+    is the worktree's checked-out branch, or whose commits include its
+    detached HEAD. There must be exactly one, it must be merged, and it must
+    belong to that closed task. Read back that pull request's merge commit
+    first. Before a removal, confirm that the
+    issue is still closed and that no current assignment, session, pending
+    stage, or open or parked pull request needs the worktree, including work
+    tracked under another issue. The worktree may then go when its records are
+    saved and checked as below and no other case under "What stays" applies. Keep and
+    report the worktree when the match is ambiguous, when its path or branch
+    was reused for other work, when its HEAD is on the first-parent history of
+    `main`, because it may then be a new session's start, or when any of
+    these checks cannot be made.
   - **When a worktree may go.** A review session's worktree may go once the pull
     request it reviewed is merged and read back, its review is posted, and
     neither its latest posted verdict nor a pending review stage requires that
@@ -281,7 +342,10 @@ subdirectory per session.
     request, because a later stage gets fresh review sessions. An author
     session's worktree may go once its pull request is merged and read back and
     no later stage of the task will use that session. When the coordinator
-    cannot tell, the worktree goes when the task's issue is closed.
+    cannot tell, the worktree stays at least until the task's issue is closed.
+    For every worktree removal, also after the issue is closed, keep and report
+    the worktree unless you can verify that no session, pending stage or open
+    or parked pull request needs it, including under another issue.
   - **Save the records first.** `git worktree remove` deletes ignored files
     without a warning. The records are every ignored file in the worktree that
     is not a regenerable build product: the session's logs, test results,
@@ -290,24 +354,41 @@ subdirectory per session.
     the advisor page or an open escalation requires to be kept, even when it is
     regenerable. If you cannot tell whether a file is a regenerable build
     product, treat it as a record.
-    1. List the records in the worktree and write the path and the SHA-256 hash
-       of each regular file, taken from the worktree, into a list.
+    Treat a build output as a regenerable build product only when you can
+    recreate it from the recorded build command and configuration and from
+    inputs that are committed to git or saved and checked as records. Keep any
+    evidence that a handoff, receipt or review identifies, also when it names
+    only the directory. These are always records: test results, logs, notes,
+    checksums, a `Testing/` directory and `CMakeCache.txt`. Source files are
+    records too, except a verified copy of a recorded git tree such as
+    `build/src-<sha>`. For that exception, check the paths, file types,
+    contents and executable bits against the recorded commit, with no missing
+    and no extra entry. If any check fails, the whole copy is a record.
+    After checking the worktree for records, skip steps 1 to 3 when there are
+    none. Make no directory for that worktree under `build/evidence/`, and
+    write "no records to save" in its line of the task's removal record.
+    1. List the records in the worktree and write the path, the SHA-256 hash
+       and the executable bit of each regular file, taken from the worktree,
+       into two lists: the hashes and the executable bits.
     2. Make a new directory `build/evidence/TASK-ID/<worktree directory name>/`
        in the primary checkout. `build/` there is ignored and is never
        committed. If a directory of that name exists, leave it as it is and add
-       a suffix to the new one. Store the list from step 1 in it as
-       `SHA256SUMS`, and copy the records, keeping relative paths, into its
-       subdirectory `files/`.
+       a suffix to the new one. Store the lists from step 1 in it as
+       `SHA256SUMS` and `MODES`, and copy the records, keeping relative paths
+       and executable bits, into its subdirectory `files/`.
     3. Check that the relative paths of the regular files under `files/` are
        exactly the paths in `SHA256SUMS`, with none missing and none extra, and
-       that every hash matches.
+       that each copied file matches the original's SHA-256 hash in
+       `SHA256SUMS` and its executable bit in `MODES`.
 
     If a record is a symbolic link or another special file, if any record
     cannot be copied, or if either check in step 3 fails, keep the worktree and
     report why.
   - **What stays.** A worktree stays, and is reported, in each of these cases:
-    it holds uncommitted or unpushed work, including an untracked file; a
-    running session uses it; it contains another registered worktree; it
+    it holds uncommitted or unpushed work, including an untracked file; its
+    current HEAD is not an ancestor of the current `main` on GitHub, checked
+    after a fetch, where the local `main` branch does not count and a squash or
+    rebase merge alone does not satisfy the check; a running session uses it; it contains another registered worktree; it
     cannot be matched to a merged pull request; its task is security-blocked or
     is handled on the advisor's Claude track; it holds material that must be
     kept and that has not been saved and checked as above; or the checkpoint,
@@ -337,7 +418,18 @@ subdirectory per session.
   each merge read-back, that pull request's local and remote head branches under
   the same conditions. It deletes a branch only when all its commits are in
   `main`, no worktree or session uses it and no open or parked PR or pending stage
-  needs it. Otherwise it keeps the branch and reports it; it never forces a
+  needs it. "In `main`" means that the current tip of the exact local or remote
+  branch is an ancestor of the current `main` on GitHub, after a fetch. It
+  deletes the branch only if it still belongs to the merged pull request, and
+  the deletion is conditional on the branch tip still being the exact commit
+  that was verified. Delete a local branch only if the deletion itself checks
+  that the tip still equals the verified commit, and the usual protections
+  against deleting a checked-out or unmerged branch still apply; keep and
+  report the branch if you cannot enforce those conditions. For a remote
+  branch, name the verified commit as the expected
+  value in the delete command, so that GitHub refuses the deletion when the tip
+  has moved; when no such condition can be given, keep the branch and report
+  it. Otherwise it keeps the branch and reports it; it never forces a
   deletion.
 - When a task stops without a merge, the coordinator applies the same checks and
   deletes only what no pending stage needs.

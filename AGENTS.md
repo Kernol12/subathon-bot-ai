@@ -214,8 +214,12 @@ session records have been saved and checked as "Removing a session's worktree" i
 the workflow says. What does not meet these conditions stays and is reported. The
 `main` branch and the primary checkout are never removed. By my decision of 2026-12-01 ("folders rule yes"), this request also
 covers a worktree that an earlier coordinator assigned to a merged pull request,
-under "Older pull requests" in that workflow item. Any other deletion still needs
-my own request, and this grants nothing else.
+under "Older pull requests" in that workflow item. By my decision of 2026-12-03
+("Q: yes"), it also covers the closed-task removals and the cleanup passes described
+under "Temporary files". It also covers review build output left in the
+coordinator's worktree and author build output in a worktree that must stay after
+the merge read-back, subject to every build-clean condition in that section. Any
+other deletion still needs my own request, and this grants nothing else.
 
 ## Commands
 
