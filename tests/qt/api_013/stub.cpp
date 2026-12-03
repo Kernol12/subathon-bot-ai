@@ -33,13 +33,13 @@ AuthResult<std::uint64_t> AuthRequestHandle::try_stage(StageKind, std::span<cons
     return ++next;
 }
 AuthResult<AuthJob> AuthRequestHandle::job() { return AuthJob(nullptr); }
-AuthResult<AuthElapsed> AuthRequestHandle::elapsed() { return NotImplemented{}; }
 struct AuthElapsed::Impl {};
 AuthElapsed::AuthElapsed(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
 AuthElapsed::AuthElapsed(const AuthElapsed &) = default;
 AuthElapsed &AuthElapsed::operator=(const AuthElapsed &) = default;
 AuthElapsed::~AuthElapsed() = default;
-AuthResult<std::uint64_t> AuthElapsed::read() const { return NotImplemented{}; }
+AuthResult<std::uint64_t> AuthElapsed::read() const { return std::uint64_t{0}; }
+AuthResult<AuthElapsed> AuthJob::elapsed() const { return AuthElapsed(nullptr); }
 void AuthRequestHandle::end_password_work() {}
 void AuthRequestHandle::cancel() {}
 RequestStatus AuthRequestHandle::status() const { return {RequestState::live, std::nullopt}; }

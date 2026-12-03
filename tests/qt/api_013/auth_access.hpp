@@ -27,7 +27,8 @@ class AuthAccess final {
     // error at its real refusal path; one-shot. Test targets only.
     static void refuse_next_writer_admission(AuthHost &, StorageError);
     // 600.13 Q4: called with the whole job allocation immediately before it is freed
-    // (C:519-521). It only observes; it never changes when or whether the wipe happens.
+    // (C:519-521), on the thread that frees it. It only observes; it never changes when or
+    // whether the wipe happens.
     static void observe_job_release(AuthHost &, std::function<void(std::span<const std::byte>)>);
     // RC17: Q's original installation facts, once established.
     static std::optional<StoredInstallationFacts> original_facts(const AuthRequestHandle &);

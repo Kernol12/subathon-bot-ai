@@ -158,6 +158,7 @@ struct AuthPorts {
     std::map<AuthPurpose, std::shared_ptr<AuthStageDispatcher>> dispatchers;
     std::shared_ptr<DirectoryPort> directory; // null: unavailable before lookup (C:358)
 };
+class AuthElapsed;
 // Worker borrow of the guarded job password (C:486). While any borrow lives, the
 // permit and the job stay held (C:329-338).
 class AuthJob final {
@@ -168,6 +169,8 @@ class AuthJob final {
     AuthJob(const AuthJob &) = delete;
     AuthJob &operator=(const AuthJob &) = delete;
     std::span<const std::byte> password() const;
+    // C:423: the host gives the admitted job its retainable scheduling facade (600.15).
+    AuthResult<AuthElapsed> elapsed() const;
 
   private:
     struct Impl;
@@ -195,7 +198,7 @@ class AuthElapsed final {
     struct Impl;
     std::shared_ptr<Impl> impl_;
     explicit AuthElapsed(std::shared_ptr<Impl>);
-    friend class AuthRequestHandle;
+    friend class AuthJob;
 };
 enum class RequestState : std::uint8_t { live, finished, ended };
 struct RequestStatus {
@@ -213,8 +216,6 @@ class AuthRequestHandle final {
     // C:212, C:226: reserves a stage record before posting; returns its stage id.
     AuthResult<std::uint64_t> try_stage(StageKind, std::span<const std::byte>);
     AuthResult<AuthJob> job();
-    // C:423: the retainable scheduling facade of this admitted request.
-    AuthResult<AuthElapsed> elapsed();
     // Declares the password pipeline done; the permit releases after the last borrow.
     void end_password_work();
     void cancel();

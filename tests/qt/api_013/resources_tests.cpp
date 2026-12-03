@@ -5,6 +5,7 @@
 #include "fixture.hpp"
 
 #include <limits>
+#include <mutex>
 #include <thread>
 
 using namespace api013;
@@ -94,9 +95,19 @@ class Api013ResourcesTests final : public QObject {
             r.password = path == 1 ? std::string() : std::string("a\0b", 3);
             r.start_auth();
             auto p = r.peer();
-            std::vector<std::vector<std::byte>> freed;
-            AuthAccess::observe_job_release(*r.auth_host,
-                                            [&](auto region) { freed.push_back(owned(region)); });
+            struct Freed { // the observer runs on the freeing thread (auth_access.hpp)
+                std::mutex m;
+                std::vector<std::vector<std::byte>> v;
+                std::size_t size() {
+                    std::lock_guard lock(m);
+                    return v.size();
+                }
+            };
+            const auto freed = std::make_shared<Freed>();
+            AuthAccess::observe_job_release(*r.auth_host, [freed](auto region) {
+                std::lock_guard lock(freed->m);
+                freed->v.push_back(owned(region));
+            });
             auto q = ok(r.begin(p), "Admit Q");
             std::optional<auth::AuthJob> job = ok(q.job(), "Job borrow");
             const std::vector<std::byte> expected =
@@ -106,18 +117,22 @@ class Api013ResourcesTests final : public QObject {
             if (path == 2) {
                 r.disconnect(p);
                 r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
-                require(freed.empty(), "No free while the native borrow lives");
+                require(freed->size() == 0, "No free while the native borrow lives");
             } else {
                 q.end_password_work();
             }
             job.reset();
-            r.wait([&] { return freed.size() == 1; }, "Job freed once after its last borrow");
-            require(freed[0].size() == (path == 1 ? 1u : 3u) && zero(freed[0]),
+            r.wait([&] { return freed->size() == 1; }, "Job freed once after its last borrow");
+            std::lock_guard lock(freed->m);
+            require(freed->v[0].size() == (path == 1 ? 1u : 3u) && zero(freed->v[0]),
                     "Whole job allocation wiped before free");
         });
     }
     // HC06 rest (C:433-440, C:596; 600.13 Q2: sec=-1 and nsec=1e9 are HL16's): deadline
-    // overflow, a queued stage when elapsed fails, and the cross-thread rule of C:427-428.
+    // overflow with a 5000 ms budget (T600-C1, so C:118's <=2000 ms refusal cannot apply), a
+    // queued stage when elapsed fails, and C:423-428 through the job's AuthElapsed (600.15):
+    // the job owner and the IO owner read; an earlier IO read is no regression; a same-owner
+    // regression and any foreign thread answer elapsed_unavailable.
     void C04_elapsed_rest_data() {
         QTest::addColumn<int>("variant");
         QTest::newRow("overflow") << 0;
@@ -132,11 +147,11 @@ class Api013ResourcesTests final : public QObject {
             r.start_auth();
             auto p = r.peer();
             if (variant == 0) {
-                r.elapsed->now = std::numeric_limits<std::uint64_t>::max() - 1000 * ms;
+                r.elapsed->now = std::numeric_limits<std::uint64_t>::max() - 5000 * ms;
                 return refused(r.begin(p), AuthFailure::elapsed_unavailable,
                                "Deadline addition overflow refuses; no wrap or saturation");
             }
-            auto q = r.admit(p);
+            auto q = r.admit(p, variant != 2);
             if (variant == 1) {
                 (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Queued stage");
                 r.elapsed->available = false;
@@ -146,28 +161,32 @@ class Api013ResourcesTests final : public QObject {
                         "Not-entered work cancelled; no body or result");
                 return;
             }
-            auto e = ok(q.elapsed(), "Scheduling facade");
-            (void)ok(e.read(), "Owner read at 1000 ms");
+            auto job = ok(q.job(), "Job borrow");
+            auto e = ok(job.elapsed(), "The job's scheduling facade");
+            require(ok(e.read(), "Job-owner read") == 1000 * ms,
+                    "The job owner reads the shared host source");
             r.elapsed->foreign_override = true;
             r.elapsed->foreign_now = 1000 * ms - 1;
-            std::optional<auth::AuthResult<std::uint64_t>> first, second;
-            std::thread worker([&] {
-                first = e.read();
+            auto io = r.transport->on_io([&] {
+                auto first = e.read();
                 r.elapsed->foreign_now = 1000 * ms - 2;
-                second = e.read();
+                return std::pair{first, e.read()};
             });
-            worker.join();
-            require(ok(std::move(*first), "Worker read") == 1000 * ms - 1,
+            require(ok(std::move(io.first), "IO-owner read") == 1000 * ms - 1,
                     "An earlier cross-thread read is not a regression");
-            refused(*second, AuthFailure::elapsed_unavailable, "Same-owner regression refuses");
+            refused(io.second, AuthFailure::elapsed_unavailable, "Same-owner regression refuses");
+            std::optional<auth::AuthResult<std::uint64_t>> stray;
+            std::thread([&] { stray = e.read(); }).join();
+            refused(*stray, AuthFailure::elapsed_unavailable, "A foreign thread is no owner");
         });
     }
-    // HC17 (C:234-241, C:430-431, C:607; R2): a retained clock handle after its stage, a
-    // facade call from a worker thread, and AuthElapsed after revocation are unavailable.
+    // HC17 (C:234-241, C:430-431, C:607; R2; 600.15): a transaction-scoped facade tried
+    // after its stage (the retained clock) or from a foreign thread answers unavailable before
+    // any UTC or SQL access; the job's AuthElapsed after revocation is elapsed_unavailable.
     void C05_scope_misuse_data() {
         QTest::addColumn<int>("variant");
         QTest::newRow("retained_clock") << 0;
-        QTest::newRow("worker_thread") << 1;
+        QTest::newRow("foreign_thread") << 1;
         QTest::newRow("elapsed_revoked") << 2;
     }
     void C05_scope_misuse() {
@@ -176,9 +195,10 @@ class Api013ResourcesTests final : public QObject {
             AuthRig r;
             r.start_auth();
             auto p = r.peer();
-            auto q = r.admit(p);
+            auto q = r.admit(p, variant != 2);
             if (variant == 2) {
-                auto e = ok(q.elapsed(), "Scheduling facade");
+                auto job = ok(q.job(), "Job borrow");
+                auto e = ok(job.elapsed(), "The job's scheduling facade");
                 q.cancel();
                 return refused(e.read(), AuthFailure::elapsed_unavailable,
                                "Revocation makes AuthElapsed unavailable");
@@ -202,8 +222,8 @@ class Api013ResourcesTests final : public QObject {
                     std::holds_alternative<SessionSourceUnavailable>(clock->sample_current()),
                     "Retained clock is inert after its stage");
             }
-            require(foreign.has_value(), "The worker called the facade");
-            refused(*foreign, AuthFailure::wrong_thread, "Facade refuses a foreign thread");
+            require(foreign.has_value(), "The foreign thread called the facade");
+            refused(*foreign, AuthFailure::unavailable, "Facade refuses a foreign thread");
         });
     }
     // HC09 (C:76-77, C:99-106, C:599): reduced stage limit 4 and copy pool 8. q1's command
@@ -266,9 +286,11 @@ class Api013ResourcesTests final : public QObject {
             r.start_auth();
             auto p = r.peer();
             auto q = r.admit(p);
-            r.consumer->body = [&q](auth::AuthExecution &e, auth::StageView) {
+            std::optional<auth::RequestStatus> cancelled;
+            r.consumer->body = [&](auth::AuthExecution &e, auth::StageView) {
                 (void)ok(bound_read(e), "Bound read");
                 q.cancel();
+                cancelled = q.status();
                 return std::optional{reply("env")};
             };
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage");
@@ -277,9 +299,11 @@ class Api013ResourcesTests final : public QObject {
             require(r.consumer->settled.size() == 1 &&
                         r.consumer->settled[0].transaction == TransactionOutcome::committed,
                     "Settled exactly once with actual truth");
-            require(r.consumer->completions == 0 && r.transport->handoffs == 0 &&
-                        q.status().state == auth::RequestState::ended,
-                    "No completion, reply or overwrite of the cancelled Q");
+            require(r.consumer->completions == 0 && r.transport->handoffs == 0 && cancelled &&
+                        cancelled->state == auth::RequestState::ended &&
+                        q.status().state == cancelled->state &&
+                        q.status().cause == cancelled->cause,
+                    "No completion or reply; the cancelled status is not overwritten");
         });
     }
 };

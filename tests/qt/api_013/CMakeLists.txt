@@ -71,7 +71,7 @@ foreach(api_013_case IN ITEMS
         C01_writer_admission_refused:shutting_down C02_password_size:1024
         C02_password_size:1025 C03_job_wipe:nul C03_job_wipe:empty C03_job_wipe:cancelled
         C04_elapsed_rest:overflow C04_elapsed_rest:queued C04_elapsed_rest:cross_thread
-        C05_scope_misuse:retained_clock C05_scope_misuse:worker_thread
+        C05_scope_misuse:retained_clock C05_scope_misuse:foreign_thread
         C05_scope_misuse:elapsed_revoked C06_cumulative_copies C07_invalid_options:zero
         C07_invalid_options:inequality C08_stage_after_cancel)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
