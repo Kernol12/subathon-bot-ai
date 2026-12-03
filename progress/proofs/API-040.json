@@ -1,0 +1,345 @@
+{
+  "version": 1,
+  "task_id": "API-040",
+  "issue": {
+    "repository": "Kernol12/subathon-bot-ai",
+    "number": 1020
+  },
+  "kind": "implementation",
+  "brief": "docs/tasks/API-040.md",
+  "evidence": [
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1037",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1039",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1040",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1049",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1072",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1146",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/600",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7371039374",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7371122096",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7371124748",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7371617323",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7373093995",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7374570392",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7375026289",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7375101639",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7375213908",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7377295076",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1020#issuecomment-7378371323",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378371858",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378372892",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378374055",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378375104",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378376234",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378377385",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378378299",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378379333",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378380418",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378381440",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378382421",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378383403",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378384417",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378385532",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378386563",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378387565",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378398570",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1037#issuecomment-7305793493",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1039#issuecomment-7307860553",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1039#issuecomment-7307905298",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1040#issuecomment-7311513240",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1040#issuecomment-7311558516",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1049#issuecomment-7316296131",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1049#issuecomment-7316419242",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1072#issuecomment-7319286996",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1072#issuecomment-7319423337"
+  ],
+  "limitations": [
+    "Scope: API-040 (#1020) implements Correction 1 of api-host-lifecycle-v1 in the host (PR #1147, branch t3/api-040-host-lifecycle, base main a261436a): ordered peers through mark_ordered, push leases with their budgets, the per-connection FIFO, ordered execution and entry, the stop fence and cutoff gate, wakes, the close notice and diagnostic reserve, plus gap 2 in api_host_drogon.cpp (advisor 1020.26) and the 600.11 stub removal. The bridge ordered adapters are #1146. Synthetic fixtures only.",
+    "Earlier stages, history only (no proof record was written at their merges; they are not re-verified here): contract PR #1037 (head 3875c9fb, merge 9dec58b6; fresh Claude closing approved, comment 7305793493) and the tests stage in PRs #1039 (head 302943bf, merge 94b43a0a; closing re-check approved, comment 7307860553; intended red 7307905298), #1040 (head 17222fe1, merge 1ce86e61; closing approved, 7311513240; intended red 7311558516), #1049 (head d4e28dce, merge 2801eb05; closing approved, 7316296131; intended red 7316419242) and #1072 (head 38782624, merge 55e7959d; closing approved, 7319286996; intended red 7319423337). Each ran its own Tier A chain with receipts on its PR. No contract stage is bound: the corrections files and docs/tasks/API-040.md changed after 3875c9fb (4b0667e8, 5adea73a, e93cdcde, 5dd239de), so the #1037 paths are not byte-identical at the head.",
+    "Tests stage bound at the head f3699f81 (advisor 1139.3, precedent STORAGE-043 and STORAGE-021): tools/check_publication.py requires every bound path to be byte-identical at the head. The packet binds the five test paths changed by the implementation stage's test-only commits. tests/qt/api_040/stub.cpp, added at 17fecde8 and deleted by 9072570a (600.11), cannot be bound. The packet keeps the test-only commit's own chain at its actual revisions: Claude initial 5046a99e at 17fecde8 (changes requested, R1020T-1 blocking), Codex 01a23ae2 at 951db29a (approved) and Claude closing f745e419 at 951db29a (approved); then the head Codex verification 01a23bd2 and the fresh Claude closing 2eb07423 at f3699f81, which covered the tests diff (closing receipt §4 weakening diff).",
+    "Test-only commits and their own reviews, at their actual revisions. 17fecde8 (8 rows for inherited items, 1020.25): Claude initial 5046a99e at 17fecde8, changes requested (R1020T-1). 951db29a (C040P3_1 echo variant, R1020T-1): Claude narrow re-check 1735a9b8 at 951db29a approved (R1020T-6, R1020T-7; comment 7378372892); it is an initial-phase re-check, and a stage has one initial review, so it is cited here and in evidence, not as a packet review. Round 2, 71b43fef (V1020I-1..3 rows): Claude test review and narrow re-check aed4bd61-c964-4d80-a233-1266c3943822 at ff36b6cc approved (R1020I-11, R1020I-12; comment 7378379333). Round 3, 3fa63381 (STOP_REQUEST_RACE rows, V1020I-5/-6): Claude review c7111544-5bbf-4e26-b2e2-1cb9da12cf54 at 900647f3 requested changes (R1020I-13 blocking; R1020I-14 to R1020I-16; comment 7378381440). Round 4, a957ef41 (V1020I-8 early Close) and 9dbdd535 (deferral order, 1020.31): Claude review 22c7f5fe-8dd7-458c-93b9-d61836d15595 at bf1c3caa approved (R1020I-17 to R1020I-20; comment 7378383403). The Codex verifications 01a23b56 (ff36b6cc), 01a23b69 (900647f3) and 01a23bbd (bf1c3caa) in the implementation packet also covered these test diffs.",
+    "Implementation chain: Claude initial 2f338e13 at 49895fd0 requested changes (R1020I-1 blocking). The narrow re-check of fix round 1, Claude 03b368cf at 6ec32a0b, approved (R1020I-8 to R1020I-10; comment 7378377385). Codex then requested changes at 6ec32a0b (V1020I-1..3), ff36b6cc (V1020I-5, V1020I-6), 900647f3 (V1020I-8..10) and bf1c3caa (V1020I-11), and approved at f3699f81. The Claude round reviews between them (aed4bd61 approved at ff36b6cc, c7111544 changes requested at 900647f3, 22c7f5fe approved at bf1c3caa, and the round-5 narrow re-check 5b8deabb-273e-4417-958c-40dbf8d39389 approved at f3699f81 with R1020I-21 to R1020I-23, comment 7378385532) are initial-phase re-checks with no receipt phase in the schema, so they are cited here and in evidence. The fresh Claude closing 2eb07423 approved at f3699f81. Fix rounds 3 to 5 ran under advisor 1020.28 to 1020.32. In the round-4 Codex receipt (01a23bbd), V1020I-9 is noted as still open on audit classification outside its Findings list; the round-5 Codex receipt counts the corrected audit (V1020I-13).",
+    "H1 (advisor 1020.27, compatible growth of the public header): server/include/subathon/server/api_host.hpp gains only the forward declaration namespace detail { class AuthLatchAccess; } at l.388-390 and friend class detail::AuthLatchAccess; at l.408, following the HostBindingAccess precedent (l.21, l.289). No public member, signature or include is added. The class is defined only in server/src/api_host_internal.hpp l.38-42. #600 calls latch_auth_submission through it; #600's carried list names it.",
+    "(c) Compatible growth (advisor 1020.30): an allocation failure in try_submit, which in v1 propagated an exception (Record) or returned resource_limit with no event (input), is now an ordinary resource_limit refusal with exactly one ingress_refused (api_host.cpp l.1756, l.1783 at f3699f81). C1020I-2 (closing, nit): in mark an allocation failure (l.434-439) returns resource_limit ahead of C2 §1.12's disconnected, stopping, invalid_completion and unavailable, and in arm_wake (l.586-591) it returns resource_limit, which is not in §1.12's arm_wake row. Both occur only on memory exhaustion, on new APIs with no v1 caller, and change no state.",
+    "1020.29 is withdrawn by 1020.31: a stop-denied ordered entry no longer latches stop. Entry defers a stop request the fence has not yet consumed (api_host.cpp l.1008, l.1033-1036), with no entry, cancellation, sample or latch, and the next turn's fence latches stop first. 1020.32 makes it one stop observation per locked section (l.1004). The PR body carries the withdrawal and not the old reading.",
+    "C1020I-1 (closing, nit): an unordered try_submit refused before its section (request-time stopping, l.1710) leaves submitted unset, so a mark_ordered after that refusal and before the fence is admitted (l.445); the fence then latches stop on the peer (l.786), so it gets stop's Close and no ordering promise is lost. The PR body reads C1 §1.2's \"first try_submit\" as a submission that reached the admission section. Any ruling on that wording is the advisor's; no code change was requested.",
+    "Gap 2 (advisor 1020.26) is covered by a read property only, cited at the head f3699f81 (C1020I-4; 1020.26 and plan.md cite base lines api_host.cpp l.802-812): handoff_peer (api_host_drogon.cpp l.627-641) posts Intent::close when the mailbox is full; the lease is a by-value parameter destroyed after mutex_ is released; ResponseLease::Impl::~Impl (api_host.cpp l.1300-1310) releases charges once. The case is unreachable today: the mailbox has per_peer slots and ordered replies go through the FIFO (api_host.cpp l.1436).",
+    "Known limits, carried: R1020I-17 and V1020I-15 (the deferral wake() at l.1034 and the (o && skipped) term at l.1004 are held by the read property only; removing either survives); R1020I-23 (the two_reads_yield mutant survives, 128/128); R1020I-20 (the static WakeProbe counters are never reset between rows; correct today because ctest runs one row per process); m6 (m6_cleanup_no_release) is caught only by the fixture's abort (exit 134, OC23:free and :rearm). Other non-blocking findings stand as recorded in their receipts, including C1020I-3 (wrong ruling IDs in stop-read-audit-f3699f81.md), R1020I-21 and R1020I-22.",
+    "Hand-offs: #1146 (API-040B) owns the bridge adapters, the bridge halves of gaps 1, 3, 4, 6 and 9, the lock order Engine::mutex then native profile, and a gap 2 row if it routes ordered output through handoff_peer. #600 owns the literal RC15 try_begin_auth row and its shared-lock review.",
+    "A03 intended red for #600: tests/qt/api_013 now links production mark_ordered (600.11). At f3699f81 api-013 runs 0/91 with every row identical to the base row file api013-rows-base-951db29a.txt (SHA-256 4c19d13ee9fc6feaeca1f26510a8b11146443a80ce42a4f829b32be9fcad9bf8); A03 fails at its own oracle \"Ordered peer refuses ordered_peer\" (stub try_begin_auth) and stays intended red until #600. Author log api013-compare-f3699f81.log SHA-256 c3664224bd0680517cd33fbb5abccad8bbd86dde93612b430bbb64a258b64815; the closing review's own per-row comparison was identical.",
+    "Intended red (ADR-0014 point 1), one record per test-only commit on PR #1147 (comment 7378398570), runs by the authors with ctest -L api-040: 17fecde8 against the stub, 3/120 pass, log SHA-256 92f2d857d337febae6c91c387c17e28758163b9649065601588709bdd489027d; 951db29a against the stub, 3/121, c0791476d0c6b21d3a14f0e76016ddd0e22d5ad0f89241b779e22677fca29459; 71b43fef against 6ec32a0b, 121/126, 53a4c4f9e282cac0fbe23aeecb08a04448568e41071b7d648c71a59d68a24e8a; 3fa63381 against ff36b6cc, 126/128, 25c95014ee860cbe2f6f0d6c0d8208010de4367aee70d2c2ca41e50c8a6b64a3; 9dbdd535 against 900647f3, 127/128 (STOP_REQUEST_RACE:entry at its order assertion), c1f837e82beb7a908d70a3b1da7c78e531e4f1725754d87bfed6f498b511d757. a957ef41 has no separate red record; its row change was checked with 9dbdd535's run. All five log digests were recomputed from the saved files and match the record.",
+    "Proof level: implemented, with local runs. At f3699f81 the author logs record api-040 128/128 at -j6 and -j1, R600_9_concurrent x5 exit 0, -L api-host -LE api-040 157/157, api-013 0/91 as above and the native preset (session-010-s4 28/28, api-023 26/26, startup-custody 28/28, api-040 128/128; api-host-native.suite red, labelled intentional-red, needs the CI gate receipt). The closing review repeated the build and these runs itself. green-f3699f81.log SHA-256 123250e53b57892269706cfde0984ae5102c1bc74b1182be3f71de5829155e01; native-f3699f81.log d01964756cd4f51877921c97f36595d5008f9d81138cf5b5f1428ee5b481ed0c. The credited pass is required hosted CI on the bound head: run 47106281089 (pull_request, head f3699f81) at 2026-12-03T12:34Z had scaffold, schema-validation (ubuntu-22.04) and GitGuardian passed and native, core, qt and schema-validation (ubuntu-24.04) pending, so no result is recorded. origin/main had moved to 79492849; the closing review requires a main sync before merge and same-revision verification of it.",
+    "Local receipts are cited by digest only. SHA256SUMS digests under build/evidence/1020/impl/, each verified with sha256sum -c: 49895fd0 29d1ed7dea89ead0c0c6996007898ed476011faf57e4a33143086507f61f24a2 (13 entries), 6ec32a0b 1eb57e6cee6b7bf9d74403c2eba16f4608f3650a05e176ab0047a382a73186d9 (7), ff36b6cc c6ad2f7436497e5565e360df4895eec44643892bc8442710623074d177a09033 (10), 900647f3 d6ce4431dd1fe21e2cc4d7c689bba272cc75af015909c6e4f0a4aed323fb6f47 (10), bf1c3caa b7f70617b05584e67dfd898d0a21f93da34effa36aacb29d943697b28228ddb6 (13), f3699f81 5ed9321dc670076907145bc2fc415977526cc76f8d8127b55f026117ce9b506d (9). Receipt SHA-256, computed from the saved files: initial-test-review-17fecde8-5046a99e.md 96a617c8d4bbdb6db6bb85dd11aace5b495882bcdfa5a7148c9a708855a9a52f; recheck-r1-951db29a-1735a9b8.md 2c2f4cf1ad74aea3000b0615ae8a0f80c39f61a950990b5f4fb00b97e5173e18; codex-verify-951db29a-01a23ae2.md 895828d2bc1682cc1a9ac0952fd1038a541a7d4e638bf54bedb551b5f2e35f57; closing-review-951db29a-f745e419.md c95f5d96b672cf7fd38304a8b02c8df3d645d3250a3ede79f2a38b903d675ab8; initial-impl-review-49895fd0-2f338e13.md 072b4b145cda57f8c758a573ad1791b80c9184c0cf026df9f7d321eced249ab1; recheck-impl-r1-6ec32a0b-03b368cf.md 68d060b34006b55cf250b05a687f7a2cb35e7322346eb5dcfa55228cd33ed2e8; codex-verify-6ec32a0b-01a23b3d.md a0c561dc00dc83f52c2b556001f56f87ae66b9380b1e71ab88bdabbe02e7a049; review-r2-ff36b6cc-aed4bd61.md 8b657e9d2c461a77ee136fd86019d4e2504624a59b752f8de7ad96656b93350f; codex-recheck-ff36b6cc-01a23b56.md 263317f982cacde638b357b9c9e76391a9c86dd60e16c1da4c52c1cec84a4d0a; review-r3-900647f3-c7111544.md 97aa2ad2199598e92b7945d94d3549197fe515677a5d385ead85049cb29af12d; codex-verify-900647f3-01a23b69.md 6e561112cf150123e445089290465d6219a87915990a1c253c013910b8dddaae; review-r4-bf1c3caa-22c7f5fe.md d7dff0a6f11de0665d57a35c29ca799b4ab5b4ae075addaef9832c988534b6b7; codex-recheck-bf1c3caa-01a23bbd.md cebe9d71d54c7889fad13247405d3002779a0026f5146198af26b803540db2bd; review-r5-f3699f81-5b8deabb.md 090dd4ec240759f21137098483a50077950c7f007307c9634a2b1c9c29b36571; codex-recheck-f3699f81-01a23bd2.md 3f7416be7ec0578e775e01e34e4ffccf8bbb926ca34a57b1a58f801818b1467d; closing-review-f3699f81-2eb07423.md fa2a2bb908758a3104441ef1cab1ea00a4210c8af4893716489c2337b93e2cd0. Plan plan.md 4b96118de0e78106e1b28365454512b902b35c9822b55745e87f9df3e07a2daf; stop-read-audit-f3699f81.md 6d4fa1428c440fb67712a662e093806d584b95ce3c0277c2293931cbabd50dd4. This record names no credential.",
+    "Stage line on #1020 (comment 7378371323): implementation, reviewed commit f3699f81, packet digest b9a07799b6755e42 for 16 receipts; the 16-hex digest is quoted from that line and was not recomputed.",
+    "Reviewers are identified by the session ids stated in their receipts. The Claude reviewers 5046a99e, 1735a9b8, f745e419, 2f338e13 and 03b368cf state that their runtime showed no session id; they are kept as the short ids from their receipt filenames (precedent 333.58). Every receipt was relayed unchanged by the coordinator thread. Review times are omitted.",
+    "Authorship: this record is written by a delegated Claude session (684e0edf-85ae-401f-9c0d-fd735a3f4f8a, read from its scratchpad path) for the coordinator thread mcp:launch:2fa6f2e2..., from the coordinator's brief. git:Kernol12 in authors is the commit identity: every #1020 implementation commit carries it with a Claude Opus 5.5 co-author line. The test-only commits and the implementation were written by delegated Claude sessions whose ids no receipt, PR body or commit names, so they are not recorded here.",
+    "Proof data: the record-only data commit that adds this record and the policy entry is not yet reviewed. The task pointer docs/tasks/API-040.md already exists (from #1037, last changed at 5adea73a) and is unchanged here, but it is not yet in a complete reviewed packet; tools/check_publication.py --complete requires a new ID's pointer to be bound in one. Following STORAGE-044 (d3e596c8, 10577e36), API-043 (f7160ed2, 518a6f48) and STORAGE-043, a Codex check and a Claude closing check of this data commit follow, then a record-only commit binds the implementation packet to it."
+  ],
+  "verification": {
+    "intended_red_17fecde8": "observed_red",
+    "intended_red_951db29a": "observed_red",
+    "intended_red_71b43fef": "observed_red",
+    "intended_red_3fa63381": "observed_red",
+    "intended_red_9dbdd535": "observed_red",
+    "api013_a03_intended_red_f3699f81": "observed_red"
+  },
+  "review": null,
+  "workflow": {
+    "required_stages": [
+      "tests",
+      "implementation"
+    ],
+    "stages": {
+      "tests": {
+        "revision": "f3699f8138a154d4b89a78e15471ba2af4aff9fc",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          "server/include/subathon/server/testing/api_host_observers.hpp",
+          "tests/qt/api_040/CMakeLists.txt",
+          "tests/qt/api_040/cutoff_tests.cpp",
+          "tests/qt/api_040/stop_tests.cpp",
+          "tests/qt/api_040/tests.cpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:5046a99e",
+            "revision": "17fecde8871f73a435953fe44278492c8e7d9d3a",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378371858",
+            "findings": [
+              "R1020T-1",
+              "R1020T-2",
+              "R1020T-3",
+              "R1020T-4",
+              "R1020T-5"
+            ],
+            "blocking_findings": [
+              "R1020T-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23ae2-2949-74f2-abf0-02756176f350",
+            "revision": "951db29a8d0ed2cf80cd8f26afa309705972ac89",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378374055",
+            "findings": [
+              "V1020T-1",
+              "V1020T-2",
+              "V1020T-3",
+              "V1020T-4",
+              "V1020T-5"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:f745e419",
+            "revision": "951db29a8d0ed2cf80cd8f26afa309705972ac89",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378375104",
+            "findings": [
+              "C1020T-1",
+              "C1020T-2",
+              "C1020T-3",
+              "C1020T-4",
+              "C1020T-5"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23bd2-4107-7252-9fad-251ad611104e",
+            "revision": "f3699f8138a154d4b89a78e15471ba2af4aff9fc",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378386563",
+            "findings": [
+              "V1020I-12",
+              "V1020I-13",
+              "V1020I-14",
+              "V1020I-15"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:2eb07423-0c84-48d2-8bad-7ad60fdef154",
+            "revision": "f3699f8138a154d4b89a78e15471ba2af4aff9fc",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378387565",
+            "findings": [
+              "C1020I-1",
+              "C1020I-2",
+              "C1020I-3",
+              "C1020I-4"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "revision": "f3699f8138a154d4b89a78e15471ba2af4aff9fc",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          ".github/workflows/ci.yml",
+          "CMakeLists.txt",
+          "server/include/subathon/server/api_host.hpp",
+          "server/include/subathon/server/testing/api_host_observers.hpp",
+          "server/src/api_host.cpp",
+          "server/src/api_host_drogon.cpp",
+          "server/src/api_host_internal.hpp",
+          "server/src/api_host_ordered.hpp",
+          "tests/qt/api_013/CMakeLists.txt",
+          "tests/qt/api_040/CMakeLists.txt",
+          "tests/qt/api_040/cutoff_tests.cpp",
+          "tests/qt/api_040/stop_tests.cpp",
+          "tests/qt/api_040/tests.cpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:2f338e13",
+            "revision": "49895fd03c9f20e7f8d049a45dd15d33f50bd9e1",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378376234",
+            "findings": [
+              "R1020I-1",
+              "R1020I-2",
+              "R1020I-3",
+              "R1020I-4",
+              "R1020I-5",
+              "R1020I-6",
+              "R1020I-7"
+            ],
+            "blocking_findings": [
+              "R1020I-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23b3d-b6c7-7981-9a89-75cebccaa388",
+            "revision": "6ec32a0bd0458fa5d6d9d1ffb49a72bc4dc3f240",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378378299",
+            "findings": [
+              "V1020I-1",
+              "V1020I-2",
+              "V1020I-3",
+              "V1020I-4"
+            ],
+            "blocking_findings": [
+              "V1020I-1",
+              "V1020I-2",
+              "V1020I-3"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23b56-3829-71f0-bdbf-218d01ac5ee7",
+            "revision": "ff36b6ccde219433072a8413283bcd0bbd666a44",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378380418",
+            "findings": [
+              "V1020I-5",
+              "V1020I-6",
+              "V1020I-7"
+            ],
+            "blocking_findings": [
+              "V1020I-5",
+              "V1020I-6"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23b69-3318-75e0-8aa9-bfb8a31f370b",
+            "revision": "900647f3e594aacb66811f3a763f866d5d45681d",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378382421",
+            "findings": [
+              "V1020I-8",
+              "V1020I-9",
+              "V1020I-10"
+            ],
+            "blocking_findings": [
+              "V1020I-8",
+              "V1020I-9",
+              "V1020I-10"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23bbd-e792-7a30-8771-1550c28194a7",
+            "revision": "bf1c3caa0706efba5958e4496c7c75accaa2eeb0",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378384417",
+            "findings": [
+              "V1020I-11"
+            ],
+            "blocking_findings": [
+              "V1020I-11"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23bd2-4107-7252-9fad-251ad611104e",
+            "revision": "f3699f8138a154d4b89a78e15471ba2af4aff9fc",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378386563",
+            "findings": [
+              "V1020I-12",
+              "V1020I-13",
+              "V1020I-14",
+              "V1020I-15"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:2eb07423-0c84-48d2-8bad-7ad60fdef154",
+            "revision": "f3699f8138a154d4b89a78e15471ba2af4aff9fc",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1147#issuecomment-7378387565",
+            "findings": [
+              "C1020I-1",
+              "C1020I-2",
+              "C1020I-3",
+              "C1020I-4"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      }
+    }
+  }
+}
