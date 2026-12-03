@@ -118,7 +118,8 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
         NAME storage-003-head-writers
         SOURCES head_writers_tests.cpp ../storage_021/fake_ops02_update_hold.cpp
             ../storage_021/v23_inspection_fixture.cpp
-        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+        LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_writer
+            subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support subathon_contribution_review
             subathon_sqlite_reference_authority subathon_sqlite_milestone_target_edits
             subathon_sqlite_modifier_activations subathon_sqlite_rate_overrides
@@ -127,4 +128,9 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
         LABELS "storage-003-head-writers;acceptance;qt;server;intentional-red" TIMEOUT 900)
     target_include_directories(server_storage_003_head_writers PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" ../storage_021)
+    # T2 (advisor 949.3): the H2 readback witness reads the acceptance-only observation that
+    # only the fixture owner variant defines (#834's V834-3b/K834-2 precedent); the owner
+    # variant needs the fixture writer variant's accessors.
+    target_compile_definitions(server_storage_003_head_writers PRIVATE
+        SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS)
 endif()

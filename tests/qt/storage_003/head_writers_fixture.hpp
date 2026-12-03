@@ -10,6 +10,7 @@
 // T2 (H2) reuses this fixture.
 #include "../storage_035/successor_support.hpp"
 #include "../storage_036/reader_stores.hpp"
+#include "sqlite_clock_follow_p.hpp"
 
 #include <algorithm>
 #include <array>
@@ -286,5 +287,86 @@ struct Family {
     // H1 through stage_live_financial_timer_resolution (the live caller).
     FinancialWorkReply resolve_live(const SqliteWorkSession &s) { return fin->stage(s, *closure); }
 };
+
+// T2 (H2, 949.2 Q3 (a)): a fresh live store whose timer is Finished before any refund, with a
+// first-refund command made at v21 and the same shipped v22/v23/v25 advances. It reuses
+// Family's members and store(); `closure` stays empty.
+struct RefundFamily : Family {
+    std::optional<FinancialRefundCommand> refund;
+
+    // The first-refund quote for a Finished timer, derived from the refund contract, not from
+    // the product. Original credit (below): EUR 10.00 that credited Main 10 ms, no debt
+    // repayment (`repayment` 0) and no cap tail, score 100 and whole count 8.
+    // Refund EUR 4.00, the first on the payment: fraction 4/10 = 2/5 (specification.md:298,
+    // NUM-03 :923: proportional to the actually credited effects, cumulative entitlement).
+    //  - money: previous 0, accepted 4 (40 tenths of 100), not full;
+    //  - time (main_delta, request ordinal 1, basis position 0): exact 2/5 x 10 = 4 ms, all of
+    //    it Main because there was no debt repayment (application-transaction-bundle-v1.md
+    //    :294-297 simple no-debt case); cumulative {4, 0}, residual 0, request Main -4;
+    //  - score (ordinal 2, source 2): exact 2/5 x 100 = 40, cumulative 40, residual 0;
+    //  - whole count (ordinal 3, source 3): exact 2/5 x 8 = 16/5, but a whole count reverses
+    //    only on a full refund (specification.md:298, :642; event-state-boundaries-v1.md:73),
+    //    so cumulative 0 and residual 16/5.
+    // A Finished timer does not change the entitlement; it only leaves the time effect
+    // unapplied (the `finished` outcome).
+    static FinancialEntitlement quote() {
+        return live::quote(
+            0, 40, 100, false, live::time(0, {0, 0}, {4, 0}, finance::fraction(4), -4, 0),
+            {live::link(finance::CK::score, 2, 2, 0, 0, 40, finance::fraction(2, 5), 40, false),
+             live::link(finance::CK::whole_count, 3, 3, 0, 0, 0, finance::fraction(2, 5),
+                        finance::fraction(16, 5), false)});
+    }
+
+    void build() {
+        const live::OriginalCredit credited{
+            .amount = "10", .requested = 10, .main = 10, .cap_tail = 0, .score = 100, .count = 8};
+        fin = std::make_unique<live::Fixture>(credited);
+        auto &file = fin->file;
+        report(migrate(*file.writer,
+                       {MigrationMode::advance, connector_intake_repository_manifest(), {}, {}}),
+               CatalogState::current, 20, 20, 1);
+        reopen_financial(file, finance::limits());
+        fin->move("finish-before-refund",
+                  {core::TimerLifecycle::Finished, core::CountdownPhase::Main, 0, 0, false});
+        refund = fin->command("first-refund", "4", 0);
+        advance_financial(file);
+
+        const auto p = snapshot(file.path);
+        u22 = copy_of(*p);
+        advance_v22(*u22);
+        u23 = copy_of(*u22);
+        advance_v23(*u23);
+        u25 = copy_of(*u23);
+        SqliteWriter writer;
+        require(writer.open(u25->path(), s3::setup_profile) == StorageError::none,
+                "Open the v23 copy");
+        s3::expect_current(s35::advance(writer), 25, 2);
+        s3::shutdown_writer(writer);
+    }
+
+    // H2 through stage_financial_refund (the effect-port caller).
+    FinancialWorkReply accept_port(const SqliteWorkSession &s) {
+        finance::Effects effects;
+        return stage_financial_refund(s, *refund, quote(), fin->file.authority, effects);
+    }
+    // H2 through stage_live_financial_refund (the live caller).
+    FinancialWorkReply accept_live(const SqliteWorkSession &s) {
+        return fin->stage(s, *refund, quote());
+    }
+};
+
+// H2's unchanged set: T1's cut plus the refund's own rows.
+struct RefundCut {
+    Cut base;
+    SqlRows refunds, operations;
+    bool operator==(const RefundCut &) const = default;
+};
+inline RefundCut refund_cut(const s3::DisposableFile &file) {
+    return {cut(file), s3::read_stopped(file, "SELECT * FROM subathon_financial_refunds", 8),
+            s3::read_stopped(file,
+                             "SELECT operation_scope,operation_ref FROM subathon_app_operations "
+                             "ORDER BY operation_scope,operation_ref",
+                             64)};
+}
 
 } // namespace head_writers

@@ -13,6 +13,18 @@
 // not follow the slot), FN-1..3 (they replay after H1-a2) and RF-1..3 (main reaches COMMIT
 // instead of refusing inside the unit). H1-b, H1-c1 and H1-c2 are controls that pass on main.
 //
+// H2-r (V949T2-1, advisor 949.3) is the readback witness, intended red on main (the stub records
+// nothing). It reads an acceptance-only observation that the T2 tests stage declares in the
+// private sqlite_clock_follow_p.hpp behind SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS and stubs in
+// the fixture owner variant, after #834's V834-3b/K834-2 (ClockFixtureArmReceipt::readback,
+// w3SameSessionReadback).
+//
+// T2 (criterion H2, the refund acceptance through Access::stage(bundle, true)): H2-a1, H2-a2,
+// H2-d23 and H2-d25 are intended red on main (COMMIT sql_failure); H2-c1 and H2-c2 are controls.
+// Scope source S6, PR #1003 body: "The financial stage (`sqlite_financial_refunds.cpp:1405` and
+// the timer resolution at `:1556`) stays with #949." No H2-b: the acceptance's head statement
+// (sqlite_application_bundle_access.cpp:1919) has the same text H1-b already pins.
+//
 // Correction T1-1: examples rows H1-b1/b2 ("pre-fix control") are one durable row here. The
 // pre-fix behaviour of both callers is the recorded red of H1-a1/a2; H1-b pins the schema
 // mechanism the fix relies on with the writer's own unfollowed head statement, so it holds
@@ -25,6 +37,7 @@ class Storage003HeadWritersTests final : public QObject {
     Q_OBJECT
 
     Family family_;
+    RefundFamily refunds_;
 
     // H1-a and H1-d: the head move commits, the slot follows to S(2,2) and one root is
     // appended at revision 2, all read back by an independent reader on the stopped store.
@@ -149,6 +162,122 @@ class Storage003HeadWritersTests final : public QObject {
         require(cut(store) == old, row + ": nothing changes");
     }
 
+    // H2-a and H2-d: the refund acceptance commits, the slot follows to S(2,2) with Main =
+    // Grace = 0 (the fixture's {Finished, Main, 0, 0}; the finished outcome leaves the time
+    // effect unapplied) and one root keyed by the refund operation is appended at revision 2.
+    // Coverage limit (949.2): as H1-a, the applied-time outcome belongs to #1134.
+    void accepts(const Owned &base, bool live, const QString &row) {
+        const auto store = refunds_.store(base);
+        const auto before = head_of(*store);
+        const auto old = cut(*store);
+        SqliteWriter writer;
+        require(writer.open(store->path(), finance::limits()) == StorageError::none,
+                row + ": open the slotted store");
+        const auto o = attempt(writer, [&](const auto &s) {
+            return live ? refunds_.accept_live(s) : refunds_.accept_port(s);
+        });
+        s3::shutdown_writer(writer);
+        require(o.result.transaction == TransactionOutcome::committed &&
+                    o.result.error == WorkError::none,
+                row + ": the refund acceptance commits" + describe(o));
+        const auto *record = std::get_if<FinancialRefundRecord>(&o.reply->record);
+        require(o.reply->disposition == finance::D::applied && record && record->timer &&
+                    record->timer->disposition == finance::TD::finished,
+                row + ": applied with the finished time outcome");
+        const auto after = head_of(*store);
+        require(after.token != before.token &&
+                    after.token == QByteArray::fromStdString(record->application.after.token),
+                row + ": the head is the refund's after-state");
+        require(after.main == 0 && after.grace == 0,
+                row + ": the after-state keeps the fixture's Main 0 and Grace 0");
+        s3::expect_rows(s3::read_stopped(*store, "SELECT * FROM subathon_clock_checkpoint", 2),
+                        {slot_row(after.token, after.configuration, 2, 2, 0, 0)},
+                        row + ": the slot follows");
+        const auto scope = QByteArray::fromStdString(refunds_.refund->operation.operation_scope);
+        const auto ref = QByteArray::fromStdString(refunds_.refund->operation.operation_ref);
+        auto evidence = old.evidence;
+        evidence.append(root_row(2, after.token, after.configuration, scope, ref,
+                                 root_document(scope, ref, before.token, after.token,
+                                               {1, 1, 2, 2})));
+        s3::expect_rows(s3::read_stopped(
+                            *store,
+                            "SELECT * FROM subathon_clock_evidence ORDER BY revision,ordinal", 8),
+                        evidence, row + ": one root is appended");
+    }
+
+    // H2-c: on a slotless upgraded store the acceptance's head statement aborts through
+    // subathon_clock_head_update (867.3 point 2): rolled back, nothing changes, writer reusable.
+    void refund_aborts(bool live, const QString &row) {
+        const auto store = refunds_.store(refunds_.u22, std::nullopt);
+        const auto old = refund_cut(*store);
+        SqliteWriter writer;
+        require(writer.open(store->path(), finance::limits()) == StorageError::none,
+                row + ": open the slotless store");
+        const auto o = attempt(writer, [&](const auto &s) {
+            return live ? refunds_.accept_live(s) : refunds_.accept_port(s);
+        });
+        require(!o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
+                    o.result.error == WorkError::sql_failure,
+                row + ": the statement aborts with sql_failure" + describe(o));
+        expect_reusable(writer);
+        s3::shutdown_writer(writer);
+        require(refund_cut(*store) == old, row + ": nothing changes");
+    }
+
+    // H2-r: exactly one same-session readback of the refund's follow, before COMMIT, observed
+    // through the acceptance path. The durable slot and root cannot tell a follow with a readback
+    // from one without (R949T2-1), so the observation itself is the witness. Its joined row is
+    // the r5 after-cut (sqlite_clock_follow.cpp:15-30 column order; H2-a's expected slot and root
+    // through s3::joined_row, structural_fixture.hpp:106-111); its closure is the refund's typed
+    // #312 record: the refund operation, the head it moved from and to, Main = Grace = 0, and the
+    // two reversal occurrences of RefundFamily::quote (score: ordinal 2, cumulative 40,
+    // increment -40; whole count: ordinal 3, cumulative 0, increment 0). T2 correction 2: the sign
+    // comes from sqlite-application-bundle-v1.md:210, "each link.requested_increment equals
+    // `-(new cumulative - previous)`" (live::link's prior - cumulative is consistent).
+    void readback_witness() {
+        const auto store = refunds_.store(refunds_.u22);
+        const auto before = head_of(*store);
+        SqliteWriter writer;
+        require(writer.open(store->path(), finance::limits()) == StorageError::none,
+                "H2-r: open the slotted store");
+        (void)sd::take_clock_financial_readbacks();
+        const auto o = attempt(writer, [&](const auto &s) { return refunds_.accept_live(s); });
+        s3::shutdown_writer(writer);
+        const auto seen = sd::take_clock_financial_readbacks();
+        require(seen.size() == 1,
+                QString("H2-r: exactly one same-session readback, got %1").arg(seen.size()) +
+                    describe(o));
+        require(o.result.transaction == TransactionOutcome::committed &&
+                    o.result.error == WorkError::none,
+                "H2-r: the refund acceptance commits" + describe(o));
+        const auto &r = seen.front();
+        const auto &op = refunds_.refund->operation;
+        const auto same = [](const ApplicationOperationKey &a, const ApplicationOperationKey &b) {
+            return a.operation_scope == b.operation_scope && a.operation_ref == b.operation_ref;
+        };
+        require(same(r.operation, op) && same(r.closure.intent.operation, op),
+                "H2-r: the readback follows the refund operation");
+        const auto after = head_of(*store);
+        const auto scope = QByteArray::fromStdString(op.operation_scope);
+        const auto ref = QByteArray::fromStdString(op.operation_ref);
+        const auto slot = slot_row(after.token, after.configuration, 2, 2, 0, 0);
+        const auto root = root_row(2, after.token, after.configuration, scope, ref,
+                                   root_document(scope, ref, before.token, after.token,
+                                                 {1, 1, 2, 2}));
+        s3::expect_row(r.joined, s3::joined_row(after.token, slot, root),
+                       "H2-r: the joined row is the followed cut");
+        const auto &c = r.closure;
+        require(QByteArray::fromStdString(c.persisted_head.token) == before.token &&
+                    QByteArray::fromStdString(c.after.token) == after.token &&
+                    c.after.timer.main_remaining_ms == 0 && c.after.timer.grace_remaining_ms == 0,
+                "H2-r: the closure moves the checked head to the committed after-state");
+        require(c.reversals.size() == 2 && c.reversals[0].request_ordinal == 2 &&
+                    c.reversals[0].cumulative == 40 && c.reversals[0].requested_increment == -40 &&
+                    c.reversals[1].request_ordinal == 3 && c.reversals[1].cumulative == 0 &&
+                    c.reversals[1].requested_increment == 0,
+                "H2-r: the closure carries the quote's two reversal occurrences");
+    }
+
   private slots:
     void initTestCase() {
         s3::check([this] {
@@ -157,6 +286,7 @@ class Storage003HeadWritersTests final : public QObject {
                         root_document("S", "Q", "A", "B", {1, 1, 2, 2}) == s3::applied_root,
                     "The independent root encoder matches the reviewed literals");
             family_.build();
+            refunds_.build();
         });
     }
 
@@ -284,6 +414,28 @@ class Storage003HeadWritersTests final : public QObject {
     }
     void rf3ExhaustedCountersRefuseInsideUnit() {
         s3::check([this] { refuses({.exhausted = true}, WorkError::resource_limit, "RF-3"); });
+    }
+
+    void h2a1PortCallerFollowsAtV22() {
+        s3::check([this] { accepts(refunds_.u22, false, "H2-a1"); });
+    }
+    void h2a2LiveCallerFollowsAtV22() {
+        s3::check([this] { accepts(refunds_.u22, true, "H2-a2"); });
+    }
+    void h2d23LiveCallerFollowsAtV23() {
+        s3::check([this] { accepts(refunds_.u23, true, "H2-d23"); });
+    }
+    void h2d25LiveCallerFollowsAtV25() {
+        s3::check([this] { accepts(refunds_.u25, true, "H2-d25"); });
+    }
+    void h2rLiveCallerReadsBackBeforeCommit() {
+        s3::check([this] { readback_witness(); });
+    }
+    void h2c1PortCallerAbortsWithoutSlot() {
+        s3::check([this] { refund_aborts(false, "H2-c1"); });
+    }
+    void h2c2LiveCallerAbortsWithoutSlot() {
+        s3::check([this] { refund_aborts(true, "H2-c2"); });
     }
 };
 
