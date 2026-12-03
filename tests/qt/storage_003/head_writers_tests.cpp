@@ -29,6 +29,14 @@
 // a consistent rewrite of the slot and root installation to Z refuses the H1 replay, the fresh H1
 // and the fresh H2 (#834 correction 03).
 //
+// #1139 (STORAGE-043, advisor 949.5, finding R949I-6): the H2 replay (the `existing` path of
+// accept_refund) runs the same fence, in FN-3's and IN-a's shapes, through both callers.
+// RP-e (own root does not echo) and RP-i (installation Z) are intended red on main, which
+// replays H2 without the fence; RP-c (matching replay) is the control and passes on main.
+// RP-d (C1139T-1) is RP-e with disclosure denied: the fence refuses before disclosure.
+// RP-h (C1139I-1) replays after a second refund moved the head: the fence gets the retained
+// after-state, not the current head.
+//
 // Correction T1-1: examples rows H1-b1/b2 ("pre-fix control") are one durable row here. The
 // pre-fix behaviour of both callers is the recorded red of H1-a1/a2; H1-b pins the schema
 // mechanism the fix relies on with the writer's own unfollowed head statement, so it holds
@@ -321,6 +329,177 @@ class Storage003HeadWritersTests final : public QObject {
         require(read(store) == old, row + ": nothing changes");
     }
 
+    // #1139: a slotted store after a committed H2 acceptance through `live` or the port caller
+    // (H2-a2 / H2-a1), with the head tokens before and after it. The replay rows use the same
+    // caller, so each replay differs from the retained command in nothing.
+    Resolved accepted_store(bool live, const QString &row) {
+        auto store = refunds_.store(refunds_.u22);
+        const auto before = head_of(*store).token;
+        SqliteWriter writer;
+        require(writer.open(store->path(), finance::limits()) == StorageError::none,
+                row + ": open the slotted store");
+        const auto o = attempt(writer, [&](const auto &s) {
+            return live ? refunds_.accept_live(s) : refunds_.accept_port(s);
+        });
+        s3::shutdown_writer(writer);
+        require(o.result.transaction == TransactionOutcome::committed && o.reply &&
+                    o.reply->disposition == finance::D::applied,
+                row + " precondition: the first acceptance commits" + describe(o));
+        const auto after = head_of(*store).token;
+        return {std::move(store), before, after};
+    }
+
+    // One replay of the same refund command through the same caller, on a stopped store.
+    Outcome replay_refund(const s3::DisposableFile &store, bool live, const QString &row) {
+        SqliteWriter writer;
+        require(writer.open(store.path(), finance::limits()) == StorageError::none,
+                row + ": reopen");
+        const auto o = attempt(writer, [&](const auto &s) {
+            return live ? refunds_.accept_live(s) : refunds_.accept_port(s);
+        });
+        expect_reusable(writer);
+        s3::shutdown_writer(writer);
+        return o;
+    }
+
+    // RP-c (FN-1's shape): the replay over its own matching root is `existing`, returns the
+    // retained refund (its operation, the head it moved from and the after-state it moved to,
+    // read on the stopped store before the replay) and writes nothing.
+    void refund_replays(bool live, const QString &row) {
+        const auto accepted = accepted_store(live, row);
+        const auto old = refund_cut(*accepted.store);
+        const auto o = replay_refund(*accepted.store, live, row);
+        require(o.result.transaction == TransactionOutcome::committed &&
+                    o.result.error == WorkError::none && o.reply &&
+                    o.reply->disposition == finance::D::existing,
+                row + ": the replay is existing" + describe(o));
+        const auto *record = std::get_if<FinancialRefundRecord>(&o.reply->record);
+        require(record != nullptr, row + ": the replay carries the retained refund");
+        const auto &op = refunds_.refund->operation;
+        const auto &app = record->application;
+        require(app.intent.operation.operation_scope == op.operation_scope &&
+                    app.intent.operation.operation_ref == op.operation_ref &&
+                    QByteArray::fromStdString(app.persisted_head.token) == accepted.before &&
+                    QByteArray::fromStdString(app.after.token) == accepted.after,
+                row + ": the retained refund's operation, before and after tokens");
+        require(refund_cut(*accepted.store) == old, row + ": the replay writes nothing");
+    }
+
+    // RP-e and RP-i: the replay on an edited stopped store refuses before disclosure with the
+    // fence's own refusal (PR #1003 "Closure fence": "known rollback, {rolled_back,
+    // sql_failure}, no failure detail"; FN-3/IN-a's replay_refused above): not returned,
+    // nothing changes, the writer is reusable.
+    void refund_replay_refused(const s3::DisposableFile &store, bool live, const QString &row) {
+        const auto old = refund_cut(store);
+        const auto o = replay_refund(store, live, row);
+        require(!o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
+                    o.result.error == WorkError::sql_failure,
+                row + ": the fence refuses the replay" + describe(o));
+        require(refund_cut(store) == old, row + ": nothing changes");
+    }
+
+    // RP-e (FN-3's shape): the refund's own root (revision 2, keyed by the refund operation) is
+    // still found by its key, but its document's BEFORE ref is the after token, so it no longer
+    // echoes the retained refund's before-state. Everything else stays coherent as in FN-3: the
+    // after ref, scope, ref and counters (1,1,2,2) still match the slot and the row, and the
+    // installation stays "install", so only the echo comparison can refuse.
+    void refund_non_echoing(bool live, const QString &row) {
+        const auto accepted = accepted_store(live, row);
+        const auto scope = QByteArray::fromStdString(refunds_.refund->operation.operation_scope);
+        const auto ref = QByteArray::fromStdString(refunds_.refund->operation.operation_ref);
+        const auto wrong = root_document(scope, ref, accepted.after, accepted.after, {1, 1, 2, 2});
+        require(wrong != root_document(scope, ref, accepted.before, accepted.after, {1, 1, 2, 2}),
+                row + ": the edited document differs from the echoing one");
+        detached(accepted.store->path(), [&](QSqlQuery &q) {
+            require(q.prepare("UPDATE subathon_clock_evidence SET document=? "
+                              "WHERE revision=2 AND ordinal=0") &&
+                        (q.addBindValue(wrong), q.exec()) && q.numRowsAffected() == 1,
+                    row + ": replace the own root's document");
+        });
+        refund_replay_refused(*accepted.store, live, row);
+    }
+
+    // RP-i (IN-a's shape): the refund's own root and the slot rewritten consistently to
+    // installation Z; the replay's typed principal.installation_ref stays "install". Root and
+    // slot still agree and the document still echoes, so only the typed check refuses
+    // (#834 correction 03, PR #1003 "Installation"; precedent historical(),
+    // application_service.cpp:1170). The command's own installation cannot carry the mismatch:
+    // refund_identity binds the principal (sqlite_financial_refunds.cpp:189-194, :296), so an
+    // edited command is an identity_conflict before any fence.
+    void refund_untyped_installation(bool live, const QString &row) {
+        const auto accepted = accepted_store(live, row);
+        rewrite_installation(*accepted.store, 2);
+        refund_replay_refused(*accepted.store, live, row);
+    }
+
+    // RP-d (C1139T-1): RP-e's store, but the fixture authority denies disclosure for the
+    // replay. PR #1003 "Closure fence" (PR body l.64) runs the fence "after the successful
+    // lookup and before disclosure", so the replay is the fence's refusal, {rolled_back,
+    // sql_failure} with no reply, not denied_disclosure. Single fault relative to RP-e: only
+    // `disclosure` changes, and only around the replay; both callers read the same flag
+    // (accept_port passes fin->file.authority, accept_live wraps it in ScopedAuthority).
+    void refund_non_echoing_undisclosed(bool live, const QString &row) {
+        const auto accepted = accepted_store(live, row);
+        const auto scope = QByteArray::fromStdString(refunds_.refund->operation.operation_scope);
+        const auto ref = QByteArray::fromStdString(refunds_.refund->operation.operation_ref);
+        const auto wrong = root_document(scope, ref, accepted.after, accepted.after, {1, 1, 2, 2});
+        require(wrong != root_document(scope, ref, accepted.before, accepted.after, {1, 1, 2, 2}),
+                row + ": the edited document differs from the echoing one");
+        detached(accepted.store->path(), [&](QSqlQuery &q) {
+            require(q.prepare("UPDATE subathon_clock_evidence SET document=? "
+                              "WHERE revision=2 AND ordinal=0") &&
+                        (q.addBindValue(wrong), q.exec()) && q.numRowsAffected() == 1,
+                    row + ": replace the own root's document");
+        });
+        auto &authority = refunds_.fin->file.authority;
+        require(authority.disclosure, row + " precondition: the fixture discloses by default");
+        // Restores the shared fixture flag on every exit, including a failed require.
+        struct Undisclosed {
+            bool &flag;
+            ~Undisclosed() { flag = true; }
+        } undisclosed{authority.disclosure};
+        authority.disclosure = false;
+        refund_replay_refused(*accepted.store, live, row);
+    }
+
+    // RP-h (C1139I-1): a later refund on the same payment moves the head, then the first refund
+    // replays. PR #1003 "Closure fence": the own root "must echo it exactly", the retained
+    // record, so the fence is given the retained before- and after-state, not the current
+    // head. Oracle as RP-c: existing, the retained operation, before and after tokens, and no
+    // writes by the replay.
+    void refund_replays_after_head_move(bool live, const QString &row) {
+        const auto accepted = accepted_store(live, row);
+        {
+            SqliteWriter writer;
+            require(writer.open(accepted.store->path(), finance::limits()) == StorageError::none,
+                    row + ": reopen for the second refund");
+            const auto o =
+                attempt(writer, [&](const auto &s) { return refunds_.accept_second(s, live); });
+            s3::shutdown_writer(writer);
+            require(o.result.transaction == TransactionOutcome::committed && o.reply &&
+                        o.reply->disposition == finance::D::applied,
+                    row + " precondition: the second refund commits" + describe(o));
+        }
+        require(head_of(*accepted.store).token != accepted.after,
+                row + " precondition: the head moved past the first refund's after-state");
+        const auto old = refund_cut(*accepted.store);
+        const auto o = replay_refund(*accepted.store, live, row);
+        require(o.result.transaction == TransactionOutcome::committed &&
+                    o.result.error == WorkError::none && o.reply &&
+                    o.reply->disposition == finance::D::existing,
+                row + ": the replay is existing" + describe(o));
+        const auto *record = std::get_if<FinancialRefundRecord>(&o.reply->record);
+        require(record != nullptr, row + ": the replay carries the retained refund");
+        const auto &op = refunds_.refund->operation;
+        const auto &app = record->application;
+        require(app.intent.operation.operation_scope == op.operation_scope &&
+                    app.intent.operation.operation_ref == op.operation_ref &&
+                    QByteArray::fromStdString(app.persisted_head.token) == accepted.before &&
+                    QByteArray::fromStdString(app.after.token) == accepted.after,
+                row + ": the retained refund's operation, before and after tokens");
+        require(refund_cut(*accepted.store) == old, row + ": the replay writes nothing");
+    }
+
   private slots:
     void initTestCase() {
         s3::check([this] {
@@ -514,6 +693,38 @@ class Storage003HeadWritersTests final : public QObject {
                 *store, [&](const auto &s) { return refunds_.accept_live(s); },
                 [](const auto &f) { return refund_cut(f); }, "IN-c");
         });
+    }
+
+    // #1139 H2 replay rows, each through both callers (the call's EffectSource alternatives).
+    void rpcPortReplayReplaysRetainedRefund() {
+        s3::check([this] { refund_replays(false, "RP-c1"); });
+    }
+    void rpcLiveReplayReplaysRetainedRefund() {
+        s3::check([this] { refund_replays(true, "RP-c2"); });
+    }
+    void rpePortReplayRefusesNonEchoingRoot() {
+        s3::check([this] { refund_non_echoing(false, "RP-e1"); });
+    }
+    void rpeLiveReplayRefusesNonEchoingRoot() {
+        s3::check([this] { refund_non_echoing(true, "RP-e2"); });
+    }
+    void rpiPortReplayRefusesUntypedInstallation() {
+        s3::check([this] { refund_untyped_installation(false, "RP-i1"); });
+    }
+    void rpiLiveReplayRefusesUntypedInstallation() {
+        s3::check([this] { refund_untyped_installation(true, "RP-i2"); });
+    }
+    void rpdPortReplayFencesBeforeDisclosure() {
+        s3::check([this] { refund_non_echoing_undisclosed(false, "RP-d1"); });
+    }
+    void rpdLiveReplayFencesBeforeDisclosure() {
+        s3::check([this] { refund_non_echoing_undisclosed(true, "RP-d2"); });
+    }
+    void rphPortReplayAfterHeadMove() {
+        s3::check([this] { refund_replays_after_head_move(false, "RP-h1"); });
+    }
+    void rphLiveReplayAfterHeadMove() {
+        s3::check([this] { refund_replays_after_head_move(true, "RP-h2"); });
     }
 };
 
