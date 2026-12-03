@@ -2439,7 +2439,8 @@ void ChainCases::c1026zwStopHoldPrecedesGroupOwnerTerminalityRead() {
 // c1026zw, R is stopped on its group release with every event passed; its item is taken from
 // review() before the failure is armed. Resuming it commits, the decision audit keeps the cause
 // writer_rollback, and staged() was not read. With the owner answering again, exactly one further
-// automatic attempt runs: O1-R's release commits and R is terminal.
+// automatic attempt runs: O1-R's release commits and writes O1-R's occurrence row. The release
+// admits O1-R's event, so R is terminal only after the remaining turns run its pass.
 void ChainCases::c1026zxStoppedChainResumesWithoutGroupOwnerRead() {
     Scenario s;
     CHAIN_OK(s.vn());
@@ -2459,6 +2460,10 @@ void ChainCases::c1026zxStoppedChainResumesWithoutGroupOwnerRead() {
     const auto release = s.step();
     QVERIFY(release.outcome == TurnOutcome::committed &&
             release.purpose == UnitPurpose::released_occurrences);
+    const auto released = s.rows("R");
+    QVERIFY(released.occurrences.size() == 1 &&
+            released.occurrences.at(0).occurrence.occurrence == "O1-R");
+    s.run();
     QVERIFY(s.rows("R").terminal);
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
