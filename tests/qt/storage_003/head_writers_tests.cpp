@@ -33,6 +33,7 @@
 // accept_refund) runs the same fence, in FN-3's and IN-a's shapes, through both callers.
 // RP-e (own root does not echo) and RP-i (installation Z) are intended red on main, which
 // replays H2 without the fence; RP-c (matching replay) is the control and passes on main.
+// RP-d (C1139T-1) is RP-e with disclosure denied: the fence refuses before disclosure.
 //
 // Correction T1-1: examples rows H1-b1/b2 ("pre-fix control") are one durable row here. The
 // pre-fix behaviour of both callers is the recorded red of H1-a1/a2; H1-b pins the schema
@@ -429,6 +430,36 @@ class Storage003HeadWritersTests final : public QObject {
         refund_replay_refused(*accepted.store, live, row);
     }
 
+    // RP-d (C1139T-1): RP-e's store, but the fixture authority denies disclosure for the
+    // replay. PR #1003 "Closure fence" (PR body l.64) runs the fence "after the successful
+    // lookup and before disclosure", so the replay is the fence's refusal, {rolled_back,
+    // sql_failure} with no reply, not denied_disclosure. Single fault relative to RP-e: only
+    // `disclosure` changes, and only around the replay; both callers read the same flag
+    // (accept_port passes fin->file.authority, accept_live wraps it in ScopedAuthority).
+    void refund_non_echoing_undisclosed(bool live, const QString &row) {
+        const auto accepted = accepted_store(live, row);
+        const auto scope = QByteArray::fromStdString(refunds_.refund->operation.operation_scope);
+        const auto ref = QByteArray::fromStdString(refunds_.refund->operation.operation_ref);
+        const auto wrong = root_document(scope, ref, accepted.after, accepted.after, {1, 1, 2, 2});
+        require(wrong != root_document(scope, ref, accepted.before, accepted.after, {1, 1, 2, 2}),
+                row + ": the edited document differs from the echoing one");
+        detached(accepted.store->path(), [&](QSqlQuery &q) {
+            require(q.prepare("UPDATE subathon_clock_evidence SET document=? "
+                              "WHERE revision=2 AND ordinal=0") &&
+                        (q.addBindValue(wrong), q.exec()) && q.numRowsAffected() == 1,
+                    row + ": replace the own root's document");
+        });
+        auto &authority = refunds_.fin->file.authority;
+        require(authority.disclosure, row + " precondition: the fixture discloses by default");
+        // Restores the shared fixture flag on every exit, including a failed require.
+        struct Undisclosed {
+            bool &flag;
+            ~Undisclosed() { flag = true; }
+        } undisclosed{authority.disclosure};
+        authority.disclosure = false;
+        refund_replay_refused(*accepted.store, live, row);
+    }
+
   private slots:
     void initTestCase() {
         s3::check([this] {
@@ -642,6 +673,12 @@ class Storage003HeadWritersTests final : public QObject {
     }
     void rpiLiveReplayRefusesUntypedInstallation() {
         s3::check([this] { refund_untyped_installation(true, "RP-i2"); });
+    }
+    void rpdPortReplayFencesBeforeDisclosure() {
+        s3::check([this] { refund_non_echoing_undisclosed(false, "RP-d1"); });
+    }
+    void rpdLiveReplayFencesBeforeDisclosure() {
+        s3::check([this] { refund_non_echoing_undisclosed(true, "RP-d2"); });
     }
 };
 
