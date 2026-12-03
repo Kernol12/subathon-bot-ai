@@ -677,11 +677,17 @@ TEST(DowntimeRecoveryKeyed, I13ProductionTariffWithCountPendingsAndStop) {
         return 19 + p.pause.reasons.size() + 1 + 3 * 9 + 10 * p.transitions.size() +
                16 * p.progression.size();
     };
+    // R1133I4-4, stated independently: Freeze 19 + {Schedule} 1 + notice 1 + 3 x 9 = 48 (no
+    // transitions or slices); Count 19 + 0 reasons + 1 + 27 + 4 x 10 (two at 4,500, two at
+    // 7,500) + 3 x 16 (0-1,000, 2,000-4,500, 4,500-7,500) = 135; epoch_ref 1,510.
+    EXPECT_EQ(proposal(legacy.freeze), 48U);
+    EXPECT_EQ(proposal(*legacy.count_elapsed), 135U);
     const auto used = 36 + proposal(legacy.freeze) + proposal(*legacy.count_elapsed) + 35 +
                       std::size_t{4'054} * 4'138;
     const auto epoch = recovery_keyed_max_output_bytes - used;
     ASSERT_GT(epoch, 0U);
     ASSERT_LT(epoch, recovery_max_reference_bytes);
+    EXPECT_EQ(epoch, 1'510U);
     f.delivery.epoch_ref.assign(epoch, 'e');
     EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
     f.delivery.epoch_ref.assign(epoch + 1, 'e');
@@ -697,5 +703,43 @@ TEST(DowntimeRecoveryKeyed, I16ProductionTariffK05ExactFit) {
     EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
     f.delivery.epoch_ref.assign(1'723, 'e');
     expect_unavailable(preview_of(f.input()), Keyed::ReconstructionLimit);
+}
+
+// R1133I4-1/-2 (1133.30), production site under Review with the hard end at restart:
+// K05 (4,037 days, policy Review, qualified gap), input pause {Manual} (and, in the second
+// case, three pendings), hard end D = restart, one unstopped retained row "U" whose window
+// ends before the checkpoint. The key at D is fenced (r3 l.160), so 4,036 rows are
+// selected. Freeze: Active and Reached, so HardEndReached and Finished, pause unchanged:
+// 19 + {Manual} 1 + notice 1 + pendings 3 (or 27) + 2 x 10 = 44 (68). Count is paused by
+// Manual: Schedule edges only, Entered and Left on days 0-4,035 (8,072 trace entries), then
+// the hard end at D: 44 (68) with no slice. Hold: Freeze + RecoveryReview = 45 (69). Fixed
+// 18: version 4, "D" 1, basis 4, policy and deadline 2, gap and schedule tags 2, Count,
+// hold and keyed tags 3, choices 2. Rows: "U" 1 + 26, 4,036 x 4,122, merged 4,037 x 16,
+// trace 8,072 x 9. Total 16,773,810 + epoch_ref: 3,406 (3,334) fits; one more byte is over.
+TEST(DowntimeRecoveryKeyed, I17ProductionTariffReviewHoldAtHardEnd) {
+    for (const bool pending : {false, true}) {
+        SCOPED_TRACE(pending ? "pendings" : "no pendings");
+        auto f = k05(4'036);
+        f.policy = Policy::Review;
+        f.gap = true;
+        f.config.hard_end_utc_ms = t0 + f.restart;
+        f.pause = {.reasons = {PauseReason::Manual}, .stream_unknown_notice = pending};
+        if (pending)
+            f.pause.stream_offline_pending_ms = f.pause.client_disconnect_pending_ms =
+                f.pause.stream_unknown_pending_ms = 1;
+        f.retained = {{"U", key(-day), window(-day, 1'000 - day), nullopt}};
+        f.delivery.retained_delivery_keys = 1;
+        const auto legacy = legacy_of(f.input().original);
+        ASSERT_TRUE(legacy.count_elapsed && legacy.review_hold);
+        EXPECT_EQ(legacy.freeze.transitions.size(), 2U);
+        EXPECT_EQ(legacy.count_elapsed->transitions.size(), 2U);
+        EXPECT_EQ(legacy.count_elapsed->pause.reasons, PauseReasons{PauseReason::Manual});
+        EXPECT_TRUE(legacy.count_elapsed->progression.empty());
+        const std::size_t epoch = pending ? 3'334 : 3'406;
+        f.delivery.epoch_ref.assign(epoch, 'e');
+        EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
+        f.delivery.epoch_ref.assign(epoch + 1, 'e');
+        expect_unavailable(preview_of(f.input()), Keyed::ReconstructionLimit);
+    }
 }
 } // namespace

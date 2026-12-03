@@ -1710,4 +1710,132 @@ TEST(DowntimeRecoveryKeyedRecords, I15StoredTariffStoppedRow) {
         refuses_wait(c, want);
     }
 }
+
+// The given reasons with all three pending values present (the notice is always charged).
+PauseState with_pendings(PauseReasons reasons) { return {std::move(reasons), 1, 1, 1, true}; }
+
+// R1133I4-1 (1133.30), stored site: Freeze, Count and hold each present, each with reason
+// {Schedule}, one transition and one slice, and its pendings all present (A) or absent (B).
+// Proposal: 19 + 1 + notice 1 + 27 (3) + 10 + 16 = 74 (50). The K03 record without its
+// Freeze and hold content is 29 (76 - 23 - 24, I3). Eight more Freeze slices (128) and the
+// trace fill the rest: A 29 + 222 + 128 + 1,864,093 x 9 and B 29 + 150 + 128 + 1,864,101 x 9
+// are 16,777,216. One more Freeze reason is one byte over: InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I18StoredTariffEveryProposalPresent) {
+    for (const bool pending : {true, false})
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << pending << over);
+            auto c = k03();
+            auto &p = c.record.preview;
+            RecoveryTimerProposal proposal{
+                main_at(3'500), {.reasons = {PauseReason::Schedule}}, {finished}, {slice}};
+            if (pending)
+                proposal.pause = with_pendings({PauseReason::Schedule});
+            p.preview.freeze = p.preview.review_hold.emplace(proposal);
+            p.preview.count_elapsed = proposal;
+            p.preview.freeze.progression.assign(9, slice);
+            p.count_schedule_trace.assign(pending ? 1'864'093 : 1'864'101, {at(2'000), entered});
+            if (over)
+                p.preview.freeze.pause.reasons.insert(PauseReason::Manual);
+            const auto want = over ? Want::InputLimit : Want::RecordMismatch;
+            refuses_replay(c, want);
+            refuses_wait(c, want);
+        }
+}
+
+// R1133I4-2, stored rows by kind: the K05R preview (16,775,520, R07) plus an unstopped
+// retained row (ref + 26) and a selected row with a stop (ref + 26 + 8). Two 818-byte refs
+// reach 16,777,216; a 819-byte selected ref is one over: InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I19StoredTariffUnstoppedRetainedStoppedSelected) {
+    for (const std::size_t length : {818U, 819U}) {
+        SCOPED_TRACE(length);
+        auto c = context(Policy::Review, Choice::Freeze, k05(4'053), k05r_record);
+        rows(c).retained.push_back(row(std::string(818, 'v'), key(-day), -day, 1'000 - day));
+        rows(c).selected.push_back(
+            row(std::string(length, 'w'), key(-2 * day), -2 * day, 1'000 - 2 * day, at(-2 * day)));
+        const auto want = length == 819U ? Want::InputLimit : Want::RecordMismatch;
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+    }
+}
+
+// 1133.30: replay, wait and resolve each charge the keyed input (and wait and resolve the
+// snapshot) on their own path, so the branches pinned only in preview (I10, I11, I12) and
+// the snapshot branches pinned only in resolve (I9) get an exact fit per call. Exact fits
+// reach the stored-record comparison (RecordMismatch against the literal K03 record, which
+// needs no legacy preview); one more epoch_ref byte (or one more
+// delivered ID) is InputLimit. Arithmetic: X = I10's branches plus input reason {Manual}
+// (+1), no frontier (-8) and a declared MultiEpoch (+1): input exact at epoch_ref 99 with
+// 2,035 rows; wait adds the snapshot and its RecordRef (85, I2, plus 8 because the snapshot
+// carries X's hard end), resolve adds 179 (I6) plus the same 8: 6 and 4,034 (2,034 rows). Y =
+// I11's input: 218. Z = I12's entry ceiling (16,383 delivered IDs). W = I9's snapshot
+// branches (+32) on F at wait: 154 - 85 - 32 = 37.
+TEST(DowntimeRecoveryKeyedRecords, I20InputAndSnapshotBranchesOnEveryPath) {
+    enum class Call { Replay, Wait, Resolve };
+    static const std::vector<ScheduleZoneTransition> one{{t0 - 5 * day, 0}};
+    const auto x = [](Fixture &f) {
+        f.config.hard_end_utc_ms = t0 + 1'000'000'000;
+        f.pause = with_pendings({PauseReason::Manual});
+        f.zone.transitions = one;
+        f.delivered[0] = {key(2'000 - day)};
+        f.retained[0].stopped_at = at(-day + 500);
+        f.delivery.retained_delivery_keys = f.retained.size() + 1;
+        f.delivery.last_proved_frontier.reset();
+        f.delivery.declared_unavailable = Keyed::MultiEpoch;
+    };
+    const auto y = [](Fixture &f) {
+        f.schedules.clear();
+        f.delivered.clear();
+        f.gap = false;
+    };
+    struct Row {
+        const char *name;
+        std::function<void(Fixture &)> edit;
+        std::int64_t rows;
+        std::size_t epoch;
+        Call call;
+        bool no_zone = false, snapshot = false, delivered = false;
+    };
+    const std::vector<Row> cases{{"X replay", x, 2'035, 99, Call::Replay},
+                                 {"X wait", x, 2'035, 6, Call::Wait},
+                                 {"X resolve", x, 2'034, 4'034, Call::Resolve},
+                                 {"Y replay", y, 2'035, 218, Call::Replay, true},
+                                 {"Y wait", y, 2'035, 133, Call::Wait, true},
+                                 {"Y resolve", y, 2'035, 39, Call::Resolve, true},
+                                 {"Z replay", {}, 0, 1, Call::Replay, false, false, true},
+                                 {"Z wait", {}, 0, 1, Call::Wait, false, false, true},
+                                 {"Z resolve", {}, 0, 1, Call::Resolve, false, false, true},
+                                 {"W wait", {}, 2'035, 37, Call::Wait, false, true}};
+    for (const auto &row : cases)
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << row.name << (over ? ", one over" : ""));
+            Fixture f;
+            add_budget_rows(f, row.rows);
+            if (row.edit)
+                row.edit(f);
+            if (row.delivered) {
+                for (std::int64_t i = 1; i <= 16'383 + (over ? 1 : 0); ++i)
+                    f.delivered[0].push_back(key(2'000 - i * day));
+                f.delivery.retained_delivery_keys = 16'384;
+            }
+            f.delivery.epoch_ref.assign(row.epoch + (over && !row.delivered ? 1 : 0), 'e');
+            auto c = context(Policy::Review, Choice::Freeze, std::move(f),
+                             k03_record_for(Policy::Review));
+            if (row.no_zone)
+                coverage(c.input).zone.reset();
+            if (row.snapshot) {
+                auto &review = c.snapshot.review;
+                review.current.values.maximum_remaining_ms = 1'000'000;
+                review.current.values.config.hard_end_utc_ms = t0 + 1'000'000;
+                review.pause = with_pendings({PauseReason::RecoveryReview});
+                review.observed_at.utc.reset();
+            }
+            const auto want = over ? Want::InputLimit : Want::RecordMismatch;
+            if (row.call == Call::Replay)
+                refuses_replay(c, want);
+            else if (row.call == Call::Wait)
+                refuses_wait(c, want);
+            else
+                refuses_resolve(c, want);
+        }
+}
 } // namespace
