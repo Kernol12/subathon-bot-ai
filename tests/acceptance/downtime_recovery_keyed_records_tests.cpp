@@ -1435,4 +1435,30 @@ TEST(DowntimeRecoveryKeyedRecords, T2dChoiceGatedLeavesUnderCountChoice) {
         refuses_resolve(c, Want::RecordMismatch);
     }
 }
+
+// V1133T2d-8 and -9 (advisor 1133.20): in every fallback episode (configured CountElapsed,
+// Count unavailable, Review hold, Freeze admitted), clearing the stored gap tag, inserting a
+// bounded Count proposal (the Freeze proposal's shape), and the singleton admitted value
+// [Freeze] -> [CountElapsed] with a Freeze command each give RecordMismatch in replay, wait and
+// resolve (l.221-223). K03's fallback stores no gap tag, so it has no gap row.
+TEST(DowntimeRecoveryKeyedRecords, T2dFallbackPresenceAndAdmittedValue) {
+    using Edit = std::function<void(RecoveryKeyedPreview &)>;
+    const std::vector<std::pair<const char *, Edit>> edits{
+        {"gap_unavailable cleared", [](auto &p) { p.preview.gap_unavailable.reset(); }},
+        {"count_elapsed inserted", [](auto &p) { p.preview.count_elapsed = p.preview.freeze; }},
+        {"admitted [Freeze] -> [CountElapsed]",
+         [](auto &p) { p.admitted_choices.at(0) = Choice::CountElapsed; }}};
+    for (const auto base : all_bases)
+        for (std::size_t i = 0; i < edits.size(); ++i) {
+            if (base == Base::K03 && i == 0)
+                continue;
+            SCOPED_TRACE(testing::Message()
+                         << edits[i].first << ", base " << static_cast<int>(base));
+            auto c = base_context(base, Policy::CountElapsed, Choice::Freeze, has_fallback(base));
+            edits[i].second(c.record.preview);
+            refuses_replay(c, Want::RecordMismatch);
+            refuses_wait(c, Want::RecordMismatch);
+            refuses_resolve(c, Want::RecordMismatch);
+        }
+}
 } // namespace
