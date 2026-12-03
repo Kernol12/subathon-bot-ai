@@ -224,20 +224,49 @@ class Api013SettlementTests final : public QObject {
             refused(*resolved, AuthFailure::unavailable, "Missing producer: unavailable");
         });
     }
-    // HC18 (C:248-252, C:608; R1 entry, B:95): disconnect after posting, before entry.
+    // HC18 "Writer already accepted stage; peer disconnect then wrapper enters" (C:608).
+    // before_writer: the disconnect lands before host entry (R1 entry, B:95): no body,
+    // unit or settle. writer_accepted: the disconnect lands at unit_entered, which the
+    // shared forward wrapper (R1) emits after writer acceptance and before the unit body.
+    // C:248-251 "Once writer-accepted, a cancelled/expired wrapper stays in FIFO ...; entry
+    // returns before binding/domain/BEGIN. Its actual result is not_started/
+    // missing_transaction ... Host cancellation is a SEPARATE field"; C:147-149 "Every
+    // writer-accepted stage also receives settle(AuthSettlementView) once ... for its ACTUAL
+    // matching outcome, regardless of cancellation".
+    void B07_disconnect_before_entry_data() {
+        QTest::addColumn<bool>("accepted");
+        QTest::newRow("before_writer") << false;
+        QTest::newRow("writer_accepted") << true;
+    }
     void B07_disconnect_before_entry() {
-        scenario([] {
+        QFETCH(bool, accepted);
+        scenario([accepted] {
             AuthRig r;
             r.start_auth();
             auto p = r.peer();
             auto q = r.admit(p);
+            if (accepted) // precedent: api_host_tests disconnect_after_commit_HL04_HL13
+                r.log->set_observer([&](const auto &e) {
+                    if (e.kind == hooks::EventKind::unit_entered)
+                        r.disconnect(p);
+                });
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage posted");
             require(r.inspect_auth().stage_records == 1, "Its record is reserved");
-            r.disconnect(p);
-            r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
-            require_ended(q, AuthFailure::disconnected, "Q ends disconnected");
-            require(r.consumer->bodies == 0 && r.consumer->settled.empty(),
-                    "No body, unit or writer result after a refused entry");
+            if (!accepted) {
+                r.disconnect(p);
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+                require_ended(q, AuthFailure::disconnected, "Q ends disconnected");
+                return require(r.consumer->bodies == 0 && r.consumer->settled.empty(),
+                               "No body, unit or writer result after a refused entry");
+            }
+            r.wait([&] { return r.consumer->settled.size() == 1; }, "Accepted wrapper settles");
+            const auto &s = r.consumer->settled[0];
+            require(s.transaction == TransactionOutcome::not_started &&
+                        s.error == WorkError::missing_transaction,
+                    "Actual not_started/missing_transaction");
+            require(r.consumer->bodies == 0 && r.consumer->completions == 0,
+                    "Zero BEGIN, body or facade; no completion");
+            require_ended(q, AuthFailure::disconnected, "Disconnect kept as Q's separate cause");
         });
     }
     // HC22 (C:530-536, C:612): stop before posting, with a queued stage, or with the password
@@ -457,14 +486,20 @@ class Api013SettlementTests final : public QObject {
             auto q2 = r.admit(p);
             read_then(r);
             std::optional<auth::AuthResult<std::uint64_t>> later;
+            std::uint64_t copies_before = 0, copies_after = 0;
             r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
-                if (!later)
-                    later = c.try_stage(StageKind::accept_verified, payload("b"));
+                if (later)
+                    return;
+                copies_before = r.inspect_auth().stage_copy_bytes;
+                later = c.try_stage(StageKind::accept_verified, payload("b"));
+                copies_after = r.inspect_auth().stage_copy_bytes;
             };
             (void)ok(q1.try_stage(StageKind::initial_read, payload("a")), "q1 first stage");
             r.wait([&] { return later.has_value(); }, "q1's completion runs");
             refused(*later, AuthFailure::resource_limit, "Completing record keeps the pool full");
+            require(copies_after == copies_before, "No payload copy at the refused stage");
             r.wait([&] { return r.inspect_auth().stage_records == 1; }, "q1's record released");
+            QTest::qWait(200); // bounded drain: a deferred retry would run here
             require(r.consumer->bodies == 1, "The refused stage is never retried");
             (void)ok(q1.try_stage(StageKind::accept_verified, payload("c")), "Fresh stage admits");
             (void)q2;

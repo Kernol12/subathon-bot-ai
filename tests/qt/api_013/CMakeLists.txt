@@ -45,7 +45,8 @@ foreach(api_013_case IN ITEMS
         B03_revoked_during_read:policy B04_guard_provenance:foreign
         B04_guard_provenance:superseded B05_installation_rebind:a_save_E
         B05_installation_rebind:b_read_F B05_installation_rebind:c_expected_F
-        B06_missing_directory B07_disconnect_before_entry B08_stop:before_post B08_stop:queued
+        B06_missing_directory B07_disconnect_before_entry:before_writer
+        B07_disconnect_before_entry:writer_accepted B08_stop:before_post B08_stop:queued
         B08_stop:pipeline_live B09_commit_uncertainty:commit_ack
         B09_commit_uncertainty:rollback_ack B09_commit_uncertainty:after_cancel
         B10_abnormal_envelope:absent
