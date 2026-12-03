@@ -191,11 +191,18 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
     }
     // Control for the 8 MiB case: 2,000 such rows fit the combined input budget.
     Fixture fits;
-    for (std::int64_t i = 1; i <= 2'000; ++i)
-        fits.retained.push_back({std::string(recovery_max_reference_bytes, 'q'), key(-i * day),
-                                 window(-i * day, -i * day + 1'000), nullopt});
-    fits.delivery.retained_delivery_keys = 2'000;
+    add_budget_rows(fits, 2'000);
     EXPECT_NE(closure_of(preview_of(fits.input())), nullptr);
+    // R1133T2a-1 (l.35-41): 2,035 rows with a 154-byte epoch_ref total exactly 8,388,608
+    // (arithmetic at the budget case in input_faults) and fit; with 155 bytes legacy alone
+    // (8,388,431) still accepts the same original input.
+    Fixture exact;
+    add_budget_rows(exact, 2'035);
+    exact.delivery.epoch_ref.assign(154, 'e');
+    EXPECT_NE(closure_of(preview_of(exact.input())), nullptr);
+    exact.delivery.epoch_ref.assign(155, 'e');
+    EXPECT_TRUE(std::holds_alternative<DowntimeRecoveryPreview>(
+        preview_downtime_recovery(exact.input().original)));
 }
 
 // Order where header l.177-178 states it: InputLimit, then InvalidInput, then UnknownVersion.
@@ -209,6 +216,18 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalOrder) {
     invalid.original.basis.checkpoint_ref.clear();
     invalid.version = 2;
     refuses_preview(invalid, Want::InvalidInput);
+    // R1133T2a-3: keyed-only bounds are InputLimit too, before validation (l.177-178,
+    // l.192-193 "refuse with InputLimit before any selection").
+    auto epoch = f.input();
+    epoch.delivery.epoch_ref = long_ref;
+    epoch.original.basis.checkpoint_ref.clear();
+    refuses_preview(epoch, Want::InputLimit);
+    Fixture many;
+    for (int i = 0; i < 128; ++i)
+        many.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+    auto schedules = many.input();
+    schedules.original.basis.checkpoint_ref.clear();
+    refuses_preview(schedules, Want::InputLimit);
 }
 
 TEST(DowntimeRecoveryKeyed, K11KeyStartingExactlyAtDeadlineIsDropped) {
@@ -223,6 +242,11 @@ TEST(DowntimeRecoveryKeyed, K12KeyedRefuses129SchedulesLegacyAccepts) {
     refuses_preview(input, Want::InputLimit);
     Fixture k01;
     expect_legacy(legacy_of(input.original), legacy_of(k01.input().original));
+    // R1133T2a-6: exactly recovery_keyed_max_schedules (128) is accepted (l.24, l.192).
+    Fixture limit;
+    for (int i = 0; i < 127; ++i)
+        limit.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+    EXPECT_NE(closure_of(preview_of(limit.input())), nullptr);
 }
 
 // K13 and K15 share schedule T (23:59:59 daily, 3,000 ms) with T's 2025-12-31 key delivered.
@@ -292,6 +316,10 @@ TEST(DowntimeRecoveryKeyed, K15RetainedTieBreakOrder) {
     expect_retained_projection(preview_of(f.input()), {row("R", key(-30'000), -1'000, 500),
                                                        row("R", key(-1'000), -1'000, 1'000),
                                                        row("T", key(-1'000), -1'000, 2'000)});
+    // R1133T2a-2: a key is schedule_ref plus occurrence (l.113-116), so three distinct keys
+    // share two occurrence IDs; 2 retained keys is below them (l.94-95).
+    auto control = with_t({x, y, z}, 2);
+    refuses_preview(control.input(), Want::InvalidInput);
 }
 
 // r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
@@ -303,6 +331,7 @@ TEST(DowntimeRecoveryKeyed, K16NaturalFinishDoesNotShortenFence) {
     const auto p = preview_of(f.input());
     ASSERT_NE(closure_of(p), nullptr);
     expect_rows(closure_of(p)->selected, {s_row});
+    expect_merged(closure_of(p)->merged, {window(2'000, 6'000)});
     ASSERT_TRUE(p.preview.count_elapsed);
     EXPECT_EQ(p.preview.count_elapsed->timer.lifecycle, TimerLifecycle::Finished);
     EXPECT_TRUE(p.count_schedule_trace.empty());

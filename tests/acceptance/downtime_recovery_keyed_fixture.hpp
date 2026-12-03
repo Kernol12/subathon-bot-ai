@@ -267,6 +267,15 @@ void expect_refused(const std::variant<A...> &result, Want want) {
     EXPECT_EQ(*refusal, as<R>(want));
 }
 
+// `count` retained rows of 4,096-byte refs that end before the checkpoint, each 4,122
+// input bytes at the legacy width (ref + 25 + stop tag 1), with matching retained keys.
+inline void add_budget_rows(Fixture &f, std::int64_t count) {
+    for (std::int64_t i = 1; i <= count; ++i)
+        f.retained.push_back({std::string(recovery_max_reference_bytes, 'q'), key(-i * day),
+                              window(-i * day, -i * day + 1'000), nullopt});
+    f.delivery.retained_delivery_keys = static_cast<std::size_t>(count);
+}
+
 // A fault changes exactly one caller input (a fixture rebuild changes one fact).
 struct InputCase {
     const char *name;
@@ -295,13 +304,37 @@ inline std::vector<InputCase> input_faults() {
          Want::InputLimit},
         {"combined input over 8 MiB: 2,100 retained rows of 4,096-byte refs",
          [](Fixture &f, RecoveryKeyedInput &in) {
-             for (std::int64_t i = 1; i <= 2'100; ++i)
-                 f.retained.push_back({std::string(recovery_max_reference_bytes, 'q'),
-                                       key(-i * day), window(-i * day, -i * day + 1'000), nullopt});
-             f.delivery.retained_delivery_keys = 2'100;
+             add_budget_rows(f, 2'100);
              in = f.input();
          },
          Want::InputLimit},
+        // R1133T2a-1, l.35-41: the combined budget also charges the keyed fields. Legacy F is
+        // 161 (refs 4, fixed 22, config 11, pause 4, observations 21 + 18, gap 19, coverage
+        // refs 15, zone 21, S 26); 2,035 rows of 4,122 make 8,388,431. Keyed fields add
+        // 4 + 1 + |epoch_ref| + 8 + 9 + 1: 154 bytes reach exactly 8,388,608, 155 exceed it.
+        {"combined input over 8 MiB only through keyed fields: epoch_ref of 155 bytes",
+         [](Fixture &f, RecoveryKeyedInput &in) {
+             add_budget_rows(f, 2'035);
+             f.delivery.epoch_ref.assign(155, 'e');
+             in = f.input();
+         },
+         Want::InputLimit},
+        // V1133T2a-2: the legacy entry ceiling also counts retained rows (charge: entries):
+        // one schedule plus 16,384 short, distinct, expired rows is 16,385 entries in about
+        // 442 KB, with a matching retained-key count.
+        {"16,384 retained entries beside one schedule",
+         [](Fixture &f, RecoveryKeyedInput &in) {
+             for (std::int64_t i = 1; i <= 16'384; ++i)
+                 f.retained.push_back(
+                     {"q", key(-i * day), window(-i * day, 1'000 - i * day), nullopt});
+             f.delivery.retained_delivery_keys = 16'384;
+             in = f.input();
+         },
+         Want::InputLimit},
+        // V1133T2a-2: legacy validate_clock requires a restart observation reference (l.181).
+        {"empty restart observation ref",
+         [](Fixture &, RecoveryKeyedInput &in) { in.original.restart.observation_ref.clear(); },
+         Want::InvalidInput},
         {"16,385 delivered entries",
          [](Fixture &f, RecoveryKeyedInput &in) {
              for (std::int64_t i = 1; i <= 16'385; ++i)
@@ -329,13 +362,32 @@ inline std::vector<InputCase> input_faults() {
          },
          Want::ReviewAlreadyPending}};
     // K10 (a): only the four caller-owned reasons may be declared (l.67-68, l.100-101).
-    for (const auto reason :
-         {Keyed::Coverage, Keyed::MissingUtc, Keyed::ReconstructionLimit, static_cast<Keyed>(99)})
-        cases.push_back({"declared core-derived or unnamed reason",
+    for (const auto &[reason, name] :
+         {std::pair{Keyed::Coverage, "declared Coverage"},
+          std::pair{Keyed::MissingUtc, "declared MissingUtc"},
+          std::pair{Keyed::ReconstructionLimit, "declared ReconstructionLimit"},
+          std::pair{static_cast<Keyed>(99), "declared unnamed 99"}})
+        cases.push_back({name,
                          [reason](Fixture &, RecoveryKeyedInput &in) {
                              in.delivery.declared_unavailable = reason;
                          },
                          Want::InvalidInput});
+    // V1133T2a-1, l.38-40: a present declaration charges tag 1 + enum 1, absent only 1. The
+    // exact 8,388,608 fixture (2,035 rows, 154-byte epoch_ref) plus only a valid declaration
+    // is 8,388,609 for every caller-owned reason.
+    for (const auto &[reason, name] :
+         {std::pair{Keyed::MultiEpoch, "exact budget + declared MultiEpoch"},
+          std::pair{Keyed::Source, "exact budget + declared Source"},
+          std::pair{Keyed::DeliveryCoverage, "exact budget + declared DeliveryCoverage"},
+          std::pair{Keyed::UnresolvedFrontier, "exact budget + declared UnresolvedFrontier"}})
+        cases.push_back({name,
+                         [reason](Fixture &f, RecoveryKeyedInput &in) {
+                             add_budget_rows(f, 2'035);
+                             f.delivery.epoch_ref.assign(154, 'e');
+                             f.delivery.declared_unavailable = reason;
+                             in = f.input();
+                         },
+                         Want::InputLimit});
     return cases;
 }
 } // namespace keyed_fixture
