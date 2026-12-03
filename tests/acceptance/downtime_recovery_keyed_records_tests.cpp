@@ -25,26 +25,31 @@ RecoveryKeyedPreview k01_record(const RecoveryKeyedInput &in) {
             {{at(2'000), entered}, {at(6'000), left}},
             {Choice::Freeze, Choice::CountElapsed}};
 }
-// Oracle K03, all literal: unavailable at frontier 0, Freeze Main 3,500 with no pause,
-// Review hold, no Count, legacy tag ReconstructionLimit, admitted Freeze only.
-RecoveryKeyedPreview k03_record(const RecoveryKeyedInput &) {
-    const RecoveryTimerProposal freeze{main_at(3'500), {}, {}, {}};
-    const RecoveryTimerProposal hold{
-        main_at(3'500), {.reasons = {PauseReason::RecoveryReview}}, {}, {}};
-    return {recovery_keyed_version_v1,
-            "D",
-            "E",
-            {{"L", "C", "R", "F"},
-             Policy::CountElapsed,
-             freeze,
-             nullopt,
-             hold,
-             RecoveryDeadlineStatus::Disabled,
-             nullopt,
-             RecoveryScheduleUnavailable::ReconstructionLimit},
-            RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, at(0)},
-            {},
-            {Choice::Freeze}};
+// Oracle K03, all literal: unavailable at frontier 0, Freeze Main 3,500 with no pause, no
+// Count, legacy tag ReconstructionLimit, admitted Freeze only. The Review hold exists for
+// configured Count (the oracle row) or Review, not Freeze (header l.159-163).
+Builder k03_record_for(Policy policy) {
+    return [policy](const RecoveryKeyedInput &) {
+        const RecoveryTimerProposal freeze{main_at(3'500), {}, {}, {}};
+        std::optional<RecoveryTimerProposal> hold;
+        if (policy != Policy::Freeze)
+            hold = RecoveryTimerProposal{
+                main_at(3'500), {.reasons = {PauseReason::RecoveryReview}}, {}, {}};
+        return RecoveryKeyedPreview{recovery_keyed_version_v1,
+                                    "D",
+                                    "E",
+                                    {{"L", "C", "R", "F"},
+                                     policy,
+                                     freeze,
+                                     nullopt,
+                                     hold,
+                                     RecoveryDeadlineStatus::Disabled,
+                                     nullopt,
+                                     RecoveryScheduleUnavailable::ReconstructionLimit},
+                                    RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, at(0)},
+                                    {},
+                                    {Choice::Freeze}};
+    };
 }
 // Oracle K09: empty closure, no trace, Freeze and Count; legacy preview (header l.159-160).
 RecoveryKeyedPreview k09_record(const RecoveryKeyedInput &in) {
@@ -129,7 +134,7 @@ Ctx context(Policy policy, Choice choice = Choice::Freeze, Fixture fixture = {},
 }
 // K03 episode: K02 with 16,384 retained keys, configured Count, record from oracle K03.
 Ctx k03(Choice choice = Choice::Freeze) {
-    return context(Policy::CountElapsed, choice, k02(16'384), k03_record);
+    return context(Policy::CountElapsed, choice, k02(16'384), k03_record_for(Policy::CountElapsed));
 }
 
 auto replay(Ctx &c) { return replay_keyed_downtime_recovery(c.input, c.record); }
@@ -157,6 +162,8 @@ std::vector<Case> caller_input_faults() {
             {input.name, [fault = input.fault](Ctx &c) { fault(c.f, c.input); }, input.want});
     return cases;
 }
+const RecoveryTransition finished{TimerTransition::Finished, at(8'500),
+                                  RecoveryTransitionBasis::ObservedUtc};
 RecoveryKeyedClosure &rows(Ctx &c) {
     return std::get<RecoveryKeyedClosure>(c.record.preview.keyed);
 }
@@ -192,6 +199,79 @@ std::vector<Case> record_faults() {
         {"preview version 2", [](Ctx &c) { c.record.preview.version = 2; }, Want::UnknownVersion},
         {"selected row run Second",
          [](Ctx &c) { rows(c).selected.at(0).occurrence.run = ScheduleFoldRun::Second; },
+         Want::RecordMismatch},
+        // R1133T2b-2, l.44-46 and l.48-49: the bounds cover retained rows and every proposal.
+        {"16,385 retained rows", [](Ctx &c) { rows(c).retained.assign(16'385, s_row); },
+         Want::InputLimit},
+        {"retained row ref over the reference limit",
+         [](Ctx &c) { rows(c).retained.push_back(row(long_ref, key(-day), -day, 1'000 - day)); },
+         Want::InputLimit},
+        {"five Count transitions",
+         [](Ctx &c) { c.record.preview.preview.count_elapsed->transitions.assign(5, finished); },
+         Want::InputLimit},
+        {"hold with five transitions",
+         [](Ctx &c) {
+             auto &p = c.record.preview.preview;
+             if (!p.review_hold)
+                 p.review_hold = p.freeze;
+             p.review_hold->transitions.assign(5, finished);
+         },
+         Want::InputLimit},
+        // R1133T2b-1, l.221-223: every ordered field and explicit tag is compared.
+        {"record basis checkpoint_ref",
+         [](Ctx &c) { c.record.preview.preview.basis.checkpoint_ref = "C2"; },
+         Want::RecordMismatch},
+        {"record policy tag",
+         [](Ctx &c) {
+             c.record.preview.preview.policy =
+                 c.f.policy == Policy::Freeze ? Policy::Review : Policy::Freeze;
+         },
+         Want::RecordMismatch},
+        {"record deadline tag",
+         [](Ctx &c) {
+             c.record.preview.preview.deadline_at_restart = RecoveryDeadlineStatus::Unknown;
+         },
+         Want::RecordMismatch},
+        {"record gap tag",
+         [](Ctx &c) { c.record.preview.preview.gap_unavailable = RecoveryGapUnavailable::Unknown; },
+         Want::RecordMismatch},
+        {"record schedule tag",
+         [](Ctx &c) {
+             c.record.preview.preview.schedule_unavailable = RecoveryScheduleUnavailable::Coverage;
+         },
+         Want::RecordMismatch},
+        {"record Freeze Main",
+         [](Ctx &c) { ++c.record.preview.preview.freeze.timer.main_remaining_ms; },
+         Want::RecordMismatch},
+        {"record Freeze pause",
+         [](Ctx &c) { c.record.preview.preview.freeze.pause.reasons.insert(PauseReason::Manual); },
+         Want::RecordMismatch},
+        {"record hold presence",
+         [](Ctx &c) {
+             auto &p = c.record.preview.preview;
+             if (p.review_hold)
+                 p.review_hold.reset();
+             else
+                 p.review_hold = p.freeze;
+         },
+         Want::RecordMismatch},
+        {"record Count tag", [](Ctx &c) { c.record.preview.preview.count_elapsed.reset(); },
+         Want::RecordMismatch},
+        {"record Count Grace",
+         [](Ctx &c) { ++c.record.preview.preview.count_elapsed->timer.grace_remaining_ms; },
+         Want::RecordMismatch},
+        {"record trace entry added",
+         [](Ctx &c) { c.record.preview.count_schedule_trace.push_back({at(7'000), entered}); },
+         Want::RecordMismatch},
+        {"record merged window", [](Ctx &c) { rows(c).merged.at(0).end_utc_ms += 1; },
+         Want::RecordMismatch},
+        {"record rows reordered (two-key record)",
+         [](Ctx &c) {
+             Fixture two;
+             two.add("S2", 7'200, 500);
+             c = context(c.f.policy, *c.command.command.choice, two, two_key_record);
+             std::swap(rows(c).selected[0], rows(c).selected[1]);
+         },
          Want::RecordMismatch}};
 }
 // The Review snapshot (header l.35-41, l.244-247).
@@ -248,6 +328,9 @@ std::vector<Case> resolve_faults() {
                  c.echo();
              },
              Want::StaleReview},
+            // R1133T2b-3, l.291-293: the command alone names another record.
+            {"command record other, authorization correct",
+             [](Ctx &c) { c.command.expected_record.record_ref = "other"; }, Want::StaleReview},
             {"authorization record other", [](Ctx &c) { c.auth().record.record_ref = "other"; },
              Want::StaleReview},
             {"stale revision",
@@ -435,6 +518,8 @@ TEST(DowntimeRecoveryKeyedRecords, V02AuthorizedFreezeOnKeyedOnlyEpisode) {
     ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(result));
     const auto &resolution = std::get<RecoveryKeyedReviewResolution>(result);
     EXPECT_EQ(resolution.record, (RecoveryKeyedRecordRef{"record", recovery_keyed_version_v1}));
+    // R1133T2b-5: the record's whole Freeze (pause {}, not the legacy {Schedule}; r3 l.156).
+    expect_proposal(resolution.resolution.selected_at_restart, c.record.preview.preview.freeze);
     expect_timer(resolution.resolution.selected_at_restart.timer, main_at(3'500));
     EXPECT_TRUE(resolution.resolution.selected_at_restart.progression.empty());
     expect_timer(resolution.resolution.resolved.timer, main_at(3'500));
@@ -467,17 +552,19 @@ TEST(DowntimeRecoveryKeyedRecords, V04NoStoredRecordRefusalWithoutAuthority) {
             c.record.preview.keyed =
                 RecoveryKeyedClosure{{}, std::vector<RecoveryKeyedRow>(16'385, s_row), {}};
         }};
-    for (const auto refusal :
-         {RecoveryReviewAccessRefusal::Denied, RecoveryReviewAccessRefusal::Unknown})
-        for (std::size_t i = 0; i < stored.size(); ++i) {
-            SCOPED_TRACE(testing::Message() << static_cast<int>(refusal) << " / " << i);
-            auto c = k03();
-            stored[i](c);
-            c.access = refusal;
-            refuses_resolve(c, refusal == RecoveryReviewAccessRefusal::Denied
-                                   ? Want::AccessDenied
-                                   : Want::AccessUnknown);
-        }
+    for (const auto choice : {Choice::Freeze, Choice::CountElapsed})
+        for (const auto refusal :
+             {RecoveryReviewAccessRefusal::Denied, RecoveryReviewAccessRefusal::Unknown})
+            for (std::size_t i = 0; i < stored.size(); ++i) {
+                SCOPED_TRACE(testing::Message() << static_cast<int>(choice) << " / "
+                                                << static_cast<int>(refusal) << " / " << i);
+                auto c = k03(choice);
+                stored[i](c);
+                c.access = refusal;
+                refuses_resolve(c, refusal == RecoveryReviewAccessRefusal::Denied
+                                       ? Want::AccessDenied
+                                       : Want::AccessUnknown);
+            }
 }
 
 TEST(DowntimeRecoveryKeyedRecords, V05CountResolutionWithoutSchedule) {
@@ -507,7 +594,7 @@ TEST(DowntimeRecoveryKeyedRecords, V06RecordBindingInResolve) {
     refuses_resolve(snapshot, Want::RecordMismatch);
 }
 
-// ---- S: refusal sweep (clause coverage: build/core-009/t2b-refusal-sweep.md) ----
+// ---- S: refusal sweep (clause coverage: the T2b refusal sweep in the pull request) ----
 
 TEST(DowntimeRecoveryKeyedRecords, S1ReplayRefusalsForEveryPolicy) {
     for (const auto policy : policies) {
@@ -577,9 +664,48 @@ TEST(DowntimeRecoveryKeyedRecords, S4RefusalOrder) {
     mismatch.record.preview.version = 2;
     rows(mismatch).selected.at(0).occurrence.run = ScheduleFoldRun::Second;
     refuses_replay(mismatch, Want::UnknownVersion);
-    auto binding = context(Policy::Review);
-    binding.snapshot.review.timer_lineage = "L2";
-    binding.snapshot.review.pause = {};
-    refuses_wait(binding, Want::RecordMismatch);
+    for (const auto policy : policies) {
+        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        auto binding = context(policy);
+        binding.snapshot.review.timer_lineage = "L2";
+        binding.snapshot.review.pause = {};
+        refuses_wait(binding, Want::RecordMismatch);
+    }
+}
+
+// R1133T2b-1: the unavailability reason and frontier are compared (l.221-223), in replay,
+// wait and authorized resolve; the resolve control (access granted) also backs V04 case 0.
+// K03 admits only Freeze, so a CountElapsed command would add a second fault.
+TEST(DowntimeRecoveryKeyedRecords, S5UnavailabilityFieldsAreCompared) {
+    const std::vector<std::function<void(RecoveryKeyedUnavailability &)>> edits{
+        [](auto &u) { u.reason = Keyed::Source; }, [](auto &u) { u.last_proved_frontier = at(1); }};
+    for (const auto policy : policies) {
+        auto base = context(policy, Choice::Freeze, k02(16'384), k03_record_for(policy));
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replay(base)));
+        for (std::size_t i = 0; i < edits.size(); ++i) {
+            SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy) << " / " << i);
+            auto c = context(policy, Choice::Freeze, k02(16'384), k03_record_for(policy));
+            edits[i](std::get<RecoveryKeyedUnavailability>(c.record.preview.keyed));
+            refuses_replay(c, Want::RecordMismatch);
+            refuses_wait(c, Want::RecordMismatch);
+            if (policy != Policy::Freeze) // resolution needs the Review hold
+                refuses_resolve(c, Want::RecordMismatch);
+        }
+    }
+}
+
+// R1133T2b-6: oracle R07 states the K05R preview's fixed part (68, including the hold) and
+// rows (16,775,452). One extra selected row of ref length L adds L + 26: L = 1,670 reaches
+// exactly 16,777,216 and passes the bounds (then mismatches), L = 1,671 is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, S6StoredPreviewChargesFixedFieldsAndHold) {
+    for (const auto &[length, want] : {std::pair{std::size_t{1'670}, Want::RecordMismatch},
+                                       std::pair{std::size_t{1'671}, Want::InputLimit}}) {
+        SCOPED_TRACE(length);
+        auto c = context(Policy::Review, Choice::Freeze, k05(4'053), k05r_record);
+        rows(c).selected.push_back(row(std::string(length, 'k'), key(-day), -day, 1'000 - day));
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+        refuses_resolve(c, want);
+    }
 }
 } // namespace
