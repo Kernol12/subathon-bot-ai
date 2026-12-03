@@ -285,6 +285,11 @@ class Storage003HeadWritersTests final : public QObject {
             require(root_document("S", "J", "A", "A", {0, 0, 1, 1}) == s3::seed_root &&
                         root_document("S", "Q", "A", "B", {1, 1, 2, 2}) == s3::applied_root,
                     "The independent root encoder matches the reviewed literals");
+            // 949.4: only the installation field differs from the reviewed slot bytes.
+            require(slot_document.first(12) == QByteArray::fromHex("0000000007696e7374616c6c") &&
+                        s3::slot_document.first(6) == QByteArray::fromHex("000000000149") &&
+                        slot_document.sliced(12) == s3::slot_document.sliced(6),
+                    "The revised slot document changes only the installation field");
             family_.build();
             refunds_.build();
         });
