@@ -342,8 +342,9 @@ TEST(PausePolicyLanesAcceptance, HeaderUnnamedEnumValuesRefuse) {
                  std::invalid_argument);
 }
 
-// Class-closing sweep (advisor 1133.4; build/core-009/t1-refusal-sweep.md). Each
-// assertion drives one call with every other input valid.
+// Class-closing sweep (advisor 1133.4) of the unconditional refusal clauses at
+// pause_policy.hpp:83, :95, :101 and :106. Each assertion drives one call with every
+// other input valid.
 
 // R1133T1-3, pause_policy.hpp:83 ("Throws std::invalid_argument for invalid ... stream
 // delays"); the client lane validates only the client delay (:94).
@@ -402,5 +403,109 @@ TEST(PausePolicyLanesAcceptance, HeaderMalformedStateShapesRefuseInEveryNewCall)
 TEST(PausePolicyLanesAcceptance, HeaderClientUnknownNegativeElapsedRefuses) {
     EXPECT_THROW((void)observe_client_signal({}, defaults, {-1, ClientConnectivity::Unknown}),
                  std::invalid_argument);
+}
+
+// R1133T1-6 to -9: the clauses at pause_policy.hpp:83 and :95 carry no condition on the
+// lane's own status or connectivity, so every refusal holds for every value. Each case
+// has exactly one invalid input.
+struct RefusalCase {
+    const char *name;
+    PauseState state;
+    PauseConfig config;
+    std::int64_t elapsed;
+};
+
+const char *name_of(StreamStatus status) {
+    switch (status) {
+    case StreamStatus::Online:
+        return "Online";
+    case StreamStatus::Offline:
+        return "Offline";
+    case StreamStatus::Unknown:
+        return "Unknown";
+    }
+    return "unnamed";
+}
+
+const char *name_of(ClientConnectivity connectivity) {
+    switch (connectivity) {
+    case ClientConnectivity::Connected:
+        return "Connected";
+    case ClientConnectivity::Disconnected:
+        return "Disconnected";
+    case ClientConnectivity::Unknown:
+        return "Unknown";
+    }
+    return "unnamed";
+}
+
+// Shapes invalid only by shape (:83, :95), under an enabled timeout so no delay rule fires.
+std::vector<RefusalCase> shape_cases() {
+    const auto config = delays(30'000, 30'000, 30'000);
+    return {{"StreamOffline with own pending",
+             {.reasons = {StreamOffline}, .stream_offline_pending_ms = 5},
+             config,
+             0},
+            {"DesignatedClientDisconnected with own pending",
+             {.reasons = {DesignatedClientDisconnected}, .client_disconnect_pending_ms = 5},
+             config,
+             0},
+            {"StreamStatusUnknown with own pending",
+             {.reasons = {StreamStatusUnknown},
+              .stream_unknown_pending_ms = 5,
+              .stream_unknown_notice = true},
+             config,
+             0},
+            {"negative offline pending", {.stream_offline_pending_ms = -1}, config, 0},
+            {"negative client pending", {.client_disconnect_pending_ms = -1}, config, 0},
+            {"negative Unknown pending",
+             {.stream_unknown_pending_ms = -1, .stream_unknown_notice = true},
+             config,
+             0},
+            {"Unknown pending without notice", {.stream_unknown_pending_ms = 1}, config, 0}};
+}
+
+TEST(PausePolicyLanesAcceptance, HeaderStreamRefusalsHoldForEveryStatus) {
+    auto cases = shape_cases();
+    cases.push_back({"negative offline delay", {}, delays(-1, 30'000), 0});
+    cases.push_back({"negative Unknown timeout", {}, delays(30'000, 30'000, -1), 0});
+    cases.push_back(
+        {"offline pending at its delay", {.stream_offline_pending_ms = 30'000}, defaults, 0});
+    cases.push_back({"Unknown pending at its timeout",
+                     {.stream_unknown_pending_ms = 30'000, .stream_unknown_notice = true},
+                     delays(30'000, 30'000, 30'000),
+                     0});
+    cases.push_back({"Unknown pending with the timeout disabled",
+                     {.stream_unknown_pending_ms = 1, .stream_unknown_notice = true},
+                     defaults,
+                     0});
+    cases.push_back({"negative elapsed", {}, defaults, -1});
+    for (const auto &refusal : cases)
+        for (const auto status :
+             {StreamStatus::Online, StreamStatus::Offline, StreamStatus::Unknown}) {
+            SCOPED_TRACE(testing::Message()
+                         << refusal.name << " with StreamStatus::" << name_of(status));
+            EXPECT_THROW((void)observe_stream_signal(refusal.state, refusal.config,
+                                                     {refusal.elapsed, status}),
+                         std::invalid_argument);
+        }
+}
+
+TEST(PausePolicyLanesAcceptance, HeaderClientRefusalsHoldForEveryConnectivity) {
+    auto cases = shape_cases();
+    cases.push_back({"negative client delay", {}, delays(30'000, -1), 0});
+    cases.push_back(
+        {"client pending at its delay", {.client_disconnect_pending_ms = 30'000}, defaults, 0});
+    cases.push_back({"negative elapsed", {}, defaults, -1});
+    for (const auto &refusal : cases)
+        for (const auto connectivity :
+             {ClientConnectivity::Connected, ClientConnectivity::Disconnected,
+              ClientConnectivity::Unknown}) {
+            SCOPED_TRACE(testing::Message()
+                         << refusal.name << " with ClientConnectivity::" << name_of(connectivity));
+            EXPECT_THROW((void)observe_client_signal(refusal.state, refusal.config,
+                                                     {refusal.elapsed, connectivity}),
+                         std::invalid_argument);
+        }
 }
 } // namespace
