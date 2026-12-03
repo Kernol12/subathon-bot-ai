@@ -528,6 +528,8 @@ struct ChainCases {
     void c1026ztPendingEventChainHeldByGroupOwnerIsListed();
     void c1026zuCapacityHeldChainIsNotAGroupHold();
     void c1026zvMarkerHoldPrecedesGroupOwnerRead();
+    void c1026zwStopHoldPrecedesGroupOwnerTerminalityRead();
+    void c1026zxStoppedChainResumesWithoutGroupOwnerRead();
     void c1026zhResumeNamesTheHeldItem();
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
@@ -927,6 +929,12 @@ class RulesChainRecovery : public QObject, GuardedCases {
     }
     void c1026zvMarkerHoldPrecedesGroupOwnerRead() {
         guard(&ChainCases::c1026zvMarkerHoldPrecedesGroupOwnerRead);
+    }
+    void c1026zwStopHoldPrecedesGroupOwnerTerminalityRead() {
+        guard(&ChainCases::c1026zwStopHoldPrecedesGroupOwnerTerminalityRead);
+    }
+    void c1026zxStoppedChainResumesWithoutGroupOwnerRead() {
+        guard(&ChainCases::c1026zxStoppedChainResumesWithoutGroupOwnerRead);
     }
     void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
     void c1026ziUnavailableHoldIsReleasedWithItsCause() {
@@ -2378,6 +2386,80 @@ void ChainCases::c1026zvMarkerHoldPrecedesGroupOwnerRead() {
     QVERIFY(ended != audits.end());
     QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::restore_marker});
     QVERIFY(s.milestones.fail_staged_sql); // staged() was not read
+}
+// V1026b2-17 (round 8, the owner's; §4 held chains, §6 step 3, [80], [84], 1026.30, 1026.33): the
+// stop is classified before any port read, also on a chain whose events all passed. R's first
+// unit committed and staged O1-R; O1-R is released, and its release unit rolls back twice
+// (I1026-RB), so R's automatic attempts stop with the cause writer_rollback. Every event of R has
+// its pass and no attempt is open, so only the group owner could still decide terminality, and
+// the next staged() read would fail with a SQL error. review() still answers and lists R as
+// automatic_attempts_stopped, ending R commits and records that reason in its decision audit,
+// and staged() was not read (the one-shot failure is still armed).
+namespace {
+// R stopped on its group release, with every event passed (c1026zw, c1026zx).
+void stop_on_release(Scenario &s) {
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    require(s.step().outcome == TurnOutcome::committed, "R's first unit stages O1-R");
+    s.group("O1-R", GroupState::released);
+    for (int i = 0; i < 2; ++i) {
+        require(s.fail_next_unit() == ChainRefusal::none, "Arm the unit failure");
+        const auto turn = s.step();
+        require(turn.outcome == TurnOutcome::rolled_back &&
+                    turn.purpose == UnitPurpose::released_occurrences,
+                "O1-R's release unit rolls back");
+    }
+}
+} // namespace
+void ChainCases::c1026zwStopHoldPrecedesGroupOwnerTerminalityRead() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    stop_on_release(s);
+    s.milestones.fail_staged_sql = true; // the next staged() read fails with a SQL error
+    const auto listing = s.host->review();
+    QVERIFY(listing.has_value());
+    const auto *r = held_chain(*listing, s.key("R"));
+    QVERIFY(r != nullptr);
+    QVERIFY(r->reason == HoldReason::automatic_attempts_stopped);
+    QVERIFY(r->cause == StopCause::writer_rollback);
+    QVERIFY(r->pending_events.empty());
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::automatic_attempts_stopped});
+    QVERIFY(s.milestones.fail_staged_sql); // staged() was not read
+}
+// V1026b2-17, Resume (round 8 precedence audit; [80], [83], 1026.33): Resume classifies the item
+// as review() lists it now, so the same stop is released without reading the group owner. As
+// c1026zw, R is stopped on its group release with every event passed; its item is taken from
+// review() before the failure is armed. Resuming it commits, the decision audit keeps the cause
+// writer_rollback, and staged() was not read. With the owner answering again, exactly one further
+// automatic attempt runs: O1-R's release commits and R is terminal.
+void ChainCases::c1026zxStoppedChainResumesWithoutGroupOwnerRead() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    stop_on_release(s);
+    const auto held = s.review();
+    const auto *item = held_chain(held, s.key("R"));
+    QVERIFY(item && item->reason == HoldReason::automatic_attempts_stopped);
+    s.milestones.fail_staged_sql = true; // the next staged() read fails with a SQL error
+    CHAIN_OK(s.host->resume(*item, operator_decision));
+    const auto audits = s.audits();
+    QVERIFY(std::ranges::any_of(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref && a.cause == StopCause::writer_rollback;
+    }));
+    QVERIFY(s.milestones.fail_staged_sql); // staged() was not read
+    s.milestones.fail_staged_sql = false;
+    const auto release = s.step();
+    QVERIFY(release.outcome == TurnOutcome::committed &&
+            release.purpose == UnitPurpose::released_occurrences);
+    QVERIFY(s.rows("R").terminal);
 }
 // [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
 // both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
