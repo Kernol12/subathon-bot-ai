@@ -1622,4 +1622,53 @@ TEST(DowntimeRecoveryKeyedRecords, I7ResolveCombinedBudgetWithRefusedAccess) {
     over.access = RecoveryReviewAccessRefusal::Denied;
     refuses_resolve(over, Want::InputLimit);
 }
+
+// V1133I-8: a granted correction_access is charged tag 1 plus its optional permission,
+// tag 1 + "perm" 4 (base charge(access) l.168-171): 6 more than I6, so epoch_ref 4,088
+// fits exactly. The command carries no correction, so the legacy correction block is
+// skipped (base l.743) and the exact fit resolves; 4,089 is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I8ResolveCombinedBudgetWithCorrectionAccess) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        auto c = resolve_budget_context(over ? 4'089 : 4'088, "record7");
+        c.auth().authorization.correction_access =
+            TimerEditorialAccess{TimerEditorialAccessState::allowed, "perm"};
+        if (over)
+            refuses_resolve(c, Want::InputLimit);
+        else
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
+    }
+}
+
+// Charge table: the other branches of the snapshot and command charges (base l.141-159).
+// Against I6: maximum_remaining 1 -> 9 (+8); snapshot hard end 1 -> 9 (+8, l.84); three
+// snapshot pendings 1 -> 9 (+24, l.89-91); decision UTC absent 9 -> 1 (-8, l.96); in the
+// command and its echo each, choice absent 2 -> 1 and reason absent 1 + 8 -> 1 (-9), and a
+// correction of 10 with a refund policy or 9 without (l.156-158). So +34 (epoch_ref 4,060)
+// or +32 (4,062). With a hard end and no decision UTC the exact fit is DeadlineUnknown
+// (base l.715-721, before the choice); one more epoch_ref byte is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I9ResolveCombinedBudgetWithOtherBranches) {
+    for (const auto &[correction, epoch] :
+         {std::pair{TimerSignedDelta{-1'000, RefundDeficitPolicy::StopAtZero}, 4'060},
+          std::pair{TimerSignedDelta{1'000, nullopt}, 4'062}})
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << epoch << (over ? ", one byte over" : ""));
+            auto c =
+                resolve_budget_context(static_cast<std::size_t>(epoch + (over ? 1 : 0)), "record7");
+            auto &values = c.snapshot.review.current.values;
+            values.maximum_remaining_ms = 1'000'000;
+            values.config.hard_end_utc_ms = t0 + 1'000'000;
+            c.snapshot.review.pause = {.reasons = {PauseReason::RecoveryReview},
+                                       .stream_offline_pending_ms = 1,
+                                       .client_disconnect_pending_ms = 1,
+                                       .stream_unknown_pending_ms = 1,
+                                       .stream_unknown_notice = true};
+            c.snapshot.review.observed_at.utc.reset();
+            c.command.command.choice.reset();
+            c.command.command.reason.reset();
+            c.command.command.correction = correction;
+            c.echo();
+            refuses_resolve(c, over ? Want::InputLimit : Want::DeadlineUnknown);
+        }
+}
 } // namespace

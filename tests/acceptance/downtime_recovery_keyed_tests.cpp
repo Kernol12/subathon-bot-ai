@@ -579,4 +579,54 @@ TEST(DowntimeRecoveryKeyed, I4DeclaredCoreReasonRefusedWithLegacyFact) {
         refuses_preview(f.input(), Want::InvalidInput);
     }
 }
+
+// Charge table: the original input's branches not in fixture F (base charge l.83-139).
+// F with 2,035 budget rows is 8,388,431 and the keyed fields 23 + |epoch_ref|.
+// I10, against that: input hard end 1 -> 9 (+8, l.84); three input pendings 1 -> 9 (+24,
+// l.89-91); one zone transition (+12, l.127); one delivered ID (+9, l.133); one retained
+// stop 1 -> 9 (+8, l.137). +61, so epoch_ref 93 fits exactly; 94 is InputLimit.
+TEST(DowntimeRecoveryKeyed, I10PreviewBudgetWithPresentInputBranches) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        Fixture f;
+        add_budget_rows(f, 2'035);
+        f.config.hard_end_utc_ms = t0 + 1'000'000'000;
+        f.pause = {.stream_offline_pending_ms = 1,
+                   .client_disconnect_pending_ms = 1,
+                   .stream_unknown_pending_ms = 1,
+                   .stream_unknown_notice = true};
+        static const std::vector<ScheduleZoneTransition> one{{t0 - 5 * day, 0}};
+        f.zone.transitions = one;
+        f.delivered[0] = {key(2'000 - day)};
+        f.retained[0].stopped_at = at(-day + 500);
+        f.delivery.retained_delivery_keys = 2'036;
+        f.delivery.epoch_ref.assign(over ? 94 : 93, 'e');
+        const auto result = preview_keyed_downtime_recovery(f.input());
+        if (over)
+            expect_refused<RecoveryKeyedPreviewRefusal>(result, Want::InputLimit);
+        else
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
+    }
+}
+
+// I11: no schedule (-26, l.131-132), no zone 21 -> 1 (-20, l.124-126), gap unavailable
+// "gap" 3 + 16 -> 1 (-18, l.109-114): 8,388,367, so epoch_ref 218 fits; 219 is over.
+TEST(DowntimeRecoveryKeyed, I11PreviewBudgetWithoutZoneOrGap) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        Fixture f;
+        f.schedules.clear();
+        f.delivered.clear();
+        f.gap = false;
+        add_budget_rows(f, 2'035);
+        f.delivery.epoch_ref.assign(over ? 219 : 218, 'e');
+        auto input = f.input();
+        coverage(input).zone.reset();
+        const auto result = preview_keyed_downtime_recovery(input);
+        if (over)
+            expect_refused<RecoveryKeyedPreviewRefusal>(result, Want::InputLimit);
+        else
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
+    }
+}
 } // namespace
