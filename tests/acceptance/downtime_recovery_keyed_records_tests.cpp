@@ -896,6 +896,13 @@ std::vector<Policy> policies_for(Base base) {
     const bool hold = base == Base::K08Hold || base == Base::PendingHold || base == Base::K02Hold;
     return hold ? std::vector{Policy::Review} : policies;
 }
+// V1133T2d-3: K03 and GapUnknown also hold a Review hold under configured CountElapsed
+// (the Count fallback), with Freeze admitted; their resolves run under both policies.
+std::vector<Policy> resolve_policies_for(Base base) {
+    if (base == Base::K03 || base == Base::GapUnknown)
+        return {Policy::Review, Policy::CountElapsed};
+    return {Policy::Review};
+}
 std::vector<Choice> choices_for(Base base) {
     if (base == Base::GapUnknown || base == Base::K03)
         return {Choice::Freeze};
@@ -1009,6 +1016,26 @@ void extra_proposal_leaves(std::vector<Leaf> &leaves) {
                               at(p).pause.reasons.insert(to);
                           },
                           true});
+    // V1133T2d-1: each reason's membership flipped alone (removed if carried, else added),
+    // in each proposal, so a comparator that skips any one membership fails.
+    for (const auto &[name, at, base] : std::vector<std::tuple<std::string, At, Base>>{
+             {"preview.preview.freeze", freeze_of, Base::K02},
+             {"preview.preview.count_elapsed", count_of, Base::K02},
+             {"preview.preview.review_hold", hold_of, Base::K02Hold}})
+        for (const auto &[reason, label] :
+             {std::pair{PauseReason::Manual, "Manual"},
+              std::pair{PauseReason::Schedule, "Schedule"},
+              std::pair{PauseReason::StreamOffline, "StreamOffline"},
+              std::pair{PauseReason::DesignatedClientDisconnected, "DesignatedClientDisconnected"},
+              std::pair{PauseReason::RecoveryReview, "RecoveryReview"},
+              std::pair{PauseReason::StreamStatusUnknown, "StreamStatusUnknown"}})
+            leaves.push_back({name + ".pause.reasons membership flip: " + label, base,
+                              [at, reason](auto &p) {
+                                  auto &reasons = at(p).pause.reasons;
+                                  if (!reasons.erase(reason))
+                                      reasons.insert(reason);
+                              },
+                              true});
     // R1133T2d-2: order of transitions and of Count's progression slices.
     for (const auto &[name, at, base] : std::vector<std::tuple<std::string, At, Base>>{
              {"preview.preview.freeze.transitions (order)", freeze_of, Base::K08},
@@ -1186,12 +1213,14 @@ TEST(DowntimeRecoveryKeyedRecords, T2dBasesReplayUnchanged) {
             EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replay(c)));
             EXPECT_TRUE(std::holds_alternative<RecoveryReviewWait>(wait_on(c)));
         }
-        for (const auto choice : choices_for(base)) {
-            SCOPED_TRACE(testing::Message() << "base " << static_cast<int>(base) << ", choice "
-                                            << static_cast<int>(choice));
-            auto c = base_context(base, Policy::Review, choice);
-            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
-        }
+        for (const auto policy : resolve_policies_for(base))
+            for (const auto choice : choices_for(base)) {
+                SCOPED_TRACE(testing::Message() << "base " << static_cast<int>(base) << ", policy "
+                                                << static_cast<int>(policy) << ", choice "
+                                                << static_cast<int>(choice));
+                auto c = base_context(base, policy, choice);
+                EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
+            }
     }
 }
 
@@ -1207,13 +1236,15 @@ TEST(DowntimeRecoveryKeyedRecords, T2dEveryRecordLeafIsCompared) {
         }
         if (!leaf.resolve)
             continue;
-        for (const auto choice : choices_for(leaf.base)) {
-            SCOPED_TRACE(testing::Message()
-                         << leaf.path << ", choice " << static_cast<int>(choice));
-            auto c = base_context(leaf.base, Policy::Review, choice);
-            leaf.edit(c.record.preview);
-            refuses_resolve(c, Want::RecordMismatch);
-        }
+        for (const auto policy : resolve_policies_for(leaf.base))
+            for (const auto choice : choices_for(leaf.base)) {
+                SCOPED_TRACE(testing::Message()
+                             << leaf.path << ", policy " << static_cast<int>(policy) << ", choice "
+                             << static_cast<int>(choice));
+                auto c = base_context(leaf.base, policy, choice);
+                leaf.edit(c.record.preview);
+                refuses_resolve(c, Want::RecordMismatch);
+            }
     }
 }
 
@@ -1233,6 +1264,19 @@ TEST(DowntimeRecoveryKeyedRecords, T2dUnavailabilityComparedUnderCountChoice) {
         SCOPED_TRACE(name);
         auto c = base_context(Base::K03, Policy::Review, Choice::CountElapsed);
         edit(std::get<RecoveryKeyedUnavailability>(c.record.preview.keyed));
+        refuses_resolve(c, Want::RecordMismatch);
+    }
+}
+
+// V1133T2d-2: the admitted-choice value through resolve, keeping the command admissible.
+// K08 under Review: [Freeze, CountElapsed] -> [CountElapsed, CountElapsed] with a
+// CountElapsed command, and -> [Freeze, Freeze] with a Freeze command.
+TEST(DowntimeRecoveryKeyedRecords, T2dAdmittedChoiceValueThroughResolve) {
+    for (const auto choice : {Choice::Freeze, Choice::CountElapsed}) {
+        SCOPED_TRACE(static_cast<int>(choice));
+        auto c = base_context(Base::K08, Policy::Review, choice);
+        auto &admitted = c.record.preview.admitted_choices;
+        admitted.at(choice == Choice::Freeze ? 1 : 0) = choice;
         refuses_resolve(c, Want::RecordMismatch);
     }
 }
