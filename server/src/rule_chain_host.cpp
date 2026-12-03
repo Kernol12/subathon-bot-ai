@@ -1861,8 +1861,8 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
         return HeldItem{key, std::nullopt, HoldReason::history_unavailable, {}, {},
                         {},  std::nullopt, ChainRefusal::unavailable};
     const auto &stored = *read;
-    const bool stopped = memory_stop(st, key);
-    if (terminal_unless_stopped(st, s, stored, stopped))
+    const bool chain_stopped = memory_stop(st, key);
+    if (terminal_unless_stopped(st, s, stored, chain_stopped))
         return std::nullopt;
     if (stored.root) {
         // [81] (R1026b2-2): classified as load() does. A chain open in the host is checked for
@@ -1909,7 +1909,7 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
                         ChainRefusal::none};
     const auto open = st.chains.find(key.root);
     const OpenChain *oc = open == st.chains.end() ? nullptr : &open->second;
-    if (stopped)
+    if (chain_stopped)
         return HeldItem{key,
                         std::nullopt,
                         HoldReason::automatic_attempts_stopped,
