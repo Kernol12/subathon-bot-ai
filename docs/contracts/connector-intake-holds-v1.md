@@ -2,8 +2,8 @@
 
 Task: API-882 ([#882](https://github.com/Kernol12/subathon-bot-ai/issues/882)). Tier A (writer and storage).
 Authority: [specification v0.45](../specification.md) §§3.2–3.5, 14, 18; advisor 369.3, 369.6, 369.25 (#369),
-882.1–882.12 and owner item I (#882); [receipt intake revision 1](receipt-intake-v1.md); [exact decimal](exact-decimal-v1.md).
-Status: contract stage; fixes R882C-1 to -41 (R882C-37: lane half only, the cut half awaits owner item I2), Codex V882C-1 to -11, order lists (882.4–882.9) in the [order file](connector-intake-holds-v1-order.md). Planned; nothing authored or verified.
+882.1–882.14 and owner items I and I2 (#882); [receipt intake revision 1](receipt-intake-v1.md); [exact decimal](exact-decimal-v1.md).
+Status: contract stage; fixes R882C-1 to -41 (R882C-37 under owner item I2: A), Codex V882C-1 to -11, order lists (882.4–882.9) in the [order file](connector-intake-holds-v1-order.md). Planned; nothing authored or verified.
 
 ## 1. Boundary
 
@@ -73,7 +73,7 @@ same-receipt retry/conflict behavior applies").
 a created receipt that is not audit-only or an overflow hold (882.1 Q2). Support is told from confirmation by `kind` at write time, never from
 `subathon_receipts` (no kind there). Audit-only support (`ManagedInput::admission == audit_only`, on every route, including the
 proof-guard demotion at `connector_intake_live.cpp:446–461`) skips H3 entirely: no registry probe, registry row or reason-0 hold row
-(owner item I, R882C-36 (b)); its reference neither holds a later receipt nor is held (R17, R18).
+(owner item I, R882C-36 (b)); its reference neither holds a later receipt nor is held (PR examples E17, E18).
 
 - A created support receipt with a reference, unless audit-only, probes the registry by primary key (≤1 row): no row → insert the key row
   naming it; a row → insert the reason-0 hold row, registry unchanged. Probe, insert and receipt commit in one writer transaction; on a hold, `review = pending`
@@ -102,7 +102,10 @@ list A of the [order file](connector-intake-holds-v1-order.md). No refusal write
 3. Within the exact-decimal-v1 l.61–63 limits (512 bytes, 256 digits, exponent 256), or `invalid_argument` from a token of 512 bytes or fewer,
    there is no overflow. An `Item` continues on the ordinary path unchanged; an `AmountOverflow` is `invalid_input`.
 4. Only creation-eligible individual support and an `AmountOverflow` on a primary, non-aggregate lane get here; order list A.4 routes
-   confirmation, aggregate, non-primary items as shipped (H2) and refuses an `AmountOverflow` on any other lane with no write.
+   confirmation, aggregate, non-primary items as shipped (H2) and refuses an `AmountOverflow` on any other lane with no write
+   (`connector_intake_live.cpp:997–999`). *Exception (owner item I2: A, 882.14):* an `AmountOverflow` gets no cut check (it lacks the
+   inputs of `qualify_live_item`, and no provider field is added), so on a primary lane it is held for review (H5) even before the cut,
+   never credited automatically; resolving it is #1132 (§1 (a)).
 5. A receipt already exists for the identity (receipts' unique identity index, ≤1 row). Under the receipt's own intake key, order list A.2b
    applies: a byte-identical input replays its original outcome (P9), any other `Item` is `conflict` with no attempt or write (P10), as today
    (`connector_intake_live.cpp:430–445`). Under another key an `Item` takes the ordinary receipt path (a re-delivery there replays, O15c): a
@@ -238,8 +241,7 @@ reader appends the exact new head, never a range (`sqlite_successor_readers.hpp:
 
 Synthetic. O = `("synthetic", "acct-1")`, O′ = `("synthetic", "acct-2")`, ns = `synthetic.transaction`; A–F, B, H, P, X: distinct receipt
 identities in O, each first received under its own key (kA, kB, …); G: an overflow identity; individual support on a primary, non-aggregate
-live lane unless stated. "Credit 0": no
-application operation, applied effect or job row (a review-pending contribution may retain its initial plan, H3); "hold r":
+live lane unless stated. "Credit 0": no application operation, applied effect or job row (a review-pending contribution may retain its initial plan, H3); "hold r":
 `IntakeResult::hold`; "own key"/"new key": the identity's first/another admissible key. O1–O8, C1–C4 tokens are grammatical (exact-decimal-v1
 l.46). Results are intake statuses unless named attempts.
 
@@ -247,24 +249,16 @@ l.46). Results are intake statuses unless named attempts.
 | --- | --- | --- | --- | --- |
 | R1 | empty | A, ref (ns,"tx-1") | receipt `committed`, then the ordinary chain and its final status; registry row → A; no hold row | l.131–134 |
 | R2 | R1 | B, ref (ns,"tx-1") | `held`, hold r repeated; B has its own receipt ID and CID, review pending, initial plan retained; credit 0; A unchanged | 369.3, H3 |
-| R3 | R1 | as R2, other reported provider label | same as R2 | 369.3 |
 | R4 | R2 | B again under its own key, identical facts, new arrival | `exact_replay`, hold r repeated; retained attempt returned, no new attempt (`connector_intake_live.cpp:430–445`) | H6, H9 |
 | R4b | R2 | B's identity and facts under a new key | `retry` attempt added; `exact_replay`, hold r repeated; still one hold row | H2, H9, receipt-intake-v1 |
 | R5 | R1 | A again, identical facts: own key; new key | own key: `exact_replay`, no new attempt; new key: `retry` attempt, `exact_replay`; no hold | H2 |
 | R6 | R1 | A with ref (ns,"tx-2"): own key; new key | own key: `conflict`, no attempt; new key: `conflict` attempt, settles observed only, `conflict`; no hold; registry unchanged | H2, `:504–516` |
 | R7 | R1 | C in O′, ref (ns,"tx-1") | not held; registers its own key | 369.3, l.117 |
-| R8 | R1 | D ref (ns′,"tx-1"); E ref (ns,"TX-1") | neither held | H1 |
 | R9 | R1 | F, no ref | not held; no registry row | H1 |
-| R10 | R1, catch-up `automatic` | as R2 | as R2; review pending, nothing dispatched | l.508 |
-| R11 | R2 | a third support receipt, ref (ns,"tx-1") | held, like R2 | H3 |
-| R12 | R1 | history-page support item in a member slot (creation-eligible), ref (ns,"tx-1") | held, like R2 | l.510 |
 | R13 | R1 | confirmation X, ref (ns,"tx-1") | not held; existing confirmation path; registry unchanged | 882.1 Q1, l.129 |
-| R13b | empty | confirmation X with verified activity V, ref (ns,"tx-1"), then support A same ref | X → `pending_original` (`connector_intake_live.cpp:555–556`), no registry row; A → not held, registry → A | 882.1 Q1, l.129 |
 | R14 | R1 | R2 with a `before_commit` veto | no receipt, hold or registry change; a retry gives R2 | l.131–137 |
 | R15 | R2 | authorized reviewer accepts B through `ContributionReview` | preview shows `review_pending`; ordinary accept outcome against B's retained plan | H3, H9, l.216–225 |
 | R16 | A carries verified activity V | B, same ref, same activity V | `held`, hold r repeated; B links under the activity rule, no new CID; credit 0 | H3, `contribution_evidence.hpp:96` |
-| R17 | empty | audit-only support S (no verified activity, empty disjointness proof: `classify :194–195`), amount `4.2`, ref (ns,"tx-7"); then support A, ref (ns,"tx-7"), as R1 | S → audit-only receipt, `held` without hold r (`connector_intake_live.cpp:504–515`); no registry or hold row; A → as R1: not held, registry → A | H3, R882C-36 (b) |
-| R18 | R1 | audit-only support S as in R17, ref (ns,"tx-1") | S → audit-only receipt, `held` without hold r; no hold row; registry → A unchanged | H3, H9, R882C-36 (b) |
 | P1 | A received under key K | `AmountOverflow` G (other identity) under K | `conflict`; no write; `Inspect{K}` returns A's entry result | H6 |
 | P2 | O1 (G under key K) | `Item` A (other identity) under K | `conflict`; no receipt, no write; `Inspect{K}` → `held`, hold r overflow | H6, H9 |
 | P3 | P2's G held under K | fresh `recovery::admit` of identity A (`missing`) under K | `conflict`; no receipt, entry or write | H6 |
@@ -286,21 +280,10 @@ l.46). Results are intake statuses unless named attempts.
 | O6 | O1 (G under key K) | live `Item` with G's identity, amount `4.2`, under free key J | `conflict`, not through the cut (`baseline_only`); no receipt, credit or hold change | H6, order list A.3 |
 | O7 | O1 | H, amount `4.2`, ref (ns,"tx-9") | held, hold r repeated | 882.1 Q2, H3 |
 | O8 | empty | 262144-byte token (`1` + 262143 zeros) | held; head 512 bytes | H7 |
-| O9 | empty | `Item`, amount `1.2.3` (5 bytes) | no overflow; ordinary path unchanged from today; no hold row | H4 steps 2–3 |
 | O9b | empty | `AmountOverflow`, and an `Item`, each with 600-byte token `1.2.3` + 595 zeros | each `invalid_input`; no row, no receipt | H4 step 2, exact-decimal-v1 l.46 |
 | O10 | empty | parseable amount, rate missing | no hold; contribution `missing_rate` | l.319, H8 |
 | O11 | empty | O1 with a `before_commit` veto | no row; a retry gives O1 | H5 |
 | O12 | empty | G's identity outside the selection's scope; G with no lane at the head's policy revision | `wrong_scope`; `stale`; no write | order list A.1 |
-| O13 | empty | G under key k1, then G's identity under key k2 | k2 → `conflict`; no write | H6 |
-| O14a | primary or aggregate lane, cut C | confirmation `Item` before C, token T | `baseline_only` (unknown relation: `unproved`; no qualifier: `stale`); nothing written | order list A.4, `connector_intake_live.cpp:1026–1028` (`:1009–1011`) |
-| O14b | activity V verified | confirmation `Item` with V, evidence `confirmed`, token T, after the cut or on a non-primary lane (live or history) | `linked` if V's original exists, else `pending_original`; receipt, attempt, entry (`committed`), AIC1 capture, contribution observation, disposition `evidence_committed`; if linked, the original's `payment_evidence` becomes confirmed; no registry row (H2), plan or application | `classify :181–182`; `connector_intake_live.cpp:543`, `:545`, `:550–551`, `:555–556`, `:778–779`; `contribution_evidence.cpp:63`, `:65–70`, `:76` |
-| O14c | empty | confirmation `Item` without activity, token T, after the cut or on a non-primary lane | `held` without hold r; receipt, attempt, entry, capture, disposition `observed_only`; no registry row (H2) | `classify :182`; `connector_intake_live.cpp:504–515` |
-| O14d | aggregate lane, after its cut | aggregate `Item` (`award_class "aggregate"`, metric and money), token T, ref (ns,"tx-8") | `baseline_only` with no earlier total, `unproved` with one; writes as O14c, `prior_total` only reads (`:481–482`); `aggregate_delta` empty (`parse_decimal` throws `std::length_error`, caught at `:709`); no registry or hold row (H3, audit-only) | `classify :183`; `connector_intake_live.cpp:686–711`, `:766–771` |
-| O14e | live non-aggregate lane | aggregate `Item`, token T | `held` without hold r; nothing written | `connector_intake_live.cpp:997–999` |
-| O14f | history page | aggregate `Item`, token T, ref (ns,"tx-8") | `held` without hold r; writes as O14c; no registry or hold row (H3, audit-only) | `classify :183` (`aggregate=false`, `connector_intake_history.cpp:593`); `connector_intake_live.cpp:504–515` |
-| O14g | live non-primary, non-aggregate lane | individual support `Item`, token T, ref (ns,"tx-8") | `held` without hold r; writes as O14c; no registry or hold row (H3, audit-only); the cut is skipped (`:1008`) | `classify :183`; `connector_intake_live.cpp:504–515` |
-| O14h | primary lane, cut C | `Item` with a non-individual award class other than `"aggregate"`, token T, ref (ns,"tx-8"): before C; after C | before C: as O14a; after C: `held` without hold r, writes as O14c, no registry or hold row (H3, audit-only) | `connector_intake_live.cpp:1026–1027`; `classify :183`; `:504–515` |
-| O14i | aggregate lane; primary lane | non-individual award class other than `"aggregate"` on the aggregate lane; `"aggregate"` on the primary lane; token T | `held` without hold r; nothing written | `connector_intake_live.cpp:997–999` |
 | O15 | A received under kA | `Item` with A's identity, 600-byte overflowing amount: new key kZ; own key kA | kZ: `conflict` attempt with the complete observation, settles observed only; kA: `conflict`, no attempt; no hold row | H4 step 5, receipt-intake-v1 l.138 |
 | O15b | A received | `AmountOverflow` with A's identity | `conflict`; no write | H4 step 5 |
 | O15c | O15's kZ attempt retained | the identical `Item` re-delivered under kZ | `exact_replay` with the retained attempt; no new attempt, hold or registry change (`connector_intake_live.cpp:430–445`) | order list A.2b |
@@ -312,12 +295,4 @@ l.46). Results are intake statuses unless named attempts.
 | C4 | empty | 512-byte token `1` + 511 zeros (512 digits over the 256 limit); 513-byte token `1` + 512 zeros | both held; head = all 512 bytes, then the first 512 of 513 with length 513 | H5 |
 | U2 | upgraded store (U1, §4) with pre-upgrade support receipt P, ref (ns,"tx-5") | new support A, ref (ns,"tx-5"); then support B, same ref | A not held, registry → A; B held | H10, 882.2 point 1 |
 
-O14a–O14i (882.10, R882C-40) start from an empty store at a free key whose identity no overflow holds, with the authority, fence, lane and
-profile gates passing. Token T is the valid overflowing `1` + 599 zeros (600 bytes); §2's `capture` returns the arrival without valuing it. No
-row applies an effect: audit-only rows stop at `connector_intake_live.cpp:504–516`; `linked` and `pending_original` never reach `capture_unit`
-(`:774–777`); `observe` creates no effects (`contribution_evidence.hpp:113`); `aggregate_delta` is set only by a successful `increase`. No row
-truncates: T is stored whole (receipt bytes, AIC1 text, item encoding) and `parse_decimal` refuses whole. *Size proviso:* if T makes the AIC1
-capture exceed 16384 bytes or `normalized` exceed 32768 bytes, every receipt-writing row instead ends `limit_exceeded`
-(`sqlite_connector_intake_receipt.cpp:578–581`, reported at `connector_intake_live.cpp:208–209`) with no write. *O14b note:* a linked
-confirmation promotes the original's evidence, which can later let the original's own chain credit the original's valid amount; T is never
-read, as for any confirmation today (l.129). If the owner reads evidence promotion as an effect under l.150, O14b changes.
+Edge-case example rows R3, R8, R10–R12, R13b, R17, R18, O9, O13 and O14a–O14i, with the O14 note, are in the PR's examples table as E3, E8, E10–E12, E13b, E17, E18, E9, E13 and E14a–E14i (882.13).

@@ -58,9 +58,12 @@ probes, identity probe, cut and lane routing for a free key, then H4.
    shipped; and, for a creation-eligible item, `effective_conditions` (`:463–468`, `stale` or `unavailable`, no write).
    None of these gets a hold row, a registry key or a cap slot (spec l.150: only input that would have effects is held;
    L1–L3, L14; audit-only support skips H3, R882C-36 (b)). Only creation-eligible individual support continues.
-   An `AmountOverflow` (R882C-37 (a), lane half): a non-primary lane or an aggregate lane (aggregate-grant mismatch) →
-   `held` without `hold`, no write, as `:997–999` (L11–L12); only a primary, non-aggregate lane continues.
-   `// owner item I2 pending`
+   An `AmountOverflow` (R882C-37 (a); owner item I2: A, 882.14): a non-primary lane or an aggregate lane
+   (aggregate-grant mismatch) is refused, `held` without `hold`, no write, as `connector_intake_live.cpp:997–999`
+   (L11–L12). A primary, non-aggregate lane continues with no cut check, a recorded exception: an `AmountOverflow`
+   carries no position, facts, evidence or normalized bytes for `qualify_live_item` (`:1009–1031`) and gains no provider
+   field, so it reaches step 5 whatever its relation to the cut and is held for review (H5), never credited
+   automatically (L15–L16).
 5. H4 steps 1–4: raw amount bound (`limit_exceeded`), grammar over 512 bytes (`invalid_input`), overflow or not. A
    non-overflowing `Item` leaves this list for list B; an `AmountOverflow` that does not overflow is `invalid_input`.
 6. H4 step 5: a receipt for the identity under another key (an `Item` takes the ordinary conflict attempt; an
@@ -135,3 +138,5 @@ Synthetic, as in main §6. "No hold" means no hold row, registry key or cap slot
 | L12 | aggregate live lane | `AmountOverflow` G (main O1's values), free key | `held` without `hold`; no hold row, registry key or cap slot | A.4 (R882C-37 (a)) |
 | L13 | main O1 (G held under K, primary lane); a policy revision makes that lane non-primary | G again under K, same values | `exact_replay`, `hold` overflow; one row | A.2a before A.4 |
 | L14 | live primary lane | individual support `Item`, no activity, non-empty disjointness proof, verdict `unproved`, valid 600-byte overflowing amount, ref (ns,"tx-7"), after the cut, free key | audit-only receipt (`held` without `hold`, `:458–460`, `:504–515`); no hold, no registry row | A.4 (R882C-39, R882C-36 (b)) |
+| L15 | primary, non-aggregate live lane, cut C; the profile's `qualify_live_item` answers `BeforeCut` for every input | `AmountOverflow` G (main O1's values), free key | `held`, `hold` overflow, as main O1; `qualify_live_item` is not called; no receipt; credit 0 | A.4 (I2: A, 882.14) |
+| L16 | primary, non-aggregate live lane; the profile has no `qualify_live_item` | `AmountOverflow` G (main O1's values), free key | `held`, `hold` overflow, as main O1, not `stale`; no receipt; credit 0 | A.4 (I2: A, 882.14) |
