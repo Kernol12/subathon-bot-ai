@@ -440,7 +440,9 @@ struct Engine : std::enable_shared_from_this<Engine> {
         std::lock_guard lock(mutex); // released before `state` is freed on a refusal
         if (!peer->live.load())
             return Failure::disconnected;
-        if (stopping() || snapshot.state == State::stopping)
+        // At or after the stop fence, read from the fence's own count (V1020I-3); a request
+        // not yet consumed refuses nothing, and the fence will latch this peer.
+        if (snapshot.stop_fences != 0)
             return Failure::stopping;
         if (peer->submitted || peer->ordered)
             return Failure::invalid_completion;
@@ -477,7 +479,7 @@ struct Engine : std::enable_shared_from_this<Engine> {
         bool latched = false;
         {
             std::lock_guard lock(mutex);
-            if (stopping())
+            if (snapshot.stop_fences != 0) // at or after the stop fence (V1020I-3)
                 f = Failure::stopping;
             else if (!o.open() || o.notified || o.cleaned)
                 f = Failure::disconnected;
@@ -602,7 +604,6 @@ struct Engine : std::enable_shared_from_this<Engine> {
     void service_wakes() {
         if (!wake_work.load())
             return;
-        const bool stop = stopping();
         bool armed = false;
         {
             std::lock_guard lock(mutex);
@@ -610,8 +611,9 @@ struct Engine : std::enable_shared_from_this<Engine> {
                 if (!slot || !slot->ordered->wake_at)
                     continue;
                 auto &o = *slot->ordered;
-                if (stop || !o.open() || o.notified || o.cleaned)
-                    cancel_wake(o); // a latch or stop cancels the wake (§1.6, §1.8)
+                // A latch cancels the wake (§1.6); the stop fence latches stop (§1.8).
+                if (!o.open() || o.notified || o.cleaned)
+                    cancel_wake(o);
                 else
                     armed = true;
             }
