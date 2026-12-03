@@ -1671,4 +1671,43 @@ TEST(DowntimeRecoveryKeyedRecords, I9ResolveCombinedBudgetWithOtherBranches) {
             refuses_resolve(c, over ? Want::InputLimit : Want::DeadlineUnknown);
         }
 }
+
+// Tariff table, stored site, unavailable outcome (header l.54-65): the K03 record (76, I3)
+// plus one Freeze transition (+10), three Freeze pendings 1 -> 9 (+24) and no frontier
+// 9 -> 1 (-8) is 102; one Freeze slice (16) and 1,864,122 trace entries (16,777,098) reach
+// exactly 16,777,216. One more Freeze reason (1 byte) is one over: InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I14StoredTariffTransitionPendingsNoFrontier) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        auto c = k03();
+        auto &p = c.record.preview;
+        p.preview.freeze.transitions.push_back(finished);
+        p.preview.freeze.pause.stream_offline_pending_ms = 1;
+        p.preview.freeze.pause.client_disconnect_pending_ms = 1;
+        p.preview.freeze.pause.stream_unknown_pending_ms = 1;
+        std::get<RecoveryKeyedUnavailability>(p.keyed).last_proved_frontier.reset();
+        p.preview.freeze.progression.assign(1, slice);
+        p.count_schedule_trace.assign(1'864'122, {at(2'000), entered});
+        if (over)
+            p.preview.freeze.pause.reasons.insert(PauseReason::Manual);
+        const auto want = over ? Want::InputLimit : Want::RecordMismatch;
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+    }
+}
+
+// Tariff table, stored site, stopped row: the K05R preview is 16,775,520 (R07); one
+// retained row with a stop charges its ref + 26 + 8, so a 1,662-byte ref reaches exactly
+// 16,777,216 and 1,663 is one over: InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I15StoredTariffStoppedRow) {
+    for (const std::size_t length : {1'662U, 1'663U}) {
+        SCOPED_TRACE(length);
+        auto c = context(Policy::Review, Choice::Freeze, k05(4'053), k05r_record);
+        rows(c).retained.push_back(
+            row(std::string(length, 'u'), key(-day), -day, 1'000 - day, at(-day)));
+        const auto want = length == 1'663U ? Want::InputLimit : Want::RecordMismatch;
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+    }
+}
 } // namespace

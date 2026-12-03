@@ -650,4 +650,52 @@ TEST(DowntimeRecoveryKeyed, I12DeliveredIdsReachEntryCeiling) {
             EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
     }
 }
+
+// Tariff table, production site (header l.54-65): K05 with a qualified gap, configured
+// Count, three input pendings and one retained stopped row "U" (stop = start, so no
+// merged window). Proposal bytes are the tariff of the legacy preview's own proposals
+// (an available preview equals it, header l.159-160): 19 + 1 per reason + notice 1 + each
+// pending 9 + 10 per transition + 16 per slice. Fixed 36: version 4, "D" 1, basis 4,
+// policy and deadline 2, gap and schedule tags 2, Count, hold and keyed tags 3, trace 2 x 9
+// (Count enters S at 1,000 and leaves at 2,000, then finishes at 7,500 before day 1's
+// window, as in K01), choices 2. Rows: "U" 1 + 34, then 4,054 x (4,096 + 26 + 16). The
+// epoch_ref fills the rest exactly; one byte more is ReconstructionLimit (l.190-193).
+TEST(DowntimeRecoveryKeyed, I13ProductionTariffWithCountPendingsAndStop) {
+    auto f = k05(4'053);
+    f.policy = Policy::CountElapsed;
+    f.gap = true;
+    f.pause = {.stream_offline_pending_ms = 1,
+               .client_disconnect_pending_ms = 1,
+               .stream_unknown_pending_ms = 1,
+               .stream_unknown_notice = true};
+    f.retained = {{"U", key(-day), window(-day, 1'000 - day), at(-day)}};
+    f.delivery.retained_delivery_keys = 1;
+    const auto legacy = legacy_of(f.input().original);
+    ASSERT_TRUE(legacy.count_elapsed);
+    EXPECT_EQ(legacy.count_elapsed->timer.lifecycle, TimerLifecycle::Finished);
+    const auto proposal = [](const RecoveryTimerProposal &p) {
+        return 19 + p.pause.reasons.size() + 1 + 3 * 9 + 10 * p.transitions.size() +
+               16 * p.progression.size();
+    };
+    const auto used = 36 + proposal(legacy.freeze) + proposal(*legacy.count_elapsed) + 35 +
+                      std::size_t{4'054} * 4'138;
+    const auto epoch = recovery_keyed_max_output_bytes - used;
+    ASSERT_GT(epoch, 0U);
+    ASSERT_LT(epoch, recovery_max_reference_bytes);
+    f.delivery.epoch_ref.assign(epoch, 'e');
+    EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
+    f.delivery.epoch_ref.assign(epoch + 1, 'e');
+    expect_unavailable(preview_of(f.input()), Keyed::ReconstructionLimit);
+}
+
+// Tariff table, production site: K05 itself (gap Unknown, no pendings) at an exact fit.
+// Oracle K05: fixed 43 with a 1-byte epoch_ref, rows and merged windows 4,054 x 4,138 =
+// 16,775,452; an epoch_ref of 1,722 bytes reaches 16,777,216, and 1,723 is one over.
+TEST(DowntimeRecoveryKeyed, I16ProductionTariffK05ExactFit) {
+    auto f = k05(4'053);
+    f.delivery.epoch_ref.assign(1'722, 'e');
+    EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
+    f.delivery.epoch_ref.assign(1'723, 'e');
+    expect_unavailable(preview_of(f.input()), Keyed::ReconstructionLimit);
+}
 } // namespace
