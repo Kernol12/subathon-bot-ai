@@ -518,8 +518,6 @@ TEST(DowntimeRecoveryKeyed, K15RetainedTieBreakOrder) {
         }
 }
 
-// r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
-// 2,000. The fence range is not shortened, and Count applies no later Schedule edge (l.161).
 // R1133T2a-17 (in T2c, advisor 1133.15): accept-exactly-at-limit controls for every policy
 // and declaration state: exactly 128 schedules (l.24, l.192); a key both delivered and
 // retained counted once (K13: 2 distinct keys, count 2); a count equal to the distinct keys
@@ -551,6 +549,8 @@ TEST(DowntimeRecoveryKeyed, K12K13K15AcceptExactlyAtLimitsEveryState) {
         }
 }
 
+// r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
+// 2,000. The fence range is not shortened, and Count applies no later Schedule edge (l.161).
 TEST(DowntimeRecoveryKeyed, K16NaturalFinishDoesNotShortenFence) {
     Fixture f;
     f.timer = main_at(1'000);
