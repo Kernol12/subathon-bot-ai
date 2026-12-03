@@ -29,6 +29,13 @@ void mark_refused(const host::Result<host::Admitted> &m, const char *where) {
                 std::get<host::Failure>(m) == host::Failure::invalid_completion,
             where);
 }
+// Every auth inspection field equal (A18 per-iteration delta, T600I-1).
+bool same_auth(const auth::testing::AuthInspection &a, const auth::testing::AuthInspection &b) {
+    return a.requests == b.requests && a.stage_records == b.stage_records && a.jobs == b.jobs &&
+           a.permit_acquisitions == b.permit_acquisitions &&
+           a.permit_releases == b.permit_releases && a.stage_copy_bytes == b.stage_copy_bytes &&
+           a.permit_held == b.permit_held;
+}
 } // namespace
 
 class Api013Tests final : public QObject {
@@ -93,6 +100,7 @@ class Api013Tests final : public QObject {
             AuthRig r([](host::Options &o) { o.ordered_close = host::CloseFrame{4500, "miss"}; });
             r.start_auth();
             const auto row_bound = clock::now() + std::chrono::seconds(120);
+            int admission_first = 0, mark_first = 0; // T600I-3: logged, never asserted
             for (int i = 0; i < 200; ++i) {
                 require(clock::now() < row_bound, "Row within 120 s");
                 auto p = r.peer();
@@ -100,6 +108,7 @@ class Api013Tests final : public QObject {
                     [&] { return success(r.transport->ingress->auth_peer(p), "IO auth token"); });
                 const auto h = r.handoff();
                 const auto before = r.instance->inspect();
+                const auto before_auth = r.inspect_auth();
                 std::atomic<bool> ready{false}, go{false};
                 std::optional<host::Result<host::Admitted>> marked;
                 std::thread helper([&] { // blocks in on_io; the IO task spins until go
@@ -126,12 +135,26 @@ class Api013Tests final : public QObject {
                     mark_refused(r.transport->on_io([&] {
                         return r.transport->ingress->mark_ordered(p, no_wake);
                     }),
-                                 "Mark lost: refused again, P stays unordered");
+                                 "Mark lost: refused again, permanently (RC10)");
+                    // T600I-2: an ordered peer owns a diagnostic reserve (api-host-lifecycle-v1-
+                    // corrections.md §1.2 l.55-57).
+                    require(r.instance->inspect().diagnostic_reserves ==
+                                before.diagnostic_reserves,
+                            "Mark lost: P stays unordered, no diagnostic reserve");
                     require(r.inspect_auth().requests == 1, "Admission won: Q holds its request");
                     std::get<auth::AuthRequestHandle>(begun).cancel();
+                    ++admission_first;
                 } else {
                     refused(begun, AuthFailure::ordered_peer, "Mark won: ordered_peer");
-                    r.nothing_reserved(before, "Mark won: no auth reservation");
+                    // T600I-1: deltas against this iteration's snapshot; the permit counters
+                    // are lifetime counters that earlier admitted iterations advanced.
+                    const auto a = r.inspect_auth();
+                    const auto hh = r.instance->inspect();
+                    require(same_auth(a, before_auth) && a.requests == 0 && !a.permit_held &&
+                                hh.associations == before.associations &&
+                                hh.response.capacity == before.response.capacity,
+                            "Mark won: no auth reservation in this iteration");
+                    ++mark_first;
                 }
                 r.disconnect(p);
                 r.wait(
@@ -142,6 +165,7 @@ class Api013Tests final : public QObject {
                     },
                     "Iteration cleanup ends Q and returns the reserve");
             }
+            qInfo("A18 outcomes: admission_first=%d mark_first=%d", admission_first, mark_first);
         });
     }
     // R600C-29 (RC10 l.204-205 "a successful try_begin_auth"; R:243 "Any refusal reserves
