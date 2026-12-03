@@ -1545,7 +1545,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-040$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 121 || { echo "Expected exactly 121 API-040 tests, found $count"; exit 1; }
+          test "$count" = 126 || { echo "Expected exactly 126 API-040 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
