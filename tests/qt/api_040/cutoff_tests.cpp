@@ -591,6 +591,45 @@ class Api040CutoffTests final : public QObject {
             r.stop();
         });
     }
+    // Fix round 2, V1020I-2 (Codex verification of 6ec32a0b): once the gate returned abort
+    // or teardown, a later check whose elapsed sample is unavailable or regresses still
+    // returns that decision (native-websocket-boundary-v1-corrections.md:240-243, E9 l.286).
+    void GATE_STICKY_ELAPSED_data() {
+        QTest::addColumn<bool>("teardown");
+        QTest::newRow("abort") << false;
+        QTest::newRow("teardown") << true;
+    }
+    void GATE_STICKY_ELAPSED() {
+        QFETCH(bool, teardown);
+        scenario([&] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(teardown ? std::optional(c4401) : std::nullopt, 1000, std::nullopt),
+                    "D set");
+            if (teardown)
+                (void)r.step(p); // the Close is fully handed off before D
+            r.elapsed->now = D;
+            const auto first = teardown ? Action::teardown : Action::abort;
+            require(gate(r, p, {.close_handed_off = teardown}).action == first,
+                    "First decision at D");
+            const auto check = [&] {
+                return r.transport->on_io([&] { return r.transport->ingress->write_gate(p, {}); });
+            };
+            r.elapsed->available = false; // IO's sample fails
+            const auto unavailable = check();
+            r.elapsed->available = true;
+            r.elapsed->now = D - 1; // IO's sample regresses below its last one (D)
+            const auto regressed = check();
+            r.elapsed->now = D;
+            const auto same = [&](const host::Result<host::WriteGate> &g) {
+                return std::holds_alternative<host::WriteGate>(g) &&
+                       std::get<host::WriteGate>(g).action == first;
+            };
+            require(same(unavailable) && same(regressed),
+                    "Sticky despite an unavailable or regressing elapsed sample");
+            r.stop();
+        });
+    }
 };
 QTEST_GUILESS_MAIN(Api040CutoffTests)
 #include "cutoff_tests.moc"
