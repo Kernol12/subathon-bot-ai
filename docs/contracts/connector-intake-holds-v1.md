@@ -3,7 +3,7 @@
 Task: API-882 ([#882](https://github.com/Kernol12/subathon-bot-ai/issues/882)). Tier A (writer and storage).
 Authority: [specification v0.45](../specification.md) §§3.2–3.5, 14, 18; advisor 369.3, 369.6, 369.25 (#369),
 882.1, 882.2 (#882); [receipt intake revision 1](receipt-intake-v1.md); [exact decimal](exact-decimal-v1.md).
-Status: contract stage; fixes R882C-1 to -26 and Codex V882C-1 to -7. Planned; nothing authored or verified.
+Status: contract stage; fixes R882C-1 to -26, Codex V882C-1 to -7, order lists (882.4) in the [order file](connector-intake-holds-v1-order.md). Planned; nothing authored or verified.
 
 ## 1. Boundary
 
@@ -93,10 +93,8 @@ never by reading `subathon_receipts` (no kind there).
   or duplicate, no new contribution or credit). Audit-only support keeps today's no-contribution result. Both still get the hold
   row.
 
-**H4 — overflow classification.** The one order for `AmountOverflow` and an `Item` with `facts.money` (H6 and H7 refer to it): (i) scope
-(`wrong_scope`) and source fence (`stale`) as for receipts; (ii) steps 1–4; (iii) H6 key ownership: a key owned by an intake entry or
-another overflow identity → `conflict`, the same overflow identity → H6 replay; (iv) step 5; (v) the other H6 identity conflicts; (vi)
-retained-reference resolution (`conflict`); (vii) the H7 caps; (viii) the write. No refusal writes. An `Item`'s arrival is
+**H4 — overflow classification.** Steps 1–5 classify `AmountOverflow` and an `Item` with `facts.money`; their place among the other
+checks is list A of the [order file](connector-intake-holds-v1-order.md). No refusal writes. An `Item`'s arrival is
 `inputs.capture(item).arrival` (as `quarantine_live`, `:884–886`; §2).
 
 1. More than 262144 bytes → `limit_exceeded`.
@@ -125,7 +123,7 @@ identifiable (l.150 "Never silently truncate values"). An unregistered payment k
 **H6 — key ownership and idempotence.** An intake key (scope plus `intake_ref`) has one owner, an intake entry (receipt or quarantine; a
 reason-0 row shares its receipt's key) or a reason-1 hold. Principle: every writer that inserts into `subathon_intake_entries`, and
 every bound-key read used for routing, probes `subathon_intake_holds` for a reason-1 row at the key (primary key, at most 1 row) inside
-the writer transaction; an overflow probes `subathon_intake_entries` the same way. The second arrival is `conflict`, no write (P1–P5).
+the writer transaction; an overflow probes `subathon_intake_entries` the same way. The second arrival is `conflict`, no write (P1–P8).
 The only inserts (`git grep`) and their call sites: (1) `stage_entry` (`sqlite_connector_intake_receipt.cpp:380`) in
 `admit_managed_impl`, for `admit_managed` (`receipt_unit`, live and history) and `recovery::admit`'s `missing` branch (`:600`,
 `:616–617`); (2) the quarantine insert (`sqlite_connector_intake.cpp:238`) behind `prepare` (`:139`), for `stage_quarantine` (`:224`;
@@ -133,14 +131,14 @@ The only inserts (`git grep`) and their call sites: (1) `stage_entry` (`sqlite_c
 (`:187`), each as `QuarantineStatus::conflict`. The UPDATEs (`sqlite_connector_intake.cpp:278`,
 `sqlite_connector_intake_receipt.cpp:929`) only change existing rows. Routing: `run_item`'s bound-key read
 (`connector_intake_live.cpp:942`) probes in the same read; at a reason-1 key an overflowing `Item` takes the overflow path (replay or
-conflict below) and any other item ends `conflict`, no write, before the cut and unbound routes (`:1015–1030`). For overflow input this
-check is H4 (iii), before step 5, so an occupied key is `conflict` even where step 5 or a managed limit would otherwise answer (P6).
-Overflow replay compares identity, payment reference, currency, `amount_length` and `amount_sha256`, never arrival (receipt-intake-v1
-Reconnect, l.125–140, l.40–60): same key and equal values → `exact_replay` whatever the arrival, keeping the first arrival (holds have
-no attempt rows). Same key with another identity or differing compared value, the same identity under another key (unique identity
-index), or an ordinary delivery of an identity held for overflow → `conflict`, no write.
+conflict below) and any other item ends `conflict`, no write, before the cut and unbound routes (`:1015–1030`). Its place in every
+writer's order is fixed by lists A–C of the [order file](connector-intake-holds-v1-order.md): an occupied key is `conflict` before any
+document limit (P6–P8). Overflow replay compares identity, payment reference, currency, `amount_length` and `amount_sha256`, never
+arrival (receipt-intake-v1 Reconnect, l.125–140, l.40–60): same key and equal values → `exact_replay` whatever the arrival, keeping the
+first arrival (holds have no attempt rows). Same key with another identity or differing compared value, the same identity under another
+key (unique identity index), or an ordinary delivery of an identity held for overflow → `conflict`, no write.
 
-**H7 — refusal caps (369.25, 882.1 Q6).** At H4 (vii); each fails closed: refused, unaccepted, no row, receipt or credit.
+**H7 — refusal caps (369.25, 882.1 Q6).** At their place in the order lists; each fails closed: refused, unaccepted, no row, receipt or credit.
 
 | Cap | Bound | Over the cap |
 | --- | --- | --- |
@@ -272,7 +270,9 @@ are grammatical (exact-decimal-v1 l.46). Results are intake statuses unless name
 | P3 | P2's G held under K | fresh `recovery::admit` of identity A (`missing`) under K | `conflict`; no receipt, entry or write | H6 |
 | P4 | P2's G held under K | history page with an unidentified item at K | quarantine preflight and stage → `QuarantineStatus::conflict`; nothing staged | H6 |
 | P5 | O2 (`Item` G2 held under K) | identified live `Item` A under K before the cut; then G2's identical `Item` under K | A → `conflict`, not `baseline_only`, no write; G2 → `exact_replay`, hold r overflow | H6 |
-| P6 | G held under K; A received under kA | live `Item` under K: A's identity, valid 600-byte overflowing amount, normalized document over 32768 bytes | `conflict`, not `limit_exceeded`; no receipt, attempt, hold or registry change | H4 (iii), H6 |
+| P6 | G held under K; A received under kA | live `Item` under K: A's identity, valid 600-byte overflowing amount, normalized document over 32768 bytes | `conflict`, not `limit_exceeded`; no receipt, attempt, hold or registry change | H6, order list A |
+| P7 | O1 (G under key K) | fresh `recovery::admit` of identity A under K with a normalized document over 32768 bytes | `conflict`, not `intake_limit`; no receipt, entry or write | H6, order list B |
+| P8 | O1 (G under key K) | `stage_quarantine` of an unidentified item at K whose charged size exceeds the 32768-byte limit | `QuarantineStatus::conflict`, not `intake_limit`; nothing staged | H6, order list C |
 | O1 | empty | `AmountOverflow` G, 600-byte token (`1` + 599 zeros), ref (ns,"tx-9") | `held`, hold r overflow; length 600, head = bytes 1–512, SHA-256 of all 600; registry → G; no receipt; credit 0 | l.150, H5 |
 | O2 | empty | `Item`, 300-digit amount `1` + 299 zeros | held; head = whole token | exact-decimal-v1 l.61–63 |
 | O3 | empty | `Item`, amount `1e257` | held | exact-decimal-v1 l.61–63 |
