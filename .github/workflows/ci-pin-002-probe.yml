@@ -1,0 +1,147 @@
+# Throwaway probe for CI-PIN-002 (#1126; owner item N, advisor 1125.2).
+# Checks that an unprivileged private apt dir against a fixed snapshot.ubuntu.com ID
+# resolves the eight pins in tools/native_websocket_ubuntu.json with matching sha256.
+# Installs nothing; writes only under $RUNNER_TEMP. Delete with the probe branch.
+name: ci-pin-002-probe
+
+on:
+  push:
+    branches: [t3/ci-pin-002-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Newest pin publication (Launchpad): openssl 3.0.13-0ubuntu3.18 in noble-updates,
+      # 2026-12-03T03:16:43Z. 06:00Z leaves margin for publisher and snapshot lag.
+      SNAPSHOT_ID: 20261203T060000Z
+      KEYRING: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Environment
+        run: |
+          t0=$(date +%s.%N)
+          id; lsb_release -ds; apt-get --version | head -1
+          ls -l "$KEYRING"; sha256sum "$KEYRING"
+          echo "elapsed_s=$(awk -v a="$(date +%s.%N)" -v b="$t0" 'BEGIN{printf "%.2f", a-b}')"
+
+      - name: Write private apt config
+        run: |
+          t0=$(date +%s.%N)
+          D="$RUNNER_TEMP/apt"
+          mkdir -p "$D/state/lists/partial" "$D/cache/archives/partial" "$D/sources.list.d" "$D/trusted.gpg.d" "$D/preferences.d" "$D/debs"
+          : > "$D/state/status"
+          {
+            for suite in noble noble-updates noble-security; do
+              echo "deb [arch=amd64 signed-by=$KEYRING] https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT_ID $suite main"
+            done
+          } > "$D/sources.list"
+          cat "$D/sources.list"
+          cat > "$D/opts" <<EOF
+          -o Dir::State=$D/state
+          -o Dir::State::Lists=$D/state/lists
+          -o Dir::State::status=$D/state/status
+          -o Dir::Cache=$D/cache
+          -o Dir::Etc::sourcelist=$D/sources.list
+          -o Dir::Etc::sourceparts=$D/sources.list.d
+          -o Dir::Etc::trusted=$D/trusted.gpg
+          -o Dir::Etc::trustedparts=$D/trusted.gpg.d
+          -o Dir::Etc::preferencesparts=$D/preferences.d
+          -o APT::Architecture=amd64
+          -o APT::Architectures=amd64
+          -o Acquire::Languages=none
+          -o Acquire::Retries=0
+          EOF
+          cat "$D/opts"
+          echo "elapsed_s=$(awk -v a="$(date +%s.%N)" -v b="$t0" 'BEGIN{printf "%.2f", a-b}')"
+
+      - name: apt-get update (unprivileged, private dir)
+        run: |
+          t0=$(date +%s.%N)
+          D="$RUNNER_TEMP/apt"
+          set +e
+          apt-get $(cat "$D/opts") --error-on=any update
+          rc=$?
+          set -e
+          echo "apt-get update rc=$rc"
+          ls -l "$D/state/lists"
+          echo "elapsed_s=$(awk -v a="$(date +%s.%N)" -v b="$t0" 'BEGIN{printf "%.2f", a-b}')"
+          exit $rc
+
+      - name: Signature check of fetched InRelease files
+        run: |
+          t0=$(date +%s.%N)
+          D="$RUNNER_TEMP/apt"
+          rc=0
+          for f in "$D"/state/lists/*_InRelease; do
+            echo "== $f"
+            grep -E '^(Suite|Date|Valid-Until):' "$f" || true
+            gpgv --keyring "$KEYRING" "$f" || rc=1
+          done
+          echo "gpgv overall rc=$rc"
+          echo "elapsed_s=$(awk -v a="$(date +%s.%N)" -v b="$t0" 'BEGIN{printf "%.2f", a-b}')"
+          exit $rc
+
+      - name: Resolve and download pins
+        run: |
+          t0=$(date +%s.%N)
+          D="$RUNNER_TEMP/apt"
+          python3 -I - tools/native_websocket_ubuntu.json > "$D/pins.tsv" <<'EOF'
+          import json, sys
+          for p in json.load(open(sys.argv[1]))["packages"]:
+              print("\t".join([p["name"], p["version"], p["sha256"], str(p["bytes"]), ",".join(p["ubuntu_suites"])]))
+          EOF
+          cat "$D/pins.tsv"
+          fail=0
+          while IFS=$'\t' read -r name version sha bytes suites; do
+            echo "== $name=$version"
+            apt-cache $(cat "$D/opts") madison "$name" || true
+            mkdir -p "$D/debs/$name"
+            if (cd "$D/debs/$name" && apt-get $(cat "$D/opts") download "$name=$version"); then
+              echo "RESOLVED $name"
+            else
+              echo "UNRESOLVED $name"; fail=1
+            fi
+          done < "$D/pins.tsv"
+          echo "elapsed_s=$(awk -v a="$(date +%s.%N)" -v b="$t0" 'BEGIN{printf "%.2f", a-b}')"
+          exit $fail
+
+      - name: Compare sha256 with manifest
+        if: always()
+        run: |
+          t0=$(date +%s.%N)
+          set +e
+          python3 -I - "$RUNNER_TEMP/apt" <<'EOF'
+          import hashlib, os, sys
+          d = sys.argv[1]
+          rows, bad = [], 0
+          for line in open(os.path.join(d, "pins.tsv")):
+              name, version, sha, size, suites = line.rstrip("\n").split("\t")
+              pdir = os.path.join(d, "debs", name)
+              debs = sorted(f for f in os.listdir(pdir) if f.endswith(".deb")) if os.path.isdir(pdir) else []
+              if len(debs) != 1:
+                  rows.append((name, version, "no", "-", "-", "-")); bad = 1; continue
+              data = open(os.path.join(pdir, debs[0]), "rb").read()
+              got = hashlib.sha256(data).hexdigest()
+              sha_ok = got == sha
+              size_ok = len(data) == int(size)
+              bad |= not (sha_ok and size_ok)
+              rows.append((name, version, "yes", "yes" if sha_ok else "no", "yes" if size_ok else "no", got))
+          print("| name | version | resolved | sha256 match | size match | downloaded sha256 |")
+          print("|---|---|---|---|---|---|")
+          for r in rows:
+              print("| " + " | ".join(r) + " |")
+          sys.exit(bad)
+          EOF
+          rc=$?
+          echo "compare rc=$rc"
+          echo "elapsed_s=$(awk -v a="$(date +%s.%N)" -v b="$t0" 'BEGIN{printf "%.2f", a-b}')"
+          exit $rc
