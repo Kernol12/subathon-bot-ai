@@ -40,7 +40,9 @@
     "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366899208",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366899755",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366900345",
-    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366900891"
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366900891",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7367098373",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7367098919"
   ],
   "limitations": [
     "Scope: STORAGE-044 (#949; ID named in the 949.5 relay, comment 7366902911) makes the direct writers of subathon_app_head outside #834 follow the clock slot at v22+ in the same transaction, through #834's slot-owner path (advisor 949.1): H1, the refund timer resolution resolve_timer through both callers, with its retained-result replay fence (Q5); and H2, the refund acceptance through Access::stage(bundle, true), whose financial follow-skip #834 deferred to this issue (949.2 step 0, PR #1003). Synthetic fixtures only.",
@@ -55,10 +57,10 @@
     "Out of scope (949.1, 949.2): H3, the dev reference intake Access::initial, is dev-only and fails closed at the v22 trigger (Q3). #1134 [STORAGE-042] owns the first slot of a populated upgraded store (Q2) and the applied-time row: at v22 the 867.5 probe refuses Active stores, so H1-a and H2-a expect finished with an unapplied time effect.",
     "Non-blocking, carried: V949I-1 (H2 writes the plan capture before Access::stage checks the slot basis; whole-unit rollback covers it, and the RF before-any-write rows are H1 only); R949I-4 (clang-format differences in one include order in sqlite_clock_checkpoint.cpp and in the annotated hex layout of the fixture; CI does not run clang-format); R949I-5 (the witness returned by clock_follow(own_record) is discarded by its only caller). R949T2-2 to R949T2-4 need no action, and R949T2-6 holds while both H2 callers share one accept_refund body.",
     "Proof level: implemented, with local runs only. At 799ba206 the closing review ran storage-003-head-writers 25/25, w2-w4 14/14, w2-w4-probes 10/10, live-financial-refunds 56/56 and sqlite-financial-refunds 39/39, plus the inst and fn3 mutants. Those were partial builds with system GTest and Boost, not CI-equivalent. The credited pass is required CI on the bound head, which is not yet green: ci.yml runs only on pull requests to main, #1140 is stacked on #1138, and only GitGuardian has reported (pass) when this record was drafted. Native CI is blocked by owner item H (openssl pin), and the merge waits for item H and for #1136 and #1138 to merge first (949.5, comment 7366902911).",
-    "Local receipts are cited by digest only. SHA256SUMS digests under build/evidence/949/, each verified with sha256sum -c: tests-t1 bc4c6fab4c24608b9963e0e117d5f3fcf14352574f852c23f73d1a21f689a5dd, tests-t2 2e85e7f6cb3deb1d9fdb8325e48695264e945f1d233f2618832d223435baf825, impl 2639154b6a3e0a5c935c30a7bf43533331107eb764e8ffd2934b83f2bd53ba14. This record names no credential.",
+    "Local receipts are cited by digest only. SHA256SUMS digests under build/evidence/949/, each verified with sha256sum -c: tests-t1 bc4c6fab4c24608b9963e0e117d5f3fcf14352574f852c23f73d1a21f689a5dd, tests-t2 2e85e7f6cb3deb1d9fdb8325e48695264e945f1d233f2618832d223435baf825, impl 2639154b6a3e0a5c935c30a7bf43533331107eb764e8ffd2934b83f2bd53ba14 (its first 7 entries, as the file stood at the data commit d3e596c8; receipts added later are appended entries). This record names no credential.",
     "Reviewers are identified by the session ids stated in their relayed receipts. Every receipt was relayed unchanged by the coordinator thread. Review times are omitted.",
     "Authorship: this record is written by a delegated Claude session (2c36339d-26dd-4beb-8134-8a5d91af07f8, read from its scratchpad path) for the coordinator thread mcp:launch:2fa6f2e2…, from the coordinator's brief. git:Kernol12 in authors is the commit identity: every #949 commit carries it with a Claude Opus 5.5 co-author line. The T1 and T2 tests and the implementation were written by delegated Claude sessions (the implementation by a fresh session, comment 7365939926). No receipt, PR body or commit names their session ids, so they are not recorded here.",
-    "Proof data: the record-only commit that adds docs/tasks/STORAGE-044.md, this record and the policy entry is not reviewed. The pointer is not yet in a reviewed packet. tools/check_publication.py --complete requires a new ID's pointer to be bound in a complete reviewed packet (precedent API-043: data commit f7160ed2, Codex and Claude closing checks, then the binding commit 518a6f48)."
+    "Proof data chain: the data commit d3e596c8 added the pointer docs/tasks/STORAGE-044.md, this record and the policy entry. Codex 01a23a07-d3db-78c2-ae96-b301911c2b83 approved it (V949P-1 and V949P-2 non-blocking; comment 7367098373), and the Claude closing check 9a848827-7704-4136-90b1-cafacf383b69 approved it (C949P-1 non-blocking; comment 7367098919). The implementation packet is bound at d3e596c8 with the pointer path added; its other paths are byte-identical from 799ba206 to d3e596c8. This final record-only commit is not itself reviewed (1023.53, precedent API-043 518a6f48)."
   ],
   "verification": {
     "intended_red_6f654542": "observed_red",
@@ -142,12 +144,13 @@
         ]
       },
       "implementation": {
-        "revision": "799ba2065aaf68b647ee92a2a28c1499447dc373",
+        "revision": "d3e596c8e0536dc36861dc597bd95d04bcd0b255",
         "authors": [
           "git:Kernol12"
         ],
         "paths": [
           ".github/workflows/ci.yml",
+          "docs/tasks/STORAGE-044.md",
           "server/src/sqlite_application_bundle_access.cpp",
           "server/src/sqlite_application_bundle_access_p.hpp",
           "server/src/sqlite_clock_checkpoint.cpp",
@@ -201,6 +204,33 @@
               "R949I-4",
               "R949I-5",
               "R949I-6"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23a07-d3db-78c2-ae96-b301911c2b83",
+            "revision": "d3e596c8e0536dc36861dc597bd95d04bcd0b255",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7367098373",
+            "findings": [
+              "V949P-1",
+              "V949P-2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:9a848827-7704-4136-90b1-cafacf383b69",
+            "revision": "d3e596c8e0536dc36861dc597bd95d04bcd0b255",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7367098919",
+            "findings": [
+              "C949P-1"
             ],
             "blocking_findings": []
           }
