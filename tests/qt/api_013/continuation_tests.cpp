@@ -202,6 +202,93 @@ class Api013Tests final : public QObject {
                     "The refused peer can still be marked ordered");
         });
     }
+    // R600I-1 (C:211 "reserve ... whole command and possible reply capacity ... BEFORE
+    // posting/copying"; R:242-243 "initial payload/response/control reserves"; C:105-106): the
+    // finishing stage's reply draws on the reply capacity its stage already reserved. A04's
+    // two-stage success path finishes with one response slot (slots) or a response pool of
+    // exactly the 8-byte reservation (capacity). A 9-byte reply exceeds its reservation and the
+    // pool has no free room for the excess: still refused (excess, C:106 "Refuse exhaustion").
+    void A20_reply_reservation_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("slots") << 0;
+        QTest::newRow("capacity") << 1;
+        QTest::newRow("excess") << 2;
+    }
+    void A20_reply_reservation() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            AuthRig r([variant](host::Options &o) {
+                if (variant == 0)
+                    o.limits.response_slots = 1;
+                else {
+                    o.auth.stage_bytes = 8; // the reply reservation of each stage (C:211)
+                    o.limits.response_bytes = o.limits.response_capacity = variant == 1 ? 8 : 16;
+                }
+            });
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            read_body(r);
+            if (variant == 2) {
+                auto q2 = r.admit(p);
+                std::optional<auth::AuthResult<std::uint64_t>> other;
+                std::optional<auth::AuthResult<host::Admitted>> end;
+                r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
+                    if (end)
+                        return;
+                    other = q2.try_stage(StageKind::initial_read, payload("x")); // pool now full
+                    end = c.finish_auth(ReplyKind::success, reply("123456789"));
+                };
+                (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Storing read");
+                r.wait([&] { return end.has_value(); }, "Completion reached finish_auth");
+                (void)ok(std::move(*other), "q2 reserves the pool's other 8 bytes");
+                refused(*end, AuthFailure::resource_limit, "Reply beyond its reservation refuses");
+                return require(r.transport->handoffs == 0, "No handoff for the refused reply");
+            }
+            std::optional<auth::AuthResult<host::Admitted>> end;
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &v) {
+                if (v.kind == StageKind::accept_verified)
+                    end = c.finish_auth(ReplyKind::success, reply("ok"));
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage 1");
+            r.wait([&] { return r.consumer->completions == 1; }, "Stage 1 completes");
+            (void)ok(q.try_stage(StageKind::accept_verified, payload("b")), "Stage 2");
+            r.wait([&] { return end.has_value(); }, "Stage 2 reached finish_auth");
+            (void)ok(std::move(*end), "The reply fits its own reservation");
+            r.wait([&] { return r.transport->takes == 1; }, "One reply handed off and taken");
+        });
+    }
+    // R600I-2 (C:78 "32 request records and 32 stage records, each charged 256 bytes in addition
+    // to inherited host overhead"; R:242-243 admission's "request + first-stage records ...
+    // control reserves", 600.12; C:66-67 terminal records stay charged until drained): with
+    // the default 256 bytes per record, Inspection::control_charge holds one charge per live
+    // request record and per stage record (admission's reserved first-stage record included),
+    // and each charge leaves with its slot.
+    void A21_control_charge() {
+        scenario([] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            const std::uint64_t base = r.instance->inspect().control_charge, cb = 256;
+            const auto charge = [&] { return r.instance->inspect().control_charge; };
+            auto q = r.admit(p);
+            require(charge() == base + 2 * cb, "Admission charges its request and first record");
+            read_body(r);
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage 1");
+            require(charge() == base + 2 * cb, "Stage 1 uses the reserved first record");
+            r.wait([&] { return r.inspect_auth().stage_records == 0; },
+                   "Stage 1's record released");
+            require(charge() == base + cb, "The first record's charge leaves with its slot");
+            (void)ok(q.try_stage(StageKind::accept_verified, payload("b")), "Stage 2");
+            require(charge() == base + 2 * cb, "A new stage record holds its charge");
+            r.wait([&] { return r.inspect_auth().stage_records == 0; },
+                   "Stage 2's record released");
+            require(charge() == base + cb, "Only the request's charge remains");
+            q.cancel();
+            r.wait([&] { return r.inspect_auth().requests == 0; }, "Q drains and releases");
+            require(charge() == base, "The request's charge leaves with its slot");
+        });
+    }
     // HC01 (C:58-60, C:591; R:55-62): one original association across distinct stages.
     void A04_original_survives_stages() {
         scenario([] {

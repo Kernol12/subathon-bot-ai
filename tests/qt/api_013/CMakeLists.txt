@@ -24,7 +24,9 @@ foreach(api_013_case IN ITEMS
         A14_entry_versus_running:6001 A14_entry_versus_running:11000
         A15_missing_then_change A16_missing_stage_gate:refusal A16_missing_stage_gate:success
         A17_stale_unchanged:refusal A17_stale_unchanged:success A18_ordered_race
-        A19_refusal_leaves_peer_markable:no_producer A19_refusal_leaves_peer_markable:busy)
+        A19_refusal_leaves_peer_markable:no_producer A19_refusal_leaves_peer_markable:busy
+        A20_reply_reservation:slots A20_reply_reservation:capacity A20_reply_reservation:excess
+        A21_control_charge)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_continuation "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server" TIMEOUT 180
@@ -81,7 +83,9 @@ foreach(api_013_case IN ITEMS
         C05_scope_misuse:retained_clock C05_scope_misuse:foreign_thread
         C05_scope_misuse:elapsed_revoked C05_scope_misuse:reentrant C06_cumulative_copies
         C07_invalid_options:zero
-        C07_invalid_options:inequality C08_stage_after_cancel)
+        C07_invalid_options:inequality C08_stage_after_cancel C09_control_profile:over
+        C09_control_profile:exact C10_worker_elapsed:holder C10_worker_elapsed:foreign
+        C10_worker_elapsed:revoked C10_worker_elapsed:concurrent)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server" TIMEOUT 180

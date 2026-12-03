@@ -291,6 +291,121 @@ class Api013ResourcesTests final : public QObject {
             require(r.instance->inspect().state != host::State::serving, "Never serving");
         });
     }
+    // R600I-2 (C:78 "at most 16384 added semantic control bytes" for 32 + 32 records of 256;
+    // R:268 "control 256 per record and 16384 total"; C:137-138 and R:271-275 "invalid options
+    // fail before listening"): (requests + stage_records) x control_bytes must fit control_total.
+    // over: {32, 32, 256, 256} refuses start; exact: {2, 2, 256, 1024} starts.
+    void C09_control_profile_data() {
+        QTest::addColumn<bool>("over");
+        QTest::newRow("over") << true;
+        QTest::newRow("exact") << false;
+    }
+    void C09_control_profile() {
+        QFETCH(bool, over);
+        scenario([over] {
+            AuthRig r([over](host::Options &o) {
+                if (over)
+                    o.auth.control_total = 256;
+                else {
+                    o.auth.requests = o.auth.stage_records = 2;
+                    o.auth.control_total = 1024;
+                }
+            });
+            if (over) {
+                failure(r.instance->start([](auto) {}), host::Failure::invalid_options);
+                return require(r.instance->inspect().state != host::State::serving,
+                               "Never serving");
+            }
+            r.start_auth();
+            require(r.instance->inspect().state == host::State::serving, "Exact total starts");
+        });
+    }
+    // R600I-4 / advisor 600.19 (C:422-431 "valid on its owning worker and IO/Qt owners",
+    // "per-reader-owner nonregression without falsely ordering concurrent cross-thread
+    // reads"; C:433-441 "can span a worker wait"): a real worker thread holding the moved job
+    // reads its facade (holder: twice, nondecreasing); a thread not holding the job reads a copy
+    // and gets elapsed_unavailable, revoking nothing (foreign); after cancellation the
+    // worker's read is unavailable (revoked); Qt, IO and the worker read concurrently and each
+    // reader's own sequence is nondecreasing, with no cross-thread order asserted (concurrent).
+    void C10_worker_elapsed_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("holder") << 0;
+        QTest::newRow("foreign") << 1;
+        QTest::newRow("revoked") << 2;
+        QTest::newRow("concurrent") << 3;
+    }
+    void C10_worker_elapsed() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            auto job = ok(q.job(), "Job borrow on Qt");
+            std::optional<auth::AuthElapsed> facade;
+            std::vector<Read> reads, qt, io; // nothing asserts until the worker joined
+            std::atomic<int> phase{0};
+            const auto until = [&phase](int n) {
+                const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while (phase.load() < n && std::chrono::steady_clock::now() < end)
+                    std::this_thread::yield();
+            };
+            std::thread worker([&, held = std::move(job)]() mutable {
+                auto got = held.elapsed();
+                if (auto *e = std::get_if<auth::AuthElapsed>(&got)) {
+                    facade = *e;
+                    reads.push_back(e->read());
+                    const int more = variant == 3 ? 200 : 1;
+                    if (variant == 3)
+                        phase = 1;
+                    for (int i = 0; i < more; ++i)
+                        reads.push_back(e->read());
+                    if (variant != 3) {
+                        phase = 1;
+                        until(2); // revoked: the Qt owner cancels Q here
+                        reads.push_back(e->read());
+                    }
+                }
+                phase = std::max(phase.load(), 1);
+            });
+            until(1);
+            if (variant == 2)
+                q.cancel();
+            if (variant == 3 && facade)
+                for (int i = 0; i < 50; ++i) {
+                    r.elapsed->now += 1;
+                    qt.push_back(facade->read());
+                    io.push_back(r.transport->on_io([&] { return facade->read(); }));
+                }
+            phase = 2;
+            worker.join();
+            require(facade.has_value(), "The worker obtains the job's facade");
+            std::optional<Read> stray;
+            if (variant == 1)
+                std::thread([&] { stray = facade->read(); }).join();
+            const auto values = [](std::vector<Read> &v, std::size_t n, const char *where) {
+                std::vector<std::uint64_t> out;
+                for (std::size_t i = 0; i < n; ++i)
+                    out.push_back(ok(std::move(v[i]), where));
+                require(std::is_sorted(out.begin(), out.end()), "A reader's reads never regress");
+            };
+            values(reads, variant == 3 ? 201 : 2, "The holding worker reads");
+            if (variant == 1) {
+                refused(*stray, AuthFailure::elapsed_unavailable, "A non-holder copy is foreign");
+                require(q.status().state == auth::RequestState::live && !q.status().cause,
+                        "A foreign read revokes nothing");
+            }
+            if (variant == 2)
+                refused(reads[2], AuthFailure::elapsed_unavailable, "Unavailable after cancel");
+            if (variant == 3) {
+                require(reads.size() == 201 && qt.size() == 50 && io.size() == 50,
+                        "Every concurrent read was made");
+                values(qt, 50, "Qt owner read");
+                values(io, 50, "IO owner read");
+            }
+        });
+    }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
     // runs; the stage settles once with its actual truth and nothing is overwritten.
     void C08_stage_after_cancel() {
