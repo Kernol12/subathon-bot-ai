@@ -7,6 +7,8 @@
 // case changes exactly one input of a baseline first shown valid.
 #include "downtime_recovery_keyed_fixture.hpp"
 
+#include <tuple>
+
 namespace {
 using namespace keyed_fixture;
 constexpr auto entered = RecoveryScheduleMembership::Entered;
@@ -840,7 +842,32 @@ Fixture two_key() {
     return f;
 }
 
-enum class Base { K08, K08Hold, K13, GapUnknown, K03, TwoKey };
+// R1133T2d-1: F with all three pending durations in the input pause (legacy R02 shape);
+// the K01 record keeps them through the legacy preview.
+Fixture pending() {
+    Fixture f;
+    f.pause = {.stream_offline_pending_ms = 100,
+               .client_disconnect_pending_ms = 200,
+               .stream_unknown_pending_ms = 300,
+               .stream_unknown_notice = true};
+    return f;
+}
+// R1133T2d-3, oracle K02 literals: restart 4,000 inside S's window, so Freeze and Count
+// carry {Schedule} and the Review hold {Schedule, RecoveryReview}; trace [Entered 2,000].
+RecoveryKeyedPreview k02_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            legacy_of(in.original),
+            RecoveryKeyedClosure{{}, {s_row}, {window(2'000, 6'000)}},
+            {{at(2'000), entered}},
+            {Choice::Freeze, Choice::CountElapsed}};
+}
+
+enum class Base { K08, K08Hold, K13, GapUnknown, K03, TwoKey, Pending, PendingHold, K02, K02Hold };
+const std::vector<Base> all_bases{Base::K08, Base::K08Hold, Base::K13,     Base::GapUnknown,
+                                  Base::K03, Base::TwoKey,  Base::Pending, Base::PendingHold,
+                                  Base::K02, Base::K02Hold};
 Ctx base_context(Base base, Policy policy, Choice choice) {
     switch (base) {
     case Base::K08:
@@ -854,12 +881,20 @@ Ctx base_context(Base base, Policy policy, Choice choice) {
         return context(policy, choice, k02(16'384), k03_record_for(policy));
     case Base::TwoKey:
         return context(policy, choice, two_key(), two_key_record);
+    case Base::Pending:
+    case Base::PendingHold:
+        return context(policy, choice, pending(), k01_record);
+    case Base::K02:
+    case Base::K02Hold:
+        return context(policy, choice, k02(0), k02_record);
     }
     return context(policy, choice);
 }
 // The hold exists only under Review for K08; the other bases run every policy.
 std::vector<Policy> policies_for(Base base) {
-    return base == Base::K08Hold ? std::vector{Policy::Review} : policies;
+    // The Review hold exists only under Review for these bases.
+    const bool hold = base == Base::K08Hold || base == Base::PendingHold || base == Base::K02Hold;
+    return hold ? std::vector{Policy::Review} : policies;
 }
 std::vector<Choice> choices_for(Base base) {
     if (base == Base::GapUnknown || base == Base::K03)
@@ -877,9 +912,11 @@ DowntimeRecoveryPreview &legacy(RecoveryKeyedPreview &p) { return p.preview; }
 RecoveryKeyedClosure &closure(RecoveryKeyedPreview &p) {
     return std::get<RecoveryKeyedClosure>(p.keyed);
 }
-// The fifteen leaves of a RecoveryTimerProposal (TimerState 5, PauseState 5, transition 3,
-// progression slice 2); `with_progression` is false for Freeze and hold, which never carry
-// a slice (downtime_recovery.hpp l.113-115), so their slice leaves are unreachable.
+// Per RecoveryTimerProposal on base K08 (R1133T2d-4): TimerState 5; PauseState presence of
+// each pending duration 3, a Manual reason added 1, the notice 1; transition[0] members 3;
+// progression[0] members 2 (`with_progression` false for Freeze and hold, which never carry
+// a slice, downtime_recovery.hpp l.113-115). Pending values, same-size reason content and
+// vector order are in extra_proposal_leaves().
 void proposal_leaves(std::vector<Leaf> &leaves, const std::string &name, Base base,
                      RecoveryTimerProposal &(*at_proposal)(RecoveryKeyedPreview &),
                      bool with_progression) {
@@ -924,6 +961,66 @@ void proposal_leaves(std::vector<Leaf> &leaves, const std::string &name, Base ba
     for (auto &[member, edit] : edits)
         leaves.push_back({name + "." + member, base,
                           [at_proposal, edit](auto &p) { edit(at_proposal(p)); }, true});
+}
+
+using At = RecoveryTimerProposal &(*)(RecoveryKeyedPreview &);
+RecoveryTimerProposal &freeze_of(RecoveryKeyedPreview &p) { return p.preview.freeze; }
+RecoveryTimerProposal &count_of(RecoveryKeyedPreview &p) { return *p.preview.count_elapsed; }
+RecoveryTimerProposal &hold_of(RecoveryKeyedPreview &p) { return *p.preview.review_hold; }
+
+void extra_proposal_leaves(std::vector<Leaf> &leaves) {
+    const std::vector<std::tuple<std::string, At, Base, Base, PauseReason>> proposals{
+        {"preview.preview.freeze", freeze_of, Base::Pending, Base::K02, PauseReason::Schedule},
+        {"preview.preview.count_elapsed", count_of, Base::Pending, Base::K02,
+         PauseReason::Schedule},
+        {"preview.preview.review_hold", hold_of, Base::PendingHold, Base::K02Hold,
+         PauseReason::RecoveryReview}};
+    for (const auto &[name, at, pending_base, reason_base, carried] : proposals) {
+        // R1133T2d-1: each pending value changes with its presence unchanged.
+        leaves.push_back({name + ".pause.stream_offline_pending_ms (value)", pending_base,
+                          [at](auto &p) { ++*at(p).pause.stream_offline_pending_ms; }, true});
+        leaves.push_back({name + ".pause.client_disconnect_pending_ms (value)", pending_base,
+                          [at](auto &p) { ++*at(p).pause.client_disconnect_pending_ms; }, true});
+        leaves.push_back({name + ".pause.stream_unknown_pending_ms (value)", pending_base,
+                          [at](auto &p) { ++*at(p).pause.stream_unknown_pending_ms; }, true});
+        // R1133T2d-3: the carried reason replaced by another value, keeping the set's size.
+        for (const auto &[other, label] :
+             {std::pair{PauseReason::Manual, "Manual"},
+              std::pair{PauseReason::StreamOffline, "StreamOffline"},
+              std::pair{PauseReason::DesignatedClientDisconnected, "DesignatedClientDisconnected"},
+              std::pair{PauseReason::StreamStatusUnknown, "StreamStatusUnknown"}})
+            leaves.push_back({name + ".pause.reasons (carried -> " + label + ")", reason_base,
+                              [at, carried, other](auto &p) {
+                                  at(p).pause.reasons.erase(carried);
+                                  at(p).pause.reasons.insert(other);
+                              },
+                              true});
+    }
+    // Freeze and Count carry Schedule only: Schedule -> RecoveryReview keeps the size. The hold
+    // also carries Schedule: Schedule -> Manual keeps RecoveryReview and the size.
+    for (const auto &[name, at, base, to] :
+         std::vector<std::tuple<std::string, At, Base, PauseReason>>{
+             {"preview.preview.freeze", freeze_of, Base::K02, PauseReason::RecoveryReview},
+             {"preview.preview.count_elapsed", count_of, Base::K02, PauseReason::RecoveryReview},
+             {"preview.preview.review_hold", hold_of, Base::K02Hold, PauseReason::Manual}})
+        leaves.push_back({name + ".pause.reasons (Schedule -> other)", base,
+                          [at, to](auto &p) {
+                              at(p).pause.reasons.erase(PauseReason::Schedule);
+                              at(p).pause.reasons.insert(to);
+                          },
+                          true});
+    // R1133T2d-2: order of transitions and of Count's progression slices.
+    for (const auto &[name, at, base] : std::vector<std::tuple<std::string, At, Base>>{
+             {"preview.preview.freeze.transitions (order)", freeze_of, Base::K08},
+             {"preview.preview.count_elapsed.transitions (order)", count_of, Base::K08},
+             {"preview.preview.review_hold.transitions (order)", hold_of, Base::K08Hold}})
+        leaves.push_back(
+            {name, base,
+             [at](auto &p) { std::swap(at(p).transitions.at(0), at(p).transitions.at(1)); }, true});
+    leaves.push_back(
+        {"preview.preview.count_elapsed.progression (order)", Base::K08,
+         [](auto &p) { std::swap(count_of(p).progression.at(0), count_of(p).progression.at(1)); },
+         true});
 }
 
 std::vector<Leaf> leaf_table() {
@@ -1038,14 +1135,50 @@ std::vector<Leaf> leaf_table() {
     proposal_leaves(
         leaves, "preview.preview.review_hold", Base::K08Hold,
         [](P &p) -> RecoveryTimerProposal & { return *legacy(p).review_hold; }, false);
+    extra_proposal_leaves(leaves);
     return leaves;
 }
 
 // Controls: every base, unchanged, replays and waits under each applicable policy and
 // resolves under Review for each admitted choice.
 TEST(DowntimeRecoveryKeyedRecords, T2dBasesReplayUnchanged) {
-    for (const auto base :
-         {Base::K08, Base::K08Hold, Base::K13, Base::GapUnknown, Base::K03, Base::TwoKey}) {
+    // Preconditions of the leaf edits, read from each base record (oracle literals and the
+    // legacy preview) before any keyed call: present pending values, carried reasons, and
+    // two transitions and slices where order is swapped.
+    for (const auto base : all_bases)
+        for (const auto policy : policies_for(base)) {
+            SCOPED_TRACE(testing::Message() << "shape, base " << static_cast<int>(base)
+                                            << ", policy " << static_cast<int>(policy));
+            auto c = base_context(base, policy, Choice::Freeze);
+            auto &p = c.record.preview;
+            const bool hold = p.preview.review_hold.has_value();
+            if (base == Base::Pending || base == Base::PendingHold)
+                for (auto *x : {&freeze_of(p), &count_of(p), hold ? &hold_of(p) : &freeze_of(p)}) {
+                    EXPECT_TRUE(x->pause.stream_offline_pending_ms.has_value());
+                    EXPECT_TRUE(x->pause.client_disconnect_pending_ms.has_value());
+                    EXPECT_TRUE(x->pause.stream_unknown_pending_ms.has_value());
+                }
+            if (base == Base::K02 || base == Base::K02Hold) {
+                EXPECT_EQ(freeze_of(p).pause.reasons, PauseReasons{PauseReason::Schedule});
+                EXPECT_EQ(count_of(p).pause.reasons, PauseReasons{PauseReason::Schedule});
+            }
+            if (base == Base::K02Hold) {
+                EXPECT_EQ(hold_of(p).pause.reasons,
+                          (PauseReasons{PauseReason::Schedule, PauseReason::RecoveryReview}));
+            }
+            if (base == Base::K08 || base == Base::K08Hold) {
+                EXPECT_EQ(freeze_of(p).transitions.size(), 2U);
+                EXPECT_EQ(count_of(p).transitions.size(), 2U);
+                EXPECT_GE(count_of(p).progression.size(), 2U);
+            }
+            if (base == Base::PendingHold || base == Base::K02Hold || base == Base::K08Hold) {
+                EXPECT_TRUE(hold);
+            }
+            if (base == Base::K08Hold) {
+                EXPECT_EQ(hold_of(p).transitions.size(), 2U);
+            }
+        }
+    for (const auto base : all_bases) {
         for (const auto policy : policies_for(base)) {
             SCOPED_TRACE(testing::Message() << "base " << static_cast<int>(base) << ", policy "
                                             << static_cast<int>(policy));
@@ -1081,6 +1214,26 @@ TEST(DowntimeRecoveryKeyedRecords, T2dEveryRecordLeafIsCompared) {
             leaf.edit(c.record.preview);
             refuses_resolve(c, Want::RecordMismatch);
         }
+    }
+}
+
+// R1133T2b-11 (advisor 1133.11): the unavailability fields are compared under the
+// CountElapsed choice too. An unavailable outcome never admits CountElapsed (header
+// l.159-163, l.173), so the command's choice is a second fault that cannot be avoided; the
+// record comparison comes first (l.177-182, l.288-295). Control: unedited, the same command
+// is ChoiceUnavailable.
+TEST(DowntimeRecoveryKeyedRecords, T2dUnavailabilityComparedUnderCountChoice) {
+    auto control = base_context(Base::K03, Policy::Review, Choice::CountElapsed);
+    refuses_resolve(control, Want::ChoiceUnavailable);
+    const std::vector<std::pair<const char *, std::function<void(RecoveryKeyedUnavailability &)>>>
+        edits{{"reason", [](auto &u) { u.reason = Keyed::Source; }},
+              {"frontier presence", [](auto &u) { u.last_proved_frontier.reset(); }},
+              {"frontier value", [](auto &u) { ++u.last_proved_frontier->ms; }}};
+    for (const auto &[name, edit] : edits) {
+        SCOPED_TRACE(name);
+        auto c = base_context(Base::K03, Policy::Review, Choice::CountElapsed);
+        edit(std::get<RecoveryKeyedUnavailability>(c.record.preview.keyed));
+        refuses_resolve(c, Want::RecordMismatch);
     }
 }
 } // namespace
