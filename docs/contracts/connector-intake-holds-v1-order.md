@@ -1,19 +1,20 @@
 # Connector intake review holds — check order (revision 1)
 
 Part of [connector-intake-holds-v1.md](connector-intake-holds-v1.md); both files are one contract revision (advisor
-882.4); 882.7 supersedes the 882.3 order for list A. This file holds only the precedence lists. Every rule they order is
-stated once in the main file and cited here by its H-number. Each list runs top to bottom; the first refusal ends the
-input with no write.
+882.4); 882.7 supersedes the 882.3 order for list A; 882.9 refines 882.8's R882C-31 order (288.27 first). This file
+holds only the precedence lists. Every rule they order is stated once in the main file and cited here by its H-number.
+Each list runs top to bottom; the first refusal ends the input with no write.
 
 ## Placement of H6
 
 H6 has two point probes, at the same place in every list: the key-ownership probe (the key's primary key in
 `subathon_intake_entries` and `subathon_intake_holds`) and the overflow-identity probe (`subathon_intake_hold_identity`),
 each at most 1 row. They run right after the checks that identify the input's kind and target scope (the §2 kind
-refusal, scope, and the route gates that precede routing today), and before the H4 classification, every check that
-bounds or reads what a key's owner retained, every later fence check and every H7 cap. So an occupied key or an
-overflow-held identity is `conflict` before any document limit could answer (main §6 P6–P8, O6, P11–P12). The
-identity probe is mandatory deduplication: it fails closed with `conflict`, no receipt, no credit and no hold change.
+refusal, scope, and the route gates that precede routing today), and before cut and lane routing (list A), the H4
+classification, every check that bounds or reads what a key's owner retained, every later fence check and every H7 cap.
+So an occupied key or an overflow-held identity is `conflict` before any routing outcome or document limit could answer
+(main §6 P6–P8, O6, P11–P12; rows L4–L5 below). The identity probe is mandatory deduplication: it fails closed with
+`conflict`, no receipt, no credit and no hold change, on every route (882.9: an audit-only outcome would write a receipt).
 
 **Replay survives.** One owner per key: a retained entry at K means no reason-1 row at K, and the reverse. One holder per
 identity: an identity with a receipt is never held for overflow (an overflow of it gets a conflict attempt or `conflict`,
@@ -23,31 +24,38 @@ with its original outcome and retained attempt (A.2b; P9, O15c); at a reason-1 k
 
 ## A. Live and history route and `AmountOverflow`
 
-For `AmountOverflow` and for a live or history `Item` with `facts.money` (`run_item`, `connector_intake_live.cpp:920–1030`;
-history slots enter `run_item_units` directly, `connector_intake_history.cpp:593`; `receipt_unit`; the overflow writer):
+For `AmountOverflow` and for a live or history `Item` with `facts.money`: `run_item` (`connector_intake_live.cpp:920–1030`);
+history slots, which enter `run_item_units` directly (`connector_intake_history.cpp:593`); `run_phase(Phase::receipt)`
+(`connector_intake.hpp:206`), which reaches `receipt_unit` without `run_item`'s routing read (`connector_intake_live.cpp:650–651`),
+so its probes are step 2b in `receipt_unit` and list B.3; and the overflow writer. The order is: route gates, owned-key
+probes, identity probe, cut and lane routing for a free key, then H4.
 
 1. Route gates, as today: live authority (`Action::live`, `connector_intake_live.cpp:927`, `denied`), source head and fence
    (`:928–932`, `stale`), lane (`:933–935`, `stale`) and the profile/registry binding (`:966–977`, `stale`), all before
    the bound-key branch (`:981`). An `AmountOverflow` passes the same authority and head/fence checks first, then scope
    (`wrong_scope`). History slots pass their fence and lane checks inside `receipt_unit`.
-2. H6 probes, before any classification, so a replay survives whatever its amount spelling:
-   a. A reason-1 row at the key: the same overflow identity with equal compared values → `exact_replay`, writing nothing
-      new; anything else (another identity, a differing value, a non-overflowing `Item`) → `conflict`, no write.
+2. H6 owned-key probes, before any routing or classification, so a replay survives a moved cut, a changed lane and any
+   amount spelling (288.27, `connector_intake_live.cpp:978–980`). Neither writes anything new:
+   a. A reason-1 row at the key: the same overflow identity with equal compared values → `exact_replay`; anything else
+      (another identity, a differing value, a non-overflowing `Item`) → `conflict`, no write.
    b. An intake entry at the key: an `Item`, overflowing or not, leaves list A for `receipt_unit`'s retained-entry
       comparison (`connector_intake_live.cpp:430–445`, every retained field byte for byte): equal → its replay with the
-      original outcome and retained attempt, writing nothing new (P9, P13, O15c); otherwise `conflict`, no attempt or
-      other write (P10). An `AmountOverflow` → `conflict`, no write. No owned key opens a new write path.
-   c. The identity is held for overflow under another key: an `Item` (overflowing or not) or an `AmountOverflow` →
-      `conflict`, no receipt, credit or hold change.
-   d. Otherwise continue.
-3. H4 steps 1–4: raw amount bound (`limit_exceeded`), grammar over 512 bytes (`invalid_input`), overflow or not,
-   confirmation or aggregate (`invalid_input`). A non-overflowing `Item` leaves this list for the ordinary path (live cut
-   and lane classification, then list B); an `AmountOverflow` that does not overflow is `invalid_input`.
-4. H4 step 5: a receipt for the identity under another key (an `Item` takes the ordinary conflict attempt; an
+      original outcome and retained attempt (P9, P13, O15c, L6–L7); otherwise `conflict`, no attempt or other write
+      (P10). An `AmountOverflow` → `conflict`, no write. No owned key opens a new write path.
+3. H6 identity probe, at a free key: the identity is held for overflow under another key → `conflict` for an `Item`
+   (overflowing or not, whatever its routing would be) or an `AmountOverflow`; no receipt, credit or hold change (L4–L5).
+4. Free key only, the shipped routing (`connector_intake_live.cpp:997–1031`, `classify` `:178–197`, `:414`): before the
+   cut → `baseline_only`; a non-primary or aggregate lane, a non-individual award class, a non-member or unresolved
+   history slot, or a confirmation → the existing audit-only, confirmation-only or confirmation path, as shipped. None
+   of these gets a hold row, a registry key or a cap slot (spec l.150: only input that would have effects is held;
+   L1–L3). Only creation-eligible individual support continues.
+5. H4 steps 1–4: raw amount bound (`limit_exceeded`), grammar over 512 bytes (`invalid_input`), overflow or not. A
+   non-overflowing `Item` leaves this list for list B; an `AmountOverflow` that does not overflow is `invalid_input`.
+6. H4 step 5: a receipt for the identity under another key (an `Item` takes the ordinary conflict attempt; an
    `AmountOverflow` is `conflict`).
-5. Retained-reference resolution (`conflict`).
-6. H7 caps (`quarantine_full`).
-7. The write: the reason-1 row and, if the payment key is unregistered, its H3 registry row.
+7. Retained-reference resolution (`conflict`).
+8. H7 caps (`quarantine_full`).
+9. The write: the reason-1 row and, if the payment key is unregistered, its H3 registry row.
 
 ## B. `admit_managed_impl`
 
@@ -94,3 +102,20 @@ entry count against the page (`:190–191`, `intake_limit`), then per entry its 
 revisions, continuation, page, reconnect, normalized bytes) and duplicate keys or slots (`:196–209`, `conflict`). It then calls
 `prepare(…, true)` (`:212`), which runs steps 1–6 and skips step 7's fresh-slot qualification, and finally checks the
 page's aggregate quota (`:220`, `quarantine_full`).
+
+## D. Ordering rows
+
+Synthetic, as in main §6. "No hold" means no hold row, registry key or cap slot. Each pins a list position above.
+
+| # | Given | Input | Expected | List |
+| --- | --- | --- | --- | --- |
+| L1 | primary live lane, cut C | individual support `Item` before C with a valid 600-byte overflowing amount, free key | `baseline_only`; no write, no hold | A.4 |
+| L2 | non-primary live lane | individual support `Item` with a valid 600-byte overflowing amount, free key | audit-only receipt as shipped (`held` without `hold`); no hold | A.4 |
+| L3 | history page, slot not a member | `Item` with a valid 600-byte overflowing amount, free key | audit-only as shipped; no hold | A.4 |
+| L4 | main O1 (G held under K) | `Item` with G's identity before cut C, free key J | `conflict`, not `baseline_only`; no receipt | A.3 (882.9) |
+| L5 | main O1 (G held under K) | `Item` with G's identity on a non-primary lane, free key J | `conflict`, not audit-only; no receipt | A.3 (882.9) |
+| L6 | `Item` I admitted at K after cut C1; a new baseline moves the cut to C2 past I | I re-delivered identically at K | `exact_replay` with I's original outcome, not `baseline_only` | A.2b (288.27) |
+| L7 | `Item` I admitted at K on a primary lane; a policy revision makes that lane non-primary | I re-delivered identically at K | `exact_replay` with I's original outcome and retained admission | A.2b (288.27) |
+| L8 | a `recovery::admit` closure retained at K after the upgrade | the identical `recovery::admit` at K | `exact_replay` (`sqlite_connector_intake_receipt.cpp:597–611`); no hold or registry change | B.5 (R882C-35) |
+| L9 | an unidentified item quarantined at K after the upgrade | the identical `stage_quarantine` at K | `QuarantineStatus::exact_replay` (`sqlite_connector_intake.cpp:152–167`); no hold or registry change | C.5 (R882C-35) |
+| L10 | main P9's A at kA, its chain stopped after the receipt unit | the identical `Item` at kA | receipt `exact_replay`; the chain resumes its first unfinished unit as today (V288I-2, `connector_intake_live.cpp:750–757`) | A.2b (R882C-33) |
