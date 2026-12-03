@@ -105,4 +105,26 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
         LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
             subathon_storage_003_w2_w4_writer subathon_contribution_review
         LABELS "storage-003-w2-w4;acceptance;qt;server" TIMEOUT 240)
+
+    # #949 T1: every direct head writer follows the clock slot at v22+ (intended red until
+    # the implementation PR). It reuses STORAGE-036's populated stores and STORAGE-035's
+    # successor advance, linked like storage-036-readers (tests/qt/CMakeLists.txt:525-541).
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1 OR NOT SUBATHON_BUILD_STORAGE_027_STAGE1
+       OR NOT SUBATHON_BUILD_STORAGE_035_STAGE1)
+        message(FATAL_ERROR
+            "The #949 head-writer runner requires the STORAGE-021, -027 and -035 stage options")
+    endif()
+    subathon_add_qt_suite(server_storage_003_head_writers
+        NAME storage-003-head-writers
+        SOURCES head_writers_tests.cpp ../storage_021/fake_ops02_update_hold.cpp
+            ../storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support subathon_contribution_review
+            subathon_sqlite_reference_authority subathon_sqlite_milestone_target_edits
+            subathon_sqlite_modifier_activations subathon_sqlite_rate_overrides
+            subathon_refund_entitlement subathon_sqlite_account_sessions
+            subathon_reference_intake subathon_credential_storage
+        LABELS "storage-003-head-writers;acceptance;qt;server;intentional-red" TIMEOUT 900)
+    target_include_directories(server_storage_003_head_writers PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" ../storage_021)
 endif()
