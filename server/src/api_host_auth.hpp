@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // API-013 (#600): bounded host authentication continuation, the additive surface of
 // docs/contracts/host-auth-continuations-v1.md as rebased (…-rebase.md, cited R:) and
-// corrected (…-rebase-corrections.md RC1-RC16, …-corrections-2.md RC17-RC19).
+// corrected (…-rebase-corrections.md RC1-RC16, …-corrections-2.md RC17-RC19,
+// …-corrections-3.md RC20).
 // Server-private: it names the SESSION-010 handoff. Tests stage: the definitions are the
 // inert test-only successes of tests/qt/api_013/stub.cpp until the implementation stage.
 #pragma once
@@ -153,6 +154,9 @@ class AuthStageDispatcher {
     // Must not throw; the host catches one that does at its boundary (C:183-191).
     virtual void settle(const AuthSettlementView &) = 0;
     virtual void complete(AuthCompletion &, const StageResultView &) = 0;
+    // RC20: the compiled stage kinds of this purpose, read once when AuthHost binds the
+    // dispatcher. try_stage of any other kind refuses unavailable before any reservation.
+    virtual std::span<const StageKind> stage_kinds() const noexcept = 0;
 };
 struct AuthPorts {
     std::map<AuthPurpose, std::shared_ptr<AuthStageDispatcher>> dispatchers;
