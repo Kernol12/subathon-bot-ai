@@ -173,7 +173,7 @@ inline void seed_slot(const s3::DisposableFile &file, Seed seed = {}) {
 }
 
 // One writer unit. `returned` records whether the stage came back before COMMIT, which
-// separates a refusal before any write (r5) from a COMMIT failure (867.1).
+// separates a refusal inside the stage (r5) from a failure at COMMIT (867.1).
 struct Outcome {
     SqliteWorkResult result;
     bool returned{false};
