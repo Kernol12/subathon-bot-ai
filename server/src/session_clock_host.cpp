@@ -57,6 +57,19 @@ std::shared_ptr<CurrentSessionClock> bind(const std::shared_ptr<detail::BindingS
     return std::make_shared<BoundClock>(state, std::move(scope));
 }
 } // namespace
+namespace detail {
+std::shared_ptr<CurrentSessionClock> bind_body(const std::shared_ptr<BindingState> &state,
+                                               const SqliteWorkContext &context) {
+    if (!state || state->owner != std::this_thread::get_id() || !state->alive.load() ||
+        state->sampling)
+        return unavailable_clock();
+    try {
+        return session_clock::bind(state, HostBindingAccess::body(*state, context));
+    } catch (...) {
+        return unavailable_clock();
+    }
+}
+} // namespace detail
 struct HostClock::Impl {
     std::weak_ptr<detail::BindingState> state;
 };
