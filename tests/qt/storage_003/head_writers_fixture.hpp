@@ -12,7 +12,9 @@
 #include "../storage_036/reader_stores.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
+#include <optional>
 
 namespace head_writers {
 namespace s35 = storage_035_fixture;
@@ -268,7 +270,7 @@ struct Family {
         s3::shutdown_writer(writer);
     }
 
-    // A copy of `base`, slotted unless `slotless`.
+    // A copy of `base`, slotted with `seed`; std::nullopt leaves it slotless.
     Owned store(const Owned &base, std::optional<Seed> seed = Seed{}) const {
         auto copy = copy_of(*base);
         if (seed)

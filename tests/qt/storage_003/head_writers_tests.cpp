@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #949 tests stage T1 (advisor 949.1, 949.2): criterion H1, the refund timer resolution
 // (server/src/sqlite_financial_refunds.cpp:1527-1645, head write at :1636), through both
-// callers, and its replay fence. Examples: build/949/examples.md (frozen with this commit).
+// callers, and its replay fence. Examples: build/evidence/949/tests-t1/examples-<commit>.md, the
+// copy frozen for each reviewed commit (author working copy: build/949/examples.md).
 //
 // Sources: 867.1 (a head move without the slot fails at COMMIT with sql_failure), #949's
 // 867.3 point 2 (a slotless upgraded store aborts at the statement), the v22 schema
@@ -9,8 +10,8 @@
 // (PR #1003 "Governed stage" and "Closure fence").
 //
 // Intended red on main: H1-a1, H1-a2, H1-d23, H1-d25 (COMMIT sql_failure: the resolution does
-// not follow the slot), FN-1 and FN-2 (they replay after H1-a2) and RF-1..3 (main reaches COMMIT
-// instead of refusing before any write). H1-b, H1-c1 and H1-c2 are controls that pass on main.
+// not follow the slot), FN-1..3 (they replay after H1-a2) and RF-1..3 (main reaches COMMIT
+// instead of refusing inside the unit). H1-b, H1-c1 and H1-c2 are controls that pass on main.
 //
 // Correction T1-1: examples rows H1-b1/b2 ("pre-fix control") are one durable row here. The
 // pre-fix behaviour of both callers is the recorded red of H1-a1/a2; H1-b pins the schema
@@ -53,9 +54,13 @@ class Storage003HeadWritersTests final : public QObject {
                     after.token == QByteArray::fromStdString(resolution->after.token),
                 row + ": the head is the resolution's after-state");
         // r5: slot S(g,r) -> S(g+1,r+1), base and configuration from the after-state, Main/Grace
-        // from the typed after-state; cadence, ledger, pending pair and document kept.
+        // from the typed after-state; cadence, ledger, pending pair and document kept. The
+        // fixture implies Main = Grace = 0 independently: the timer was moved to
+        // {Finished, Main, 0, 0} and the finished outcome leaves the time effect unapplied.
+        require(after.main == 0 && after.grace == 0,
+                row + ": the after-state keeps the fixture's Main 0 and Grace 0");
         s3::expect_rows(s3::read_stopped(*store, "SELECT * FROM subathon_clock_checkpoint", 2),
-                        {slot_row(after.token, after.configuration, 2, 2, after.main, after.grace)},
+                        {slot_row(after.token, after.configuration, 2, 2, 0, 0)},
                         row + ": the slot follows");
         // r5: one root at revision r+1, ordinal 0, keyed by the operation that moved the
         // head, its document over (before, after) with counters g, r, g+1, r+1.
@@ -82,7 +87,7 @@ class Storage003HeadWritersTests final : public QObject {
         const auto o = attempt(writer, [&](const auto &s) {
             return live ? family_.resolve_live(s) : family_.resolve_port(s);
         });
-        require(!o.returned && o.result.transaction != TransactionOutcome::committed &&
+        require(!o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
                     o.result.error == WorkError::sql_failure,
                 row + ": the statement aborts with sql_failure" + describe(o));
         expect_reusable(writer);
@@ -90,7 +95,9 @@ class Storage003HeadWritersTests final : public QObject {
         require(cut(*store) == old, row + ": nothing changes");
     }
 
-    // RF rows: the follow refuses before any write (r5), so the stage never returns.
+    // RF rows: r5 refuses before any write. These rows observe that the unit is refused inside
+    // the stage (it never returns to COMMIT), rolled back with nothing changed; the ordering
+    // inside the unit is left to the implementation's code review (R949T-3).
     void refuses(Seed seed, WorkError error, const QString &row) {
         const auto store = family_.store(family_.u22, seed);
         const auto old = cut(*store);
@@ -98,17 +105,23 @@ class Storage003HeadWritersTests final : public QObject {
         require(writer.open(store->path(), finance::limits()) == StorageError::none,
                 row + ": open the edited store");
         const auto o = attempt(writer, [&](const auto &s) { return family_.resolve_live(s); });
-        require(!o.returned && o.result.transaction != TransactionOutcome::committed &&
+        require(!o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
                     o.result.error == error,
-                row + ": refused before any write" + describe(o));
+                row + ": refused inside the unit, not at COMMIT" + describe(o));
         expect_reusable(writer);
         s3::shutdown_writer(writer);
         require(cut(*store) == old, row + ": nothing changes");
     }
 
-    // A slotted store after a committed live resolution (H1-a2), for the replay rows.
-    Owned resolved_store() {
+    // A slotted store after a committed live resolution (H1-a2), for the replay rows, with the
+    // head tokens before and after it.
+    struct Resolved {
+        Owned store;
+        QByteArray before, after;
+    };
+    Resolved resolved_store() {
         auto store = family_.store(family_.u22);
+        const auto before = head_of(*store).token;
         SqliteWriter writer;
         require(writer.open(store->path(), finance::limits()) == StorageError::none,
                 "FN: open the slotted store");
@@ -116,7 +129,24 @@ class Storage003HeadWritersTests final : public QObject {
         s3::shutdown_writer(writer);
         require(o.result.transaction == TransactionOutcome::committed,
                 "FN precondition: H1-a2 commits" + describe(o));
-        return store;
+        const auto after = head_of(*store).token;
+        return {std::move(store), before, after};
+    }
+
+    // The replay on an edited stopped store refuses before disclosure: {rolled_back,
+    // sql_failure}, nothing changes and the writer is reusable.
+    void replay_refused(const s3::DisposableFile &store, const QString &row) {
+        const auto old = cut(store);
+        SqliteWriter writer;
+        require(writer.open(store.path(), finance::limits()) == StorageError::none,
+                row + ": reopen");
+        const auto o = attempt(writer, [&](const auto &s) { return family_.resolve_live(s); });
+        require(!o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
+                    o.result.error == WorkError::sql_failure,
+                row + ": the fence refuses the replay" + describe(o));
+        expect_reusable(writer);
+        s3::shutdown_writer(writer);
+        require(cut(store) == old, row + ": nothing changes");
     }
 
   private slots:
@@ -185,7 +215,8 @@ class Storage003HeadWritersTests final : public QObject {
     // matching root and writes nothing.
     void fn1MatchingRootReplays() {
         s3::check([this] {
-            const auto store = resolved_store();
+            const auto resolved = resolved_store();
+            const auto &store = resolved.store;
             const auto old = cut(*store);
             SqliteWriter writer;
             require(writer.open(store->path(), finance::limits()) == StorageError::none,
@@ -199,39 +230,56 @@ class Storage003HeadWritersTests final : public QObject {
         });
     }
 
-    // FN-2: the own root relabelled (another operation ref) no longer echoes the retained
-    // resolution; the replay refuses before disclosure: {rolled_back, sql_failure}.
+    // FN-2: the own root relabelled (another operation ref) can no longer be found by its key;
+    // the replay refuses before disclosure.
     void fn2RelabelledRootRefusesReplay() {
         s3::check([this] {
-            const auto store = resolved_store();
-            alter(*store, "UPDATE subathon_clock_evidence SET operation_ref=X'72656c6162656c' "
-                          "WHERE revision=2 AND ordinal=0");
-            const auto old = cut(*store);
-            SqliteWriter writer;
-            require(writer.open(store->path(), finance::limits()) == StorageError::none,
-                    "FN-2: reopen");
-            const auto o = attempt(writer, [&](const auto &s) { return family_.resolve_live(s); });
-            require(!o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
-                        o.result.error == WorkError::sql_failure,
-                    "FN-2: the fence refuses the replay" + describe(o));
-            expect_reusable(writer);
-            s3::shutdown_writer(writer);
-            require(cut(*store) == old, "FN-2: nothing changes");
+            const auto resolved = resolved_store();
+            alter(*resolved.store,
+                  "UPDATE subathon_clock_evidence SET operation_ref=X'72656c6162656c' "
+                  "WHERE revision=2 AND ordinal=0");
+            replay_refused(*resolved.store, "FN-2");
+        });
+    }
+
+    // FN-3 (R949T-1): the own root is still found by its key but does not echo the retained
+    // resolution. #949's criterion: the `existing` replay checks that the resolution's own root
+    // echoes the retained result; r5's closure fence (PR #1003 "Closure fence"): the record's
+    // own root "must echo it exactly". Its document names the retained before-state as the
+    // after ref (independent encoder, counters 1,1,2,2 kept); the row keeps its key, base and
+    // configuration, so every FK stays valid.
+    void fn3NonEchoingRootRefusesReplay() {
+        s3::check([this] {
+            const auto resolved = resolved_store();
+            const auto scope = QByteArray::fromStdString(family_.closure->operation.operation_scope);
+            const auto ref = QByteArray::fromStdString(family_.closure->operation.operation_ref);
+            const auto wrong =
+                root_document(scope, ref, resolved.before, resolved.before, {1, 1, 2, 2});
+            require(wrong != root_document(scope, ref, resolved.before, resolved.after,
+                                           {1, 1, 2, 2}),
+                    "FN-3: the edited document differs from the echoing one");
+            detached(resolved.store->path(), [&](QSqlQuery &q) {
+                require(q.prepare("UPDATE subathon_clock_evidence SET document=? "
+                                  "WHERE revision=2 AND ordinal=0") &&
+                            (q.addBindValue(wrong), q.exec()) && q.numRowsAffected() == 1,
+                        "FN-3: replace the own root's document");
+            });
+            replay_refused(*resolved.store, "FN-3");
         });
     }
 
     // RF-1..3 (r5): drift and a missing root fail the unit as sql_failure, counter exhaustion
-    // as the writer's own resource_limit, each before any write. RF-2 (correction 4): with
+    // as the writer's own resource_limit, each before any write (observed: inside the unit). RF-2 (correction 4): with
     // valid FKs the join (sqlite_clock_follow.cpp:24-28) cannot come back empty, so r5's "a slot
     // without its root refuses" is reached by the coherence check (:296-317): the joined root
     // is not the head's (its base is another state).
-    void rf1DriftRefusesBeforeWrites() {
+    void rf1DriftRefusesInsideUnit() {
         s3::check([this] { refuses({.main_drift = 1}, WorkError::sql_failure, "RF-1"); });
     }
-    void rf2MissingRootRefusesBeforeWrites() {
+    void rf2MissingRootRefusesInsideUnit() {
         s3::check([this] { refuses({.foreign_root = true}, WorkError::sql_failure, "RF-2"); });
     }
-    void rf3ExhaustedCountersRefuseBeforeWrites() {
+    void rf3ExhaustedCountersRefuseInsideUnit() {
         s3::check([this] { refuses({.exhausted = true}, WorkError::resource_limit, "RF-3"); });
     }
 };
