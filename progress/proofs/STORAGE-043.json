@@ -17,6 +17,7 @@
     "https://github.com/Kernol12/subathon-bot-ai/issues/1139#issuecomment-7376143475",
     "https://github.com/Kernol12/subathon-bot-ai/issues/1139#issuecomment-7376852672",
     "https://github.com/Kernol12/subathon-bot-ai/issues/1139#issuecomment-7377332829",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1139#issuecomment-7379404507",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7375983036",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7375983411",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7375983804",
@@ -28,7 +29,10 @@
     "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7377334014",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7377334529",
     "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7377334938",
-    "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7377335339"
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7377335339",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7379407264",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7379407602",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7379407970"
   ],
   "limitations": [
     "Scope: STORAGE-043 (#1139, filed under advisor 949.5 from R949I-6) makes the H2 refund replay in accept_refund (server/src/sqlite_financial_refunds.cpp) run clock_closure_fence with the command's typed principal.installation_ref after match_refund and before the disclosure check, as #949's H1 replay and #834's historical() do (PR #1003, \"Closure fence\" and \"Numbered r5 correction 03\"). The production change is +6/-0: four comment lines and the two-line call. Synthetic fixtures only.",
@@ -42,12 +46,12 @@
     "Out of scope (advisor 1139.2): C1139I-2, the same current-head survivor on H1's replay (resolve_timer, #949's merged scope), is #1149 [STORAGE-046] \"Pin H1 replay after a later head move\" (open).",
     "Recorded, not pinned (C1139I-5, under 1133.26): V1139I-4 (an H2 call that keeps the retained after.token but splices the current head's configuration_ref) is implausible, because the call passes old->application.after whole, and unreachable, because both shipped head writers keep the configuration (sqlite_application_bundle_access.cpp:788-789 and financial_refund_application.cpp:263-275). The first configuration-changing governed writer must add a replay-after-configuration-move row on H1 and H2.",
     "Non-blocking, carried: R1139T-2/V1139T-2 and R1139T-3/V1139T-3 (fence placement and key argument) were read checks, confirmed by the implementation reviews and pinned for placement by RP-d; C1139T-1 corrected their premise. R1139D-2 (describe() does not print the reply's disposition), R1139I-1 (the record overload would be equivalent; no change required). V1139I-1 was raised to blocker C1139I-1 and resolved by RP-h (V1139I-3). C1139I-6 (the remote branch was behind) is resolved: the PR head on GitHub is 5009aea3.",
-    "Proof level: implemented, with local runs only so far. At 5009aea3 the closing review ran its own configure and build of server_storage_003_head_writers and got 35 passed, 0 failed, 0 skipped (run log SHA-256 c15d264e74b5e113bafff5f033091bcfdb9f7dbf0d8c4fa325c0c8be17fb4b87 as stated in its receipt; not recomputed here). Author logs at 5009aea3: head-writers-5009aea3.log 35/0/0, SHA-256 ca93df575645a82abd432601a6d00539d3e2f965292b4dd0dbf5eb78eb740a73; the CI storage-003 step 8/8 with the extracted verifier at count 35, ci-storage003-step-5009aea3.log SHA-256 a9ddd0043408462c6227dcf82ae421fb61394ff8ac0e5883c369d39e4ee3842e. An earlier partial-build setup error log at 5009aea3 is superseded and is not a test result. The credited pass is required hosted CI on the reviewed head with count 35; it was running and not yet reported when this record was drafted, so no run ID is recorded.",
+    "Proof level: implemented, with local runs and passing required hosted CI on the reviewed code head 5009aea3. At 5009aea3 the closing review ran its own configure and build of server_storage_003_head_writers and got 35 passed, 0 failed, 0 skipped (run log SHA-256 c15d264e74b5e113bafff5f033091bcfdb9f7dbf0d8c4fa325c0c8be17fb4b87 as stated in its receipt; not recomputed here). Author logs at 5009aea3: head-writers-5009aea3.log 35/0/0, SHA-256 ca93df575645a82abd432601a6d00539d3e2f965292b4dd0dbf5eb78eb740a73; the CI storage-003 step 8/8 with the extracted verifier at count 35, ci-storage003-step-5009aea3.log SHA-256 a9ddd0043408462c6227dcf82ae421fb61394ff8ac0e5883c369d39e4ee3842e. An earlier partial-build setup error log at 5009aea3 is superseded and is not a test result. The credited pass is required hosted CI on the reviewed head with count 35: run 47100353455 at 5009aea3a51e34b1aa4b40b508bcb4c9f7252977 concluded success, with jobs core, native, qt, scaffold, schema-validation (ubuntu-22.04) and schema-validation (ubuntu-24.04) all success, and the GitGuardian Security Checks check on that commit success (7 required checks). Its qt job (144232167825), step \"Run and verify reviewed STORAGE-003 W1–W4, head-writer and STORAGE-033 suites\", expects storage-003-head-writers.suite at 35 and logs Totals: 35 passed, 0 failed, 0 skipped. The run is at 5009aea3: the later commits 02e48bdb, 5f3703b8 and e5f53e3d add only proof data (the brief, the policy entry and this record). Hosted CI for the pushed head e5f53e3d was running when this was written and is not recorded.",
     "Local receipts are cited by digest only. SHA256SUMS digests under build/evidence/1139/, each verified with sha256sum -c: tests e47727a0833f96b677c5353d2b79b528a3d3bba6fca4a7dad4f27bd76816c417 (2 entries), impl 9c055ea2989364743e1fc9173b7b7ffe3907bcede085014e3e1e228339e41b6d (21 entries; receipts are not listed in it). Receipt SHA-256, computed from the saved files: tests initial initial-review-c873c178-b81a3398.md 087cc0ec598901fda08295bd6bce045dd7c65d6196ead21f8c37cc6caaa94260; tests Codex codex-verify-c873c178-01a23b88.md f99ffa207b8c82ed6bad39700b03d60b1ee1ffad207eee1d7de8a08e0fbd2620; tests closing closing-review-c873c178-223e9bff.md dfaf451982c71d052ef409288f9880bd05c8998d6c38eb2fa5d8cd77d0677d08; sweep table sweep-table-c873c178.md 4541bd92f18d3d0d99470dfaae3286003ca5784e787e867c592d7d86c515a9ca; RP-d test review test-review-rpd-539075e5-c605cd55.md 48e1fda1c4e9364da4da9d5025884354bf31a41bd1f92cfb355eb10cf67eecb0; impl initial initial-impl-review-3904702c-60156fd6.md a929cd9a13a6acf49ce2b7145e3e32ccf719bd2851275d5f8f2dccf90e84031f; impl Codex codex-verify-3904702c-01a23ba6.md c362fe87b0ed08f6417489c9ed5a3aacbe873a08de4d314512b88e0bdc3a7559; impl closing closing-review-3904702c-4ab32c78.md a1042e4f2b54c808691900680eec7f14e2807bde0dcaef2a6775c101516d198e; RP-h test review test-review-rph-5009aea3-55674eff.md bba9e4843e4678bd411804f9d7e1ea8f6d4cbcb24dfa288041f20261d566fdcc; Codex re-check codex-recheck-5009aea3-01a23bbb.md d7ac945c27d17ec7f22ddb6a4bb7d36d0be801b95a29e5a216c30d794fa2d806; final closing closing-review-5009aea3-79d06bbf.md 54c9127ba2bb015fa059c78abdaf3ecbc9a3b15ccde0d0f894b797d8feb3e2a5. This record names no credential.",
     "Stage lines on #1139: tests c873c178, packet digest 2789ec7946014e07 (comment 7375982614); RP-d 539075e5, packet digest 48e1fda1c4e9364d (comment 7376143475); implementation 5009aea3, packet digest 8f31593f993586a2 (comment 7377332829). The 16-hex packet digests are quoted from those lines and were not recomputed.",
     "Reviewers are identified by the session ids stated in their relayed receipts. The implementation Codex verification at 3904702c names a T3 thread instead of a session id; it is kept as the short id 01a23ba6 from its receipt filename (precedent 333.58). The RP-h test reviewer states no id; 55674eff is from its receipt filename. Every receipt was relayed unchanged by the coordinator thread. Review times are omitted.",
     "Authorship: this record is written by a delegated Claude session (9282f5af-8b15-472c-be76-18146d3d9d4b, read from its scratchpad path) for the coordinator thread mcp:launch:2fa6f2e2..., from the coordinator's brief. git:Kernol12 in authors is the commit identity: every #1139 commit carries it with a Claude Opus 5.5 co-author line. The tests and implementation were written by delegated Claude sessions whose ids no receipt, PR body or commit names, so they are not recorded here.",
-    "Proof data: the record-only data commit that adds docs/tasks/STORAGE-043.md, this record and the policy entry is not yet reviewed. The pointer is not yet in a reviewed packet; tools/check_publication.py --complete requires a new ID's pointer to be bound in a complete reviewed packet. Following STORAGE-044 (data commit d3e596c8, Codex and Claude closing checks, then the binding commit 10577e36) and API-043 (f7160ed2, 518a6f48), a Codex check and a Claude closing check of this data commit follow, then a record-only commit binds the implementation packet to it."
+    "Proof data chain: 02e48bdb (data commit: the pointer docs/tasks/STORAGE-043.md, this record and the policy entry) -> 5f3703b8 (tests stage bound at the head, advisor 1139.3) -> e5f53e3d86d6dce126c9f13c7acccf2db8ef6389 (two limitation strings revised for V1139P-1). Codex 01a23bc7-7a12-7682-9bc3-3d538452d88b checked 5f3703b8 and requested changes (blocker V1139P-1; V1139P-2 and V1139P-3 verified; comment 7379407264). Codex 01a23bca-01f3-71f0-8d7a-28ecd91c9ec9 approved e5f53e3d (V1139P-4 to V1139P-6; comment 7379407602), and the Claude closing check 641aa2e8-902f-4d54-8490-9339c802a32b approved e5f53e3d (C1139P-1 to C1139P-3 non-blocking; comment 7379407970). Stage line on #1139: comment 7379404507, packet digest b105059c70037dfb, quoted and not recomputed. Proof receipt SHA-256, computed from the saved files under build/evidence/1139/impl/ and not listed in its SHA256SUMS (C1139P-2): codex-proof-5f3703b8-01a23bc7.md 6b0c733448fcf57c8784e74553a27af483d9de73088751ee8805154674d90ca3; codex-proof-e5f53e3d-01a23bca.md 123162691cff466d64966849af225f5fe3994768313b150fbb5dd82bcfdc8b4b; closing-proof-e5f53e3d-641aa2e8.md 2f1adc4a9a346b4ee2c794d5e8d238ea15e81ab0d9d293a9e3375e10569e43d3. The implementation packet is bound at e5f53e3d with the pointer path added; its other paths are byte-identical from 5009aea3 to e5f53e3d. This final record-only commit, written by a delegated Claude session (6bf90565-b1ca-4c62-b7a4-89d360cb098a, read from its scratchpad path) for the coordinator thread, is not itself reviewed (1023.53, precedents API-043 518a6f48 and STORAGE-044 10577e36)."
   ],
   "verification": {
     "intended_red_c873c178": "observed_red",
@@ -144,12 +148,13 @@
         ]
       },
       "implementation": {
-        "revision": "5009aea3a51e34b1aa4b40b508bcb4c9f7252977",
+        "revision": "e5f53e3d86d6dce126c9f13c7acccf2db8ef6389",
         "authors": [
           "git:Kernol12"
         ],
         "paths": [
           ".github/workflows/ci.yml",
+          "docs/tasks/STORAGE-043.md",
           "server/src/sqlite_financial_refunds.cpp",
           "tests/qt/storage_003/head_writers_fixture.hpp",
           "tests/qt/storage_003/head_writers_tests.cpp"
@@ -226,6 +231,53 @@
             "findings": [
               "C1139I-5",
               "C1139I-6"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23bc7-7a12-7682-9bc3-3d538452d88b",
+            "revision": "5f3703b8cfc0a256d7e35eefbb80509f3e5b4d77",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7379407264",
+            "findings": [
+              "V1139P-1",
+              "V1139P-2",
+              "V1139P-3"
+            ],
+            "blocking_findings": [
+              "V1139P-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23bca-01f3-71f0-8d7a-28ecd91c9ec9",
+            "revision": "e5f53e3d86d6dce126c9f13c7acccf2db8ef6389",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7379407602",
+            "findings": [
+              "V1139P-4",
+              "V1139P-5",
+              "V1139P-6"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:641aa2e8-902f-4d54-8490-9339c802a32b",
+            "revision": "e5f53e3d86d6dce126c9f13c7acccf2db8ef6389",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1148#issuecomment-7379407970",
+            "findings": [
+              "C1139P-1",
+              "C1139P-2",
+              "C1139P-3"
             ],
             "blocking_findings": []
           }
