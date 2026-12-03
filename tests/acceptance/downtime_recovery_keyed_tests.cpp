@@ -629,4 +629,25 @@ TEST(DowntimeRecoveryKeyed, I11PreviewBudgetWithoutZoneOrGap) {
             EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
     }
 }
+
+// R1133I3-1: the legacy entry ceiling (recovery_max_schedule_entries 16,384; "covers
+// captured schedules, delivered IDs and retained rows", downtime_recovery.hpp; header
+// l.36-37) is charged at three sites: schedules (base l.121), retained rows (l.122) and
+// each schedule's delivered IDs (l.130). F has 1 schedule and no retained rows, so 16,383
+// delivered IDs reach exactly 16,384 entries and give a preview; 16,384 IDs are 16,385,
+// InputLimit. The retained key count stays 16,384, so only the delivered count changes.
+TEST(DowntimeRecoveryKeyed, I12DeliveredIdsReachEntryCeiling) {
+    for (const std::int64_t count : {16'383, 16'384}) {
+        SCOPED_TRACE(count);
+        Fixture f;
+        for (std::int64_t i = 1; i <= count; ++i)
+            f.delivered[0].push_back(key(2'000 - i * day));
+        f.delivery.retained_delivery_keys = 16'384;
+        const auto result = preview_keyed_downtime_recovery(f.input());
+        if (count == 16'384)
+            expect_refused<RecoveryKeyedPreviewRefusal>(result, Want::InputLimit);
+        else
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
+    }
+}
 } // namespace
