@@ -208,8 +208,14 @@ Build directories and scratch files of a task are disposable. They go under one
 directory named after the task, for example `${TMPDIR:-/tmp}/TASK-ID/`, with one
 subdirectory per session.
 
-- A delegated author deletes its own subdirectory before it reports. For review
-  sessions, follow the build cleanup rule below and retain the session's records.
+- Before reporting, a delegated author may remove only its exact disposable
+  scratch subdirectory, after saving and checking its records and confirming
+  that no session or pending stage needs it, including under another task. The
+  same checks apply to shared task scratch, and a refused deletion stops the
+  cleanup. If a scratch directory contains a build tree or a worktree, the
+  author keeps it, and the specific cleanup rule below for that tree applies.
+  For review sessions, follow the build cleanup rule below and retain the
+  session's records.
 - Before deleting, the session writes the commands and results it relies on into its
   handoff or review comment. Raw evidence that must be kept moves to ignored private
   storage outside the task directory, and the comment says where it is.
@@ -233,9 +239,12 @@ subdirectory per session.
     `ninja -C "$build_tree" -t clean`. Do not delete the directory or files in
     it with `rm` or a similar command. When a tree has no such clean command,
     leave it in place and report it.
-  - Before running the clean command, verify that every path it would remove is
-    a regenerable build product inside the exact build tree and that the command
-    preserves the tree's configuration and all required session records. For a
+  - Before either build clean, of a review build or of an author build, apply
+    the record and regeneration rules under "Save the records first" below,
+    including when a handoff, receipt or review names only a directory. Verify
+    that every path the command would remove is a regenerable build product
+    inside the exact build tree and that the command preserves the tree's
+    configuration and all required session records. For a
     Ninja tree, the dry run `ninja -C "$build_tree" -n -t clean` lists those
     paths and removes nothing. If you cannot verify this, leave the tree in
     place and report it.
@@ -254,8 +263,10 @@ subdirectory per session.
     yes").** After reading back the author's merge, the coordinator cleans only
     an exact build tree that it has verified to belong to that author session,
     in a worktree that must stay under "What stays" below. It keeps the build
-    while any session or pending stage needs it, also under another task, and
-    applies every check, the clean command and the refusal rule above.
+    while any session or pending stage needs it, also under another task. It
+    applies the same record, dry-run, command, permission and refusal checks as
+    for a review build. For an author build, the author's verified assignment
+    and the merge read-back establish ownership and timing.
   - Run each clean command through the same permission check. If it is refused,
     leave the tree in place, stop and follow "Refused steps" in
     [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
@@ -267,7 +278,10 @@ subdirectory per session.
   the thread listed as coordinator under "Current coordinator and advisor
   threads" in the checkpoint on `main`, and it grants no other deletion.
 - After each merge read-back the coordinator checks the worktrees it assigned to
-  that pull request under "Removing a session's worktree" below. It removes a
+  that pull request under "Removing a session's worktree" below. It verifies
+  that each exact path still holds the worktree assigned to that pull request,
+  and keeps and reports a worktree whose path was reused or whose assignment
+  cannot be verified, unless "Closed tasks" below applies. It removes a
   worktree only when no session or pending stage uses it and it holds no
   uncommitted or unpushed work. Otherwise it keeps the worktree and reports it; it
   never forces a removal. It keeps the shared task directory while any session or
@@ -325,7 +339,10 @@ subdirectory per session.
     request, because a later stage gets fresh review sessions. An author
     session's worktree may go once its pull request is merged and read back and
     no later stage of the task will use that session. When the coordinator
-    cannot tell, the worktree goes when the task's issue is closed.
+    cannot tell, the worktree stays at least until the task's issue is closed.
+    For every worktree removal, also after the issue is closed, keep and report
+    the worktree unless you can verify that no session, pending stage or open
+    or parked pull request needs it, including under another issue.
   - **Save the records first.** `git worktree remove` deletes ignored files
     without a warning. The records are every ignored file in the worktree that
     is not a regenerable build product: the session's logs, test results,
@@ -402,8 +419,11 @@ subdirectory per session.
   branch is an ancestor of the current `main` on GitHub, after a fetch. It
   deletes the branch only if it still belongs to the merged pull request, and
   the deletion is conditional on the branch tip still being the exact commit
-  that was verified. For a local branch, read the tip again directly before
-  `git branch -d`. For a remote branch, name the verified commit as the expected
+  that was verified. Delete a local branch only if the deletion itself checks
+  that the tip still equals the verified commit, and the usual protections
+  against deleting a checked-out or unmerged branch still apply; keep and
+  report the branch if you cannot enforce those conditions. For a remote
+  branch, name the verified commit as the expected
   value in the delete command, so that GitHub refuses the deletion when the tip
   has moved; when no such condition can be given, keep the branch and report
   it. Otherwise it keeps the branch and reports it; it never forces a
