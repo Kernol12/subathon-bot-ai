@@ -86,9 +86,12 @@ struct ClientSignalObservation {
 
 // Client lane: owns DesignatedClientDisconnected and its pending value, with the
 // combined reducer's client branch for Connected and Disconnected. Unknown charges no
-// disconnect time and recovers nothing: it clears the client pending value and keeps an
-// established DesignatedClientDisconnected reason. Validates the whole state shape and
-// only the client delay. Never reads or changes stream fields or the notice.
+// disconnect time, never adds a pause (even with a zero delay) and recovers nothing: it
+// clears the client pending value and keeps an established DesignatedClientDisconnected
+// reason. Sources (advisor 1133.1): the spec clears that reason only when the signal
+// "recovers" (l.173); r3 "Unknown client connectivity cannot become a bool" (l.29-30);
+// AGENTS.md "never turn unknown source fields into known values". Validates the whole
+// state shape and only the client delay. Never reads or changes stream fields or notice.
 // Throws std::invalid_argument for invalid state, client delay, enum or elapsed.
 [[nodiscard]] PauseState observe_client_signal(const PauseState &state, const PauseConfig &config,
                                                const ClientSignalObservation &observation);

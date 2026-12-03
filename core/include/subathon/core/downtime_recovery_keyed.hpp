@@ -49,6 +49,7 @@ struct RecoveryKeyedDeliveryBasis {
     // delivered and retained keys present in the input.
     std::size_t retained_delivery_keys{};
     // Last #720 frontier proved before this restart, echoed unchanged. Absent: none.
+    // Not validated by core; relation defined by #835.
     std::optional<RecoveryUtcInstant> last_proved_frontier;
     // A caller-owned #720 reason (MultiEpoch, Source, DeliveryCoverage or
     // UnresolvedFrontier) that makes the keyed closure unavailable.
@@ -74,9 +75,10 @@ struct RecoveryKeyedRow {
 
 // Complete keyed closure. Both row lists are ordered by original UTC start, schedule
 // ref bytes, nominal local start, then First before Second. Selected rows are new keys
-// whose start lies in (checkpoint, restart], and strictly before the hard end when the
-// deadline is Reached at restart. Merged windows are the timer projection of the
-// retained effective windows and the selected windows, sorted and merged.
+// whose start lies in (checkpoint, restart], and strictly before the hard end D when
+// the deadline is Reached at restart (r3 l.159); a key starting exactly at D is
+// dropped. Merged windows are the timer projection of the retained effective windows
+// and the selected windows, sorted and merged.
 struct RecoveryKeyedClosure {
     std::vector<RecoveryKeyedRow> retained;
     std::vector<RecoveryKeyedRow> selected;
@@ -130,9 +132,10 @@ enum class RecoveryKeyedPreviewRefusal {
 
 // One bounded pass over the legacy selection (same CORE-004 calls, delivered IDs,
 // zone, retained windows and (checkpoint, restart] slices). Input bounds are the
-// legacy ones plus recovery_keyed_max_schedules and refuse with InputLimit before
-// any selection. Exceeding the delivery-key or output-byte ceiling is not a refusal:
-// it yields ReconstructionLimit. Output bytes charge each echoed basis and delivery
+// legacy ones plus recovery_keyed_max_schedules (r3 l.146) and refuse with InputLimit
+// before any selection, even where the legacy preview accepts the same input.
+// Exceeding the delivery-key or output-byte ceiling is not a refusal: it yields
+// ReconstructionLimit. Output bytes charge each echoed basis and delivery
 // reference, each row's schedule_ref bytes plus 26 (plus 8 when stopped), 16 per
 // merged window and progression slice, 10 per lifecycle transition and 9 per trace
 // entry, checked before copying. Fixed-width scalars are not charged.
