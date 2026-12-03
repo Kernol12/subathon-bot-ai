@@ -864,36 +864,92 @@ RecoveryKeyedPreview k02_record(const RecoveryKeyedInput &in) {
             {Choice::Freeze, Choice::CountElapsed}};
 }
 
-enum class Base { K08, K08Hold, K13, GapUnknown, K03, TwoKey, Pending, PendingHold, K02, K02Hold };
+// R1133T2d-5: F whose checkpoint pause carries Manual, StreamOffline,
+// DesignatedClientDisconnected and StreamStatusUnknown (a valid legacy pause). Freeze and
+// Count keep them, the hold adds RecoveryReview; K01's closure, trace and choices, as the
+// pause neither selects keys nor leaves Active (r3 l.161-162).
+Fixture reasons() {
+    Fixture f;
+    f.pause = {.reasons = {PauseReason::Manual, PauseReason::StreamOffline,
+                           PauseReason::DesignatedClientDisconnected,
+                           PauseReason::StreamStatusUnknown}};
+    return f;
+}
+
+enum class Base {
+    K08,
+    K08Hold,
+    K13,
+    GapUnknown,
+    K03,
+    TwoKey,
+    Pending,
+    PendingHold,
+    K02,
+    K02Hold,
+    Reasons,
+    ReasonsHold
+};
 const std::vector<Base> all_bases{Base::K08, Base::K08Hold, Base::K13,     Base::GapUnknown,
                                   Base::K03, Base::TwoKey,  Base::Pending, Base::PendingHold,
-                                  Base::K02, Base::K02Hold};
-Ctx base_context(Base base, Policy policy, Choice choice) {
+                                  Base::K02, Base::K02Hold, Base::Reasons, Base::ReasonsHold};
+// R1133T2d-6: a fallback episode is a base under configured CountElapsed with the gap
+// Unknown, so Count is unavailable and the Review hold is the fallback; its record has no
+// trace (l.171-172) and admits Freeze only (l.173-174). K03 and GapUnknown are fallback
+// episodes already under CountElapsed.
+bool has_fallback(Base base) { return base != Base::K03 && base != Base::GapUnknown; }
+std::pair<Fixture, Builder> base_parts(Base base, Policy policy) {
     switch (base) {
     case Base::K08:
     case Base::K08Hold:
-        return context(policy, choice, k08(), k08_record);
+        return {k08(), k08_record};
     case Base::K13:
-        return context(policy, choice, k13(), k13_record);
+        return {k13(), k13_record};
     case Base::GapUnknown:
-        return context(policy, choice, gap_unknown(), gap_unknown_record);
+        return {gap_unknown(), gap_unknown_record};
     case Base::K03:
-        return context(policy, choice, k02(16'384), k03_record_for(policy));
+        return {k02(16'384), k03_record_for(policy)};
     case Base::TwoKey:
-        return context(policy, choice, two_key(), two_key_record);
+        return {two_key(), two_key_record};
     case Base::Pending:
     case Base::PendingHold:
-        return context(policy, choice, pending(), k01_record);
+        return {pending(), k01_record};
     case Base::K02:
     case Base::K02Hold:
-        return context(policy, choice, k02(0), k02_record);
+        return {k02(0), k02_record};
+    case Base::Reasons:
+    case Base::ReasonsHold:
+        return {reasons(), k01_record};
     }
-    return context(policy, choice);
+    return {Fixture{}, k01_record};
+}
+Ctx base_context(Base base, Policy policy, Choice choice, bool fallback = false) {
+    auto [fixture, build] = base_parts(base, policy);
+    if (fallback) {
+        fixture.gap = false;
+        build = [inner = build](const RecoveryKeyedInput &in) {
+            auto preview = inner(in);
+            preview.count_schedule_trace.clear();
+            preview.admitted_choices = {Choice::Freeze};
+            return preview;
+        };
+    }
+    return context(policy, choice, std::move(fixture), build);
+}
+// Leaves a fallback episode cannot carry: Count, its trace, a second admitted choice, and
+// the gap tag's presence (already present).
+bool fallback_reachable(const std::string &path) {
+    for (const char *absent : {"count_elapsed", "count_schedule_trace", "admitted_choices",
+                               "gap_unavailable (presence)"})
+        if (path.find(absent) != std::string::npos)
+            return false;
+    return true;
 }
 // The hold exists only under Review for K08; the other bases run every policy.
 std::vector<Policy> policies_for(Base base) {
     // The Review hold exists only under Review for these bases.
-    const bool hold = base == Base::K08Hold || base == Base::PendingHold || base == Base::K02Hold;
+    const bool hold = base == Base::K08Hold || base == Base::PendingHold || base == Base::K02Hold ||
+                      base == Base::ReasonsHold;
     return hold ? std::vector{Policy::Review} : policies;
 }
 // V1133T2d-3: K03 and GapUnknown also hold a Review hold under configured CountElapsed
@@ -1036,6 +1092,40 @@ void extra_proposal_leaves(std::vector<Leaf> &leaves) {
                                       reasons.insert(reason);
                               },
                               true});
+    // R1133T2d-5: an undeclared reason value (6) added, or replacing each carried reason;
+    // RecordMismatch (l.221-223).
+    const auto undeclared = static_cast<PauseReason>(6);
+    for (const auto &[name, at, base] : std::vector<std::tuple<std::string, At, Base>>{
+             {"preview.preview.freeze", freeze_of, Base::K02},
+             {"preview.preview.count_elapsed", count_of, Base::K02},
+             {"preview.preview.review_hold", hold_of, Base::K02Hold}})
+        leaves.push_back({name + ".pause.reasons (undeclared added)", base,
+                          [at, undeclared](auto &p) { at(p).pause.reasons.insert(undeclared); },
+                          true});
+    using Replace = std::tuple<std::string, At, Base, PauseReason>;
+    std::vector<Replace> replaced;
+    for (const auto &[name, at, k02_base, reasons_base] :
+         std::vector<std::tuple<std::string, At, Base, Base>>{
+             {"preview.preview.freeze", freeze_of, Base::K02, Base::Reasons},
+             {"preview.preview.count_elapsed", count_of, Base::K02, Base::Reasons},
+             {"preview.preview.review_hold", hold_of, Base::K02Hold, Base::ReasonsHold}}) {
+        replaced.push_back({name, at, k02_base, PauseReason::Schedule});
+        for (const auto carried :
+             {PauseReason::Manual, PauseReason::StreamOffline,
+              PauseReason::DesignatedClientDisconnected, PauseReason::StreamStatusUnknown})
+            replaced.push_back({name, at, reasons_base, carried});
+    }
+    replaced.push_back(
+        {"preview.preview.review_hold", hold_of, Base::K02Hold, PauseReason::RecoveryReview});
+    for (const auto &[name, at, base, carried] : replaced)
+        leaves.push_back({name + ".pause.reasons (" + std::to_string(static_cast<int>(carried)) +
+                              " -> undeclared)",
+                          base,
+                          [at, carried, undeclared](auto &p) {
+                              at(p).pause.reasons.erase(carried);
+                              at(p).pause.reasons.insert(undeclared);
+                          },
+                          true});
     // R1133T2d-2: order of transitions and of Count's progression slices.
     for (const auto &[name, at, base] : std::vector<std::tuple<std::string, At, Base>>{
              {"preview.preview.freeze.transitions (order)", freeze_of, Base::K08},
@@ -1204,6 +1294,25 @@ TEST(DowntimeRecoveryKeyedRecords, T2dBasesReplayUnchanged) {
             if (base == Base::K08Hold) {
                 EXPECT_EQ(hold_of(p).transitions.size(), 2U);
             }
+            if (base == Base::Reasons || base == Base::ReasonsHold) { // R1133T2d-5
+                for (const auto r :
+                     {PauseReason::Manual, PauseReason::StreamOffline,
+                      PauseReason::DesignatedClientDisconnected, PauseReason::StreamStatusUnknown})
+                    for (auto *x :
+                         {&freeze_of(p), &count_of(p), hold ? &hold_of(p) : &freeze_of(p)})
+                        EXPECT_TRUE(x->pause.reasons.contains(r));
+                if (base == Base::ReasonsHold) {
+                    EXPECT_TRUE(hold);
+                }
+            }
+        }
+    // R1133T2d-6: each fallback episode carries the hold and no Count.
+    for (const auto base : all_bases)
+        if (has_fallback(base)) {
+            SCOPED_TRACE(testing::Message() << "fallback shape, base " << static_cast<int>(base));
+            auto c = base_context(base, Policy::CountElapsed, Choice::Freeze, true);
+            EXPECT_TRUE(c.record.preview.preview.review_hold.has_value());
+            EXPECT_FALSE(c.record.preview.preview.count_elapsed.has_value());
         }
     for (const auto base : all_bases) {
         for (const auto policy : policies_for(base)) {
@@ -1221,6 +1330,13 @@ TEST(DowntimeRecoveryKeyedRecords, T2dBasesReplayUnchanged) {
                 auto c = base_context(base, policy, choice);
                 EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
             }
+        if (has_fallback(base)) {
+            SCOPED_TRACE(testing::Message() << "fallback, base " << static_cast<int>(base));
+            auto c = base_context(base, Policy::CountElapsed, Choice::Freeze, true);
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replay(c)));
+            EXPECT_TRUE(std::holds_alternative<RecoveryReviewWait>(wait_on(c)));
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
+        }
     }
 }
 
@@ -1233,6 +1349,15 @@ TEST(DowntimeRecoveryKeyedRecords, T2dEveryRecordLeafIsCompared) {
             leaf.edit(c.record.preview);
             refuses_replay(c, Want::RecordMismatch);
             refuses_wait(c, Want::RecordMismatch);
+        }
+        // R1133T2d-6: every leaf a fallback episode carries, in replay, wait and resolve.
+        if (has_fallback(leaf.base) && fallback_reachable(leaf.path)) {
+            SCOPED_TRACE(testing::Message() << leaf.path << ", fallback (configured CountElapsed)");
+            auto c = base_context(leaf.base, Policy::CountElapsed, Choice::Freeze, true);
+            leaf.edit(c.record.preview);
+            refuses_replay(c, Want::RecordMismatch);
+            refuses_wait(c, Want::RecordMismatch);
+            refuses_resolve(c, Want::RecordMismatch);
         }
         if (!leaf.resolve)
             continue;
@@ -1277,6 +1402,36 @@ TEST(DowntimeRecoveryKeyedRecords, T2dAdmittedChoiceValueThroughResolve) {
         auto c = base_context(Base::K08, Policy::Review, choice);
         auto &admitted = c.record.preview.admitted_choices;
         admitted.at(choice == Choice::Freeze ? 1 : 0) = choice;
+        refuses_resolve(c, Want::RecordMismatch);
+    }
+}
+
+// R1133T2d-7: the gap tag, the schedule tag and the single admitted value are compared under
+// the CountElapsed choice as well. These episodes admit Freeze only, so a CountElapsed
+// command (or, for the admitted edit, a Freeze command) is an unavoidable second fault; the
+// record comparison comes first (l.177-182, l.288-295). Control: unedited GapUnknown with a
+// CountElapsed command is ChoiceUnavailable (K03's control is in the test above).
+TEST(DowntimeRecoveryKeyedRecords, T2dChoiceGatedLeavesUnderCountChoice) {
+    auto control = base_context(Base::GapUnknown, Policy::Review, Choice::CountElapsed);
+    refuses_resolve(control, Want::ChoiceUnavailable);
+    const std::vector<std::tuple<const char *, Base, Choice, std::function<void(Ctx &)>>> rows{
+        {"gap_unavailable value", Base::GapUnknown, Choice::CountElapsed,
+         [](Ctx &c) {
+             c.record.preview.preview.gap_unavailable = RecoveryGapUnavailable::Discontinuous;
+         }},
+        {"schedule_unavailable value", Base::K03, Choice::CountElapsed,
+         [](Ctx &c) {
+             c.record.preview.preview.schedule_unavailable = RecoveryScheduleUnavailable::Coverage;
+         }},
+        {"admitted [Freeze] -> [CountElapsed], Freeze command", Base::GapUnknown, Choice::Freeze,
+         [](Ctx &c) { c.record.preview.admitted_choices.at(0) = Choice::CountElapsed; }},
+        {"admitted [Freeze] -> [CountElapsed], CountElapsed command", Base::GapUnknown,
+         Choice::CountElapsed,
+         [](Ctx &c) { c.record.preview.admitted_choices.at(0) = Choice::CountElapsed; }}};
+    for (const auto &[name, base, choice, edit] : rows) {
+        SCOPED_TRACE(name);
+        auto c = base_context(base, Policy::Review, choice);
+        edit(c);
         refuses_resolve(c, Want::RecordMismatch);
     }
 }
