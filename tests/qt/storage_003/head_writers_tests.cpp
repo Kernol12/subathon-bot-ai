@@ -325,7 +325,7 @@ class Storage003HeadWritersTests final : public QObject {
                      {target, blob(token)}});
                 return FinancialWorkReply{};
             });
-            require(o.returned && o.result.transaction != TransactionOutcome::committed &&
+            require(o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
                         o.result.error == WorkError::sql_failure,
                     "H1-b: COMMIT fails with sql_failure" + describe(o));
             expect_reusable(writer);
