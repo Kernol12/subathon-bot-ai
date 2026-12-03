@@ -2,7 +2,7 @@
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, tests and
 implementation stages. Numbered clarifications of contract r11 (PR #960 §2 and
-[the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.42. Each one makes an
+[the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.53. Each one makes an
 implied header entry, or a case that the contract leaves unmapped, explicit. C333-UNREAD and C333-UNLOADED each
 add one header value, `ApplicationState::unreadable` and `ApplicationState::unknown`. The last section lists the
 numbered corrections of the contract texts.
@@ -132,6 +132,19 @@ Decided by advisor 333.42 (R333I3-5). State §5 l.187 ("a `load_failed` … is n
 
 > **C333-UNLOADED.** Until the application slot has been read by a clean committed load, the application is not known. (1) `guidance().state` = `unknown`, a new `ApplicationState` value, additive like `unreadable`; `store_available` is true after `load_failed` (the service stays admitted and retries) and false under store-unavailable (§3). (2) `report()`'s installation projection is `unknown`. (3) `submit_application` and `begin_authorization` refuse `store_failed` before any I/O, after the `AuthorityPort` pre-check (state §4), never `application_missing`. A later clean load replaces all three with the loaded state.
 
+## C333-EMPTY: empty callback parameter values
+
+Decided by advisor 333.47 (C333I3-2), as a contract correction. PR #960 §4 l.179 ("malformed, duplicate or empty
+parameters" → `invalid_input`) conflicts with l.158–159 and example 7 (333.16): a role without registered scopes
+sends `scope=` present and empty, "and the link proceeds", and whether Twitch echoes an empty `scope` is unknown
+(G-3).
+
+**C333-EMPTY.** l.179's "empty parameters" covers every parsed callback parameter (state §7 step 2) except
+`scope`. An empty `scope` value is accepted at step 2 and has no effect: the callback's `scope` carries no
+decision (§1 ignores response `scope` fields; step 13 validates against the recorded `ScopeSet`). Every other
+empty value stays literal: an empty `state`, `code`, `error` or `error_description` gives `invalid_input` at
+step 2, before the state lookup, so nothing is consumed and nothing is exchanged.
+
 ## Corrections of the contract texts (implementation stage)
 
 Numbered for the review packets. Each quotes the old and the new text.
@@ -162,8 +175,11 @@ Numbered for the review packets. Each quotes the old and the new text.
      [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md))."
    - `docs/tasks/TWITCH-001.md`, old: "Work type: contract" and "The contract is the proposed public header plus
      the examples table in the PR description." New: "Work type: implementation" and "The contract is the public
-     header and the examples table of [PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960), with three contract files:", followed by the state,
-     records and clarifications files.
+     header and the examples table of [PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960), with three contract files:", followed by the three lines
+     "- [twitch-authorization-state-v1.md](../contracts/twitch-authorization-state-v1.md) (behaviour);",
+     "- [twitch-authorization-records-v1.md](../contracts/twitch-authorization-records-v1.md) (persisted bytes);"
+     and "- [twitch-authorization-clarifications-v1.md](../contracts/twitch-authorization-clarifications-v1.md)
+     (numbered clarifications and corrections)." (R333I0-4: quoted, correction 9).
 5. **C333P1-3 with I333-V11Q-CONSOLIDATE.** This file now holds every #333 clarification: C333-REG, -STAGE, -CB,
    -STATE, -WB, -ADM, -FENCE, -V11Q, -ADAPTER, -ORDER, -AEAD, -PUT, -UNREAD, -CID, -EXP and -DUP.
    - State §5 `04` row, old: "`uncertain`; stage `03`{refresh_uncertain} at g + 1 (V11). Once committed,
@@ -173,3 +189,16 @@ Numbered for the review packets. Each quotes the old and the new text.
      maps to the service's `credential_unreadable` (C333-UNREAD)."
 6. **C333-AEAD** (advisor 333.39, Q7). Old: "the role becomes `credential_unreadable` as in example 36". New: "the
    role stays `uncertain`, and its operations refuse `credential_unreadable`, as in example 36".
+7. **C333-EMPTY** (advisor 333.47), numbered in PR #1117: the section "C333-EMPTY: empty callback parameter values"
+   above, correcting PR #960 §4 l.179.
+8. **R333I3-2** (advisor 333.53), the public header `twitch_authorization.hpp`, `HttpRequest::form_body`. Old:
+   "secrets only here, erased after the call". New, verbatim: "A secret or token is only here or in a header value
+   (the validate request's Authorization); both are erased after the call (correction 8, R333I3-2)."; the
+   parenthesised suffix is the citation. The probe's and every grant flow's validate request carries the token in
+   its `Authorization` header, not the form body.
+9. **R333I0-4** (advisor 333.53; carried from the I0 re-check). Correction 4 now quotes the three task-file lines
+   instead of describing them (above). The state contract header, old: "**Clarifications and corrections**
+   (C333-REG to C333-DUP, advisors 333.29–333.39)". New: "**Clarifications and corrections** (C333-REG to
+   C333-EMPTY, advisors 333.29–333.53)". This file's preamble, old: "decided by advisors 333.29 to 333.47". New:
+   "decided by advisors 333.29 to 333.53". I4 should have applied this correction: it was the first I-PR to edit this
+   file after I3 carried it; I5 applies it (333.53).

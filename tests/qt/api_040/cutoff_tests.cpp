@@ -486,6 +486,150 @@ class Api040CutoffTests final : public QObject {
             r.stop();
         });
     }
+    // Implementation test-only commit (advisor 1020.25): rows for inherited items.
+    // C040P3-1 (1023.2): at or after D, close_requested without close_permitted is abort
+    // and no Close is handed (native-websocket-boundary-v1-corrections.md:227-230).
+    // R1020T-1: cause (the latch carries 4401) and echo (latch open; the requested Close
+    // is the native echo, corrections-2.md:110-112), so a gate checking close_permitted
+    // only for cause-carried Closes fails the echo row.
+    void C040P3_1_requested_not_permitted_aborts_data() {
+        QTest::addColumn<bool>("echo");
+        QTest::newRow("cause") << false;
+        QTest::newRow("echo") << true;
+    }
+    void C040P3_1_requested_not_permitted_aborts() {
+        QFETCH(bool, echo);
+        scenario([&] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(echo ? std::nullopt : std::optional(c4401), 1000, std::nullopt),
+                    echo ? "D, latch open" : "requested 4401, D");
+            if (!echo)
+                (void)r.step(p); // the Close is latched; none of it is handed off
+            r.elapsed->now = D;
+            const auto g = gate(r, p, {.close_requested = true, .close_permitted = false});
+            require(g.action == Action::abort && !g.close,
+                    "Requested, not permitted, at D: abort, no Close");
+            r.stop();
+        });
+    }
+    // C040P3-2 (1023.2): after close_only, a fully handed-off Close gives teardown
+    // (native-websocket-boundary-v1-corrections.md:123-126, :231-234; corrections-2.md:124-125).
+    void C040P3_2_close_after_close_only_tears_down() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.push(reply("M")), "Unsent application output, latch open");
+            success(ref.fence(c4401, 1000, std::nullopt), "requested 4401 before D");
+            r.elapsed->now = D;
+            (void)r.step(p); // IO's first turn after the latch, at D: the Close starts
+            require(gate(r, p, {.close_requested = true}).action == Action::close_only,
+                    "At D: the 4401 Close only");
+            require(gate(r, p, {.close_handed_off = true}).action == Action::teardown,
+                    "Close fully handed off after close_only: teardown");
+            r.stop();
+        });
+    }
+    // I1020-GATE-STICKY (1023.2): after abort every later gate call returns abort, after
+    // teardown teardown (native-websocket-boundary-v1-corrections.md:240-243, E9 l.286).
+    // First decisions: D alone is abort (corrections-2.md:114-116); a Close handed off
+    // before D is teardown (corrections-2.md:117-121, boundary corrections l.231-234).
+    void GATE_STICKY_data() {
+        QTest::addColumn<bool>("teardown");
+        QTest::newRow("abort") << false;
+        QTest::newRow("teardown") << true;
+    }
+    void GATE_STICKY() {
+        QFETCH(bool, teardown);
+        scenario([&] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(teardown ? std::optional(c4401) : std::nullopt, 1000, std::nullopt),
+                    "D set");
+            if (teardown)
+                (void)r.step(p); // the Close is fully handed off before D
+            r.elapsed->now = D;
+            const auto first = teardown ? Action::teardown : Action::abort;
+            require(gate(r, p, {.close_handed_off = teardown}).action == first,
+                    "First decision at D");
+            for (const host::NativeWriteState s :
+                 {host::NativeWriteState{}, host::NativeWriteState{.close_requested = true},
+                  host::NativeWriteState{.close_handed_off = true},
+                  host::NativeWriteState{.frame_partial = true}})
+                require(gate(r, p, s).action == first, "Sticky: every later call, same decision");
+            r.stop();
+        });
+    }
+    // Q5 (1020.25): after owner cleanup the gate returns neither write nor close_only
+    // (native-websocket-boundary-v1-corrections.md:240-243); the exact value is a
+    // limitation (1020.24 item 4). Cleanup as OC58/OC69: reserve back (corrections-2.md:87-90),
+    // fence refuses disconnected (corrections-2.md:97-98). Preconditions are checked after
+    // the gate so the row's own assertion is the first one reached.
+    void GATE_AFTER_CLEANUP() {
+        scenario([] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(c4401, 1000, std::nullopt), "requested 4401, D");
+            r.disconnect(p);
+            const bool cleaned = QTest::qWaitFor(
+                [&] {
+                    return r.script->closed == 1 && r.instance->inspect().diagnostic_reserves == 0;
+                },
+                wait_ms);
+            const auto refused = ref.fence(c4401, 1, std::nullopt);
+            r.elapsed->now = D;
+            const auto g =
+                r.transport->on_io([&] { return r.transport->ingress->write_gate(p, {}); });
+            require(std::holds_alternative<host::Failure>(g) ||
+                        (std::holds_alternative<host::WriteGate>(g) &&
+                         std::get<host::WriteGate>(g).action != Action::write &&
+                         std::get<host::WriteGate>(g).action != Action::close_only),
+                    "After owner cleanup: neither write nor close_only");
+            require(cleaned, "Close notice and owner cleanup");
+            failure(refused, host::Failure::disconnected, "fence after owner cleanup");
+            require(r.script->closed == 1, "Close notice once");
+            r.stop();
+        });
+    }
+    // Fix round 2, V1020I-2 (Codex verification of 6ec32a0b): once the gate returned abort
+    // or teardown, a later check whose elapsed sample is unavailable or regresses still
+    // returns that decision (native-websocket-boundary-v1-corrections.md:240-243, E9 l.286).
+    void GATE_STICKY_ELAPSED_data() {
+        QTest::addColumn<bool>("teardown");
+        QTest::newRow("abort") << false;
+        QTest::newRow("teardown") << true;
+    }
+    void GATE_STICKY_ELAPSED() {
+        QFETCH(bool, teardown);
+        scenario([&] {
+            ORig r;
+            auto [p, ref] = ordered(r);
+            success(ref.fence(teardown ? std::optional(c4401) : std::nullopt, 1000, std::nullopt),
+                    "D set");
+            if (teardown)
+                (void)r.step(p); // the Close is fully handed off before D
+            r.elapsed->now = D;
+            const auto first = teardown ? Action::teardown : Action::abort;
+            require(gate(r, p, {.close_handed_off = teardown}).action == first,
+                    "First decision at D");
+            const auto check = [&] {
+                return r.transport->on_io([&] { return r.transport->ingress->write_gate(p, {}); });
+            };
+            r.elapsed->available = false; // IO's sample fails
+            const auto unavailable = check();
+            r.elapsed->available = true;
+            r.elapsed->now = D - 1; // IO's sample regresses below its last one (D)
+            const auto regressed = check();
+            r.elapsed->now = D;
+            const auto same = [&](const host::Result<host::WriteGate> &g) {
+                return std::holds_alternative<host::WriteGate>(g) &&
+                       std::get<host::WriteGate>(g).action == first;
+            };
+            require(same(unavailable) && same(regressed),
+                    "Sticky despite an unavailable or regressing elapsed sample");
+            r.stop();
+        });
+    }
 };
 QTEST_GUILESS_MAIN(Api040CutoffTests)
 #include "cutoff_tests.moc"

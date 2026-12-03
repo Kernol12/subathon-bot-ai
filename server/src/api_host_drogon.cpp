@@ -618,6 +618,12 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             }
         }
     }
+    // Gap 2 (api-host-lifecycle-v1-corrections-2.md §1.18): unreachable today, because the
+    // mailbox has `per_peer` slots, every lease holds its record's association until it is
+    // destroyed, and ordered replies go through the peer's FIFO, never here. Should it be
+    // full, the peer is closed instead of losing a reply silently; `response`, never
+    // stored, is destroyed after this call releases mutex_, and ResponseLease::Impl's
+    // destructor releases its charges exactly once.
     void handoff_peer(const void *id, ResponseLease response) override {
         std::lock_guard lock(mutex_);
         for (std::size_t i = 0; i < peer_count_; ++i) {
@@ -630,6 +636,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                     (void)foundation_->post(*p.wake, bh::Intent::owner_ready);
                     return;
                 }
+            (void)foundation_->post(*p.wake, bh::Intent::close);
             return;
         }
     }

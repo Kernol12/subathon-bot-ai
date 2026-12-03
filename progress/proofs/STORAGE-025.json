@@ -1,0 +1,279 @@
+{
+  "version": 1,
+  "task_id": "STORAGE-025",
+  "issue": {
+    "repository": "Kernol12/subathon-bot-ai",
+    "number": 750
+  },
+  "kind": "implementation",
+  "brief": "docs/tasks/STORAGE-025.md",
+  "evidence": [
+    "https://github.com/Kernol12/subathon-bot-ai/issues/750",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/940",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1086",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1092",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1095",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1098",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1101",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1105",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1107",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1111",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1116",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1122",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/750#issuecomment-7309613754",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/750#issuecomment-7327151144",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/750#issuecomment-7336732678",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/940#issuecomment-7303336079",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/940#issuecomment-7327139588",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1101#issuecomment-7336389537",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1101#issuecomment-7336389778",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1101#issuecomment-7336451421",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1101#issuecomment-7336526839",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1086#issuecomment-7329267123",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1092#issuecomment-7331993663",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1095#issuecomment-7333787778",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1098#issuecomment-7335192145",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1101#issuecomment-7336614224",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1107#issuecomment-7341668260",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1116#issuecomment-7347665569",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7351924783",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1107#issuecomment-7341288684",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1116#issuecomment-7347657099",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1116#issuecomment-7347662679",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1116#issuecomment-7347664187",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7351923390",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1105#issuecomment-7338503949",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1107#issuecomment-7342284081",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1111#issuecomment-7344176964",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1116#issuecomment-7348329473",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1116#issuecomment-7347661208",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1116#issuecomment-7347668712",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7351926267",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7351927535",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7351928739",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/750#issuecomment-7352183753",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7352603169",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7352604468"
+  ],
+  "limitations": [
+    "Scope: STORAGE-025 (#750) bounds shared SQLite reader values before materialization with per-projection guards (750.1 B), keeping typed refusal and rollback, across the retained/row, financial, milestone/delivery, interruption/playback, clock and intake readers. The contract is the merged PR #940 body r4, SHA-256 38276ec9dc6ce388573337f4275561f125c59f712ef30d8e9b2dab021a51df69; corrections C8, T1, T2, I750T-C10, I750T-C10b and I750T-L5 are numbered sections in the implementation PR bodies, linked from docs/tasks/STORAGE-025.md (750.47 Q1). Synthetic disposable stores only.",
+    "Contract stage: history only (advisor 750.52 P1). PR #940 (head 6f035a3a, merge 5494b376) is the contract r4 chain. Its last Codex verification (comment 7303336079) was changes requested (V750R4-12, V750R4-13). The contract was then closed by the owner's decision \"750 close\" (1 Dec, 12:23 CET; 750.37 option (b): the audits' known limits V750R4-11 and V750R4-12 recorded as limitations in the body), with a fresh Claude closing that approved it (7327139588, session d8d7ba37-7d7c-42d6-8e98-b1ea0fe2ebac), and it merged without a proof commit. Its only file, docs/tasks/STORAGE-025.md, changed later in I1, I2a and I3; its final text, with the numbered corrections, is reviewed inside the implementation chain and bound in the implementation packet.",
+    "Tests-stage history: tests PR1 #1086 (merge 0d0920ae), PR2a #1092 (a0ffe284), PR2b #1095 (9b69ec60) and PR3a #1098 (b8e8fcf2) each ran their own Tier A chain, with receipts and an intended-red record on the PR. The bound chain is PR3b #1101 at 7038798b (merge 310dcd93). History only, because a stage has one initial review: the #1101 initial re-check by fd3d2a0a-8f09-4b21-bb1a-4eb36ebf6661 at 7038798b (approved, comment 7336389778).",
+    "Tests packet paths are the six files byte-identical from 7038798b to a5c5c8a6. The rest changed later in test-only commits, each with its own independent test review and intended red, and are bound in the implementation packet: storage_025/CMakeLists.txt (labels, I1-I3), financial_tests.cpp (2b98721e, I2a), interruption_tests.cpp and heap_witness_tests.cpp (I2c: C1101-2, T750I2c-1, V750I2c-3), clock_tests.cpp (0facb5b1, I3, V1101-1), tests/qt/CMakeLists.txt (I1) and server/src/sqlite_guard_observation.hpp (PR1's observation seam, extended in I2c); heap_playback_tests.cpp is new in I2c. tests/qt/storage_025/stub.cpp (PR1) was deleted in I1 and is bound nowhere.",
+    "Intended red (ADR-0014 point 1), one plain local run per tests PR: 1086 (7329267123), 1092 (7331993663), 1095 (7333787778), 1098 (7335192145) and 1101 at 7038798b (7336614224: 25 intended reds, each on its own assertion, with the 750.41 mutant check). Later test-only reds: 2b98721e (1107, 7341668260), 3e48aee1 (1116, 7347665569) and 0facb5b1 (1122, 7351924783: clock 17/4, intake 5/1).",
+    "Implementation history (750.47 Q7: one proof record at I3, earlier chains as history): I1 #1105 (head 95e8ad8d, merge 19ccefec), I2a #1107 (de884e87, b9ac5fb1), I2b #1111 (2436be0a, 52cb9606) and I2c #1116 (5d9be9ff, 51ef6a87) each ran a full Tier A chain with receipts on the PR and merged in order. The bound chain is I3 #1122: its full chain at a5c5c8a6, plus the sync re-checks at 7b2c6ea1. History only: the I3 test review of 0facb5b1 by 711e72ee-31b2-4bf3-b6e1-191ac2c230b8 (approved, comment 7351923390).",
+    "C750I3-1 is blocking, resolved before publication (advisor 750.52 P2). The I3 closing review (verdict approved) states: \"C750I3-1: blocking for the PR body only. No code change and no new code review needed.\" The body predated the Codex verification (Remaining gates item 1 said \"Codex verification (running)\", the Review section had no Codex receipt, and V750I3-1 and V750I3-2 were not named), and the fix was to be made \"before the draft PR is opened\". The fix changed the PR body only: the body the closing reviewer read has SHA-256 6c59b7f88d4c3e9362584383741be662df07199b4b577c06a1051857bb955967, and the body published when PR #1122 opened (2026-12-02T16:24:53Z) has SHA-256 8a2d889b92e2049dbcc02e103bb978f2638b7ff614ad83125cc1d166bc1e3d74. A receipt with outcome approved cannot list blocking findings, so C750I3-1 appears in that receipt's findings, not its blocking_findings.",
+    "Closing sessions identified by the coordinator from the session files, because the reviewers could not see their own ids: 953af303-7694-4f84-bca4-08f731de35d3 (I3 closing at a5c5c8a6) and b7720854-e15f-45eb-b081-b1e2db7caedd (closing re-check at 7b2c6ea1).",
+    "Implementation revision bound once to the merge.1 sync head 7b2c6ea1 (advisor 750.52 P3, mirroring 1029.7): a plain merge of main 03ec3575 (#1119, #1117) into a5c5c8a6 with no hand resolution. The full I3 chain at a5c5c8a6 stays as reviews. The narrow Codex check (01a237a4-8c94-7361-bff9-e436da0eb2c8, comment 7352603169; V750I3-3: the read-only Git index blocked a detached checkout, so checks used the commit's archive) and a fresh closing re-check (comment 7352604468; C750I3-4: PR body to record both sync receipts) approved 7b2c6ea1. Of the bound paths, only .github/workflows/ci.yml, docs/TEST_STRATEGY.md, server/src/sqlite_receipts.cpp and tools/binary_closures/sqlite-reference-capture-debug.json differ from a5c5c8a6, all from main; the five I3 production files are byte-identical.",
+    "Audit coverage (R750I3-3, V750I3-2, C750I3-3): sqlite_clock_follow_p.hpp (same_cells, stored_as, stored_bytes; its one isNull() reads the expected input cell) and sqlite_guarded_projection.hpp (no isNull()) are outside audit A's 29 C12 files and are covered by review, not by audit A. At a5c5c8a6: presence_audit_head calls=46 mapped=46 problems=0; audit B decisions=51 mapped=51 problems=0; negative controls 14 of 14 exit 1. The audits are uncommitted author scripts (750.47 Q9).",
+    "KeyFixture (333.37): the Codex reviewers did not run storage-027-readers at a5c5c8a6 or 7b2c6ea1 (at I2a and I2b they stopped at the KeyFixture safeguard, 98/1). The Claude reviewers ran it: 99/0 at a5c5c8a6 (initial and closing) and 99/0 at 7b2c6ea1 (closing re-check).",
+    "Proof level: implemented, local runs plus required CI. The author's run at a5c5c8a6 (Arch Linux, SQLite 3.54.1): the nine storage-025 suites pass (writer 25, large-value 3, heap-witness 3, heap-playback 3, financial 20, milestone 11, interruption 24, clock 21, intake 6), STORAGE-003 W2-W4 14 and probes 10, storage-027 catalog 18, commands 205 and readers 99, none failed. In the CI-equivalent tree ctest -LE intentional-red gives 448 of 449; the failure, storage-021.spill-evidence, needs exactly SQLite 3.53.4 and is environment-only. At 7b2c6ea1 the closing re-check ran ctest -L '^storage-025$' 9 of 9 (clock 21/0, intake 6/0) and the Codex check clock 21/21, intake 6/6 and storage-025 9/9. Required CI on the reviewed head is the credited pass. CI selects -L '^storage-025$' with no -LE (750.47 Q4).",
+    "Open carries: R750I3-1 (not taken; sqlite_clock_follow_p.hpp mirrors guarded_sql::stored_type/stored_length); C750I3-2 (stored_bytes returns -1 for a non-integer length companion, unreachable after is_blob); R750P3B-4 (Access reads charge in statement_result, by code reading); C750I2c-1 (the I2c Codex re-check ran in session 01a236d6-cd49-7d20-bfe8-add33c500505, but its unchanged receipt names 01a236ca-d9ad-7fd2-9302-963c29f010ac, the verification session; comment 7347661208); C750I2c-2 (the 9d0aa2eb audit hash list omits controls.py 86e365de). Follow-ups #939, #1031, #1032 and #1100 keep their own scope.",
+    "Codex reviewers are identified by the session UUIDs stated in their receipts. All receipts were relayed unchanged by the coordinator thread. Review times are omitted."
+  ],
+  "verification": {
+    "intended_red_7038798b": "observed_red"
+  },
+  "review": null,
+  "workflow": {
+    "required_stages": [
+      "tests",
+      "implementation"
+    ],
+    "stages": {
+      "tests": {
+        "revision": "7038798b2e024f881b9d97a5a4bad6f03f81e957",
+        "authors": [
+          "git:Kernol12",
+          "claude:mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0",
+          "claude:t3-034f74d7-5afdeb76da00806e"
+        ],
+        "paths": [
+          "tests/qt/storage_025/fixture.hpp",
+          "tests/qt/storage_025/intake_tests.cpp",
+          "tests/qt/storage_025/interruption_fixture.hpp",
+          "tests/qt/storage_025/large_value_tests.cpp",
+          "tests/qt/storage_025/milestone_tests.cpp",
+          "tests/qt/storage_025/writer_tests.cpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:cd0f53d2-f182-4e66-999c-a7d17d19bbb1",
+            "revision": "4d86134623b435fdce95bbf732209b0df9a63bc4",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1101#issuecomment-7336389537",
+            "findings": [
+              "R750P3B-1",
+              "R750P3B-2",
+              "R750P3B-3",
+              "R750P3B-4"
+            ],
+            "blocking_findings": [
+              "R750P3B-1",
+              "R750P3B-2"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23550-7872-76c2-bf8b-5eddf7c9f243",
+            "revision": "7038798b2e024f881b9d97a5a4bad6f03f81e957",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1101#issuecomment-7336451421",
+            "findings": [
+              "V1101-1"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:6779f6b7-945d-4957-b898-ccb6c239aa85",
+            "revision": "7038798b2e024f881b9d97a5a4bad6f03f81e957",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1101#issuecomment-7336526839",
+            "findings": [
+              "C1101-1",
+              "C1101-2"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "revision": "7b2c6ea153262c6e2ddcfa219d8eb87be9c187e6",
+        "authors": [
+          "git:Kernol12",
+          "claude:mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0",
+          "claude:t3-1ce18c1c-f1d7eb034b60b653"
+        ],
+        "paths": [
+          ".github/workflows/ci.yml",
+          "THIRD_PARTY_NOTICES.md",
+          "docs/CI.md",
+          "docs/TEST_STRATEGY.md",
+          "docs/contracts/contribution-review-writer-v1.md",
+          "docs/contracts/sqlite-writer-v1.md",
+          "docs/tasks/STORAGE-025.md",
+          "server/include/subathon/server/sqlite_writer.hpp",
+          "server/src/delivery_jobs.cpp",
+          "server/src/milestone_group_decisions.cpp",
+          "server/src/reference_intake_p.hpp",
+          "server/src/sqlite_application_bundle.cpp",
+          "server/src/sqlite_application_bundle_access.cpp",
+          "server/src/sqlite_application_bundle_access_p.hpp",
+          "server/src/sqlite_application_holds.cpp",
+          "server/src/sqlite_application_plans.cpp",
+          "server/src/sqlite_clock_follow.cpp",
+          "server/src/sqlite_clock_follow_p.hpp",
+          "server/src/sqlite_connector_intake_receipt.cpp",
+          "server/src/sqlite_contribution_reader_p.hpp",
+          "server/src/sqlite_contributions.cpp",
+          "server/src/sqlite_financial_refunds.cpp",
+          "server/src/sqlite_guard_observation.hpp",
+          "server/src/sqlite_guarded_projection.hpp",
+          "server/src/sqlite_milestone_detail.hpp",
+          "server/src/sqlite_milestone_edit_detail.hpp",
+          "server/src/sqlite_milestone_groups.cpp",
+          "server/src/sqlite_milestone_interruption.cpp",
+          "server/src/sqlite_milestone_interruption_detail.hpp",
+          "server/src/sqlite_milestone_playback.cpp",
+          "server/src/sqlite_milestone_target_edits.cpp",
+          "server/src/sqlite_milestone_track_read.hpp",
+          "server/src/sqlite_plan_reader_p.hpp",
+          "server/src/sqlite_receipts.cpp",
+          "server/src/sqlite_retained_context.cpp",
+          "server/src/sqlite_row_values.cpp",
+          "server/src/sqlite_row_values_p.hpp",
+          "server/src/sqlite_selected_metadata_p.hpp",
+          "server/src/sqlite_writer.cpp",
+          "tests/qt/CMakeLists.txt",
+          "tests/qt/storage_025/CMakeLists.txt",
+          "tests/qt/storage_025/clock_tests.cpp",
+          "tests/qt/storage_025/financial_tests.cpp",
+          "tests/qt/storage_025/heap_playback_tests.cpp",
+          "tests/qt/storage_025/heap_witness_tests.cpp",
+          "tests/qt/storage_025/interruption_tests.cpp",
+          "tools/binary_closures/sqlite-reference-capture-debug.json"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:4cd64db7-4ca5-4c69-8ae2-18f7a2ea6cb5",
+            "revision": "a5c5c8a6ae6b7934fc978cfe0659514a3478a502",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7351926267",
+            "findings": [
+              "R750I3-1",
+              "R750I3-2",
+              "R750I3-3"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2377d-5855-71a3-b936-8f70c8237cf2",
+            "revision": "a5c5c8a6ae6b7934fc978cfe0659514a3478a502",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7351927535",
+            "findings": [
+              "V750I3-1",
+              "V750I3-2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:953af303-7694-4f84-bca4-08f731de35d3",
+            "revision": "a5c5c8a6ae6b7934fc978cfe0659514a3478a502",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7351928739",
+            "findings": [
+              "C750I3-1",
+              "C750I3-2",
+              "C750I3-3"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237a4-8c94-7361-bff9-e436da0eb2c8",
+            "revision": "7b2c6ea153262c6e2ddcfa219d8eb87be9c187e6",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7352603169",
+            "findings": [
+              "V750I3-3"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:b7720854-e15f-45eb-b081-b1e2db7caedd",
+            "revision": "7b2c6ea153262c6e2ddcfa219d8eb87be9c187e6",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1122#issuecomment-7352604468",
+            "findings": [
+              "C750I3-4"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      }
+    }
+  }
+}

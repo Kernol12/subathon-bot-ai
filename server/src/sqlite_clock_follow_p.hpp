@@ -6,11 +6,90 @@
 // Access::stage checks the selected slot before its writes; after its head CAS
 // the owner appends the kind-0 root, moves the slot by CAS and reads the full
 // closure back in the same session, before the caller's COMMIT.
+// #949: the financial refund acceptance and the financial timer resolution, the other
+// direct writers of subathon_app_head, follow through the same owner path.
 #include "sqlite_application_bundle_access_p.hpp"
+#include "sqlite_guarded_projection.hpp"
 
+#include <functional>
 #include <optional>
+#include <vector>
 
 namespace subathon::server::bundle_access {
+
+// STORAGE-025 C11: the clock checkpoint readers' guarded rows. Every selected column is
+// one bare entry, so value cells keep main's positions 0..n-1 and each column's typeof
+// and length companions follow (C1). `kinds` holds one letter per column: s (scalar),
+// r (ref, reference_bytes) or d (document, clock_document_bytes).
+struct ClockCell {
+    qsizetype value, type, length;
+};
+struct ClockSelect {
+    SqlStatement statement;
+    QList<ClockCell> cells;
+};
+inline ClockSelect clock_select(const QStringList &columns, const char *kinds, const QString &tail,
+                                QList<QVariant> bindings = {}) {
+    Q_ASSERT(qsizetype(std::char_traits<char>::length(kinds)) == columns.size());
+    guarded_sql::Bounds bounds;
+    bounds.document = guarded_sql::clock_document_bytes;
+    auto p = guarded_sql::Projection::bare(bounds, columns.size());
+    ClockSelect out;
+    for (qsizetype i = 0; i < columns.size(); ++i) {
+        const auto &c = columns[i];
+        if (kinds[i] == 's') {
+            const auto e = p.scalar(c);
+            out.cells.append({e.value, e.type, e.length});
+        } else if (kinds[i] == 'r') {
+            const auto e = p.ref(c);
+            out.cells.append({e.value, e.type, e.length});
+        } else {
+            const auto e = p.document(c);
+            out.cells.append({e.value, e.type, e.length});
+        }
+    }
+    out.statement = p.select(tail, std::move(bindings));
+    return out;
+}
+// A row's main cells: its width counts main's cells only (C11), never the companions.
+inline qsizetype main_width(const SqlRow &row, const ClockSelect &select) {
+    return row.size() - 2 * select.cells.size();
+}
+inline SqlRow main_cells(const SqlRow &row, const ClockSelect &select) {
+    return row.first(std::min(row.size(), select.cells.size()));
+}
+inline bool stored_as(const SqlRow &row, ClockCell cell, const char *type) {
+    const auto &t = row[cell.type];
+    return t.metaType().id() == QMetaType::QString && t.toString() == type;
+}
+// The stored byte length from the length companion, or -1 when it is not an integer.
+inline qint64 stored_bytes(const SqlRow &row, ClockCell cell) {
+    const auto id = row[cell.length].metaType().id();
+    return id == QMetaType::Int || id == QMetaType::LongLong ? row[cell.length].toLongLong() : -1;
+}
+// C4 for the C11 consumers: an expected NULL matches only typeof 'null', an expected
+// integer only typeof 'integer' with an equal value, an expected BLOB only typeof 'blob'
+// with equal bytes, so a withheld value never matches.
+inline bool same_cells(const SqlRow &actual, const ClockSelect &select, const SqlRow &expected) {
+    if (expected.size() != select.cells.size() || main_width(actual, select) != expected.size())
+        return false;
+    for (qsizetype i = 0; i < expected.size(); ++i) {
+        const auto cell = select.cells[i];
+        const auto &have = actual[cell.value];
+        const auto &want = expected[i];
+        if (want.isNull()) {
+            if (!stored_as(actual, cell, "null"))
+                return false;
+        } else if (want.metaType().id() == QMetaType::LongLong) {
+            if (!stored_as(actual, cell, "integer") || have.toLongLong() != want.toLongLong())
+                return false;
+        } else if (!stored_as(actual, cell, "blob") || have.metaType() != want.metaType() ||
+                   have != want) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // One statement's rows and the result value bytes the writer metered for it.
 struct ClockWitness {
@@ -57,6 +136,11 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
 // writer's own resource_limit, also before any write.
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const PreparedApplicationBundle &bundle);
+// #949 H1: the same basis for a head writer with no #312 bundle (the financial timer
+// resolution): the operation that moves the head and the after-state it moves to.
+std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
+                                              const ApplicationOperationKey &operation,
+                                              const ApplicationStateSnapshot &after);
 
 // The single steps after the head CAS. Each changes() witness must be exactly
 // one row, one cell, value 1. Statement failures use the writer's own path.
@@ -71,6 +155,17 @@ ClockReadback clock_readback(Access &access, const ClockFollow &follow,
 // governed stage uses it; the acceptance-only arms reuse it or its steps.
 ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
                                 const PreparedApplicationBundle &bundle);
+// The same follow after the caller took the head witness itself, directly after the head
+// CAS: root, slot and readback. #949 H2: the financial acceptance takes the witness at once
+// and completes the follow after its refund row, which the readback's lookup needs.
+ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
+                                const PreparedApplicationBundle &bundle, ClockWitness head_changes);
+// #949 H1: the follow of a head writer with no #312 record. After head witness, root, slot
+// and the joined readback, `own_record` reads the caller's own typed record back in the same
+// session and returns whether it is exactly the staged one; false fails the unit as
+// sql_failure.
+ClockWitness clock_follow(Access &access, const ClockFollow &follow,
+                          const std::function<bool()> &own_record);
 
 // Retained-result fence (brief P1/P2), after a successful lookup and before
 // disclosure: on the routed heads the record's own root, selected by key, must
@@ -81,6 +176,14 @@ ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
 // it in typed form, must equal both.
 void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
                          const RecordedApplicationBundle &record,
+                         const std::optional<std::string> &installation = std::nullopt);
+// #949 H1 replay fence: the same fence over a retained record with no #312 bundle (the
+// financial timer resolution): its operation, the head it moved from and the after-state it
+// moved to.
+void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
+                         const ApplicationOperationKey &operation,
+                         const ApplicationStateSnapshot &before,
+                         const ApplicationStateSnapshot &after,
                          const std::optional<std::string> &installation = std::nullopt);
 
 } // namespace subathon::server::bundle_access
@@ -93,5 +196,20 @@ ApplicationBundleStageResult clock_fixture_stage(const SqliteWorkSession &sessio
                                                  const SqliteBundleLimits &limits,
                                                  const PreparedApplicationBundle &bundle);
 void clock_fixture_commit_failed(const SqliteWorkSession &session);
+
+// #949 T2 (advisor 949.3), acceptance-only, after #834's V834-3b/K834-2 readback receipt
+// (ClockFixtureArmReceipt::readback). One entry per same-session readback that the financial
+// refund acceptance's follow completes before COMMIT: the operation it followed, the main
+// cells of its joined head/slot/root read and the typed #312 closure it read back. Defined
+// only in the fixture owner variant; take() returns the entries recorded since the last take
+// and clears them. The fixture variant of sqlite_financial_refunds.cpp records each entry at
+// the acceptance's real readback call.
+struct ClockFinancialReadback {
+    ApplicationOperationKey operation;
+    SqlRow joined;
+    RecordedApplicationBundle closure;
+};
+void record_clock_financial_readback(ClockFinancialReadback readback);
+std::vector<ClockFinancialReadback> take_clock_financial_readbacks();
 } // namespace subathon::server::detail
 #endif

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR3b: validation, health, disconnect and store failures (PR #960 ex. 27-30, 34, 35,
-// 37, 38, 40, 45-47; E_C3, E_GEN, I333-EX36-EDGE). State §1-§5, §8; PR §3-§4; records l.80-86.
-// Intended red until the implementation.
+// 37, 38, 40, 45-47; E_C3, E_GEN, I333-EX36-EDGE), the I5 rows of 333.53 (I5a, I5b, I5c) and
+// R333I5-1, V333I5-1 to -6. State §1-§5, §8; PR §3-§4; records l.80-86. Green since I5.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -397,6 +397,10 @@ class TwitchHealth : public QObject {
         } else if (variant == 3) { // start-up validation unanswered: uncertain
             h.store.values[Slot::broadcaster] = grant_bytes(g);
             ready(h);
+            // R333I3-3: the stored `02` is actually validated (state §5), in start() or a maintain
+            // turn; the unscripted reply (not_sent) keeps it uncertain.
+            turns_until(h, [&] { return validations_of(h, 0, "at-0") >= 1; });
+            QVERIFY(validations_of(h, 0, "at-0") >= 1);
         } else if (variant == 4) {
             h.store.values[Slot::broadcaster] = grant_bytes(with(g, 3, 1, 2, "", ""));
             ready(h);
@@ -468,6 +472,9 @@ class TwitchHealth : public QObject {
             ready(h);
             settle(h);
             if (valid) { // unknown receipt UTC: stays uncertain
+                // R333I3-3: uncertain because the validation ran and the clock was unknown (§1
+                // step 3), not because no validation was sent.
+                QVERIFY(validations_of(h, 0, "at-0") >= 1);
                 QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
                 QCOMPARE(h.store.staged.size(), 0u);
             } else { // mismatch{expires_in} → `03`{rejected}
@@ -488,21 +495,37 @@ class TwitchHealth : public QObject {
     }
 
     // Ex. 40 (§2 l.50-57): an unknown UTC ends g; it stays ended; a refresh follows either way.
+    // T333I5-1 (333.53 I5c): the same cut-off for an `unverified` grant (§2 l.42-48, l.56-57).
     void EX40_clock_unknown_data() {
         QTest::addColumn<bool>("after_expiry");
-        QTest::newRow("returns_before_expiry") << false;
-        QTest::newRow("returns_after_expiry") << true;
+        QTest::addColumn<bool>("unverified");
+        QTest::newRow("returns_before_expiry") << false << false;
+        QTest::newRow("returns_after_expiry") << true << false;
+        QTest::newRow("unverified_returns_before_expiry") << false << true;
     }
     void EX40_clock_unknown() {
         QFETCH(bool, after_expiry);
+        QFETCH(bool, unverified);
         Harness h;
-        healthy_bot(h);
+        if (unverified) { // as EX30 variant 0: an hourly validation that is not sent
+            healthy_bot(h, bot_g1, "10800");
+            advance(h, 3600000);
+            const auto from = h.http.seen.size();
+            h.http.validate_by_token.erase("at-0");
+            h.http.fail(Endpoint::validate, TransportFailure::not_sent);
+            turns_until(h, [&] { return validations_of(h, from, "at-0") >= 1; });
+            QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::unverified);
+        } else {
+            healthy_bot(h);
+        }
         QVERIFY(h.auth->lease_current(GrantRole::bot, 1));
         const auto utc = *h.clock.utc;
         h.clock.utc.reset();
         QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
         h.auth->maintain();
         QVERIFY(ended(h, 1));
+        if (unverified)
+            QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
         h.clock.utc = utc + (after_expiry ? 5011271000ull + 1000 : 1000);
         QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
         turns_until(h, [&] { return refresh_sends(h, "rt-0") >= 1; });
@@ -669,6 +692,221 @@ class TwitchHealth : public QObject {
         QCOMPARE(dup.size(), 8193u);
         QVERIFY(refused_with(h.auth->complete_callback({dup}), Refusal::resource_limit));
         QCOMPARE(h.http.seen.size(), 0u);
+    }
+
+    // 333.53 I5a (§5 l.197-199, l.209): a counted report_rejected is the role's next flow on the
+    // earliest maintain turn, ahead of a due margin refresh: that turn validates at-0 and sends no
+    // refresh. The valid result leaves the grant unchanged (§5 report column).
+    void RJ01_report_ahead_of_margin_refresh() {
+        Harness h;
+        near_margin(h); // healthy bot g1, confirmed expiry 200 s away: a margin refresh is due
+        const auto from = h.http.seen.size();
+        h.auth->report_rejected(GrantRole::bot, 1);
+        QVERIFY(h.auth->lease_current(GrantRole::bot, 1)); // unchanged until the result (T333I5-3)
+        h.auth->maintain();
+        QCOMPARE(validations_of(h, from, "at-0"), 1);
+        QCOMPARE(h.http.count(Endpoint::token), 0);
+        QVERIFY(!ended(h, 1));
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::bot).generation, 1u);
+    }
+
+    // 333.53 I5b (§5 l.197; 333.8 sibling): the hourly validation is timed on elapsed_ms since the
+    // last validation. With the elapsed time unknown, the next maintain turn validates (fail
+    // closed).
+    void HV01_unknown_elapsed_validates_next_turn() {
+        Harness h;
+        healthy_bot(h);
+        const auto from = h.http.seen.size();
+        h.clock.elapsed.reset();
+        h.auth->maintain();
+        QCOMPARE(validations_of(h, from, "at-0"), 1);
+    }
+
+    // 333.53 I5b: no hourly validation before one hour of elapsed time since the last validation,
+    // even with UTC a full hour on (T333I5-2); one once an hour of elapsed time has passed.
+    void HV02_hourly_cadence_on_elapsed() {
+        Harness h;
+        healthy_bot(h);
+        const auto from = h.http.seen.size();
+        *h.clock.utc += 3600000;
+        *h.clock.elapsed += 3599999;
+        settle(h);
+        QCOMPARE(validations_of(h, from, "at-0"), 0);
+        *h.clock.elapsed += 1;
+        h.auth->maintain();
+        QCOMPARE(validations_of(h, from, "at-0"), 1);
+    }
+
+    // R333I5-1 (§5 l.208; 333.53 I5b): with the elapsed time unknown, a due hourly validation does
+    // not displace a due margin refresh. The bot's confirmed expiry is 200 s away; the next turn
+    // sends the refresh (rt-0), with no validation-only turn of at-0.
+    void MG01_margin_refresh_with_elapsed_unknown() {
+        Harness h;
+        near_margin(h); // healthy bot g1, confirmed expiry 200 s away
+        refresh_ok(h, "at-2", "rt-2");
+        h.clock.elapsed.reset();
+        const auto from = h.http.seen.size();
+        h.auth->maintain();
+        QCOMPARE(refresh_sends(h, "rt-0"), 1);
+        QCOMPARE(validations_of(h, from, "at-0"), 0);
+    }
+
+    // V333I5-1 (§2 l.50-57, §5 l.209): a flow queued for g does not survive g's clock-loss cutoff.
+    // (a) A margin refresh whose marker is rolled back queues its retry; (b) a counted
+    // report_rejected queues its validation. The UTC then becomes unknown before the next turn: g
+    // ends, and while the UTC stays unknown nothing is sent for it (no refresh, no validation).
+    // Once the UTC is known again, the §2 recovery for the ended `02` refreshes for g + 1.
+    void CO01_queued_flow_ends_with_cutoff_data() {
+        QTest::addColumn<bool>("report");
+        QTest::newRow("margin_marker_retry") << false;
+        QTest::newRow("queued_report") << true;
+    }
+    void CO01_queued_flow_ends_with_cutoff() {
+        QFETCH(bool, report);
+        Harness h;
+        if (report) {
+            healthy_bot(h);
+            h.auth->report_rejected(GrantRole::bot, 1);
+        } else {
+            near_margin(h); // the margin refresh is due on the next turn
+            h.store.stage_script = {{StageResult::rolled_back}};
+            h.auth->maintain(); // the marker is rolled back: g unchanged, the refresh retried
+            QCOMPARE(h.store.staged.size(), 1u);
+            QCOMPARE(h.store.staged[0].outcome.result, StageResult::rolled_back);
+            QVERIFY(h.auth->lease_current(GrantRole::bot, 1));
+        }
+        const auto from = h.http.seen.size();
+        const auto staged = h.store.staged.size();
+        const auto utc = *h.clock.utc;
+        h.clock.utc.reset();
+        settle(h);
+        QVERIFY(ended(h, 1));
+        QCOMPARE(h.http.seen.size(), from); // no refresh, no validation while the UTC is unknown
+        QCOMPARE(h.store.staged.size(), staged);
+        h.clock.utc = utc + 1000;
+        turns_until(h, [&] { return refresh_sends(h, "rt-0") >= 1; });
+        QVERIFY(refresh_sends(h, "rt-0") >= 1); // recovery: a refresh for g + 1
+        QCOMPARE(validations_of(h, from, "at-0"), 0);
+    }
+
+    // V333I5-2 (§2 l.49-52): a clock-loss cutoff observed through lease_current is final for g:
+    // once a caller has seen false for an unknown UTC, the UTC returning (with no maintain turn in
+    // between) does not make g current again; the next turn records ended(g).
+    void LC01_observed_cutoff_is_final() {
+        Harness h;
+        healthy_bot(h);
+        QVERIFY(h.auth->lease_current(GrantRole::bot, 1));
+        const auto utc = *h.clock.utc;
+        h.clock.utc.reset();
+        QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
+        h.clock.utc = utc;
+        QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
+        QVERIFY(refused_with(h.auth->acquire_user_token(GrantRole::bot, chat),
+                             Refusal::grant_unavailable));
+        h.auth->maintain();
+        QVERIFY(ended(h, 1));
+        QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
+    }
+
+    // V333I5-3 (333.53 I5b; §7 step 13): the link's hourly timer starts at its validation request.
+    // The elapsed time is unknown from the token exchange until the validate request reaches the
+    // port (so when the service starts that request), and known again from then on, through the
+    // response and the commit (T333I5-8). The hourly validation of at-1 is due on the next turn.
+    void LK01_link_timer_at_validation_request() {
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        const auto elapsed = *h.clock.elapsed;
+        h.http.on_exchange = [&](const HttpRequest &r) {
+            if (endpoint_of(r.url) == Endpoint::token)
+                h.clock.elapsed.reset();
+            if (endpoint_of(r.url) == Endpoint::validate)
+                h.clock.elapsed = elapsed;
+        };
+        auto out = cb(h, state);
+        QVERIFY(std::holds_alternative<GrantHealth>(out));
+        h.http.on_exchange = nullptr;
+        QVERIFY(h.clock.elapsed); // known again
+        const auto from = h.http.seen.size();
+        h.auth->maintain();
+        QCOMPARE(validations_of(h, from, "at-1"), 1);
+    }
+
+    // V333I5-4 (§2 l.49-52: ended "fires on every exit from leasable and is final"): one lease
+    // call answers from one UTC observation. The clock's next two reads are scripted: known and
+    // before the expiry, then unknown. Whatever the call answers, the answer and the recorded state
+    // agree: false only together with ended(1), and final once the UTC is known again with no
+    // maintain turn in between; true leaves g current and not ended.
+    void LC02_one_utc_observation_per_call_data() {
+        QTest::addColumn<bool>("acquire");
+        QTest::newRow("lease_current") << false;
+        QTest::newRow("acquire_user_token") << true;
+    }
+    void LC02_one_utc_observation_per_call() {
+        QFETCH(bool, acquire);
+        Harness h;
+        healthy_bot(h);
+        QVERIFY(h.auth->lease_current(GrantRole::bot, 1));
+        h.clock.utc_reads = {*h.clock.utc, std::nullopt};
+        const bool answer = acquire ? std::holds_alternative<TokenLease>(
+                                          h.auth->acquire_user_token(GrantRole::bot, chat))
+                                    : h.auth->lease_current(GrantRole::bot, 1);
+        h.clock.utc_reads.clear(); // the UTC is known again; no maintain turn
+        QCOMPARE(ended(h, 1), !answer);
+        QCOMPARE(h.auth->lease_current(GrantRole::bot, 1), answer);
+    }
+
+    // V333I5-6 (§2 l.49-57, §5 l.208; 333.56): one maintain turn decides a role from one UTC
+    // observation. The bot is leasable with a flow due; the clock's next reads are scripted. In
+    // one maintain() the reads come in this order: the broadcaster's cutoff (#1), the bot's
+    // cutoff (#2), the broadcaster's turn (#3, #4), then the bot's turn (#5 on) (T333I5-12):
+    // - margin_due: the margin refresh is due; the bot's cutoff sees `now` (known, before the
+    //   expiry), and every read of the bot's turn is unknown;
+    // - hourly_due: the hourly validation is due; the same reads;
+    // - expiry_crossing: the margin refresh is due; reads #1-#5 are `now`, so the bot's cutoff and
+    //   its first turn check are before the expiry, and #6 on are past it: the crossing falls
+    //   between the leasable and margin checks.
+    // A turn deciding from the bot's one observation (its cutoff's `now`) starts the due flow; a
+    // turn that reads again for scheduling does not (T333I5-13). If g also ended, that is final.
+    void MT01_one_clock_observation_per_turn_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("margin_due") << 0;
+        QTest::newRow("hourly_due") << 1;
+        QTest::newRow("expiry_crossing") << 2;
+    }
+    void MT01_one_clock_observation_per_turn() {
+        QFETCH(int, variant);
+        Harness h;
+        if (variant == 1) {
+            healthy_bot(h);
+            advance(h, 3600000); // the hourly validation is due
+        } else {
+            near_margin(h); // confirmed expiry 200 s away: the margin refresh is due
+        }
+        const auto now = *h.clock.utc;
+        const auto from = h.http.seen.size();
+        if (variant == 2) { // the expiry is 400 s after start, 200 s after `now`
+            h.clock.utc_reads = {now, now, now, now, now};
+            for (int i = 0; i < 4; ++i)
+                h.clock.utc_reads.push_back(now + 201000);
+        } else {
+            h.clock.utc_reads = {now, now};
+            for (int i = 0; i < 6; ++i)
+                h.clock.utc_reads.push_back(std::nullopt);
+        }
+        h.auth->maintain();
+        h.clock.utc_reads.clear(); // the UTC is known again; no further turn
+        int refreshes = 0;         // refresh sends of rt-0 since `from` (T333I5-15)
+        for (auto i = from; i < h.http.seen.size(); ++i)
+            refreshes += h.http.seen[i].endpoint == Endpoint::token &&
+                         form_value_is(h.http.seen[i].form, "rt-0") &&
+                         form_value_is(h.http.seen[i].form, "cid-A");
+        const bool started = variant == 1 ? validations_of(h, from, "at-0") >= 1 : refreshes >= 1;
+        QVERIFY(started);
+        if (ended(h, 1))
+            QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
     }
 };
 

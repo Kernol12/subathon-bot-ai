@@ -170,7 +170,9 @@ struct HttpRequest {
     std::string method;
     std::string url;
     std::vector<std::pair<std::string, std::string>> headers;
-    std::string form_body; // secrets only here, erased after the call
+    // A secret or token is only here or in a header value (the validate request's Authorization);
+    // both are erased after the call (correction 8, R333I3-2).
+    std::string form_body;
     std::chrono::milliseconds deadline{10000};
     std::size_t max_body_bytes{65536};
     std::size_t max_header_bytes{16384};
@@ -279,7 +281,10 @@ class AuthorityPort {
                                                       bool require_fresh) = 0;
 };
 
-// TWITCH-002/003/004 end every session that uses {role, generation}.
+// TWITCH-002/003/004 end every session that uses {role, generation}. ended() is called
+// synchronously on the authorization thread, also from inside lease_current and
+// acquire_user_token when they observe a cutoff (V333I5-5): an observer must not call back into
+// Authorization directly from ended(); it queues any such call instead.
 class GrantObserver {
   public:
     virtual ~GrantObserver() = default;

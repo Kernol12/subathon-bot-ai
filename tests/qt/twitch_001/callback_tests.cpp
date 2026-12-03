@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 PR2b: grant authorization callbacks (PR #960 ex. 8-19 with 17a-d, ex. 42; state §7
-// l.237-282, §3 l.83-143; PR §4 callback mapping), and the #333 I0 rows for C333-UNREAD (3) and
-// C333-DUP. Intended red until the implementation.
+// l.237-282, §3 l.83-143; PR §4 callback mapping), the #333 I0 rows for C333-UNREAD (3) and
+// C333-DUP, and the I4 rows R333I3-7, C333-EMPTY, R333I4-1, R333I4-5 and V333I4-1.
 #include "flows.hpp"
 
 using namespace twitch_test;
@@ -411,6 +411,175 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.store.staged.size(), 0u);
         QVERIFY(!h.store.values.contains(Slot::broadcaster));
         QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::absent);
+    }
+
+    // R333I3-7 (state §2 l.50-51, §3 l.119-121): the healthy broadcaster is a guarded slot of a
+    // bot link whose unit ends `stale`. The reconcile's reload is load_failed, which leaves the
+    // affected roles uncertain and is retried by maintain(). The broadcaster thereby leaves
+    // leasable, so ended(broadcaster, 1) fires, exactly once, also across the failing retry.
+    void R7_reconcile_load_failed_ends_leasable() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        ready(h);
+        settle(h); // start-up validation may run as a maintain flow (ex. 27)
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
+        const auto state = begin(h, GrantRole::bot);
+        QVERIFY(!state.empty());
+        link_ok(h, "u-200", "[]", "botty");
+        // The application slot changes before the unit checks its guards: the unit is stale.
+        h.store.on_unit_entry = [&] {
+            h.store.values[Slot::application] = application_bytes("cid-A", "sec-9");
+        };
+        const auto units = h.store.staged.size();
+        h.store.load_hook = [&]() -> std::optional<LoadFailure> {
+            if (h.store.staged.size() == units)
+                return std::nullopt; // loads before the unit are not affected
+            return LoadFailure::load_failed;
+        };
+        QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
+        QCOMPARE(h.store.staged.size(), units + 1);
+        QCOMPARE(h.store.staged.back().outcome.result, StageResult::stale);
+        settle(h); // maintain() retries the reload; it is load_failed again
+        const auto ended = std::ranges::count(h.observer.ended_calls,
+                                              std::pair{GrantRole::broadcaster, std::uint64_t{1}});
+        QCOMPARE(int(ended), 1);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::uncertain);
+        QCOMPARE(h.http.count(Endpoint::revoke), 0); // §3 l.139-141: no revoke after load_failed
+        QCOMPARE(h.audit.facts.size(), 0u);
+    }
+
+    // C333-EMPTY (i) (advisor 333.47; ex. 7, 333.16): a bot with no registered scope receives a
+    // callback with `scope=` present and empty. An empty `scope` is accepted at step 2 with no
+    // effect, so the link completes as in ex. 8.
+    void EMP01_empty_scope_link_completes() {
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::bot);
+        link_ok(h, "u-200", "[]", "botty");
+        auto out = cb(h, state, "code=c-1&scope=");
+        auto *g = std::get_if<GrantHealth>(&out);
+        QVERIFY(g);
+        QCOMPARE(g->state, GrantState::healthy);
+        QCOMPARE(g->user_id, std::optional<std::string>("u-200"));
+        QCOMPARE(h.http.count(Endpoint::token), 1);
+    }
+
+    // C333-EMPTY (ii): an empty `code` (or, T333I4-4, an empty `error`) with a live `state` is
+    // invalid_input at step 2, before the state lookup: nothing consumed, nothing exchanged. The
+    // same attempt then completes.
+    void EMP02_empty_code_refused_attempt_kept_data() {
+        QTest::addColumn<QString>("rest");
+        QTest::newRow("empty_code") << QStringLiteral("code=");
+        QTest::newRow("empty_error") << QStringLiteral("error=");
+    }
+    void EMP02_empty_code_refused_attempt_kept() {
+        QFETCH(QString, rest);
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(refused_with(cb(h, state, rest.toStdString()), Refusal::invalid_input));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+        auto out = cb(h, state); // the attempt was not consumed
+        auto *g = std::get_if<GrantHealth>(&out);
+        QVERIFY(g);
+        QCOMPARE(g->state, GrantState::healthy);
+    }
+
+    // C333-EMPTY (iii): an empty `state` is invalid_input at step 2 (not unknown_state), with no
+    // exchange; the pending attempt is untouched and still completes.
+    void EMP03_empty_state_refused() {
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(
+            refused_with(h.auth->complete_callback({"code=c-1&state="}), Refusal::invalid_input));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QVERIFY(std::holds_alternative<GrantHealth>(cb(h, state)));
+    }
+
+    // R333I4-1 (state §5 l.209, §7 step 17): a start-up validation answered 401 queues a refresh
+    // of the stored `02`@1. A link of the same user commits `02`@2 before the next maintain turn.
+    // The queued follow-up belonged to g1; nothing triggers a refresh of g2, so the new grant is
+    // never refreshed and stays healthy at g2, not ended.
+    void RL01_relink_drops_queued_refresh() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        h.http.validate_by_token["at-0"] = HttpResponse{401, {}, "{}"};
+        ready(h);
+        turns_until(h, [&] { return validations_of(h, 0, "at-0") >= 1; });
+        QVERIFY(validations_of(h, 0, "at-0") >= 1);
+        const auto state = begin(h, GrantRole::broadcaster);
+        QVERIFY(!state.empty());
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        auto out = cb(h, state);
+        auto *g = std::get_if<GrantHealth>(&out);
+        QVERIFY(g);
+        QCOMPARE(g->generation, 2u);
+        settle(h);
+        QCOMPARE(refresh_sends(h, "rt-1"), 0); // the new grant's refresh token is never sent
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::healthy);
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).generation, 2u);
+        QVERIFY(!ended(h, 2, GrantRole::broadcaster));
+    }
+
+    // R333I4-5 (C333-UNLOADED; PR §4 store_failed): after a stale link unit whose reconcile
+    // reload of the application slot fails, the application is not known. A callback for another
+    // pending attempt then refuses store_failed at step 9, never stale_application (an unknown
+    // fact is not reported as a known change), and sends no exchange.
+    void UNL03_callback_application_unknown() {
+        Harness h;
+        ready(h);
+        const auto pending = begin(h, GrantRole::broadcaster);
+        const auto state = begin(h, GrantRole::bot);
+        QVERIFY(!pending.empty() && !state.empty());
+        link_ok(h, "u-200", "[]", "botty");
+        h.store.on_unit_entry = [&] {
+            h.store.values[Slot::application] = application_bytes("cid-A", "sec-9");
+        };
+        const auto units = h.store.staged.size();
+        h.store.load_hook = [&]() -> std::optional<LoadFailure> {
+            if (h.store.staged.size() == units)
+                return std::nullopt;
+            return LoadFailure::load_failed;
+        };
+        QVERIFY(refused_with(cb(h, state), Refusal::store_failed));
+        QCOMPARE(h.auth->guidance(context()).state, ApplicationState::unknown);
+        const auto tokens = h.http.count(Endpoint::token);
+        QVERIFY(refused_with(cb(h, pending), Refusal::store_failed));
+        QCOMPARE(h.http.count(Endpoint::token), tokens);
+    }
+
+    // V333I4-1 (C333-UNREAD (1), (3); state §7 step 9): the application record read at the
+    // callback's admission decides, not the cached one. (a) TWA1 refuses it (one trailing byte):
+    // the slot is unreadable, so credential_unreadable before any provider I/O. (b) It is readable
+    // but holds another client ID than the attempt's: stale_application, no exchange. Both send
+    // nothing and write nothing.
+    void CA01_admission_application_checked_data() {
+        QTest::addColumn<bool>("malformed");
+        QTest::newRow("malformed_record") << true;
+        QTest::newRow("other_client_id") << false;
+    }
+    void CA01_admission_application_checked() {
+        QFETCH(bool, malformed);
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        QVERIFY(!state.empty());
+        auto application =
+            malformed ? application_bytes("cid-A", "sec-1") : application_bytes("cid-B", "sec-2");
+        if (malformed)
+            application.push_back(0x00);
+        h.store.values[Slot::application] = application;
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(refused_with(cb(h, state), malformed ? Refusal::credential_unreadable
+                                                     : Refusal::stale_application));
+        QCOMPARE(h.http.seen.size(), 0u);
+        QCOMPARE(h.store.staged.size(), 0u);
+        QVERIFY(!h.store.values.contains(Slot::broadcaster));
+        QCOMPARE(h.store.values.at(Slot::application), application); // preserved
     }
 };
 

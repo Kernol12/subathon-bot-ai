@@ -12,4 +12,4 @@ with old and new text, in the body of the implementation PR that applies it (adv
 - I750T-C10, C10 bundle path: [implementation I1](https://github.com/Kernol12/subathon-bot-ai/pull/1105#contract-corrections-75047-q1).
 - I750T-C10b, C10 lossy `bytes` key (750.50): [implementation I2a](https://github.com/Kernol12/subathon-bot-ai/pull/1107#contract-corrections-75047-q1).
 - T2, the `:1361` example and Over-allowance row: [implementation I2a](https://github.com/Kernol12/subathon-bot-ai/pull/1107#contract-corrections-75047-q1).
-- I750T-L5, C11 l.456 and the 750.26 note: I3 (linked when that PR exists).
+- I750T-L5, C11 l.456 and the 750.26 note (750.45, 750.47 Q5): implementation I3, section "Contract corrections" (the link follows when its PR exists).

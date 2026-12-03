@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # STORAGE-025 (#750) suites, opt-in (SUBATHON_BUILD_STORAGE_025_STAGE1, default OFF); the
-# CI qt job sets the option and runs every suite without intentional-red. A suite keeps
-# intentional-red until its implementation PR lands (advisor 750.47 Q4). The private
+# CI qt job sets the option and runs every storage-025 suite. Each suite carried
+# intentional-red until its implementation PR landed (advisor 750.47 Q4); since I3 none
+# does, and CI selects the label without -LE. The private
 # hooks declared in server/src/sqlite_guard_observation.hpp are defined in
 # subathon_sqlite_writer (sqlite_writer.cpp).
 function(storage_025_suite target name source)
@@ -47,12 +48,10 @@ if(NOT TARGET subathon_storage_003_w2_w4_owner)
 endif()
 storage_025_suite(server_storage_025_clock storage-025-clock clock_tests.cpp
     LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
-        subathon_storage_003_w2_w4_writer subathon_contribution_review
-    LABELS intentional-red)
+        subathon_storage_003_w2_w4_writer subathon_contribution_review)
 # PR3a: intake receipt rows (L7, L8 intake) on the STORAGE-026 populated store (controls);
-# PR3b adds its W5 row (red with the stub).
+# PR3b adds its W5 row (green since I3, as the clock suite).
 storage_025_suite(server_storage_025_intake storage-025-intake intake_tests.cpp
     LIBRARIES subathon_contribution_review subathon_sqlite_milestone_target_edits
         subathon_sqlite_modifier_activations subathon_refund_entitlement
-        subathon_sqlite_account_sessions
-    LABELS intentional-red)
+        subathon_sqlite_account_sessions)

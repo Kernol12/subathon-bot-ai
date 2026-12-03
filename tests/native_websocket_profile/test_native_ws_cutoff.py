@@ -158,7 +158,8 @@ class Cutoff(unittest.TestCase):
         after = p.inspect(c)
         self.assertEqual(after["current"]["application_output"], 0)
         self.assertEqual(after["ws_bytes_handed"], 4)
-        self.assertEqual(self.records(p, c)["host"]["first"][0],
+        # Revised baseline (I1023-6, 1023.25): compare the contract fields only, as E2/E7/E15 do.
+        self.assertEqual(fields(self.records(p, c)["host"]["first"][0]),
                          state(False, False, False, True, "close_only"))
         c.send(frame(8, close_body(4401)))
         self.assert_fin_only(c)  # never the admitted 82 03 01 02 03
@@ -214,6 +215,124 @@ class Cutoff(unittest.TestCase):
         self.assertEqual(r["shim"]["passed"], 2)
         self.assertTrue(r["host"]["last"]["frame_partial"])
         self.assertEqual(r["host"]["last"]["returned"], "abort")
+
+    # R1023-I1 (fix round 1, initial review 060101ac) — §C1 item 5 "If any frame (application,
+    # Pong or Close, including the echo) is partly handed off at the cutoff point, the decision
+    # is abort"; §C6 "A decision that this section does not allow for the current WriteState is
+    # carried out as abort". Our Close is fully handed off before D, so the host returns
+    # teardown at the first post-D check, but a Pong is partly handed off at that check.
+    def test_r1023_i1_partial_pong_at_cutoff_turns_teardown_into_abort(self):
+        p = self.start()
+        c = Peer(p)
+        self.attach(p, c)
+        self.rules(p, c, [TEARDOWN_AFTER_CLOSE], d_passed=False)
+        # Step 0 hands off the whole 2-byte Close; step 1 one byte of the 3-byte Pong, then D.
+        self.shim(p, c, [2, 1, -1], after_step=1, then={"op": "pass_d"})
+        self.assertEqual(p.control("close", connection=c.id)["disposition"], "started")
+        self.assertEqual(c.exact(2), b"\x88\x00")
+        c.send(frame(9, b"p"))  # No peer Close yet, so Pong 8a 01 70 is owed (profile §2 l.59).
+        # The peer must see a reset after at most the one handed Pong byte. A bounded read, so
+        # an implementation that keeps the connection open fails here instead of hanging.
+        data, end = bytearray(c.buffer), "open"
+        c.buffer.clear()
+        c.socket.settimeout(1.0)
+        try:
+            while len(data) <= 1:
+                block = c.socket.recv(64)
+                if not block:
+                    end = "fin"
+                    break
+                data.extend(block)
+        except ConnectionResetError:
+            end = "reset"
+        except socket.timeout:
+            end = "open"
+        self.assertEqual(end, "reset", f"§C1 item 5: saw {end} after {bytes(data).hex()}")
+        self.assertLessEqual(len(data), 1)
+        self.assertEqual(bytes(data), b"\x8a"[:len(data)])
+        p.wait("closed", connection=c.id)
+        r = self.records(p, c)
+        self.assertEqual(r["shim"]["passed"], 3)  # 88 00, then 8a
+        self.assertEqual(r["host"]["calls"], r["host"]["calls_at_d"] + 1)
+        self.assertEqual(fields(r["host"]["last"]), state(True, True, False, True, "teardown"))
+
+    def bounded_end(self, peer, limit):
+        """Read at most limit more bytes for at most 1 s: (bytes, "fin" | "reset" | "open").
+        Bounded, so a connection that stays open fails a row instead of hanging it."""
+        data = bytearray(peer.buffer)
+        peer.buffer.clear()
+        peer.socket.settimeout(1.0)
+        try:
+            while len(data) <= limit:
+                block = peer.socket.recv(64)
+                if not block:
+                    return bytes(data), "fin"
+                data.extend(block)
+        except ConnectionResetError:
+            return bytes(data), "reset"
+        except socket.timeout:
+            pass
+        return bytes(data), "open"
+
+    # V1023-I1 (Codex verification 01a237f3, fix round 1) — §C1 "At each write check ... the
+    # profile builds its WriteState (§C6) from one elapsed sample"; §C6 close_permitted is false
+    # once the "Close deadline [is] reached"; profile §4 l.162 "At now >= deadline, expiry wins
+    # before accepting more bytes or output". The Close deadline passes between two handoffs
+    # of one write callback, so the second check must see it. Before D the host returns write,
+    # so the Close-deadline expiry is today's bounded force-close (§C1 "Native forced closes").
+    def test_v1023_i1_each_handoff_check_samples_the_close_deadline(self):
+        p = self.start()
+        c = Peer(p)
+        self.attach(p, c)
+        self.rules(p, c, [], d_passed=False)
+        self.ok(p.control("admit", connection=c.id, hex=WIRE_10[2:].hex(), binary=True),
+                "§C3 try_admit")
+        # Step 0 hands off the whole 10-byte frame; the clock reaches the Close deadline
+        # (T0 + 1000 ms, anchored by start_close at T0) inside that same send.
+        self.shim(p, c, [10], after_step=0, sync_clock=T0 + CLOSE_NS)
+        self.assertEqual(p.control("close", connection=c.id)["disposition"], "started")
+        self.assertEqual(c.exact(10), WIRE_10)
+        self.assertEqual(self.bounded_end(c, 0), (b"", "fin"))  # no 88 00 after the expiry
+        p.wait("closed", connection=c.id)
+        r = self.records(p, c)
+        self.assertEqual(r["shim"]["passed"], 10)
+        self.assertEqual(r["host"]["unpermitted_calls"], 1)
+        self.assertEqual(fields(r["host"]["last"]), state(False, False, True, False, "write"))
+
+    # V1023-I2 — §C3 "try_send is unchanged: it behaves as try_admit followed by
+    # request_write"; request_write "first runs one write check (§C1) at once, whether or not
+    # the socket is writable". The socket is really unwritable here (E16/E19 setup).
+    def test_v1023_i2_try_send_checks_at_once_on_an_unwritable_socket(self):
+        p = self.start(small_send_buffer=True)
+        c = Peer(p, tiny_receive=True)
+        self.attach(p, c)
+        self.rules(p, c, [ABORT], d_passed=False)
+        self.ok(p.control("send", connection=c.id, length=MAX_PAYLOAD, octet=0x43, binary=True),
+                "try_send")
+        k = self.stable_partial(p, c, len(BIG_WIRE))
+        self.ok(p.control("pass_d", connection=c.id), "fixture")
+        p.control("send_hex", connection=c.id, hex="0102", binary=True)  # 1048586 + 4 fits
+        r = self.records(p, c)["host"]
+        self.assertEqual(r["calls"], r["calls_at_d"] + 1, "§C3: try_send made no write check")
+        self.assertEqual(fields(r["last"]), state(True, False, False, True, "abort"))
+        self.assert_reset_prefix(c, BIG_WIRE[:k])
+
+    # V1023-I4 — §C0 "A Profile call made from inside an observer call is refused
+    # Unavailable{wrong_owner} with no effect." The fake host calls inspect and inspect_global
+    # from inside before_handoff on purpose.
+    def test_v1023_i4_profile_calls_inside_the_observer_are_refused(self):
+        p = self.start()
+        c = Peer(p)
+        self.attach(p, c)
+        self.rules(p, c, [{"action": "write", "reenter": True}])
+        self.shim(p, c, [])
+        self.ok(p.control("request_write", connection=c.id), "§C3 request_write")
+        reentries = self.records(p, c)["host"]["reentries"]
+        self.assertGreaterEqual(len(reentries), 1)
+        wrong = {"status": "unavailable", "reason": "wrong_owner"}
+        for entry in reentries:
+            self.assertEqual(entry["connection"], wrong)
+            self.assertEqual(entry["global"], wrong, "§C0: inspect_global inside the observer")
 
     # E5 — §C1 item 3 "a peer Ping is parsed and gets no Pong"; profile §3 l.131
     # "Further traffic, Ping ... cannot refresh the deadline."
@@ -400,12 +519,21 @@ class Cutoff(unittest.TestCase):
         p = self.start()
         c = Peer(p)
         self.attach(p, c)
-        c.send(frame(8, close_body(1000)) + frame(8, close_body(1001)))
+        # Revised baseline (I1023-6, advisor 1023.25): the shim holds the echo, so it cannot
+        # drain and end the connection before the second Close is parsed. Without the hold,
+        # the native-only lane tears down first and "a later Close" is never received.
+        self.shim(p, c, [-1], hold=True)
+        try:
+            c.send(frame(8, close_body(1000)) + frame(8, close_body(1001)))
+            p.progress(c, consumed=16)  # both Close frames parsed while the echo is held
+        finally:
+            p.control("shim_release", connection=c.id)
         self.assertEqual(c.receive(), (8, close_body(1000)))
         closed = p.wait("closed", connection=c.id)
         snapshot = closed["inspection"]["snapshot"]
         # Both masked Close frames are 2 + 4 + 2 = 8 bytes. The binding may retire as soon as
         # the echo drains, so consumption is read from the closed event's own snapshot.
+        # (The progress barrier above only orders the release; this is the row's oracle.)
         self.assertEqual(snapshot["ws_bytes_consumed"], 16)
         self.assertEqual(snapshot["first_peer_close"],
                          {"kind": "close_with_status", "code": 1000, "reason_hex": ""})
@@ -483,10 +611,13 @@ class Cutoff(unittest.TestCase):
         k = self.stable_partial(p, c, len(BIG_WIRE))
         c.send(b"\x81")  # a peer frame starts: frame deadline T0 + 10000ms
         self.assertEqual(p.progress(c, read=1)["frame_deadline"], T0 + FRAME_NS)
-        p.set_time(T0 + FRAME_NS)
-        refused = p.control("admit", connection=c.id, hex="78")
+        # Revised baseline (I1023-9, 1023.33): clock, try_admit and D in one IO-loop task, so
+        # no deadline tick carries out the expiry before D. After D, the recorded close is
+        # handled by the next request_write or native IO turn, with the same check either way.
+        step = self.ok(p.control("clock_admit_pass_d", connection=c.id, now=T0 + FRAME_NS,
+                                 hex="78"), "fixture")
+        refused = step["admit"]
         self.assertEqual((refused["status"], refused.get("reason")), ("unavailable", "deadline_expired"))
-        self.ok(p.control("pass_d", connection=c.id), "fixture")
         p.control("request_write", connection=c.id)
         self.assert_reset_prefix(c, BIG_WIRE[:k])
         p.wait("closed", connection=c.id)
@@ -564,15 +695,31 @@ class Cutoff(unittest.TestCase):
         self.assertEqual(fields(r["host"]["last"]), state(True, False, False, False, "close_only"))
         queued = r["host"]["queued"]
         self.assertEqual(len(queued), 1)
-        if LANE == "bounded":  # closed() runs later, from the IO scan: the window exists.
-            self.assertEqual((queued[0]["closed_seen_before"], queued[0]["result"]),
-                             (False, {"status": "unavailable", "reason": "closed"}))
-        else:  # native-only: closed() runs inside forceClose, so the window is empty.
-            self.assertEqual((queued[0]["closed_seen_before"], queued[0]["result"]),
-                             (True, {"status": "unavailable", "reason": "not_owned"}))
+        if LANE == "native-only":  # closed() runs inside forceClose, so the window is empty.
+            self.assertTrue(queued[0]["closed_seen_before"])
+        # Revised baselines (R1023I-1, 1023.27; bounded branch 1023.30): whether a queued
+        # call lands before the SDK runs closed() is scheduling, so the result follows the
+        # state the call actually met (see after_abort below).
+        self.assertEqual(queued[0]["result"],
+                         self.after_abort(queued[0]["closed_seen_before"],
+                                          queued[0]["inspect_before"]))
         p.retire(0)  # r7 E18: "after retirement the base order applies"
         late = p.control("request_write", connection=c.id)
         self.assertEqual((late["status"], late.get("reason")), ("unavailable", "not_owned"))
+
+    def after_abort(self, closed_seen, inspect):
+        """The refusal a request_write after a started abort must return.
+        Before closed(): §C3 "from a started forced close or abort until closed() it refuses
+        Unavailable{closed} without a write check". After closed(): the base order, closed
+        while still owned (boundary l.258) or not_owned once retired (l.249–250). A call that
+        returns ok, or any other state, fails the row."""
+        if not closed_seen:
+            return {"status": "unavailable", "reason": "closed"}
+        if inspect.get("status") == "ok":
+            return {"status": "unavailable", "reason": "closed"}
+        if (inspect.get("status"), inspect.get("reason")) == ("unavailable", "not_owned"):
+            return {"status": "unavailable", "reason": "not_owned"}
+        self.fail(f"inspect before request_write: {inspect}")
 
     # E19 — §C1 "Such a check can be the cutoff point; a partial frame then aborts under
     # item 5."

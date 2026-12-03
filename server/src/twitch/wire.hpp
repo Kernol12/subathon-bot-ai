@@ -113,9 +113,10 @@ void append_encoded(std::string &out, std::string_view text);
 [[nodiscard]] std::string state_text(const std::array<unsigned char, 32> &bytes);
 
 // A callback query, bounded (8192 bytes, 4096 per parameter: resource_limit) before its shape
-// (malformed, empty or duplicate parameters: invalid_input). '+' decodes to a space. Every name
-// and value is decoded straight into a wire::Text, so the query's code and state are wiped with
-// the Params (333.44); error, error_description and scope are held the same way.
+// (malformed, duplicate or, but for `scope`, empty parameters: invalid_input; C333-EMPTY). '+'
+// decodes to a space. Every name and value is decoded straight into a wire::Text, so the query's
+// code and state are wiped with the Params (333.44); error, error_description and scope are held
+// the same way.
 using Params = std::vector<std::pair<Text, Text>>;
 [[nodiscard]] std::variant<Params, Refusal> parse_query(std::string_view raw);
 [[nodiscard]] const Text *param(const Params &params, std::string_view name);

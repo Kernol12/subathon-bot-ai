@@ -79,7 +79,10 @@ lasts for the single framework lifetime. Touched pages need not be returned;
 this is not RSS or allocator-resident-byte proof. Snapshots report LIVE assigned
 buffer capacities, not that whole reservation. An active output buffer charges
 its full O region capacity even when encoded wire size is only n+header; only
-n+header bytes are formatted/sent. Raw/controls charge R/254 when active, assembly
+n+header bytes are formatted/sent. Since #1023 (boundary corrections §C5) the O
+region holds a FIFO of encoded frames: a message is admitted while the pending
+wire bytes plus its own stay within O, a partly handed-off head frame counts as
+pending, and completed frames are compacted away in place before an append. Raw/controls charge R/254 when active, assembly
 and each lease charge M. Unused backing and page tail are accounted here explicitly,
 not hidden inside `fixed_native_storage` or fabricated as observed live buffers.
 
@@ -204,6 +207,19 @@ The owner/region slot retires only after terminal+detached+zero leases+zero work
 TCP close or invalidating a timer alone cannot free it. No tombstones or history.
 Off-owner lease release/copy shares the budget mutex and cannot revive a socket.
 The private Session handle is atomically observed/exchanged across detach.
+
+## Host cutoff seam (#1023)
+
+[Boundary corrections](../../docs/contracts/native-websocket-boundary-v1-corrections.md)
+§C0–§C7 are first-party only; no SDK patch changes. An attached ConnectionObserver
+is held by the owner and called on its IO loop, never under Context::mutex, at a
+write check before each handoff, at every request_write and before every native
+forced close; closed() releases it once. Without an observer every check behaves
+as write. The abort sets SO_LINGER {1,0} on the descriptor of the last native read
+or write and calls forceClose; the profile never calls close() itself. A failed
+setsockopt, or no retained descriptor, is recorded in an internal flag only; no
+snapshot field reports it until #1020 or #1120 needs one.
+ws_bytes_handed counts the bytes ::send accepted for every frame.
 
 All elapsed guards use immutable owned uint64 monotonic observations. Arithmetic,
 regression, unavailability and equality expiry retain bounded teardown semantics.

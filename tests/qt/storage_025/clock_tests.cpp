@@ -404,11 +404,13 @@ class Storage025ClockTests final : public QObject {
     // SqlitePlanStorageFailure(result_limit), as on main.
     void planComponentBounds_data() {
         QTest::addColumn<int>("size");
-        QTest::newRow("component-N") << 16384;
-        QTest::newRow("component-N+1") << 16385;
+        QTest::addColumn<bool>("refuses"); // V1101-1: each row states its own outcome
+        QTest::newRow("component-N") << 16384 << false;
+        QTest::newRow("component-N+1") << 16385 << true;
     }
     void planComponentBounds() {
         QFETCH(int, size);
+        QFETCH(bool, refuses);
         check([&] {
             DisposableFile file;
             seed(file);
@@ -433,7 +435,7 @@ class Storage025ClockTests final : public QObject {
                     return 1;
                 },
                 timeout_ms);
-            if (size == plan_limits.component_bytes + 1) {
+            if (refuses) {
                 QCOMPARE(caught, "SqlitePlanStorageFailure:" +
                                      QString::number(int(SqlitePlanStorageReason::result_limit)));
             } else {
