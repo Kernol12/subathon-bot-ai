@@ -1,0 +1,241 @@
+{
+  "version": 1,
+  "task_id": "STORAGE-044",
+  "issue": {
+    "repository": "Kernol12/subathon-bot-ai",
+    "number": 949
+  },
+  "kind": "implementation",
+  "brief": "docs/tasks/STORAGE-044.md",
+  "evidence": [
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1136",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1138",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1139",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1134",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7364612108",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7364697740",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7364706738",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7364786414",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7364788709",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7365385765",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7365620167",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7365917935",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7365939926",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7366428213",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7366429550",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7366864507",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/949#issuecomment-7366902911",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1136#issuecomment-7365383376",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1136#issuecomment-7365383604",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1136#issuecomment-7365383845",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1136#issuecomment-7365384073",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1138#issuecomment-7365914196",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1138#issuecomment-7365914752",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1138#issuecomment-7365915338",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1138#issuecomment-7365915929",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366898103",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366898657",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366899208",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366899755",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366900345",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366900891",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7367098373",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7367098919"
+  ],
+  "limitations": [
+    "Scope: STORAGE-044 (#949; ID named in the 949.5 relay, comment 7366902911) makes the direct writers of subathon_app_head outside #834 follow the clock slot at v22+ in the same transaction, through #834's slot-owner path (advisor 949.1): H1, the refund timer resolution resolve_timer through both callers, with its retained-result replay fence (Q5); and H2, the refund acceptance through Access::stage(bundle, true), whose financial follow-skip #834 deferred to this issue (949.2 step 0, PR #1003). Synthetic fixtures only.",
+    "No contract stage: under 949.1 the contract is the shipped private header plus the frozen examples tables, reviewed inside each tests stage (T1 examples-6f654542.md, SHA-256 878a08000e22ec77aa04a4598e78c3c2724e1ff02f3a89ccf8f0a69235b9cce6; T2 examples-t2-f64d1319.md, SHA-256 21f17b5d6b1a169fe06be400956ec2846d1523ebd6a6ff69b0fd309cd26caff6). No contract file or contract review exists. The issue body's \"Work type\" line still names a contract.",
+    "Tests stage split (949.2): T1 (H1, PR #1136, head 6f654542, 581 of 800 lines) and T2 (H2, PR #1138 stacked on #1136, head f64d1319, 234 of its own 800 lines). Each ran its own Tier A chain with receipts on its PR. Both PRs are open drafts and stay unchanged as historical stages (949.4). The bound chain is T2 at f64d1319 (precedent TWITCH-001, 333.39 Q8). T1 is history only, because a stage has one initial review: Claude initial 903238d9-7ffc-4285-9d7b-b12840a659fa at 268d29fe (changes requested, R949T-1 blocking, R949T-2 to R949T-5; comment 7365383376), Codex 01a239a8-45dc-73c3-9ced-940c634a9aa4 at 385c8978 (changes requested, V949T-1 blocking, V949T-2; comment 7365383604), Codex re-check 01a239af-efba-7353-863f-69c968a47fd0 at 6f654542 (approved; comment 7365383845) and Claude closing 32c136eb-8882-4b21-a27f-0bf97c31e8c5 at 6f654542 (approved, R949T-6 and R949T-7; comment 7365384073).",
+    "Tests packet paths: only tools/binary_closures/sqlite-reference-capture-debug.json (from T1) is byte-identical from f64d1319 to 799ba206. The other five tests-stage files (tests/qt/storage_003/head_writers_fixture.hpp, head_writers_tests.cpp and CMakeLists.txt, server/src/sqlite_clock_checkpoint.cpp and server/src/sqlite_clock_follow_p.hpp) changed in the implementation range and are bound in the implementation packet.",
+    "Intended red (ADR-0014 point 1), run by the coordinator and recorded in the PR bodies. T1 at 6f654542: exit 10; H1-a1/a2, H1-d23/d25, FN-1 to FN-3 and RF-1 to RF-3 red (rolled back with sql_failure at COMMIT; the FN rows at their shared H1-a2 precondition); controls H1-b and H1-c1/c2 pass; log SHA-256 3d7f73ff9c07de1ed5312379b5ddae15ff973a88dca479d8b5fd18abb5f702ee. T2 at f64d1319: exit 15; the 10 T1 rows, H2-a1/a2 and H2-d23/d25 at COMMIT, and H2-r (\"got 0\" against the empty stub) red; H1-b, H1-c1/c2 and H2-c1/c2 pass; log SHA-256 c3c89557b892f02dad3fc43fbfc3b50f615dc9c7c2c73acbe527241df51a1e9d.",
+    "Test-only readback observation (949.3, V949T2-1): no admissible store makes the financial follow's same-transaction readback fail, so T2 adds H2-r, which observes the readback through ClockFinancialReadback and take_clock_financial_readbacks in the private sqlite_clock_follow_p.hpp, behind SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS (#834 precedent V834-3b / K834-2). In the implementation the recording route is the object library subathon_storage_003_head_writers_refunds, built for the head-writers runner only (R949T2-5). At 799ba206 the closing review's nm -C found no record_clock_financial, take_clock_financial or ClockFinancialReadback symbol in libsubathon_sqlite_financial_refunds.a, libsubathon_sqlite_application_bundle.a or libsubathon_sqlite_v23_rebuild_support.a, nor in the ordinary financial-refund test binaries. The f1 (no readback) and f2 (readback before the refund row) mutants fail H2-r (initial review at 8b27cfb3; saved logs inspected by Codex).",
+    "Revised baseline (ADR-0012, 867.14, advisor 949.4): the reviewed T1/T2 fixture seeded the slot and roots with installation \"I\", while both refund commands carry \"install\", so the #834 correction 03 installation check (R949I-1) refused 12 of 22 rows. Test-only commit caef73cc changes only the slot document's installation field, from 00000001 49 (\"I\") to 00000007 696e7374616c6c (\"install\"), and root_row's installation_ref from \"I\" to \"install\". Commit 4e13a55e adds the P3-shape probes IN-a, IN-b and IN-c (rewrite to \"Z\"). Test review 24e7444d-e98d-4c1d-857a-5de93005411e at 4e13a55e approved with an independent encoder (R949REV-1, R949REV-2; comment 7366899208). Fresh intended red at 4e13a55e: exit 3, 22 passed, only IN-a/b/c failed (comment 7366900891; log SHA-256 18cf7d29696cbe6974c8b04de1ada4c77a510d0a107517345b08981b131e59f1).",
+    "Fix-round test review, history only: 6fc87372-1409-4264-8995-58bfca82f412 at 04652ffe approved the test-only commits for R949T-6 (comment wording) and R949T-7 (H1-b requires rolled_back), with R949I-T1 (comment 7366898657). The implementation had one fix round after the initial review; the citation and CI-count commits dae510b0 and 799ba206 close R949I-3, R949REV-1 and R949REV-2.",
+    "Out of scope (949.5): R949I-6, found by the closing review (accept_refund's existing replay at sqlite_financial_refunds.cpp:1245 discloses a retained refund without the closure fence or installation check), is outside #949's criteria, because 949.1 Q5 set the replay fence for H1 only. It is #1139 [STORAGE-043], which blocks #855.",
+    "Out of scope (949.1, 949.2): H3, the dev reference intake Access::initial, is dev-only and fails closed at the v22 trigger (Q3). #1134 [STORAGE-042] owns the first slot of a populated upgraded store (Q2) and the applied-time row: at v22 the 867.5 probe refuses Active stores, so H1-a and H2-a expect finished with an unapplied time effect.",
+    "Non-blocking, carried: V949I-1 (H2 writes the plan capture before Access::stage checks the slot basis; whole-unit rollback covers it, and the RF before-any-write rows are H1 only); R949I-4 (clang-format differences in one include order in sqlite_clock_checkpoint.cpp and in the annotated hex layout of the fixture; CI does not run clang-format); R949I-5 (the witness returned by clock_follow(own_record) is discarded by its only caller). R949T2-2 to R949T2-4 need no action, and R949T2-6 holds while both H2 callers share one accept_refund body.",
+    "Proof level: implemented, with local runs only. At 799ba206 the closing review ran storage-003-head-writers 25/25, w2-w4 14/14, w2-w4-probes 10/10, live-financial-refunds 56/56 and sqlite-financial-refunds 39/39, plus the inst and fn3 mutants. Those were partial builds with system GTest and Boost, not CI-equivalent. The credited pass is required CI on the bound head, which is not yet green: ci.yml runs only on pull requests to main, #1140 is stacked on #1138, and only GitGuardian has reported (pass) when this record was drafted. Native CI is blocked by owner item H (openssl pin), and the merge waits for item H and for #1136 and #1138 to merge first (949.5, comment 7366902911).",
+    "Local receipts are cited by digest only. SHA256SUMS digests under build/evidence/949/, each verified with sha256sum -c: tests-t1 bc4c6fab4c24608b9963e0e117d5f3fcf14352574f852c23f73d1a21f689a5dd, tests-t2 2e85e7f6cb3deb1d9fdb8325e48695264e945f1d233f2618832d223435baf825, impl 2639154b6a3e0a5c935c30a7bf43533331107eb764e8ffd2934b83f2bd53ba14 (its first 7 entries, as the file stood at the data commit d3e596c8; receipts added later are appended entries). This record names no credential.",
+    "Reviewers are identified by the session ids stated in their relayed receipts. Every receipt was relayed unchanged by the coordinator thread. Review times are omitted.",
+    "Authorship: this record is written by a delegated Claude session (2c36339d-26dd-4beb-8134-8a5d91af07f8, read from its scratchpad path) for the coordinator thread mcp:launch:2fa6f2e2…, from the coordinator's brief. git:Kernol12 in authors is the commit identity: every #949 commit carries it with a Claude Opus 5.5 co-author line. The T1 and T2 tests and the implementation were written by delegated Claude sessions (the implementation by a fresh session, comment 7365939926). No receipt, PR body or commit names their session ids, so they are not recorded here.",
+    "Proof data chain: the data commit d3e596c8 added the pointer docs/tasks/STORAGE-044.md, this record and the policy entry. Codex 01a23a07-d3db-78c2-ae96-b301911c2b83 approved it (V949P-1 and V949P-2 non-blocking; comment 7367098373), and the Claude closing check 9a848827-7704-4136-90b1-cafacf383b69 approved it (C949P-1 non-blocking; comment 7367098919). The implementation packet is bound at d3e596c8 with the pointer path added; its other paths are byte-identical from 799ba206 to d3e596c8. This final record-only commit is not itself reviewed (1023.53, precedent API-043 518a6f48)."
+  ],
+  "verification": {
+    "intended_red_6f654542": "observed_red",
+    "intended_red_f64d1319": "observed_red",
+    "intended_red_4e13a55e": "observed_red"
+  },
+  "review": null,
+  "workflow": {
+    "required_stages": [
+      "tests",
+      "implementation"
+    ],
+    "stages": {
+      "tests": {
+        "revision": "f64d1319896816fbcc88a83fec178cadc300e3e0",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          "tools/binary_closures/sqlite-reference-capture-debug.json"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:bfee5a19-286b-4651-81d7-ae0cb0896c47",
+            "revision": "896594a4d0975bff81af55c5603554d52db1eac2",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1138#issuecomment-7365914196",
+            "findings": [
+              "R949T2-1",
+              "R949T2-2",
+              "R949T2-3",
+              "R949T2-4"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a239be-03d7-73b2-8359-71519da7c0ea",
+            "revision": "896594a4d0975bff81af55c5603554d52db1eac2",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1138#issuecomment-7365914752",
+            "findings": [
+              "V949T2-1",
+              "V949T2-2"
+            ],
+            "blocking_findings": [
+              "V949T2-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a239c8-a021-7430-a6bd-6ad6137d5fde",
+            "revision": "f64d1319896816fbcc88a83fec178cadc300e3e0",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1138#issuecomment-7365915338",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:5faef753-29d1-43b1-8f75-f4d28b1b751b",
+            "revision": "f64d1319896816fbcc88a83fec178cadc300e3e0",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1138#issuecomment-7365915929",
+            "findings": [
+              "R949T2-5",
+              "R949T2-6",
+              "R949T2-7"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "revision": "d3e596c8e0536dc36861dc597bd95d04bcd0b255",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          ".github/workflows/ci.yml",
+          "docs/tasks/STORAGE-044.md",
+          "server/src/sqlite_application_bundle_access.cpp",
+          "server/src/sqlite_application_bundle_access_p.hpp",
+          "server/src/sqlite_clock_checkpoint.cpp",
+          "server/src/sqlite_clock_follow.cpp",
+          "server/src/sqlite_clock_follow_p.hpp",
+          "server/src/sqlite_financial_refunds.cpp",
+          "tests/qt/storage_003/CMakeLists.txt",
+          "tests/qt/storage_003/head_writers_fixture.hpp",
+          "tests/qt/storage_003/head_writers_tests.cpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:2cabb074-19c8-447a-97a7-b7a8253c4eb2",
+            "revision": "8b27cfb39ca8b49c3b992c3950427c60c7c5f343",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366898103",
+            "findings": [
+              "R949I-1",
+              "R949I-2",
+              "R949I-3"
+            ],
+            "blocking_findings": [
+              "R949I-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a239f7-f81b-7e60-9078-76d59ea13b1f",
+            "revision": "799ba2065aaf68b647ee92a2a28c1499447dc373",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366899755",
+            "findings": [
+              "V949I-1"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:bcd2e7b4-8f8c-460a-8bea-9c3a0534a706",
+            "revision": "799ba2065aaf68b647ee92a2a28c1499447dc373",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7366900345",
+            "findings": [
+              "R949I-4",
+              "R949I-5",
+              "R949I-6"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23a07-d3db-78c2-ae96-b301911c2b83",
+            "revision": "d3e596c8e0536dc36861dc597bd95d04bcd0b255",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7367098373",
+            "findings": [
+              "V949P-1",
+              "V949P-2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:9a848827-7704-4136-90b1-cafacf383b69",
+            "revision": "d3e596c8e0536dc36861dc597bd95d04bcd0b255",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1140#issuecomment-7367098919",
+            "findings": [
+              "C949P-1"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      }
+    }
+  }
+}

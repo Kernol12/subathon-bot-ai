@@ -545,10 +545,10 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-financial-refunds$' --no-tests=error
       - name: Run live financial refund and timer resolution acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^live-financial-refunds$' --no-tests=error
-      - name: Run and verify reviewed STORAGE-003 W1–W4 and STORAGE-033 suites
+      - name: Run and verify reviewed STORAGE-003 W1–W4, head-writer and STORAGE-033 suites
         run: |
           ctest --preset sqlite-reference-capture-debug \
-            -R '^(storage-003-(catalog|w1-writer|w1-open-admission|w1-admission-supplement|w2-w4|w2-w4-probes)|storage-033-stage1)\.suite$' \
+            -R '^(storage-003-(catalog|w1-writer|w1-open-admission|w1-admission-supplement|w2-w4|w2-w4-probes|head-writers)|storage-033-stage1)\.suite$' \
             --no-tests=error --verbose --test-output-size-passed 1048576 \
             --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/storage-003-w1-results.xml"
           python3 - <<'PYTHON'
@@ -562,12 +562,13 @@ jobs:
               "storage-003-w1-admission-supplement.suite": "4",
               "storage-003-w2-w4.suite": "14",
               "storage-003-w2-w4-probes.suite": "10",
+              "storage-003-head-writers.suite": "35",
               "storage-033-stage1.suite": "53",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/storage-003-w1-results.xml").getroot()
           cases = root.findall("testcase")
           if len(cases) != len(expected) or {case.get("name") for case in cases} != expected.keys():
-              raise SystemExit("Expected all seven unfiltered STORAGE-003 W1–W4 and STORAGE-033 suites")
+              raise SystemExit("Expected all eight unfiltered STORAGE-003 W1–W4, head-writer and STORAGE-033 suites")
           for case in cases:
               name = case.get("name")
               if case.find("failure") is not None or case.find("skipped") is not None:
