@@ -218,6 +218,14 @@ std::vector<Case> command_cases(const std::string &lane, CommandField command) {
             {lane + " correction requested 0 with " + name + " (l.359)",
              [command, policy](Ctx &c) { command(c).correction = TimerSignedDelta{0, policy}; },
              Want::InvalidInput});
+    // C1133T2f-1: a positive request with a named policy also fails requested < 0.
+    for (const auto &[policy, name] : {std::pair{Refund::StopAtZero, "StopAtZero"},
+                                       std::pair{Refund::CarryTimeDebt, "CarryTimeDebt"},
+                                       std::pair{Refund::RequireReview, "RequireReview"}})
+        cases.push_back(
+            {lane + " correction requested 1,000 with " + name + " (l.359)",
+             [command, policy](Ctx &c) { command(c).correction = TimerSignedDelta{1'000, policy}; },
+             Want::InvalidInput});
     // ...and a named policy.
     cases.push_back({lane + " correction policy 99 (l.360-361)",
                      [command](Ctx &c) {
