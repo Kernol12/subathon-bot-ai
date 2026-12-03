@@ -281,7 +281,9 @@ TEST(PausePolicyLanesAcceptance, E01SplitLanesEqualCombinedInBothOrders) {
         expect_snapshot(stream_then_client(cell.state, cell.config, cell.input), expected);
         expect_snapshot(client_then_stream(cell.state, cell.config, cell.input), expected);
     }
-    EXPECT_GT(admitted, 0U);
+    // 360 cells; admission depends only on the reviewed combined reducer (R1133T1-2).
+    EXPECT_EQ(cells.size(), 360U);
+    EXPECT_EQ(admitted, 210U);
 }
 
 TEST(PausePolicyLanesAcceptance, E02SplitLanesRefuseWhereCombinedRefuses) {
@@ -298,13 +300,19 @@ TEST(PausePolicyLanesAcceptance, E02SplitLanesRefuseWhereCombinedRefuses) {
         EXPECT_THROW((void)client_then_stream(cell.state, cell.config, cell.input),
                      std::invalid_argument);
     }
-    EXPECT_GT(refused, 0U);
+    EXPECT_EQ(cells.size(), 360U);
+    EXPECT_EQ(refused, 150U);
 
-    // V1133C-4: negative elapsed on an otherwise valid empty state.
+    // V1133C-4: negative elapsed on an otherwise valid empty state. Whichever lane runs
+    // first must refuse, so each lane is also asserted alone (R1133T1-1).
     for (const auto status : {StreamStatus::Online, StreamStatus::Offline, StreamStatus::Unknown})
         for (const bool client : {true, false}) {
             const PauseObservation input{-1, status, client};
             EXPECT_THROW((void)observe_pause_signals({}, defaults, input), std::invalid_argument);
+            EXPECT_THROW((void)observe_stream_signal({}, defaults, {-1, status}),
+                         std::invalid_argument);
+            EXPECT_THROW((void)observe_client_signal({}, defaults, {-1, known(client)}),
+                         std::invalid_argument);
             EXPECT_THROW((void)stream_then_client({}, defaults, input), std::invalid_argument);
             EXPECT_THROW((void)client_then_stream({}, defaults, input), std::invalid_argument);
         }
