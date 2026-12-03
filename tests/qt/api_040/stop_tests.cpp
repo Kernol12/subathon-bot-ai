@@ -884,24 +884,44 @@ class Api040StopTests final : public QObject {
                 ~Disarm() { t.armed = false; }
             } disarm{*trip};
             r.transport->hold_network = true;
+            // entry (V1020I-8): IO steps inside C1's cancellation event, which the host emits
+            // on Qt right after the entry section and before any later turn can consume the
+            // fence, so the early stop latch is observed without the fence.
+            std::optional<host::Result<host::OrderedStep>> early;
+            std::size_t fences_at_step = 0;
             if (entry) {
                 trip->at = t;
                 trip->action = [&r] { r.instance->request_stop(); };
+                r.log->set_observer([&](const hooks::Event &e) {
+                    if (e.kind != K::command_cancelled || early)
+                        return;
+                    fences_at_step = r.log->count(K::stop_consumed);
+                    early = r.transport->on_io(
+                        [&] { return r.transport->ingress->ordered_step(p, r.native); });
+                });
                 trip->armed = true; // the next Qt sample is entry's, for C1
                 success(r.submit(p, "1"), "C1 admitted before any stop request");
-                require(QTest::qWaitFor([&] { return trip->fired.load(); }, wait_ms),
-                        "Stop requested inside entry's sample");
+                require(QTest::qWaitFor([&] { return trip->fired.load() && early; }, wait_ms),
+                        "Stop requested inside entry's sample; IO stepped at C1's cancellation");
+                r.log->set_observer({});
             } else {
                 r.instance->request_stop();
                 require(r.log->count(K::stop_consumed) == 0, "Stop requested, fence not yet run");
                 require(std::holds_alternative<host::Admitted>(r.submit(p, "1")),
                         "Before the stop fence: ordered try_submit admitted");
             }
+            if (entry)
+                require(fences_at_step == 0 && std::holds_alternative<host::OrderedStep>(*early),
+                        "IO stepped before the stop fence was consumed");
             require(QTest::qWaitFor([&] { return r.log->count(K::stop_consumed) == 1; }, wait_ms),
                     "Stop fence");
-            const auto s = r.step(p);
+            const auto s = entry ? std::get<host::OrderedStep>(*early) : r.step(p);
             require(s.kind == Kind::close && s.cause == host::LatchCause::stop,
                     "The fence latches stop, not missed");
+            // The base §5 server Close, no status and no reason (api-host-lifecycle-v1.md
+            // l.247-248 "the native profile's bounded server Close"; corrections §1.8 l.239-240).
+            require(s.close && !s.close->code && s.close->reason.empty(),
+                    "Stop's Close: present, no status, empty reason");
             require(r.script->entered.back() == "R", "C1 never entered");
         });
     }
