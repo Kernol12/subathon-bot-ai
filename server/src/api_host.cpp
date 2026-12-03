@@ -988,7 +988,7 @@ struct Engine : std::enable_shared_from_this<Engine> {
         consume_stop();
         std::optional<Failure> denied;
         const auto now = stopping() ? std::nullopt : sample();
-        bool elapsed_failed = false, latched = false;
+        bool elapsed_failed = false, latched = false, deferred = false;
         auto *o = r->peer->ordered.get(); // set before the record's admission
         {
             // This is the entry linearization point, shared with IO disconnect.
@@ -997,7 +997,12 @@ struct Engine : std::enable_shared_from_this<Engine> {
             // An ordered peer's latch is read in this same section (§1.6 Qt side).
             std::lock_guard lock(mutex);
             const bool retained = std::find(records.begin(), records.end(), r) != records.end();
-            if (stopping())
+            // An ordered command is decided at the consumed stop fence (advisor 1020.31): a
+            // request not yet consumed neither enters nor cancels it, and nothing is sampled
+            // or latched; the next turn's consume_stop() fences and latches stop first.
+            if (o && stopping() && snapshot.stop_fences == 0 && !snapshot.owner_cleanup)
+                deferred = true;
+            else if (stopping())
                 denied = Failure::stopping;
             else if (!retained || !r->peer->live.load() || (o && !o->open()))
                 denied = Failure::disconnected;
@@ -1010,18 +1015,19 @@ struct Engine : std::enable_shared_from_this<Engine> {
             else if (!r->wake && r->route != RouteId::diagnostic &&
                      (!snapshot.storage_active || r->route != RouteId::installation))
                 denied = Failure::unavailable;
-            if (!denied) {
+            if (!deferred && !denied) {
                 r->entered = true;
                 if (r->route == RouteId::diagnostic && !r->wake)
                     --snapshot.queued_diagnostics;
                 if (std::exchange(r->wake_counted, false))
                     --wake_work;
-            } else if (o) // an ordered peer never skips a command (§1.3)
-                // A stop request denies entry as in v1, also before the fence is consumed
-                // (no sample under a published fatal). Its cause is stop, never missed, so
-                // the Close is the one the fence would latch (V1020I-6; §1.6, §1.8).
-                latched =
-                    latch(*o, *denied == Failure::stopping ? LatchCause::stop : LatchCause::missed);
+            } else if (denied && o) // an ordered peer never skips a command (§1.3); after the
+                                    // fence a stopping denial finds stop already latched
+                latched = latch(*o, LatchCause::missed);
+        }
+        if (deferred) {
+            wake(); // the next turn begins with consume_stop(), which fences
+            return;
         }
         if (latched)
             post(o->wake);
