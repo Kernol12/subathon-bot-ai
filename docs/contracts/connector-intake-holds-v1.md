@@ -1,36 +1,31 @@
 # Connector intake review holds — revision 1
 
 Task: API-882 ([#882](https://github.com/Kernol12/subathon-bot-ai/issues/882)). Tier A (writer and storage).
-Authority: [specification v0.45](../specification.md) §§3.2–3.5, 14, 18; advisor rulings 369.3, 369.6,
-369.25 (on #369) and 882.1 (on #882); [receipt intake revision 1](receipt-intake-v1.md);
-[exact decimal](exact-decimal-v1.md). Status: contract stage, fix round 1 (R882C-1 to -9).
-Planned; nothing here is authored as tests, implemented or verified.
+Authority: [specification v0.45](../specification.md) §§3.2–3.5, 14, 18; advisor 369.3, 369.6, 369.25 (#369),
+882.1, 882.2 (#882); [receipt intake revision 1](receipt-intake-v1.md); [exact decimal](exact-decimal-v1.md).
+Status: contract stage, fix rounds 1–2 (R882C-1 to -15). Planned; nothing authored, implemented or verified.
 
 ## 1. Boundary
 
-Connector intake owns one typed, retained hold for two reasons (369.6). Neither reason credits,
-merges by payment reference or truncates silently.
-
-- `repeated_payment_reference`: a later, distinct *support* receipt repeats an exact payment reference
-  that an earlier support intake in the same `ReceiptOrigin` already registered (369.3, 882.1 Q1–Q2).
-- `numeric_overflow`: an identified support input's exact amount exceeds the supported numeric
-  representation (spec l.150: "Numerical overflow holds the affected input for review without applying
-  its effects"; l.639: "hold overflowing input for review without effects").
+Connector intake owns one typed, retained hold for two reasons (369.6), neither of which credits, merges
+by payment reference or truncates silently. `repeated_payment_reference`: a later, distinct *support*
+receipt repeats an exact payment reference that an earlier support intake in the same `ReceiptOrigin`
+registered (369.3, 882.1 Q1–Q2). `numeric_overflow`: an identified support input's exact amount exceeds
+the supported representation (spec l.150: "Numerical overflow holds the affected input for review without
+applying its effects"; l.639: "hold overflowing input for review without effects").
 
 Out of scope:
 
-- Resolving a hold (accept, reject, manual valuation) and showing its reason in review are follow-up
-  [#1132](https://github.com/Kernol12/subathon-bot-ai/issues/1132). This task *retains* the hold, which
-  meets the holding part of l.150 (882.1 Q3). A held creation-eligible receipt can already be decided
-  through its pending contribution (H3). Audit-only and overflow holds have none and wait for #1132.
-- Overflow of a final credited effect (`core::round_effect_units`) belongs to
-  [application holds](sqlite-application-holds-v1.md).
-- The production StreamElements `HoldOwner` wiring (`streamelements_astro.hpp:71–76`) belongs to
+- Resolving a hold (accept, reject, manual valuation) and showing its reason in review: follow-up
+  [#1132](https://github.com/Kernol12/subathon-bot-ai/issues/1132) (882.1 Q3, 882.2 point 2). This task
+  *retains* the hold, the holding part of l.150. A held creation-eligible receipt can already be decided
+  through its pending contribution (H3); audit-only and overflow holds have none and wait for #1132.
+- Overflow of a final credited effect (`core::round_effect_units`): [application holds](sqlite-application-holds-v1.md).
+- The production StreamElements `HoldOwner` wiring (`streamelements_astro.hpp:71–76`):
   [#371](https://github.com/Kernol12/subathon-bot-ai/issues/371), the first consumer (882.1 Q5). It maps
   `submit` to `Item`, `retain_overflow` to `AmountOverflow`, and `held` to `Status::held`.
-- The step number, prefix, digest and budget are left out (240.11). #882 joins the owner-confirmed
-  migration order after #240 (882.1 Q0). A numbered rebind assigns them before the tests stage, and no
-  tests or tracked SQL are authored until then.
+- Step number, prefix, digest and budget (240.11): #882 joins the migration order after #240 (882.1 Q0);
+  a numbered rebind assigns them before the tests stage, and no tests or tracked SQL come before it.
 
 ## 2. Public header changes
 
@@ -52,9 +47,23 @@ struct AmountOverflow {
 using Command = std::variant<Baseline, OpenGap, BeginHistory, Item, Page, Inspect, AmountOverflow>;
 ```
 
-`sqlite_connector_intake.hpp`: `ManagedInput` gains a last member, `ContributionObservationKind kind`.
-Live and history callers set it from `Item::kind`, recovery from the kind retained in the AIC1 capture.
-Both reasons return the existing `IntakeStatus::held`. Every other status keeps its meaning.
+`sqlite_connector_intake.hpp`: `ManagedInput` gains a last member `ManagedKind kind`, where `ManagedKind`
+wraps `{support, confirmation, readback_only}` and has no default constructor, so an omitted `kind` does
+not compile (never a silent `support`). Each construction names its source:
+
+- `receipt_unit`, `connector_intake_live.cpp:470` (live and history items, creates receipts): `Item::kind`.
+- `recovery::admit`'s caller (creates a receipt only on `missing`, `sqlite_connector_intake_receipt.cpp:616–617`,
+  when no retained closure exists): the kind of the observation it holds. Its ARD1 detail keeps only the
+  admission, which is ambiguous for `audit_only`, so the caller supplies `kind`; storage never infers it.
+- Rebuild sites `read_entry` (`connector_intake_live.cpp:274–284`) and the start attestation
+  (`connector_intake_start.cpp:969–977`): `readback_only`. They only call `read_attempt` and never create
+  a receipt, so the registry never consults their kind.
+
+`admit_managed` and `recovery::admit` refuse `readback_only`, `confirmation_only` with `support`, and
+`creation_eligible_verified_support` with `confirmation` as `conflict`, with no write. Requirement on
+`OwnerInputs::capture` (`connector_intake.hpp:197`): for an `Item` whose amount overflows (H4), it returns
+the arrival without valuing the amount and without throwing. Both reasons return the existing
+`IntakeStatus::held`; every other status keeps its meaning.
 
 ## 3. Writer rules
 
@@ -63,70 +72,68 @@ compared byte for byte (receipt-intake-v1 "Identity, facts and attempts"), from 
 *original* facts. The reported payment-provider label never enters it (369.3; for StreamElements it is
 `Attempt.reported_provider`).
 
-**H2 — support only.** Only support observations (`kind == support`) are checked, held or registered.
-Confirmations never are (882.1 Q1). Spec l.129: "Payment confirmation links to the original
-contribution and must not create a second credit". [receipt-intake-v1](receipt-intake-v1.md) l.50:
-"A received event and a confirmation event may share payment evidence but have distinct receipt IDs"
-(example `SharedPayment…`, l.136). The check runs only when the receipt writer *creates* a receipt
-(disposition `created`). Retry and conflict attempts keep the receipt-intake-v1 decisions unchanged
-("Existing same-receipt retry/conflict behavior applies").
+**H2 — support only.** Only support observations (`kind == support`) are checked, held or registered;
+confirmations never are (882.1 Q1). Spec l.129: "Payment confirmation links to the original contribution
+and must not create a second credit". [receipt-intake-v1](receipt-intake-v1.md) l.50: "A received event
+and a confirmation event may share payment evidence but have distinct receipt IDs" (`SharedPayment…`,
+l.136). The check runs only when the receipt writer *creates* a receipt (disposition `created`); retry and
+conflict attempts keep the receipt-intake-v1 decisions ("Existing same-receipt retry/conflict behavior
+applies").
 
 **H3 — registry and atomic hold.** `subathon_intake_payment_keys` holds one row per key: the first
-support intake carrying it after the step, either a created receipt or an overflow hold (882.1 Q2). The
-writer tells support from confirmation by `kind` at write time. It never reads `subathon_receipts` for
-this, because receipts carry no observation kind.
+support intake carrying it after the step, a created receipt or an overflow hold (882.1 Q2). Support is
+told from confirmation by `kind` at write time, never by reading `subathon_receipts` (no kind there).
 
 - A created support receipt with a reference probes the registry by primary key (at most 1 row). With
   no row it inserts the key row naming this receipt. With a row it inserts the reason-0 hold row and
   leaves the registry unchanged. Probe, insert and receipt commit in one writer transaction; on a hold
   the captured conditions get `review = pending` before the capture is retained.
-- B, a held receipt, keeps its own receipt ID. If it is creation-eligible and has no verified activity
-  that an earlier contribution already anchors, it becomes its own contribution with review pending,
-  whatever the catch-up mode. Automatic credit is 0 (spec l.508: "Automatic application still requires
-  sufficient payment evidence, valuation, and duplicate checks").
-- The hold never links B by payment reference. If B carries an already anchored verified activity, the
-  existing activity rule applies unchanged (`contribution_evidence.hpp:12`: link or duplicate, no new
-  contribution or credit), and B still gets its hold row. An audit-only support receipt keeps today's
-  result of no contribution, and also gets its hold row.
+- B, a held receipt, keeps its own receipt ID. Creation-eligible without an already anchored verified
+  activity, it becomes its own contribution with review pending whatever the catch-up mode; credit 0
+  (spec l.508: "Automatic application still requires sufficient payment evidence, valuation, and
+  duplicate checks"). The hold never links by payment reference: with an anchored activity the existing
+  rule applies unchanged (`contribution_evidence.hpp:12`: link or duplicate, no new contribution or
+  credit). Audit-only support keeps today's no-contribution result. Both still get the hold row.
 
-**H4 — overflow classification.** These checks run in order before any write, for `AmountOverflow` and
-for an `Item` with `facts.money`:
+**H4 — overflow classification.** Order for `AmountOverflow` and an `Item` with `facts.money`: scope
+(`wrong_scope`) and source fence (`stale`) first, as for receipts; then steps 1–5; then H6 replay and
+conflict; then retained-reference resolution (`conflict`); then the H7 caps; then the write. Each
+refusal writes nothing.
 
 1. More than 262144 bytes → `limit_exceeded`.
-2. The amount fails the exact-decimal-v1 l.46 grammar `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`
-   over every byte → `invalid_input`. The owner checks this itself, because `parse_decimal` refuses over
-   512 bytes before checking syntax (exact-decimal-v1 l.82).
-3. Within the exact-decimal-v1 l.59–64 limits (512 bytes, 256 digits, exponent 256) it is no overflow.
-   An `Item` continues on the ordinary path; an `AmountOverflow` is `invalid_input`.
+2. Over 512 bytes only: the owner checks the exact-decimal-v1 l.46 grammar
+   `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?` over every byte → `invalid_input` on failure, because
+   `parse_decimal` refuses over 512 bytes before checking syntax (exact-decimal-v1 l.82). A token of 512
+   bytes or fewer goes to `parse_decimal` as today, so today's handling of short tokens is unchanged.
+3. Within the exact-decimal-v1 l.61–63 limits (512 bytes, 256 digits, exponent 256), or `invalid_argument`
+   from a token of 512 bytes or fewer, there is no overflow. An `Item` continues on the ordinary path
+   unchanged; an `AmountOverflow` is `invalid_input`.
 4. An overflowing amount on a confirmation `Item` or an aggregate `Item` (`award_class != "individual"`)
-   → `invalid_input`, no write (H2). Only individual support takes the hold.
-5. A receipt already exists for the identity (receipts' unique identity index, at most 1 row) →
-   `conflict`, no write. The amount cannot be kept within the receipt writer's bounds, so no conflict
-   attempt is recorded.
+   → `invalid_input` (H2). Only individual support takes the hold.
+5. A receipt already exists for the identity (receipts' unique identity index, at most 1 row). An `Item`
+   then takes the ordinary receipt path, which records a `conflict` attempt with the complete observation
+   (receipt-intake-v1 ConflictRetains, l.138) within the intake limits `item_limit` 32768 and
+   `document_limit` 16384 (`sqlite_connector_intake_private.hpp:11–12`), or `limit_exceeded` as today; a
+   conflict attempt settles as observed only and is never valued (`connector_intake_live.cpp:504–516`).
+   An `AmountOverflow` is `conflict` with no write. *Deviation:* it carries no normalized facts or capture
+   from which a receipt attempt could be built.
 
-An `Item`'s arrival is the Item path's normal arrival, `inputs.capture(item).arrival`, as
-`quarantine_live` uses it (`connector_intake_live.cpp:884–886`). The capture producer returns it
-without valuing an overflowing amount. Scope, source fence and retained references are checked as for
-receipts: `wrong_scope`, `stale` or `conflict`, each with no write.
+An `Item`'s arrival is `inputs.capture(item).arrival` (as `quarantine_live`, `connector_intake_live.cpp:884–886`; §2).
 
 **H5 — overflow row.** One row and nothing else: no receipt, contribution, plan, effect or job (l.150).
-It retains:
-
-- the identity, payment reference, currency and first arrival;
-- `amount_length` (the byte count) and `amount_sha256` (over all bytes);
-- `amount_head`, the first `min(amount_length, 512)` bytes, a *storage bound*. `amount_length > 512`
-  marks it as a prefix, and the length and digest keep the whole value identifiable (l.150 "Never
-  silently truncate values"). An unregistered payment key is registered by the overflow (H3).
+It retains the identity, payment reference, currency and first arrival; `amount_length` (byte count) and
+`amount_sha256` (over all bytes); and `amount_head`, the first `min(amount_length, 512)` bytes, a
+*storage bound*. `amount_length > 512` marks the head as a prefix, and length and digest keep the whole
+value identifiable (l.150 "Never silently truncate values"). An unregistered payment key is registered
+by the overflow (H3).
 
 **H6 — idempotence.** Replay equality compares the identity, payment reference, currency,
-`amount_length` and `amount_sha256`. Arrival is not compared, as in receipt-intake-v1's Reconnect row
-(l.125–140) and l.40–60.
-
-- Same intake key and equal values → `exact_replay`, whatever the arrival. The row keeps its first
-  arrival; holds have no attempt rows, so the replay's arrival is not retained.
-- Same intake key with another identity or any differing compared value → `conflict`, no write.
-- The same identity under another intake key → `conflict`, no write (unique identity index).
-- An ordinary delivery of an identity held for overflow → `conflict`; no receipt is created.
+`amount_length` and `amount_sha256`, never arrival (receipt-intake-v1 Reconnect row, l.125–140, and
+l.40–60). Same intake key and equal values → `exact_replay`, whatever the arrival; the row keeps its
+first arrival, and the replay's arrival is not retained (holds have no attempt rows). Same intake key
+with another identity or any differing compared value → `conflict`. The same identity under another
+intake key → `conflict` (unique identity index). An ordinary delivery of an identity held for overflow →
+`conflict`, no receipt. None of these writes.
 
 **H7 — refusal caps (369.25, 882.1 Q6).** Checked after replay and conflict. Each fails closed: the
 input is refused and stays unaccepted, with no row, receipt or credit.
@@ -137,22 +144,21 @@ input is refused and stays unaccepted, with no row, receipt or credit.
 | Overflow holds per installation | 1024 rows | `quarantine_full` |
 | Raw amount | 262144 bytes | `limit_exceeded` (H4 step 1) |
 
-The 512-byte head is a storage bound (H5), not a refusal cap. Reason-0 rows are one per held receipt,
-so receipt intake bounds them. Every reason-1 field has a length bound (§4), so a row's size is bounded.
+The 512-byte head is a storage bound (H5), not a cap. Reason-0 rows (one per held receipt) are bounded by receipt intake; every reason-1 field is length-bounded (§4).
 
-**H8 — missing rate.** A parseable amount without a rate is not an overflow. It stays the
-contribution's `missing_rate` outcome (spec l.319: "Missing currency rate: hold contribution for review
-or manual valuation"), with no hold row.
+**H8 — missing rate.** A parseable amount without a rate is no overflow: it stays the `missing_rate`
+outcome (spec l.319: "Missing currency rate: hold contribution for review or manual valuation").
 
-**H9 — results.** `IntakeResult::hold` is set on `held`, on an `exact_replay` of a held input
-(receipt or overflow), and on `Inspect` of a held key. `Inspect { key }` for a key held for overflow
-returns `held`, `hold = numeric_overflow`, and no attempt, contribution or projection. A
-`ContributionReview` preview of B shows its existing blocker `review_pending`. The hold reason is
-not a `ContributionBlocker`; showing it in review is #1132.
+**H9 — results.** `IntakeResult::hold` is set exactly when one of the two hold reasons applies: on
+`held`, on the `exact_replay` of such an input, and on `Inspect` of such a key. Otherwise it is empty,
+including for today's other `held` results (audit-only, policy guard, quarantine). `Inspect { key }` for
+a key held for overflow returns `held`, `hold = numeric_overflow`, and no attempt, contribution or
+projection. A `ContributionReview` preview of B shows its existing blocker `review_pending`; the hold
+reason is not a `ContributionBlocker`, and showing it in review is #1132 (882.2 point 2).
 
-**H10 — upgrade, no retroactive hold (882.1 Q4).** The step adds empty tables and indexes only. No
-existing receipt is held or entered in the registry. The first support receipt with a key created
-after the upgrade registers it, and later repeats are held. No release data exists yet (882.1 Q4).
+**H10 — upgrade, no retroactive hold.** The step adds empty tables and indexes only. No existing receipt
+is held or registered; the first support receipt with a key created after the upgrade registers it, and
+later repeats are held. No release data exists yet (882.1 Q4, 882.2 point 1; pinned by U2).
 
 ## 4. Additive SQL design (no version number)
 
@@ -178,10 +184,9 @@ CREATE TABLE subathon_intake_holds(
    AND modifier_context_ref IS NULL AND currency IS NULL AND amount_length IS NULL AND amount_head IS NULL
    AND amount_sha256 IS NULL) OR
   (reason=1 AND receipt_id IS NULL
-   AND typeof(origin_provider)='blob' AND length(origin_provider) BETWEEN 1 AND 4096
-   AND typeof(origin_account)='blob' AND length(origin_account) BETWEEN 1 AND 4096
-   AND typeof(identifier_namespace)='blob' AND length(identifier_namespace) BETWEEN 1 AND 4096
-   AND typeof(opaque_id)='blob' AND length(opaque_id) BETWEEN 1 AND 4096
+   AND typeof(origin_provider)='blob' AND length(origin_provider) BETWEEN 1 AND 4096 AND typeof(origin_account)='blob'
+   AND length(origin_account) BETWEEN 1 AND 4096 AND typeof(identifier_namespace)='blob'
+   AND length(identifier_namespace) BETWEEN 1 AND 4096 AND typeof(opaque_id)='blob' AND length(opaque_id) BETWEEN 1 AND 4096
    AND typeof(arrival_ms)='integer' AND typeof(connection_ref)='blob' AND length(connection_ref)<=4096
    AND typeof(configuration_ref)='blob' AND length(configuration_ref) BETWEEN 1 AND 4096
    AND typeof(modifier_context_ref)='blob' AND length(modifier_context_ref) BETWEEN 1 AND 4096
@@ -209,35 +214,30 @@ CREATE TABLE subathon_intake_payment_keys(
 ```
 
 - Reason-0 rows carry no payment columns; their key is in the registry and on the receipt. A hold-side
-  registry row may name only a reason-1 hold. The writer enforces this, since SQL cannot express it
-  across tables.
+  registry row may name only a reason-1 hold; the writer enforces this (SQL cannot, across tables).
 - Every read names its index with `INDEXED BY` and uses `LIMIT`. A registry probe, an overflow identity
   probe (`subathon_intake_hold_identity`) and a receipt identity probe (the receipts' unique identity
   index) each read at most 1 row. A budget count reads at most 257 rows per stream and 1025 per
   installation (`subathon_intake_hold_budget`, as `sqlite_connector_intake.cpp:89–103`). No index is
   added on `subathon_receipts`.
-- Row preservation: the step only adds objects. Every existing row, object and shipped statement stays
-  byte-identical, and no `INSERT` or `UPDATE` runs (H10).
-- Populated-upgrade examples for the rebind: (U1) a store at the predecessor head with support receipts
-  sharing a reference upgrades with zero rows in both tables; (U2) after U1, a new support receipt
-  repeating a pre-upgrade reference is not held and registers the key, and the next repeat is held;
-  (U3) every reader in §5 passes its upgrade control at the new head.
+- Row preservation: the step only adds objects; every existing row, object and shipped statement stays
+  byte-identical, and no `INSERT` or `UPDATE` runs (H10). Upgrade examples: U1 (a store with support
+  receipts sharing a reference upgrades with zero rows in both tables), U2 (§6), U3 (every §5 reader
+  passes its upgrade control at the new head).
 
 ## 5. Existing readers (first catalog review packet)
 
-R1–R16 come from [credential-removal-sql-v1.md](credential-removal-sql-v1.md) l.206–221, and R17–R18
-from [credential-removal-repin-v26.md](credential-removal-repin-v26.md) D8. A head-gated reader appends
-the new exact head to its set, never as a range (`sqlite_successor_readers.hpp:8–13`). If #730's v26
-merges first, its reader changes are this list's base.
+R1–R16: [credential-removal-sql-v1.md](credential-removal-sql-v1.md) l.206–221; R17–R18:
+[credential-removal-repin-v26.md](credential-removal-repin-v26.md) D8. A head-gated reader appends the new
+exact head, never a range (`sqlite_successor_readers.hpp:8–13`). If #730's v26 merges first, its reader
+changes are this list's base.
 
 | R | Reader | Gate on main | At the new head |
 | --- | --- | --- | --- |
 | R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Sealed v22, v23 and list entries | New entry verified; forged row → `catalog_mismatch`; one past the list → `unsupported_version` |
 | R2 | Clock initial staging, `sqlite_application_bundle.cpp:92` | `verified_v22` exact | Unchanged: `invalid_statement`, no rows |
 | R3 | Plan finds and bundle audit, `sqlite_application_plans.cpp:444–446, 474–476`, `sqlite_application_bundle_access.cpp:305–307` | `verified_v23`, `verified_v24` or `verified_rules007` | The exact set gains the new head |
-| R4 | `SqliteMigrationRunner::enqueue` | Caller manifests above v22 refused | Unchanged refusals |
-| R5 | Clock pre-open probe and guarded clock advance | `clock_predecessor_version` 21 | Unchanged: `unsupported_version` |
-| R6 | `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` | Exact v22 or v23 manifests | Unchanged: `unsupported_version` |
+| R4–R6 | `SqliteMigrationRunner::enqueue`; clock pre-open probe and guarded advance; `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` | Caller manifests above v22 refused; `clock_predecessor_version` 21; exact v22/v23 manifests | Unchanged refusals (`unsupported_version`, `invalid_manifest` as on main) |
 | R7 | `SqliteRateOverrideUnit`, `sqlite_rate_overrides.cpp:639–640` | `routed_successor`, `rate_sync_relation` | Both gain the new head (the step keeps the relation) |
 | R8–R13 | Modifier `sqlite_modifier_activations.cpp:253`, refund `sqlite_financial_catalog.hpp:47`, milestone `sqlite_milestone_detail.hpp:188`, interruption `sqlite_milestone_interruption.cpp:126`, terminal `sqlite_terminal_partition.hpp:25`, review `contribution_review_journal.hpp:57` | `routed_successor` | Through `routed_successor`, as at the predecessor |
 | R14 | API host start | v10 manifest exactly current | Unchanged refusal |
@@ -249,10 +249,10 @@ merges first, its reader changes are this list's base.
 
 ## 6. Examples
 
-All values are synthetic. O is origin `("synthetic", "acct-1")`, O′ is `("synthetic", "acct-2")`, ns is
-`synthetic.transaction`; A–F, B, H and X are distinct receipt identities in O, G an overflow identity.
-Inputs are individual support unless stated. "Credit 0" means no plan, effect or job row; "hold r"
-names `IntakeResult::hold`. Every token in O1–O8 and C1–C4 is grammatical (exact-decimal-v1 l.46).
+Synthetic values. O is origin `("synthetic", "acct-1")`, O′ `("synthetic", "acct-2")`, ns
+`synthetic.transaction`; A–F, B, H, P and X are distinct receipt identities in O, G an overflow identity.
+Inputs are individual support unless stated. "Credit 0": no plan, effect or job row; "hold r":
+`IntakeResult::hold`. Every token in O1–O8 and C1–C4 is grammatical (exact-decimal-v1 l.46).
 
 | # | Given | Input | Expected | Source |
 | --- | --- | --- | --- | --- |
@@ -269,28 +269,31 @@ names `IntakeResult::hold`. Every token in O1–O8 and C1–C4 is grammatical (e
 | R11 | R2 | a third support receipt, ref (ns,"tx-1") | held, like R2 | H3 |
 | R12 | R1 | history-page support item, ref (ns,"tx-1") | held, like R2 | l.510 |
 | R13 | R1 | confirmation X, ref (ns,"tx-1") | not held; existing confirmation path; registry unchanged | 882.1 Q1, l.129 |
-| R13b | empty | confirmation X ref (ns,"tx-1"), then support A same ref | X → `pending_original` (`connector_intake_live.cpp:527–530`), no registry row; A → not held, registry → A | 882.1 Q1, l.129 |
+| R13b | empty | confirmation X with verified activity V, ref (ns,"tx-1"), then support A same ref | X → `pending_original` (`connector_intake_live.cpp:555–556`), no registry row; A → not held, registry → A | 882.1 Q1, l.129 |
 | R14 | R1 | R2 with a `before_commit` veto | no receipt, hold or registry change; a retry gives R2 | l.131–137 |
 | R15 | R2 | authorized reviewer accepts B through `ContributionReview` | preview shows `review_pending`; ordinary accept outcome | H9, l.216–225 |
 | R16 | A carries verified activity V | B, same ref, same activity V | `held`, hold r repeated; B links under the activity rule, no new CID; credit 0 | H3, `contribution_evidence.hpp:12` |
 | O1 | empty | `AmountOverflow` G, 600-byte token (`1` + 599 zeros), ref (ns,"tx-9") | `held`, hold r overflow; length 600, head = bytes 1–512, SHA-256 of all 600; registry → G; no receipt; credit 0 | l.150, H5 |
-| O2 | empty | `Item`, 300-digit amount `1` + 299 zeros | held; head = whole token | exact-decimal-v1 l.59–64 |
-| O3 | empty | `Item`, amount `1e257` | held | exact-decimal-v1 l.59–64 |
+| O2 | empty | `Item`, 300-digit amount `1` + 299 zeros | held; head = whole token | exact-decimal-v1 l.61–63 |
+| O3 | empty | `Item`, amount `1e257` | held | exact-decimal-v1 l.61–63 |
 | O4 | O1 | G again, same values, **new arrival** | `exact_replay`, hold r overflow; one row; first arrival kept | H6 |
 | O5 | O1 | G with another overflowing amount | `conflict`; no write | H6 |
 | O6 | O1 | `Item` with G's identity, amount `4.2` | `conflict`; no receipt | H6 |
 | O7 | O1 | H, amount `4.2`, ref (ns,"tx-9") | held, hold r repeated | 882.1 Q2, H3 |
 | O8 | empty | 262144-byte token (`1` + 262143 zeros) | held; head 512 bytes | H7 |
-| O9 | empty | `Item`, amount `1.2.3` | `invalid_input`; no row | H4 step 2 |
+| O9 | empty | `Item`, amount `1.2.3` (5 bytes) | no overflow; ordinary path unchanged from today; no hold row | H4 steps 2–3 |
 | O9b | empty | `AmountOverflow`, 600-byte token `1.2.3` + 595 zeros | `invalid_input`; no row | H4 step 2, exact-decimal-v1 l.46 |
 | O10 | empty | parseable amount, rate missing | no hold; contribution `missing_rate` | l.319, H8 |
 | O11 | empty | O1 with a `before_commit` veto | no row; a retry gives O1 | H5 |
 | O12 | empty | G's identity outside the selection's scope | `wrong_scope`; no write | H4 |
 | O13 | empty | G under key k1, then G's identity under key k2 | k2 → `conflict`; no write | H6 |
 | O14 | empty | overflowing amount on a confirmation `Item`; on an aggregate `Item` | `invalid_input`; no write | H4 step 4 |
-| O15 | A received | `Item` with A's identity, overflowing amount | `conflict`; no write, no attempt | H4 step 5 |
+| O15 | A received | `Item` with A's identity, 600-byte overflowing amount | `conflict` attempt with the complete observation; settles observed only; no hold row | H4 step 5, receipt-intake-v1 l.138 |
+| O15b | A received | `AmountOverflow` with A's identity | `conflict`; no write | H4 step 5 |
+| K1 | empty | `recovery::admit` (fresh), `audit_only`, kind `confirmation`, ref (ns,"tx-1"); then support A, same ref | receipt created, no registry row; A not held, registry → A | §2, H2 |
+| K2 | empty | `admit_managed` with `readback_only`; `confirmation_only` + `support`; `creation_eligible_verified_support` + `confirmation` | each `conflict`; no write | §2 |
 | C1 | 256 overflow rows in the stream | another overflow | `quarantine_full`; no write | H7, 882.1 Q6 |
 | C2 | 1024 rows in the installation, < 256 in this stream | another overflow | `quarantine_full`; no write | H7 |
 | C3 | empty | 262145-byte token | `limit_exceeded`; no write | H7 |
 | C4 | empty | 512-byte token `1` + 511 zeros (512 digits over the 256 limit); 513-byte token `1` + 512 zeros | both held; head = all 512 bytes, then the first 512 of 513 with length 513 | H5 |
-| U1–U3 | see §4 | | | H10 |
+| U2 | upgraded store (U1, §4) with pre-upgrade support receipt P, ref (ns,"tx-5") | new support A, ref (ns,"tx-5"); then support B, same ref | A not held, registry → A; B held | H10, 882.2 point 1 |
