@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # API-013 (#600) tests stage T1a, opt-in (SUBATHON_BUILD_API_013_STAGE1, default OFF), not
-# in CI until the implementation PR enrols it. stub.cpp: inert definitions of the proposed
-# auth surface for this target only. Ingress::mark_ordered is #1020's production one (A03).
+# in CI until the implementation PR enrols it. stub.cpp: the testing::AuthAccess seam
+# definitions for these targets only (Q600-I1); the auth surface is subathon_api_host_auth.
 # One process per row: the native profile installs once per process (as api-host).
 add_executable(server_api_013_continuation continuation_tests.cpp stub.cpp)
 set_target_properties(server_api_013_continuation PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_continuation PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(server_api_013_continuation PRIVATE
-    subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
+    subathon_api_host_auth Qt6::Test subathon_test_fixtures)
 subathon_target_options(server_api_013_continuation)
 foreach(api_013_case IN ITEMS
         A01_no_producer A02_no_budget:unregistered A02_no_budget:unknown
@@ -36,7 +36,7 @@ set_target_properties(server_api_013_settlement PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_settlement PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(server_api_013_settlement PRIVATE
-    subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
+    subathon_api_host_auth Qt6::Test subathon_test_fixtures)
 subathon_target_options(server_api_013_settlement)
 foreach(api_013_case IN ITEMS
         B01_handoff_deadline:12999 B01_handoff_deadline:13000 B02_policy_changed:before_post
@@ -71,7 +71,7 @@ set_target_properties(server_api_013_resources PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_resources PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(server_api_013_resources PRIVATE
-    subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
+    subathon_api_host_auth Qt6::Test subathon_test_fixtures)
 subathon_target_options(server_api_013_resources)
 foreach(api_013_case IN ITEMS
         C01_writer_admission_refused:queue_full C01_writer_admission_refused:not_open
