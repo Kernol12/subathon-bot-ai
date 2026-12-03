@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #949 tests stage T1 (advisor 949.1, 949.2): criterion H1, the refund timer resolution
-// (server/src/sqlite_financial_refunds.cpp:1527-1645, head write at :1636), through both
+// (server/src/sqlite_financial_refunds.cpp:1549-1693, head write at :1666), through both
 // callers, and its replay fence. Examples: build/evidence/949/tests-t1/examples-<commit>.md, the
 // copy frozen for each reviewed commit (author working copy: build/949/examples.md).
 //
@@ -23,7 +23,11 @@
 // H2-d23 and H2-d25 are intended red on main (COMMIT sql_failure); H2-c1 and H2-c2 are controls.
 // Scope source S6, PR #1003 body: "The financial stage (`sqlite_financial_refunds.cpp:1405` and
 // the timer resolution at `:1556`) stays with #949." No H2-b: the acceptance's head statement
-// (sqlite_application_bundle_access.cpp:1919) has the same text H1-b already pins.
+// (sqlite_application_bundle_access.cpp:1920) has the same text H1-b already pins.
+//
+// IN-a, IN-b and IN-c (R949I-1, advisor 949.4): intended red until the typed-installation check;
+// a consistent rewrite of the slot and root installation to Z refuses the H1 replay, the fresh H1
+// and the fresh H2 (#834 correction 03).
 //
 // Correction T1-1: examples rows H1-b1/b2 ("pre-fix control") are one durable row here. The
 // pre-fix behaviour of both callers is the recorded red of H1-a1/a2; H1-b pins the schema
@@ -137,11 +141,11 @@ class Storage003HeadWritersTests final : public QObject {
         const auto before = head_of(*store).token;
         SqliteWriter writer;
         require(writer.open(store->path(), finance::limits()) == StorageError::none,
-                "FN: open the slotted store");
+                "FN/IN-a: open the slotted store");
         const auto o = attempt(writer, [&](const auto &s) { return family_.resolve_live(s); });
         s3::shutdown_writer(writer);
         require(o.result.transaction == TransactionOutcome::committed,
-                "FN precondition: H1-a2 commits" + describe(o));
+                "FN/IN-a precondition: H1-a2 commits" + describe(o));
         const auto after = head_of(*store).token;
         return {std::move(store), before, after};
     }
@@ -278,6 +282,45 @@ class Storage003HeadWritersTests final : public QObject {
                 "H2-r: the closure carries the quote's two reversal occurrences");
     }
 
+    // IN probes (R949I-1, advisor 949.4), #834's P3 shape (w2_w4_probe_tests.cpp:255-272): a
+    // consistent offline rewrite of the slot document's installation and of the root at
+    // `revision` to "Z". The slot and root still agree, so only the typed check refuses:
+    // #834 correction 03 (PR #1003 "Installation": checked against the typed bound installation
+    // wherever the bound operation scope carries it in typed form). The commands carry
+    // principal.installation_ref "install". Precedents: the retained-result fence with the
+    // typed installation (application_service.cpp:1170, historical()), the fresh applied record
+    // (:1623) and Review after staging (contribution_review_operation.hpp:371).
+    static void rewrite_installation(const s3::DisposableFile &store, qint64 revision) {
+        const auto z = QByteArray::fromHex("00" "00000001" "5a") + slot_document.sliced(12);
+        detached(store.path(), [&](QSqlQuery &q) {
+            require(q.prepare("UPDATE subathon_clock_checkpoint SET document=? WHERE singleton=1") &&
+                        (q.addBindValue(z), q.exec()) && q.numRowsAffected() == 1,
+                    "IN: rewrite the slot document's installation to Z");
+            require(q.prepare("UPDATE subathon_clock_evidence SET installation_ref=X'5A' "
+                              "WHERE revision=? AND ordinal=0") &&
+                        (q.addBindValue(revision), q.exec()) && q.numRowsAffected() == 1,
+                    "IN: rewrite the root's installation to Z");
+        });
+    }
+
+    // IN-b/IN-c: the fresh writer follows and then refuses inside the unit: {rolled_back,
+    // sql_failure}, not returned, nothing changes, the writer is reusable.
+    template <class Stage, class Read>
+    void refused_installation(const s3::DisposableFile &store, Stage stage, Read read,
+                              const QString &row) {
+        const auto old = read(store);
+        SqliteWriter writer;
+        require(writer.open(store.path(), finance::limits()) == StorageError::none,
+                row + ": open the rewritten store");
+        const auto o = attempt(writer, stage);
+        require(!o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
+                    o.result.error == WorkError::sql_failure,
+                row + ": the typed installation refuses the unit" + describe(o));
+        expect_reusable(writer);
+        s3::shutdown_writer(writer);
+        require(read(store) == old, row + ": nothing changes");
+    }
+
   private slots:
     void initTestCase() {
         s3::check([this] {
@@ -285,6 +328,11 @@ class Storage003HeadWritersTests final : public QObject {
             require(root_document("S", "J", "A", "A", {0, 0, 1, 1}) == s3::seed_root &&
                         root_document("S", "Q", "A", "B", {1, 1, 2, 2}) == s3::applied_root,
                     "The independent root encoder matches the reviewed literals");
+            // 949.4: only the installation field differs from the reviewed slot bytes.
+            require(slot_document.first(12) == QByteArray::fromHex("0000000007696e7374616c6c") &&
+                        s3::slot_document.first(6) == QByteArray::fromHex("000000000149") &&
+                        slot_document.sliced(12) == s3::slot_document.sliced(6),
+                    "The revised slot document changes only the installation field");
             family_.build();
             refunds_.build();
         });
@@ -306,7 +354,7 @@ class Storage003HeadWritersTests final : public QObject {
     }
 
     // H1-b (867.1, v22 schema): the writer's own head statement
-    // (sqlite_financial_refunds.cpp:1636) without the slot CAS passes the head trigger but
+    // (sqlite_financial_refunds.cpp:1666) without the slot CAS passes the head trigger but
     // fails the deferred slot FK at COMMIT: sql_failure, nothing changes, the writer is reusable.
     void h1bUnfollowedHeadMoveFailsAtCommit() {
         s3::check([this] {
@@ -325,7 +373,7 @@ class Storage003HeadWritersTests final : public QObject {
                      {target, blob(token)}});
                 return FinancialWorkReply{};
             });
-            require(o.returned && o.result.transaction != TransactionOutcome::committed &&
+            require(o.returned && o.result.transaction == TransactionOutcome::rolled_back &&
                         o.result.error == WorkError::sql_failure,
                     "H1-b: COMMIT fails with sql_failure" + describe(o));
             expect_reusable(writer);
@@ -436,6 +484,36 @@ class Storage003HeadWritersTests final : public QObject {
     }
     void h2c2LiveCallerAbortsWithoutSlot() {
         s3::check([this] { refund_aborts(true, "H2-c2"); });
+    }
+
+    // IN-a: the H1 replay over its own root, rewritten with the slot to installation Z after
+    // H1-a2 committed, refuses before disclosure (the historical() precedent).
+    void inaReplayRefusesUntypedInstallation() {
+        s3::check([this] {
+            const auto resolved = resolved_store();
+            rewrite_installation(*resolved.store, 2);
+            replay_refused(*resolved.store, "IN-a");
+        });
+    }
+    // IN-b: the fresh H1 (live caller) on a slot and seed root rewritten to Z.
+    void inbFreshResolutionRefusesUntypedInstallation() {
+        s3::check([this] {
+            const auto store = family_.store(family_.u22);
+            rewrite_installation(*store, 1);
+            refused_installation(
+                *store, [&](const auto &s) { return family_.resolve_live(s); },
+                [](const auto &f) { return cut(f); }, "IN-b");
+        });
+    }
+    // IN-c: the fresh H2 (live caller) on a slot and seed root rewritten to Z.
+    void incFreshAcceptanceRefusesUntypedInstallation() {
+        s3::check([this] {
+            const auto store = refunds_.store(refunds_.u22);
+            rewrite_installation(*store, 1);
+            refused_installation(
+                *store, [&](const auto &s) { return refunds_.accept_live(s); },
+                [](const auto &f) { return refund_cut(f); }, "IN-c");
+        });
     }
 };
 

@@ -1778,8 +1778,9 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
             previous.position + 1, link.cumulative, link.cumulative_fraction, link.full_refund,
             ApplicationReversalOccurrenceKey{i.operation, link.request_ordinal, link.original}};
     }
-    // The governed checkpoint basis is selected and checked before any write.
-    auto follow = financial ? std::nullopt : clock_follow_basis(*this, *head, b);
+    // The governed checkpoint basis is selected and checked before any write. The financial
+    // acceptance follows too (#949 H2); it completes the follow through `caller_follow`.
+    auto follow = clock_follow_basis(*this, *head, b);
     // Every statement, binding and returned disposition is allocated before
     // writing; the outer guard still covers allocations inside the real writer.
     std::vector<SqlStatement> out;

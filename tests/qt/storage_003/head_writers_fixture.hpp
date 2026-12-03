@@ -52,6 +52,21 @@ inline QByteArray root_document(const QByteArray &scope, const QByteArray &ref,
     return document + body;
 }
 
+// Advisor 949.4 (revised baseline): the slot and its roots carry the fixture principal's
+// installation "install" (sqlite_financial_refunds_fixture.hpp:29), not "I", so that #834
+// correction 03's typed check binds them. Old: the reviewed s3::slot_document, installation
+// ref "I" (00000001 49); roots installation_ref "I". New: the same bytes with only the
+// installation field replaced, encoded field by field below; roots installation_ref "install".
+inline const QByteArray installation_ref = QByteArrayLiteral("install");
+inline const QByteArray slot_document =
+    QByteArray::fromHex("00"                       // form 0
+                        "00000007" "696e7374616c6c" // installation: length 7, "install"
+                        "00000001" "54"             // timer "T" (unchanged from here on)
+                        "00000001" "4c"             // lineage "L"
+                        "0000000150000000014f00000001430000000156"
+                        "010000000000000000010000000000000000"
+                        "0100000000000000000000");
+
 // One subathon_clock_checkpoint row in the v22 column order
 // (server/src/sqlite_v22_catalog.cpp:458-459).
 inline SqlRow slot_row(const QByteArray &base, const QByteArray &configuration, qint64 generation,
@@ -69,7 +84,7 @@ inline SqlRow slot_row(const QByteArray &base, const QByteArray &configuration, 
             integer(grace),      // grace_ms = the head timer's Grace
             integer(1000),       // cadence_ms > 0, kept by every follow (r5)
             integer(0),          // ledger_revision >= 0, kept by every follow (r5)
-            blob(s3::slot_document)}; // reviewed slot bytes (structural_fixture.hpp:54-58), I/T/L
+            blob(slot_document)}; // 949.4: the reviewed slot bytes with installation "install"
 }
 
 // One kind-0 subathon_clock_evidence row in the v22 column order (sqlite_v22_catalog.cpp:460-461),
@@ -79,7 +94,7 @@ inline SqlRow root_row(qint64 revision, const QByteArray &base, const QByteArray
     return {integer(revision), // revision = the slot's revision r
             integer(0),        // ordinal = 0 (kind 0 requires ordinal 0)
             integer(0),        // kind = 0, the root
-            blob("I"),         // installation_ref, equal to the slot document's (r5 corr. 03)
+            blob(installation_ref), // 949.4 (was "I"): equal to the slot document's (corr. 03)
             blob("T"),         // timer_ref, equal to the slot document's
             blob("L"),         // lineage_ref, equal to the slot document's
             blob(base),        // base_token = the head the root's transition ends at
@@ -173,7 +188,7 @@ inline void seed_slot(const s3::DisposableFile &file, Seed seed = {}) {
 }
 
 // One writer unit. `returned` records whether the stage came back before COMMIT, which
-// separates a refusal before any write (r5) from a COMMIT failure (867.1).
+// separates a refusal inside the stage (r5) from a failure at COMMIT (867.1).
 struct Outcome {
     SqliteWorkResult result;
     bool returned{false};

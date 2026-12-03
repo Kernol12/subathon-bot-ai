@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "financial_refund_live_p.hpp"
 #include "sqlite_application_bundle_access_p.hpp"
+#include "sqlite_clock_follow_p.hpp"
 #include "sqlite_financial_catalog.hpp"
 #include "sqlite_financial_hold_access.hpp"
 #include "sqlite_financial_values.hpp"
@@ -1477,11 +1478,18 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
                                            score_before, score_after, *value, target.policy});
     }
 
+    // #949 H2: on a slotted routed store the stage checks the clock slot before its writes and
+    // hands the follow back after its head CAS, whose witness is taken at once. The follow
+    // completes after the refund row, which its same-session readback needs (R949T2-1).
     const auto staged_capture =
         SqliteApplicationPlanStore(s).retain_initial(command.financial_plan.plan_ref, capture);
+    std::optional<bundle_access::ClockFollow> follow;
     if (staged_capture != SqlitePlanInitialDisposition::inserted ||
-        access.stage(bundle, true).disposition != SD::staged)
+        access.stage(bundle, true, &follow).disposition != SD::staged)
         corrupt();
+    std::optional<bundle_access::ClockWitness> head_changes;
+    if (follow)
+        head_changes = bundle_access::clock_changes(s);
 
     const auto position = head->position + 1;
     const auto hold_ref = hold ? generated_ref(command.operation, "financial-hold") : std::string{};
@@ -1517,6 +1525,20 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
         advance_basis(s, p.time->original, p.time->expected_basis_position, command.operation);
     for (const auto &link : p.components)
         advance_basis(s, link.original, link.expected_prior_position, command.operation);
+    if (follow) {
+        auto done = bundle_access::clock_follow(access, *follow, bundle, std::move(*head_changes));
+        // #834 correction 03 (as application_service.cpp's fresh applied record): the new root's
+        // installation is the command's typed one.
+        clock_closure_fence(s, {}, done.readback.closure, command.principal.installation_ref);
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+        // Acceptance-only (#949 H2-r, advisor 949.3): the readback the follow just completed.
+        detail::record_clock_financial_readback({command.operation,
+                                                 done.readback.joined.rows.front(),
+                                                 std::move(done.readback.closure)});
+#else
+        (void)done;
+#endif
+    }
 
     auto saved = read_refund(s, command.operation);
     if (!saved)
@@ -1538,6 +1560,11 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
     if (auto old = read_resolution(s, c.operation)) {
         if (time_identity(c) != time_identity(old->command))
             return refused(D::identity_conflict);
+        // #949 H1 replay fence (r5 closure fence): on the routed heads the resolution's own
+        // root, selected by its key, must echo the retained result and carry the command's
+        // typed installation (#834 correction 03) before disclosure.
+        clock_closure_fence(s, {}, c.operation, old->before, old->after,
+                            c.principal.installation_ref);
         if (!authority.allows(s, FinancialAuthorityUse::disclose, c.principal, c.operation,
                               c.payment))
             return refused(D::denied_disclosure);
@@ -1618,6 +1645,9 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
     if (const auto *live = evidence(*observation))
         financial_live::validate(*live, *current, advanced, after, outcome.actual,
                                  observation->transitions, false);
+    // #949 H1: the clock slot is selected and checked before any write; drift, a missing root
+    // or exhausted counters fail the unit here (r5).
+    const auto follow = clock_follow_basis(access, *current, c.operation, after);
     fs::Document doc(observation->live ? 2 : 1);
     doc.bytes(time_identity(c));
     doc.timer(outcome);
@@ -1636,9 +1666,27 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
     writes.push_back({"UPDATE main.subathon_app_head SET token=? WHERE singleton=1 AND token=?",
                       {blob(after.token), blob(current->token)}});
     access.write(std::move(writes));
-    if (integer(s.execute({"SELECT changes()", {}}).front().front()) != 1)
-        corrupt();
-    auto saved = read_resolution(s, c.operation);
+    std::optional<FinancialTimerResolution> saved;
+    const auto read_back = [&] {
+        saved = read_resolution(s, c.operation);
+        return saved.has_value();
+    };
+    if (follow) {
+        // The head witness, root, slot and joined readback, then this resolution read back in
+        // the same session: exactly the staged one (command identity, timer outcome, the head
+        // it moved from and the state it moved to). Then the new root's installation is the
+        // command's typed one (#834 correction 03).
+        (void)clock_follow(access, *follow, [&] {
+            return read_back() && time_identity(saved->command) == time_identity(c) &&
+                   saved->timer == outcome && bundle_detail::same_state(saved->before, *current) &&
+                   bundle_detail::same_state(saved->after, after);
+        });
+        clock_closure_fence(s, {}, c.operation, *current, after, c.principal.installation_ref);
+    } else {
+        if (integer(s.execute({"SELECT changes()", {}}).front().front()) != 1)
+            corrupt();
+        (void)read_back();
+    }
     if (!saved)
         corrupt();
     return {D::resolved, std::move(*saved)};
