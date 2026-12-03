@@ -208,6 +208,7 @@ class Api013Tests final : public QObject {
     // two-stage success path finishes with one response slot (slots) or a response pool of
     // exactly the 8-byte reservation (capacity). A 9-byte reply exceeds its reservation and the
     // pool has no free room for the excess: still refused (excess, C:106 "Refuse exhaustion").
+    // The excess reply is 8 bytes long with an actual capacity of 9 (C:99-100, T600I-13).
     void A20_reply_reservation_data() {
         QTest::addColumn<int>("variant");
         QTest::newRow("slots") << 0;
@@ -237,7 +238,13 @@ class Api013Tests final : public QObject {
                     if (end)
                         return;
                     other = q2.try_stage(StageKind::initial_read, payload("x")); // pool now full
-                    end = c.finish_auth(ReplyKind::success, reply("123456789"));
+                    // T600I-13 (C:99-100): length 8 fits the stage reply limit; its actual
+                    // capacity 9 exceeds the 8-byte reservation. Pool room is the only gap.
+                    auto big = reply("12345678");
+                    big.bytes.reserve(9);
+                    require(big.bytes.size() == 8 && big.bytes.capacity() == 9,
+                            "Reply of length 8 and capacity 9");
+                    end = c.finish_auth(ReplyKind::success, std::move(big));
                 };
                 (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Storing read");
                 r.wait([&] { return end.has_value(); }, "Completion reached finish_auth");
@@ -276,6 +283,11 @@ class Api013Tests final : public QObject {
             read_body(r);
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage 1");
             require(charge() == base + 2 * cb, "Stage 1 uses the reserved first record");
+            // T600I-12 (c), R:243 "Any refusal reserves nothing": a second stage while one is
+            // open refuses and charges nothing.
+            refused(q.try_stage(StageKind::accept_verified, payload("x")),
+                    AuthFailure::resource_limit, "A second open stage refuses");
+            require(charge() == base + 2 * cb, "The refused stage charges nothing");
             r.wait([&] { return r.inspect_auth().stage_records == 0; },
                    "Stage 1's record released");
             require(charge() == base + cb, "The first record's charge leaves with its slot");
@@ -287,6 +299,16 @@ class Api013Tests final : public QObject {
             q.cancel();
             r.wait([&] { return r.inspect_auth().requests == 0; }, "Q drains and releases");
             require(charge() == base, "The request's charge leaves with its slot");
+            // T600I-12 (b), R:243: a refused admission (permit busy) charges nothing.
+            auto q3 = r.admit(p, false); // holds the permit (A13)
+            require(charge() == base + 2 * cb, "q3 holds its request and first record");
+            refused(r.begin(p), AuthFailure::busy, "Admission while the permit is busy refuses");
+            require(charge() == base + 2 * cb, "The refused admission charges nothing");
+            // T600I-12 (a), C:66-67: a request drained before it uses its first-stage record
+            // releases both charges.
+            q3.cancel();
+            r.wait([&] { return r.inspect_auth().requests == 0; }, "q3 drains unstaged");
+            require(charge() == base, "Request and unused first record both released");
         });
     }
     // HC01 (C:58-60, C:591; R:55-62): one original association across distinct stages.

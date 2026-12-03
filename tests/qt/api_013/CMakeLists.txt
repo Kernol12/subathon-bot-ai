@@ -84,8 +84,8 @@ foreach(api_013_case IN ITEMS
         C05_scope_misuse:elapsed_revoked C05_scope_misuse:reentrant C06_cumulative_copies
         C07_invalid_options:zero
         C07_invalid_options:inequality C08_stage_after_cancel C09_control_profile:over
-        C09_control_profile:exact C10_worker_elapsed:holder C10_worker_elapsed:foreign
-        C10_worker_elapsed:revoked C10_worker_elapsed:concurrent)
+        C09_control_profile:exact C09_control_profile:sum C10_worker_elapsed:holder
+        C10_worker_elapsed:foreign C10_worker_elapsed:revoked C10_worker_elapsed:concurrent)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server" TIMEOUT 180

@@ -294,21 +294,25 @@ class Api013ResourcesTests final : public QObject {
     // R600I-2 (C:78 "at most 16384 added semantic control bytes" for 32 + 32 records of 256;
     // R:268 "control 256 per record and 16384 total"; C:137-138 and R:271-275 "invalid options
     // fail before listening"): (requests + stage_records) x control_bytes must fit control_total.
-    // over: {32, 32, 256, 256} refuses start; exact: {2, 2, 256, 1024} starts.
+    // over: {32, 32, 256, 256} refuses start; exact: {2, 2, 256, 1024} starts; sum:
+    // {2, 2, 256, 1023} refuses although each term alone fits (T600I-11; R:273-274).
     void C09_control_profile_data() {
         QTest::addColumn<bool>("over");
-        QTest::newRow("over") << true;
-        QTest::newRow("exact") << false;
+        QTest::addColumn<bool>("small");
+        QTest::newRow("over") << true << false;
+        QTest::newRow("exact") << false << true;
+        QTest::newRow("sum") << true << true;
     }
     void C09_control_profile() {
         QFETCH(bool, over);
-        scenario([over] {
-            AuthRig r([over](host::Options &o) {
-                if (over)
+        QFETCH(bool, small);
+        scenario([over, small] {
+            AuthRig r([over, small](host::Options &o) {
+                if (!small)
                     o.auth.control_total = 256;
                 else {
                     o.auth.requests = o.auth.stage_records = 2;
-                    o.auth.control_total = 1024;
+                    o.auth.control_total = over ? 1023 : 1024;
                 }
             });
             if (over) {
@@ -356,10 +360,11 @@ class Api013ResourcesTests final : public QObject {
                 if (auto *e = std::get_if<auth::AuthElapsed>(&got)) {
                     facade = *e;
                     reads.push_back(e->read());
-                    const int more = variant == 3 ? 200 : 1;
-                    if (variant == 3)
-                        phase = 1;
-                    for (int i = 0; i < more; ++i)
+                    if (variant == 3) {
+                        phase = 1; // T600I-14: keep reading while Qt and IO read, at least 201
+                        while (reads.size() < 201 || phase.load() < 2)
+                            reads.push_back(e->read());
+                    } else
                         reads.push_back(e->read());
                     if (variant != 3) {
                         phase = 1;
@@ -370,6 +375,9 @@ class Api013ResourcesTests final : public QObject {
                 phase = std::max(phase.load(), 1);
             });
             until(1);
+            std::optional<Read> stray;
+            if (variant == 1 && facade) // T600I-10: a different live thread, the holder alive
+                std::thread([&] { stray = facade->read(); }).join();
             if (variant == 2)
                 q.cancel();
             if (variant == 3 && facade)
@@ -381,16 +389,20 @@ class Api013ResourcesTests final : public QObject {
             phase = 2;
             worker.join();
             require(facade.has_value(), "The worker obtains the job's facade");
-            std::optional<Read> stray;
-            if (variant == 1)
-                std::thread([&] { stray = facade->read(); }).join();
+            require(variant != 1 || stray.has_value(), "The stray read was made");
             const auto values = [](std::vector<Read> &v, std::size_t n, const char *where) {
                 std::vector<std::uint64_t> out;
                 for (std::size_t i = 0; i < n; ++i)
                     out.push_back(ok(std::move(v[i]), where));
                 require(std::is_sorted(out.begin(), out.end()), "A reader's reads never regress");
             };
-            values(reads, variant == 3 ? 201 : 2, "The holding worker reads");
+            // foreign: also the holder's read after the stray one (T600I-10, revokes nothing).
+            std::size_t held_reads = 2;
+            if (variant == 1)
+                held_reads = 3;
+            else if (variant == 3)
+                held_reads = reads.size();
+            values(reads, held_reads, "The holding worker reads");
             if (variant == 1) {
                 refused(*stray, AuthFailure::elapsed_unavailable, "A non-holder copy is foreign");
                 require(q.status().state == auth::RequestState::live && !q.status().cause,
@@ -399,7 +411,7 @@ class Api013ResourcesTests final : public QObject {
             if (variant == 2)
                 refused(reads[2], AuthFailure::elapsed_unavailable, "Unavailable after cancel");
             if (variant == 3) {
-                require(reads.size() == 201 && qt.size() == 50 && io.size() == 50,
+                require(reads.size() >= 201 && qt.size() == 50 && io.size() == 50,
                         "Every concurrent read was made");
                 values(qt, 50, "Qt owner read");
                 values(io, 50, "IO owner read");
