@@ -627,6 +627,12 @@ struct Engine : std::enable_shared_from_this<Engine> {
                 if (!slot || !slot->ordered->wake_at)
                     continue;
                 auto &o = *slot->ordered;
+                // Rechecked in the stamping section: IO may have latched since the check
+                // above (V1020I-1). A latch cancels the wake and nothing is consumed (§1.6).
+                if (!o.open() || o.notified || o.cleaned) {
+                    cancel_wake(o);
+                    continue;
+                }
                 const auto until = now ? deadline(*now, l.queue_ms) : std::nullopt;
                 if (now && *now < *o.wake_at)
                     continue; // never before its elapsed deadline
