@@ -32,7 +32,8 @@ api_040_suite(server_api_040_ordered tests.cpp
     OC14_push_handoff_deadline:4999 OC14_push_handoff_deadline:5000
     OC15_native_refusal_latches_missed OC54_reserve_fault_refuses_mark
     OC72_pushes_occupy_shared_pool:ordered
-    OC72_pushes_occupy_shared_pool:response OC72_pushes_occupy_shared_pool:capacity)
+    OC72_pushes_occupy_shared_pool:response OC72_pushes_occupy_shared_pool:capacity
+    R600_8_auth_admission_then_mark R600_9_mark_then_auth R600_9_concurrent)
 # PR2a: fence and latch.
 api_040_suite(server_api_040_fence fence_tests.cpp ""
     OC16_fence_against_inflight_head:io_first OC16_fence_against_inflight_head:qt_first
@@ -82,4 +83,6 @@ api_040_suite(server_api_040_cutoff cutoff_tests.cpp "OC29_check_before_cutoff"
     OC74_no_eligible_close_aborts:transport OC75_close_handed_off_before_cutoff:permitted
     OC75_close_handed_off_before_cutoff:not_permitted OC76_partial_echo_at_cutoff_aborts
     ELIG_close_at_cutoff_by_cause:missed ELIG_close_at_cutoff_by_cause:stop
-    ELIG_close_at_cutoff_by_cause:echo WAKE4_wake_queue_deadline WAKE4_wake_forwards_unit)
+    ELIG_close_at_cutoff_by_cause:echo WAKE4_wake_queue_deadline WAKE4_wake_forwards_unit
+    C040P3_1_requested_not_permitted_aborts C040P3_2_close_after_close_only_tears_down
+    GATE_STICKY:abort GATE_STICKY:teardown GATE_AFTER_CLEANUP)

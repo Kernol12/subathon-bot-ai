@@ -94,6 +94,8 @@ struct OwnerTimerObservation {
 struct ElapsedIdentity {
     const native_ws::ElapsedSource *host = nullptr, *profile = nullptr;
 };
+// API-040 (#1020, advisor 1020.25 Q1): outcome of one auth-admission latch on a peer.
+enum class AuthLatch { admitted, ordered_peer, disconnected };
 class HostAccess final {
   public:
     static std::unique_ptr<Host> create(Options, std::unique_ptr<Transport>,
@@ -120,5 +122,9 @@ class HostAccess final {
     static OwnerTimerObservation owner_timer(const Host &);
     // API-040 OC54, owner: the next ordered mark finds no diagnostic reserve (§1.15).
     static Result<Connected> refuse_next_diagnostic_reserve(Host &);
+    // API-040 600.8/600.9, Qt owner only: the production auth-admission latch (RC10, RC15).
+    // One host-lock section: an ordered peer refuses ordered_peer with nothing reserved;
+    // otherwise the peer's submitted latch is set (idempotent) and admitted is returned.
+    static AuthLatch admit_auth_submission(Host &, const PeerLease &);
 };
 } // namespace subathon::server::api_host::testing

@@ -30,4 +30,8 @@ Result<WriteGate> Ingress::write_gate(const PeerLease &, const NativeWriteState 
 Result<Connected> testing::HostAccess::refuse_next_diagnostic_reserve(Host &) {
     return Connected{};
 }
+// Inert 600.8/600.9 seam (advisor 1020.25 Q1): reports admitted and latches nothing.
+testing::AuthLatch testing::HostAccess::admit_auth_submission(Host &, const PeerLease &) {
+    return testing::AuthLatch::admitted;
+}
 } // namespace subathon::server::api_host
