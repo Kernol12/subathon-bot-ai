@@ -1905,29 +1905,35 @@ Result<WriteGate> Ingress::write_gate(const PeerLease &p, const NativeWriteState
     if (!o)
         return Failure::invalid_completion; // not an ordered peer
     const auto now = e.sample(true);
-    if (!now) {
-        e.revoke_peer(peer);
-        return Failure::elapsed_unavailable;
-    }
     WriteGate gate;
     std::optional<LatchCause> carried; // close_only hands this cause's Close
+    bool timeless = false;
     {
         std::lock_guard lock(e.mutex);
         if (o->cleaned)
             return Failure::disconnected; // no gate after owner cleanup (1020.25 Q5)
+        // Sticky (native corrections §C6, E9), also over an unavailable or regressing
+        // sample (V1020I-2): a terminal decision needs no time.
         if (o->gate == ordered::GateMemo::abort || o->gate == ordered::GateMemo::teardown) {
             gate.action = o->gate == ordered::GateMemo::abort ? WriteGate::Action::abort
                                                               : WriteGate::Action::teardown;
-            return gate; // sticky (native corrections §C6, E9)
+            return gate;
         }
-        if (!o->cutoff || *now < *o->cutoff)
-            return gate; // write
-        const bool carries = o->cause && *o->cause != LatchCause::transport;
-        gate.action = ordered::decide_at_cutoff(o->gate, carries, state);
-        o->gate = ordered::remember(gate.action);
-        if (gate.action == WriteGate::Action::close_only && !state.close_requested &&
-            !state.frame_partial)
-            carried = o->cause;
+        timeless = !now;
+        if (!timeless) {
+            if (!o->cutoff || *now < *o->cutoff)
+                return gate; // write
+            const bool carries = o->cause && *o->cause != LatchCause::transport;
+            gate.action = ordered::decide_at_cutoff(o->gate, carries, state);
+            o->gate = ordered::remember(gate.action);
+            if (gate.action == WriteGate::Action::close_only && !state.close_requested &&
+                !state.frame_partial)
+                carried = o->cause;
+        }
+    }
+    if (timeless) { // base §4: IO cannot obtain time
+        e.revoke_peer(peer);
+        return Failure::elapsed_unavailable;
     }
     if (carried)
         gate.close = e.close_of(*carried, *o);
