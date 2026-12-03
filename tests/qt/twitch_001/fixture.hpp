@@ -160,7 +160,15 @@ struct FakeHttp final : HttpPort {
 
 struct FakeClock final : Clock {
     std::optional<std::uint64_t> utc{1795000000000}, elapsed{0};
-    std::optional<std::uint64_t> utc_ms() override { return utc; }
+    // Scripted utc_ms() results, consumed one per read before `utc` is used (V333I5-4).
+    std::deque<std::optional<std::uint64_t>> utc_reads;
+    std::optional<std::uint64_t> utc_ms() override {
+        if (utc_reads.empty())
+            return utc;
+        const auto next = utc_reads.front();
+        utc_reads.pop_front();
+        return next;
+    }
     std::optional<std::uint64_t> elapsed_ms() override { return elapsed; }
 };
 

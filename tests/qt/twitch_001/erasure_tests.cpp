@@ -8,11 +8,12 @@
 // the store keeps its records in malloc blocks that it wipes.
 // Limitations (333.48 condition 5; T333I4-1): (1) stack and register residue (333.43's
 // structural grep and review); (2) sodium_malloc blocks (libsodium wipes them); (3) the production
-// HTTP adapter's buffers (outside the fakes); (4) malloc-family blocks (malloc, realloc, calloc,
-// strdup) and Qt containers, which allocate with malloc, are not scanned: the suite relies on
-// 333.43's structural property that the Twitch sources hold reply bytes only in std::string and
-// wire::Text; (5) copies shorter than `fragment` bytes are not detected. N1 and the controls P1-P3
-// pass before I4; E1-E5 are intended red until I4.
+// HTTP adapter's buffers (outside the fakes; owned by #1118, 333.53); (4) malloc-family blocks
+// (malloc, realloc, calloc, strdup) and Qt containers, which allocate with malloc, are not scanned:
+// the suite relies on 333.43's structural property that the Twitch sources hold reply bytes only in
+// std::string and wire::Text; (5) copies shorter than `fragment` bytes are not detected. N1 and the
+// controls P1-P3 pass before I4; E1-E5 were intended red until I4, and E6 (probe response headers)
+// until I5.
 #include "fixture.hpp"
 #include <algorithm>
 #include <atomic>
@@ -152,6 +153,17 @@ constexpr std::string_view old_refresh = "rUEPCUMappMdJ9LZt2VIi5d7eoh43ZqrfIIpHT
 constexpr std::string_view app_token = "br74LJkgPURoUqFPe8Or9vIpap5JOofDnqedoO9c";
 constexpr std::string_view secret = "mOECWpADTIasV7SscGkIdgCNhhAczk4hpg8PGg88";
 
+// 333.52: a synthetic value built at runtime from a fixed seed (never a literal in source), 40
+// bytes of letters and digits without `x`, `y` or `#`, in static storage outside the heap.
+std::string_view generated(std::array<char, 40> &out, std::uint32_t seed) {
+    constexpr std::string_view alphabet = "ABCDEFGHJKLMNPQRSTUVWZabcdefghijkmnpqrstuvwz23456789";
+    for (auto &c : out) {
+        seed = seed * 1664525u + 1013904223u;
+        c = alphabet[(seed >> 24) % alphabet.size()];
+    }
+    return {out.data(), out.size()};
+}
+
 struct Hits {
     int freed = 0, live = 0;
 };
@@ -245,8 +257,9 @@ struct ErasingHttp final : HttpPort {
     std::map<Endpoint, int> sent;
     std::string_view watched;
     bool form_carried = false;
-    void reply(Endpoint e, int status, std::string body) {
-        replies[e].push_back(HttpResponse{status, {}, std::move(body)});
+    void reply(Endpoint e, int status, std::string body,
+               std::vector<std::pair<std::string, std::string>> headers = {}) {
+        replies[e].push_back(HttpResponse{status, std::move(headers), std::move(body)});
     }
     std::variant<HttpResponse, TransportFailure> exchange(const HttpRequest &request) override {
         const auto e = endpoint_of(request.url);
@@ -263,8 +276,11 @@ struct ErasingHttp final : HttpPort {
     // Wipes the replies that no request consumed (test-owned, so not the service's copies).
     void wipe_unused() {
         for (auto &[e, queue] : replies)
-            for (auto &r : queue)
+            for (auto &r : queue) {
                 wipe(r.body.data(), r.body.size());
+                for (auto &[name, value] : r.headers)
+                    wipe(value.data(), value.size());
+            }
     }
 };
 
@@ -368,6 +384,54 @@ class TwitchErasure : public QObject {
                 state = g->state;
         });
         QCOMPARE(state, std::optional(ApplicationState::validated));
+        QCOMPARE(hits.freed, 0);
+        QCOMPARE(hits.live, 0);
+    }
+
+    // E6 (333.53 I5d; V333I3-4, C333I3-3): the probe's replies are wiped whole, response headers
+    // included, on every exit (T333I5-4): the success path; a token 200 whose body carries no
+    // usable token (provider_unclassified, no validate); a validate reply for another client
+    // (client_mismatch). Each reply echoes the application token in a header value; neither the
+    // header nor the body leaves a copy behind.
+    void E6_probe_reply_headers_wiped_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("validated") << 0;
+        QTest::newRow("token_body_unusable") << 1;
+        QTest::newRow("validate_client_mismatch") << 2;
+    }
+    void E6_probe_reply_headers_wiped() {
+        QFETCH(int, variant);
+        static std::array<char, 40> storage{};
+        const auto echoed = generated(storage, 333053u);
+        Rig r(false);
+        r.auth->start();
+        r.http.reply(Endpoint::token, 200,
+                     variant == 1 ? json({{"token_type", "\"bearer\""}})
+                                  : json({{"access_token", quoted(echoed)}}),
+                     {{"X-Echo", std::string(echoed)}});
+        r.http.reply(Endpoint::validate, 200,
+                     json({{"client_id", variant == 2 ? "\"cid-B\"" : "\"cid-A\""},
+                           {"login", "null"},
+                           {"scopes", "[]"},
+                           {"user_id", "null"},
+                           {"expires_in", "5011271"}}),
+                     {{"X-Echo", std::string(echoed)}});
+        std::optional<ApplicationState> state;
+        std::optional<Refusal> refused;
+        const auto hits = r.scanned({echoed, secret}, [&] {
+            auto out = r.auth->submit_application(binding(), "cid-A", bytes(secret), context());
+            if (auto *g = std::get_if<ApplicationGuidance>(&out))
+                state = g->state;
+            if (auto *f = std::get_if<Refusal>(&out))
+                refused = *f;
+        });
+        if (variant == 0)
+            QCOMPARE(state, std::optional(ApplicationState::validated));
+        else
+            QCOMPARE(refused, std::optional(variant == 1 ? Refusal::provider_unclassified
+                                                         : Refusal::client_mismatch));
+        if (variant == 1)
+            QCOMPARE(r.http.sent[Endpoint::validate], 0);
         QCOMPARE(hits.freed, 0);
         QCOMPARE(hits.live, 0);
     }

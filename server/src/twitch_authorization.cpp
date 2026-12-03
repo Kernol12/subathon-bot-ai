@@ -2,17 +2,14 @@
 // TWITCH-001 (#333): the Authorization service of PR #960 §2 and the state contract: guidance,
 // application setup and credential changes, begin_authorization and callbacks, start-up load and
 // validation, the follow-up queue (validation, refresh, `03` and V11 writes, token cleanup), held
-// service units, reconciliation by postimage, disconnect, store-unavailable, audit, scope
-// registration, health and the API-005 report.
-//
-// Partial until I5 (advisor 333.41, 333.46): leasing (acquire_user_token, lease_current), the
-// hourly and report_rejected validations, the expiry cutoff and the margin trigger. Each member
-// marked "I5:" below refuses Refusal::invalid_input or answers its neutral default, with no I/O
-// and no write.
+// service units, reconciliation by postimage, disconnect, leasing, the hourly and report_rejected
+// validations, the expiry cutoff, the margin refresh, store-unavailable, audit, scope
+// registration, health and the API-005 report. No member is partial any more (333.41).
 //
 // Erasure (333.43, 333.48): every token, code and secret the service holds lives in SecretBytes.
-// Request bodies and headers are wiped after each exchange (send), and reply bodies on every exit
-// (ReplyWipe); replies are read only through wire::Text.
+// Request bodies and headers are wiped after each exchange (send), and reply bodies and headers on
+// every exit (ReplyWipe); replies are read only through wire::Text. The production HttpPort
+// adapter's own buffers are #1118 (333.53).
 #include "twitch/wire.hpp"
 
 #include <algorithm>
@@ -32,6 +29,8 @@ constexpr std::string_view revoke_url = "https://id.twitch.tv/oauth2/revoke";
 constexpr std::string_view authorize_url = "https://id.twitch.tv/oauth2/authorize";
 constexpr std::size_t credential_bound = 256, token_bound = 4096;
 constexpr std::uint64_t attempt_ttl_ms = 600000;
+constexpr std::uint64_t hourly_ms = 3600000; // D3: validate hourly
+constexpr std::uint64_t margin_ms = 300000;  // §5: a refresh starts this close to the expiry
 constexpr std::uint64_t last_generation = std::numeric_limits<std::uint64_t>::max();
 // The only members read from token replies (§4 Probe step 1, §6, §7 step 12).
 constexpr std::array<std::string_view, 1> token_fields{"access_token"};
@@ -230,9 +229,15 @@ struct Authorization::State {
         // A new token cleaned up once this unit commits, or when it is dropped as stale; a held
         // unit carries it, so the cleanup never runs before the record that replaces it (V333I4-2).
         std::optional<Cleanup> on_commit;
+        // A refresh result's confirmed expiry (§1 step 5) and the elapsed time of that validation
+        // request (R333I5-4), installed with the record.
+        std::optional<std::uint64_t> expires, validated_at;
     };
     // The role's queued follow-up flow (§5 l.209): at most one per role, coalesced.
-    enum class Next : std::uint8_t { none, validate, refresh };
+    // validate: a start-up validation (or its retry); report: a counted report_rejected (§5).
+    enum class Next : std::uint8_t { none, validate, report, refresh };
+    // Which §5 table column a validation's result follows.
+    enum class Check : std::uint8_t { startup, hourly, report };
     struct Grant {
         GrantState state = GrantState::absent;
         std::optional<ReauthorizationReason> reason;
@@ -243,6 +248,11 @@ struct Authorization::State {
         std::optional<SecretBytes> stored; // the slot's exact bytes (nullopt: missing)
         Next next = Next::none;
         std::optional<Unit> unit;
+        // The confirmed expiry of g from this process's last valid validation (§2 item 3; the
+        // stored expires_utc_ms is never read for leasing, C333-EXP), and the elapsed time of the
+        // last validation request (333.53 I5b).
+        std::optional<std::uint64_t> expiry, validated_at;
+        bool cut_off = false; // ended by the expiry cutoff; recovery waits for a known clock
     };
     std::array<Grant, 2> grants{};
     // §2: the highest ended generation per role, kept for the process lifetime (0: none), and
@@ -304,6 +314,37 @@ struct Authorization::State {
     // Single-flow admission (state §4): calls are synchronous, so no other flow is in flight; a
     // held service unit, a slot not read cleanly or store-unavailable refuse.
     [[nodiscard]] bool admitted() const { return settled() && !held(); }
+    // §2 leasable at the current generation: healthy or unverified, not ended, the current UTC
+    // known and before the confirmed expiry, and the store available. Scopes are checked per lease.
+    // One clock observation shared by every check of one decision (333.56 condition 1): per role
+    // per maintain() turn (cutoff, leasable, margin_due, hourly_due) and per lease call. The
+    // scheduling and lease predicates take it as a parameter and never read the clock themselves.
+    struct Now {
+        std::optional<std::uint64_t> utc, elapsed;
+    };
+    [[nodiscard]] Now observe_clock() { return {clock.utc_ms(), clock.elapsed_ms()}; }
+    // §2 leasable at the current generation for the observed UTC `now`.
+    [[nodiscard]] bool leasable(GrantRole role, std::optional<std::uint64_t> now) const {
+        const auto &g = grants[index_of(role)];
+        if (store_unavailable ||
+            (g.state != GrantState::healthy && g.state != GrantState::unverified) ||
+            g.generation <= ended_at[index_of(role)] || !g.expiry)
+            return false;
+        return now && *now < *g.expiry;
+    }
+    // A lease call's answer (lease_current, acquire_user_token) from one UTC observation, used
+    // for both the cutoff and the decision (V333I5-4): an observed cutoff ends g at once and is
+    // final for g (V333I5-2). A false answer comes with a recorded end only when the refusal is
+    // caused by a cutoff; a stale g or missing scopes refuse without ending g (V333I5-7).
+    bool observe(GrantRole role) {
+        const auto now = clock.utc_ms();
+        end_if_cut_off(role, now);
+        return leasable(role, now);
+    }
+    // Records a valid validation of g: its confirmed expiry.
+    void confirmed(GrantRole role, std::uint64_t expires_utc_ms) {
+        grant(role).expiry = expires_utc_ms;
+    }
     [[nodiscard]] bool sent(GrantRole role, std::uint64_t generation) const {
         return std::ranges::find(refreshed[index_of(role)], generation) !=
                refreshed[index_of(role)].end();
@@ -443,8 +484,11 @@ struct Authorization::State {
         const bool newer = record->generation > g.generation;
         if (newer || record->state != GrantRecordState::active)
             leave(role);
-        if (newer)
+        if (newer) {
             g.next = Next::none;
+            g.expiry.reset();
+            g.validated_at.reset();
+        }
         g.generation = record->generation;
         g.user_id = record->user_id.empty() ? std::nullopt : std::optional(record->user_id);
         g.login = record->login.empty() ? std::nullopt : std::optional(record->login);
@@ -618,6 +662,10 @@ struct Authorization::State {
         switch (stage(guards, writes, std::nullopt).result) {
         case StageResult::committed:
             install(role, std::move(unit.write));
+            if (unit.expires) {
+                confirmed(role, *unit.expires);
+                grant(role).validated_at = unit.validated_at;
+            }
             clean_up(std::move(unit.on_commit));
             // I333-RETRY (advisor 333.50): a not_sent clear that commits and leaves the role
             // uncertain queues the refresh again for a later turn, as §5 retries `unavailable`
@@ -646,30 +694,92 @@ struct Authorization::State {
         }
     }
 
-    // Start-up validation of a stored `02` (state §5): valid → healthy; invalid → a refresh
-    // (401 trigger); mismatch → `03`{rejected} at g + 1; unavailable → uncertain, retried.
-    void validate_flow(GrantRole role) {
+    // Validation of a stored `02` (state §5), by its table column:
+    // - start-up: valid → healthy; invalid → a refresh (401 trigger); mismatch → `03`{rejected}
+    //   at g + 1; unavailable → uncertain, retried on the next turn;
+    // - hourly: valid → healthy; invalid → ended, uncertain, refresh; mismatch → ended,
+    //   `03`{rejected} at g + 1, then the old token's revoke (cleanup); unavailable → unverified;
+    // - report: as hourly, but valid leaves the grant unchanged and unavailable ends g and
+    //   refreshes.
+    void validate_flow(GrantRole role, Check check) {
         auto &g = grant(role);
         g.next = Next::none;
         const auto decoded = decode_record(slot_of(role), g.stored->bytes());
         const auto *record = std::get_if<GrantRecord>(&decoded);
         if (!record)
             return;
-        switch (validate(record->access_token.bytes(), expectation(*record)).kind) {
+        g.validated_at = clock.elapsed_ms();
+        const auto checked = validate(record->access_token.bytes(), expectation(*record));
+        const bool leased = check != Check::startup;
+        switch (checked.kind) {
         case wire::Validation::Kind::valid:
+            if (check == Check::report)
+                return; // unchanged
+            confirmed(role, checked.expires_utc_ms);
             if (g.generation > ended_at[index_of(role)])
                 g.state = GrantState::healthy;
             return;
         case wire::Validation::Kind::invalid:
+            if (leased)
+                leave(role);
             g.next = Next::refresh;
             return;
         case wire::Validation::Kind::mismatch:
+            if (leased)
+                leave(role);
             g.unit = reauthorization(role, RecordReason::rejected);
+            if (leased && g.unit) // the old token's revoke follows the `03` commit (cleanup)
+                g.unit->on_commit = Cleanup{record->client_id,
+                                            SecretBytes::copy_of(record->access_token.bytes())};
             return;
         case wire::Validation::Kind::unavailable:
-            g.next = Next::validate;
+            if (check == Check::startup) {
+                g.next = Next::validate;
+            } else if (check == Check::hourly) {
+                if (g.state == GrantState::healthy)
+                    g.state = GrantState::unverified; // leasable until the confirmed expiry
+            } else {
+                leave(role);
+                g.next = Next::refresh;
+            }
             return;
         }
+    }
+    // Ends a healthy or unverified g whose confirmed expiry the known UTC has reached, or whose
+    // UTC is unknown. Also run when a caller observes g (lease_current, acquire_user_token), so an
+    // observed cutoff is final for g even if the UTC returns before the next turn (V333I5-2).
+    void end_if_cut_off(GrantRole role, std::optional<std::uint64_t> now) {
+        auto &g = grant(role);
+        if ((g.state == GrantState::healthy || g.state == GrantState::unverified) &&
+            (!now || !g.expiry || *now >= *g.expiry)) {
+            leave(role);
+            g.cut_off = true;
+            g.next = Next::none;
+        }
+    }
+    // §2 expiry cutoff (333.53 I5c): a healthy or unverified g ends when the known UTC reaches
+    // its confirmed expiry or the UTC becomes unknown; the role is uncertain. Once the UTC is
+    // known, the §3 recovery for an ended `02` applies (a refresh for g + 1). A flow queued for g (a
+    // marker retry, a report) ends with g and is not run (V333I5-1); recovery replaces it.
+    void cutoff(GrantRole role, std::optional<std::uint64_t> now) {
+        auto &g = grant(role);
+        end_if_cut_off(role, now);
+        if (g.cut_off && now && g.state == GrantState::uncertain && g.next == Next::none &&
+            !g.unit) {
+            g.cut_off = false;
+            recover(role);
+        }
+    }
+    // §5: a margin refresh is due once the confirmed expiry is within margin_ms of the known UTC;
+    // g stays leasable until the refresh result commits.
+    [[nodiscard]] bool margin_due(const Grant &g, std::optional<std::uint64_t> now) const {
+        return now && g.expiry && *now < *g.expiry && *g.expiry - *now <= margin_ms;
+    }
+    // 333.53 I5b: an hourly validation is due one hour of elapsed time after the last validation
+    // request, or at once when either elapsed time is unknown (fail closed).
+    [[nodiscard]] bool hourly_due(const Grant &g, std::optional<std::uint64_t> now) const {
+        return !now || !g.validated_at || *now < *g.validated_at ||
+               *now - *g.validated_at >= hourly_ms;
     }
 
     // State §6: the `04` marker at g, guarded by the exact `02`; then one send of the refresh
@@ -739,6 +849,7 @@ struct Authorization::State {
         } else if (response && response->status == 200) {
             auto pair = read_pair(*response);
             if (pair.access && pair.refresh) {
+                const auto requested = clock.elapsed_ms(); // the hourly timer's start (I5b)
                 const auto checked = validate(pair.access->bytes(), expectation(*record));
                 fresh = Cleanup{record->client_id, SecretBytes::copy_of(pair.access->bytes())};
                 if (checked.kind == wire::Validation::Kind::valid) {
@@ -748,8 +859,10 @@ struct Authorization::State {
                     next.refresh_token = std::move(*pair.refresh);
                     next.expires_utc_ms = checked.expires_utc_ms; // C333-EXP
                     next.scopes = record->scopes;
-                    run_unit(role, Unit{std::move(marker_bytes), encode_record(next),
-                                        std::move(fresh)});
+                    Unit unit{std::move(marker_bytes), encode_record(next), std::move(fresh)};
+                    unit.expires = checked.expires_utc_ms;
+                    unit.validated_at = requested;
+                    run_unit(role, std::move(unit));
                     return;
                 }
             }
@@ -793,16 +906,24 @@ struct Authorization::State {
     }
 
     // One maintain turn for the role: its held or queued unit, else its queued flow.
-    void turn(GrantRole role) {
+    void turn(GrantRole role, const Now &now) {
         auto &g = grant(role);
         if (g.unit) {
             auto unit = std::move(*g.unit);
             g.unit.reset();
             run_unit(role, std::move(unit));
         } else if (g.next == Next::validate && g.stored) {
-            validate_flow(role);
+            validate_flow(role, Check::startup);
+        } else if (g.next == Next::report && g.stored) {
+            validate_flow(role, Check::report); // the earliest turn (333.53 I5a)
         } else if (g.next == Next::refresh && g.stored) {
             refresh_flow(role);
+        } else if (leasable(role, now.utc) && margin_due(g, now.utc)) {
+            // §5 l.208 is unconditional: a due margin refresh is never displaced by an hourly
+            // check (R333I5-1); the refresh validates the new token anyway.
+            refresh_flow(role);
+        } else if (leasable(role, now.utc) && hourly_due(g, now.elapsed)) {
+            validate_flow(role, Check::hourly);
         }
     }
 
@@ -810,8 +931,9 @@ struct Authorization::State {
     // Erasure (V333I3-1, V333I3-3): every buffer that holds the secret or the token belongs to a
     // request or reply and is wiped on every exit, including exceptions. Each reply is
     // direct-initialized from exchange(), so no moved-from temporary is left behind, and each
-    // WipeOnExit is declared after the object it wipes, so it is destroyed first. The token is
-    // copied once, straight into the validate request's own header string.
+    // WipeOnExit or ReplyWipe is declared after the object it wipes, so it is destroyed first; a
+    // ReplyWipe also wipes the reply's header values (333.53 I5d). The token is copied once,
+    // straight into the validate request's own header string.
     std::optional<Refusal> probe(std::string_view id, std::span<const unsigned char> secret) {
         HttpRequest validate;
         WipeOnExit validate_wipe; // the token header, also if the token request fails midway
@@ -830,12 +952,11 @@ struct Authorization::State {
             wire::append_encoded(request.form_body, secret);
             request.form_body += "&grant_type=client_credentials";
             auto reply = http.exchange(request);
-            WipeOnExit reply_wipe;
+            ReplyWipe reply_wipe(reply); // body and header values (333.53 I5d)
             wire::wipe(request.form_body);
             auto *response = std::get_if<HttpResponse>(&reply);
             if (!response)
                 return Refusal::transport;
-            reply_wipe.add(response->body);
             const auto document =
                 response->status == 200 ? wire::read_object(response->body, token_fields)
                                         : std::nullopt;
@@ -858,11 +979,10 @@ struct Authorization::State {
             header += value->text.view();
         } // the reply, its decoded token and the form body are wiped here
         auto checked = http.exchange(validate);
-        WipeOnExit checked_wipe; // the validate reply may echo the token in an error body
+        // The validate reply may echo the token in its body or a header (333.53 I5d).
+        ReplyWipe checked_wipe(checked);
         for (auto &[name, value] : validate.headers)
             wire::wipe(value);
-        if (auto *body = std::get_if<HttpResponse>(&checked))
-            checked_wipe.add(body->body);
         wire::Expectation expected;
         expected.client_id = std::string(id);
         expected.identity = wire::Expectation::Identity::null;
@@ -1193,6 +1313,7 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     expected.client_id = attempt.client_id;
     expected.identity = wire::Expectation::Identity::any;
     expected.scopes = attempt.scopes;
+    const auto requested = s.clock.elapsed_ms(); // the hourly timer's start (I5b, V333I5-3)
     const auto checked = s.validate(pair.access->bytes(), expected);
     switch (checked.kind) {
     case wire::Validation::Kind::valid:
@@ -1247,6 +1368,8 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
             break;
         // Step 17: healthy g + 1 (the replaced generation ends), and audit.
         s.install(role, std::move(encoded));
+        s.confirmed(role, checked.expires_utc_ms);
+        s.grant(role).validated_at = requested;
         s.audit.record({Operation::link_grant, attempt.binding.account_ref,
                         outcome.decision->decision_ref, role,
                         attempt.intent == AuthorizationIntent::replace_account
@@ -1276,16 +1399,44 @@ void Authorization::register_required_scopes(GrantRole role, std::string_view co
     state_->registered[index_of(role)][std::string(consumer)] = normalized(std::move(scopes));
 }
 
-Outcome<TokenLease> Authorization::acquire_user_token(GrantRole, const ScopeSet &) {
-    return Refusal::invalid_input; // I5: leasing (state §2)
+Outcome<TokenLease> Authorization::acquire_user_token(GrantRole role, const ScopeSet &required) {
+    auto &s = *state_;
+    // State §2: a lease at g while g is leasable and required ⊆ granted; else grant_unavailable.
+    // No I/O. Calls are synchronous, so one made during a flow runs after it and sees its result.
+    if (!s.observe(role)) // one UTC observation; an observed cutoff is final (V333I5-2, -4)
+        return Refusal::grant_unavailable;
+    const auto &g = s.grant(role);
+    for (const auto &scope : required.values)
+        if (!std::ranges::binary_search(g.granted.values, scope))
+            return Refusal::grant_unavailable;
+    const auto decoded = decode_record(slot_of(role), g.stored->bytes());
+    const auto *record = std::get_if<GrantRecord>(&decoded);
+    if (!record || record->state != GrantRecordState::active)
+        return Refusal::grant_unavailable;
+    TokenLease lease;
+    lease.access_token = SecretBytes::copy_of(record->access_token.bytes());
+    lease.generation = g.generation;
+    lease.user_id = record->user_id;
+    lease.scopes = g.granted;
+    return lease;
 }
 
-bool Authorization::lease_current(GrantRole, std::uint64_t) const {
-    return false; // I5: no generation is leasable before leasing exists
+bool Authorization::lease_current(GrantRole role, std::uint64_t generation) const {
+    // The query observes the clock once: a cutoff it sees ends g at once (V333I5-2, -4). The
+    // state is reached through state_, so this const member may record it.
+    auto &s = *state_;
+    return s.observe(role) && s.grants[index_of(role)].generation == generation;
 }
 
-void Authorization::report_rejected(GrantRole, std::uint64_t) {
-    // I5: report_rejected validation (state §5). Ignored until then.
+void Authorization::report_rejected(GrantRole role, std::uint64_t generation) {
+    auto &s = *state_;
+    // State §5: a report counts only for the current, leasable g of a stored `02` with no unit
+    // held or queued for the role; it then validates on the role's earliest turn, ahead of a due
+    // margin refresh (333.53 I5a). Every other report is ignored.
+    auto &g = s.grant(role);
+    if (!s.settled() || !s.leasable(role, s.clock.utc_ms()) || g.generation != generation || g.unit)
+        return;
+    g.next = State::Next::report;
 }
 
 void Authorization::start() { state_->load_all(); }
@@ -1293,8 +1444,9 @@ void Authorization::start() { state_->load_all(); }
 void Authorization::maintain() {
     auto &s = *state_;
     // Repeats a start-up load that was load_failed, or the reload of the slots whose reconcile
-    // failed; then one flow per role (§5 l.209) and one token cleanup. I5: the hourly validation,
-    // the margin refresh and the expiry cutoff.
+    // failed; then the expiry cutoff of each role (§2), one flow per role (§5 l.209: a held or
+    // queued unit, a queued validation, report or refresh, else a due hourly validation or margin
+    // refresh) and one token cleanup.
     if (s.store_unavailable)
         return;
     if (!s.loaded) {
@@ -1306,9 +1458,17 @@ void Authorization::maintain() {
         s.reconcile(slots);
         return;
     }
+    // One clock observation per role for this turn, taken at its cutoff and shared with its
+    // scheduling checks (333.56 condition 1, V333I5-6).
+    std::array<State::Now, 2> now{};
+    for (const auto role : roles)
+        if (s.settled()) {
+            now[index_of(role)] = s.observe_clock();
+            s.cutoff(role, now[index_of(role)].utc);
+        }
     for (const auto role : roles)
         if (s.settled())
-            s.turn(role);
+            s.turn(role, now[index_of(role)]);
     if (s.settled())
         s.cleanup_flow();
 }
@@ -1403,9 +1563,6 @@ ConnectorReport Authorization::report(GrantRole role) const {
     ConnectorReport out;
     // PR #960 §3 projection; an unreadable (C333-UNREAD (2)) or not yet read (C333-UNLOADED (2))
     // application is unknown, as is any state while the store is unavailable.
-    // I5: the projection is completed with leasing (plan row I5): the hourly validation and the
-    // expiry cutoff produce the `unverified` and ended states that account_consent reads. The
-    // installation projection is final.
     switch (s.application) {
     case ApplicationState::validated:
         out.installation = ConnectorInstallation::validated;
