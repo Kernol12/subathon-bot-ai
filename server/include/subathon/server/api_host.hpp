@@ -386,11 +386,8 @@ class Ingress final {
     friend class Host;
 };
 namespace detail {
-// Server-private (api_host_internal.hpp): the RC10/RC15 auth admission latch, befriended
-// by Host only so that it can reach the host lock. Not part of the public interface.
-enum class AuthSubmission;
-AuthSubmission latch_auth_submission(Host &, const PeerLease &) noexcept;
-} // namespace detail
+class AuthLatchAccess; // server-private (api_host_internal.hpp): RC10/RC15 auth latch
+}
 // Construct, start and destroy on the Qt owner thread: the Host owns that
 // thread's 10 ms fatal timer, which only the owner can stop.
 class Host final {
@@ -408,6 +405,6 @@ class Host final {
     std::unique_ptr<Impl> impl_;
     friend class testing::HostAccess;
     friend class subathon::server::session_clock::detail::HostBindingAccess;
-    friend detail::AuthSubmission detail::latch_auth_submission(Host &, const PeerLease &) noexcept;
+    friend class detail::AuthLatchAccess;
 };
 } // namespace subathon::server::api_host

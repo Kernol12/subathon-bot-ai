@@ -32,7 +32,12 @@ bool signal_pending() noexcept;
 //   from then on mark_ordered refuses invalid_completion permanently (§1.2, RC10).
 // Off the Qt owner it reads and changes no host state and returns wrong_thread. It
 // reserves nothing and checks no stop; try_begin_auth's other gates are #600's.
-// Completes the opaque declaration in api_host.hpp, where Host befriends the function.
 enum class AuthSubmission { admitted, ordered_peer, disconnected, wrong_thread };
 AuthSubmission latch_auth_submission(Host &, const PeerLease &) noexcept;
+// Host's server-private friend (api_host.hpp), like session_clock's HostBindingAccess:
+// latch_auth_submission's only way to the host lock. No other use.
+class AuthLatchAccess final {
+  public:
+    static AuthSubmission latch(Host &, const PeerLease &) noexcept;
+};
 } // namespace subathon::server::api_host::detail

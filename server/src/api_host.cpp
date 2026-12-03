@@ -2173,10 +2173,13 @@ Result<Connected> testing::HostAccess::refuse_next_diagnostic_reserve(Host &h) {
     e.refuse_reserve = true;
     return Connected{};
 }
-detail::AuthSubmission detail::latch_auth_submission(Host &h, const PeerLease &p) noexcept {
-    // A friend of Host; Host::Impl reaches both the Engine and the lease (Host is
-    // Ingress's friend, Ingress is PeerLease's).
+// Host's friend; Host::Impl reaches both the Engine and the lease (Host is Ingress's
+// friend, Ingress is PeerLease's).
+detail::AuthSubmission detail::AuthLatchAccess::latch(Host &h, const PeerLease &p) noexcept {
     return Host::Impl::latch_auth(h, p);
+}
+detail::AuthSubmission detail::latch_auth_submission(Host &h, const PeerLease &p) noexcept {
+    return AuthLatchAccess::latch(h, p);
 }
 testing::AuthLatch testing::HostAccess::admit_auth_submission(Host &h, const PeerLease &p) {
     switch (detail::latch_auth_submission(h, p)) {
