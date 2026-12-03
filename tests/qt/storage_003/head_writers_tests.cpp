@@ -231,7 +231,9 @@ class Storage003HeadWritersTests final : public QObject {
     // through s3::joined_row, structural_fixture.hpp:106-111); its closure is the refund's typed
     // #312 record: the refund operation, the head it moved from and to, Main = Grace = 0, and the
     // two reversal occurrences of RefundFamily::quote (score: ordinal 2, cumulative 40,
-    // increment 40; whole count: ordinal 3, cumulative 0, increment 0).
+    // increment -40; whole count: ordinal 3, cumulative 0, increment 0). T2 correction 2: the sign
+    // comes from sqlite-application-bundle-v1.md:210, "each link.requested_increment equals
+    // `-(new cumulative - previous)`" (live::link's prior - cumulative is consistent).
     void readback_witness() {
         const auto store = refunds_.store(refunds_.u22);
         const auto before = head_of(*store);
@@ -270,7 +272,7 @@ class Storage003HeadWritersTests final : public QObject {
                     c.after.timer.main_remaining_ms == 0 && c.after.timer.grace_remaining_ms == 0,
                 "H2-r: the closure moves the checked head to the committed after-state");
         require(c.reversals.size() == 2 && c.reversals[0].request_ordinal == 2 &&
-                    c.reversals[0].cumulative == 40 && c.reversals[0].requested_increment == 40 &&
+                    c.reversals[0].cumulative == 40 && c.reversals[0].requested_increment == -40 &&
                     c.reversals[1].request_ordinal == 3 && c.reversals[1].cumulative == 0 &&
                     c.reversals[1].requested_increment == 0,
                 "H2-r: the closure carries the quote's two reversal occurrences");
