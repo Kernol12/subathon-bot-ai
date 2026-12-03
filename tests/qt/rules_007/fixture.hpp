@@ -306,6 +306,17 @@ class Scenario {
         require(found.has_value(), "Chain rows are readable");
         return *found;
     }
+    // [73] (1026.13 Q1026-N): review(), notices() and audits() say unavailable with nullopt.
+    // These unwrap a reader a row needs available, behind an explicit has_value() check: an
+    // unavailable reader fails the row instead of reading as an empty list.
+    template <class T>
+    static std::vector<T> available(std::optional<std::vector<T>> read, const char *reader) {
+        require(read.has_value(), std::string(reader) + " is available");
+        return std::move(*read);
+    }
+    std::vector<HeldItem> review() const { return available(host->review(), "review()"); }
+    std::vector<Notice> notices() const { return available(host->notices(), "notices()"); }
+    std::vector<Audit> audits() const { return available(host->audits(), "audits()"); }
     std::string event(const std::string &root, std::size_t ordinal) const {
         return rows(root).events.at(ordinal).event.binding.event;
     }

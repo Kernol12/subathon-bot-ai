@@ -21,7 +21,7 @@ option(SUBATHON_BUILD_STORAGE_003_STAGE1 "Build the reviewed STORAGE-003 structu
 option(SUBATHON_BUILD_API_036_STAGE1 "Build the API-036 acceptance suites" OFF)
 option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer acceptance tests (with the api-host suite)" OFF)
 option(SUBATHON_BUILD_API_013_STAGE1 "Build the API-013 auth continuation acceptance tests (with the api-host suite)" OFF)
-option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (recovery and milestones stay intentional red until RULES-008 b2/RULES-009)" OFF)
+option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (milestones stays intentional red until RULES-009)" OFF)
 option(SUBATHON_BUILD_STORAGE_021_STAGE1 "Build the inert STORAGE-021 private interface link target" OFF)
 option(SUBATHON_BUILD_STORAGE_027_STAGE1 "Build the STORAGE-027 reviewed acceptance suites" OFF)
 option(SUBATHON_BUILD_RATES_012_STAGE1 "Build the reviewed RATES-012 acceptance suite" OFF)
