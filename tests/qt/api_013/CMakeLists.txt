@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# API-013 (#600) tests stage T1a, opt-in (SUBATHON_BUILD_API_013_STAGE1, default OFF), not
-# in CI until the implementation PR enrols it. stub.cpp: the testing::AuthAccess seam
+# API-013 (#600) acceptance, opt-in (SUBATHON_BUILD_API_013_STAGE1, default OFF), run by the
+# native job against the production auth host. stub.cpp: the testing::AuthAccess seam
 # definitions for these targets only (Q600-I1); the auth surface is subathon_api_host_auth.
 # One process per row: the native profile installs once per process (as api-host).
 add_executable(server_api_013_continuation continuation_tests.cpp stub.cpp)
@@ -27,7 +27,7 @@ foreach(api_013_case IN ITEMS
         A19_refusal_leaves_peer_markable:no_producer A19_refusal_leaves_peer_markable:busy)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_continuation "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
-        LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
 # T1b: policy, cancellation, stop, settlement and finish (its own tests stage).
@@ -62,7 +62,7 @@ foreach(api_013_case IN ITEMS
         B18_registered_phase)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_settlement "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
-        LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
 # T1c: secrets, elapsed time, limits and copies (its own tests stage, advisor 600.13).
@@ -79,10 +79,11 @@ foreach(api_013_case IN ITEMS
         C02_password_size:1025 C03_job_wipe:nul C03_job_wipe:empty C03_job_wipe:cancelled
         C04_elapsed_rest:overflow C04_elapsed_rest:queued C04_elapsed_rest:cross_thread
         C05_scope_misuse:retained_clock C05_scope_misuse:foreign_thread
-        C05_scope_misuse:elapsed_revoked C05_scope_misuse:reentrant C06_cumulative_copies C07_invalid_options:zero
+        C05_scope_misuse:elapsed_revoked C05_scope_misuse:reentrant C06_cumulative_copies
+        C07_invalid_options:zero
         C07_invalid_options:inequality C08_stage_after_cancel)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
-        LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
