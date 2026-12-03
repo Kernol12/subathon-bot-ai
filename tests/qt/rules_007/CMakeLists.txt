@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # RULES-007 tests stage, default OFF. rule_chain_state_stub.cpp is a test-only placeholder
-# for the members RULES-008 b2 (#1026) and RULES-009 (#1027) still owe; they replace it with
-# server/src definitions.
+# for the members RULES-009 (#1027) still owes; it replaces them with server/src definitions.
 # The fakes in this directory stand in for #943, #944, #867, MILE-07 reset and the
 # restore owner, and each is an implementation-stage gate. The stage-1 store starts from
 # the shipped v23 base (built from a blank file with the storage_021 test hold issuer) and
@@ -32,11 +31,11 @@ set(rules_007_case_targets)
 foreach(part upgrade chain recovery milestones)
     string(REPLACE "milestones" "milestone" source "${part}")
     string(REPLACE "recovery" "chain" source "${source}")
-    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2) and RULES-008 sub-PR b1
-    # (#1026) the chain target; recovery (b2, #1026) and milestones (RULES-009, #1027) stay
-    # intentional red until their parts land.
+    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2), and RULES-008 (#1026) the
+    # chain (sub-PR b1) and recovery (b2) targets; milestones (RULES-009, #1027) stays
+    # intentional red until its part lands.
     set(labels "rules-007;acceptance;qt;server")
-    if(part STREQUAL "recovery" OR part STREQUAL "milestones")
+    if(part STREQUAL "milestones")
         string(APPEND labels ";intentional-red")
     endif()
     subathon_add_qt_suite(server_rules_007_${part}

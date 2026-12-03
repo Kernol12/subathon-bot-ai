@@ -315,3 +315,169 @@ Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026
     `inspect_modifier_record_shape`.
 - **Modifier list.** An MCA1 without a cut carries no modifier list, so a child's admission-time modifier context stays
   in its capture document (`_captures`), where the read-back takes it from.
+
+## [73] — The readers say unavailable (1026.10, 1026.13 Q1026-N)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.10](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7345847605) points 1–5 and
+[1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531), shape (A).
+
+- `review()`, `notices()` and `audits()` return `std::optional<std::vector<T>>`, and an empty list is authoritative.
+  `nullopt` means the read failed: its read-only rollback was not acknowledged, or, for `notices()` and `audits()`, a
+  row did not read. For `review()` an unreadable chain is its own item instead, and `nullopt` means only that the
+  listing read failed (see [76]).
+- `open_chains()` reads nothing and keeps its plain list (1026.10 point 3).
+- The only callers were #1026's own test suites (1026.10 point 1), so the change is made in place; their call sites
+  unwrap behind an explicit availability check.
+
+## [74] — `begin_disposition`'s "could begin" (1026.12 Q1026-BD)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.12](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7346905087).
+
+- `begin_disposition` returns `std::optional<chain::BeginDisposition>`. `nullopt` means the event could begin; it no
+  longer reports `not_admitted` for it. The core enum is unchanged.
+- The other answers are unchanged: an unreadable chain is `history_unavailable`, or `capacity_hold` when its scratch
+  open is one; an event not in the history is `not_admitted`; a `begin_event` refusal is returned as it is.
+
+## [75] — Stopped automatic attempts in Recovery review (1026.13 Q1026-HOLD)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531); §4 l.172–173
+("at most one per restart or operator action", 776.7); 1026.8 (3b), (3c).
+
+- A unit or first unit whose automatic attempts stopped (a conflict, a repeated writer rollback under I1026-RB, or an
+  owner that could not answer) is listed in `review()` as `HoldReason::automatic_attempts_stopped`. Offers: `resume`,
+  and `end_chain` when the chain has a roots row.
+- **Resume** releases exactly one further automatic attempt: a new attempt row. The earlier attempts keep their kind 0
+  closures; no closure is written on them. If that attempt rolls back again, the unit is held again.
+- The decision has no row to carry it: its audit, with the decision ref and the principal, is memory-only under
+  I1026-AUD until #1112.
+
+## [76] — Unreadable history in Recovery review (1026.13 Q1026-VIS, 1026.11 T1026b1-2)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531).
+
+- A chain whose stored history does not read (C5) is listed in `review()` as its own item,
+  `HoldReason::history_unavailable`, so other chains stay visible. `review()` as a whole is `nullopt` only when the
+  listing read itself fails.
+- Offers: `end_chain` only when it can be written without a decoded value: a roots row exists, and the `_ends` row and
+  any kind 2 closure are keyed by refs read raw. Otherwise none.
+
+## [77] — Decision permission and audit (1026.13 Q1026-PERM)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.13](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531); sibling rule
+`milestone_group_decisions.hpp` l.8–9.
+
+- §6's "permissioned" is checked by the authoritative caller before `resume`, `end_chains`, `record_marker` and
+  `clear_marker` (the API scope gate, #294). A `Decision` confers no authority.
+- The host stores `decision_ref` durably (`_closures`, `_ends`, `_clearances`). The decision audit carries the ref and
+  `Decision.principal` (`Audit::principal`); it is memory-only until #1112 (I1026-AUD), so a decision audit derived
+  from rows after a restart has no principal.
+- **Gap (initial review R1026b2-6; the coordinator's decision, recorded on
+  [#1112](https://github.com/Kernol12/subathon-bot-ai/issues/1112#issuecomment-7353168068)):** `audits()` derives decision audits from `_closures` and `_ends` only. A
+  clearance's `decision_ref` is stored in `_clearances`, but after a restart the clearance is not listed in `audits()`
+  at all, not even without its principal. Deriving it from `_clearances` is left to #1112 with the other durable
+  audits.
+
+## [78] — Withheld and undispatched jobs (1026.14 Q1026-WD)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor
+[1026.14](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7351069976), K3 plus K4; specification
+l.144 (persisted queued state; no blind replay); §6 step 2, C19, C25.
+
+- **Owner jobs.** `ActionOwner` jobs are delivery-store jobs. `ActionOwner::dispatch` makes the owner's exactly-once
+  claim, with the delivery store's `queued → sending` by expected revision as the reference. A claimed job is never
+  dispatched again; `sending` and `outcome_unknown` jobs stay on the delivery owner's `recover()` path.
+- **Recovery read.** `ActionOwner::undispatched(session)` (compatible growth, as [70]) returns the owner's jobs still
+  `queued`, each with its chain and the committed unit that queued it, in committed order. Its default answers
+  `nullopt`, which holds dispatch and lists it in `review()` as `HoldReason::dispatch_unavailable`; it never means
+  "nothing to dispatch".
+- **What is dispatched.** Only `queued` jobs of committed RULES-007 units (a `_units` row exists), in committed order,
+  once each: after the unit's COMMIT in the same process, or after a restart through the recovery read. Jobs of
+  rolled-back or uncommitted units are never dispatched. A `queued` job left by a crash with no marker is dispatched
+  once after the restart (l.144: it was never performed).
+- **Recovery read pending (R1026b2-3).** While the recovery read has not answered since startup or the last clearance,
+  no job is dispatched after its COMMIT either: it stays queued and goes out from that read, in committed order. So an
+  owner whose read answers `nullopt` holds every job.
+- **Marker.** An uncleared restore marker holds every one of them, also across a restart (the startup rebuild uses
+  the same read). After the clearance they dispatch once, in committed order (C25).
+- **Limitation.** Production dispatch waits for the production `ActionOwner` adapter; no production adapter exists in
+  RULES-008. [#1121](https://github.com/Kernol12/subathon-bot-ai/issues/1121) owns it, and also the general gap that no
+  production code calls `dispatch_delivery_job` for other owners' queued jobs (1026.14 points 4 and 6).
+
+## [79] — A qualified `resume` (1026.17 Q1026-RES)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.17](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7352453501); initial review
+R1026b2-1.
+
+- **Old:** `resume(const std::string &attempt_unit, const Decision &)`. Attempt refs are per chain (§3), and every first
+  unit's first attempt is `U1`, so the unit alone did not name one held item.
+- **New, in place:** `resume(const HeldItem &, const Decision &)`. It names the held item as `review()` lists it: its
+  chain key, or for a first unit without a roots row its receipt, and its `attempt_unit`. An item that does not match a
+  held one is `not_offered`; it never resolves to another chain. There is no second form: the only callers are
+  #1026's own suites, and #294 will be the first production caller.
+
+## [80] — The causes of stopped attempts (1026.17 Q1026-REL; extends [75])
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.17](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7352453501); initial review
+R1026b2-5.
+
+- The operator release of [75] covers every hold that stops automatic attempts until a restart or an operator action
+  (§4 l.172–173, 1026.8 (3c)): a conflict, a repeated writer rollback (I1026-RB), an unavailable begin (R1026b1-1) and
+  the group owner unable to answer inside a release unit (1026.12, T1026b1-14). A repeat holds again.
+- Each `automatic_attempts_stopped` item carries its `StopCause` (`HeldItem::cause`), so the operator knows what is
+  released; a held dispatch stays its own `dispatch_unavailable` item ([78]). The release's audit records the cause with
+  the decision ref and the principal (`Audit::cause`), memory-only under I1026-AUD.
+
+## [81] — Chains the core will not open (initial review R1026b2-2; extends [76])
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. 1026.11 (T1026b1-2): a
+skipped chain is "visible as unavailable … never just missing".
+
+- `review()` classifies a chain as `load()` does: its rows are selected (bounds, decoding) and opened in a scratch core.
+  A chain that does not select, or that the core does not open, is a `history_unavailable` item, and `HeldItem::load`
+  carries `load()`'s answer for it: `history_unavailable`, `resource_limit` or `capacity_hold`. A chain whose rows do
+  not read at all carries `unavailable`, as `load()` answers then (T1026b2-F6). Offers are as [76].
+
+## [82] — Decision writes that do not start (1026.17 Q1026-NS; writer-transactions-v1 l.170–180)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor [1026.17](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7352453501); initial review
+R1026b2-7.
+
+A decision or an owner's row (`resume`, `end_chains`, `record_marker`, `clear_marker`) whose work item does not start:
+- `writer_unavailable` (a terminal writer): the host stops every chain turn until a restart and answers `unavailable`;
+- `busy` (a healthy writer, no replay): `unavailable` without the stop; nothing was written, and the caller may try again;
+- any other `not_started` (an exception before BEGIN, no transaction): nothing was written, so `conflict` (1026.8 (4)).
+
+## [83] — `resume` acts only on a current offer (T1026b2-F11)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Source: the coordinator's
+decision on T1026b2-F11 (Codex verification finding V1026b2-1), for this case. It settles the reading of [79]: an item
+"matches a held one" as `review()` lists it now.
+
+- `resume` acts only on an item that `review()` would list now with `Offer::resume`. Otherwise it answers
+  `not_offered` and writes nothing; a chain that `load()` refuses ([81]) offers no Resume.
+
+## [84] — A chain held by an unavailable group owner (1026.24; extends [76], [80])
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), sub-PR b2. Advisor
+[1026.24](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7354731811), option (a); Codex finding
+V1026b2-7; 1026.22.
+
+- `HoldReason` grows by `groups_unavailable` (compatible growth of #1026's own header, with no production consumer). It
+  applies to a rooted chain whose rows read and where nothing stopped, but `MilestonePort::staged()` is unavailable (a
+  typed `nullopt`) and blocks the chain's next work: §6's restart order releases groups before pending event passes, so
+  `next_work()` cannot schedule the chain, whether or not its terminality is otherwise decided. Such a chain is held
+  every turn, and `review()` lists it, never leaves it out (1026.11, 1026.22).
+  ([1026.28](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7355998603) replaces the earlier
+  scope "terminality is unknown", and corrects 1026.27.)
+- The item is listed only while `staged()` is the cause of the hold, never beside another hold reason for the same chain.
+  The other reasons take precedence: an open attempt (`open_attempt`), a stop (`automatic_attempts_stopped`), unreadable
+  history (`history_unavailable`) or an uncleared marker with pending events (`restore_marker`). `groups_unavailable` is
+  listed only when none of them applies.
+- Offers: `end_chain` only (a roots row and raw refs, as [76]); never Resume: there is no attempt to resume, and the chain
+  continues by itself once `staged()` answers again. With an `_ends` row, §6 step 3 makes the groups irrelevant.
+- An End chain decision records the reason the chain was listed under in its audit (`Audit::reason`), memory-only under
+  I1026-AUD (1026.17 REL).
+- **Audit reason** ([1026.25](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7355180997),
+  T1026b2-F25): "`Audit::reason` holds the `HoldReason` the chain was listed under at decision time; `nullopt` when
+  `review()` listed no item for it." This does not widen which chains `end_chains` may end (§6 and [76] stand), and it
+  adds no `HoldReason` for Review or Defer group holds.
