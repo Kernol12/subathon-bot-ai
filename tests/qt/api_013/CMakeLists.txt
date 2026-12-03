@@ -23,7 +23,7 @@ foreach(api_013_case IN ITEMS
         A13_permit_exclusion:live A13_permit_exclusion:cancelled
         A14_entry_versus_running:6001 A14_entry_versus_running:11000
         A15_missing_then_change A16_missing_stage_gate:refusal A16_missing_stage_gate:success
-        A17_stale_unchanged:refusal A17_stale_unchanged:success)
+        A17_stale_unchanged:refusal A17_stale_unchanged:success A18_ordered_race)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_continuation "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180

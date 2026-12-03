@@ -6,6 +6,8 @@
 // ms enters by 6000 ms. Admitted-path rows use the test-only simulated producer (R4, R600C-3).
 #include "fixture.hpp"
 
+#include <thread>
+
 using namespace api013;
 namespace {
 // Q's job stays held, so the password pipeline (deadline 11000 ms) is live.
@@ -20,6 +22,13 @@ void read_body(AuthRig &r) {
     };
 }
 QString hex_sql(const char *sql) { return QString::fromLatin1(sql); }
+const host::OrderedWake no_wake{nullptr, [](void *) noexcept {}};
+// mark_ordered refused with the whole invalid_completion token (§1.2, RC10).
+void mark_refused(const host::Result<host::Admitted> &m, const char *where) {
+    require(std::holds_alternative<host::Failure>(m) &&
+                std::get<host::Failure>(m) == host::Failure::invalid_completion,
+            where);
+}
 } // namespace
 
 class Api013Tests final : public QObject {
@@ -72,6 +81,67 @@ class Api013Tests final : public QObject {
             const auto before = r.instance->inspect();
             refused(r.begin(p), AuthFailure::ordered_peer, "Ordered peer refuses ordered_peer");
             r.nothing_reserved(before, "Ordered-peer refusal reserves nothing");
+        });
+    }
+    // RC15 (corrections l.278-289; advisor 1020.25 Q1): the real try_begin_auth on Qt races
+    // mark_ordered on IO for one peer and exactly one succeeds. Admission first: Q holds its
+    // request and the mark refuses invalid_completion, permanently (RC10). Mark first:
+    // ordered_peer with nothing reserved (R:257-259). Which order occurs is unasserted.
+    void A18_ordered_race() {
+        scenario([] {
+            using clock = std::chrono::steady_clock;
+            AuthRig r([](host::Options &o) { o.ordered_close = host::CloseFrame{4500, "miss"}; });
+            r.start_auth();
+            const auto row_bound = clock::now() + std::chrono::seconds(120);
+            for (int i = 0; i < 200; ++i) {
+                require(clock::now() < row_bound, "Row within 120 s");
+                auto p = r.peer();
+                auto token = r.transport->on_io(
+                    [&] { return success(r.transport->ingress->auth_peer(p), "IO auth token"); });
+                const auto h = r.handoff();
+                const auto before = r.instance->inspect();
+                std::atomic<bool> ready{false}, go{false};
+                std::optional<host::Result<host::Admitted>> marked;
+                std::thread helper([&] { // blocks in on_io; the IO task spins until go
+                    marked = r.transport->on_io([&] {
+                        ready = true;
+                        const auto until = clock::now() + std::chrono::seconds(2);
+                        while (!go.load() && clock::now() < until) {
+                        }
+                        return r.transport->ingress->mark_ordered(p, no_wake);
+                    });
+                });
+                const auto until = clock::now() + std::chrono::seconds(2);
+                while (!ready.load() && clock::now() < until) {
+                }
+                go = true;
+                auto begun =
+                    r.auth_host->try_begin_auth(std::move(token), h, auth::AuthPurpose::sign_in);
+                helper.join();
+                const bool mark_won = std::holds_alternative<host::Admitted>(*marked);
+                const bool auth_won = std::holds_alternative<auth::AuthRequestHandle>(begun);
+                require(mark_won != auth_won, "Exactly one side wins");
+                if (auth_won) {
+                    mark_refused(*marked, "Mark lost: invalid_completion");
+                    mark_refused(r.transport->on_io([&] {
+                        return r.transport->ingress->mark_ordered(p, no_wake);
+                    }),
+                                 "Mark lost: refused again, P stays unordered");
+                    require(r.inspect_auth().requests == 1, "Admission won: Q holds its request");
+                    std::get<auth::AuthRequestHandle>(begun).cancel();
+                } else {
+                    refused(begun, AuthFailure::ordered_peer, "Mark won: ordered_peer");
+                    r.nothing_reserved(before, "Mark won: no auth reservation");
+                }
+                r.disconnect(p);
+                r.wait(
+                    [&] {
+                        const auto a = r.inspect_auth();
+                        return a.requests == 0 && !a.permit_held &&
+                               r.instance->inspect().diagnostic_reserves == 0;
+                    },
+                    "Iteration cleanup ends Q and returns the reserve");
+            }
         });
     }
     // HC01 (C:58-60, C:591; R:55-62): one original association across distinct stages.
