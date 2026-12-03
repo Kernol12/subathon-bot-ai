@@ -176,7 +176,8 @@ if(SUBATHON_BUILD_FINISHED_TIMER_TESTS)
 endif()
 
 if(SUBATHON_BUILD_DOWNTIME_RECOVERY_TESTS)
-    add_executable(core_downtime_recovery_acceptance acceptance/downtime_recovery_tests.cpp)
+    add_executable(core_downtime_recovery_acceptance acceptance/downtime_recovery_tests.cpp
+        acceptance/downtime_recovery_keyed_tests.cpp)
     target_link_libraries(core_downtime_recovery_acceptance PRIVATE
         subathon_downtime_recovery GTest::gtest_main)
     subathon_target_options(core_downtime_recovery_acceptance)

@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// CORE-009 keyed v1 test fixture (#1133), shared by the T2a preview tests and the T2b
+// replay, wait and resolve tests. Test-only: synthetic inputs from the frozen oracle
+// (examples-b9d7e177.md, section B), whole-value comparison helpers, the shared refusal
+// mapping and the caller-input fault table. Nothing here calls a keyed function.
+#include <gtest/gtest.h>
+#include <subathon/core/downtime_recovery_keyed.hpp>
+
+#include <chrono>
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace keyed_fixture {
+using namespace subathon::core;
+using Choice = RecoveryOfflineChoice;
+using Keyed = RecoveryKeyedUnavailable;
+using Policy = DowntimePolicy;
+using std::nullopt;
+
+inline constexpr std::int64_t t0 = 1'767'225'600'000; // 2026-01-01T00:00:00.000Z = offset 0
+inline constexpr std::int64_t day = 86'400'000;
+inline const std::string long_ref(recovery_max_reference_bytes + 1, 'x');
+inline const std::vector<Policy> policies{Policy::Freeze, Policy::CountElapsed, Policy::Review};
+
+inline RecoveryUtcInstant at(std::int64_t offset) { return {t0 + offset}; }
+inline ScheduleOccurrenceId key(std::int64_t local, ScheduleFoldRun run = ScheduleFoldRun::First) {
+    return {ScheduleLocalTime{std::chrono::milliseconds{t0 + local}}, run};
+}
+inline TimerState main_at(std::int64_t main) {
+    return {TimerLifecycle::Active, CountdownPhase::Main, main, 3'000, false};
+}
+
+// Fixture F: Active Main 3,500 / Fresh Grace 3,000, checkpoint 0, restart 8,500, schedule
+// S daily at 00:00:02 for 4,000 ms in UTC, CountElapsed, deadline disabled, refs D and E,
+// retained keys 0, frontier 0.
+struct Fixture {
+    TimerState timer = main_at(3'500);
+    TimerConfig config{TimerEndMode::Grace, 3'000, GraceReuse::Fresh, nullopt};
+    Policy policy = Policy::CountElapsed;
+    PauseState pause{};
+    std::int64_t restart = 8'500;
+    bool restart_utc = true, gap = true;
+    std::optional<RecoveryScheduleUnavailable> legacy_unavailable;
+    std::vector<RecoveryRecurringPause> schedules;
+    std::vector<std::vector<ScheduleOccurrenceId>> delivered;
+    std::vector<RecoveryRetainedPause> retained;
+    RecoveryKeyedDeliveryBasis delivery{"D", "E", 0, at(0), nullopt};
+    std::uint32_t version = recovery_keyed_version_v1;
+    ScheduleZoneRules zone{t0 - 10 * day, t0 + 400'000'000'000, 0, {}};
+
+    Fixture() { add("S", 2'000, 4'000); }
+    void add(std::string ref, std::int64_t local, std::int64_t duration,
+             std::vector<ScheduleOccurrenceId> ids = {}) {
+        schedules.push_back({std::move(ref),
+                             {.local_time = std::chrono::milliseconds{local}},
+                             std::chrono::milliseconds{duration},
+                             {}});
+        delivered.push_back(std::move(ids));
+    }
+    // The returned input's spans point into this fixture, which must outlive it.
+    RecoveryKeyedInput input() {
+        for (std::size_t i = 0; i < schedules.size(); ++i)
+            schedules[i].delivered = delivered[i];
+        RecoveryGapClock clock = RecoveryGapUnavailable::Unknown;
+        if (gap)
+            clock = RecoveryContinuousGap{"gap", at(0), at(restart)};
+        RecoveryScheduleFacts facts =
+            RecoveryScheduleCoverage{"facts", "deliveries", zone, schedules, retained};
+        if (legacy_unavailable)
+            facts = *legacy_unavailable;
+        return {version,
+                {{"L", "C", "R", "F"},
+                 policy,
+                 timer,
+                 config,
+                 pause,
+                 {"o-checkpoint", at(0)},
+                 {"o-restart",
+                  restart_utc ? std::optional{at(restart)} : std::optional<RecoveryUtcInstant>{}},
+                 clock,
+                 facts},
+                delivery};
+    }
+};
+
+// K02: restart 4,000 inside S's window, with the given retained key count.
+inline Fixture k02(std::size_t retained_keys) {
+    Fixture f;
+    f.restart = 4'000;
+    f.delivery.retained_delivery_keys = retained_keys;
+    return f;
+}
+// K05: one schedule with a 4,096-byte ref, daily 00:00:01 for 1,000 ms, Freeze, gap
+// Unknown; restart on the start of day `last_day`, so last_day + 1 rows are selected.
+inline Fixture k05(std::int64_t last_day) {
+    Fixture f;
+    f.schedules.clear();
+    f.delivered.clear();
+    f.add(std::string(recovery_max_reference_bytes, 'k'), 1'000, 1'000);
+    f.policy = Policy::Freeze;
+    f.gap = false;
+    f.restart = last_day * day + 1'000;
+    return f;
+}
+
+inline DowntimeRecoveryPreview legacy_of(const DowntimeRecoveryInput &input) {
+    auto result = preview_downtime_recovery(input);
+    if (auto *preview = std::get_if<DowntimeRecoveryPreview>(&result))
+        return std::move(*preview);
+    ADD_FAILURE() << "legacy preview refused";
+    return {};
+}
+inline const RecoveryKeyedClosure *closure_of(const RecoveryKeyedPreview &preview) {
+    return std::get_if<RecoveryKeyedClosure>(&preview.keyed);
+}
+
+inline void expect_timer(const TimerState &actual, const TimerState &expected) {
+    EXPECT_EQ(actual.lifecycle, expected.lifecycle);
+    EXPECT_EQ(actual.phase, expected.phase);
+    EXPECT_EQ(actual.main_remaining_ms, expected.main_remaining_ms);
+    EXPECT_EQ(actual.grace_remaining_ms, expected.grace_remaining_ms);
+    EXPECT_EQ(actual.awaiting_confirmation, expected.awaiting_confirmation);
+}
+inline void expect_pause(const PauseState &actual, const PauseState &expected) {
+    EXPECT_EQ(actual.reasons, expected.reasons);
+    EXPECT_EQ(actual.stream_offline_pending_ms, expected.stream_offline_pending_ms);
+    EXPECT_EQ(actual.client_disconnect_pending_ms, expected.client_disconnect_pending_ms);
+    EXPECT_EQ(actual.stream_unknown_pending_ms, expected.stream_unknown_pending_ms);
+    EXPECT_EQ(actual.stream_unknown_notice, expected.stream_unknown_notice);
+}
+inline void expect_proposal(const RecoveryTimerProposal &actual,
+                            const RecoveryTimerProposal &expected) {
+    expect_timer(actual.timer, expected.timer);
+    expect_pause(actual.pause, expected.pause);
+    ASSERT_EQ(actual.transitions.size(), expected.transitions.size());
+    for (std::size_t i = 0; i < expected.transitions.size(); ++i) {
+        EXPECT_EQ(actual.transitions[i].transition, expected.transitions[i].transition);
+        EXPECT_EQ(actual.transitions[i].utc, expected.transitions[i].utc);
+        EXPECT_EQ(actual.transitions[i].basis, expected.transitions[i].basis);
+    }
+    ASSERT_EQ(actual.progression.size(), expected.progression.size());
+    for (std::size_t i = 0; i < expected.progression.size(); ++i) {
+        EXPECT_EQ(actual.progression[i].from, expected.progression[i].from);
+        EXPECT_EQ(actual.progression[i].elapsed_ms, expected.progression[i].elapsed_ms);
+    }
+}
+inline void expect_optional(const std::optional<RecoveryTimerProposal> &actual,
+                            const std::optional<RecoveryTimerProposal> &expected) {
+    ASSERT_EQ(actual.has_value(), expected.has_value());
+    if (expected)
+        expect_proposal(*actual, *expected);
+}
+// The whole legacy preview: basis, tags and every proposal field.
+inline void expect_legacy(const DowntimeRecoveryPreview &actual,
+                          const DowntimeRecoveryPreview &expected) {
+    EXPECT_EQ(actual.basis.timer_lineage, expected.basis.timer_lineage);
+    EXPECT_EQ(actual.basis.checkpoint_ref, expected.basis.checkpoint_ref);
+    EXPECT_EQ(actual.basis.configuration_revision, expected.basis.configuration_revision);
+    EXPECT_EQ(actual.basis.facts_bundle_ref, expected.basis.facts_bundle_ref);
+    EXPECT_EQ(actual.policy, expected.policy);
+    EXPECT_EQ(actual.deadline_at_restart, expected.deadline_at_restart);
+    EXPECT_EQ(actual.gap_unavailable, expected.gap_unavailable);
+    EXPECT_EQ(actual.schedule_unavailable, expected.schedule_unavailable);
+    expect_proposal(actual.freeze, expected.freeze);
+    expect_optional(actual.count_elapsed, expected.count_elapsed);
+    expect_optional(actual.review_hold, expected.review_hold);
+}
+// A row as offsets from t0; an expected stop is an absolute instant.
+inline RecoveryKeyedRow row(std::string ref, ScheduleOccurrenceId id, std::int64_t start,
+                            std::int64_t end, std::optional<RecoveryUtcInstant> stop = nullopt) {
+    return {std::move(ref), id, {t0 + start, t0 + end}, stop};
+}
+inline void expect_rows(const std::vector<RecoveryKeyedRow> &actual,
+                        const std::vector<RecoveryKeyedRow> &expected) {
+    ASSERT_EQ(actual.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        SCOPED_TRACE(testing::Message() << "row " << i);
+        EXPECT_EQ(actual[i].schedule_ref, expected[i].schedule_ref);
+        EXPECT_EQ(actual[i].occurrence, expected[i].occurrence);
+        EXPECT_EQ(actual[i].original.start_utc_ms, expected[i].original.start_utc_ms);
+        EXPECT_EQ(actual[i].original.end_utc_ms, expected[i].original.end_utc_ms);
+        EXPECT_EQ(actual[i].stopped_at, expected[i].stopped_at);
+    }
+}
+inline void expect_merged(const std::vector<ScheduledPauseWindow> &actual,
+                          const std::vector<ScheduledPauseWindow> &expected) {
+    ASSERT_EQ(actual.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_EQ(actual[i].start_utc_ms, expected[i].start_utc_ms);
+        EXPECT_EQ(actual[i].end_utc_ms, expected[i].end_utc_ms);
+    }
+}
+inline ScheduledPauseWindow window(std::int64_t start, std::int64_t end) {
+    return {t0 + start, t0 + end};
+}
+// Every ordered field and explicit tag of two keyed previews.
+inline void expect_same(const RecoveryKeyedPreview &actual, const RecoveryKeyedPreview &expected) {
+    EXPECT_EQ(actual.version, expected.version);
+    EXPECT_EQ(actual.delivery_basis_ref, expected.delivery_basis_ref);
+    EXPECT_EQ(actual.epoch_ref, expected.epoch_ref);
+    expect_legacy(actual.preview, expected.preview);
+    ASSERT_EQ(actual.keyed.index(), expected.keyed.index());
+    if (const auto *closure = closure_of(expected)) {
+        expect_rows(closure_of(actual)->retained, closure->retained);
+        expect_rows(closure_of(actual)->selected, closure->selected);
+        expect_merged(closure_of(actual)->merged, closure->merged);
+    } else {
+        EXPECT_EQ(std::get<RecoveryKeyedUnavailability>(actual.keyed),
+                  std::get<RecoveryKeyedUnavailability>(expected.keyed));
+    }
+    EXPECT_EQ(actual.count_schedule_trace, expected.count_schedule_trace);
+    EXPECT_EQ(actual.admitted_choices, expected.admitted_choices);
+}
+inline void expect_unavailable(const RecoveryKeyedPreview &preview, Keyed reason) {
+    const auto *unavailable = std::get_if<RecoveryKeyedUnavailability>(&preview.keyed);
+    ASSERT_NE(unavailable, nullptr);
+    EXPECT_EQ(*unavailable, (RecoveryKeyedUnavailability{reason, at(0)}));
+}
+
+// One expected refusal name, mapped onto each keyed call's refusal enum (they share names).
+enum class Want {
+    InputLimit,
+    InvalidInput,
+    UnknownVersion,
+    ReviewAlreadyPending,
+    RecordMismatch,
+    NoReviewPending,
+    AccessDenied,
+    AccessUnknown,
+    StaleReview,
+    ChoiceUnavailable,
+    DeadlineUnknown,
+    WaitObservationRequired,
+    CorrectionUnavailable
+};
+#define KEYED_FIXTURE_WANT(name)                                                                   \
+    if constexpr (requires { R::name; })                                                           \
+        if (want == Want::name)                                                                    \
+            return R::name;
+template <typename R> R as(Want want) {
+    KEYED_FIXTURE_WANT(InputLimit)
+    KEYED_FIXTURE_WANT(InvalidInput)
+    KEYED_FIXTURE_WANT(UnknownVersion)
+    KEYED_FIXTURE_WANT(ReviewAlreadyPending)
+    KEYED_FIXTURE_WANT(RecordMismatch)
+    KEYED_FIXTURE_WANT(NoReviewPending)
+    KEYED_FIXTURE_WANT(AccessDenied)
+    KEYED_FIXTURE_WANT(AccessUnknown)
+    KEYED_FIXTURE_WANT(StaleReview)
+    KEYED_FIXTURE_WANT(ChoiceUnavailable)
+    KEYED_FIXTURE_WANT(DeadlineUnknown)
+    KEYED_FIXTURE_WANT(WaitObservationRequired)
+    KEYED_FIXTURE_WANT(CorrectionUnavailable)
+    ADD_FAILURE() << "refusal not in this call's enum";
+    return R{};
+}
+#undef KEYED_FIXTURE_WANT
+template <typename R, typename... A>
+void expect_refused(const std::variant<A...> &result, Want want) {
+    const auto *refusal = std::get_if<R>(&result);
+    ASSERT_NE(refusal, nullptr) << "variant index " << result.index();
+    EXPECT_EQ(*refusal, as<R>(want));
+}
+
+// A fault changes exactly one caller input (a fixture rebuild changes one fact).
+struct InputCase {
+    const char *name;
+    std::function<void(Fixture &, RecoveryKeyedInput &)> fault;
+    Want want;
+};
+// Caller inputs other than the stored record: header l.35-41 (bounds), l.94-95 (key
+// count), l.67-68 and l.100-101 (declared reasons), l.177-178 (version), l.224-225.
+inline std::vector<InputCase> input_faults() {
+    std::vector<InputCase> cases{
+        {"timer_lineage over the reference limit",
+         [](Fixture &, RecoveryKeyedInput &in) { in.original.basis.timer_lineage = long_ref; },
+         Want::InputLimit},
+        {"epoch_ref over the reference limit",
+         [](Fixture &, RecoveryKeyedInput &in) { in.delivery.epoch_ref = long_ref; },
+         Want::InputLimit},
+        {"delivery_basis_ref over the reference limit",
+         [](Fixture &, RecoveryKeyedInput &in) { in.delivery.delivery_basis_ref = long_ref; },
+         Want::InputLimit},
+        {"129 schedules",
+         [](Fixture &f, RecoveryKeyedInput &in) {
+             for (int i = 0; i < 128; ++i)
+                 f.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+             in = f.input();
+         },
+         Want::InputLimit},
+        {"combined input over 8 MiB: 2,100 retained rows of 4,096-byte refs",
+         [](Fixture &f, RecoveryKeyedInput &in) {
+             for (std::int64_t i = 1; i <= 2'100; ++i)
+                 f.retained.push_back({std::string(recovery_max_reference_bytes, 'q'),
+                                       key(-i * day), window(-i * day, -i * day + 1'000), nullopt});
+             f.delivery.retained_delivery_keys = 2'100;
+             in = f.input();
+         },
+         Want::InputLimit},
+        {"16,385 delivered entries",
+         [](Fixture &f, RecoveryKeyedInput &in) {
+             for (std::int64_t i = 1; i <= 16'385; ++i)
+                 f.delivered[0].push_back(key(2'000 - i * day));
+             f.delivery.retained_delivery_keys = 16'385;
+             in = f.input();
+         },
+         Want::InputLimit},
+        {"empty timer_lineage",
+         [](Fixture &, RecoveryKeyedInput &in) { in.original.basis.timer_lineage.clear(); },
+         Want::InvalidInput},
+        {"retained keys below distinct input keys",
+         [](Fixture &f, RecoveryKeyedInput &in) {
+             f.delivered[0] = {key(2'000 - day)};
+             in = f.input();
+         },
+         Want::InvalidInput},
+        {"input version 0", [](Fixture &, RecoveryKeyedInput &in) { in.version = 0; },
+         Want::UnknownVersion},
+        {"input version 2", [](Fixture &, RecoveryKeyedInput &in) { in.version = 2; },
+         Want::UnknownVersion},
+        {"original pause already in RecoveryReview",
+         [](Fixture &, RecoveryKeyedInput &in) {
+             in.original.pause.reasons = {PauseReason::RecoveryReview};
+         },
+         Want::ReviewAlreadyPending}};
+    // K10 (a): only the four caller-owned reasons may be declared (l.67-68, l.100-101).
+    for (const auto reason :
+         {Keyed::Coverage, Keyed::MissingUtc, Keyed::ReconstructionLimit, static_cast<Keyed>(99)})
+        cases.push_back({"declared core-derived or unnamed reason",
+                         [reason](Fixture &, RecoveryKeyedInput &in) {
+                             in.delivery.declared_unavailable = reason;
+                         },
+                         Want::InvalidInput});
+    return cases;
+}
+} // namespace keyed_fixture

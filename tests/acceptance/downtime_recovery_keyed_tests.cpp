@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// CORE-009 T2a: keyed downtime preview v1 (#1133). One test per frozen oracle row K01-K15
+// (examples-b9d7e177.md), K16 for r3 l.160 (R1133C-8), and the preview refusal sweep (K10,
+// every policy). Expected values come from the oracle, r3 and the reviewed legacy CORE-006
+// preview, never from the keyed preview under test.
+#include "downtime_recovery_keyed_fixture.hpp"
+
+namespace {
+using namespace keyed_fixture;
+
+RecoveryKeyedPreview preview_of(const RecoveryKeyedInput &input) {
+    auto result = preview_keyed_downtime_recovery(input);
+    if (auto *preview = std::get_if<RecoveryKeyedPreview>(&result))
+        return std::move(*preview);
+    ADD_FAILURE() << "keyed preview refused, variant index " << result.index();
+    return {};
+}
+void refuses_preview(const RecoveryKeyedInput &input, Want want) {
+    expect_refused<RecoveryKeyedPreviewRefusal>(preview_keyed_downtime_recovery(input), want);
+}
+const RecoveryKeyedRow s_row = row("S", key(2'000), 2'000, 6'000);
+
+TEST(DowntimeRecoveryKeyed, K01ClosureMergedPreviewAndCountTrace) {
+    Fixture f;
+    const auto input = f.input();
+    const auto p = preview_of(input);
+    EXPECT_EQ(p.version, recovery_keyed_version_v1);
+    EXPECT_EQ(p.delivery_basis_ref, "D");
+    EXPECT_EQ(p.epoch_ref, "E");
+    const auto *c = closure_of(p);
+    ASSERT_NE(c, nullptr);
+    expect_rows(c->retained, {});
+    expect_rows(c->selected, {s_row});
+    expect_merged(c->merged, {window(2'000, 6'000)});
+    ASSERT_TRUE(p.preview.count_elapsed);
+    const auto &count = *p.preview.count_elapsed;
+    expect_timer(count.timer, {TimerLifecycle::Active, CountdownPhase::Grace, 0, 2'000, false});
+    expect_pause(count.pause, {});
+    ASSERT_EQ(count.transitions.size(), 2U);
+    EXPECT_EQ(count.transitions[0].transition, TimerTransition::MainExpired);
+    EXPECT_EQ(count.transitions[1].transition, TimerTransition::GraceStarted);
+    EXPECT_EQ(count.transitions[0].utc, at(7'500));
+    EXPECT_EQ(count.transitions[1].utc, at(7'500));
+    EXPECT_EQ(p.count_schedule_trace, (std::vector<RecoveryScheduleTraceEntry>{
+                                          {at(2'000), RecoveryScheduleMembership::Entered},
+                                          {at(6'000), RecoveryScheduleMembership::Left}}));
+    expect_timer(p.preview.freeze.timer, main_at(3'500));
+    expect_pause(p.preview.freeze.pause, {});
+    EXPECT_EQ(p.admitted_choices, (std::vector{Choice::Freeze, Choice::CountElapsed}));
+    expect_legacy(p.preview, legacy_of(input.original));
+}
+
+TEST(DowntimeRecoveryKeyed, K02RestartInsideWindow) {
+    auto f = k02(0);
+    const auto p = preview_of(f.input());
+    ASSERT_TRUE(p.preview.count_elapsed);
+    expect_timer(p.preview.count_elapsed->timer, main_at(1'500));
+    EXPECT_EQ(p.preview.count_elapsed->pause.reasons, PauseReasons{PauseReason::Schedule});
+    expect_timer(p.preview.freeze.timer, main_at(3'500));
+    EXPECT_EQ(p.preview.freeze.pause.reasons, PauseReasons{PauseReason::Schedule});
+    ASSERT_NE(closure_of(p), nullptr);
+    expect_rows(closure_of(p)->selected, {s_row});
+    EXPECT_EQ(p.count_schedule_trace, (std::vector<RecoveryScheduleTraceEntry>{
+                                          {at(2'000), RecoveryScheduleMembership::Entered}}));
+}
+
+TEST(DowntimeRecoveryKeyed, K03KeyedOnlyDeliveryLimitLeavesFreezeAndHold) {
+    auto f = k02(16'384);
+    const auto input = f.input();
+    const auto p = preview_of(input);
+    expect_unavailable(p, Keyed::ReconstructionLimit);
+    EXPECT_FALSE(p.preview.count_elapsed);
+    EXPECT_EQ(p.preview.schedule_unavailable, RecoveryScheduleUnavailable::ReconstructionLimit);
+    expect_timer(p.preview.freeze.timer, main_at(3'500));
+    expect_pause(p.preview.freeze.pause, {});
+    ASSERT_TRUE(p.preview.review_hold);
+    EXPECT_EQ(p.preview.review_hold->pause.reasons, PauseReasons{PauseReason::RecoveryReview});
+    EXPECT_EQ(p.admitted_choices, std::vector{Choice::Freeze});
+    const auto legacy = legacy_of(input.original);
+    ASSERT_TRUE(legacy.count_elapsed);
+    expect_timer(legacy.count_elapsed->timer, main_at(1'500));
+}
+
+TEST(DowntimeRecoveryKeyed, K04DeliveryLimitBoundaryIsAvailable) {
+    auto f = k02(16'383);
+    EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
+}
+
+TEST(DowntimeRecoveryKeyed, K05OutputByteBoundaryAt4054Rows) {
+    auto fits = k05(4'053);
+    const auto p = preview_of(fits.input());
+    ASSERT_NE(closure_of(p), nullptr);
+    EXPECT_EQ(closure_of(p)->selected.size(), 4'054U);
+    EXPECT_EQ(closure_of(p)->merged.size(), 4'054U);
+    EXPECT_EQ(closure_of(p)->selected.back().original.start_utc_ms, t0 + 4'053 * day + 1'000);
+    auto over = k05(4'054);
+    expect_unavailable(preview_of(over.input()), Keyed::ReconstructionLimit);
+}
+
+// Oracle row: MultiEpoch. Header l.70-76 maps every caller-owned reason the same way.
+TEST(DowntimeRecoveryKeyed, K06DeclaredUnavailabilityForEveryCallerOwnedReason) {
+    for (const auto &[reason, legacy] :
+         {std::pair{Keyed::MultiEpoch, RecoveryScheduleUnavailable::Coverage},
+          std::pair{Keyed::Source, RecoveryScheduleUnavailable::Source},
+          std::pair{Keyed::DeliveryCoverage, RecoveryScheduleUnavailable::DeliveryContext},
+          std::pair{Keyed::UnresolvedFrontier, RecoveryScheduleUnavailable::DeliveryContext}}) {
+        SCOPED_TRACE(testing::Message() << "declared " << static_cast<int>(reason));
+        Fixture f;
+        f.delivery.declared_unavailable = reason;
+        const auto p = preview_of(f.input());
+        expect_unavailable(p, reason);
+        EXPECT_FALSE(p.preview.count_elapsed);
+        EXPECT_EQ(p.preview.schedule_unavailable, legacy);
+        EXPECT_TRUE(p.preview.review_hold);
+    }
+}
+
+TEST(DowntimeRecoveryKeyed, K07MissingRestartUtc) {
+    Fixture f;
+    f.restart_utc = f.gap = false;
+    f.legacy_unavailable = RecoveryScheduleUnavailable::Coverage;
+    f.config.hard_end_utc_ms = t0 + 100'000;
+    const auto p = preview_of(f.input());
+    expect_unavailable(p, Keyed::MissingUtc);
+    EXPECT_EQ(p.preview.deadline_at_restart, RecoveryDeadlineStatus::Unknown);
+    EXPECT_FALSE(p.preview.count_elapsed);
+    EXPECT_TRUE(p.preview.review_hold);
+    EXPECT_EQ(p.admitted_choices, std::vector{Choice::Freeze});
+}
+
+// K08 and K11: Count cuts at D-1 = 6,999 (C04), so Main 3,500 - 2,000 - 999 = 501.
+void expect_deadline_fence(std::int64_t second_start) {
+    Fixture f;
+    f.add("S2", second_start, 500);
+    f.config.hard_end_utc_ms = t0 + 7'000;
+    const auto input = f.input();
+    const auto p = preview_of(input);
+    ASSERT_NE(closure_of(p), nullptr);
+    expect_rows(closure_of(p)->selected, {s_row});
+    expect_merged(closure_of(p)->merged, {window(2'000, 6'000)});
+    ASSERT_TRUE(p.preview.count_elapsed);
+    const auto &count = *p.preview.count_elapsed;
+    EXPECT_EQ(count.timer.lifecycle, TimerLifecycle::Finished);
+    EXPECT_EQ(count.timer.main_remaining_ms, 501);
+    ASSERT_EQ(count.transitions.size(), 2U);
+    EXPECT_EQ(count.transitions[0].transition, TimerTransition::HardEndReached);
+    EXPECT_EQ(count.transitions[1].transition, TimerTransition::Finished);
+    EXPECT_EQ(count.transitions[0].utc, at(7'000));
+    expect_legacy(p.preview, legacy_of(input.original));
+}
+
+TEST(DowntimeRecoveryKeyed, K08FenceOnlyStartsBeforeReachedDeadline) {
+    expect_deadline_fence(7'200);
+}
+
+TEST(DowntimeRecoveryKeyed, K09NoScheduleCountAndFreeze) {
+    Fixture f;
+    f.schedules.clear();
+    f.delivered.clear();
+    f.timer = main_at(9'000);
+    f.restart = 4'000;
+    f.policy = Policy::Review;
+    const auto p = preview_of(f.input());
+    ASSERT_NE(closure_of(p), nullptr);
+    expect_rows(closure_of(p)->retained, {});
+    expect_rows(closure_of(p)->selected, {});
+    expect_merged(closure_of(p)->merged, {});
+    ASSERT_TRUE(p.preview.count_elapsed);
+    expect_timer(p.preview.count_elapsed->timer, main_at(5'000));
+    expect_timer(p.preview.freeze.timer, main_at(9'000));
+    EXPECT_TRUE(p.preview.review_hold);
+    EXPECT_EQ(p.admitted_choices, (std::vector{Choice::Freeze, Choice::CountElapsed}));
+}
+
+// Preview refusal sweep: each input fault alone on a baseline shown valid, every policy.
+TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
+    for (const auto policy : policies) {
+        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        Fixture base;
+        base.policy = policy;
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
+            preview_keyed_downtime_recovery(base.input())));
+        for (const auto &fault : input_faults()) {
+            SCOPED_TRACE(fault.name);
+            Fixture f;
+            f.policy = policy;
+            auto input = f.input();
+            fault.fault(f, input);
+            refuses_preview(input, fault.want);
+        }
+    }
+    // Control for the 8 MiB case: 2,000 such rows fit the combined input budget.
+    Fixture fits;
+    for (std::int64_t i = 1; i <= 2'000; ++i)
+        fits.retained.push_back({std::string(recovery_max_reference_bytes, 'q'), key(-i * day),
+                                 window(-i * day, -i * day + 1'000), nullopt});
+    fits.delivery.retained_delivery_keys = 2'000;
+    EXPECT_NE(closure_of(preview_of(fits.input())), nullptr);
+}
+
+// Order where header l.177-178 states it: InputLimit, then InvalidInput, then UnknownVersion.
+TEST(DowntimeRecoveryKeyed, K10PreviewRefusalOrder) {
+    Fixture f;
+    auto limit = f.input();
+    limit.original.basis.timer_lineage = long_ref;
+    limit.original.basis.checkpoint_ref.clear();
+    refuses_preview(limit, Want::InputLimit);
+    auto invalid = f.input();
+    invalid.original.basis.checkpoint_ref.clear();
+    invalid.version = 2;
+    refuses_preview(invalid, Want::InvalidInput);
+}
+
+TEST(DowntimeRecoveryKeyed, K11KeyStartingExactlyAtDeadlineIsDropped) {
+    expect_deadline_fence(7'000);
+}
+
+TEST(DowntimeRecoveryKeyed, K12KeyedRefuses129SchedulesLegacyAccepts) {
+    Fixture f;
+    for (int i = 0; i < 128; ++i)
+        f.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+    const auto input = f.input();
+    refuses_preview(input, Want::InputLimit);
+    Fixture k01;
+    expect_legacy(legacy_of(input.original), legacy_of(k01.input().original));
+}
+
+// K13 and K15 share schedule T (23:59:59 daily, 3,000 ms) with T's 2025-12-31 key delivered.
+Fixture with_t(std::vector<RecoveryRetainedPause> retained, std::size_t keys) {
+    Fixture f;
+    f.add("T", 86'399'000, 3'000, {key(-1'000)});
+    f.retained = std::move(retained);
+    f.pause = {.reasons = {PauseReason::Schedule}};
+    f.delivery.retained_delivery_keys = keys;
+    return f;
+}
+void expect_retained_projection(const RecoveryKeyedPreview &p,
+                                const std::vector<RecoveryKeyedRow> &retained) {
+    ASSERT_NE(closure_of(p), nullptr);
+    expect_rows(closure_of(p)->retained, retained);
+    expect_rows(closure_of(p)->selected, {s_row});
+    expect_merged(closure_of(p)->merged, {window(-1'000, 6'000)});
+    ASSERT_TRUE(p.preview.count_elapsed);
+    expect_timer(p.preview.count_elapsed->timer, main_at(1'000));
+    EXPECT_EQ(p.count_schedule_trace, (std::vector<RecoveryScheduleTraceEntry>{
+                                          {at(6'000), RecoveryScheduleMembership::Left}}));
+    expect_timer(p.preview.freeze.timer, main_at(3'500));
+    expect_pause(p.preview.freeze.pause, {});
+}
+
+TEST(DowntimeRecoveryKeyed, K13RetainedRowsEchoedWithStops) {
+    const RecoveryRetainedPause a{"T", key(-1'000), window(-1'000, 2'000), nullopt};
+    const RecoveryRetainedPause b{"U", key(-60'000), window(-60'000, 60'000), at(-60'000)};
+    auto f = with_t({a, b}, 2);
+    expect_retained_projection(preview_of(f.input()),
+                               {row("U", key(-60'000), -60'000, 60'000, at(-60'000)),
+                                row("T", key(-1'000), -1'000, 2'000)});
+    auto control = with_t({a, b}, 1);
+    refuses_preview(control.input(), Want::InvalidInput);
+}
+
+// Oracle row: DeliveryContext. Header l.70-76 maps every legacy schedule fact.
+TEST(DowntimeRecoveryKeyed, K14LegacyScheduleFactMapsForEveryValue) {
+    for (const auto &[legacy, reason] :
+         {std::pair{RecoveryScheduleUnavailable::DeliveryContext, Keyed::DeliveryCoverage},
+          std::pair{RecoveryScheduleUnavailable::Coverage, Keyed::Coverage},
+          std::pair{RecoveryScheduleUnavailable::Source, Keyed::Source},
+          std::pair{RecoveryScheduleUnavailable::ReconstructionLimit,
+                    Keyed::ReconstructionLimit}}) {
+        SCOPED_TRACE(testing::Message() << "legacy fact " << static_cast<int>(legacy));
+        Fixture f;
+        f.legacy_unavailable = legacy;
+        const auto input = f.input();
+        const auto p = preview_of(input);
+        expect_unavailable(p, reason);
+        EXPECT_EQ(p.preview.schedule_unavailable, legacy);
+        EXPECT_FALSE(p.preview.count_elapsed);
+        expect_timer(p.preview.freeze.timer, main_at(3'500));
+        expect_pause(p.preview.freeze.pause, {});
+        ASSERT_TRUE(p.preview.review_hold);
+        EXPECT_EQ(p.preview.review_hold->pause.reasons, PauseReasons{PauseReason::RecoveryReview});
+        EXPECT_EQ(p.admitted_choices, std::vector{Choice::Freeze});
+        expect_legacy(p.preview, legacy_of(input.original));
+    }
+}
+
+TEST(DowntimeRecoveryKeyed, K15RetainedTieBreakOrder) {
+    const RecoveryRetainedPause x{"T", key(-1'000), window(-1'000, 2'000), nullopt};
+    const RecoveryRetainedPause y{"R", key(-1'000), window(-1'000, 1'000), nullopt};
+    const RecoveryRetainedPause z{"R", key(-30'000), window(-1'000, 500), nullopt};
+    auto f = with_t({x, y, z}, 3);
+    expect_retained_projection(preview_of(f.input()), {row("R", key(-30'000), -1'000, 500),
+                                                       row("R", key(-1'000), -1'000, 1'000),
+                                                       row("T", key(-1'000), -1'000, 2'000)});
+}
+
+// r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
+// 2,000. The fence range is not shortened, and Count applies no later Schedule edge (l.161).
+TEST(DowntimeRecoveryKeyed, K16NaturalFinishDoesNotShortenFence) {
+    Fixture f;
+    f.timer = main_at(1'000);
+    f.config.end_mode = TimerEndMode::Immediate;
+    const auto p = preview_of(f.input());
+    ASSERT_NE(closure_of(p), nullptr);
+    expect_rows(closure_of(p)->selected, {s_row});
+    ASSERT_TRUE(p.preview.count_elapsed);
+    EXPECT_EQ(p.preview.count_elapsed->timer.lifecycle, TimerLifecycle::Finished);
+    EXPECT_TRUE(p.count_schedule_trace.empty());
+}
+} // namespace
