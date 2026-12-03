@@ -263,9 +263,12 @@ subdirectory per session.
     yes").** After reading back the author's merge, the coordinator cleans only
     an exact build tree that it has verified to belong to that author session,
     in a worktree that must stay under "What stays" below. It keeps the build
-    while any session or pending stage needs it, also under another task. It
-    applies the same record, dry-run, command, permission and refusal checks as
-    for a review build. For an author build, the author's verified assignment
+    while any session or pending stage needs it, also under another task.
+    Apply every build-clean safeguard above, including the record and
+    regeneration rules, the dry run, the build tool's clean command for one
+    exact tree per command with no glob or force option, the keep rules for
+    protected material and security-blocked tasks, and the permission and
+    refusal rules. For an author build, the author's verified assignment
     and the merge read-back establish ownership and timing.
   - Run each clean command through the same permission check. If it is refused,
     leave the tree in place, stop and follow "Refused steps" in
