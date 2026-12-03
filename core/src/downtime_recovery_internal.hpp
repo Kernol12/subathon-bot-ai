@@ -8,6 +8,7 @@
 #include <subathon/core/downtime_recovery_keyed.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -113,6 +114,10 @@ void merge_windows(Windows &windows);
 [[nodiscard]] DowntimeRecoveryPreview
 make_preview(const DowntimeRecoveryInput &input, const Reconstruction &reconstruction,
              std::vector<RecoveryScheduleTraceEntry> *trace = nullptr);
+
+// The legacy preview in the base step order: deadline, Freeze, then the reconstruction.
+// Used by the legacy entry points.
+[[nodiscard]] DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input);
 
 // The legacy wait observation on a validated snapshot.
 [[nodiscard]] std::variant<RecoveryReviewWait, RecoveryWaitRefusal>

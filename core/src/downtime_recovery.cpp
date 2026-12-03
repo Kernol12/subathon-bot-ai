@@ -560,13 +560,12 @@ RecoveryTimerProposal count_elapsed(const DowntimeRecoveryInput &input, const Wi
     return result;
 }
 
-} // namespace
-
-DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input,
-                                     const Reconstruction &reconstructed,
-                                     std::vector<RecoveryScheduleTraceEntry> *trace) {
-    const auto deadline = deadline_status(input.config, input.restart);
-    auto freeze = observe_hard_end(input.timer, input.pause, input.config, input.restart, deadline);
+// The preview after its deadline status and Freeze observation, shared by both
+// make_preview overloads.
+DowntimeRecoveryPreview finish_preview(const DowntimeRecoveryInput &input, Deadline deadline,
+                                       RecoveryTimerProposal freeze,
+                                       const Reconstruction &reconstructed,
+                                       std::vector<RecoveryScheduleTraceEntry> *trace) {
     const auto *gap = std::get_if<RecoveryGapUnavailable>(&input.gap);
     DowntimeRecoveryPreview result{input.basis,
                                    input.policy,
@@ -593,6 +592,23 @@ DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input,
         result.review_hold->pause = set_pause_reason(result.freeze.pause, review, true);
     }
     return result;
+}
+
+} // namespace
+
+DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input,
+                                     const Reconstruction &reconstructed,
+                                     std::vector<RecoveryScheduleTraceEntry> *trace) {
+    const auto deadline = deadline_status(input.config, input.restart);
+    auto freeze = observe_hard_end(input.timer, input.pause, input.config, input.restart, deadline);
+    return finish_preview(input, deadline, std::move(freeze), reconstructed, trace);
+}
+
+DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input) {
+    const auto deadline = deadline_status(input.config, input.restart);
+    auto freeze = observe_hard_end(input.timer, input.pause, input.config, input.restart, deadline);
+    const auto reconstructed = reconstruct_schedule(input);
+    return finish_preview(input, deadline, std::move(freeze), reconstructed, nullptr);
 }
 
 namespace {
@@ -742,7 +758,7 @@ preview_downtime_recovery(const DowntimeRecoveryInput &input) {
         if (input.pause.reasons.contains(PauseReason::RecoveryReview)) {
             return RecoveryPreviewRefusal::ReviewAlreadyPending;
         }
-        return make_preview(input, reconstruct_schedule(input));
+        return make_preview(input);
     } catch (const InputLimit &) {
         return RecoveryPreviewRefusal::InputLimit;
     } catch (const std::invalid_argument &) {
@@ -790,7 +806,7 @@ resolve_recovery_review(const DowntimeRecoveryInput &input, const RecoveryReview
         if (!snapshot.pause.reasons.contains(PauseReason::RecoveryReview)) {
             return Refusal::NoReviewPending;
         }
-        auto preview = make_preview(input, reconstruct_schedule(input));
+        auto preview = make_preview(input);
         const auto admitted = admitted_choices(preview);
         return resolve_with_preview(input, snapshot, command, authorization, std::move(preview),
                                     admitted);

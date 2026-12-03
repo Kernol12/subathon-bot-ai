@@ -45,14 +45,19 @@ void advance_signal(PauseState &state, std::optional<std::int64_t> &pending, Pau
         pending = accumulated + elapsed;
     }
 }
-// Stream lane delays: offline delay and the optional Unknown timeout with their pending.
-void validate_stream_delays(const PauseState &state, const PauseConfig &config) {
-    validate_delay(config.stream_offline_delay_ms, state.stream_offline_pending_ms);
+// The optional Unknown timeout with its pending value.
+void validate_unknown_timeout(const PauseState &state, const PauseConfig &config) {
     if (config.stream_unknown_timeout_ms) {
         validate_delay(*config.stream_unknown_timeout_ms, state.stream_unknown_pending_ms);
     } else if (state.stream_unknown_pending_ms) {
         throw std::invalid_argument("Pending unknown timeout requires an enabled timeout");
     }
+}
+
+// Stream lane delays: the offline delay, then the optional Unknown timeout.
+void validate_stream_delays(const PauseState &state, const PauseConfig &config) {
+    validate_delay(config.stream_offline_delay_ms, state.stream_offline_pending_ms);
+    validate_unknown_timeout(state, config);
 }
 
 void validate_elapsed(std::int64_t elapsed) {
@@ -120,9 +125,12 @@ PauseState set_pause_reason(const PauseState &state, PauseReason reason, bool ac
 
 PauseState observe_pause_signals(const PauseState &state, const PauseConfig &config,
                                  const PauseObservation &observation) {
+    // The base order, which decides the diagnostic when several inputs are invalid
+    // (V1133I-1): offline delay, client delay, Unknown timeout, then elapsed.
     validate_state(state);
-    validate_stream_delays(state, config);
+    validate_delay(config.stream_offline_delay_ms, state.stream_offline_pending_ms);
     validate_delay(config.client_disconnect_delay_ms, state.client_disconnect_pending_ms);
+    validate_unknown_timeout(state, config);
     validate_elapsed(observation.elapsed_ms);
 
     auto proposal = state;
