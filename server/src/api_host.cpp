@@ -1704,6 +1704,22 @@ Result<Admitted> Ingress::try_submit(const PeerLease &p, std::span<const std::by
     }
     auto *o = peer->ordered.get(); // written only on this IO owner, by mark_ordered
     bool latched = false;
+    // The record and its input copy are allocated before the section (R1020I-1): the
+    // section is a fence section on an ordered peer and allocates nothing (§1.6). A failed
+    // allocation is a resource_limit refusal in its usual place in the order, so on an
+    // ordered peer it latches missed like any other (§1.3). Unused objects are freed
+    // after the section, when `r` leaves scope.
+    std::shared_ptr<Record> r;
+    bool allocation_failed = false;
+    if (!refusal && correlation.size() <= 256 && bytes.size() <= e.options.limits.envelope_bytes) {
+        try {
+            r = std::make_shared<Record>();
+            r->input = std::make_unique<std::byte[]>(bytes.size());
+            std::copy(bytes.begin(), bytes.end(), r->input.get());
+        } catch (...) {
+            allocation_failed = true;
+        }
+    }
     if (!refusal) {
         std::lock_guard lock(e.mutex);
         const auto &l = e.options.limits;
@@ -1719,10 +1735,10 @@ Result<Admitted> Ingress::try_submit(const PeerLease &p, std::span<const std::by
         else if (correlation.size() > 256 || bytes.size() > l.envelope_bytes ||
                  bytes.size() > l.input_capacity - e.snapshot.input.capacity ||
                  e.snapshot.input.copies >= l.input_slots ||
-                 e.snapshot.associations >= l.associations || peer->associations >= l.per_peer)
+                 e.snapshot.associations >= l.associations || peer->associations >= l.per_peer ||
+                 allocation_failed || !r)
             refusal = Failure::resource_limit;
         else {
-            auto r = std::make_shared<Record>();
             r->id = ++e.next_id;
             r->deadline = *until;
             r->peer = peer;
@@ -1730,14 +1746,7 @@ Result<Admitted> Ingress::try_submit(const PeerLease &p, std::span<const std::by
             r->correlation_size = correlation.size();
             std::copy(correlation.begin(), correlation.end(), r->correlation.begin());
             Engine::charge(e.snapshot.input, bytes.size());
-            try {
-                r->input_charge = r->input_size = bytes.size();
-                r->input = std::make_unique<std::byte[]>(bytes.size());
-                std::copy(bytes.begin(), bytes.end(), r->input.get());
-            } catch (...) {
-                Engine::release(e.snapshot.input, bytes.size());
-                return Failure::resource_limit;
-            }
+            r->input_charge = r->input_size = bytes.size();
             auto it = std::find(e.records.begin(), e.records.end(), nullptr);
             *it = std::move(r);
             ++e.snapshot.associations;
