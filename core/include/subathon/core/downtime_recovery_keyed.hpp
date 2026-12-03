@@ -28,6 +28,13 @@ inline constexpr std::size_t recovery_keyed_max_output_bytes = 16'777'216;
 // Typed reasons for a keyed closure that cannot be proved. Coverage, MissingUtc and
 // ReconstructionLimit are derived by core. MultiEpoch, Source, DeliveryCoverage and
 // UnresolvedFrontier are #720 facts that only the caller can establish.
+// The first applicable reason wins: MissingUtc (either observation has no UTC), then
+// the declared #720 reason, then the original legacy schedule fact (Coverage, Source
+// and ReconstructionLimit keep their name; DeliveryContext becomes DeliveryCoverage),
+// then core zone Coverage, then ReconstructionLimit. The preview's legacy
+// schedule_unavailable is mapped back: Coverage, MultiEpoch and MissingUtc to Coverage;
+// DeliveryCoverage and UnresolvedFrontier to DeliveryContext; Source and
+// ReconstructionLimit to themselves.
 enum class RecoveryKeyedUnavailable {
     Coverage,
     MultiEpoch,
@@ -73,8 +80,13 @@ struct RecoveryKeyedRow {
     std::optional<RecoveryUtcInstant> stopped_at;
 };
 
-// Complete keyed closure. Both row lists are ordered by original UTC start, schedule
-// ref bytes, nominal local start, then First before Second. Selected rows are new keys
+// Complete keyed closure. `retained` echoes every input RecoveryRetainedPause 1:1 with
+// its stopped_at, including a row whose stop has emptied its effective window (advisor
+// 1133.2; r3 l.135-143: "retained effective windows/stops", "the complete keyed
+// closure", "full original #181 input/facts", "Retained rows/stops are tagged
+// separately"). Selected rows are ordered by original UTC start, schedule ref bytes,
+// nominal local start, then First before Second (r3 l.142-143); retained rows use the
+// same order (ASSUMPTION: r3 orders only new rows). Selected rows are new keys
 // whose start lies in (checkpoint, restart], and strictly before the hard end D when
 // the deadline is Reached at restart (r3 l.159); a key starting exactly at D is
 // dropped. Merged windows are the timer projection of the retained effective windows
@@ -110,9 +122,9 @@ struct RecoveryScheduleTraceEntry {
 // closure, Freeze keeps the original countdown and pause (Schedule uncertain) subject
 // to the independent hard end, CountElapsed is absent, schedule_unavailable carries
 // the mapped legacy reason, and configured Count or Review takes the Review hold.
+// The basis is held once, in preview.basis.
 struct RecoveryKeyedPreview {
     std::uint32_t version{recovery_keyed_version_v1};
-    RecoveryBasis basis;
     std::string delivery_basis_ref;
     std::string epoch_ref;
     DowntimeRecoveryPreview preview;
@@ -123,6 +135,9 @@ struct RecoveryKeyedPreview {
     std::vector<RecoveryOfflineChoice> admitted_choices;
 };
 
+// Refusal order in every keyed call: InputLimit, InvalidInput, UnknownVersion, then
+// (resolve) access, then record and binding checks in the legacy order. Bounds and
+// legacy-input validation do not depend on the version; every order here fails closed.
 enum class RecoveryKeyedPreviewRefusal {
     InputLimit,
     InvalidInput,
@@ -135,10 +150,12 @@ enum class RecoveryKeyedPreviewRefusal {
 // legacy ones plus recovery_keyed_max_schedules (r3 l.146) and refuse with InputLimit
 // before any selection, even where the legacy preview accepts the same input.
 // Exceeding the delivery-key or output-byte ceiling is not a refusal: it yields
-// ReconstructionLimit. Output bytes charge each echoed basis and delivery
-// reference, each row's schedule_ref bytes plus 26 (plus 8 when stopped), 16 per
-// merged window and progression slice, 10 per lifecycle transition and 9 per trace
-// entry, checked before copying. Fixed-width scalars are not charged.
+// ReconstructionLimit. Output bytes charge, once each: the bytes of every reference
+// the preview holds (the four preview.basis refs, delivery_basis_ref and epoch_ref),
+// each row's schedule_ref bytes plus 26 (plus 8 when stopped), 16 per merged window and
+// progression slice, 10 per lifecycle transition, 9 per trace entry, and 1 per pause
+// reason in each proposal and per admitted choice. Checked before copying. Other
+// fixed-width scalars are not charged.
 [[nodiscard]] std::variant<RecoveryKeyedPreview, RecoveryKeyedPreviewRefusal>
 preview_keyed_downtime_recovery(const RecoveryKeyedInput &input);
 
@@ -155,11 +172,19 @@ struct RecoveryKeyedRecord {
     RecoveryKeyedPreview preview;
 };
 
-enum class RecoveryKeyedReplayRefusal { InputLimit, InvalidInput, UnknownVersion, RecordMismatch };
+enum class RecoveryKeyedReplayRefusal {
+    InputLimit,
+    InvalidInput,
+    UnknownVersion,
+    ReviewAlreadyPending,
+    RecordMismatch
+};
 
 // Reload validation. Recompute the v1 preview from the original input and require
 // equality with the record in every ordered field and explicit tag, including on
 // unavailability. Returns the replayed preview; any difference is RecordMismatch.
+// An original input already in RecoveryReview cannot be recomputed and is
+// ReviewAlreadyPending, as in the preview.
 [[nodiscard]] std::variant<RecoveryKeyedPreview, RecoveryKeyedReplayRefusal>
 replay_keyed_downtime_recovery(const RecoveryKeyedInput &input, const RecoveryKeyedRecord &record);
 
@@ -173,12 +198,13 @@ enum class RecoveryKeyedWaitRefusal {
     InputLimit,
     InvalidInput,
     UnknownVersion,
+    ReviewAlreadyPending,
     RecordMismatch,
     NoReviewPending
 };
 
-// Replay first, then the legacy wait observation on the snapshot. Waiting debits
-// nothing and elects no keys.
+// Replay first, then the legacy wait observation on the snapshot. A snapshot record
+// other than record.ref is RecordMismatch. Waiting debits nothing and elects no keys.
 [[nodiscard]] std::variant<RecoveryReviewWait, RecoveryKeyedWaitRefusal>
 observe_keyed_recovery_review_wait(const RecoveryKeyedInput &input,
                                    const RecoveryKeyedRecord &record,
@@ -221,10 +247,11 @@ struct RecoveryKeyedReviewResolution {
 
 // Resolve against the record's admitted v1 result only. The choice must be in
 // admitted_choices; resolution elects no new keys or coverage. Denied or unknown
-// access refuses before any record comparison is disclosed. Otherwise the legacy
-// binding, deadline and correction rules apply unchanged, with the record reference
-// echoed by both the command and the authorization. No refusal applies a partial
-// selection or correction.
+// access refuses before any record comparison is disclosed. A replay difference or a
+// snapshot record other than record.ref is RecordMismatch. A command expected_record or
+// authorization record other than record.ref is StaleReview, as is an original input
+// already in RecoveryReview (legacy rule). Otherwise the legacy binding, deadline and
+// correction rules apply unchanged. No refusal applies a partial selection or correction.
 [[nodiscard]] std::variant<RecoveryKeyedReviewResolution, RecoveryKeyedReviewRefusal,
                            RecoveryCorrectionRefusal>
 resolve_keyed_recovery_review(const RecoveryKeyedInput &input, const RecoveryKeyedRecord &record,
