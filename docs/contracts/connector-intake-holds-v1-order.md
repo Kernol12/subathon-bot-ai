@@ -1,8 +1,9 @@
 # Connector intake review holds — check order (revision 1)
 
-Part of [connector-intake-holds-v1.md](connector-intake-holds-v1.md); both files are one contract revision (advisor 882.4).
-This file holds only the precedence lists. Every rule they order is stated once in the main file and cited here by its
-H-number. Each list runs top to bottom; the first refusal ends the input with no write.
+Part of [connector-intake-holds-v1.md](connector-intake-holds-v1.md); both files are one contract revision (advisor
+882.4); 882.7 supersedes the 882.3 order for list A. This file holds only the precedence lists. Every rule they order is
+stated once in the main file and cited here by its H-number. Each list runs top to bottom; the first refusal ends the
+input with no write.
 
 ## Placement of H6
 
@@ -30,12 +31,12 @@ history slots enter `run_item_units` directly, `connector_intake_history.cpp:593
    the bound-key branch (`:981`). An `AmountOverflow` passes the same authority and head/fence checks first, then scope
    (`wrong_scope`). History slots pass their fence and lane checks inside `receipt_unit`.
 2. H6 probes, before any classification, so a replay survives whatever its amount spelling:
-   a. A reason-1 row at the key: the same overflow identity with equal compared values → `exact_replay`; anything else
-      (another identity, a differing value, a non-overflowing `Item`) → `conflict`.
+   a. A reason-1 row at the key: the same overflow identity with equal compared values → `exact_replay`, writing nothing
+      new; anything else (another identity, a differing value, a non-overflowing `Item`) → `conflict`, no write.
    b. An intake entry at the key: an `Item`, overflowing or not, leaves list A for `receipt_unit`'s retained-entry
       comparison (`connector_intake_live.cpp:430–445`, every retained field byte for byte): equal → its replay with the
-      original outcome and retained attempt (P9, O15c); otherwise `conflict`, no attempt (P10). An `AmountOverflow` →
-      `conflict`.
+      original outcome and retained attempt, writing nothing new (P9, P13, O15c); otherwise `conflict`, no attempt or
+      other write (P10). An `AmountOverflow` → `conflict`, no write. No owned key opens a new write path.
    c. The identity is held for overflow under another key: an `Item` (overflowing or not) or an `AmountOverflow` →
       `conflict`, no receipt, credit or hold change.
    d. Otherwise continue.

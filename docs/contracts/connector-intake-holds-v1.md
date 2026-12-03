@@ -70,8 +70,8 @@ receipt IDs", `SharedPayment…` l.136). Only a *created* receipt is checked; re
 same-receipt retry/conflict behavior applies").
 
 **H3 — registry and atomic hold.** `subathon_intake_payment_keys` holds one row per key: the first support intake carrying it after the step,
-a created receipt or an overflow hold (882.1 Q2). Support is told from confirmation by `kind` at write time, never by reading
-`subathon_receipts` (no kind there).
+a created receipt or an overflow hold (882.1 Q2). Support is told from confirmation by `kind` at write time, never from `subathon_receipts`
+(no kind there).
 
 - A created support receipt with a reference probes the registry by primary key (≤1 row): no row → insert the key row naming it; a row →
   insert the reason-0 hold row, registry unchanged. Probe, insert and receipt commit in one writer transaction; on a hold, `review = pending`
@@ -207,10 +207,9 @@ CREATE TABLE subathon_intake_payment_keys(
 - Reason-0 rows carry no payment columns; their key is in the registry and on the receipt. A hold-side registry row may name only a reason-1
   hold; the writer enforces this (SQL cannot, across tables).
 - Every read names its index (`INDEXED BY`) with `LIMIT`. At most 1 row each: registry probe; overflow identity probe
-  (`subathon_intake_hold_identity`); receipt identity probe (receipts' unique identity index); reason-0 lookup by `receipt_id`
-  (`UNIQUE(receipt_id)`); H6 and H9 key probes of `subathon_intake_entries` and `subathon_intake_holds` (primary keys). A budget count reads
-  at most 257 rows per stream and 1025 per installation (`subathon_intake_hold_budget`, as `sqlite_connector_intake.cpp:89–103`). No receipts
-  index.
+  (`subathon_intake_hold_identity`); receipt identity probe (receipts' unique index); reason-0 lookup by `receipt_id` (`UNIQUE(receipt_id)`);
+  H6 and H9 key probes of `subathon_intake_entries` and `subathon_intake_holds` (primary keys). A budget count reads at most 257 rows per
+  stream and 1025 per installation (`subathon_intake_hold_budget`, as `sqlite_connector_intake.cpp:89–103`). No receipts index.
 - Row preservation: the step only adds objects; existing rows, objects and shipped statements stay byte-identical; no `INSERT` or `UPDATE`
   runs (H10). Upgrade examples: U1 (a store with support receipts sharing a reference upgrades with zero rows in both tables), U2 (§6), U3
   (every §5 reader passes its upgrade control at the new head).
@@ -273,6 +272,7 @@ l.46). Results are intake statuses unless named attempts.
 | P10 | P9's A at kA | an `Item` at kA differing from A's retained input | `conflict`; no attempt, receipt, hold or registry change | order list A.2b |
 | P11 | O1 (G under key K) | history-page `Item` with G's identity, amount `4.2`, at free key J | `conflict`; no receipt, credit or hold change | H6, order list A.2c |
 | P12 | O1 (G under key K) | fresh `recovery::admit` of G's identity, amount `4.2`, at free key J | `conflict`; no receipt, entry, credit or hold change | H6, order list B.3 |
+| P13 | pre-upgrade receipt M at kM from an `Item` whose amount is a malformed 600-byte token (`1.2.3` + 595 zeros) | the same `Item` at kM after the upgrade, byte-identical | M's original outcome (`exact_replay`, retained attempt), not `invalid_input`; no new attempt, hold, registry row or other write | order list A.2b, 882.7 |
 | O1 | empty | `AmountOverflow` G, 600-byte token (`1` + 599 zeros), ref (ns,"tx-9") | `held`, hold r overflow; length 600, head = bytes 1–512, SHA-256 of all 600; registry → G; no receipt; credit 0 | l.150, H5 |
 | O2 | empty | `Item`, 300-digit amount `1` + 299 zeros | held; head = whole token | exact-decimal-v1 l.61–63 |
 | O3 | empty | `Item`, amount `1e257` | held | exact-decimal-v1 l.61–63 |
