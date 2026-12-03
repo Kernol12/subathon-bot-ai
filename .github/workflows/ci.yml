@@ -1499,6 +1499,7 @@ jobs:
             -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0 \
             -DSUBATHON_BUILD_API_023_HOST_CONSUMER_TESTS=ON \
             -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
+            -DSUBATHON_BUILD_API_040_STAGE1=ON \
             -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --parallel 2
       - name: Verify the shared SDK seal is unchanged after the host baseline build
@@ -1535,6 +1536,17 @@ jobs:
           run_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-023 Host fatal consumer acceptance
         run: ctest --preset api-host-native-debug -L '^api-023-host-consumer$' --no-tests=error --output-on-failure
+      - name: Run required-success API-040 ordered-peer acceptance
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-040$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 121 || { echo "Expected exactly 121 API-040 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
           python3 - <<'PYTHON'
