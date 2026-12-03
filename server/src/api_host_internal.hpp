@@ -97,6 +97,10 @@ class AuthEngine {
     virtual bool peer_live(const PeerRef &) const noexcept = 0;
     virtual std::optional<std::thread::id> peer_owner(const PeerRef &) const noexcept = 0;
     virtual void release_association_locked(const PeerRef &) noexcept = 0;
+    // C:78: AuthLimits::control_bytes per live request or stage record, charged to
+    // Inspection::control_charge and released with the record's slot.
+    virtual void charge_control_locked(std::uint64_t) noexcept = 0;
+    virtual void release_control_locked(std::uint64_t) noexcept = 0;
     // Posts one stage record for the peer: an owned copy of `payload` charged to the host
     // input pool and `reply_reserve` charged to the host response pool (C:77), entry deadline
     // `entry`, reply handoff deadline at most `reply_cap` (RC14), and the record's admission

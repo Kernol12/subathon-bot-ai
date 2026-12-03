@@ -42,15 +42,15 @@ struct Purpose {
 };
 struct Request;
 struct State;
-// The admitted job's retainable scheduling facade (C:422-431, 600.15). Readers are the
-// host's Qt owner, the peer's IO owner and the thread that borrowed the job; each keeps its
-// own nonregression observation.
+// The admitted job's scheduling facade control (C:422-431, 600.15). Readers are the host's
+// Qt owner and the peer's IO owner, fixed here before Q is admitted, and each facade's own
+// holding worker (AuthElapsed::Impl, 600.19); each reader keeps its own nonregression.
 struct ElapsedControl {
     std::weak_ptr<State> state;
     std::weak_ptr<Request> request;
-    std::thread::id qt, io, worker;
-    std::mutex mutex; // guards `last` only
-    std::array<std::optional<U64>, 3> last;
+    std::thread::id qt, io;
+    std::mutex mutex;                       // guards `last` only
+    std::array<std::optional<U64>, 2> last; // Qt owner, IO owner
 };
 // One original request Q (C:49-55). Every field is [host lock] unless marked.
 struct Request {

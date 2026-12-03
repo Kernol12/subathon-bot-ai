@@ -184,6 +184,9 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
             return std::nullopt;
         return peer->owner;
     }
+    // C:78: auth control bytes join the host's control charge (in addition to its own).
+    void charge_control_locked(U64 bytes) noexcept override { snapshot.control_charge += bytes; }
+    void release_control_locked(U64 bytes) noexcept override { snapshot.control_charge -= bytes; }
     void release_association_locked(const detail::PeerRef &p) noexcept override {
         if (const auto peer = auth_peer_of(p)) {
             --snapshot.associations;
@@ -1226,10 +1229,18 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
             if (!r->peer->live.load())
                 return Failure::disconnected;
             const auto size = reply.bytes.capacity();
+            // An auth stage's reply draws on its own reply reservation (C:211, R600I-1): the
+            // reservation's bytes and slot count as free for this reply and are released in
+            // this same section when the reply is charged. A refusal leaves it in place.
+            const U64 reserved = r->auth_reserve, reserved_slot = reserved ? 1 : 0;
             if (reply.bytes.size() > options.limits.response_bytes ||
-                size > options.limits.response_capacity - snapshot.response.capacity ||
-                snapshot.response.copies >= options.limits.response_slots)
+                size > options.limits.response_capacity - snapshot.response.capacity + reserved ||
+                snapshot.response.copies - reserved_slot >= options.limits.response_slots)
                 return Failure::resource_limit;
+            if (reserved) {
+                release(snapshot.response, reserved);
+                r->auth_reserve = 0;
+            }
             charge(snapshot.response, size);
             r->reply_charge = size;
             r->reply_charged = true;
@@ -1549,7 +1560,11 @@ struct Host::Impl {
                 return;
             }
             auto now = e.sample();
-            auto until = now ? Engine::deadline(*now, e.options.limits.handoff_ms) : std::nullopt;
+            // An auth reply uses the shorter of the host and auth handoff limits (C:83, R6).
+            const auto handoff =
+                r->auth ? std::min(e.options.limits.handoff_ms, e.options.auth.handoff_ms)
+                        : e.options.limits.handoff_ms;
+            auto until = now ? Engine::deadline(*now, handoff) : std::nullopt;
             if (until) // an auth reply never outlives its original's lease (C:458, RC14)
                 until = std::min(*until, r->reply_cap);
             if (!until) {
@@ -1614,9 +1629,14 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
                    al.stage_copy_bytes, al.control_bytes, al.control_total, al.password_bytes,
                    al.pipeline_ms, al.lease_ms, al.margin_ms, al.entry_ms, al.handoff_ms})
         valid = valid && n && n <= U64(PTRDIFF_MAX) / 2048;
+    // The wrapper inequality is R6's wording; given requests <= associations it is already
+    // implied by the check above (pending_batches >= associations), so it never refuses alone.
     valid = valid && al.requests <= l.associations &&
             std::min(al.requests, al.stage_records) + (l.associations - al.requests) <=
                 U64(e.options.writer_limits.pending_batches);
+    // C:78, R:268, C:137-138: (requests + stage_records) x control_bytes <= control_total,
+    // compared by division so nothing can overflow (each value is nonzero and capped above).
+    valid = valid && al.requests + al.stage_records <= al.control_total / al.control_bytes;
     if (!valid)
         return Failure::invalid_options;
     if (!impl_->timer.arm())

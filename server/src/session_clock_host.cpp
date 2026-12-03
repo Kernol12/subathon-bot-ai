@@ -83,15 +83,7 @@ HostClock::HostClock(api_host::Host &host, std::shared_ptr<CurrentSessionClock> 
 }
 HostClock::~HostClock() = default;
 std::shared_ptr<CurrentSessionClock> HostClock::bind(const SqliteWorkContext &context) {
-    auto state = impl_->state.lock();
-    if (!state || state->owner != std::this_thread::get_id() || !state->alive.load() ||
-        state->sampling)
-        return unavailable_clock();
-    try {
-        return session_clock::bind(state, detail::HostBindingAccess::body(*state, context));
-    } catch (...) {
-        return unavailable_clock();
-    }
+    return detail::bind_body(impl_->state.lock(), context); // one body, shared with API-013
 }
 std::shared_ptr<CurrentSessionClock>
 HostClock::bind_completion(const api_host::CommandHandle &command) {

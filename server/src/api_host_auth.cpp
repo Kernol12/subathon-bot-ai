@@ -137,10 +137,13 @@ bool release_request_locked(State &s, Engine &e, Request &q) {
     if (q.state == RequestState::live || q.released || q.live_stages || q.borrows || q.permit ||
         q.job)
         return false;
-    if (std::exchange(q.first_record, false))
+    if (std::exchange(q.first_record, false)) {
         --s.stage_records;
+        e.release_control_locked(s.limits.control_bytes); // R2: the unused first-stage record
+    }
     e.release_association_locked(q.peer);
     --s.requests;
+    e.release_control_locked(s.limits.control_bytes); // R3: the request record
     q.released = true;
     return true;
 }
@@ -229,11 +232,13 @@ struct Stage final : api_host::detail::AuthStage, std::enable_shared_from_this<S
     bool failed = false, stale = false;
     Envelope envelope = Envelope::absent;
     std::optional<OwnedReply> reply;
-    // [host lock] C:74 counts a stage record while queued, active and completing.
-    void resolve_locked() {
+    // [host lock] C:74 counts a stage record while queued, active and completing; its control
+    // bytes (C:78) leave with it (R1).
+    void resolve_locked(Engine &e) {
         if (std::exchange(resolved, true))
             return;
         --s->stage_records;
+        e.release_control_locked(s->limits.control_bytes);
         s->stage_copy_bytes -= copies;
         q->stage_open = false;
     }
@@ -300,10 +305,11 @@ AuthResult<std::uint64_t> post_stage(const std::shared_ptr<State> &s,
                                   s->limits.stage_bytes, &s->admission_fault))
             return AuthFailure::resource_limit;
         ++s->next_stage;
-        if (record)
+        if (record) {
             ++s->stage_records;
-        else
-            q->first_record = false;
+            e->charge_control_locked(s->limits.control_bytes); // E2: a later stage record
+        } else
+            q->first_record = false; // uses admission's first-stage record and its charge
         s->stage_copy_bytes += copies;
         q->stage_open = true;
         ++q->live_stages;
@@ -325,7 +331,7 @@ void Stage::enter(CommandHandle h) {
         if (!go) {
             // C:223-225 at actual entry: no lookup, body or unit; the record ends unfinished.
             end_locked(*q, AuthFailure::unavailable);
-            resolve_locked();
+            resolve_locked(*e);
             return;
         }
     }
@@ -337,7 +343,7 @@ void Stage::enter(CommandHandle h) {
         // C:243-248: refused writer admission has no body, completion or result; only this
         // unaccepted stage unwinds and Q stays as it was. No hidden retry.
         std::lock_guard lock(e->host_mutex());
-        resolve_locked();
+        resolve_locked(*e);
     }
 }
 void Stage::denied(Failure f) noexcept {
@@ -345,7 +351,7 @@ void Stage::denied(Failure f) noexcept {
     if (!e)
         return;
     std::lock_guard lock(e->host_mutex());
-    resolve_locked();
+    resolve_locked(*e);
     // A missed entry cutoff cancels only this stage (C:226, C:592); stop, disconnect,
     // elapsed failure and readiness end Q too.
     if (f != Failure::expired)
@@ -443,13 +449,13 @@ void Stage::complete(SqliteWorkResult w) {
             c.live = false;
             std::lock_guard lock(e->host_mutex());
             revoke_registration_locked(*s, q->purpose);
-            resolve_locked();
+            resolve_locked(*e);
             throw;
         }
         c.live = false;
     }
     std::lock_guard lock(e->host_mutex());
-    resolve_locked();
+    resolve_locked(*e);
 }
 
 std::optional<AuthFailure> Execution::guard() {
@@ -639,11 +645,13 @@ AuthResult<std::uint64_t> Completion::try_stage(StageKind k, std::span<const std
 // run under the host lock; everything they touch is prepared before the section.
 struct Admission final : api_host::detail::AuthAdmissionStep {
     State &s;
+    Engine &e;
     std::shared_ptr<Request> q;
     std::optional<AuthFailure> pre, refusal;
     std::size_t job_bytes = 1;
     unsigned char *job = nullptr;
-    Admission(State &state, std::shared_ptr<Request> request) : s(state), q(std::move(request)) {}
+    Admission(State &state, Engine &engine, std::shared_ptr<Request> request)
+        : s(state), e(engine), q(std::move(request)) {}
     bool check(bool stopping, bool storage_active, bool room) noexcept override {
         if (stopping)
             refusal = AuthFailure::stopping;
@@ -664,6 +672,9 @@ struct Admission final : api_host::detail::AuthAdmissionStep {
     void commit() noexcept override {
         ++s.requests;
         ++s.stage_records;
+        // E1 (C:78, R:242-243): the request record and its first-stage record, in this one
+        // locked commit; a refusal never reaches here (R:243 "Any refusal reserves nothing").
+        e.charge_control_locked(2 * s.limits.control_bytes);
         s.permit = true;
         ++s.permit_acquisitions;
         ++s.jobs;
@@ -774,7 +785,7 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
     auto q = std::make_shared<Request>(std::move(token.impl_->lease));
     q->peer = token.impl_->peer;
     q->purpose = purpose;
-    Admission step(*s, q);
+    Admission step(*s, *e, q);
     // The Qt-owned facts of the step, in R:237-243's order; the first refusal is applied in
     // the section after the ordered and live checks, so nothing is reserved before it.
     const auto &pin = handoff.provenance.pin;
@@ -796,14 +807,14 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
         const auto now = sample_qt(*s, *e);
         if (!edge)
             step.pre = AuthFailure::unavailable; // C:81: unknown budget
-        else if (!now)
-            step.pre = AuthFailure::elapsed_unavailable;
+        else if (!now || s->limits.margin_ms > never / 1000000)
+            step.pre = AuthFailure::elapsed_unavailable; // HC06: overflow refuses, checked first
         else if (*edge <= *now || *edge - *now <= s->limits.margin_ms * 1000000)
             step.pre = AuthFailure::expired; // C:128-129: <= margin refuses
         else {
             const auto lease = after(*now, s->limits.lease_ms);
             const auto pipeline = after(*now, s->limits.pipeline_ms);
-            if (!lease || !pipeline || s->limits.margin_ms > never / 1000000)
+            if (!lease || !pipeline)
                 step.pre = AuthFailure::elapsed_unavailable; // HC06: overflow refuses
             else {
                 // C:80-81: lease = min(admission + 12000, edge - margin); pipeline clipped.
@@ -922,8 +933,6 @@ AuthResult<AuthJob> AuthRequestHandle::job() {
         if (q.work_ended || !q.job)
             return AuthFailure::unavailable;
         ++q.borrows; // the permit and the job stay while any borrow lives (C:329-338)
-        if (q.elapsed)
-            q.elapsed->worker = std::this_thread::get_id();
     }
     job->state = s;
     job->request = impl_->request;
@@ -974,8 +983,15 @@ std::span<const std::byte> AuthJob::password() const {
     return {reinterpret_cast<const std::byte *>(impl_->request->job), impl_->request->job_length};
 }
 
+// One facade obtained from a job borrow. Its worker reader is the thread that obtained it
+// from the job it holds (600.19), fixed at construction; copies share it, so a copy read on
+// any other thread (not the Qt or the peer's IO owner) is foreign (C:423-428).
 struct AuthElapsed::Impl {
     std::shared_ptr<ElapsedControl> control;
+    const std::thread::id worker = std::this_thread::get_id();
+    std::mutex mutex; // guards worker_last only
+    std::optional<U64> worker_last;
+    explicit Impl(std::shared_ptr<ElapsedControl> c) : control(std::move(c)) {}
 };
 AuthElapsed::AuthElapsed(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
 AuthElapsed::AuthElapsed(const AuthElapsed &) = default;
@@ -992,7 +1008,7 @@ AuthResult<AuthElapsed> AuthJob::elapsed() const {
     const auto &q = *impl_->request;
     if (q.state != RequestState::live || !q.elapsed)
         return AuthFailure::elapsed_unavailable;
-    return AuthElapsed(std::make_shared<AuthElapsed::Impl>(AuthElapsed::Impl{q.elapsed}));
+    return AuthElapsed(std::make_shared<AuthElapsed::Impl>(q.elapsed));
 }
 // C:422-431: one checked observation of the host's one source for an owner reader (the Qt
 // owner, the peer's IO owner or the job's borrowing worker); a foreign reader observes no
@@ -1000,15 +1016,15 @@ AuthResult<AuthElapsed> AuthJob::elapsed() const {
 AuthResult<std::uint64_t> AuthElapsed::read() const {
     if (!impl_ || !impl_->control)
         return AuthFailure::elapsed_unavailable;
-    auto &c = *impl_->control;
+    auto &c = *impl_->control; // qt and io are fixed before Q is admitted
     const auto self = std::this_thread::get_id();
     std::size_t reader;
     if (self == c.qt)
         reader = 0;
     else if (self == c.io)
         reader = 1;
-    else if (self == c.worker)
-        reader = 2;
+    else if (self == impl_->worker)
+        reader = 2; // this facade's holding worker
     else
         return AuthFailure::elapsed_unavailable;
     const auto s = c.state.lock();
@@ -1027,9 +1043,11 @@ AuthResult<std::uint64_t> AuthElapsed::read() const {
     if (source) {
         const auto sample = source->sample();
         if (const auto *n = std::get_if<native_ws::ElapsedInstant>(&sample)) {
-            std::lock_guard lock(c.mutex);
-            if (!c.last[reader] || n->nanoseconds >= *c.last[reader]) {
-                c.last[reader] = n->nanoseconds;
+            // Per-reader nonregression; no order is claimed across readers (C:427-428).
+            std::lock_guard lock(reader == 2 ? impl_->mutex : c.mutex);
+            auto &last = reader == 2 ? impl_->worker_last : c.last[reader];
+            if (!last || n->nanoseconds >= *last) {
+                last = n->nanoseconds;
                 value = n->nanoseconds;
             }
         }
