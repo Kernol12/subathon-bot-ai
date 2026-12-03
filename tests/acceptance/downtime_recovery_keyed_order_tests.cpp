@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// CORE-009 T2c: refusal-order positions of keyed replay, wait and resolve (#1133; advisor
+// 1133.14-.18; R1133T2b-15, -16, V1133T2b-8). The stored record is oracle K01's literal
+// closure, trace and choices with the legacy preview (header l.159-160), never the keyed
+// preview under test (1133.7). Each row names its one or two faults.
+#include "downtime_recovery_keyed_fixture.hpp"
+
+namespace {
+using namespace keyed_fixture;
+
+RecoveryKeyedPreview k01_record(const RecoveryKeyedInput &in) {
+    return {recovery_keyed_version_v1,
+            "D",
+            "E",
+            legacy_of(in.original),
+            RecoveryKeyedClosure{{}, {row("S", key(2'000), 2'000, 6'000)}, {window(2'000, 6'000)}},
+            {{at(2'000), RecoveryScheduleMembership::Entered},
+             {at(6'000), RecoveryScheduleMembership::Left}},
+            {Choice::Freeze, Choice::CountElapsed}};
+}
+
+// A valid baseline bound to record "record": Review pending, decision observed at 9,000.
+struct Ctx {
+    Fixture f;
+    RecoveryKeyedInput input;
+    RecoveryKeyedRecord record;
+    RecoveryKeyedReviewSnapshot snapshot;
+    RecoveryKeyedReviewCommand command;
+    RecoveryKeyedReviewAccess access;
+};
+Ctx context(Policy policy, Choice choice) {
+    Ctx c{{}, {}, {}, {}, {}, RecoveryReviewAccessRefusal::Denied};
+    c.f.policy = policy;
+    c.input = c.f.input();
+    c.record = {{"record", recovery_keyed_version_v1}, k01_record(c.input)};
+    c.snapshot = {{"episode",
+                   "L",
+                   "F",
+                   {"rev", {c.record.preview.preview.freeze.timer, 0, nullopt, c.f.config}},
+                   {.reasons = {PauseReason::RecoveryReview}},
+                   {"o-decision", at(9'000)}},
+                  c.record.ref};
+    c.command = {{"op", "episode", "rev", "F", choice, nullopt, "reviewed"}, c.record.ref};
+    c.access = RecoveryKeyedReviewAuthorization{
+        {c.command.command, "rev", "o-decision", "actor", "perm", nullopt}, c.record.ref};
+    return c;
+}
+using Fault = std::function<void(Ctx &)>;
+
+// Replay and wait for every policy; resolve under Review (it needs the hold) for every
+// choice, with access as given.
+void in_every_call(const Fault &fault, Want want, bool replay = true, bool wait = true) {
+    for (const auto policy : policies) {
+        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        if (replay) {
+            auto c = context(policy, Choice::Freeze);
+            fault(c);
+            expect_refused<RecoveryKeyedReplayRefusal>(
+                replay_keyed_downtime_recovery(c.input, c.record), want);
+        }
+        if (wait) {
+            auto c = context(policy, Choice::Freeze);
+            fault(c);
+            expect_refused<RecoveryKeyedWaitRefusal>(
+                observe_keyed_recovery_review_wait(c.input, c.record, c.snapshot), want);
+        }
+    }
+    for (const auto choice : {Choice::Freeze, Choice::CountElapsed}) {
+        SCOPED_TRACE(testing::Message() << "resolve, choice " << static_cast<int>(choice));
+        auto c = context(Policy::Review, choice);
+        fault(c);
+        expect_refused<RecoveryKeyedReviewRefusal>(
+            resolve_keyed_recovery_review(c.input, c.record, c.snapshot, c.command, c.access),
+            want);
+    }
+}
+
+// R1133T2b-15 and V1133T2b-8: every caller-input bound and validation check comes before
+// the access refusal (header l.177-178), so Denied and Unknown callers get the caller-input
+// refusal. Stored-record checks stay behind access (l.289-290) and are not asserted here.
+// The authorization's own record ref exists only on the granted path, so it has no row.
+TEST(DowntimeRecoveryKeyedOrder, CallerInputRefusalsPrecedeRefusedAccess) {
+    std::vector<std::pair<std::string, std::pair<Fault, Want>>> cases;
+    for (const auto &input : input_faults())
+        if (input.want != Want::ReviewAlreadyPending) // StaleReview in resolve, after access
+            cases.push_back(
+                {input.name, {[fault = input.fault](Ctx &c) { fault(c.f, c.input); }, input.want}});
+    const std::vector<std::pair<std::string, std::pair<Fault, Want>>> refs{
+        {"snapshot episode over the reference limit",
+         {[](Ctx &c) { c.snapshot.review.episode_ref = long_ref; }, Want::InputLimit}},
+        {"snapshot record ref over the reference limit",
+         {[](Ctx &c) { c.snapshot.record.record_ref = long_ref; }, Want::InputLimit}},
+        {"empty snapshot episode",
+         {[](Ctx &c) { c.snapshot.review.episode_ref.clear(); }, Want::InvalidInput}},
+        {"snapshot record version 2 (V1133T2b-8)",
+         {[](Ctx &c) { c.snapshot.record.version = 2; }, Want::UnknownVersion}},
+        {"command operation over the reference limit",
+         {[](Ctx &c) { c.command.command.operation_ref = long_ref; }, Want::InputLimit}},
+        {"command record ref over the reference limit",
+         {[](Ctx &c) { c.command.expected_record.record_ref = long_ref; }, Want::InputLimit}},
+        {"empty command operation",
+         {[](Ctx &c) { c.command.command.operation_ref.clear(); }, Want::InvalidInput}},
+        {"command record version 2 (V1133T2b-8)",
+         {[](Ctx &c) { c.command.expected_record.version = 2; }, Want::UnknownVersion}}};
+    cases.insert(cases.end(), refs.begin(), refs.end());
+    for (const auto choice : {Choice::Freeze, Choice::CountElapsed})
+        for (const auto refusal :
+             {RecoveryReviewAccessRefusal::Denied, RecoveryReviewAccessRefusal::Unknown})
+            for (const auto &[name, fault_want] : cases) {
+                SCOPED_TRACE(testing::Message() << name << ", choice " << static_cast<int>(choice)
+                                                << ", access " << static_cast<int>(refusal));
+                auto c = context(Policy::Review, choice);
+                fault_want.first(c);
+                c.access = refusal;
+                expect_refused<RecoveryKeyedReviewRefusal>(
+                    resolve_keyed_recovery_review(c.input, c.record, c.snapshot, c.command,
+                                                  c.access),
+                    fault_want.second);
+            }
+}
+
+// R1133T2b-16: order positions of header l.177-180, in every call that has them.
+TEST(DowntimeRecoveryKeyedOrder, OrderPositionsInEveryCall) {
+    // (a) Caller InputLimit and InvalidInput before the caller UnknownVersion.
+    in_every_call(
+        [](Ctx &c) {
+            c.input.version = 2;
+            c.input.original.basis.timer_lineage = long_ref;
+        },
+        Want::InputLimit);
+    in_every_call(
+        [](Ctx &c) {
+            c.input.version = 2;
+            c.input.original.restart.observation_ref.clear();
+        },
+        Want::InvalidInput);
+    // (b) Caller inputs before the stored record (resolve under granted access).
+    in_every_call(
+        [](Ctx &c) {
+            c.input.original.restart.observation_ref.clear();
+            c.record.ref.record_ref = long_ref;
+        },
+        Want::InvalidInput);
+    // (c) Stored-record size before the stored version, in wait and resolve.
+    in_every_call(
+        [](Ctx &c) {
+            c.record.ref.record_ref = long_ref;
+            c.record.ref.version = 2;
+        },
+        Want::InputLimit, false);
+}
+} // namespace

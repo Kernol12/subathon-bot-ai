@@ -313,31 +313,36 @@ TEST(DowntimeRecoveryKeyed, K10InputLimitOrderPairs) {
         {"version 2 (UnknownVersion)", [](Fixture &f) { f.version = 2; }, 0},
         {"RecoveryReview pending (ReviewAlreadyPending)",
          [](Fixture &f) { f.pause.reasons.insert(PauseReason::RecoveryReview); }, 1}};
-    for (std::size_t l = 0; l < limits.size(); ++l)
-        for (std::size_t r = 0; r < later.size(); ++r) {
-            // The 129-schedule limit pairs with the keyed-only InvalidInput checks.
-            if (l == 2 && r != 1 && r != 2)
-                continue;
-            const auto &[name, edit, extra] = later[r];
-            SCOPED_TRACE(testing::Message() << limits[l].first << " + " << name);
-            Fixture f;
-            limits[l].second(f);
-            edit(f);
-            if (l == 0) {
-                f.delivery.epoch_ref.assign(155 - extra, 'e');
-                // Precondition: the original input alone is within the legacy budget.
-                const auto legacy = preview_downtime_recovery(f.input().original);
-                const auto *refusal = std::get_if<RecoveryPreviewRefusal>(&legacy);
-                EXPECT_TRUE(refusal == nullptr || *refusal != RecoveryPreviewRefusal::InputLimit);
+    for (const auto policy : policies) // R1133T2c-7: the policy is a fixed 1-byte charge
+        for (std::size_t l = 0; l < limits.size(); ++l)
+            for (std::size_t r = 0; r < later.size(); ++r) {
+                // The 129-schedule limit pairs with the keyed-only InvalidInput checks.
+                if (l == 2 && r != 1 && r != 2)
+                    continue;
+                const auto &[name, edit, extra] = later[r];
+                SCOPED_TRACE(testing::Message() << limits[l].first << " + " << name << ", policy "
+                                                << static_cast<int>(policy));
+                Fixture f;
+                f.policy = policy;
+                limits[l].second(f);
+                edit(f);
+                if (l == 0) {
+                    f.delivery.epoch_ref.assign(155 - extra, 'e');
+                    // Precondition: the original input alone is within the legacy budget.
+                    const auto legacy = preview_downtime_recovery(f.input().original);
+                    const auto *refusal = std::get_if<RecoveryPreviewRefusal>(&legacy);
+                    EXPECT_TRUE(refusal == nullptr ||
+                                *refusal != RecoveryPreviewRefusal::InputLimit);
+                }
+                refuses_preview(f.input(), Want::InputLimit);
             }
-            refuses_preview(f.input(), Want::InputLimit);
-        }
 }
 
 // R1133T2a-14 (advisor 1133.12): header l.70-73, "The first applicable reason wins:
 // MissingUtc ..., then the declared #720 reason, then the original legacy schedule fact
 // ..., then core zone Coverage, then ReconstructionLimit". One row per pair that can occur
-// together. A legacy fact replaces the coverage facts, so it never meets core Coverage.
+// together. A legacy fact replaces the coverage facts, so it never meets core Coverage, and a
+// valid MissingUtc needs unavailable schedule facts (l.290), so neither meets core Coverage.
 TEST(DowntimeRecoveryKeyed, K14ReasonPrecedencePairs) {
     const auto missing_utc = [](Fixture &f) { // K07's input
         f.restart_utc = f.gap = false;
@@ -494,6 +499,37 @@ TEST(DowntimeRecoveryKeyed, K15RetainedTieBreakOrder) {
 
 // r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
 // 2,000. The fence range is not shortened, and Count applies no later Schedule edge (l.161).
+// R1133T2a-17 (in T2c, advisor 1133.15): accept-exactly-at-limit controls for every policy
+// and declaration state: exactly 128 schedules (l.24, l.192); a key both delivered and
+// retained counted once (K13: 2 distinct keys, count 2); a count equal to the distinct keys
+// (K15: 3 and 3; l.94-95). Each produces a preview.
+TEST(DowntimeRecoveryKeyed, K12K13K15AcceptExactlyAtLimitsEveryState) {
+    const RecoveryRetainedPause a{"T", key(-1'000), window(-1'000, 2'000), nullopt};
+    const RecoveryRetainedPause b{"U", key(-60'000), window(-60'000, 60'000), at(-60'000)};
+    const RecoveryRetainedPause y{"R", key(-1'000), window(-1'000, 1'000), nullopt};
+    const RecoveryRetainedPause z{"R", key(-30'000), window(-1'000, 500), nullopt};
+    const std::vector<std::optional<Keyed>> declared{nullopt, Keyed::MultiEpoch, Keyed::Source,
+                                                     Keyed::DeliveryCoverage,
+                                                     Keyed::UnresolvedFrontier};
+    for (const auto policy : policies)
+        for (const auto reason : declared) {
+            SCOPED_TRACE(testing::Message()
+                         << "policy " << static_cast<int>(policy) << ", declared "
+                         << (reason ? static_cast<int>(*reason) : -1));
+            Fixture limit;
+            for (int i = 0; i < 127; ++i)
+                limit.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+            auto duplicate = with_t({a, b}, 2);
+            auto equal = with_t({a, y, z}, 3);
+            for (auto *f : {&limit, &duplicate, &equal}) {
+                f->policy = policy;
+                f->delivery.declared_unavailable = reason;
+                EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
+                    preview_keyed_downtime_recovery(f->input())));
+            }
+        }
+}
+
 TEST(DowntimeRecoveryKeyed, K16NaturalFinishDoesNotShortenFence) {
     Fixture f;
     f.timer = main_at(1'000);
