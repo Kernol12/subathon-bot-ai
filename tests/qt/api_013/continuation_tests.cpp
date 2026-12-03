@@ -144,6 +144,32 @@ class Api013Tests final : public QObject {
             }
         });
     }
+    // R600C-29 (RC10 l.204-205 "a successful try_begin_auth"; R:243 "Any refusal reserves
+    // nothing"): a refusal that comes after the ordered check of the one step (R:237-243: no
+    // producer, busy) sets no submitted latch, so the peer can still be marked ordered.
+    void A19_refusal_leaves_peer_markable_data() {
+        QTest::addColumn<bool>("busy");
+        QTest::newRow("no_producer") << false;
+        QTest::newRow("busy") << true;
+    }
+    void A19_refusal_leaves_peer_markable() {
+        QFETCH(bool, busy);
+        scenario([busy] {
+            AuthRig r([](host::Options &o) { o.ordered_close = host::CloseFrame{4500, "miss"}; });
+            r.producer = busy; // no_producer: never registered (A01)
+            r.start_auth();
+            auto p1 = r.peer();
+            auto p2 = r.peer();
+            std::optional<auth::AuthRequestHandle> q1;
+            if (busy)
+                q1 = admit_live(r, p1); // holds the permit (A13)
+            refused(r.begin(p2), busy ? AuthFailure::busy : AuthFailure::unavailable,
+                    "Refused after the ordered check");
+            success(r.transport->on_io(
+                        [&] { return r.transport->ingress->mark_ordered(p2, no_wake); }),
+                    "The refused peer can still be marked ordered");
+        });
+    }
     // HC01 (C:58-60, C:591; R:55-62): one original association across distinct stages.
     void A04_original_survives_stages() {
         scenario([] {
