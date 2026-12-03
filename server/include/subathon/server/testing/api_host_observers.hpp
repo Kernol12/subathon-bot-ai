@@ -122,11 +122,12 @@ class HostAccess final {
     static OwnerTimerObservation owner_timer(const Host &);
     // API-040 OC54, owner: the next ordered mark finds no diagnostic reserve (§1.15).
     static Result<Connected> refuse_next_diagnostic_reserve(Host &);
-    // API-040 600.8/600.9, Qt owner only: the production auth-admission latch (RC10, RC15).
-    // One host-lock section: an ordered peer refuses ordered_peer with nothing reserved;
-    // otherwise the peer's submitted latch is set (idempotent) and admitted is returned.
-    // A closed peer, a lease of another host, or a call off the Qt owner returns
-    // disconnected; off the owner nothing is read or changed (C1020T-4).
+    // API-040 600.8/600.9, Qt owner only: the production auth-admission latch (RC10, RC15),
+    // detail::latch_auth_submission. One host-lock section, checked in this order: an
+    // ordered peer (closed or not) refuses ordered_peer with nothing reserved; a closed
+    // peer refuses disconnected; otherwise the peer's submitted latch is set (idempotent)
+    // and admitted is returned. A lease of another host, or a call off the Qt owner,
+    // returns disconnected; off the owner nothing is read or changed (C1020T-4).
     static AuthLatch admit_auth_submission(Host &, const PeerLease &);
 };
 } // namespace subathon::server::api_host::testing

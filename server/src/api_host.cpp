@@ -1357,13 +1357,6 @@ struct OwnerTimer final : QObject {
             engine.turn();
     }
 };
-namespace {
-using AuthLatchRoute = detail::AuthSubmission (*)(Host &, const PeerLease &) noexcept;
-// detail::latch_auth_submission's route into Host::Impl, the one scope that reaches both
-// the Engine and a lease (Host is Ingress's friend, Ingress is PeerLease's). Every
-// Host::Impl stores this same constant before its Host can be passed in.
-std::atomic<AuthLatchRoute> auth_latch_route{nullptr};
-} // namespace
 struct Host::Impl {
     std::shared_ptr<Engine> engine;
     Ingress ingress;
@@ -1384,7 +1377,6 @@ struct Host::Impl {
     Impl(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d)
         : engine(std::make_shared<Engine>(std::move(o), std::move(t), std::move(d))),
           ingress(std::make_unique<Ingress::Impl>(Ingress::Impl{engine})) {
-        auth_latch_route.store(&Impl::latch_auth, std::memory_order_release);
         timer.setup(); // cold setup: arm now, or queue the one bootstrap event
         engine->execute = [this](auto r) {
             auto h = std::make_unique<CommandHandle::Impl>();
@@ -2182,7 +2174,9 @@ Result<Connected> testing::HostAccess::refuse_next_diagnostic_reserve(Host &h) {
     return Connected{};
 }
 detail::AuthSubmission detail::latch_auth_submission(Host &h, const PeerLease &p) noexcept {
-    return auth_latch_route.load(std::memory_order_acquire)(h, p);
+    // A friend of Host; Host::Impl reaches both the Engine and the lease (Host is
+    // Ingress's friend, Ingress is PeerLease's).
+    return Host::Impl::latch_auth(h, p);
 }
 testing::AuthLatch testing::HostAccess::admit_auth_submission(Host &h, const PeerLease &p) {
     switch (detail::latch_auth_submission(h, p)) {
