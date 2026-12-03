@@ -308,6 +308,9 @@ struct Family {
 // Family's members and store(); `closure` stays empty.
 struct RefundFamily : Family {
     std::optional<FinancialRefundCommand> refund;
+    // #1139 RP-h (C1139I-1): a second refund on the same payment (EUR 2.00, payment position 1,
+    // as sqlite_live_financial_refunds_tests.cpp:601-606), its raw receipt taken at v21.
+    std::optional<FinancialRefundCommand> second;
 
     // The first-refund quote for a Finished timer, derived from the refund contract, not from
     // the product. Original credit (below): EUR 10.00 that credited Main 10 ms, no debt
@@ -332,6 +335,27 @@ struct RefundFamily : Family {
                         finance::fraction(16, 5), false)});
     }
 
+    // The second-refund quote, derived the same way. Refund EUR 2.00 after the accepted EUR
+    // 4.00 (payment position 1): cumulative fraction (4 + 2)/10 = 3/5 over the previous 2/5.
+    //  - money: previous 4 (40 tenths), accepted is cumulative, 4 + 2 = 6 (60 tenths; the
+    //    writer's money_matches, sqlite_financial_refunds.cpp:491-495, and order_quote,
+    //    sqlite_live_financial_refunds_tests.cpp:48-61, use the cumulative value), not full;
+    //  - time (main_delta, request ordinal 1, basis position 1): exact 3/5 x 10 = 6 ms, all
+    //    Main (no debt repayment); previous cumulative {4, 0} is the first refund's
+    //    entitlement, which a Finished timer leaves unchanged; cumulative {6, 0}, residual 0,
+    //    request Main 4 - 6 = -2;
+    //  - score (ordinal 2, source 2, prior position 1): exact 3/5 x 100 = 60, prior 40,
+    //    cumulative 60 (a further 20), residual 0;
+    //  - whole count (ordinal 3, source 3, prior position 1): exact 3/5 x 8 = 24/5, still not
+    //    a full refund, so prior 0, cumulative 0 and residual 24/5.
+    static FinancialEntitlement second_quote() {
+        return live::quote(
+            40, 60, 100, false, live::time(1, {4, 0}, {6, 0}, finance::fraction(6), -2, 0),
+            {live::link(finance::CK::score, 2, 2, 1, 40, 60, finance::fraction(3, 5), 60, false),
+             live::link(finance::CK::whole_count, 3, 3, 1, 0, 0, finance::fraction(3, 5),
+                        finance::fraction(24, 5), false)});
+    }
+
     void build() {
         const live::OriginalCredit credited{
             .amount = "10", .requested = 10, .main = 10, .cap_tail = 0, .score = 100, .count = 8};
@@ -344,6 +368,7 @@ struct RefundFamily : Family {
         fin->move("finish-before-refund",
                   {core::TimerLifecycle::Finished, core::CountdownPhase::Main, 0, 0, false});
         refund = fin->command("first-refund", "4", 0);
+        second = fin->command("second-refund", "2", 1);
         advance_financial(file);
 
         const auto p = snapshot(file.path);
@@ -367,6 +392,25 @@ struct RefundFamily : Family {
     // H2 through stage_live_financial_refund (the live caller).
     FinancialWorkReply accept_live(const SqliteWorkSession &s) {
         return fin->stage(s, *refund, quote());
+    }
+
+    // The second refund through the same caller, after the first. Its receipt and payment
+    // position are fixed at v21; the expected head and contribution state are selected in the
+    // staging session, as fin->command selects them (sqlite_financial_refunds_fixture.hpp
+    // :521-545). The v21 selection would be the pre-first-refund head and refuse stale_state.
+    FinancialWorkReply accept_second(const SqliteWorkSession &s, bool live) {
+        const auto selected = SqliteApplicationBundleStore(s).read_inputs(
+            finance::original_plan, ApplicationSubjectKind::contribution);
+        require(selected.disposition == SqliteBundleInputDisposition::ready && selected.inputs &&
+                    selected.inputs->current_contribution,
+                "Select the current contribution and head for the second refund");
+        auto command = *second;
+        command.expected_state_token = selected.inputs->current_state.token;
+        command.expected_contribution = selected.inputs->current_contribution->contribution.state;
+        if (live)
+            return fin->stage(s, command, second_quote());
+        finance::Effects effects;
+        return stage_financial_refund(s, command, second_quote(), fin->file.authority, effects);
     }
 };
 
