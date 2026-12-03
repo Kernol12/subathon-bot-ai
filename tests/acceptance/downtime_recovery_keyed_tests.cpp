@@ -174,21 +174,30 @@ TEST(DowntimeRecoveryKeyed, K09NoScheduleCountAndFreeze) {
 
 // Preview refusal sweep: each input fault alone on a baseline shown valid, every policy.
 TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
-    for (const auto policy : policies) {
-        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
-        Fixture base;
-        base.policy = policy;
-        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
-            preview_keyed_downtime_recovery(base.input())));
-        for (const auto &fault : input_faults()) {
-            SCOPED_TRACE(fault.name);
-            Fixture f;
-            f.policy = policy;
-            auto input = f.input();
-            fault.fault(f, input);
-            refuses_preview(input, fault.want);
+    // R1133T2a-12: every refusal also wins while a valid reason is declared (l.177-182).
+    const std::vector<std::optional<Keyed>> declared{nullopt, Keyed::MultiEpoch, Keyed::Source,
+                                                     Keyed::DeliveryCoverage,
+                                                     Keyed::UnresolvedFrontier};
+    for (const auto policy : policies)
+        for (const auto reason : declared) {
+            SCOPED_TRACE(testing::Message()
+                         << "policy " << static_cast<int>(policy) << ", declared "
+                         << (reason ? static_cast<int>(*reason) : -1));
+            Fixture base;
+            base.policy = policy;
+            base.delivery.declared_unavailable = reason;
+            ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
+                preview_keyed_downtime_recovery(base.input())));
+            for (const auto &fault : input_faults()) {
+                SCOPED_TRACE(fault.name);
+                Fixture f;
+                f.policy = policy;
+                f.delivery.declared_unavailable = reason;
+                auto input = f.input();
+                fault.fault(f, input);
+                refuses_preview(input, fault.want);
+            }
         }
-    }
     // Control for the 8 MiB case: 2,000 such rows fit the combined input budget.
     Fixture fits;
     add_budget_rows(fits, 2'000);
@@ -203,6 +212,14 @@ TEST(DowntimeRecoveryKeyed, K10PreviewRefusalsForEveryPolicy) {
     exact.delivery.epoch_ref.assign(155, 'e');
     EXPECT_TRUE(std::holds_alternative<DowntimeRecoveryPreview>(
         preview_downtime_recovery(exact.input().original)));
+    // R1133T2a-10 (l.39-40: an absent frontier charges 1, not 1 + 8): with no frontier the
+    // keyed fields are 4 + 1 + |epoch_ref| + 8 + 1 + 1, so 8,388,431 + 15 + 162 = 8,388,608
+    // fits and 163 bytes is 8,388,609.
+    exact.delivery.last_proved_frontier.reset();
+    exact.delivery.epoch_ref.assign(162, 'e');
+    EXPECT_NE(closure_of(preview_of(exact.input())), nullptr);
+    exact.delivery.epoch_ref.assign(163, 'e');
+    refuses_preview(exact.input(), Want::InputLimit);
 }
 
 // Order where header l.177-178 states it: InputLimit, then InvalidInput, then UnknownVersion.
