@@ -164,6 +164,8 @@ std::vector<Case> caller_input_faults() {
 }
 const RecoveryTransition finished{TimerTransition::Finished, at(8'500),
                                   RecoveryTransitionBasis::ObservedUtc};
+const RecoveryProgressSlice slice{at(8'000), 1};
+DowntimeRecoveryPreview &pv(Ctx &c) { return c.record.preview.preview; }
 RecoveryKeyedClosure &rows(Ctx &c) {
     return std::get<RecoveryKeyedClosure>(c.record.preview.keyed);
 }
@@ -197,6 +199,10 @@ std::vector<Case> record_faults() {
         {"record ref version 0", [](Ctx &c) { c.record.ref.version = 0; }, Want::UnknownVersion},
         {"record ref version 2", [](Ctx &c) { c.record.ref.version = 2; }, Want::UnknownVersion},
         {"preview version 2", [](Ctx &c) { c.record.preview.version = 2; }, Want::UnknownVersion},
+        {"preview version 0", [](Ctx &c) { c.record.preview.version = 0; }, Want::UnknownVersion},
+        // V1133T2b-1, l.44-45: retained plus selected rows share one ceiling; each fits alone.
+        {"16,384 retained rows beside one selected row",
+         [](Ctx &c) { rows(c).retained.assign(16'384, s_row); }, Want::InputLimit},
         {"selected row run Second",
          [](Ctx &c) { rows(c).selected.at(0).occurrence.run = ScheduleFoldRun::Second; },
          Want::RecordMismatch},
@@ -272,6 +278,59 @@ std::vector<Case> record_faults() {
              c = context(c.f.policy, *c.command.command.choice, two, two_key_record);
              std::swap(rows(c).selected[0], rows(c).selected[1]);
          },
+         Want::RecordMismatch},
+        // V1133T2b-2 and the class sweep (l.221-223): every remaining field, one at a time.
+        {"record epoch_ref", [](Ctx &c) { c.record.preview.epoch_ref = "E2"; },
+         Want::RecordMismatch},
+        {"record delivery_basis_ref", [](Ctx &c) { c.record.preview.delivery_basis_ref = "D2"; },
+         Want::RecordMismatch},
+        {"record basis timer_lineage", [](Ctx &c) { pv(c).basis.timer_lineage = "L2"; },
+         Want::RecordMismatch},
+        {"record basis configuration_revision",
+         [](Ctx &c) { pv(c).basis.configuration_revision = "R2"; }, Want::RecordMismatch},
+        {"record basis facts_bundle_ref", [](Ctx &c) { pv(c).basis.facts_bundle_ref = "F2"; },
+         Want::RecordMismatch},
+        {"record Freeze transition", [](Ctx &c) { pv(c).freeze.transitions.push_back(finished); },
+         Want::RecordMismatch},
+        {"record Freeze progression", [](Ctx &c) { pv(c).freeze.progression.push_back(slice); },
+         Want::RecordMismatch},
+        {"record Count pause",
+         [](Ctx &c) { pv(c).count_elapsed->pause.reasons.insert(PauseReason::Manual); },
+         Want::RecordMismatch},
+        {"record Count transition",
+         [](Ctx &c) { pv(c).count_elapsed->transitions.at(0).utc = at(1); }, Want::RecordMismatch},
+        {"record Count progression",
+         [](Ctx &c) { pv(c).count_elapsed->progression.push_back(slice); }, Want::RecordMismatch},
+        {"record hold timer",
+         [](Ctx &c) {
+             if (!pv(c).review_hold)
+                 pv(c).review_hold = pv(c).freeze; // absent hold: presence differs too
+             ++pv(c).review_hold->timer.main_remaining_ms;
+         },
+         Want::RecordMismatch},
+        {"record outcome tag",
+         [](Ctx &c) {
+             c.record.preview.keyed =
+                 RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, at(0)};
+         },
+         Want::RecordMismatch},
+        {"record selected row ref", [](Ctx &c) { rows(c).selected.at(0).schedule_ref = "S9"; },
+         Want::RecordMismatch},
+        {"record selected row window",
+         [](Ctx &c) { rows(c).selected.at(0).original.start_utc_ms += 1; }, Want::RecordMismatch},
+        {"record selected row stop", [](Ctx &c) { rows(c).selected.at(0).stopped_at = at(3'000); },
+         Want::RecordMismatch},
+        {"record retained row added",
+         [](Ctx &c) { rows(c).retained.push_back(row("U", key(-day), -day, 1'000 - day)); },
+         Want::RecordMismatch},
+        {"record admitted choices reordered (both stay admitted)",
+         [](Ctx &c) {
+             auto &choices = c.record.preview.admitted_choices;
+             std::swap(choices.at(0), choices.at(1));
+         },
+         Want::RecordMismatch},
+        {"record trace entry instant",
+         [](Ctx &c) { c.record.preview.count_schedule_trace.at(0).utc = at(2'001); },
          Want::RecordMismatch}};
 }
 // The Review snapshot (header l.35-41, l.244-247).
@@ -542,7 +601,8 @@ TEST(DowntimeRecoveryKeyedRecords, V04NoStoredRecordRefusalWithoutAuthority) {
         [](Ctx &c) {
             std::get<RecoveryKeyedUnavailability>(c.record.preview.keyed).reason = Keyed::Source;
         },
-        [](Ctx &c) { c.record.ref.version = 2; },
+        [](Ctx &c) { c.record.ref.version = 2; },     // l.201-206, l.179-180
+        [](Ctx &c) { c.record.preview.version = 2; }, // l.165-166, l.179-180 (V1133T2b-3)
         [](Ctx &c) {
             c.record.preview.keyed =
                 RecoveryKeyedClosure{{}, {row(long_ref, key(2'000), 2'000, 6'000)}, {}};
