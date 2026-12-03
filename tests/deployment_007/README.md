@@ -14,6 +14,9 @@ placeholders listed in its header.
 Oracles cite session-transport-v1 R2 (ST) and account-ingress v1 r2 (AI) by line.
 They assert the client-facing outcome and the dispatch. The app's 401/403/431
 verdicts belong to SESSIONTEST-010/011. A refusal is status, close and zero dispatch.
+It also needs the whole declared body and no byte after a Content-Length frame; Go's
+fixed 417/505 must match their stock bodies exactly. Known limit W1 (592.9): a late
+byte after a close-delimited ordinary refusal (no Content-Length) is not detected.
 
 | Module | Rows |
 | --- | --- |

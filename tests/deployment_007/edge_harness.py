@@ -227,11 +227,13 @@ class Observer:
 
 
 class Response:
-    def __init__(self, status, interim, fields, body, raw, closed, interim_fields=(), trailing=b''):
+    def __init__(self, status, interim, fields, body, raw, closed, interim_fields=(), trailing=b'',
+                 line=b''):
         self.status, self.interim, self.fields = status, interim, fields
         self.body, self.raw, self.closed = body, raw, closed
         self.interim_fields = list(interim_fields)  # parsed fields of each interim 1xx head
         self.trailing = trailing  # bytes received after the declared body
+        self.line = line  # status line of the complete final head; empty without one
 
 
 def _parse_head(head):
@@ -246,6 +248,19 @@ def _length(fields):
     any bytes land in `trailing` and fail the row instead of raising (round 4)."""
     value = (by_name(fields).get(b'content-length') or [b'0'])[0]
     return int(value) if value and value.isdigit() else 0
+
+
+def complete(response):
+    """True when a final head was parsed and its whole declared Content-Length body arrived,
+    so a reset or close inside the declared body fails the row (V592-11)."""
+    return response.status is not None and len(response.body) == _length(response.fields)
+
+
+def excess(response):
+    """Bytes after a Content-Length framed body, in the same read or a later one (V592-10).
+    A close-delimited body (no Content-Length) has no frame end, so for an ordinary refusal
+    a late byte there is the recorded known limit W1 and nothing counts here (592.9)."""
+    return response.trailing if b'content-length' in by_name(response.fields) else b''
 
 
 class Edge:
@@ -402,7 +417,7 @@ def read_response(peer):
     # Body and trailing bytes are cut from `raw` on every exit, so a reset after the
     # final head keeps every byte already received (V592-8).
     peer.settimeout(5)
-    raw, interim, interim_fields, status, fields = b'', [], [], None, []
+    raw, interim, interim_fields, status, fields, line = b'', [], [], None, [], b''
     start, length = 0, 0
 
     def more():
@@ -423,7 +438,7 @@ def read_response(peer):
                 interim.append(code)
                 interim_fields.append(parsed)
                 continue
-            status, fields = code, parsed
+            status, fields, line = code, parsed, head.split(b'\r\n', 1)[0]
         length = _length(fields)
         while len(raw) - start < length:
             if not more():
@@ -441,7 +456,7 @@ def read_response(peer):
         return Response(None, interim, [], b'', raw, closed, interim_fields)
     payload = raw[start:]  # every byte after the final head (ST l.204 empty body)
     return Response(status, interim, fields, payload[:length], raw, closed, interim_fields,
-                    payload[length:])
+                    payload[length:], line)
 
 
 class EdgeCase(unittest.TestCase):
@@ -470,10 +485,13 @@ class EdgeCase(unittest.TestCase):
         return response.status, [by_name(d.fields) for d in self.edge.observer.dispatches()]
 
     def refusal(self, data, **kwargs):
-        """Send, then return (status, closed, dispatch count, Access-Control-* names).
-        AI l.413 (I16): no access-control permission on ANY path, parser errors included."""
+        """Send, then return (status, closed, dispatch count, Access-Control-* names, whole
+        declared body received, bytes after a framed body). AI l.413 (I16): no
+        access-control permission on ANY path, parser errors included. See complete()
+        (V592-11) and excess() (V592-10, W1 limit for close-delimited bodies)."""
         response = self.edge.send(data, **kwargs)
-        return response.status, response.closed, len(self.edge.observer.dispatches()), cors(response)
+        return (response.status, response.closed, len(self.edge.observer.dispatches()), cors(response),
+                complete(response), excess(response))
 
     def route_refusal(self, data, *inputs, **kwargs):
         """The explicit refusal route (ST l.202-204): "static_response … close=true, empty
