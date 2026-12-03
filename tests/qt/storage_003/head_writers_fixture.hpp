@@ -10,6 +10,7 @@
 // T2 (H2) reuses this fixture.
 #include "../storage_035/successor_support.hpp"
 #include "../storage_036/reader_stores.hpp"
+#include "sqlite_clock_follow_p.hpp"
 
 #include <algorithm>
 #include <array>

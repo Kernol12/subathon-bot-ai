@@ -10,6 +10,7 @@
 #include "sqlite_guarded_projection.hpp"
 
 #include <optional>
+#include <vector>
 
 namespace subathon::server::bundle_access {
 
@@ -168,5 +169,18 @@ ApplicationBundleStageResult clock_fixture_stage(const SqliteWorkSession &sessio
                                                  const SqliteBundleLimits &limits,
                                                  const PreparedApplicationBundle &bundle);
 void clock_fixture_commit_failed(const SqliteWorkSession &session);
+
+// #949 T2 (advisor 949.3), acceptance-only, after #834's V834-3b/K834-2 readback receipt
+// (ClockFixtureArmReceipt::readback). One entry per same-session readback that the financial
+// refund acceptance's follow completes before COMMIT: the operation it followed, the main
+// cells of its joined head/slot/root read and the typed #312 closure it read back. Defined
+// only in the fixture owner variant; take() returns the entries recorded since the last take
+// and clears them. The tests stage defines it as a stub that records nothing.
+struct ClockFinancialReadback {
+    ApplicationOperationKey operation;
+    SqlRow joined;
+    RecordedApplicationBundle closure;
+};
+std::vector<ClockFinancialReadback> take_clock_financial_readbacks();
 } // namespace subathon::server::detail
 #endif

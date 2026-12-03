@@ -403,6 +403,9 @@ void settle(ClockFixtureArmReceipt &receipt, ClockFixtureFailureSite site,
 }
 } // namespace
 
+// #949 T2 tests-stage stub (advisor 949.3): records nothing until the implementation.
+std::vector<ClockFinancialReadback> take_clock_financial_readbacks() { return {}; }
+
 StorageError arm_clock_checkpoint_fixture(SqliteWriter &writer, ClockFixtureArm arm,
                                           const ApplicationOperationKey &operation) {
     if (clock_arm() || !CatalogWriterAccess::idle(writer) ||
