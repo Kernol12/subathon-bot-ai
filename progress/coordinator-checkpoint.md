@@ -466,9 +466,12 @@ and providers — default restored" and "Codex model") wherever they differ from
     author or helper. When Codex reports a usage limit, "Provider usage limits"
     in [docs/ADVISOR.md](../docs/ADVISOR.md) applies with one order: each
     hourly resume attempt goes first to the Codex reviews that are ready to
-    run, on their existing allocations. A paused Codex author or helper is
-    resumed, and a new one is started, only when those reviews have finished
-    and the limit has cleared. A review held by a refusal is not waiting on capacity and
+    run, on their existing allocations. If no Codex review is ready to run, and
+    none is still running from a resume attempt, the hourly short resume goes
+    to an existing paused Codex author or helper allocation, if there is one;
+    that session continues only if the attempt shows that the limit has
+    cleared. A new Codex author or helper starts only after the limit has
+    cleared and the ready reviews have finished. A review held by a refusal is not waiting on capacity and
     does not block this. Meanwhile a stage that has not started may be assigned
     to a Claude author, recorded before it starts; a stage already started with
     a Codex author waits and is not moved.
