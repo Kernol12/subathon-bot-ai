@@ -358,7 +358,8 @@ std::vector<Case> wait_binding_faults() {
             {"snapshot facts F2", [](Ctx &c) { c.snapshot.review.facts_bundle_ref = "F2"; },
              Want::RecordMismatch}};
 }
-// R1133T2b-13: a Freeze-policy record has no Review hold: StaleReview (legacy l.711).
+// R1133T2b-13: a Freeze-policy record has no Review hold: StaleReview (downtime_recovery.cpp
+// l.688).
 void without_hold(Ctx &c) { c = context(Policy::Freeze, *c.command.command.choice); }
 // Resolve faults (header l.288-295 and the legacy rules it keeps).
 std::vector<Case> resolve_faults() {
@@ -2053,6 +2054,11 @@ TEST(DowntimeRecoveryKeyedRecords, I24ProductionTariffRowsOnReplayWaitResolve) {
                         });
             const bool hold = over ? t.f.policy != Policy::Freeze : t.hold_at_fit;
             ASSERT_EQ(c.record.preview.preview.review_hold.has_value(), hold);
+            if (over) { // R1133I7-2: the unavailable shape (header l.161-162)
+                EXPECT_FALSE(c.record.preview.preview.count_elapsed);
+                EXPECT_EQ(c.record.preview.preview.schedule_unavailable,
+                          RecoveryScheduleUnavailable::ReconstructionLimit);
+            }
 
             const auto replayed = replay(c);
             ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replayed));
@@ -2078,5 +2084,61 @@ TEST(DowntimeRecoveryKeyedRecords, I24ProductionTariffRowsOnReplayWaitResolve) {
             expect_proposal(resolution.resolution.selected_at_restart,
                             c.record.preview.preview.freeze);
         }
+}
+
+// R1133I7-1: the #720 delivery ceiling's retained arm (header l.21, l.194-195; keyed l.243).
+// K09's input (no schedule, Review) selects no key, so retained keys alone meet the ceiling:
+// 16,384 is the K09 available record, 16,385 the oracle's unavailable one (legacy preview
+// under ReconstructionLimit, frontier 0, Freeze only, Review hold; l.159-163). No other limit
+// or reason applies. Every entry must agree: preview, replay, legacy wait, resolve to Freeze.
+TEST(DowntimeRecoveryKeyedRecords, I25RetainedKeysAloneMeetDeliveryCeiling) {
+    for (const std::size_t keys : {16'384U, 16'385U}) {
+        SCOPED_TRACE(keys);
+        const bool over = keys == 16'385U;
+        Fixture f;
+        f.schedules.clear();
+        f.delivered.clear();
+        f.timer = main_at(9'000);
+        f.restart = 4'000;
+        f.delivery.retained_delivery_keys = keys;
+        auto c = context(Policy::Review, Choice::Freeze, std::move(f),
+                         [&](const RecoveryKeyedInput &in) -> RecoveryKeyedPreview {
+                             if (!over)
+                                 return k09_record(in);
+                             auto original = in.original;
+                             original.schedule = RecoveryScheduleUnavailable::ReconstructionLimit;
+                             return {recovery_keyed_version_v1,
+                                     "D",
+                                     "E",
+                                     legacy_of(original),
+                                     RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, at(0)},
+                                     {},
+                                     {Choice::Freeze}};
+                         });
+        EXPECT_EQ(c.record.preview.preview.count_elapsed.has_value(), !over);
+        ASSERT_TRUE(c.record.preview.preview.review_hold);
+
+        const auto previewed = preview_keyed_downtime_recovery(c.input);
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(previewed));
+        expect_same(std::get<RecoveryKeyedPreview>(previewed), c.record.preview);
+        const auto replayed = replay(c);
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replayed));
+        expect_same(std::get<RecoveryKeyedPreview>(replayed), c.record.preview);
+
+        const auto waited = wait_on(c);
+        const auto legacy = observe_recovery_review_wait(c.snapshot.review);
+        ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(legacy));
+        ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(waited));
+        EXPECT_EQ(std::get<RecoveryReviewWait>(waited).deadline,
+                  std::get<RecoveryReviewWait>(legacy).deadline);
+        expect_proposal(std::get<RecoveryReviewWait>(waited).held,
+                        std::get<RecoveryReviewWait>(legacy).held);
+
+        const auto resolved = resolve(c);
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolved));
+        const auto &resolution = std::get<RecoveryKeyedReviewResolution>(resolved);
+        EXPECT_EQ(resolution.record, c.record.ref);
+        expect_proposal(resolution.resolution.selected_at_restart, c.record.preview.preview.freeze);
+    }
 }
 } // namespace
