@@ -103,6 +103,28 @@ void bootstrap_staged(const PermissionGraphTrust &t, const PermissionEditableSta
                 "Credential trust stores the row");
     });
 }
+// The expected trust stored under another revision name: every load and write is
+// unavailable to the credential trust, with no writes (§1 l.44 "No aliases", l.48-50).
+void another_revision(const PermissionGraphTrust &credential, const std::string &revision) {
+    auto stored = expected_trust();
+    stored.catalog.revision = revision;
+    Database db;
+    corrupt(db.path, {"UPDATE subathon_permission_head SET catalog=X'" +
+                      QString::fromLatin1(encoded(stored).toHex()) + "'"});
+    Observer observer(db.path);
+    const auto before = physical(observer);
+    db.work([&](const auto &s) {
+        SqlitePermissionGraphUnit unit(s, "I", credential);
+        read_failure(unit.load(), PermissionGraphFailure::unavailable, "load unavailable");
+        read_failure(unit.describe_use_edit(use_graph()), PermissionGraphFailure::unavailable,
+                     "describe unavailable");
+        storage_error([&] { (void)unit.replace_use(1, use_graph()); },
+                      PermissionGraphFailure::unavailable, "replace_use unavailable");
+        storage_error([&] { (void)unit.replace_grant_from_owner(1, grant_graph()); },
+                      PermissionGraphFailure::unavailable, "replace_grant unavailable");
+    });
+    require(physical(observer) == before, "No writes for another revision");
+}
 
 EffectivePermissionInput request(const PermissionCatalog &catalog, const char *op,
                                  PermissionPolicyFacts policy, std::string connector = "C1") {
@@ -253,6 +275,30 @@ class SqlitePermissionCredentialsTests final : public QObject {
                 });
                 require(physical(observer) == before, "No writes for another revision");
             }
+        });
+    }
+
+    // Fix round 4 (T1083-6): every single-byte change at positions 0-24 is another revision.
+    // Gates that ignore several bytes at once cannot be enumerated (plan addendum, limit).
+    void e02cEverySingleBytePositionIsAnotherRevision() {
+        scenario([] {
+            const auto credential = credential_permission_graph_trust();
+            const std::string name(credential_revision);
+            require(name.size() == 25, "Revision literal is 25 bytes");
+            for (std::size_t k = 0; k < name.size(); ++k) {
+                auto revision = name;
+                revision[k] = revision[k] == 'z' ? 'y' : 'z'; // Never a case-only change.
+                another_revision(credential, revision);
+            }
+        });
+    }
+
+    // Fix round 4 (T1083-6): letter case is part of the revision; no case-folded alias.
+    void e02dCaseVariantsAreAnotherRevision() {
+        scenario([] {
+            const auto credential = credential_permission_graph_trust();
+            for (const auto *revision : {"Permission-credentials-v1", "PERMISSION-CREDENTIALS-V1"})
+                another_revision(credential, revision);
         });
     }
 
