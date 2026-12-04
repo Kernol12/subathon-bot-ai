@@ -150,8 +150,9 @@ hand; it grants no class of future corrections or permissions.
 the author audits the whole change for that class in the same fix round and reports
 the sites checked. Since the sweep rule in [the workflow](../docs/AGENT_WORKFLOW.md)
 (owner decision, 2026-12-03), a later finding of the same class is no longer a
-non-blocking follow-up by default: it is a sweep miss, judged under the normal blocker
-rules, and a blocking one stays open. Put the class audit and the sweep rule into every
+non-blocking follow-up by default: it is judged under the normal blocker rules, and a
+blocking one stays open. It is recorded as a sweep miss when it meets the workflow's
+definition of the same kind and the sweep table left out its place. Put the class audit and the sweep rule into every
 review packet and fix assignment.
 
 **Failed CI runs and re-runs** ([rule](https://github.com/Kernol12/subathon-bot-ai/issues/616#issuecomment-6921048499)). An author's handback lists every failed
@@ -164,14 +165,15 @@ cause lies outside the change, such as an apt mirror timeout on the checkpoint P
 
 **Fix rounds (owner clarification, 2026-11-18).** Each separately reviewed revision,
 including a coordinator integration revision, has its own two fix rounds. After a
-fix round, verify the changed commit and the dispositions of the findings.
-Findings from the first review of a new revision use the new revision's fix rounds.
-A fix commit sent for re-check is not a new revision and starts no new count. Who
-approves a round beyond the second is set by "Fix rounds" in
-[the workflow](../docs/AGENT_WORKFLOW.md): the advisor for rounds three to five and
-for small rounds six to ten, the owner for every other round. That rule replaces the
-two instructions of 2026-11-18 to bring new defects after a fix round to the owner
-and to ask the owner before a third round. The other stop rules continue to apply.
+fix round, verify the changed commit and the dispositions of the findings. Bring
+new defects found after a fix round on that same revision to the owner before
+folding them into the round. Findings from the first review of a new revision use
+the new revision's fix rounds. A fix commit sent for re-check is not a new revision
+and starts no new count. Who approves a round beyond the second is set by "Fix
+rounds" in [the workflow](../docs/AGENT_WORKFLOW.md): the advisor for rounds three
+to five and for small rounds six to ten, the owner for every other round. That rule
+replaces the instruction of 2026-11-18 to ask the owner before a third round. The
+other stop rules continue to apply.
 
 **Desktop target (owner decisions, 2026-12-03).** The desktop target for the pick
 order in [AGENTS.md](../AGENTS.md) is
