@@ -81,6 +81,7 @@ std::string erv1_doc(std::string_view resolution, std::string_view money, std::s
 const std::string manual_basis =
     byte(2) + field("U") + field("V") + field("2") + field("d") + field("a") + field("x") + byte(0);
 std::string snapshot_basis() { return byte(1) + field(vec::rsv1_s); }
+const std::string rsv1(vec::rsv1_s); // the supplied EVK1 snapshot document S
 std::string e1_doc(std::string_view n = "5", std::string_view d = "6",
                    std::string_view currency = "USD") {
     return erv1_doc("r", "1.20", currency, "EUR", n, d, snapshot_basis());
@@ -199,6 +200,26 @@ TEST(ExactValuation, E4ManualIsSixtySixBytesAndKnownUtcZeroAddsEight) {
         const auto decoded = decode_exact_retained_valuation(erv1(std::string(literal)));
         EXPECT_TRUE(decoded == value);
         EXPECT_EQ(std::get<ManualValuationBasis>(decoded.data().basis).recorded_at_utc_ms, at);
+    }
+}
+
+TEST(ExactValuation, E4ManualKeyIsTheSameFieldsUnderEvk1) { // T553A-6
+    for (const auto &[at, literal] :
+         {std::pair{std::optional<std::int64_t>{}, vec::evk1_manual},
+          std::pair{std::optional<std::int64_t>{0}, vec::evk1_manual_utc0}}) {
+        SCOPED_TRACE(literal.size());
+        const auto value = make_exact_retained_valuation(manual(at));
+        const auto retained = subathon::server::encode_retained_exact_valuation(value);
+        EXPECT_EQ(retained.value.format_ref, vec::evk1_format);
+        EXPECT_EQ(retained.value.document, literal);
+        EXPECT_FALSE(retained.snapshot);
+        const auto decoded =
+            subathon::server::decode_retained_exact_valuation(evk1(std::string(literal)));
+        EXPECT_TRUE(decoded == value);
+        const auto &basis = std::get<ManualValuationBasis>(decoded.data().basis);
+        EXPECT_EQ(basis.decision_ref, "d");
+        EXPECT_EQ(basis.actor_ref, "a");
+        EXPECT_EQ(basis.recorded_at_utc_ms, at);
     }
 }
 
@@ -351,10 +372,9 @@ TEST(ExactValuationRefusalSweep, FactoryOneFaultPerReason) {
 }
 
 TEST(ExactValuationRefusalSweep, Erv1DecodeOneFaultPerReason) {
+    // resource_limit and malformed_document rows: O1CodecOrder (format 257, trailing byte).
     const std::string identity_doc(vec::erv1_identity);
-    refuses_erv1(Error::resource_limit, identity_doc, std::string(257, 's'));
     refuses_erv1(Error::unsupported_format, identity_doc, "subathon.internal.exact-valuation.v2");
-    refuses_erv1(Error::malformed_document, identity_doc + byte(0));
     refuses_erv1(Error::invalid_reference, erv1_doc("", "1", "U", "U", "1", "1", byte(0)));
     refuses_erv1(Error::invalid_money, erv1_doc("r", "x", "U", "U", "1", "1", byte(0)));
     refuses_erv1(Error::invalid_rate, erv1_doc("r", "1", "U", "U", "1", "0", byte(0)));
@@ -369,6 +389,19 @@ TEST(ExactValuationRefusalSweep, Evk1DecodeOneFaultPerReason) {
     const auto other = "RSV1" + field("T") + byte(0) + byte(0) + u32(0) + u32(0) + u32(0) + u32(0);
     refuses_evk1(Error::missing_target, evk1(key));
     refuses_evk1(Error::identity_conflict, evk1(key, other));
+    // T553A-5(a), ruling 553.3: a supplied snapshot under an identity or manual key.
+    refuses_evk1(Error::identity_conflict, evk1(std::string(vec::evk1_identity), rsv1));
+    refuses_evk1(Error::identity_conflict, evk1(std::string(vec::evk1_manual), rsv1));
+}
+
+// SC l.525-526: presence checks follow the fitting scan AND common semantics.
+TEST(ExactValuationGates, Evk1CommonSemanticsBeforePresenceChecks) {
+    const auto snapshot_key =
+        erv1_doc("", "1.20", "USD", "EUR", "5", "6", byte(1) + field("S"), "EVK1");
+    refuses_evk1(Error::invalid_reference, evk1(snapshot_key)); // T553A-4: not missing_target
+    const auto identity_key = erv1_doc("", "1", "U", "U", "1", "1", byte(0), "EVK1");
+    refuses_evk1(Error::invalid_reference,
+                 evk1(identity_key, rsv1)); // T553A-5(a): not identity_conflict
 }
 
 TEST(ExactValuationRefusalSweep, LegacyAdapterOneFaultPerReason) {
@@ -523,6 +556,58 @@ TEST(ExactValuationBudgets, OuterCeilingsAtAndOverTheLimit) {
     const std::string key(vec::evk1_e1);
     refuses_evk1(Error::malformed_document, evk1(key, padded(vec::rsv1_s, 32768)));
     refuses_evk1(Error::resource_limit, evk1(key, padded(vec::rsv1_s, 32769)));
+    for (const std::size_t size : {256U, 257U}) { // T553A-5(b): supplied format_ref (SC l.270)
+        SCOPED_TRACE(size);
+        auto document = evk1(key, rsv1);
+        document.snapshot->format_ref = std::string(size, 'u');
+        refuses_evk1(size == 256 ? Error::unsupported_format : Error::resource_limit, document);
+    }
+}
+
+// T553A-1: factory preflight of each borrowed field (SC §3 l.173/l.177, §4 l.233-235,
+// §7 l.504). At the ceiling the field passes and the stage-2 fault decides (empty
+// resolution_ref; money "x" for the resolution row); ceiling + 1 is resource_limit.
+TEST(ExactValuationBudgets, FactoryChargesEveryBorrowedField) {
+    struct Field {
+        const char *name;
+        std::size_t limit;
+        Error at_limit;
+        void (*set)(Input &, std::string);
+    };
+    const Field fields[] = {
+        {"resolution", 256, Error::invalid_money,
+         [](Input &v, std::string s) {
+             v.resolution_ref = std::move(s);
+             v.original_money.original_decimal = "x";
+         }},
+        {"money", 512, Error::invalid_reference,
+         [](Input &v, std::string s) { v.original_money.original_decimal = std::move(s); }},
+        {"currency", 64, Error::invalid_reference,
+         [](Input &v, std::string s) { v.original_money.currency = std::move(s); }},
+        {"comparison", 64, Error::invalid_reference,
+         [](Input &v, std::string s) { v.comparison_currency = std::move(s); }},
+        {"from", 64, Error::invalid_reference,
+         [](Input &v, std::string s) { manual_of(v).entered_from_currency = std::move(s); }},
+        {"to", 64, Error::invalid_reference,
+         [](Input &v, std::string s) { manual_of(v).entered_to_currency = std::move(s); }},
+        {"decimal", 512, Error::invalid_reference,
+         [](Input &v, std::string s) { manual_of(v).original_decimal = std::move(s); }},
+        {"decision", 256, Error::invalid_reference,
+         [](Input &v, std::string s) { manual_of(v).decision_ref = std::move(s); }},
+        {"actor", 256, Error::invalid_reference,
+         [](Input &v, std::string s) { manual_of(v).actor_ref = std::move(s); }},
+        {"reason", 4096, Error::invalid_reference,
+         [](Input &v, std::string s) { manual_of(v).reason = std::move(s); }},
+    };
+    for (const auto &f : fields) {
+        for (const std::size_t size : {f.limit, f.limit + 1}) {
+            SCOPED_TRACE(std::string(f.name) + " " + std::to_string(size));
+            auto in = manual();
+            in.resolution_ref.clear();
+            f.set(in, std::string(size, '1'));
+            refuses_make(size == f.limit ? f.at_limit : Error::resource_limit, in);
+        }
+    }
 }
 
 // 24 KiB factory site, RSV1 reason shape: raw B = 55 + 5*4096 + L, parsed B = raw + 12.
@@ -554,14 +639,17 @@ TEST(ExactValuationBudgets, FactorySnapshotModelCeiling) {
     refuses_make(Error::resource_limit, reason_input(4030));      // parsed 24577
     refuses_make(Error::invalid_rate, reason_input(4041, "0"));   // raw 24576 admitted
     refuses_make(Error::resource_limit, reason_input(4042, "0")); // raw 24577
+    auto raw_first = reason_input(4042); // T553A-3: raw B 24577 is stage 1 (SC l.504, l.267)
+    raw_first.resolution_ref.clear();    // so it beats the stage-2 reference fault
+    refuses_make(Error::resource_limit, raw_first);
 }
 
 // 32 KiB encode site, RSV1 framed shape: request 4 encodes to 32768 bytes, 5 to 32769.
-Input framed_input(std::size_t request_bytes) {
+Input framed_input(std::size_t request_bytes, std::size_t quotes = 2177) {
     const std::string request(request_bytes, 'r');
     FetchedRateObservationInput source{{"o", "p", "c", request, "e", {}, {}, {}, {}},
                                        {{"A", "B", "1"}}};
-    for (unsigned key = 0; source.quotes.size() < 2177; ++key) {
+    for (unsigned key = 0; source.quotes.size() < quotes; ++key) {
         const auto from = byte(static_cast<unsigned char>(key >> 8));
         const auto to = byte(static_cast<unsigned char>(key & 0xff));
         if (from == "A" && to == "B")
@@ -590,6 +678,17 @@ TEST(ExactValuationBudgets, EncodeSnapshotDocumentCeiling) {
     refuses(Error::resource_limit, [&] { return encode_exact_retained_valuation(oversized); });
     refuses(Error::resource_limit,
             [&] { return subathon::server::encode_retained_exact_valuation(oversized); });
+}
+
+// T553A-2: valuation I <= 4096 (SC §4 l.235), refused by the factory in stage 1. I
+// counts vector lengths only (rate-snapshots-api-v1 l.306-312; Exact adds none):
+// 1 observation + Q quotes + 1 constraint + 1 component + 2 members = Q + 5. Raw B is
+// about 3 bytes per quote, well under 24576, and the 32 KiB encode limit is not used.
+TEST(ExactValuationBudgets, FactoryValuationItemCeiling) {
+    const auto fitting = make_exact_retained_valuation(framed_input(1, 4091)); // I = 4096
+    const auto &model = std::get<SnapshotValuationBasis>(fitting.data().basis).snapshot.data();
+    EXPECT_EQ(model.sources.at(0).data().quotes.size(), 4091U);
+    refuses_make(Error::resource_limit, framed_input(1, 4092)); // I = 4097
 }
 
 // ---- Comparison leaf table (SC §2 operator==) ----------------------------------
@@ -699,6 +798,68 @@ TEST(ExactValuationEquality, EveryManualAndIdentityLeafIsCompared) {
     const auto zero = make_exact_retained_valuation(recorded);
     manual_of(recorded).recorded_at_utc_ms = 1;
     EXPECT_FALSE(zero == make_exact_retained_valuation(recorded)); // recorded value leaf
+}
+
+// T553A-7: leaves that DO change alone. Wide base = rich() plus both UTC values known
+// (0), quotes 3 EUR->GBP and 4 EUQ->XYZ that no constraint uses, observation oo whose
+// (oo,3) backs USD again and whose (oo,4)/(oo,5) back new anchor EUP 1/1 and EUQ, so
+// override m is a redundant rate-1 edge, and a singleton component ZZZ 1/1
+// (rate-snapshots-api-v1 l.119-120, l.218-222, l.402-406, l.465).
+EffectiveRateSnapshotInput wide() {
+    auto s = rich();
+    auto &context = s.sources[0].context;
+    context.source_rate_time.utc_ms = context.publication_time.utc_ms = 0;
+    s.sources[0].quotes.push_back({"EUR", "GBP", "0.90"});
+    s.sources[0].quotes.push_back({"EUQ", "XYZ", "1.20"});
+    s.sources.push_back({{"oo", "p", "c", "r", "e", {}, {}, {}, {}},
+                         {{"EUR", "GBP", "0.90"},
+                          {"EUR", "XYZ", "1.20"},
+                          {"EUR", "USD", "1.20"},
+                          {"EUR", "EUP", "1"},
+                          {"EUR", "EUQ", "1"}}});
+    s.constraints.insert(s.constraints.begin() + 2,
+                         {FetchedRateConstraint{"oo", 3}, FetchedRateConstraint{"oo", 4},
+                          FetchedRateConstraint{"oo", 5}});
+    s.components[0].members.insert(s.components[0].members.begin(), {"EUP", "1", "1"});
+    s.components.push_back({{{"ZZZ", "1", "1"}}});
+    return s;
+}
+FetchedRateConstraint &fetched(Input &v) {
+    return std::get<FetchedRateConstraint>(snap(v).constraints[1]);
+}
+
+TEST(ExactValuationEquality, LeavesThatChangeAloneAreCompared) {
+    expect_leaf_mismatches(
+        {"r", {"1.20", "USD"}, "EUR", "5", "6", SnapshotValuationInput{wide()}},
+        {
+            {"source utc value", [](Input &v) { ctx(v).source_rate_time.utc_ms = 1; }},
+            {"publication utc value", [](Input &v) { ctx(v).publication_time.utc_ms = 1; }},
+            {"unused quote from",
+             [](Input &v) { snap(v).sources[0].quotes[2].from_currency = "CHF"; }},
+            {"unused quote to", [](Input &v) { snap(v).sources[0].quotes[2].to_currency = "CHF"; }},
+            {"override direction",
+             [](Input &v) { std::swap(ovr(v).from_currency, ovr(v).to_currency); }},
+            {"override from", [](Input &v) { ovr(v).from_currency = "EUP"; }},
+            {"override to", [](Input &v) { ovr(v).to_currency = "EUP"; }},
+            {"constraint ordinal (o,2)->(o,4)", [](Input &v) { fetched(v).quote_ordinal = 4; }},
+            {"constraint observation (o,2)->(oo,2)",
+             [](Input &v) { fetched(v).observation_ref = "oo"; }},
+            {"singleton member currency",
+             [](Input &v) { snap(v).components[1].members[0].currency = "ZZQ"; }},
+        });
+    // Manual at N/D 1/1: the entered direction alone (SC l.181-183; 1 is its own inverse).
+    expect_leaf_mismatches(
+        {"r", {"1", "U"}, "V", "1", "1", ManualValuationBasis{"U", "V", "1", "d", "a", "x", {}}},
+        {{"entered direction", [](Input &v) {
+              std::swap(manual_of(v).entered_from_currency, manual_of(v).entered_to_currency);
+          }}});
+    // The basis alternative alone: E1's snapshot vs a manual EUR->USD 1.20 (inverse 5/6).
+    const auto snapshot = make_exact_retained_valuation(e1());
+    const auto entered = make_exact_retained_valuation(edit(e1(), [](Input &v) {
+        v.basis = ManualValuationBasis{"EUR", "USD", "1.20", "d", "a", "x", {}};
+    }));
+    EXPECT_FALSE(snapshot == entered);
+    EXPECT_FALSE(entered == snapshot);
 }
 
 // ---- E20 legacy adapter -----------------------------------------------------------

@@ -56,6 +56,16 @@ inline constexpr char evk1_identity_bytes[] = "\x45\x56\x4b\x31" SUBATHON_E3_BOD
 inline constexpr char erv1_manual_bytes[] = SUBATHON_E4_BODY "\x00";
 inline constexpr char erv1_manual_utc0_bytes[] = SUBATHON_E4_BODY "\x01\x00\x00\x00\x00\x00\x00\x00\x00";
 #undef SUBATHON_E4_BODY
+// E4 as EVK1 (SC l.356-358: same common fields and manual alternative), written out
+// by hand again: magic, r 1 U V 2 1, tag 02, U V 2, decision d BEFORE actor a, x.
+#define SUBATHON_E4_KEY                                                                            \
+    "\x45\x56\x4b\x31" "\x00\x00\x00\x01\x72" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x55"         \
+    "\x00\x00\x00\x01\x56" "\x00\x00\x00\x01\x32" "\x00\x00\x00\x01\x31" "\x02"                     \
+    "\x00\x00\x00\x01\x55" "\x00\x00\x00\x01\x56" "\x00\x00\x00\x01\x32"                            \
+    "\x00\x00\x00\x01\x64" "\x00\x00\x00\x01\x61" "\x00\x00\x00\x01\x78"
+inline constexpr char evk1_manual_bytes[] = SUBATHON_E4_KEY "\x00";
+inline constexpr char evk1_manual_utc0_bytes[] = SUBATHON_E4_KEY "\x01\x00\x00\x00\x00\x00\x00\x00\x00";
+#undef SUBATHON_E4_KEY
 
 // clang-format on
 template <std::size_t N> constexpr std::string_view bytes(const char (&value)[N]) {
@@ -68,6 +78,9 @@ inline constexpr auto erv1_identity = bytes(erv1_identity_bytes);
 inline constexpr auto evk1_identity = bytes(evk1_identity_bytes);
 inline constexpr auto erv1_manual = bytes(erv1_manual_bytes);
 inline constexpr auto erv1_manual_utc0 = bytes(erv1_manual_utc0_bytes);
+inline constexpr auto evk1_manual = bytes(evk1_manual_bytes);
+inline constexpr auto evk1_manual_utc0 = bytes(evk1_manual_utc0_bytes);
+static_assert(evk1_manual.size() == 66 && evk1_manual_utc0.size() == 74);
 static_assert(erv1_format.size() == 36 && evk1_format.size() == 40 && rsv1_format.size() == 39);
 static_assert(rsv1_s.size() == 136 && erv1_e1_head.size() + 136 == 182 && evk1_e1.size() == 47);
 static_assert(erv1_identity.size() == 35 && evk1_identity.size() == 35);
