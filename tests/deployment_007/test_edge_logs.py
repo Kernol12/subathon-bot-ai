@@ -15,25 +15,21 @@ from edge_harness import (BEARER, Edge, EdgeCase, by_name, echoes, expected, for
 
 SINK_LIMIT = 8 << 20  # bounded observation: a larger sink is a failure (AI l.447)
 NAMES = (b'cookie', b'auth', b'expect', b'path', b'query', b'header', b'body', b'forwarded')
-# Test-owned scratch config: the stub plus debug logging and an access log to stderr.
-# S1 uses it as the scanner's live positive control, S6 as a forbidden logging profile.
-LOGGING = """{
-\tadmin off
-\tauto_https off
-\tdebug
-}
-https://{$SUBATHON_EDGE_AUTHORITY}:{$SUBATHON_EDGE_PORT} {
-\tbind {$SUBATHON_EDGE_BIND}
-\ttls {$SUBATHON_EDGE_CERT} {$SUBATHON_EDGE_KEY}
-\tlog {
-\t\toutput stderr
-\t}
-\treverse_proxy {$SUBATHON_EDGE_UPSTREAM} {
-\t\ttransport http {
-\t\t\tcompression off
-\t\t}
-\t}
-}
+# Test-owned scratch config (JSON, 593.2 Q2): the stock proxy plus debug logging and an
+# access log to stderr, equivalent to `caddy adapt` of the former Caddyfile text. S1 uses it as
+# the scanner's live positive control, S6 as a forbidden logging profile.
+LOGGING = """{"admin": {"disabled": true},
+ "logging": {"logs": {"default": {"level": "DEBUG", "exclude": ["http.log.access.log0"]},
+   "log0": {"writer": {"output": "stderr"}, "level": "DEBUG", "include": ["http.log.access.log0"]}}},
+ "apps": {"http": {"servers": {"srv0": {
+   "listen": ["{env.SUBATHON_EDGE_BIND}:{env.SUBATHON_EDGE_PORT}"],
+   "routes": [{"match": [{"host": ["{env.SUBATHON_EDGE_AUTHORITY}"]}], "terminal": true,
+     "handle": [{"handler": "reverse_proxy", "transport": {"protocol": "http", "compression": false},
+                 "upstreams": [{"dial": "{env.SUBATHON_EDGE_UPSTREAM}"}]}]}],
+   "tls_connection_policies": [{"certificate_selection": {"any_tag": ["cert0"]}}],
+   "automatic_https": {"disable": true}, "logs": {"default_logger_name": "log0"}}}},
+  "tls": {"certificates": {"load_files": [
+   {"certificate": "{env.SUBATHON_EDGE_CERT}", "key": "{env.SUBATHON_EDGE_KEY}", "tags": ["cert0"]}]}}}}
 """
 
 
@@ -96,8 +92,8 @@ class ScannerControl(unittest.TestCase):
         # launcher, so the sink-capture control starts Caddy directly instead.
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory, True)
-        (directory / 'Caddyfile').write_text(LOGGING)
-        edge = Edge(config=directory / 'Caddyfile', direct=True)
+        (directory / 'logging.json').write_text(LOGGING)
+        edge = Edge(config=directory / 'logging.json', direct=True)
         self.addCleanup(edge.close)
         c = canaries(b'scan')
         edge.send(canary_request(c))
@@ -181,8 +177,8 @@ class Readiness(unittest.TestCase):
     def test_s6_forbidden_logging_not_ready(self):  # ST l.600; 592.1 Q10
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory, True)
-        (directory / 'Caddyfile').write_text(LOGGING)
-        edge = Edge(config=directory / 'Caddyfile', require_ready=False)
+        (directory / 'logging.json').write_text(LOGGING)
+        edge = Edge(config=directory / 'logging.json', require_ready=False)
         self.addCleanup(edge.close)
         if edge.ready:
             edge.send(request(b'Authorization: ' + BEARER))

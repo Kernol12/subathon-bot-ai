@@ -1,0 +1,23 @@
+{
+  "admin": {"disabled": true},
+  "apps": {
+    "http": {"servers": {"srv0": {
+      "listen": ["{env.SUBATHON_EDGE_BIND}:{env.SUBATHON_EDGE_PORT}"],
+      "routes": [{
+        "match": [{"host": ["{env.SUBATHON_EDGE_AUTHORITY}"]}],
+        "handle": [{"handler": "reverse_proxy",
+                    "transport": {"protocol": "http", "compression": false},
+                    "upstreams": [{"dial": "{env.SUBATHON_EDGE_UPSTREAM}"}]}],
+        "terminal": true
+      }],
+      "tls_connection_policies": [
+        {"match": {"sni": ["{env.SUBATHON_EDGE_AUTHORITY}"]}, "certificate_selection": {"any_tag": ["cert0"]}},
+        {}
+      ],
+      "automatic_https": {"disable": true}
+    }}},
+    "tls": {"certificates": {"load_files": [
+      {"certificate": "{env.SUBATHON_EDGE_CERT}", "key": "{env.SUBATHON_EDGE_KEY}", "tags": ["cert0"]}
+    ]}}
+  }
+}

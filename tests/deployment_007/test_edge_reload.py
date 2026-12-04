@@ -47,8 +47,8 @@ class Reload(unittest.TestCase):
     def test_r2_failed_replacement_never_ready(self):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory, True)
-        (directory / 'Caddyfile').write_text('{\n\tbroken\n')
-        edge = Edge(config=directory / 'Caddyfile', require_ready=False)
+        (directory / 'broken.json').write_text('{"admin": {"disabled": true},\n')
+        edge = Edge(config=directory / 'broken.json', require_ready=False)
         self.addCleanup(edge.close)
         c = canaries(b'hotel')
         if edge.ready:
