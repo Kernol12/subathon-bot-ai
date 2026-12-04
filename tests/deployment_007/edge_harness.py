@@ -462,7 +462,10 @@ def tcp_sockets(pid, state):
     base = Path('/proc') / str(pid)
     inodes = set()
     for fd in (base / 'fd').iterdir():
-        target = os.readlink(fd)  # an unreadable fd raises (V593T-3); nothing is dropped
+        try:
+            target = os.readlink(fd)
+        except FileNotFoundError:  # closed since listed (the listing's own fd too): not held
+            continue  # any other error, an unreadable fd included, raises (V593T-3)
         if target.startswith('socket:['):
             inodes.add(target[8:-1])
     found = []
