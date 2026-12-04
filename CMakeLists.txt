@@ -147,7 +147,7 @@ endif()
 add_subdirectory(server EXCLUDE_FROM_ALL)
 # DESKTOP-001A: the desktop client and its Qt Quick shell build only for their own suite.
 if(BUILD_TESTING AND SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
-    find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Qml Quick QuickTest Test)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Qml Quick QuickTest Test LinguistTools)
     add_subdirectory(desktop EXCLUDE_FROM_ALL)
 endif()
 add_executable(subathon_scaffold_info scaffold/main.cpp)

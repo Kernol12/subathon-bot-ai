@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Desktop management client (DESKTOP-001A). The models need Qt Core only; the Qt Quick shell
-# module Subathon.Desktop adds Gui, Qml and Quick. Added by the root CMakeLists.txt only when
-# the desktop-client suite is selected.
+# module Subathon.Desktop adds Gui, Qml and Quick, and the catalogs need LinguistTools. Added
+# by the root CMakeLists.txt only when the desktop-client suite is selected.
 add_library(subathon_desktop_client STATIC
     include/subathon/desktop/connection_state.hpp
     include/subathon/desktop/negotiate_client.hpp
@@ -19,7 +19,28 @@ subathon_target_options(subathon_desktop_client)
 # Lets the QML type registrar see the client enums and their namespace.
 qt_extract_metatypes(subathon_desktop_client)
 
-# Static QML module; consumers link subathon_desktop_shellplugin and import the plugin.
+# Catalogs: lrelease (Qt6::lrelease, build time only) compiles the tracked generated text of
+# localization/messages.json, and the .qm files are embedded under :/i18n for LanguageModel.
+# The tracked text itself is regenerated only by the translation-catalog-debug preset.
+qt_add_lrelease(
+    TS_FILES
+        "${PROJECT_SOURCE_DIR}/localization/generated/qt/messages_en.ts"
+        "${PROJECT_SOURCE_DIR}/localization/generated/qt/messages_de.ts"
+    OPTIONS -fail-on-unfinished
+    LRELEASE_TARGET subathon_desktop_catalogs
+    QM_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/i18n"
+    QM_FILES_OUTPUT_VARIABLE sbt_desktop_qm_files
+    NO_GLOBAL_TARGET)
+qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
+    PREFIX /i18n
+    BASE "${CMAKE_CURRENT_BINARY_DIR}/i18n"
+    FILES ${sbt_desktop_qm_files})
+
+# Static QML module; consumers link subathon_desktop_shellplugin and import the plugin. The QML
+# files are aliased to the module root so they see the module's C++ types (Connection).
+foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector)
+    set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
+endforeach()
 qt_add_library(subathon_desktop_shell STATIC)
 set_target_properties(subathon_desktop_shell PROPERTIES AUTOMOC ON)
 qt_add_qml_module(subathon_desktop_shell
@@ -27,7 +48,7 @@ qt_add_qml_module(subathon_desktop_shell
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
     QML_FILES qml/ShellWindow.qml qml/ConnectionStatus.qml qml/AppearanceSelector.qml
-    SOURCES src/qml_registration.hpp)
+    SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp)
 target_include_directories(subathon_desktop_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(subathon_desktop_shell PUBLIC subathon_desktop_client Qt6::Gui Qt6::Qml Qt6::Quick)
 subathon_target_options(subathon_desktop_shell)
