@@ -77,6 +77,15 @@ INSTANTIATE_TEST_SUITE_P(
         // Q3 "earlier values unrestricted", ST l.172 "including empty strings": an
         // earlier empty Via (`Via: ` CRLF = 7) is counted: 149 + 7 + 16 + 87 = 259, 7.
         Row{"EarlierEmptyVia259", literal("Via: \r\n"sv, caddy), 7, 259, true},
+        // Q3 "unrestricted": a non-empty earlier value with no protocol shape
+        // (`Via: (x)` CRLF = 10) is counted: 149 + 10 + 16 + 87 = 262, 7 fields. Kills a
+        // widening that refuses non-protocol earlier values while allowing empty ones.
+        Row{"EarlierFreeFormVia262", literal("Via: (x)\r\n"sv, caddy), 7, 262, true},
+        // Q3 "count every Via": four occurrences, last `1.1 Caddy`: 149 + 17 + 17 + 17
+        // + 16 + 87 = 303, fields 2 + 4 Via + 3 = 9. Kills an invented three-Via cap.
+        Row{"FourVia303",
+            literal(std::string(edge_a) + std::string(edge_b) + std::string(edge_a), caddy), 9, 303,
+            true},
         // Near misses: the last Via is wrong (an otherwise valid earlier Caddy Via does
         // not rescue it), the Caddy Via is absent, or there is no Via at all.
         Row{"LastViaEdgeA269", literal({}, caddy, edge_a), 7, 269, false},
