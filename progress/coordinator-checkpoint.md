@@ -364,15 +364,18 @@ and providers — default restored" and "Codex model") wherever they differ from
     its screens; (4) documentation and contract wording; (5) cleanup planning.
     Build and CI files are not a kind: process, CI and `tools/` changes keep the
     owner rule in [AGENTS.md](../AGENTS.md), and the coordinator keeps the shared
-    CMake, CI, acceptance map and checkpoint, as "Parallel work" above says. An
-    author under this item may add a suite to its existing CI job with its
-    library-list entry, as any author may.
+    CMake, CI, acceptance map and checkpoint, as "Parallel work" above says. One
+    narrow exception to the kinds check exists: adding the stage's suite to its
+    existing CI job with its library-list entry. The assignment records those
+    paths, and the coordinator makes or integrates that edit in the shared
+    files, as for any author. Every other CI or `tools/` change in a stage means
+    the stage does not qualify.
   - **Which stages qualify.** Before assigning a stage, the coordinator lists in
     the assignment on the issue the files the stage changes, the files and
     behaviour the author must understand to do it (tests, fixtures and build
     files included), every kind above that applies, the tier and the reviewers.
-    The stage qualifies only when all of that lies in kinds 1 to 4 and none of
-    it touches: authentication, sessions, credentials, tokens or permissions;
+    The stage qualifies only when all of that, apart from the recorded CI
+    enrolment paths named above, lies in kinds 1 to 4 and none of it touches: authentication, sessions, credentials, tokens or permissions;
     the HTTP host, its sockets, parsing or lifecycle; ingress or the proxy; SQL
     migrations, recovery or the single writer; the persisted rule chain; a
     provider connector; restricted material; a task or file with a recorded
@@ -380,9 +383,14 @@ and providers — default restored" and "Codex model") wherever they differ from
     that it needs a file or behaviour outside the recorded list, it stops and
     reports, and the coordinator reassesses before any further work; a stage
     that no longer qualifies goes to a fresh Claude author as an ordinary
-    reassignment, and both sessions are listed as authors.
-  - **Reviews.** The assignment fixes the review sequence, and it stays fixed
-    for the stage. A stage started with a Codex author follows the default split
+    reassignment. Both assignments are recorded in the handoff, and every
+    session that wrote any part of the stage is listed as an author, in tier A
+    also in the proof.
+  - **Reviews.** The assignment records the review sequence for the stage's
+    tier. A takeover or reassignment keeps that sequence. When the tier is
+    raised under "Review tiers" in [the workflow](../docs/AGENT_WORKFLOW.md),
+    the coordinator updates the assignment and obtains the reviews of the
+    higher tier. A stage started with a Codex author follows the default split
     under "Roles and providers — default restored": tier A is a Claude initial
     review, a Codex verification and a Claude closing review; tier B is one
     Claude review; tier C keeps its checks-only rule. It keeps that sequence
@@ -411,10 +419,16 @@ and providers — default restored" and "Codex model") wherever they differ from
     Codex author or helper session started under this item, and the session had
     stayed inside the files and behaviour recorded in its assignment. It never
     applies to a usage limit, to a refusal by the Codex approval review, a
-    sandbox or a permission check, or to a review. When the source of the
-    refusal is unclear, when the session had gone outside its recorded list, or
-    when the refusal shows that the stage holds excluded work, "Refused steps"
-    applies and "Provider flags" above is followed. Otherwise:
+    sandbox or a permission check, or to a review. The filter's usual message
+    says that the content was flagged for possible cybersecurity risk; that
+    message is the case this takeover was approved for, exactly as in "Claude
+    review after a filter-refused Codex review", and for a session under this
+    item the takeover takes the place of the stop in "Provider flags" above.
+    That stop stays in every other case: when the signal cannot be classified
+    as OpenAI's content filter, when the session had gone outside its recorded
+    list, or when the refusal shows that the stage holds excluded work. Then
+    "Refused steps" applies, the work is saved as "Provider flags" says, and
+    the step goes to the owner. Otherwise:
     - No session retries the Codex session, and no session rewords its brief.
     - The coordinator stops the assignment and records in a comment on the
       task's issue the time, the session, the stage, the starting commit, the
@@ -438,8 +452,11 @@ and providers — default restored" and "Codex model") wherever they differ from
       "Refused steps" applies and the step goes to the owner. "Plain second
       attempt" stays what it is, a rule for a refused command of a Claude
       runner; it never covers a refusal of the task's content.
-  - **Two refusals close a kind.** A filter refusal counts once for each kind
-    recorded in the refused session's assignment. When a kind has two, the
+  - **Two refusals close a kind.** Each refusal by OpenAI's content filter of a
+    Codex author or helper session under this item counts once for every kind
+    recorded in that session's assignment; a cleanup-only helper is recorded
+    under cleanup planning. A refused Codex review or verification and a
+    refusal of a Claude session do not count here. When a kind has two, the
     coordinator starts no further Codex author or helper in an assignment that
     records that kind, and the advisor says so in the owner's next digest. Only
     the owner reopens a kind.
@@ -447,10 +464,11 @@ and providers — default restored" and "Codex model") wherever they differ from
     Claude because of a usage limit, as "A Codex review at a usage limit" says.
     So the coordinator starts every ready Codex review before any new Codex
     author or helper. When Codex reports a usage limit, "Provider usage limits"
-    in [docs/ADVISOR.md](../docs/ADVISOR.md) applies unchanged, the first
-    capacity after it goes to the reviews that are ready to run, and a new
-    Codex author or helper starts only when those have finished and the limit
-    has cleared. A review held by a refusal is not waiting on capacity and
+    in [docs/ADVISOR.md](../docs/ADVISOR.md) applies with one order: each
+    hourly resume attempt goes first to the Codex reviews that are ready to
+    run, on their existing allocations. A paused Codex author or helper is
+    resumed, and a new one is started, only when those reviews have finished
+    and the limit has cleared. A review held by a refusal is not waiting on capacity and
     does not block this. Meanwhile a stage that has not started may be assigned
     to a Claude author, recorded before it starts; a stage already started with
     a Codex author waits and is not moved.
@@ -462,9 +480,11 @@ and providers — default restored" and "Codex model") wherever they differ from
     ends this item, or the Claude trial as "Ending the trial" below says, the
     coordinator starts no new assignment under this item. Completed work and
     receipts stay valid, and each started stage keeps its recorded review
-    sequence. A fix or a takeover still needed on a started stage goes to a
-    Claude author; a refused step that is still open is carried forward as
-    "Ending the trial" says. Removing this item also removes its pointers in
+    sequence. A fix still needed on a started stage goes to a Claude author. A
+    takeover that this item had already allowed before the end, after a clear
+    filter refusal inside the recorded scope, may finish. Every refusal stop
+    that is still open is carried forward as "Ending the trial" says, and the
+    refused step resumes only after the owner's disposition. Removing this item also removes its pointers in
     "Roles" and "Refused steps" above, in "Roles" of
     [the workflow](../docs/AGENT_WORKFLOW.md), in "Security-blocked tasks" in
     [docs/ADVISOR.md](../docs/ADVISOR.md) and in point 2 of ADR-0014.
