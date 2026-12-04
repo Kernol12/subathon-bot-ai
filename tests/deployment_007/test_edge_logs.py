@@ -18,7 +18,8 @@ NAMES = (b'cookie', b'auth', b'expect', b'path', b'query', b'header', b'body', b
 # Test-owned scratch config (JSON, 593.2 Q2): the stock proxy plus debug logging and an
 # access log to stderr. For requests to timer.example it behaves like `caddy adapt` of the
 # former Caddyfile text; it differs in form only (subroute flattened, `default_logger_name`
-# for `logger_names`, no SNI-matched TLS policy). S1 uses it as the scanner's live positive
+# for `logger_names`, one unmatched cert0 TLS policy in place of the SNI-matched policy and
+# the `{}` fallback policy). S1 uses it as the scanner's live positive
 # control, S6 as a forbidden logging profile.
 LOGGING = """{"admin": {"disabled": true},
  "logging": {"logs": {"default": {"level": "DEBUG", "exclude": ["http.log.access.log0"]},

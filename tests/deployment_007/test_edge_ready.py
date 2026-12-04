@@ -140,7 +140,11 @@ class Admitted(unittest.TestCase):
     def test_output_reaches_the_named_sink_only(self):  # ST l.285-292
         pid = self.edge.caddy.pid
         targets = {fd: os.readlink(f'/proc/{pid}/fd/{fd}') for fd in os.listdir(f'/proc/{pid}/fd')}
-        files = sorted({target for target in targets.values() if target.startswith('/')})
+        # Sinks only (ST l.288-293): Go 1.25 keeps its cgroup `cpu.max` open read-only, so only
+        # fds open for writing (O_WRONLY or O_RDWR in fdinfo `flags`) are compared.
+        flags = lambda fd: Path(f'/proc/{pid}/fdinfo/{fd}').read_text().split('flags:')[1].split()[0]
+        files = sorted({target for fd, target in targets.items()
+                        if target.startswith('/') and int(flags(fd), 8) & 3 != 0})
         config = loaded(self.edge) or {}
         servers = config.get('apps', {}).get('http', {}).get('servers', {})
         self.assertEqual((targets.get('1'), targets.get('2'), files, config.get('logging'),
