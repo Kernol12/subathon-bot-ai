@@ -90,7 +90,7 @@ foreach(api_013_case IN ITEMS
         C11_reader_lifetime:second_worker C11_reader_lifetime:second_qt
         C11_reader_lifetime:work_ended C11_reader_lifetime:cancelled
         C11_reader_lifetime:host_revoked C11_reader_lifetime:peer_closed
-        C11_reader_lifetime:second_io)
+        C11_reader_lifetime:second_io C11_reader_lifetime:job_freed)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server" TIMEOUT 180

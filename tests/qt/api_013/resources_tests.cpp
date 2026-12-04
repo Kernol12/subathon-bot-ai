@@ -477,6 +477,8 @@ class Api013ResourcesTests final : public QObject {
     // - second_qt / second_io: the same across facades for the Qt and the IO owner.
     // - work_ended: password work ended while the worker still holds the job: it, the Qt and
     //   the IO owner still read.
+    // - job_freed (advisor 600.22, Q-RL1 (i)): password work ended and the last borrow returned,
+    //   so the job is freed: Qt and IO reads are unavailable, nothing revoked, Q stays live.
     // - cancelled / host_revoked (a policy change seen at the next use) / peer_closed: Qt, IO
     //   and worker reads are all unavailable.
     void C11_reader_lifetime_data() {
@@ -490,6 +492,7 @@ class Api013ResourcesTests final : public QObject {
         QTest::newRow("host_revoked") << 6;
         QTest::newRow("peer_closed") << 7;
         QTest::newRow("second_io") << 8;
+        QTest::newRow("job_freed") << 9;
     }
     void C11_reader_lifetime() {
         QFETCH(int, variant);
@@ -508,6 +511,19 @@ class Api013ResourcesTests final : public QObject {
                 r.wait([&] { return q.status().state == auth::RequestState::ended; }, where);
                 require(q.status().cause == cause, where);
             };
+            if (variant == 9) { // the job held on the Qt owner until it is freed
+                auto f = ok(held->elapsed(), "The job's facade");
+                (void)ok(f.read(), "Qt read while the job exists");
+                q.end_password_work();
+                (void)ok(f.read(), "Qt read: work ended, the borrow still out");
+                (void)ok(r.transport->on_io([&] { return f.read(); }), "IO read, borrow still out");
+                held.reset(); // the last borrow returns
+                r.wait([&] { return !r.inspect_auth().permit_held; }, "The job is freed");
+                refused(f.read(), AuthFailure::elapsed_unavailable, "Qt read after the job freed");
+                refused(r.transport->on_io([&] { return f.read(); }),
+                        AuthFailure::elapsed_unavailable, "IO read after the job freed");
+                return require(live(), "Nothing revoked; Q stays live");
+            }
             if (variant == 8) { // two facades, both read on the peer's IO owner
                 auto f1 = ok(held->elapsed(), "First facade");
                 r.elapsed->now = 1000 * ms + 100;
