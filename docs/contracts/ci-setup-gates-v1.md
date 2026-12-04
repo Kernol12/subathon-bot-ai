@@ -557,6 +557,9 @@ Revision note, advisor 1125.2 and 1125.5. It adds one private acquisition; §§1
 - **No retry (§3).** `acquire` runs `apt-get update` once and `apt-get download name=version`
   once, each with `-o Acquire::Retries=0`. Any nonzero exit, including an HTTP 503 from the
   snapshot service, fails closed with no second call. Persistent 503s go to the owner.
+  This private update is outside §1's one-update-call bound, which belongs to
+  `prepare_ubuntu_apt.py`. The private `-o Acquire::Retries=0` overrides the system
+  `Acquire::Retries "1"` for this acquisition only; the system setting is unchanged.
 - **Index check, between update and download.** For each pin, the fetched Packages indexes must
   hold exactly one stanza with its Package, Version and Architecture in every listed suite
   where it appears, and in at least one of its `ubuntu_suites`; each such stanza's `Size` and
