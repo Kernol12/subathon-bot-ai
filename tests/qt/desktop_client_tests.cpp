@@ -128,9 +128,9 @@ QList<ConnectionState> recorded(const QSignalSpy &spy) {
     return states;
 }
 
-constexpr int kTimerMs = 50;       // QTimerClock rows: a short synthetic interval
-constexpr int kQuietMs = 500;      // "did not fire" waits 10 intervals
-constexpr int kGenerousMs = 10000; // upper bound for "fired"
+constexpr int kTimerMs = 50;      // QTimerClock rows: a short synthetic interval
+constexpr int kQuietMs = 500;     // "did not fire" waits 10 intervals
+constexpr int kGenerousMs = 5000; // upper bound for "fired"
 
 const QByteArray kNearMissVersion = R"({"selected_version":"reference.v1","capabilities":[]})";
 
