@@ -7,10 +7,12 @@ dir, makes the copy read-only, checks its sha256 and execs `caddy run --config <
 --pingback 127.0.0.1:<port>`. Readiness is the gate's verdict on that pingback (AI
 l.331-333, 592.3), never the listener: the consumer (here the harness) holds it. Each
 negative row carries the class's admitted positive control in its own comparison.
-Conjunct table: build/evidence/593/tests/fix-r3/gate-table.md. Limit (593.4): every
+Conjunct table: build/evidence/593/tests/fix-r4/gate-table.md. Limit (593.4): every
 unprivileged change to the copy moves its ctime (fix-r3/ctime-probe.log), so the gate's
 pingback-time re-hash cannot be separated from its launch-time digest or from ctime without
-privilege; G8a-5 isolates the digest against the admitted template instead (V593T-1)."""
+privilege; G8a-5 isolates the digest against the admitted template instead (V593T-1).
+Reading 593.5: admission by content (SC check 5). The scratch-copy controls give the launcher
+the admitted bytes at another path and expect ready: CONFIG names where the bytes come from."""
 import hashlib
 import json
 import os
@@ -20,6 +22,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -65,10 +68,11 @@ def state(path):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, digest
 
 
-def direct(edge, args, process_state, sink=subprocess.DEVNULL):
+def direct(edge, args, process_state, sink=subprocess.DEVNULL, executable=None):
     """Start Caddy itself with `args` and the stopped Caddy's exact environ, rlimits and cwd
     (T593D-1), so argv, or a named rlimit or sink, is the only difference; the gate's verdict
-    on its pingback, or None when it never pinged (V593T-3: a refusal is False)."""
+    on its pingback, or None when it never pinged (V593T-3: a refusal is False). `executable`
+    runs another program under Caddy's exact argv (SC check 2)."""
     environ, rlimits, cwd = process_state
 
     def apply_rlimits():
@@ -76,7 +80,7 @@ def direct(edge, args, process_state, sink=subprocess.DEVNULL):
             resource.setrlimit(kind, value)
     process = subprocess.Popen([os.environ['SUBATHON_SESSION010_CADDY'], *args], env=environ, cwd=cwd,
                                stdin=subprocess.DEVNULL, stdout=sink, stderr=sink,
-                               preexec_fn=apply_rlimits)
+                               preexec_fn=apply_rlimits, executable=executable)
     try:
         connection = accept_ping(edge.pingback, process) if '--pingback' in args else None
         result = None if connection is None else verdict(process.pid, connection, edge.env)
@@ -98,11 +102,11 @@ def drop(node, key):
 
 def places(config, value):
     """Key paths (list indices and the server name left out) at which `value` occurs."""
-    found = set()
+    found = []
     for path, node in walk(config):
         keys = [key for key in path if isinstance(key, str)]
         if node == value:
-            found.add(tuple(keys[:3] + keys[4:] if keys[:3] == ['apps', 'http', 'servers'] else keys))
+            found.append(tuple(keys[:3] + keys[4:] if keys[:3] == ['apps', 'http', 'servers'] else keys))
     return found
 
 
@@ -136,7 +140,7 @@ class Admitted(unittest.TestCase):
     def tearDownClass(cls):
         cls.edge.close()
 
-    def scratch(self):
+    def scratch(self):  # scratch-copy controls: reading 593.5, admission by content (SC check 5)
         directory = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, directory, True)
         return directory
@@ -185,14 +189,15 @@ class Admitted(unittest.TestCase):
         strings = [s for p, value in walk(config) for s in (*p, value) if isinstance(s, str)]
         leaks = ['raw'] * (b'{env.' in text) + [s for s in strings if '{env.' in s]
         server, files = ('apps', 'http', 'servers'), ('apps', 'tls', 'certificates', 'load_files')
-        wanted = ((HOST, server + ('routes', 'match', 'host')),
+        wanted = ((HOST, ('routes', 'match', 'host')),  # at any depth of the route tree (T593D-12)
                   (f'{ADDRESS}:{self.edge.port}', server + ('listen',)),
                   (f'{ADDRESS}:{self.edge.observer.port}', ('handle', 'upstreams', 'dial')),
                   (str(self.edge.work / 'leaf.crt.pem'), files + ('certificate',)),
                   (str(self.edge.work / 'leaf.key.pem'), files + ('key',)))
         misplaced = [value for value, tail in wanted
                      if not any(p[-len(tail):] == tail for p in places(config, value))]
-        self.assertEqual((config is not None, leaks, misplaced), (True, [], []))
+        hosts = [p for p in places(config, HOST) if p[:3] == server and p[-3:] == wanted[0][1]]
+        self.assertEqual((config is not None, leaks, misplaced, len(hosts)), (True, [], [], 1))
 
     def test_q5_launcher_limits(self):  # ST l.255; SC Q5: fds and core dumps from the launcher
         found = limits(self.edge.caddy.pid)
@@ -230,7 +235,16 @@ class Admitted(unittest.TestCase):
             config = json.loads(CONFIG.read_text())
             removed = drop(config, key)
             verdicts[key] = (removed > 0, self.gated(config=variant(directory, key + '.json', config))[1])
-        self.assertEqual((self.ready, control, verdicts), (True, True, {key: (True, False) for key in FACTS}))
+        # C11: `disable` swapped for no certificates and no redirects, so no ACME or port-80 listener
+        # starts (probe fix-r4/c11-probe-variant.log: no outbound contact; T593D-14).
+        config = json.loads(CONFIG.read_text())
+        servers = config.get('apps', {}).get('http', {}).get('servers', {}).values()
+        swapped = [s.update(automatic_https={'disable_certificates': True, 'disable_redirects': True})
+                   for s in servers if s.get('automatic_https') == {'disable': True}]
+        verdicts['automatic_https'] = (len(swapped) > 0,
+                                       self.gated(config=variant(directory, 'auto.json', config))[1])
+        self.assertEqual((self.ready, control, verdicts),
+                         (True, True, {key: (True, False) for key in (*FACTS, 'automatic_https')}))
 
     def test_q5_launcher_facts_decide(self):  # SC Q5 NOFILE, core and output, each alone
         edge, ready = self.gated()
@@ -260,6 +274,24 @@ class Admitted(unittest.TestCase):
         refused = edge.gate()
         self.assertEqual((self.ready, control, len(changed) > 0, path is not None and state(path)[:5] == before,
                           refused), (True, True, True, True, False))
+
+    def test_g8a6_process_identity_decides(self):  # SC "gate verifies" 2 and 6 (T593D-10)
+        edge, ready = self.gated()
+        args, (environ, rlimits, cwd) = stopped(edge)
+        host, port = edge.env['SUBATHON_EDGE_PINGBACK'].rsplit(':', 1)
+        # Impostor: python3 under Caddy's exact argv runs ./run, which holds the pingback.
+        (Path(cwd) / 'run').write_text(f'import socket, time\n'
+                                       f's = socket.create_connection(({host!r}, {port}))\ntime.sleep(30)\n')
+        name = 'SUBATHON_EDGE_MEMORY_MAX'  # read by no other check, so only check 6 sees it
+        starts = {'pinned': (environ, None), 'impostor': (environ, sys.executable),
+                  'extra': ({**environ, 'GOMAXPROCS': '64'}, None),
+                  'removed': ({k: v for k, v in environ.items() if k != name}, None),
+                  'changed': ({**environ, name: '2147483648'}, None)}
+        verdicts = {key: direct(edge, args[1:], (env, rlimits, cwd), executable=program)
+                    for key, (env, program) in starts.items()}
+        self.assertEqual((ready, environ.get(name), verdicts),
+                         (True, DECLARED[name], {'pinned': True, 'impostor': False, 'extra': False,
+                                                 'removed': False, 'changed': False}))
 
     def test_g8a2_direct_start_with_variant(self):  # SC row G8a-2
         edge, ready = self.gated()
