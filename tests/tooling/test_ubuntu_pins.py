@@ -21,6 +21,8 @@ import ubuntu_pins as pins
 
 SNAPSHOT = "20261203T060000Z"
 SNAPSHOT_URI = "https://snapshot.ubuntu.com/ubuntu/20261203T060000Z"
+OTHER_SNAPSHOT = "20250101T000000Z"  # a second valid ID: no step may hard-code SNAPSHOT
+OTHER_URI = "https://snapshot.ubuntu.com/ubuntu/20250101T000000Z"
 KEYRING = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
 SUITES = ["noble", "noble-updates", "noble-security"]
 SHOW = "--showformat=${Package}\n${Version}\n${Architecture}"
@@ -98,12 +100,34 @@ def deb822(text):
     return stanzas
 
 
-def assert_private_sources(text):
+def assert_private_sources(text, uri=SNAPSHOT_URI):
     """Whole-token equality of the one private stanza; no other field or stanza."""
-    expected = [{"Types": ["deb"], "URIs": [SNAPSHOT_URI], "Suites": SUITES, "Components": ["main"],
+    expected = [{"Types": ["deb"], "URIs": [uri], "Suites": SUITES, "Components": ["main"],
                  "Architectures": ["amd64"], "Signed-By": [KEYRING]}]
     if deb822(text) != expected:
         raise AssertionError(f"private sources differ: {deb822(text)}")
+
+
+def apt_options(argv):
+    return [argv[i + 1] for i, token in enumerate(argv) if token == "-o"]
+
+
+def assert_only_private_source(argv, files, uri=SNAPSHOT_URI):
+    """apt reads one deb822 *.sources file in Dir::Etc::sourceparts and no other source.
+
+    files maps each regular file under the work directory to its text at update time.
+    Dir::Etc::sourcelist must be absent or empty; no other *.list/*.sources file anywhere
+    and no other file in sourceparts. apt parses deb822 only from a *.sources file (T1126-7).
+    """
+    dirs = dict(o.split("=", 1) for o in apt_options(argv) if o.startswith("Dir::"))
+    source_list, parts = Path(dirs["Dir::Etc::sourcelist"]), Path(dirs["Dir::Etc::sourceparts"])
+    if files.get(source_list, "").strip():
+        raise AssertionError(f"Dir::Etc::sourcelist is not empty: {files[source_list]!r}")
+    found = [f for f in files
+             if f != source_list and (f.parent == parts or f.suffix in (".list", ".sources"))]
+    if len(found) != 1 or found[0].parent != parts or found[0].suffix != ".sources":
+        raise AssertionError(f"not exactly one private .sources file: {found}")
+    assert_private_sources(files[found[0]], uri)
 
 
 class FakeApt:
@@ -119,6 +143,8 @@ class FakeApt:
         if argv[-1] == "update":
             texts = [f.read_text(errors="replace") for f in self.workdir.rglob("*") if f.is_file()]
             self.sources_seen = [text for text in texts if "Types:" in text]
+            self.update_argv = argv
+            self.update_files = {f: f.read_text(errors="replace") for f in self.workdir.rglob("*") if f.is_file()}
             return subprocess.CompletedProcess(argv, self.update_rc, "",
                                                "" if not self.update_rc else "503  Service Unavailable")
         if self.download_rc == 0:
@@ -247,6 +273,43 @@ BEFORE_INSTALL = {"host-arch", "deb-unexpected", "version", "architecture", "siz
                   "incomplete-set"}
 
 
+def alpha1_only(text):
+    """Indexes where alpha1's only stanza in its one listed suite (noble) is `text`."""
+    return indexes(drop=[("alpha1", "noble")], extra=[("noble", text)])
+
+
+def installed_alpha1(*lines):
+    return lambda: admit_with(lambda s: s.installed.__setitem__("alpha1", list(lines)))
+
+
+A1 = (alpha1["bytes"], alpha1["sha256"])
+SIBLING = (len(deb_bytes("alpha1-dev")), hashlib.sha256(deb_bytes("alpha1-dev")).hexdigest())
+# Further sweep rows (fix round 1): (reason, label, row); each changes one input of a valid case.
+MORE_ROWS = [
+    # T1126-1: ci.yml l.1287 compares [Status, Version, Architecture]; one conjunct wrong per row.
+    ("installed-state", "installed Version", installed_alpha1("install ok installed", "1.0-2", "amd64")),
+    ("installed-state", "installed Architecture", installed_alpha1("install ok installed", "1.0-1", "i386")),
+    ("installed-state", "installed fourth line",
+     installed_alpha1("install ok installed", "1.0-1", "amd64", "x")),
+    # T1126-2: whole-token Package and Version; only exact equality finds the pin.
+    ("index-missing", "Package prefix",
+     lambda: pins.check_index(manifest(), alpha1_only(stanza("alpha", "1.0-1", *A1)))),
+    ("index-missing", "Package extension",
+     lambda: pins.check_index(manifest(), alpha1_only(stanza("alpha1-dev", "1.0-1", *A1)))),
+    ("index-missing", "longer-named sibling, own bytes",
+     lambda: pins.check_index(manifest(), alpha1_only(stanza("alpha1-dev", "1.0-1", *SIBLING)))),
+    ("index-missing", "Version extension",
+     lambda: pins.check_index(manifest(), alpha1_only(stanza("alpha1", "1.0-11", *A1)))),
+    ("index-missing", "Version prefix",
+     lambda: pins.check_index(manifest(), alpha1_only(stanza("alpha1", "1.0", *A1)))),
+    # T1126-6: ci.yml l.1267 requires exactly three dpkg-deb lines.
+    ("deb-unexpected", "dpkg-deb two lines",
+     lambda: admit_with(lambda s: s.fields[Path("/fake/alpha1.deb")].__delitem__(2))),
+    ("deb-unexpected", "dpkg-deb four lines",
+     lambda: admit_with(lambda s: s.fields[Path("/fake/alpha1.deb")].append("x"))),
+]
+
+
 class RefusalSweepTests(unittest.TestCase):
     def test_sweep_covers_the_closed_reason_set(self):
         self.assertEqual(set(SWEEP), set(pins.REASONS))
@@ -254,6 +317,16 @@ class RefusalSweepTests(unittest.TestCase):
     def test_each_row_refuses_with_its_own_reason(self):
         for reason, row in SWEEP.items():
             with self.subTest(reason=reason):
+                with self.assertRaises(pins.PinError) as caught:
+                    row()
+                self.assertEqual(caught.exception.reason, reason)
+                if reason in BEFORE_INSTALL:
+                    self.assertEqual(admit_with.last.installs(), [])
+
+    def test_more_rows_refuse_with_their_reason(self):
+        for reason, label, row in MORE_ROWS:
+            with self.subTest(reason=reason, row=label):
+                self.assertIn(reason, SWEEP)
                 with self.assertRaises(pins.PinError) as caught:
                     row()
                 self.assertEqual(caught.exception.reason, reason)
@@ -326,6 +399,13 @@ class SourcesTextTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     assert_private_sources(good.replace(old, new, 1))
 
+    def test_second_valid_snapshot_id_is_used(self):
+        assert_private_sources(pins.sources_text(OTHER_SNAPSHOT), OTHER_URI)
+        self.assertIsNone(pins.validate({**manifest(), "snapshot": OTHER_SNAPSHOT}))
+        apt = FakeApt()
+        acquire_with(apt, {**manifest(), "snapshot": OTHER_SNAPSHOT})
+        assert_only_private_source(apt.update_argv, apt.update_files, OTHER_URI)
+
     def test_malformed_snapshot_id_refused(self):
         for bad in ["20261203T06000Z", "20261203T060000Z/", "../20261203T060000Z"]:
             with self.subTest(snapshot=bad):
@@ -334,13 +414,47 @@ class SourcesTextTests(unittest.TestCase):
                 self.assertEqual(caught.exception.reason, "snapshot-format")
 
 
+class OnlyPrivateSourceTests(unittest.TestCase):
+    """T1126-4: self-check of assert_only_private_source; each near miss adds or misplaces one source."""
+
+    def test_control_and_near_misses(self):
+        argv = ["apt-get", "-o", "Dir::Etc::sourcelist=/w/etc/sources.list",
+                "-o", "Dir::Etc::sourceparts=/w/etc/parts", "update"]
+        source_list, parts = Path("/w/etc/sources.list"), Path("/w/etc/parts")
+        good_text = (f"Types: deb\nURIs: {SNAPSHOT_URI}\nSuites: noble noble-updates noble-security\n"
+                     f"Components: main\nArchitectures: amd64\nSigned-By: {KEYRING}\n")
+        one_line = "deb https://archive.ubuntu.com/ubuntu noble main\n"
+        good = {parts / "snapshot.sources": good_text}
+        assert_only_private_source(argv, good)
+        assert_only_private_source(argv, {**good, source_list: ""})
+        for label, files in [
+                ("one-line deb in sourcelist", {**good, source_list: one_line}),
+                ("second .sources in parts", {**good, parts / "extra.sources": good_text}),
+                ("second .list in parts", {**good, parts / "extra.list": one_line}),
+                ("other file in parts", {**good, parts / "extra": one_line}),
+                ("other .sources outside parts", {**good, Path("/w/other.sources"): good_text}),
+                ("stanza in a .list file", {parts / "snapshot.list": good_text}),
+                ("stanza in sourcelist", {source_list: good_text}),
+                ("no source", {})]:
+            with self.subTest(label):
+                with self.assertRaises(AssertionError):
+                    assert_only_private_source(argv, files)
+
+
 class CheckIndexTests(unittest.TestCase):
     def test_controls_accepted(self):
         beta = manifest()["packages"][3]
         for label, idx in [
             ("each pin once per listed suite", indexes()),
             ("also in an unlisted suite", indexes(extra=[("noble-updates", stanza(
-                "beta2", beta["version"], beta["bytes"], beta["sha256"]))]))]:
+                "beta2", beta["version"], beta["bytes"], beta["sha256"]))])),
+            # T1126-2: whole-token near misses beside the true stanza are neither the pin
+            # nor a duplicate of it.
+            ("longer-named sibling beside the pin",
+             indexes(extra=[("noble", stanza("alpha1-dev", "1.0-1", *A1))])),
+            ("shorter-named sibling beside the pin", indexes(extra=[("noble", stanza("alpha", "1.0-1", *A1))])),
+            ("extended version beside the pin", indexes(extra=[("noble", stanza("alpha1", "1.0-11", *A1))])),
+            ("prefix version beside the pin", indexes(extra=[("noble", stanza("alpha1", "1.0", *A1))]))]:
             with self.subTest(label):
                 self.assertIsNone(pins.check_index(manifest(), idx))
 
@@ -375,11 +489,17 @@ class AcquireTests(unittest.TestCase):
             self.assertTrue(cwd.is_relative_to(workdir))
             options = [argv[i + 1] for i, token in enumerate(argv) if token == "-o"]
             self.assertIn("Acquire::Retries=0", options)
+            # T1126-3: the only retry setting is one `-o Acquire::Retries=0`; no config file.
+            self.assertEqual([t for t in argv if "retries" in t.lower()], ["Acquire::Retries=0"])
+            self.assertEqual(argv[argv.index("Acquire::Retries=0") - 1], "-o")
+            self.assertEqual([t for t in argv if t.startswith("-c") or t.startswith("--config-file")], [])
             dirs = dict(o.split("=", 1) for o in options if o.startswith("Dir::"))
             for key in ["Dir::Etc::sourcelist", "Dir::Etc::sourceparts", "Dir::State::Lists"]:
                 self.assertTrue(Path(dirs[key]).is_relative_to(workdir), key)
         self.assertEqual(len(apt.sources_seen), 1)
         assert_private_sources(apt.sources_seen[0])
+        assert_only_private_source(apt.update_argv, apt.update_files)  # T1126-4
+        self.assertEqual([f for f, text in apt.update_files.items() if "retries" in text.lower()], [])
         self.assertEqual(len(apt.index_dirs), 1)
         self.assertTrue(apt.index_dirs[0].is_relative_to(workdir))
         self.assertEqual(sorted(p.name for p in debs), sorted(f"{name}.deb" for name, *_ in PINS))
