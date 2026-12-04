@@ -125,6 +125,9 @@ PermissionGraphTrust reference_permission_graph_trust() {
     return t;
 }
 
+// #1083 tests stage: intentionally unimplemented until the tests review passes.
+PermissionGraphTrust credential_permission_graph_trust() { throw PermissionGraphNotImplemented(); }
+
 
 class SqlitePermissionGraphUnit::Impl {
   public:

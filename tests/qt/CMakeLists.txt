@@ -343,6 +343,14 @@ if(SUBATHON_BUILD_SQLITE_PERMISSION_GRAPH_TESTS)
         NAME sqlite-permission-graph SOURCES sqlite_permission_graph_tests.cpp
         LIBRARIES subathon_sqlite_permission_graph
         LABELS "sqlite-permission-graph;acceptance;qt;server")
+    option(SUBATHON_BUILD_PERM_1083_STAGE1
+        "Build the #1083 permission-credentials-v1 catalog baseline" OFF)
+    if(SUBATHON_BUILD_PERM_1083_STAGE1)
+        subathon_add_qt_suite(server_sqlite_permission_credentials_acceptance
+            NAME sqlite-permission-credentials SOURCES sqlite_permission_credentials_tests.cpp
+            LIBRARIES subathon_sqlite_permission_graph
+            LABELS "sqlite-permission-credentials;acceptance;qt;server;intentional-red")
+    endif()
 endif()
 
 if(SUBATHON_BUILD_SQLITE_REFERENCE_AUTHORITY_TESTS)
