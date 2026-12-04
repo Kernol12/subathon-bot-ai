@@ -74,10 +74,21 @@ class ConnectionModel : public QObject {
     void stateChanged(subathon::desktop::ConnectionState state);
 
   private:
+    // Reconnecting -> one negotiation -> the outcome's state; a failure continues the cycle.
+    void renegotiate();
+    void apply(const NegotiateOutcome &outcome);
+    void scheduleAttempt();
+    void setState(ConnectionState state, std::optional<IncompatibleReason> reason = std::nullopt,
+                  QStringList capabilities = {});
+
     NegotiateClient client_;
     RetryPolicy policy_;
     Clock &clock_;
     ConnectionState state_ = ConnectionState::Connecting;
+    std::optional<IncompatibleReason> reason_;
+    QStringList capabilities_;
+    bool started_ = false;
+    int attemptsUsed_ = 0; // automatic attempts in the current cycle
 };
 
 } // namespace subathon::desktop

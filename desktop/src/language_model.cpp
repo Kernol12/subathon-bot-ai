@@ -1,14 +1,54 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/language_model.hpp"
 
+#include <QCoreApplication>
+#include <QLocale>
+#include <QTranslator>
+
 namespace subathon::desktop {
+namespace {
 
-// Tests-stage stubs (DESKTOP-001A): no language selected and no translator installed.
-LanguageModel::LanguageModel(const QString &, std::optional<QString>, QObject *parent)
-    : QObject(parent) {}
-LanguageModel::~LanguageModel() = default;
+bool isSupported(const QString &language) { return language == u"en" || language == u"de"; }
 
-QString LanguageModel::language() const { return {}; }
-bool LanguageModel::setLanguage(const QString &) { return false; }
+QString initialLanguage(const QString &detectedLocale, const std::optional<QString> &saved) {
+    if (saved && isSupported(*saved))
+        return *saved;
+    return QLocale(detectedLocale).language() == QLocale::German ? QStringLiteral("de")
+                                                                 : QStringLiteral("en");
+}
+
+} // namespace
+
+LanguageModel::LanguageModel(const QString &detectedLocale, std::optional<QString> savedLanguage,
+                             QObject *parent)
+    : QObject(parent) {
+    setLanguage(initialLanguage(detectedLocale, savedLanguage));
+}
+
+LanguageModel::~LanguageModel() {
+    if (translator_)
+        QCoreApplication::removeTranslator(translator_.get());
+}
+
+QString LanguageModel::language() const { return language_; }
+
+// The catalogs are compiled from localization/generated/qt/*.ts at build time and embedded
+// under :/i18n by the desktop CMake target.
+bool LanguageModel::setLanguage(const QString &language) {
+    if (!isSupported(language))
+        return false;
+    if (language == language_)
+        return true;
+    auto translator = std::make_unique<QTranslator>();
+    if (!translator->load(QStringLiteral(":/i18n/messages_%1.qm").arg(language)))
+        qWarning("LanguageModel: catalog for %s is missing", qPrintable(language));
+    if (translator_)
+        QCoreApplication::removeTranslator(translator_.get());
+    translator_ = std::move(translator);
+    QCoreApplication::installTranslator(translator_.get());
+    language_ = language;
+    emit languageChanged();
+    return true;
+}
 
 } // namespace subathon::desktop

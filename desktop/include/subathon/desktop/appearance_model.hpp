@@ -30,6 +30,13 @@ class AppearanceModel : public QObject {
   signals:
     void appearanceChanged();
     void darkChanged();
+
+  private:
+    // Applies a change and emits darkChanged only when the effective dark flag changed.
+    void update(Appearance appearance, bool systemDark);
+
+    Appearance appearance_ = Appearance::System;
+    bool systemDark_ = false;
 };
 
 } // namespace subathon::desktop

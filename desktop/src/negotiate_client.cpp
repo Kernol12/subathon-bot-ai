@@ -1,14 +1,184 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/negotiate_client.hpp"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSet>
+
+#include <vector>
+
 namespace subathon::desktop {
+namespace {
+
+const QString kVersion = QStringLiteral("api.v1");
+const QByteArray kUpgradeHeader = "x-subathon-upgrade";
+const QByteArray kUpgradeValue = "compatible-client-or-server";
+constexpr qsizetype kMaxCapabilities = 64;   // http-api-v1 §3
+constexpr qsizetype kMaxFailureBytes = 1024; // CommonFailure bound, http-api-v1 §4
+
+// Capabilities this client understands: the http-api-v1 §6 registry. Others are ignored.
+const QStringList kKnownCapabilities = {QStringLiteral("api.timer-editorial.v1")};
+
+// Common ProtocolIdentifier grammar, applied to the decoded value (reference §2).
+bool isIdentifier(const QString &value) {
+    static const QRegularExpression grammar(
+        QRegularExpression::anchoredPattern(QStringLiteral("[a-z][a-z0-9_.-]{0,63}")));
+    return grammar.match(value).hasMatch();
+}
+
+// Trimmed values of every header named `name` (names compare case-insensitively).
+QList<QByteArray> headerValues(const HttpReply &reply, const QByteArray &name) {
+    QList<QByteArray> values;
+    for (const auto &[headerName, value] : reply.headers)
+        if (headerName.compare(name, Qt::CaseInsensitive) == 0)
+            values.append(value.trimmed());
+    return values;
+}
+
+bool hasExactlyOne(const HttpReply &reply, const QByteArray &name, const QByteArray &value,
+                   Qt::CaseSensitivity valueCase) {
+    const QList<QByteArray> values = headerValues(reply, name);
+    return values.size() == 1 && values.front().compare(value, valueCase) == 0;
+}
+
+// True when an already valid JSON text repeats a member name in one object. Qt's parser keeps
+// only the last duplicate, so the raw text is scanned; names compare decoded (reference §2).
+bool hasDuplicateMember(const QByteArray &json) {
+    std::vector<QSet<QString>> objects; // member names of each open object
+    std::vector<bool> isObject;         // one entry per open container
+    bool expectName = false;
+    for (qsizetype i = 0; i < json.size(); ++i) {
+        const char c = json.at(i);
+        if (c == '"') {
+            const qsizetype start = i;
+            for (++i; json.at(i) != '"'; ++i)
+                if (json.at(i) == '\\')
+                    ++i;
+            if (expectName) {
+                const QByteArray token = json.mid(start, i - start + 1);
+                const QString name =
+                    QJsonDocument::fromJson("[" + token + "]").array()[0].toString();
+                if (objects.back().contains(name))
+                    return true;
+                objects.back().insert(name);
+                expectName = false;
+            }
+        } else if (c == '{') {
+            objects.emplace_back();
+            isObject.push_back(true);
+            expectName = true;
+        } else if (c == '[') {
+            isObject.push_back(false);
+        } else if (c == '}' || c == ']') {
+            if (isObject.back())
+                objects.pop_back();
+            isObject.pop_back();
+        } else if (c == ',') {
+            expectName = isObject.back();
+        }
+    }
+    return false;
+}
+
+// A complete UTF-8 JSON object with no BOM, trailing data or duplicate member; never a
+// best-effort decoding (http-api-v1 §2, §4).
+std::optional<QJsonObject> strictObject(const QByteArray &body) {
+    if (body.startsWith("\xEF\xBB\xBF"))
+        return std::nullopt;
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(body, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject() || hasDuplicateMember(body))
+        return std::nullopt;
+    return document.object();
+}
+
+bool hasExactMembers(const QJsonObject &object, QStringList names) {
+    QStringList keys = object.keys();
+    keys.sort();
+    names.sort();
+    return keys == names;
+}
+
+// The code of a closed CommonFailure body: exactly `code` and `correlation_id` (null or a
+// CorrelationReference, even lowercase hex of 2..512 characters), at most 1024 bytes.
+std::optional<QString> failureCode(const HttpReply &reply) {
+    if (reply.body.size() > kMaxFailureBytes)
+        return std::nullopt;
+    const std::optional<QJsonObject> object = strictObject(reply.body);
+    if (!object || !hasExactMembers(*object, {"code", "correlation_id"}) ||
+        !object->value("code").isString())
+        return std::nullopt;
+    static const QRegularExpression correlation(
+        QRegularExpression::anchoredPattern(QStringLiteral("(?:[0-9a-f]{2}){1,256}")));
+    const QJsonValue id = object->value("correlation_id");
+    if (!id.isNull() && !(id.isString() && correlation.match(id.toString()).hasMatch()))
+        return std::nullopt;
+    return object->value("code").toString();
+}
+
+NegotiateOutcome incompatible(IncompatibleReason reason, QString code = {}) {
+    return {ConnectionState::Incompatible, reason, {}, std::move(code)};
+}
+
+// A valid negotiated 200 (http-api-v1 §3): exactly selected_version "api.v1" and 0..64 unique
+// grammar-valid capabilities, of which only the known ones are kept.
+NegotiateOutcome classifySuccess(const HttpReply &reply) {
+    const std::optional<QJsonObject> object = strictObject(reply.body);
+    if (!object || !hasExactMembers(*object, {"selected_version", "capabilities"}) ||
+        object->value("selected_version") != QJsonValue(kVersion) ||
+        !object->value("capabilities").isArray())
+        return incompatible(IncompatibleReason::UnrecognizedResponse);
+    const QJsonArray listed = object->value("capabilities").toArray();
+    if (listed.size() > kMaxCapabilities)
+        return incompatible(IncompatibleReason::UnrecognizedResponse);
+    QSet<QString> seen;
+    QStringList known;
+    for (const QJsonValue &entry : listed) {
+        const QString id = entry.toString();
+        if (!entry.isString() || !isIdentifier(id) || seen.contains(id))
+            return incompatible(IncompatibleReason::UnrecognizedResponse);
+        seen.insert(id);
+        if (kKnownCapabilities.contains(id))
+            known.append(id);
+    }
+    return {ConnectionState::Connected, std::nullopt, known, {}};
+}
+
+// Design-note classification table: anything not recognized below is UnrecognizedResponse.
+NegotiateOutcome classify(const HttpReply &reply) {
+    if (!hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive))
+        return incompatible(IncompatibleReason::UnrecognizedResponse);
+    if (reply.status == 200)
+        return classifySuccess(reply);
+    const std::optional<QString> code = failureCode(reply);
+    const bool upgrade = hasExactlyOne(reply, kUpgradeHeader, kUpgradeValue, Qt::CaseSensitive);
+    if (reply.status == 409 && code == u"incompatible_version" && upgrade)
+        return incompatible(IncompatibleReason::NoMutualVersion, *code);
+    if (reply.status == 422 && code == u"unsupported_capability" && upgrade)
+        return incompatible(IncompatibleReason::RequiredCapabilityMissing, *code);
+    if (reply.status == 404 && code == u"invalid_primitive")
+        return incompatible(IncompatibleReason::RouteNotServed, *code);
+    if (reply.status == 503 && code == u"unavailable")
+        return {ConnectionState::Offline, std::nullopt, {}, *code};
+    return incompatible(IncompatibleReason::UnrecognizedResponse);
+}
+
+} // namespace
 
 NegotiateClient::NegotiateClient(NegotiateTransport &transport, QStringList requiredCapabilities)
     : transport_(transport), requiredCapabilities_(std::move(requiredCapabilities)) {}
 
-// Tests-stage stub (DESKTOP-001A): sends nothing and classifies nothing.
 NegotiateOutcome NegotiateClient::negotiate() {
-    return NegotiateOutcome{ConnectionState::Connecting, std::nullopt, {}, {}};
+    const QJsonObject request{
+        {"supported_versions", QJsonArray{kVersion}},
+        {"required_capabilities", QJsonArray::fromStringList(requiredCapabilities_)}};
+    const TransportResult result = transport_.post(
+        QStringLiteral("/api/v1/negotiate"), QJsonDocument(request).toJson(QJsonDocument::Compact));
+    if (const auto *reply = std::get_if<HttpReply>(&result))
+        return classify(*reply);
+    return {ConnectionState::Offline, std::nullopt, {}, {}};
 }
 
 } // namespace subathon::desktop

@@ -4,7 +4,10 @@
 #include <QObject>
 #include <QString>
 
+#include <memory>
 #include <optional>
+
+class QTranslator;
 
 namespace subathon::desktop {
 
@@ -30,6 +33,10 @@ class LanguageModel : public QObject {
 
   signals:
     void languageChanged();
+
+  private:
+    QString language_;
+    std::unique_ptr<QTranslator> translator_;
 };
 
 } // namespace subathon::desktop
