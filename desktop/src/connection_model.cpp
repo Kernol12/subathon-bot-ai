@@ -7,11 +7,28 @@
 
 namespace subathon::desktop {
 
-// Stubs for the #1154 tests stage; the implementation stage replaces them.
-QTimerClock::QTimerClock() = default;
-void QTimerClock::singleShot(std::chrono::milliseconds, std::function<void()>) {}
-void QTimerClock::cancel() {}
-RetryPolicy default_retry_policy() { return {}; }
+// The pending callback is moved out before it runs, so it may schedule the next one.
+QTimerClock::QTimerClock() {
+    timer_.setSingleShot(true);
+    QObject::connect(&timer_, &QTimer::timeout, &timer_, [this] {
+        std::function<void()> callback = std::move(callback_);
+        callback_ = nullptr;
+        if (callback)
+            callback();
+    });
+}
+
+void QTimerClock::singleShot(std::chrono::milliseconds delay, std::function<void()> callback) {
+    callback_ = std::move(callback);
+    timer_.start(delay); // restarts a running timer, replacing the pending callback
+}
+
+void QTimerClock::cancel() {
+    timer_.stop();
+    callback_ = nullptr;
+}
+
+RetryPolicy default_retry_policy() { return {std::chrono::milliseconds(2000), 15}; }
 
 ConnectionModel::ConnectionModel(NegotiateTransport &transport, QStringList requiredCapabilities,
                                  RetryPolicy policy, Clock &clock, QObject *parent)
