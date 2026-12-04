@@ -111,8 +111,41 @@ The coordinator states the tier in the PR description when the task is claimed.
 - Each stage (tests, implementation) gets its own review at the task's tier. Complete
   the tests review before observing intended red. The pre-review run above does
   not replace that review.
-- At most two fix rounds per review. Rounds three to five need the
-  [advisor's](ADVISOR.md) approval; a sixth needs the owner.
+- **Fix rounds.** The author may make the first two fix rounds of a review
+  without a round approval. Rounds three to five need the
+  [advisor's](ADVISOR.md) approval. From the sixth round on, the advisor may
+  approve a small round as defined below, up to and including the tenth; every
+  other round from the sixth on, and every round after the tenth, needs the
+  owner. A re-check of a fix belongs to the same review and keeps its round
+  count: sending a fix commit for re-check starts no new count.
+- **Sweep rule.** A finding repeats a kind when the same specific rule is broken
+  in the same way as in an earlier finding of the same task; a shared symptom is
+  not enough. For such a finding the author does not fix only the reported
+  place. The author links the earlier finding and puts a table in the PR with one
+  row for every place where that kind can occur, including affected paths
+  outside the edited lines. Each row names the place, the fix or why the place
+  was already correct, and the test or code that shows it. The author fixes all
+  of them in the same round, and the re-check packet links the table. The
+  reviewer checks the match with the earlier finding and the table for missing
+  rows before anything else. A later finding of that kind in a place the table
+  missed is recorded as a sweep miss in the review receipt and is judged under
+  the normal blocker rules: a blocking miss stays open, and a further fix follows
+  the fix-round rule above.
+- **Small rounds.** For rounds six to ten the advisor may approve a round
+  without the owner only when all of these hold:
+  - every finding the round addresses repeats a kind already found in the task;
+  - the patch changes only tests, or only the order of the same checks; a
+    reorder keeps each check itself intact and keeps the side effects the
+    contract requires of it;
+  - the patch changes no stored data, wire format, money, score or time;
+  - no test loses coverage or becomes easier to pass wrongly, also not through
+    a changed fixture or test selection;
+  - the defect writes or credits nothing wrong, and the test evidence meets the
+    normal credit rules;
+  - the sweep rule is applied to every repeated kind on the proposed revision.
+
+  Every other escalation rule and every review gate still applies. The advisor
+  records each such approval in the owner's next digest.
 - A material change after approval needs a re-review of the changed part. In tier A
   that means Codex verification plus a new closing review, not a new initial review.
 - In tier A, if the initial review finds no blockers, still obtain the Codex
