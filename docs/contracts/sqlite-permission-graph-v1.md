@@ -296,4 +296,4 @@ schema step. Reference consumers keep exact-match behavior.
 authority, validated against the same catalog. Credential use evaluates USE only, so
 GRANT alone never permits remove or reset (logic l.25). A received delegated grant is
 an ordinary USE row with its individual or role origin (logic l.24). No stored fact
-marks a row as delegated and this extension adds none; SQL tag 04 is not settled here.
+marks a row as delegated and this extension adds none; SQL tag 04 is reserved ([correction 04](credential-removal-repin-v26-corrections.md)).
