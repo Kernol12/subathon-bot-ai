@@ -1,7 +1,7 @@
 # Provider credential removal storage — corrections 03 (fixture v26 identity) and 04 (authority tag 04)
 
-SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A. This file holds corrections 03 and 04 to
-the v26 re-pin. The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
+SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A. This file holds correction 03 to
+the v26 re-pin and correction 04 to the [SQL contract](credential-removal-sql-v1.md). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
 its [fixes file](credential-removal-repin-v26-fixes.md) and [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md)
 [65]) stays byte-stable; this sibling changes the readings below. Advisor decision
 [730.17 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7306820964), option (a), following
@@ -58,7 +58,7 @@ Unchanged: every other D-, F- and [65] sentence, the DDL, the production v26 ide
 [#1083](https://github.com/Kernol12/subathon-bot-ai/issues/1083), advisor ruling 1083.1 (Q1083-1: A), from
 [730.37](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7326938358) item 3. Basis: the
 authority reference has three kinds, grant, role or override identity (logic l.82–83), and a received
-grant keeps its ordinary origin (logic l.24). No stored permission fact marks a grant as delegated
+delegated grant participates normally (logic l.24). No stored permission fact marks a grant as delegated
 ([sqlite-permission-graph-v1.md](sqlite-permission-graph-v1.md) §6).
 
 - **04.1 — authority tag.** Old ([credential-removal-sql-v1.md](credential-removal-sql-v1.md) l.38–40):
@@ -70,10 +70,20 @@ grant keeps its ordinary origin (logic l.24). No stored permission fact marks a 
 
   > The authority BLOB has one tag byte (01 grant, 02 role, 03 individual override) followed by a
   > 1–4096 byte ref. Tag 04 is reserved and never written: no stored permission fact marks a grant
-  > as delegated, and a received delegated grant is recorded under the tag of its ordinary origin
-  > (logic l.24; sqlite-permission-graph-v1 §6). A retained audit row carrying tag 04 is
-  > inconsistent retained data and fails closed ("Unknown retained tag or inconsistent relation
-  > fails closed").
+  > as delegated, and a received delegated grant is referenced like any other grant, under tag 01,
+  > 02 or 03 (logic l.24, l.82–83; sqlite-permission-graph-v1 §6). A retained audit row carrying
+  > tag 04 is inconsistent retained data and fails closed (SQL contract, "Unknown retained tag or
+  > inconsistent relation fails closed").
+
+- **04.2 — pointer.** Old ([credential-removal-sql-v1.md](credential-removal-sql-v1.md) l.40):
+
+  > grant) followed by a 1–4096 byte ref. Accepted UTC is signed 64-bit.
+
+  New (the l.38–40 sentence stays as it is; only the pointer is appended to l.40):
+
+  > grant) followed by a 1–4096 byte ref. Accepted UTC is signed 64-bit. Correction 04 in
+  > [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md)
+  > reserves tag 04: it is never written.
 
 Unchanged: the DDL, its CHECK `substr(authority_ref,1,1) IN (X'01',X'02',X'03',X'04')`, its SHA-256
 `1a814bb89e044696d0264bc14a1be771a0eea340cbb9dd237f19ab9dedd46781` and v26. No v26 store exists, so no
