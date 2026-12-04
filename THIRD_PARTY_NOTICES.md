@@ -41,9 +41,9 @@ source identity; its configuration manifest is not ABI, native or distribution p
 
 [Ubuntu baseline inputs](tools/native_websocket_ubuntu.json) record the exact eight
 JsonCpp/OpenSSL/UUID/zlib development/runtime archives, hashes, declared dependencies
-and full installed copyright-file hashes. The workflow verifies archives before
-installation and retains the package copyright files. The runner's libc/compiler
-runtime remains a recorded host dependency. Local Arch loaded-library evidence and
+and full installed copyright-file hashes. The workflow verifies archives from a fixed
+Ubuntu snapshot before installation and retains the package copyright files. The
+runner's libc/compiler runtime remains a recorded host dependency. Local Arch loaded-library evidence and
 Ubuntu CI are different proof levels; neither establishes release packaging,
 all provider modules, complete ABI compatibility or license/source obligations for
 future distribution.
