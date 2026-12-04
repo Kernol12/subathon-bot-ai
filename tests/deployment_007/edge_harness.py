@@ -276,11 +276,12 @@ class Edge:
     connections sets `ready = False` instead of raising (S6, R2). `direct=True` starts
     Caddy itself, bypassing the launcher (S1-live positive control, ruling 593.2 Q4).
     `ready` is the listener only; readiness proper is `gate()` (593.2 Q1). `omit` drops
-    declared inputs from the launcher's environment (Q5 unknown facts)."""
+    declared inputs from the launcher's environment (Q5 unknown facts). `caddy` passes
+    another copy of the pinned binary (hash-checked here) in place of the configured one."""
 
     def __init__(self, config=CONFIG, upstream=None, port=None, require_ready=True, direct=False,
-                 omit=()):
-        caddy = os.environ.get('SUBATHON_SESSION010_CADDY', '')
+                 omit=(), caddy=None):
+        self.binary = caddy = str(caddy or os.environ.get('SUBATHON_SESSION010_CADDY', ''))
         if not caddy:
             raise RuntimeError('SUBATHON_SESSION010_CADDY is not set')  # never a skip
         with open(caddy, 'rb') as binary:
@@ -432,13 +433,14 @@ def accept_ping(listener, process, seconds=5):
 
 
 def verdict(pid, connection, env):
-    """True only when the gate exits 0 for `pid` with `connection` (None: /dev/null) on stdin."""
+    """True only when the gate exits 0 for `pid` with `connection` (None: /dev/null) on stdin;
+    False when it exits non-zero; None when it gave no verdict in time (no refusal, T593D-21 sweep)."""
     stdin = connection if connection is not None else subprocess.DEVNULL
     try:
         return subprocess.run([str(GATE), str(pid)], stdin=stdin, env=env, timeout=10,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     except subprocess.TimeoutExpired:
-        return False
+        return None
 
 
 def argv(pid):

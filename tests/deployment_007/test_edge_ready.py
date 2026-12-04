@@ -14,7 +14,9 @@ privilege; G8a-5 isolates the digest against the admitted template instead (V593
 Reading 593.5: admission by content (SC check 5). The scratch-copy controls give the launcher
 the admitted bytes at another path and expect ready: CONFIG names where the bytes come from.
 Reading 593.7: a launched negative counts only with a witness, the gate's verdict on Caddy's
-own pingback or a logged launcher refusal before exec (`witnessed`); never-ready alone is not one."""
+own pingback or a logged launcher refusal before exec (`witnessed`); never-ready alone is not one.
+Reading 593.10: the launcher witness also needs proof that the pinned Caddy was never exec'd (`Exec`)."""
+import ctypes
 import hashlib
 import json
 import os
@@ -23,6 +25,7 @@ import resource
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -127,23 +130,75 @@ def stopped(edge):
     return args, process_state
 
 
+class Exec:
+    """No-start proof for one launch (T593D-21, 593.10): a private copy of the pinned Caddy, hash-checked
+    by Edge, under an unprivileged fanotify mark (ctypes; Linux >= 5.13 needs FAN_REPORT_FID) for
+    FAN_OPEN_EXEC alone. execve queues that event during its open, before the program runs; a read or
+    hashing open queues nothing (fix-r7/probes.md). `seal()` then holds the copy open for writing, so
+    no later exec of it can start (ETXTBSY) and `seen()` read after it is final."""
+    LIBC = ctypes.CDLL(None, use_errno=True)
+    LIBC.fanotify_mark.argtypes = (ctypes.c_int, ctypes.c_uint, ctypes.c_uint64, ctypes.c_int, ctypes.c_char_p)
+    OPEN_EXEC, OVERFLOW = 0x1000, 0x4000  # FAN_OPEN_EXEC, FAN_Q_OVERFLOW (fail closed)
+
+    def __init__(self, directory):
+        self.path, self.held, self.execs = Path(directory) / 'caddy', None, 0
+        shutil.copy2(os.environ['SUBATHON_SESSION010_CADDY'], self.path)
+        self.path.chmod(0o700)  # owner-writable, so `seal()` can hold it
+        self.fd = self.LIBC.fanotify_init(0x1 | 0x2 | 0x200, os.O_RDONLY)  # CLOEXEC, NONBLOCK, REPORT_FID
+        if self.fd < 0 or self.LIBC.fanotify_mark(self.fd, 0x1, self.OPEN_EXEC, -100, bytes(self.path)) < 0:
+            raise OSError(ctypes.get_errno(), 'fanotify exec mark')  # never a skip
+
+    def seen(self):
+        """True once any exec of the copy (or a lost event) was queued since the mark."""
+        while True:
+            try:
+                data = os.read(self.fd, 4096)
+            except BlockingIOError:
+                return self.execs > 0
+            at = 0
+            while at < len(data):
+                length, mask = struct.unpack_from('=I4xQ', data, at)
+                self.execs += bool(mask & (self.OPEN_EXEC | self.OVERFLOW))
+                at += length
+
+    def seal(self):
+        """True when the copy is now held open for writing: nothing executes it, now or later."""
+        try:
+            self.held = self.held if self.held is not None else os.open(self.path, os.O_WRONLY)
+        except OSError:  # ETXTBSY: an exec of the copy is still being torn down
+            return False
+        return True
+
+    def close(self):
+        for fd in (self.fd, self.held):
+            if fd is not None and fd >= 0:
+                os.close(fd)
+
+
 def witnessed(edge):
-    """The launched edge's outcome with its witness (593.7 (b), (c)): 'ready' or 'gate' is the gate's
-    verdict on a pingback held by the exec'd pinned Caddy itself; 'launcher' is a refusal before exec:
-    the launcher exited non-zero, no listener came up, and it wrote to its own stderr (Caddy's output
-    goes to /dev/null, SC Q5). None when nothing positive was seen: an absent pingback is no refusal."""
+    """The launched edge's outcome with its witness (593.7 (b), (c); 593.10): 'ready' or 'gate' is the
+    gate's verdict on a pingback held by the exec'd pinned Caddy itself; 'launcher' is a refusal before
+    exec: the launcher exited non-zero, no listener came up, it wrote to its own stderr, and its `Exec`
+    watch proves the pinned Caddy was never exec'd (an exec'd Caddy's output goes to /dev/null: ST
+    l.290-292, enforced by test_output_reaches_the_named_sink_only; SC Q5 "Output"). Only a watched
+    edge can give 'launcher', and on it 'ready' or 'gate' also needs the exec seen (positive control).
+    None when nothing positive was seen: an absent pingback or a gate without a verdict is no refusal."""
+    watch = getattr(edge, 'watch', None)
     if edge.ping is None:
         edge.ping = accept_ping(edge.pingback, edge.caddy)
     pid, ping = edge.caddy.pid, edge.ping
     try:
         if ping is not None:
             own = (ping.getpeername()[1], edge.pingback.getsockname()[1]) in tcp_sockets(pid, '01')
-            pinned = os.readlink(f'/proc/{pid}/exe') == os.path.realpath(os.environ['SUBATHON_SESSION010_CADDY'])
-            return None if not (own and pinned) else 'ready' if verdict(pid, ping, edge.env) else 'gate'
+            pinned = os.readlink(f'/proc/{pid}/exe') == os.path.realpath(edge.binary)
+            started = watch is None or watch.seen()
+            return None if not (own and pinned and started) else {True: 'ready', False: 'gate'}.get(
+                verdict(pid, ping, edge.env))
     except OSError:  # Caddy gone before its socket and exe were read: no witness
         return None
     logged = (edge.work / 'caddy.stderr').stat().st_size > 0
-    return 'launcher' if edge.caddy.poll() not in (None, 0) and not edge.ready and logged else None
+    refused = edge.caddy.poll() not in (None, 0) and not edge.ready and logged
+    return 'launcher' if refused and watch is not None and watch.seal() and not watch.seen() else None
 
 
 def variant(directory, name, config):
@@ -167,10 +222,22 @@ class Admitted(unittest.TestCase):
         self.addCleanup(shutil.rmtree, directory, True)
         return directory
 
-    def gated(self, **kwargs):
-        """A launched edge and its outcome: True ready, False a witnessed refusal, None no witness."""
-        edge = Edge(require_ready=False, **kwargs)
+    def launched(self, watched=False, **kwargs):
+        """A launched edge. `watched` launches a private copy of the pinned Caddy under an `Exec`
+        watch (`edge.watch`); every launched negative is watched, since only a watched edge can
+        give 'launcher' (593.10)."""
+        watch = None
+        if watched:
+            watch = Exec(self.scratch())
+            self.addCleanup(watch.close)
+        edge = Edge(require_ready=False, caddy=watch and watch.path, **kwargs)
+        edge.watch = watch
         self.addCleanup(edge.close)
+        return edge
+
+    def gated(self, watched=False, **kwargs):
+        """A launched edge and its outcome: True ready, False a witnessed refusal, None no witness."""
+        edge = self.launched(watched, **kwargs)
         return edge, {'ready': True, 'gate': False, 'launcher': False}.get(witnessed(edge))
 
     def test_g8a1_ready_for_the_verified_copy(self):  # SC row G8a-1 (positive control)
@@ -180,10 +247,13 @@ class Admitted(unittest.TestCase):
         pair = (edge.ping.getpeername()[1], edge.pingback.getsockname()[1]) if edge.ping else None
         pinged = pair in tcp_sockets(pid, '01')  # the pingback socket, both ports, is Caddy's own
         caddy = os.environ['SUBATHON_SESSION010_CADDY']  # the path the launcher was given: argv[0] (593.7 (d))
+        # Positive control of the no-start proof (593.10 (i)): the same launch from a watched copy is
+        # ready, and its watch saw the exec of that copy.
+        watched, ready = self.gated(watched=True)
         self.assertEqual((self.ready, pinged, argv(pid), mode(edge.private), mode(path),
-                          (loaded(edge) or {}).get('admin')),
+                          (loaded(edge) or {}).get('admin'), ready, watched.watch.seen(), argv(watched.caddy.pid)[:1]),
                          (True, True, [caddy, 'run', '--config', str(path), '--pingback', edge.env['SUBATHON_EDGE_PINGBACK']],
-                          '0o700', '0o400', CLOSED_ADMIN))
+                          '0o700', '0o400', CLOSED_ADMIN, True, True, [str(watched.watch.path)]))
 
     def test_exec_started_pid_is_caddy(self):  # T592-11: exec, no wrapper process
         pid = self.edge.caddy.pid
@@ -248,17 +318,17 @@ class Admitted(unittest.TestCase):
         self.assertEqual((bool(servers), len(proxies) > 0, missing), (True, True, []))
 
     def test_q5_unknown_fact_keeps_readiness_closed(self):  # ST l.255 "unknown ... closed"
-        verdicts = {name: self.gated(omit=(name,))[1] for name in DECLARED}
+        verdicts = {name: self.gated(True, omit=(name,))[1] for name in DECLARED}
         self.assertEqual((self.ready, verdicts), (True, {name: False for name in DECLARED}))
 
     def test_q5_config_fact_removed_keeps_readiness_closed(self):  # V593T-2; ST l.251-255
         directory = Path(self.scratch())
-        control = self.gated(config=Path(shutil.copy(CONFIG, directory / 'admitted.json')))[1]
+        watched, control = self.gated(True, config=Path(shutil.copy(CONFIG, directory / 'admitted.json')))
         verdicts = {}
         for key in FACTS:  # one launch per fact, that key removed wherever the template has it
             config = json.loads(CONFIG.read_text())
             removed = drop(config, key)
-            verdicts[key] = (removed > 0, self.gated(config=variant(directory, key + '.json', config))[1])
+            verdicts[key] = (removed > 0, self.gated(True, config=variant(directory, key + '.json', config))[1])
         # C11: `disable` swapped for no certificates and no redirects, so no ACME or port-80 listener
         # starts (probe fix-r4/c11-probe-variant.log: no outbound contact; T593D-14).
         config = json.loads(CONFIG.read_text())
@@ -266,9 +336,9 @@ class Admitted(unittest.TestCase):
         swapped = [s.update(automatic_https={'disable_certificates': True, 'disable_redirects': True})
                    for s in servers if s.get('automatic_https') == {'disable': True}]
         verdicts['automatic_https'] = (len(swapped) > 0,
-                                       self.gated(config=variant(directory, 'auto.json', config))[1])
-        self.assertEqual((self.ready, control, verdicts),
-                         (True, True, {key: (True, False) for key in (*FACTS, 'automatic_https')}))
+                                       self.gated(True, config=variant(directory, 'auto.json', config))[1])
+        self.assertEqual((self.ready, control, watched.watch.seen(), verdicts),
+                         (True, True, True, {key: (True, False) for key in (*FACTS, 'automatic_https')}))
 
     def test_q5_launcher_facts_decide(self):  # SC Q5 NOFILE, core and output, each alone
         edge, ready = self.gated()
@@ -287,20 +357,21 @@ class Admitted(unittest.TestCase):
         # `grace_period` (Caddy 551f793 modules/caddyhttp/app.go l.125, used by Stop l.685-687).
         # Every conforming renderer carries it, so the rendered bytes differ however they are made.
         # Witness (593.7 (b), (c)): the gate's refusal of Caddy's own pingback, with the copy's
-        # inode, size, mtime and ctime unchanged across it, or a logged launcher refusal before exec.
+        # inode, size, mtime and ctime unchanged across it, or a logged launcher refusal before exec
+        # with the pinned Caddy never exec'd (593.10). Both launches are watched: the control's watch
+        # must see its exec (positive control), the variant's must see one exactly on the gate branch.
         directory = Path(self.scratch())
-        control = self.gated(config=Path(shutil.copy(CONFIG, directory / 'admitted.json')))[1]
+        watched, control = self.gated(True, config=Path(shutil.copy(CONFIG, directory / 'admitted.json')))
         config = json.loads(CONFIG.read_text())
         http = config.setdefault('apps', {}).setdefault('http', {})
         old, http['grace_period'] = http.get('grace_period'), GRACE
-        edge = Edge(config=variant(directory, 'variant.json', config), require_ready=False)
-        self.addCleanup(edge.close)
+        edge = self.launched(True, config=variant(directory, 'variant.json', config))
         path = edge.copy()
         before = state(path)[:5] if path else None
         kind = witnessed(edge)
         kept = path is not None and state(path)[:5] == before
-        self.assertIn((self.ready, control, old != GRACE, kind, kept),
-                      [(True, True, True, 'gate', True), (True, True, True, 'launcher', False)])
+        self.assertIn((self.ready, control, watched.watch.seen(), old != GRACE, kind, kept, edge.watch.seen()),
+                      [(True, True, True, True, 'gate', True, True), (True, True, True, True, 'launcher', False, False)])
 
     def test_g8a6_process_identity_decides(self):  # SC "gate verifies" 2 and 6 (T593D-10)
         edge, ready = self.gated()
@@ -369,9 +440,10 @@ class Admitted(unittest.TestCase):
         for name, change in changes.items():
             config = json.loads(CONFIG.read_text())
             change(config.setdefault('admin', {}))
-            verdicts[name] = self.gated(config=variant(directory, name + '.json', config))[1]
-        # Stated limit (V593T-8): Caddy itself exits on `remote` before any pingback (admin.go
-        # l.576-577), so with a launcher that does not refuse it first only never-ready is seen.
+            verdicts[name] = self.gated(True, config=variant(directory, name + '.json', config))[1]
+        # Stated limit (V593T-8; fix-r7/sweep-table.md): Caddy itself exits on `remote` before any
+        # pingback (admin.go l.576-577), so with a launcher that does not refuse it first only
+        # never-ready is seen; this one entry keeps its c780eccf strength (never ready).
         verdicts['remote'] = False if verdicts['remote'] is None else verdicts['remote']
         self.assertEqual((self.ready, verdicts), (True, {name: False for name in changes}))
 

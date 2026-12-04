@@ -27,7 +27,7 @@ byte after a close-delimited ordinary refusal (no Content-Length) is not detecte
 | `test_edge_limits` (T2) | B1–B6 head/body budgets and timeouts, U1–U8 URL/authority/SNI/peer, G10a/b field syntax |
 | `test_edge_logs` (T2) | S1 scanner controls, S2–S5 canaries in every sink, S6 readiness refusal |
 | `test_edge_reload` (T2) | R1 restart with a changed peer, R2 failed replacement |
-| `test_edge_ready` (#593) | G8a-1–6 loaded-config readiness (one deciding row per gate conjunct, build/evidence/593/tests/fix-r4/gate-table.md), SC3 whole cmdline with argv[0], exec, named sink, Q2 per-install values, Q5 limit facts, build info. A launched negative needs a witness: the gate's refusal of Caddy's own pingback or a logged launcher refusal before exec (593.7) |
+| `test_edge_ready` (#593) | G8a-1–6 loaded-config readiness (one deciding row per gate conjunct, build/evidence/593/tests/fix-r4/gate-table.md), SC3 whole cmdline with argv[0], exec, named sink, Q2 per-install values, Q5 limit facts, build info. A launched negative needs a witness: the gate's refusal of Caddy's own pingback or a logged launcher refusal before exec, with a fanotify exec watch on a private copy of the pinned Caddy proving it never started (593.7, 593.10) |
 
 Rows that pass on the stub are positive controls. In T2 these are:
 - B3;
