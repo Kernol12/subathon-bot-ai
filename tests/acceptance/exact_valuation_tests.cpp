@@ -193,7 +193,8 @@ TEST(ExactValuation, E4ManualIsSixtySixBytesAndKnownUtcZeroAddsEight) {
     EXPECT_EQ(erv1_doc("r", "1", "U", "V", "2", "1", manual_basis), vec::erv1_manual);
     for (const auto &[at, literal] :
          {std::pair{std::optional<std::int64_t>{}, vec::erv1_manual},
-          std::pair{std::optional<std::int64_t>{0}, vec::erv1_manual_utc0}}) {
+          std::pair{std::optional<std::int64_t>{0}, vec::erv1_manual_utc0},
+          std::pair{std::optional<std::int64_t>{-258}, vec::erv1_manual_m258}}) { // V553T-2
         SCOPED_TRACE(literal.size());
         const auto value = make_exact_retained_valuation(manual(at));
         EXPECT_EQ(encode_exact_retained_valuation(value).document, literal);
@@ -206,7 +207,8 @@ TEST(ExactValuation, E4ManualIsSixtySixBytesAndKnownUtcZeroAddsEight) {
 TEST(ExactValuation, E4ManualKeyIsTheSameFieldsUnderEvk1) { // T553A-6
     for (const auto &[at, literal] :
          {std::pair{std::optional<std::int64_t>{}, vec::evk1_manual},
-          std::pair{std::optional<std::int64_t>{0}, vec::evk1_manual_utc0}}) {
+          std::pair{std::optional<std::int64_t>{0}, vec::evk1_manual_utc0},
+          std::pair{std::optional<std::int64_t>{-258}, vec::evk1_manual_m258}}) { // V553T-2
         SCOPED_TRACE(literal.size());
         const auto value = make_exact_retained_valuation(manual(at));
         const auto retained = subathon::server::encode_retained_exact_valuation(value);
@@ -392,6 +394,10 @@ TEST(ExactValuationRefusalSweep, Evk1DecodeOneFaultPerReason) {
     // T553A-5(a), ruling 553.3: a supplied snapshot under an identity or manual key.
     refuses_evk1(Error::identity_conflict, evk1(std::string(vec::evk1_identity), rsv1));
     refuses_evk1(Error::identity_conflict, evk1(std::string(vec::evk1_manual), rsv1));
+    // V553T-1 (SC l.202): matching identity S, but 6/5 contradicts S's USD->EUR 5/6.
+    const auto inverted =
+        erv1_doc("r", "1.20", "USD", "EUR", "6", "5", byte(1) + field("S"), "EVK1");
+    refuses_evk1(Error::inconsistent_rate, evk1(inverted, rsv1));
 }
 
 // SC l.525-526: presence checks follow the fitting scan AND common semantics.

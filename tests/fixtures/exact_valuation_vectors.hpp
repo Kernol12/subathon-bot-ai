@@ -55,6 +55,8 @@ inline constexpr char evk1_identity_bytes[] = "\x45\x56\x4b\x31" SUBATHON_E3_BOD
     "\x00\x00\x00\x01\x64" "\x00\x00\x00\x01\x61" "\x00\x00\x00\x01\x78"
 inline constexpr char erv1_manual_bytes[] = SUBATHON_E4_BODY "\x00";
 inline constexpr char erv1_manual_utc0_bytes[] = SUBATHON_E4_BODY "\x01\x00\x00\x00\x00\x00\x00\x00\x00";
+// V553T-2: I64(-258) = U64(2^64 - 258) = ff ff ff ff ff ff fe fe (SC l.303-304).
+inline constexpr char erv1_manual_m258_bytes[] = SUBATHON_E4_BODY "\x01\xff\xff\xff\xff\xff\xff\xfe\xfe";
 #undef SUBATHON_E4_BODY
 // E4 as EVK1 (SC l.356-358: same common fields and manual alternative), written out
 // by hand again: magic, r 1 U V 2 1, tag 02, U V 2, decision d BEFORE actor a, x.
@@ -65,6 +67,7 @@ inline constexpr char erv1_manual_utc0_bytes[] = SUBATHON_E4_BODY "\x01\x00\x00\
     "\x00\x00\x00\x01\x64" "\x00\x00\x00\x01\x61" "\x00\x00\x00\x01\x78"
 inline constexpr char evk1_manual_bytes[] = SUBATHON_E4_KEY "\x00";
 inline constexpr char evk1_manual_utc0_bytes[] = SUBATHON_E4_KEY "\x01\x00\x00\x00\x00\x00\x00\x00\x00";
+inline constexpr char evk1_manual_m258_bytes[] = SUBATHON_E4_KEY "\x01\xff\xff\xff\xff\xff\xff\xfe\xfe";
 #undef SUBATHON_E4_KEY
 
 // clang-format on
@@ -80,6 +83,9 @@ inline constexpr auto erv1_manual = bytes(erv1_manual_bytes);
 inline constexpr auto erv1_manual_utc0 = bytes(erv1_manual_utc0_bytes);
 inline constexpr auto evk1_manual = bytes(evk1_manual_bytes);
 inline constexpr auto evk1_manual_utc0 = bytes(evk1_manual_utc0_bytes);
+inline constexpr auto erv1_manual_m258 = bytes(erv1_manual_m258_bytes);
+inline constexpr auto evk1_manual_m258 = bytes(evk1_manual_m258_bytes);
+static_assert(erv1_manual_m258.size() == 74 && evk1_manual_m258.size() == 74);
 static_assert(evk1_manual.size() == 66 && evk1_manual_utc0.size() == 74);
 static_assert(erv1_format.size() == 36 && evk1_format.size() == 40 && rsv1_format.size() == 39);
 static_assert(rsv1_s.size() == 136 && erv1_e1_head.size() + 136 == 182 && evk1_e1.size() == 47);
