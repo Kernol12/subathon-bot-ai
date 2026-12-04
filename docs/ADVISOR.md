@@ -62,11 +62,12 @@ lists below put them.
 - **Revised test baselines** for a genuine test defect, with an independent test
   review and fresh intended red.
 - **Isolation changes** that keep the setup at least as strict.
-- **Fix rounds three to five.** From round three, also check whether the task
-  should be split under that rule, and require the sweep rule in
-  [the workflow](AGENT_WORKFLOW.md) when a finding repeats an earlier kind.
+- **Fix rounds three to five.**
 - **Small rounds six to ten**, only under the conditions in
   [the workflow](AGENT_WORKFLOW.md), each recorded in the owner's next digest.
+- From round three on, for every round the advisor approves: also check whether
+  the task should be split under that rule, and require the sweep rule in
+  [the workflow](AGENT_WORKFLOW.md) when a finding repeats an earlier kind.
 - **Order and priority** within the standing limits.
 
 ## Escalated to the owner

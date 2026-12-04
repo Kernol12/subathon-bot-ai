@@ -148,8 +148,11 @@ hand; it grants no class of future corrections or permissions.
 
 **Class audit** ([rule](https://github.com/Kernol12/subathon-bot-ai/issues/616#issuecomment-6912622673)). When a review finding is one case of a class of defect,
 the author audits the whole change for that class in the same fix round and reports
-the sites checked. A later finding of the same class is a non-blocking follow-up, not
-a new round. Put this rule into every review packet and fix assignment.
+the sites checked. Since the sweep rule in [the workflow](../docs/AGENT_WORKFLOW.md)
+(owner decision, 2026-12-03), a later finding of the same class is no longer a
+non-blocking follow-up by default: it is a sweep miss, judged under the normal blocker
+rules, and a blocking one stays open. Put the class audit and the sweep rule into every
+review packet and fix assignment.
 
 **Failed CI runs and re-runs** ([rule](https://github.com/Kernol12/subathon-bot-ai/issues/616#issuecomment-6921048499)). An author's handback lists every failed
 CI run on its branch with the cause. No author re-runs a failed required check
@@ -161,11 +164,22 @@ cause lies outside the change, such as an apt mirror timeout on the checkpoint P
 
 **Fix rounds (owner clarification, 2026-11-18).** Each separately reviewed revision,
 including a coordinator integration revision, has its own two fix rounds. After a
-fix round, verify the changed commit and the dispositions of the findings. Bring
-new defects found after a fix round on that same revision to the owner before
-folding them into the round. Findings from the first review of a new revision use
-the new revision's fix rounds. Ask the owner before a third round. The other stop
-rules continue to apply.
+fix round, verify the changed commit and the dispositions of the findings.
+Findings from the first review of a new revision use the new revision's fix rounds.
+A fix commit sent for re-check is not a new revision and starts no new count. Who
+approves a round beyond the second is set by "Fix rounds" in
+[the workflow](../docs/AGENT_WORKFLOW.md): the advisor for rounds three to five and
+for small rounds six to ten, the owner for every other round. That rule replaces the
+two instructions of 2026-11-18 to bring new defects after a fix round to the owner
+and to ask the owner before a third round. The other stop rules continue to apply.
+
+**Desktop target (owner decisions, 2026-12-03).** The desktop target for the pick
+order in [AGENTS.md](../AGENTS.md) is
+[#412](https://github.com/Kernol12/subathon-bot-ai/issues/412). Its first slice,
+the desktop shell without login,
+[#1154](https://github.com/Kernol12/subathon-bot-ai/issues/1154), is one of its
+prerequisites; finishing #1154 does not end the priority for the other tasks that
+#412 depends on. Only the owner changes the target.
 
 **C++ compile gate (owner decision, 2026-11-18).** Compile each C++ source or
 test revision before sending it for review. This gate is build-only, with no
