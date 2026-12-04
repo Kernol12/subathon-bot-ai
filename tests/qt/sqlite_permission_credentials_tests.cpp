@@ -6,6 +6,7 @@
 #include "support/sqlite_permission_graph_fixture.hpp"
 
 #include <array>
+#include <functional>
 
 using namespace permission_graph_fixture;
 namespace {
@@ -94,6 +95,51 @@ void read_failure(const PermissionGraphRead<T> &v, PermissionGraphFailure expect
                 std::get<PermissionGraphFailure>(v) == expected,
             what);
 }
+// Fix round 5 (V1083T-3): one call in its own committed work, with its own no-write snapshot.
+template <class F> void no_writes(Database &db, F call) {
+    Observer observer(db.path);
+    const auto before = physical(observer);
+    db.work(call);
+    require(physical(observer) == before, "No writes by this call");
+}
+template <class F>
+void refuses(Database &db, const PermissionGraphTrust &t, PermissionGraphInputError code, F call) {
+    no_writes(db, [&](const auto &s) {
+        SqlitePermissionGraphUnit unit(s, "I", t);
+        input_error([&] { call(unit); }, code);
+    });
+}
+void refuses_bootstrap(Database &db, const PermissionGraphTrust &t, PermissionGraphInputError code,
+                       const PermissionEditableState &row) { // In the USE, then the GRANT channel.
+    refuses(db, t, code, [&](auto &u) { (void)u.bootstrap("O", row, empty_graph()); });
+    refuses(db, t, code, [&](auto &u) { (void)u.bootstrap("O", empty_graph(), row); });
+}
+template <class F> void store_error(Database &db, PermissionGraphFailure code, F call) {
+    no_writes(db, [&](const auto &s) { storage_error([&] { call(s); }, code, "Typed refusal"); });
+}
+template <class F> void read_error(Database &db, PermissionGraphFailure code, F call) {
+    no_writes(db, [&](const auto &s) { read_failure(call(s), code, "Typed read refusal"); });
+}
+void four_unavailable(Database &db, const PermissionGraphTrust &t) {
+    const auto unit = [&](const auto &s) { return SqlitePermissionGraphUnit(s, "I", t); };
+    const auto no = PermissionGraphFailure::unavailable;
+    read_error(db, no, [&](const auto &s) { return unit(s).load(); });
+    read_error(db, no, [&](const auto &s) { return unit(s).describe_use_edit(use_graph()); });
+    store_error(db, no, [&](const auto &s) { (void)unit(s).replace_use(1, use_graph()); });
+    store_error(db, no,
+                [&](const auto &s) { (void)unit(s).replace_grant_from_owner(1, grant_graph()); });
+}
+void invalid_data_both(Database &db, const PermissionGraphTrust &t) {
+    const auto unit = [&](const auto &s) { return SqlitePermissionGraphUnit(s, "I", t); };
+    read_error(db, PermissionGraphFailure::invalid_data,
+               [&](const auto &s) { return unit(s).load(); });
+    store_error(db, PermissionGraphFailure::invalid_data,
+                [&](const auto &s) { (void)unit(s).synchronize_catalog(1); });
+}
+void store_trust(Database &db, const PermissionGraphTrust &t) {
+    corrupt(db.path, {"UPDATE subathon_permission_head SET catalog=X'" +
+                      QString::fromLatin1(encoded(t).toHex()) + "'"});
+}
 void bootstrap_staged(const PermissionGraphTrust &t, const PermissionEditableState &use,
                       const PermissionEditableState &grant, PermissionGraphLimits limits = {}) {
     Database fresh(false);
@@ -109,20 +155,10 @@ void another_revision(const PermissionGraphTrust &credential, const std::string 
     auto stored = expected_trust();
     stored.catalog.revision = revision;
     Database db;
-    corrupt(db.path, {"UPDATE subathon_permission_head SET catalog=X'" +
-                      QString::fromLatin1(encoded(stored).toHex()) + "'"});
+    store_trust(db, stored);
     Observer observer(db.path);
     const auto before = physical(observer);
-    db.work([&](const auto &s) {
-        SqlitePermissionGraphUnit unit(s, "I", credential);
-        read_failure(unit.load(), PermissionGraphFailure::unavailable, "load unavailable");
-        read_failure(unit.describe_use_edit(use_graph()), PermissionGraphFailure::unavailable,
-                     "describe unavailable");
-        storage_error([&] { (void)unit.replace_use(1, use_graph()); },
-                      PermissionGraphFailure::unavailable, "replace_use unavailable");
-        storage_error([&] { (void)unit.replace_grant_from_owner(1, grant_graph()); },
-                      PermissionGraphFailure::unavailable, "replace_grant unavailable");
-    });
+    four_unavailable(db, credential);
     require(physical(observer) == before, "No writes for another revision");
 }
 
@@ -153,7 +189,8 @@ void refuses_request(const EffectivePermissionInput &in, const char *what) {
     }
     require(reached, what);
 }
-PermissionDelegationDecision delegate(const PermissionCatalog &catalog, const char *op) {
+PermissionDelegationDecision delegate(const PermissionCatalog &catalog, const char *op,
+                                      std::optional<PermissionPolicyFacts> grant = {}) {
     PermissionDelegationInput in;
     in.actor = "A";
     in.snapshot = "S";
@@ -162,10 +199,68 @@ PermissionDelegationDecision delegate(const PermissionCatalog &catalog, const ch
     in.delegation = {PermissionFactsState::complete,
                      {},
                      {entry(op, Effect::allow, any("provider"), any("connector"), "d1")}};
+    if (grant) // Fix round 5: the GRANT facts as reloaded from the store.
+        in.delegation = *grant;
     in.context = PermissionDelegationContext::individual_override;
     in.target = "A";
     in.proposed = {{op, {set("provider", p1), set("connector", "C1")}, {}}};
     return evaluate_permission_delegation(in);
+}
+// Fix round 5 (V1083T-1): one single-leaf forgery per leaf, in fix-r5 leaf-table order.
+using Forgery = std::function<void(PermissionGraphTrust &)>;
+std::vector<Forgery> leaf_forgeries() {
+    using Op = PermissionOperationDefinition;
+    using C = PermissionOperationClass;
+    using T = PermissionGraphTrust;
+    const PermissionQuantityDefinition amount{"amount",
+                                              "count",
+                                              PermissionNumberKind::integer,
+                                              PermissionRational{"0", "1"},
+                                              PermissionRational{"10", "1"},
+                                              15};
+    std::vector<Forgery> f;
+    const auto ops = expected_trust().catalog.operations;
+    for (std::size_t i = 0; i < ops.size(); ++i) {
+        const auto add = [&](auto change) {
+            f.push_back([i, change](T &t) { change(t.catalog.operations[i]); });
+        };
+        const auto &d = ops[i];
+        add([](Op &o) { o.operation += "x"; });
+        const auto to = d.classification == C::protected_recovery ? C::protected_access_management
+                                                                  : C::protected_recovery;
+        add([to](Op &o) { o.classification = to; });
+        for (std::size_t j = 0; j < d.resource_slots.size(); ++j)
+            add([j](Op &o) { o.resource_slots[j] += "x"; });
+        if (d.resource_slots.size() > 1)
+            add([](Op &o) { std::swap(o.resource_slots[0], o.resource_slots[1]); });
+        if (d.helper_target_slot)
+            add([](Op &o) { o.helper_target_slot.reset(); });
+        else if (!d.resource_slots.empty())
+            add([](Op &o) { o.helper_target_slot = o.resource_slots[0]; });
+        if (d.quantity_slots.empty())
+            add([amount](Op &o) { o.quantity_slots = {amount}; });
+        else {
+            add([](Op &o) { o.quantity_slots[0].slot += "x"; });
+            add([](Op &o) { o.quantity_slots[0].unit = "s"; });
+            add([](Op &o) { o.quantity_slots[0].kind = PermissionNumberKind::rational; });
+            add([](Op &o) { o.quantity_slots[0].minimum = PermissionRational{"1", "1"}; });
+            add([](Op &o) { o.quantity_slots[0].maximum = PermissionRational{"1", "1"}; });
+            add([](Op &o) { o.quantity_slots[0].allowed_modes = 7; });
+        }
+    }
+    for (auto b : {&T::role_edit, &T::membership_edit, &T::override_edit}) {
+        const std::string other =
+            (expected_trust().*b).operation == "overrides.edit" ? "members.edit" : "overrides.edit";
+        f.push_back([b, other](T &t) { t.*b = {other, "account"}; });
+        f.push_back([b](T &t) { (t.*b).target_slot += "x"; });
+    }
+    f.push_back([](T &t) { t.catalog.state = PermissionFactsState::unknown; });
+    f.push_back([](T &t) { t.catalog.operations.pop_back(); });
+    f.push_back([](T &t) {
+        t.catalog.operations.push_back(t.catalog.operations[9]);
+        t.catalog.operations.back().operation += "x";
+    });
+    return f;
 }
 
 class SqlitePermissionCredentialsTests final : public QObject {
@@ -232,16 +327,7 @@ class SqlitePermissionCredentialsTests final : public QObject {
             Database db; // Head revision 1 under permission-reference-v1.
             Observer observer(db.path);
             const auto before = physical(observer);
-            db.work([&](const auto &s) {
-                SqlitePermissionGraphUnit unit(s, "I", credential);
-                read_failure(unit.load(), PermissionGraphFailure::unavailable, "load unavailable");
-                read_failure(unit.describe_use_edit(use_graph()),
-                             PermissionGraphFailure::unavailable, "describe unavailable");
-                storage_error([&] { (void)unit.replace_use(1, use_graph()); },
-                              PermissionGraphFailure::unavailable, "replace_use unavailable");
-                storage_error([&] { (void)unit.replace_grant_from_owner(1, grant_graph()); },
-                              PermissionGraphFailure::unavailable, "replace_grant unavailable");
-            });
+            four_unavailable(db, credential);
             require(physical(observer) == before, "No writes before synchronization");
         });
     }
@@ -258,21 +344,10 @@ class SqlitePermissionCredentialsTests final : public QObject {
                 require(stored.catalog.revision.size() == std::string(credential_revision).size(),
                         "Near miss keeps the revision length");
                 Database db;
-                corrupt(db.path, {"UPDATE subathon_permission_head SET catalog=X'" +
-                                  QString::fromLatin1(encoded(stored).toHex()) + "'"});
+                store_trust(db, stored);
                 Observer observer(db.path);
                 const auto before = physical(observer);
-                db.work([&](const auto &s) {
-                    SqlitePermissionGraphUnit unit(s, "I", credential);
-                    read_failure(unit.load(), PermissionGraphFailure::unavailable,
-                                 "load unavailable");
-                    read_failure(unit.describe_use_edit(use_graph()),
-                                 PermissionGraphFailure::unavailable, "describe unavailable");
-                    storage_error([&] { (void)unit.replace_use(1, use_graph()); },
-                                  PermissionGraphFailure::unavailable, "replace_use unavailable");
-                    storage_error([&] { (void)unit.replace_grant_from_owner(1, grant_graph()); },
-                                  PermissionGraphFailure::unavailable, "replace_grant unavailable");
-                });
+                four_unavailable(db, credential);
                 require(physical(observer) == before, "No writes for another revision");
             }
         });
@@ -290,6 +365,12 @@ class SqlitePermissionCredentialsTests final : public QObject {
                 revision[k] = revision[k] == 'z' ? 'y' : 'z'; // Never a case-only change.
                 another_revision(credential, revision);
             }
+            for (std::size_t k = 0; k < name.size(); ++k) // Fix round 5 (V1083T-4): case flips.
+                if (name[k] >= 'a' && name[k] <= 'z') {
+                    auto revision = name;
+                    revision[k] = char(name[k] - 'a' + 'A');
+                    another_revision(credential, revision);
+                }
         });
     }
 
@@ -348,20 +429,11 @@ class SqlitePermissionCredentialsTests final : public QObject {
                 for (const auto effect : effects) {
                     const auto row =
                         with_row(entry(op, effect, set("provider", p1), set("connector", "C1")));
-                    empty.work([&](const auto &s) {
-                        SqlitePermissionGraphUnit unit(s, "I", reference);
-                        input_error([&] { (void)unit.bootstrap("O", row, empty_graph()); },
-                                    PermissionGraphInputError::invalid_input);
-                        input_error([&] { (void)unit.bootstrap("O", empty_graph(), row); },
-                                    PermissionGraphInputError::invalid_input);
-                    });
-                    headed.work([&](const auto &s) {
-                        SqlitePermissionGraphUnit unit(s, "I", reference);
-                        input_error([&] { (void)unit.replace_use(1, row); },
-                                    PermissionGraphInputError::invalid_input);
-                        input_error([&] { (void)unit.replace_grant_from_owner(1, row); },
-                                    PermissionGraphInputError::invalid_input);
-                    });
+                    const auto in = PermissionGraphInputError::invalid_input;
+                    refuses_bootstrap(empty, reference, in, row);
+                    refuses(headed, reference, in, [&](auto &u) { (void)u.replace_use(1, row); });
+                    refuses(headed, reference, in,
+                            [&](auto &u) { (void)u.replace_grant_from_owner(1, row); });
                 }
             const auto credential = credential_permission_graph_trust();
             for (const auto *op : operations)
@@ -434,6 +506,53 @@ class SqlitePermissionCredentialsTests final : public QObject {
                 decides(request(catalog, op, use), Outcome::permit, Reason::individual_allow,
                         "Received delegation is an individual-origin USE row");
             }
+        });
+    }
+
+    // Fix round 5 (V1083T-2): E9/E10 facts stored, rows checked, decided after reloading.
+    void e09e10RoundTripThroughTheStore() {
+        scenario([] {
+            const auto credential = credential_permission_graph_trust();
+            for (const auto *op : operations)
+                for (const bool received : {false, true}) {
+                    const auto grant =
+                        with_row(entry(op, Effect::allow, any("provider"), any("connector"), "d1"));
+                    const auto use = received
+                                         ? with_row(entry(op, Effect::allow, set("provider", p1),
+                                                          set("connector", "C1")))
+                                         : empty_graph();
+                    Database db(false);
+                    db.work([&](const auto &s) {
+                        require(SqlitePermissionGraphUnit(s, "I", credential)
+                                        .bootstrap("O", use, grant) == PermissionGraphWrite::staged,
+                                "Credential rows stored");
+                    });
+                    const auto none = encoded(std::vector<std::string>{});
+                    SqlRows rows;
+                    for (const auto *g : {&use, &grant})
+                        if (!g->accounts[0].individual_entries.empty())
+                            rows.append({QByteArray("I"), g == &use ? 0 : 1, QByteArray("A"), none,
+                                         encoded(g->accounts[0].individual_entries)});
+                    Observer observer(db.path);
+                    auto stored = physical(observer); // Head, then no role rows, then accounts.
+                    stored.removeFirst();
+                    require(stored == rows, "Exact credential rows in their channels");
+                    db.work([&](const auto &s) {
+                        const auto v = SqlitePermissionGraphUnit(s, "I", credential).load();
+                        const auto &g = std::get<StoredPermissionGraph>(v);
+                        const auto facts = [](const PermissionEditableState &x) {
+                            return PermissionPolicyFacts{PermissionFactsState::complete,
+                                                         x.accounts[0].assigned_roles,
+                                                         x.accounts[0].individual_entries};
+                        };
+                        decides(request(g.catalog, op, facts(g.use)),
+                                received ? Outcome::permit : Outcome::deny,
+                                received ? Reason::individual_allow : Reason::default_deny,
+                                "Decision from the reloaded USE graph");
+                        require(delegate(g.catalog, op, facts(g.grant)).outcome == Outcome::permit,
+                                "Delegation within the reloaded GRANT graph");
+                    });
+                }
         });
     }
 
@@ -559,18 +678,33 @@ class SqlitePermissionCredentialsTests final : public QObject {
                 Database db;
                 auto forged = expected_trust();
                 change(forged);
-                corrupt(db.path, {"UPDATE subathon_permission_head SET catalog=X'" +
-                                  QString::fromLatin1(encoded(forged).toHex()) + "'"});
+                store_trust(db, forged);
                 Observer observer(db.path);
                 const auto before = physical(observer);
-                db.work([&](const auto &s) {
-                    SqlitePermissionGraphUnit unit(s, "I", credential);
-                    read_failure(unit.load(), PermissionGraphFailure::invalid_data,
-                                 "Reused revision with a different trust");
-                    storage_error([&] { (void)unit.synchronize_catalog(1); },
-                                  PermissionGraphFailure::invalid_data, "Sync never repairs");
-                });
+                invalid_data_both(db, credential); // Reused revision; sync never repairs.
                 require(physical(observer) == before, "No writes; forged catalog retained");
+            }
+        });
+    }
+
+    // Fix round 5 (V1083T-1): each leaf forgery over an empty policy is invalid_data.
+    void e13bLeafTableForgeriesAreInvalidData() {
+        scenario([] {
+            const auto credential = credential_permission_graph_trust();
+            Database db;
+            corrupt(db.path, {"DELETE FROM subathon_permission_roles",
+                              "DELETE FROM subathon_permission_accounts"});
+            store_trust(db, expected_trust());
+            db.work([&](const auto &s) {
+                require(std::holds_alternative<StoredPermissionGraph>(
+                            SqlitePermissionGraphUnit(s, "I", credential).load()),
+                        "Control: the exact trust over an empty policy loads");
+            });
+            for (const auto &forge : leaf_forgeries()) {
+                auto forged = expected_trust();
+                forge(forged);
+                store_trust(db, forged);
+                invalid_data_both(db, credential);
             }
         });
     }
@@ -597,13 +731,8 @@ class SqlitePermissionCredentialsTests final : public QObject {
                 for (const auto effect : effects) {
                     const auto oversized = with_row(
                         entry(op, effect, any("provider"), set("connector", long_connector)));
-                    shared.work([&](const auto &s) {
-                        SqlitePermissionGraphUnit unit(s, "I", credential);
-                        input_error([&] { (void)unit.bootstrap("O", oversized, empty_graph()); },
-                                    PermissionGraphInputError::resource_limit);
-                        input_error([&] { (void)unit.bootstrap("O", empty_graph(), oversized); },
-                                    PermissionGraphInputError::resource_limit);
-                    });
+                    const auto limit = PermissionGraphInputError::resource_limit;
+                    refuses_bootstrap(shared, credential, limit, oversized);
                     const auto outside = with_row(entry(op, effect, set("provider", "\x08"),
                                                         set("connector", long_connector)));
                     bootstrap_staged(credential, outside, empty_graph(), wide);
@@ -612,15 +741,7 @@ class SqlitePermissionCredentialsTests final : public QObject {
                     // control under default limits (T1083-1, ruling 1083.3).
                     const auto long_provider = with_row(
                         entry(op, effect, set("provider", long_connector), set("connector", "C1")));
-                    shared.work([&](const auto &s) {
-                        SqlitePermissionGraphUnit unit(s, "I", credential);
-                        input_error(
-                            [&] { (void)unit.bootstrap("O", long_provider, empty_graph()); },
-                            PermissionGraphInputError::resource_limit);
-                        input_error(
-                            [&] { (void)unit.bootstrap("O", empty_graph(), long_provider); },
-                            PermissionGraphInputError::resource_limit);
-                    });
+                    refuses_bootstrap(shared, credential, limit, long_provider);
                     const auto edge = with_row(entry(op, effect, set("provider", "\x07"),
                                                      set("connector", std::string(4096, 'c'))));
                     bootstrap_staged(credential, edge, empty_graph());
@@ -649,13 +770,8 @@ class SqlitePermissionCredentialsTests final : public QObject {
                     });
                     Observer observer(db.path);
                     const auto before = physical(observer);
-                    db.work([&](const auto &s) {
-                        storage_error(
-                            [&] {
-                                (void)SqlitePermissionGraphUnit(s, "I", credential)
-                                    .synchronize_catalog(1);
-                            },
-                            PermissionGraphFailure::invalid_data, "Rate row names unknown op");
+                    store_error(db, PermissionGraphFailure::invalid_data, [&](const auto &s) {
+                        (void)SqlitePermissionGraphUnit(s, "I", credential).synchronize_catalog(1);
                     });
                     require(physical(observer) == before, "No writes");
                 }
