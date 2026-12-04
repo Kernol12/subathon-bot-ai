@@ -87,7 +87,8 @@ implementation and gaps.
 - The default split is Codex authors and Claude reviewers. While the Claude trial
   under "Roles and providers" in
   [the checkpoint](../progress/coordinator-checkpoint.md) stands, Claude authors and
-  Codex reviews as that paragraph says. The coordinator chooses the model for each
+  Codex reviews as that paragraph says, with the exception in its item "Codex
+  authors and helpers". The coordinator chooses the model for each
   review within these rules and records the actual provider/model in the review
   comment.
 - Use a fresh implementation session per task and separate worktrees for concurrent
