@@ -144,7 +144,7 @@ endforeach()
 # obtaining order.
 foreach(api_013_order IN ITEMS wxy xyw ywx)
     foreach(api_013_reads IN ITEMS w_qt_x w_io_x w_x_y w_x_x w_x_y_dn w_x_w_dn w_qt_w_dn
-            qt_x_qt_dn qt_io_qt_dn io_x_io_dn)
+            qt_x_qt_dn qt_io_qt_dn io_x_io_dn w_io_w_dn io_qt_io_dn)
         list(APPEND api_013_resources_cases "C22_floor_read_order:${api_013_reads}_${api_013_order}")
     endforeach()
 endforeach()

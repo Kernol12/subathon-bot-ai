@@ -1173,7 +1173,7 @@ class Api013ResourcesTests final : public QObject {
     // (a sampled read would then revoke Q), then with it available, and asserts each time that
     // the source's sample count did not change:
     // - host_gone: A returns, the host stops (Q ends) and is destroyed; Qt, W and X (the
-    //   IO owner ends with the host);
+    //   stop joins the IO owner);
     // - job_freed: work ended and A returned, so the job is freed; Qt, IO, W and X;
     // - own_returned: A returns while B is out on the Qt owner; W and X;
     // - foreign: A is out; X;
@@ -1182,8 +1182,10 @@ class Api013ResourcesTests final : public QObject {
     //   any owner turn;
     // - host_destroyed_live (T600I-36; 600.31: destroying the Host without stop() is in
     //   contract): with A still out on W and no stop, the Host is destroyed, so Q has not been
-    //   ended by a stop; Qt, W and X. The host-lifetime check alone refuses, whatever Q's own
-    //   state says (kills a host-gone read that lets Q's state stand in). A returns afterwards.
+    //   ended by a stop; Qt, IO, W and X. The IO owner outlives the Host here (T600I-40; 600.31,
+    //   600.33: only a stop joins it, and the Rig keeps the transport). The host-lifetime check
+    //   alone refuses, whatever Q's own state says (kills a host-gone read that lets Q's state
+    //   stand in, for any reader). A returns afterwards.
     // Where Q stays live, an accepted stage shows nothing was revoked.
     void C19_before_forwarding_data() {
         QTest::addColumn<int>("variant");
@@ -1238,7 +1240,7 @@ class Api013ResourcesTests final : public QObject {
                 const auto sampled = r.elapsed->reads.load();
                 if (variant < 2 || variant >= 4)
                     refused(fa->read(), AuthFailure::elapsed_unavailable, "Qt read refused");
-                if (variant == 1 || variant == 4 || variant == 5) // the IO owner ends with the host
+                if (variant == 1 || variant >= 4) // host_gone: the stop joined the IO owner
                     refused(on_io(), AuthFailure::elapsed_unavailable, "IO read refused");
                 if (variant != 3)
                     refused(on(w), AuthFailure::elapsed_unavailable, "W read refused");
@@ -1511,8 +1513,9 @@ class Api013ResourcesTests final : public QObject {
     //   reader again (w_x_x) is refused, and the regression ends Q (C:437-438);
     // - dn rows (a first reader reads +100, a different reader +50, a third +99): a third reader
     //   that is not the first (w_x_y_dn) is allowed with value 99, Q live; the first reader again
-    //   (w_x_w_dn, w_qt_w_dn, qt_x_qt_dn, qt_io_qt_dn, io_x_io_dn) is refused, and the
-    //   regression ends Q: its floor holds across another reader's read.
+    //   (w_x_w_dn, w_qt_w_dn, w_io_w_dn, qt_x_qt_dn, qt_io_qt_dn, io_x_io_dn, io_qt_io_dn) is
+    //   refused, and the regression ends Q: its floor holds across another reader's read, in
+    //   both directions of every pair of reader classes (T600I-41).
     void C22_floor_read_order_data() {
         QTest::addColumn<int>("first");
         QTest::addColumn<int>("second");
@@ -1524,7 +1527,7 @@ class Api013ResourcesTests final : public QObject {
         const std::tuple<int, int, int, bool> reads[] = {
             {2, 0, 3, false}, {2, 1, 3, false}, {2, 3, 4, false}, {2, 3, 3, false},
             {2, 3, 4, true},  {2, 3, 2, true},  {2, 0, 2, true},  {0, 3, 0, true},
-            {0, 1, 0, true},  {1, 3, 1, true}};
+            {0, 1, 0, true},  {1, 3, 1, true},  {2, 1, 2, true},  {1, 0, 1, true}};
         for (int o = 0; o < 3; ++o)
             for (const auto &[a, b, c, down] : reads) {
                 auto tag = std::string(readers[a]) + "_" + readers[b] + "_" + readers[c] + "_";
