@@ -1,6 +1,9 @@
-# Throwaway probe for CI-PIN-002 (#1126; owner item N, advisor 1125.2).
+# Throwaway probe for CI-PIN-002 (#1126; owner items N and P, advisor 1125.2 and 1125.4).
 # Checks that an unprivileged private apt dir against a fixed snapshot.ubuntu.com ID
 # resolves the eight pins in tools/native_websocket_ubuntu.json with matching sha256.
+# Second run (1125.4): each fetch (one apt-get update per suite, one download per pin)
+# gets at most 3 retries (4 attempts) and logs "fetch X attempt N rc=..." plus a
+# FETCH_SUMMARY line. Trial only: the final CI step keeps the no-retry rule.
 # Installs nothing; writes only under $RUNNER_TEMP. Delete with the probe branch.
 name: ci-pin-002-probe
 
@@ -38,6 +41,10 @@ jobs:
           t0=$(date +%s.%N)
           D="$RUNNER_TEMP/apt"
           mkdir -p "$D/state/lists/partial" "$D/cache/archives/partial" "$D/sources.list.d" "$D/trusted.gpg.d" "$D/preferences.d" "$D/debs"
+          for suite in noble noble-updates noble-security; do
+            mkdir -p "$D/lists-$suite/partial"
+            echo "deb [arch=amd64 signed-by=$KEYRING] https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT_ID $suite main" > "$D/sources-$suite.list"
+          done
           : > "$D/state/status"
           {
             for suite in noble noble-updates noble-security; do
@@ -61,15 +68,48 @@ jobs:
           -o Acquire::Retries=0
           EOF
           cat "$D/opts"
+          # fetch LABEL KIND CMD...: run CMD at most 4 times (3 retries, 15/30/45 s apart).
+          # KIND=deb stops early on a resolution error, which a retry cannot fix.
+          cat > "$D/fetch.sh" <<'EOF'
+          fetch() {
+            label=$1; kind=$2; shift 2
+            out="$RUNNER_TEMP/apt/fetch.out"; failed=""; ok=none; n=0
+            while [ "$n" -lt 4 ]; do
+              n=$((n + 1))
+              s0=$(date +%s.%N)
+              "$@" < /dev/null > "$out" 2>&1; rc=$?
+              cat "$out"
+              dt=$(awk -v a="$(date +%s.%N)" -v b="$s0" 'BEGIN{printf "%.2f", a-b}')
+              echo "fetch $label attempt $n rc=$rc elapsed_s=$dt"
+              if [ "$rc" -eq 0 ]; then ok=$n; break; fi
+              why=$(grep -E '^(E|W): ' "$out" | sed -E 's#https?://[^ ]*##' | sort -u | paste -sd ';')
+              failed="$failed[attempt $n: ${why:-rc=$rc}]"
+              if [ "$kind" = deb ] && grep -qE "was not found|Unable to locate package|Can't find a source" "$out"; then
+                echo "fetch $label: resolution error, not retried"; break
+              fi
+              [ "$n" -lt 4 ] && sleep $((15 * n))
+            done
+            echo "FETCH_SUMMARY fetch=$label attempts=$n success_attempt=$ok failed=${failed:-none}"
+            [ "$ok" != none ]
+          }
+          EOF
           echo "elapsed_s=$(awk -v a="$(date +%s.%N)" -v b="$t0" 'BEGIN{printf "%.2f", a-b}')"
 
       - name: apt-get update (unprivileged, private dir)
         run: |
           t0=$(date +%s.%N)
           D="$RUNNER_TEMP/apt"
+          . "$D/fetch.sh"
           set +e
-          apt-get $(cat "$D/opts") --error-on=any update
-          rc=$?
+          rc=0
+          # One update per suite into its own lists dir, so each InRelease (with its
+          # indexes) is one fetch with its own attempt record; then merge the lists.
+          for suite in noble noble-updates noble-security; do
+            fetch "update:$suite" index apt-get $(cat "$D/opts") \
+              -o Dir::Etc::sourcelist="$D/sources-$suite.list" \
+              -o Dir::State::Lists="$D/lists-$suite" --error-on=any update || rc=100
+            find "$D/lists-$suite" -maxdepth 1 -type f ! -name lock -exec cp -p {} "$D/state/lists/" \;
+          done
           set -e
           echo "apt-get update rc=$rc"
           ls -l "$D/state/lists"
@@ -100,12 +140,13 @@ jobs:
               print("\t".join([p["name"], p["version"], p["sha256"], str(p["bytes"]), ",".join(p["ubuntu_suites"])]))
           EOF
           cat "$D/pins.tsv"
+          . "$D/fetch.sh"
           fail=0
           while IFS=$'\t' read -r name version sha bytes suites; do
             echo "== $name=$version"
             apt-cache $(cat "$D/opts") madison "$name" || true
             mkdir -p "$D/debs/$name"
-            if (cd "$D/debs/$name" && apt-get $(cat "$D/opts") download "$name=$version"); then
+            if (cd "$D/debs/$name" && fetch "deb:$name" deb apt-get $(cat "$D/opts") download "$name=$version"); then
               echo "RESOLVED $name"
             else
               echo "UNRESOLVED $name"; fail=1
@@ -123,7 +164,11 @@ jobs:
           import hashlib, os, sys
           d = sys.argv[1]
           rows, bad = [], 0
-          for line in open(os.path.join(d, "pins.tsv")):
+          tsv = os.path.join(d, "pins.tsv")
+          if not os.path.isfile(tsv):
+              print("pins.tsv missing: the resolve step did not run; nothing compared")
+              sys.exit(1)
+          for line in open(tsv):
               name, version, sha, size, suites = line.rstrip("\n").split("\t")
               pdir = os.path.join(d, "debs", name)
               debs = sorted(f for f in os.listdir(pdir) if f.endswith(".deb")) if os.path.isdir(pdir) else []
