@@ -224,6 +224,38 @@ class SqlitePermissionCredentialsTests final : public QObject {
         });
     }
 
+    // Fix round 3 (T1083-5): a stored trust under a different revision of the same length
+    // (last, first or one middle byte changed) is another revision: unavailable, no writes.
+    void e02bEqualLengthRevisionNearMissesAreUnavailable() {
+        scenario([] {
+            const auto credential = credential_permission_graph_trust();
+            for (const auto *revision : {"permission-credentials-v2", "qermission-credentials-v1",
+                                         "permission_credentials-v1"}) {
+                auto stored = expected_trust();
+                stored.catalog.revision = revision;
+                require(stored.catalog.revision.size() == std::string(credential_revision).size(),
+                        "Near miss keeps the revision length");
+                Database db;
+                corrupt(db.path, {"UPDATE subathon_permission_head SET catalog=X'" +
+                                  QString::fromLatin1(encoded(stored).toHex()) + "'"});
+                Observer observer(db.path);
+                const auto before = physical(observer);
+                db.work([&](const auto &s) {
+                    SqlitePermissionGraphUnit unit(s, "I", credential);
+                    read_failure(unit.load(), PermissionGraphFailure::unavailable,
+                                 "load unavailable");
+                    read_failure(unit.describe_use_edit(use_graph()),
+                                 PermissionGraphFailure::unavailable, "describe unavailable");
+                    storage_error([&] { (void)unit.replace_use(1, use_graph()); },
+                                  PermissionGraphFailure::unavailable, "replace_use unavailable");
+                    storage_error([&] { (void)unit.replace_grant_from_owner(1, grant_graph()); },
+                                  PermissionGraphFailure::unavailable, "replace_grant unavailable");
+                });
+                require(physical(observer) == before, "No writes for another revision");
+            }
+        });
+    }
+
     void e03SynchronizeKeepsBothChannelsByteIdentical() {
         scenario([] {
             const auto credential = credential_permission_graph_trust();
