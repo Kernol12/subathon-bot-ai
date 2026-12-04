@@ -536,3 +536,43 @@ reviews, complete the authorized workflow program and STOP; product/API work sta
 - [GitHub protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
   explains expected-app binding, loose/strict checks and platform acceptance of
   skipped/neutral checks; the explicit success-only readiness rule is repository policy.
+
+## 7. Addendum: fixed-snapshot pin acquisition (CI-PIN-002, #1126)
+
+Revision note, advisor 1125.2 and 1125.5. It adds one private acquisition; §§1–6 are unchanged.
+
+- **Separate and fixed.** The `native` job acquires the eight pins of
+  `tools/native_websocket_ubuntu.json` from snapshot.ubuntu.com at the one ID in its
+  `snapshot` field (`20261203T060000Z`), through `tools/ubuntu_pins.py`. This is a separate,
+  fixed, admitted acquisition. It does not read, change or widen the system sources:
+  `prepare_ubuntu_apt.py`, its admitted layout, its update call and the §2.2 refusal list
+  (including `Snapshot`) stay unchanged, and a system source with any of those fields still refuses.
+- **Private source.** One deb822 stanza and no other source:
+  `Types: deb`, `URIs: https://snapshot.ubuntu.com/ubuntu/<ID>`,
+  `Suites: noble noble-updates noble-security`, `Components: main`, `Architectures: amd64`,
+  `Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg`. The ID is part of the URI;
+  the private stanza has no `Snapshot` field. `Dir::Etc::sourcelist`, `Dir::Etc::sourceparts`
+  and `Dir::State::Lists` point into a private work directory, so no system source is read.
+  APT checks the InRelease signatures against that keyring, without sudo.
+- **No retry (§3).** `acquire` runs `apt-get update` once and `apt-get download name=version`
+  once, each with `-o Acquire::Retries=0`. Any nonzero exit, including an HTTP 503 from the
+  snapshot service, fails closed with no second call. Persistent 503s go to the owner.
+- **Index check, between update and download.** For each pin, the fetched Packages indexes must
+  hold exactly one stanza with its Package, Version and Architecture in every listed suite
+  where it appears, and in at least one of its `ubuntu_suites`; each such stanza's `Size` and
+  `SHA256` equal the manifest. A matching stanza in an unlisted suite is neither needed nor refused.
+- **Admission** keeps today's checks, in this order: host `amd64`; per `.deb` (sorted):
+  dpkg-deb fields (unknown or duplicate package), version, architecture, size, sha256; the
+  complete set; one `sudo dpkg --install`; per pin: installed state, copyright file present,
+  copyright sha256. Nothing is installed when a check before the install refuses.
+- **Manifest (`validate`, also run by `check_project.py`).** Exactly the keys
+  `schema_version` (1), `scope`, `upstream`, `snapshot`, `packages`, `remaining_obligations`;
+  `source_metadata` is refused by name. `snapshot` is `YYYYMMDDTHHMMSSZ` and a valid UTC time.
+  Exactly eight packages with distinct names; each `url` filename is
+  `<name>_<version without epoch>_<architecture>.deb`; `sha256` is 64 lowercase hex;
+  `ubuntu_suites` is a non-empty subset of the three suites above.
+- **Refusals.** Each refusal is a `PinError` whose `reason` is one value of the closed set
+  `ubuntu_pins.REASONS`. The CLI (`validate|acquire|admit`) exits 1 and prints
+  `ubuntu_pins: <reason> …` as its first stderr line, or exits 0.
+- **Refresh.** The ID changes only when a pin must change (owner N, item 4): choose a new ID,
+  take versions and hashes from that snapshot's indexes, check them independently.
