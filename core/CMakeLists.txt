@@ -43,7 +43,7 @@ if(TARGET Boost::headers)
 
     add_library(subathon_application_plan STATIC EXCLUDE_FROM_ALL src/application_plan.cpp)
     target_include_directories(subathon_application_plan PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    target_link_libraries(subathon_application_plan PUBLIC Boost::headers)
+    target_link_libraries(subathon_application_plan PUBLIC Boost::headers subathon_exact_valuation)
     subathon_target_options(subathon_application_plan)
 
     add_library(subathon_rate_snapshots STATIC EXCLUDE_FROM_ALL src/rate_snapshot.cpp)
