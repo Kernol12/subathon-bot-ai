@@ -103,7 +103,8 @@ foreach(api_013_case IN ITEMS
         C17_floor_scope:other_job C18_moved_borrow)
     list(APPEND api_013_resources_cases "${api_013_case}")
 endforeach()
-foreach(api_013_case IN ITEMS host_gone job_freed own_returned foreign cancelled revoked_pending)
+foreach(api_013_case IN ITEMS host_gone job_freed own_returned foreign cancelled revoked_pending
+        host_destroyed_live)
     list(APPEND api_013_resources_cases "C19_before_forwarding:${api_013_case}")
 endforeach()
 foreach(api_013_case IN ITEMS
@@ -137,6 +138,14 @@ foreach(api_013_order IN ITEMS wxy xyw ywx)
                      "C20_floor_order:${api_013_first}_${api_013_second}_${api_013_path}${api_013_order}")
             endforeach()
         endforeach()
+    endforeach()
+endforeach()
+# C22 rows (T600I-37), as C22_floor_read_order_data names them: three reads, under each
+# obtaining order.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_reads IN ITEMS w_qt_x w_io_x w_x_y w_x_x w_x_y_dn w_x_w_dn w_qt_w_dn
+            qt_x_qt_dn qt_io_qt_dn io_x_io_dn)
+        list(APPEND api_013_resources_cases "C22_floor_read_order:${api_013_reads}_${api_013_order}")
     endforeach()
 endforeach()
 foreach(api_013_case IN LISTS api_013_resources_cases)

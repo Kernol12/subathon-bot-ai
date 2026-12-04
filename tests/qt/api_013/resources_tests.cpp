@@ -9,6 +9,7 @@
 #include <limits>
 #include <mutex>
 #include <thread>
+#include <tuple>
 
 using namespace api013;
 namespace {
@@ -1178,7 +1179,11 @@ class Api013ResourcesTests final : public QObject {
     // - foreign: A is out; X;
     // - cancelled: Q cancelled while A is out; Qt, IO, W and X;
     // - revoked_pending: W's read of the failing source revokes Q; then Qt, IO, W and X, before
-    //   any owner turn.
+    //   any owner turn;
+    // - host_destroyed_live (T600I-36; 600.31: destroying the Host without stop() is in
+    //   contract): with A still out on W and no stop, the Host is destroyed, so Q has not been
+    //   ended by a stop; Qt, W and X. The host-lifetime check alone refuses, whatever Q's own
+    //   state says (kills a host-gone read that lets Q's state stand in). A returns afterwards.
     // Where Q stays live, an accepted stage shows nothing was revoked.
     void C19_before_forwarding_data() {
         QTest::addColumn<int>("variant");
@@ -1188,6 +1193,7 @@ class Api013ResourcesTests final : public QObject {
         QTest::newRow("foreign") << 3;
         QTest::newRow("cancelled") << 4;
         QTest::newRow("revoked_pending") << 5;
+        QTest::newRow("host_destroyed_live") << 6;
     }
     void C19_before_forwarding() {
         QFETCH(int, variant);
@@ -1222,6 +1228,8 @@ class Api013ResourcesTests final : public QObject {
                 require(q.status().state == auth::RequestState::ended, "The host's stop ends Q");
                 r.instance.reset();
             }
+            if (variant == 6)
+                r.instance.reset(); // no stop: A is out on W
             if (variant == 1)
                 r.wait([&] { return !r.inspect_auth().permit_held; }, "The job is freed");
             if (variant == 4)
@@ -1230,7 +1238,7 @@ class Api013ResourcesTests final : public QObject {
                 const auto sampled = r.elapsed->reads.load();
                 if (variant < 2 || variant >= 4)
                     refused(fa->read(), AuthFailure::elapsed_unavailable, "Qt read refused");
-                if (variant == 1 || variant >= 4) // the IO owner ends with the host
+                if (variant == 1 || variant == 4 || variant == 5) // the IO owner ends with the host
                     refused(on_io(), AuthFailure::elapsed_unavailable, "IO read refused");
                 if (variant != 3)
                     refused(on(w), AuthFailure::elapsed_unavailable, "W read refused");
@@ -1245,6 +1253,8 @@ class Api013ResourcesTests final : public QObject {
             refusals("Refused before the source was sampled (source failing)");
             r.elapsed->available = true;
             refusals("Refused before the source was sampled (source available)");
+            if (variant == 6)
+                w.run([&] { a.reset(); }); // A returns after the host is gone
             if (variant == 0 || variant >= 4)
                 return;
             require(q_live(q), "Nothing revoked; Q stays live");
@@ -1488,6 +1498,92 @@ class Api013ResourcesTests final : public QObject {
             require(r.elapsed->reads.load() == sampled, "Refused before the source was sampled");
             require(q_live(q), "Nothing revoked; Q stays live");
             stage_passes(r, q, "The refusal revoked nothing (gates)");
+        });
+    }
+    // T600I-37, read order (600.30; C:427-428 "per-reader-owner nonregression without falsely
+    // ordering concurrent cross-thread reads"; 600.26 and 600.27 F7: one floor per job ×
+    // reader-owner thread). Read order is its own dimension, independent of obtaining order:
+    // W, X and Y each obtain one facade from their own borrow in the row's order (wxy, xyw or
+    // ywx), and three reads follow (Qt and IO read W's facade), so the first reading worker is
+    // often not the first obtaining worker. With foreign_override as in C16:
+    // - up rows (W reads 1000 ms+50, a second reader +100, a third +99): a third reader that is
+    //   not the second (w_qt_x, w_io_x, w_x_y) is allowed with value 99, Q live; the second
+    //   reader again (w_x_x) is refused, and the regression ends Q (C:437-438);
+    // - dn rows (a first reader reads +100, a different reader +50, a third +99): a third reader
+    //   that is not the first (w_x_y_dn) is allowed with value 99, Q live; the first reader again
+    //   (w_x_w_dn, w_qt_w_dn, qt_x_qt_dn, qt_io_qt_dn, io_x_io_dn) is refused, and the
+    //   regression ends Q: its floor holds across another reader's read.
+    void C22_floor_read_order_data() {
+        QTest::addColumn<int>("first");
+        QTest::addColumn<int>("second");
+        QTest::addColumn<int>("third");
+        QTest::addColumn<bool>("down");
+        QTest::addColumn<int>("order");
+        const char *readers[] = {"qt", "io", "w", "x", "y"};
+        const char *orders[] = {"wxy", "xyw", "ywx"};
+        const std::tuple<int, int, int, bool> reads[] = {
+            {2, 0, 3, false}, {2, 1, 3, false}, {2, 3, 4, false}, {2, 3, 3, false},
+            {2, 3, 4, true},  {2, 3, 2, true},  {2, 0, 2, true},  {0, 3, 0, true},
+            {0, 1, 0, true},  {1, 3, 1, true}};
+        for (int o = 0; o < 3; ++o)
+            for (const auto &[a, b, c, down] : reads) {
+                auto tag = std::string(readers[a]) + "_" + readers[b] + "_" + readers[c] + "_";
+                if (down)
+                    tag += "dn_";
+                QTest::newRow((tag + orders[o]).c_str()) << a << b << c << down << o;
+            }
+    }
+    void C22_floor_read_order() {
+        QFETCH(int, first);
+        QFETCH(int, second);
+        QFETCH(int, third);
+        QFETCH(bool, down);
+        QFETCH(int, order);
+        scenario([first, second, third, down, order] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> b[3];
+            std::optional<auth::AuthElapsed> f[3];
+            Lane lanes[3]; // W, X, Y
+            for (auto &j : b)
+                j.emplace(ok(q.job(), "One borrow per worker"));
+            for (int i = 0; i < 3; ++i) { // the order starts at worker `order`
+                const int k = (order + i) % 3;
+                lanes[k].run([&b, &f, k] { obtain(*b[k], f[k]); });
+                require(f[k].has_value(), "The worker obtains its facade");
+            }
+            const auto read = [&](int who) { // 0 Qt, 1 IO, 2 W, 3 X, 4 Y
+                Read out{AuthFailure::unavailable};
+                if (who < 2)
+                    return who == 0 ? f[0]->read()
+                                    : r.transport->on_io([&] { return f[0]->read(); });
+                lanes[who - 2].run([&] { out = f[who - 2]->read(); });
+                return out;
+            };
+            const auto at = [&](std::uint64_t v) { r.elapsed->now = r.elapsed->foreign_now = v; };
+            r.elapsed->foreign_override = true;
+            at(1000 * ms + (down ? 100 : 50));
+            require(ok(read(first), "The first reader") == 1000 * ms + (down ? 100 : 50),
+                    "First value");
+            at(1000 * ms + (down ? 50 : 100));
+            require(ok(read(second), "A second, different reader") == 1000 * ms + (down ? 50 : 100),
+                    "Second value");
+            at(1000 * ms + 99);
+            if (third != (down ? first : second)) {
+                require(ok(read(third), "A third reader reads below an earlier read") ==
+                            1000 * ms + 99,
+                        "No order across readers (C:427-428)");
+                return require(q_live(q), "Nothing revoked; Q stays live");
+            }
+            refused(read(third), AuthFailure::elapsed_unavailable,
+                    "A reader reads below its own earlier read");
+            r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                   "A same-reader regression ends Q");
+            require(q.status().cause == AuthFailure::elapsed_unavailable,
+                    "Q ends with elapsed_unavailable");
         });
     }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
