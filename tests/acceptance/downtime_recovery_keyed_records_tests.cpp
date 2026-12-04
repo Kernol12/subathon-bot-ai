@@ -1838,4 +1838,104 @@ TEST(DowntimeRecoveryKeyedRecords, I20InputAndSnapshotBranchesOnEveryPath) {
                 refuses_resolve(c, want);
         }
 }
+
+// ---- Fix round 6 (advisor 1133.33): charged before validation ----
+
+// The four keyed calls, each refusing in its own enum.
+enum class Entry { Preview, Replay, Wait, Resolve };
+struct EntryEpoch {
+    const char *name;
+    Entry entry;
+    std::size_t epoch;
+};
+void refuses_on(Entry entry, Ctx &c, Want w) {
+    if (entry == Entry::Preview)
+        expect_refused<RecoveryKeyedPreviewRefusal>(preview_keyed_downtime_recovery(c.input), w);
+    else if (entry == Entry::Replay)
+        refuses_replay(c, w);
+    else if (entry == Entry::Wait)
+        refuses_wait(c, w);
+    else
+        refuses_resolve(c, w);
+}
+
+// R1133I5-1: every keyed call charges its caller inputs before it validates them (keyed
+// l.549-550, 570-571, 600-603, 645-657), and InputLimit comes before InvalidInput (header
+// l.177-182), so an observation without UTC is still charged: its ref plus tag 1 instead of
+// 9 (legacy charge(observation), downtime_recovery.cpp l.44-46), 8 less. F with 2,035
+// budget rows is 8,388,431 (I2), so 8,388,423; keyed fields 23 + |epoch_ref|. Preview and
+// replay: epoch_ref 162 reaches exactly 8,388,608. Wait adds the snapshot and its RecordRef
+// (85, I2): 77. Resolve, 2,034 rows (8,384,309 - 8, I6), adds snapshot 75, command 25,
+// granted access 49 and three 40-byte RecordRefs (3 x 44): 4,003. The exact fit is charged
+// in full, then legacy validation refuses coverage without both UTCs (l.252): InvalidInput.
+// One more epoch_ref byte is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I21ObservationUtcAbsentChargedOnEveryPath) {
+    static const EntryEpoch cases[]{{"preview", Entry::Preview, 162},
+                                    {"replay", Entry::Replay, 162},
+                                    {"wait", Entry::Wait, 77},
+                                    {"resolve", Entry::Resolve, 4'003}};
+    const std::string ref(40, 'r');
+    for (const bool restart : {false, true})
+        for (const auto &row : cases)
+            for (const bool over : {false, true}) {
+                SCOPED_TRACE(testing::Message() << (restart ? "restart" : "checkpoint") << ", "
+                                                << row.name << (over ? ", one over" : ""));
+                const auto epoch = row.epoch + (over ? 1 : 0);
+                auto c = row.entry == Entry::Resolve ? resolve_budget_context(epoch, ref)
+                                                     : budget_context(epoch);
+                (restart ? c.input.original.restart : c.input.original.checkpoint).utc.reset();
+                refuses_on(row.entry, c, over ? Want::InputLimit : Want::InvalidInput);
+            }
+}
+
+// 1133.33 re-test of survivor proof 3 (schedule facts unavailable): the bound in that proof
+// assumed valid pause reasons, but charging runs before validation, and PauseReasons is a set
+// of a plain enum, so out-of-range reasons are charged 1 each (l.38) before validate_pause
+// refuses them (l.161-166). F with schedule facts unavailable (Coverage): basis 4, fixed 22,
+// config 11, pause N + 4, "o-checkpoint" 12 + 9, "o-restart" 9 + 9, gap "gap" 3 + 16, schedule
+// tag 1 (l.68-71): 100 + N; keyed fields 23 + |epoch_ref|. With N = 8,388,285, preview and
+// replay reach exactly 8,388,608 at epoch_ref 200; wait adds 85 (I2): 115; resolve adds the
+// snapshot 75, command 25, access 49 and three "record" RecordRefs 30 (179, I20): 21. The exact
+// fit is InvalidInput; one more epoch_ref byte is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I22ScheduleUnavailableChargedOnEveryPath) {
+    static const EntryEpoch cases[]{{"preview", Entry::Preview, 200},
+                                    {"replay", Entry::Replay, 200},
+                                    {"wait", Entry::Wait, 115},
+                                    {"resolve", Entry::Resolve, 21}};
+    PauseReasons filler;
+    for (int i = 0; i < 8'388'285; ++i)
+        filler.emplace_hint(filler.end(), static_cast<PauseReason>(1'000 + i));
+    ASSERT_EQ(filler.size(), 8'388'285U);
+    for (const auto &row : cases)
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << row.name << (over ? ", one over" : ""));
+            Fixture f;
+            f.legacy_unavailable = RecoveryScheduleUnavailable::Coverage;
+            f.delivery.epoch_ref.assign(row.epoch + (over ? 1 : 0), 'e');
+            auto c = context(Policy::Review, Choice::Freeze, std::move(f),
+                             k03_record_for(Policy::Review));
+            std::swap(c.input.original.pause.reasons, filler); // O(1); restored below
+            refuses_on(row.entry, c, over ? Want::InputLimit : Want::InvalidInput);
+            std::swap(c.input.original.pause.reasons, filler);
+        }
+}
+
+// R1133I5-2: a correction_access whose permission_revision is absent (valid only when its
+// state is denied or unknown, downtime_recovery.cpp l.333-338) is charged tag 1, state 1 and
+// the absent revision's tag 1 (l.118-121): 2 more than I6, so epoch_ref 4,092 fits exactly
+// and resolves (the command carries no correction, so correction access is never read,
+// l.720-722); 4,093 is InputLimit. I8 pins the present revision.
+TEST(DowntimeRecoveryKeyedRecords, I23ResolveCorrectionAccessWithoutPermissionRevision) {
+    for (const auto state : {TimerEditorialAccessState::denied, TimerEditorialAccessState::unknown})
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message()
+                         << static_cast<int>(state) << (over ? ", one over" : ""));
+            auto c = resolve_budget_context(over ? 4'093 : 4'092, "record7");
+            c.auth().authorization.correction_access = TimerEditorialAccess{state, nullopt};
+            if (over)
+                refuses_resolve(c, Want::InputLimit);
+            else
+                EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
+        }
+}
 } // namespace
