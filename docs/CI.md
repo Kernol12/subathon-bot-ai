@@ -156,6 +156,14 @@ before. Any failure, including an HTTP 503 from the snapshot service, fails the 
 retry; persistent 503s are an owner item. The contract is
 [ci-setup-gates-v1 §7](contracts/ci-setup-gates-v1.md).
 
+The step itself never retries, but a failed `native` job may be re-run by hand (owner
+decision 1125.8, on every PR and `main` push) only when its log shows a 5xx from
+`snapshot.ubuntu.com` in the snapshot acquisition step. Each head SHA gets at most three
+manual re-runs, each started at least 30 minutes after the previous attempt ended. Post every
+re-run on its PR with the run ID, the start time and the log lines that show the 5xx. A
+third failed attempt on the same head SHA goes to the advisor before any further re-run. Any
+other failure is not re-run.
+
 Refresh the snapshot only when a pin must change: choose a new ID, take each pin's version,
 size and sha256 from that snapshot's Packages indexes, update the copyright hashes from the
 installed packages, and have the new values checked independently (as in #1141) before
