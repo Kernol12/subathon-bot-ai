@@ -32,10 +32,10 @@ struct Row {
     bool prepares;
 };
 constexpr auto by_name = [](const auto &param) { return std::string(param.param.name); };
-constexpr auto caddy = "Via: 1.1 Caddy\r\n"sv;    // 16
-constexpr auto edge_a = "Via: 1.0 edge-a\r\n"sv;  // 17
-constexpr auto edge_b = "vIa: 1.1 edge-b\r\n"sv;  // 17
-constexpr auto pad = "X-Pad: a\r\n"sv;            // 10
+constexpr auto caddy = "Via: 1.1 Caddy\r\n"sv;   // 16
+constexpr auto edge_a = "Via: 1.0 edge-a\r\n"sv; // 17
+constexpr auto edge_b = "vIa: 1.1 edge-b\r\n"sv; // 17
+constexpr auto pad = "X-Pad: a\r\n"sv;           // 10
 
 class ViaOccurrences : public ::testing::TestWithParam<Row> {};
 TEST_P(ViaOccurrences, CountedThenLastViaDecides) {
@@ -54,6 +54,7 @@ TEST_P(ViaOccurrences, CountedThenLastViaDecides) {
         ASSERT_NE(p, nullptr) << "Via occurrences refused instead of counted";
         EXPECT_TRUE(std::equal(p->digest.begin(), p->digest.end(), digest_z.begin()));
         EXPECT_EQ(p->transport, AccountTransportKind::desktop_bearer);
+        EXPECT_EQ(p->policy_revision_ref, "g1");
         EXPECT_EQ(crypto_calls.load(), 1U);
     } else {
         EXPECT_EQ(p, nullptr);
@@ -73,14 +74,24 @@ INSTANTIATE_TEST_SUITE_P(
         Row{"SingleVia252", literal({}, caddy), 6, 252, true},
         // 593.2 Q3: an earlier client `Via: 1.1 Caddy` is admitted and counted: 268, 7.
         Row{"EarlierClientCaddy268", literal(caddy, caddy), 7, 268, true},
+        // Q3 "earlier values unrestricted", ST l.172 "including empty strings": an
+        // earlier empty Via (`Via: ` CRLF = 7) is counted: 149 + 7 + 16 + 87 = 259, 7.
+        Row{"EarlierEmptyVia259", literal("Via: \r\n"sv, caddy), 7, 259, true},
         // Near misses: the last Via is wrong (an otherwise valid earlier Caddy Via does
-        // not rescue it) or absent.
+        // not rescue it), the Caddy Via is absent, or there is no Via at all.
         Row{"LastViaEdgeA269", literal({}, caddy, edge_a), 7, 269, false},
+        // A mixed-case name is still a Via occurrence (ST l.172): last is `1.1 edge-b`.
+        Row{"LastViaMixedCaseName269", literal({}, caddy, edge_b), 7, 269, false},
+        // Whole value only, no comma-list reading (ST l.172 "no comma merge"):
+        // `Via: 1.0 edge-a, 1.1 Caddy` CRLF = 28; 149 + 16 + 28 + 87 = 280.
+        Row{"LastViaPrefixed280", literal(caddy, "Via: 1.0 edge-a, 1.1 Caddy\r\n"sv), 7, 280,
+            false},
         Row{"LastViaLowercase268", literal(caddy, "Via: 1.1 caddy\r\n"sv), 7, 268, false},
         Row{"LastViaVersion268", literal(caddy, "Via: 1.0 Caddy\r\n"sv), 7, 268, false},
         Row{"LastViaSuffix269", literal(caddy, "Via: 1.1 Caddyx\r\n"sv), 7, 269, false},
         Row{"LastViaComment272", literal(caddy, "Via: 1.1 Caddy (x)\r\n"sv), 7, 272, false},
-        Row{"ViaAbsent270", literal(std::string(edge_a) + std::string(edge_b), {}), 7, 270, false},
+        Row{"CaddyViaAbsent270", literal(std::string(edge_a) + std::string(edge_b), {}), 7, 270,
+            false},
         Row{"NoViaAtAll236", literal({}, {}), 5, 236, false}),
     by_name);
 } // namespace
