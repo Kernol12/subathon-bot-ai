@@ -353,7 +353,8 @@ class Edge:
         return False
 
     def gate(self, seconds=5):
-        """Readiness verdict (593.2 Q1): Caddy's pingback connection, handed to `ready PID`."""
+        """Readiness verdict (593.2 Q1): Caddy's pingback connection, handed to `ready PID`;
+        True, False (gate exit > 0) or None (no verdict), as `verdict()` gives it (V593T-11)."""
         if self.ping is None:
             self.ping = accept_ping(self.pingback, self.caddy, seconds)
         return verdict(self.caddy.pid, self.ping, self.env)
@@ -434,13 +435,15 @@ def accept_ping(listener, process, seconds=5):
 
 def verdict(pid, connection, env):
     """True only when the gate exits 0 for `pid` with `connection` (None: /dev/null) on stdin;
-    False when it exits non-zero; None when it gave no verdict in time (no refusal, T593D-21 sweep)."""
+    False only on a normal exit with status > 0; None when it gave no verdict: no exit in time
+    (T593D-21 sweep) or death by a signal, returncode < 0 (V593T-11). None is never a refusal."""
     stdin = connection if connection is not None else subprocess.DEVNULL
     try:
-        return subprocess.run([str(GATE), str(pid)], stdin=stdin, env=env, timeout=10,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        code = subprocess.run([str(GATE), str(pid)], stdin=stdin, env=env, timeout=10,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     except subprocess.TimeoutExpired:
         return None
+    return True if code == 0 else False if code > 0 else None
 
 
 def argv(pid):

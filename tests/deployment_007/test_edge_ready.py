@@ -77,7 +77,8 @@ def state(path):
 def direct(edge, args, process_state, sink=subprocess.DEVNULL, executable=None, name=None):
     """Start Caddy itself with `args` and the stopped Caddy's exact environ, rlimits and cwd
     (T593D-1), so argv, or a named rlimit or sink, is the only difference; the gate's verdict
-    on its pingback, or None when it never pinged (V593T-3: a refusal is False). `executable`
+    on its pingback, or None when it never pinged (V593T-3: a refusal is False, and only a gate
+    exit > 0 gives it; a gate killed by a signal or out of time is None, V593T-11). `executable`
     runs another program under Caddy's exact argv (SC check 2); `name` replaces argv[0] (593.7 (d))."""
     environ, rlimits, cwd = process_state
 
@@ -135,7 +136,8 @@ class Exec:
     by Edge, under an unprivileged fanotify mark (ctypes; Linux >= 5.13 needs FAN_REPORT_FID) for
     FAN_OPEN_EXEC alone. execve queues that event during its open, before the program runs; a read or
     hashing open queues nothing (fix-r7/probes.md). `seal()` then holds the copy open for writing, so
-    no later exec of it can start (ETXTBSY) and `seen()` read after it is final."""
+    no later exec of it can start (ETXTBSY) and `seen()` read after it is final. `identity` is the marked
+    inode's (st_dev, st_ino); the seal counts only on a descriptor of that inode (V593T-12)."""
     LIBC = ctypes.CDLL(None, use_errno=True)
     LIBC.fanotify_mark.argtypes = (ctypes.c_int, ctypes.c_uint, ctypes.c_uint64, ctypes.c_int, ctypes.c_char_p)
     OPEN_EXEC, OVERFLOW = 0x1000, 0x4000  # FAN_OPEN_EXEC, FAN_Q_OVERFLOW (fail closed)
@@ -144,9 +146,16 @@ class Exec:
         self.path, self.held, self.execs = Path(directory) / 'caddy', None, 0
         shutil.copy2(os.environ['SUBATHON_SESSION010_CADDY'], self.path)
         self.path.chmod(0o700)  # owner-writable, so `seal()` can hold it
-        self.fd = self.LIBC.fanotify_init(0x1 | 0x2 | 0x200, os.O_RDONLY)  # CLOEXEC, NONBLOCK, REPORT_FID
-        if self.fd < 0 or self.LIBC.fanotify_mark(self.fd, 0x1, self.OPEN_EXEC, -100, bytes(self.path)) < 0:
-            raise OSError(ctypes.get_errno(), 'fanotify exec mark')  # never a skip
+        # The copy's identity is read before the mark, from the descriptor the mark is then made
+        # through (dirfd, NULL path), so the recorded pair is the marked inode (V593T-12).
+        probe = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            self.identity = inode(probe)
+            self.fd = self.LIBC.fanotify_init(0x1 | 0x2 | 0x200, os.O_RDONLY)  # CLOEXEC, NONBLOCK, REPORT_FID
+            if self.fd < 0 or self.LIBC.fanotify_mark(self.fd, 0x1, self.OPEN_EXEC, probe, None) < 0:
+                raise OSError(ctypes.get_errno(), 'fanotify exec mark')  # never a skip
+        finally:
+            os.close(probe)
 
     def seen(self):
         """True once any exec of the copy (or a lost event) was queued since the mark."""
@@ -162,11 +171,19 @@ class Exec:
                 at += length
 
     def seal(self):
-        """True when the copy is now held open for writing: nothing executes it, now or later."""
-        try:
-            self.held = self.held if self.held is not None else os.open(self.path, os.O_WRONLY)
-        except OSError:  # ETXTBSY: an exec of the copy is still being torn down
-            return False
+        """True when the marked inode itself is now held open for writing: nothing executes it, now or
+        later. False (no witness, never a refusal) when the path cannot be opened for writing (ETXTBSY: an
+        exec of the copy is still being torn down; ENOENT: the path is gone) or now names another inode,
+        whose seal would not stop an exec of the marked one (V593T-12)."""
+        if self.held is None:
+            try:
+                fd = os.open(self.path, os.O_WRONLY)
+            except OSError:
+                return False
+            if inode(fd) != self.identity:
+                os.close(fd)
+                return False
+            self.held = fd
         return True
 
     def close(self):
@@ -175,11 +192,18 @@ class Exec:
                 os.close(fd)
 
 
+def inode(file):
+    """(st_dev, st_ino) of an open descriptor or a path (followed)."""
+    st = os.fstat(file) if isinstance(file, int) else os.stat(file)
+    return st.st_dev, st.st_ino
+
+
 def witnessed(edge):
     """The launched edge's outcome with its witness (593.7 (b), (c); 593.10): 'ready' or 'gate' is the
-    gate's verdict on a pingback held by the exec'd pinned Caddy itself; 'launcher' is a refusal before
-    exec: the launcher exited non-zero, no listener came up, it wrote to its own stderr, and its `Exec`
-    watch proves the pinned Caddy was never exec'd (an exec'd Caddy's output goes to /dev/null: ST
+    gate's verdict on a pingback held by the exec'd pinned Caddy itself (its exe is the given binary by
+    path and by inode); 'launcher' is a refusal before exec: the launcher exited normally with status > 0
+    (a signal death or no exit is no refusal, V593T-11), no listener came up, it wrote to its own stderr,
+    and its `Exec` watch proves the pinned Caddy was never exec'd (an exec'd Caddy's output goes to /dev/null: ST
     l.290-292, enforced by test_output_reaches_the_named_sink_only; SC Q5 "Output"). Only a watched
     edge can give 'launcher', and on it 'ready' or 'gate' also needs the exec seen (positive control).
     None when nothing positive was seen: an absent pingback or a gate without a verdict is no refusal."""
@@ -190,14 +214,17 @@ def witnessed(edge):
     try:
         if ping is not None:
             own = (ping.getpeername()[1], edge.pingback.getsockname()[1]) in tcp_sockets(pid, '01')
-            pinned = os.readlink(f'/proc/{pid}/exe') == os.path.realpath(edge.binary)
+            given = watch.identity if watch is not None else inode(edge.binary)
+            pinned = (os.readlink(f'/proc/{pid}/exe') == os.path.realpath(edge.binary)
+                      and inode(f'/proc/{pid}/exe') == given)  # the exe's own inode (V593T-12 sweep)
             started = watch is None or watch.seen()
             return None if not (own and pinned and started) else {True: 'ready', False: 'gate'}.get(
                 verdict(pid, ping, edge.env))
     except OSError:  # Caddy gone before its socket and exe were read: no witness
         return None
     logged = (edge.work / 'caddy.stderr').stat().st_size > 0
-    refused = edge.caddy.poll() not in (None, 0) and not edge.ready and logged
+    code = edge.caddy.poll()  # Popen: < 0 is death by that signal, None still running (V593T-11)
+    refused = code is not None and code > 0 and not edge.ready and logged
     return 'launcher' if refused and watch is not None and watch.seal() and not watch.seen() else None
 
 
