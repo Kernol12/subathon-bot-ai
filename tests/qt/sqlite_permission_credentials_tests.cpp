@@ -387,7 +387,7 @@ class SqlitePermissionCredentialsTests final : public QObject {
         scenario([] {
             const auto credential = credential_permission_graph_trust();
             using Change = void (*)(PermissionGraphTrust &);
-            const std::array<Change, 9> changes{
+            std::vector<Change> changes{
                 [](PermissionGraphTrust &t) {
                     t.catalog.operations[10].resource_slots = {"connector", "provider"};
                 },
@@ -416,6 +416,51 @@ class SqlitePermissionCredentialsTests final : public QObject {
                     t.catalog.operations[10].helper_target_slot = "connector";
                 },
                 [](PermissionGraphTrust &t) { t.override_edit = {"members.edit", "account"}; }};
+            // Fix round 1 (T1083-2): one leaf per remaining class of the plan's leaf table.
+            changes.insert(
+                changes.end(),
+                {[](PermissionGraphTrust &t) { t.role_edit = {"overrides.edit", "account"}; },
+                 [](PermissionGraphTrust &t) { t.membership_edit = {"overrides.edit", "account"}; },
+                 [](PermissionGraphTrust &t) { t.override_edit.target_slot = "role"; },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[11].quantity_slots = {
+                         {"amount", "count", PermissionNumberKind::integer,
+                          PermissionRational{"0", "1"}, PermissionRational{"10", "1"}, 15}};
+                 },
+                 [](PermissionGraphTrust &t) { t.catalog.state = PermissionFactsState::unknown; },
+                 // One change inside each of the ten retained definitions, in order.
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[0].quantity_slots[0].maximum =
+                         PermissionRational{"9223372036854775806", "1"};
+                 },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[1].resource_slots = {"installation", "timer"};
+                 },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[2].resource_slots = {"installation", "source"};
+                 },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[3].classification =
+                         PermissionOperationClass::protected_recovery;
+                 },
+                 [](PermissionGraphTrust &t) { t.catalog.operations[4].resource_slots = {"role"}; },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[5].operation = "overrides.edit.v1";
+                 },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[6].classification =
+                         PermissionOperationClass::protected_recovery;
+                 },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[7].classification =
+                         PermissionOperationClass::protected_access_management;
+                 },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[8].resource_slots = {"target", "timer"};
+                 },
+                 [](PermissionGraphTrust &t) {
+                     t.catalog.operations[9].resource_slots = {"timer", "source"};
+                 }});
             for (const auto change : changes) {
                 Database db;
                 auto forged = expected_trust();
@@ -469,6 +514,23 @@ class SqlitePermissionCredentialsTests final : public QObject {
                                                         set("connector", long_connector)));
                     bootstrap_staged(credential, outside, empty_graph(), wide);
                     bootstrap_staged(credential, empty_graph(), outside, wide);
+                    // Fix round 1: oversized provider (T1083-3) and the in-domain edge
+                    // control under default limits (T1083-1, ruling 1083.3).
+                    const auto long_provider = with_row(
+                        entry(op, effect, set("provider", long_connector), set("connector", "C1")));
+                    shared.work([&](const auto &s) {
+                        SqlitePermissionGraphUnit unit(s, "I", credential);
+                        input_error(
+                            [&] { (void)unit.bootstrap("O", long_provider, empty_graph()); },
+                            PermissionGraphInputError::resource_limit);
+                        input_error(
+                            [&] { (void)unit.bootstrap("O", empty_graph(), long_provider); },
+                            PermissionGraphInputError::resource_limit);
+                    });
+                    const auto edge = with_row(entry(op, effect, set("provider", "\x07"),
+                                                     set("connector", std::string(4096, 'c'))));
+                    bootstrap_staged(credential, edge, empty_graph());
+                    bootstrap_staged(credential, empty_graph(), edge);
                 }
         });
     }
