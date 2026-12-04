@@ -91,6 +91,11 @@ edge listener and sent `P`, and reports `prepared=1` only after its binding hand
 off digestZ under that `g1`. The driver still matches the reported peer to Caddy's
 upstream socket in `/proc`.
 
+`SUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS` (default OFF) adds `session_010_ingress_via`
+under `session-010-via;intentional-red` for DEPLOYMENT-007 (#593) I23: every Via is
+counted and the last one must be `1.1 Caddy` (ruling 593.2 Q3). It stays out of
+`session-010-s3`, whose required count is 37, until #593 widens the check.
+
 ## S4 Host composition (#894)
 
 `SUBATHON_BUILD_SESSION_HOST_S4_TESTS` enables the `session-010-s4` suite in an
