@@ -514,6 +514,20 @@ if(SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
         LABELS "rule-simulator;acceptance;server" TIMEOUT 30)
 endif()
 
+# RATES-009 T1, default OFF and not in CI: ERV1/EVK1 values and codecs plus the
+# NUM-04 rows through the RULES-005 explicit-valuation path. I1 enrols it.
+if(SUBATHON_BUILD_RATES_009_STAGE1)
+    if(NOT TARGET subathon_rule_simulator OR NOT TARGET subathon_retained_exact_valuation)
+        message(FATAL_ERROR "SUBATHON_BUILD_RATES_009_STAGE1 needs the rule-simulator suite (core-acceptance-debug)")
+    endif()
+    add_executable(core_rates_009_stage1 acceptance/exact_valuation_tests.cpp)
+    target_link_libraries(core_rates_009_stage1 PRIVATE
+        subathon_retained_exact_valuation subathon_rule_simulator GTest::gtest_main)
+    subathon_target_options(core_rates_009_stage1)
+    subathon_discover_gtests(core_rates_009_stage1
+        LABELS "rates-009;acceptance;core;intentional-red" TIMEOUT 60)
+endif()
+
 if(SUBATHON_BUILD_RULE_SELECTION_TESTS)
     add_executable(core_rule_selection_acceptance acceptance/rule_selection_tests.cpp)
     target_link_libraries(core_rule_selection_acceptance PRIVATE subathon_rule_selection GTest::gtest_main)

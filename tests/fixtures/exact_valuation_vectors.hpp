@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstddef>
+#include <string_view>
+
+// RATES-009 T1 literal vectors, hand-derived from exact-valuation-storage-v1 §5
+// (B(x) = U32 length + bytes, O = 00 | 01 X, V = U32 count + items). No codec
+// produced these bytes.
+namespace subathon::test::exact_valuation {
+inline constexpr std::string_view erv1_format = "subathon.internal.exact-valuation.v1";
+inline constexpr std::string_view evk1_format = "subathon.internal.exact-valuation-key.v1";
+inline constexpr std::string_view rsv1_format = "subathon.internal.valuation-snapshot.v1";
+
+// clang-format off: byte groups follow the §5 tokens.
+// Snapshot S (E1): observation o/p/c/r/e, all optionals absent, quote EUR->USD
+// 1.20, constraint (o, ordinal 1), component EUR 1/1, USD 6/5.
+// 27 outer + 31 context + 4 + 22 quote + 14 constraint + 4 + 34 members = 136.
+inline constexpr char rsv1_s_bytes[] =
+    "\x52\x53\x56\x31" "\x00\x00\x00\x01\x53" "\x00" "\x00"
+    "\x00\x00\x00\x01"
+    "\x00\x00\x00\x01\x6f" "\x00\x00\x00\x01\x70" "\x00\x00\x00\x01\x63"
+    "\x00\x00\x00\x01\x72" "\x00\x00\x00\x01\x65" "\x00\x00\x00\x00\x00\x00"
+    "\x00\x00\x00\x01"
+    "\x00\x00\x00\x03\x45\x55\x52" "\x00\x00\x00\x03\x55\x53\x44" "\x00\x00\x00\x04\x31\x2e\x32\x30"
+    "\x00\x00\x00\x00"
+    "\x00\x00\x00\x01" "\x00" "\x00\x00\x00\x01\x6f" "\x00\x00\x00\x00\x00\x00\x00\x01"
+    "\x00\x00\x00\x01" "\x00\x00\x00\x02"
+    "\x00\x00\x00\x03\x45\x55\x52" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x31"
+    "\x00\x00\x00\x03\x55\x53\x44" "\x00\x00\x00\x01\x36" "\x00\x00\x00\x01\x35";
+
+// Common fields of E1: r, 1.20, USD, EUR, 5, 6 (4 magic + 37).
+#define SUBATHON_E1_COMMON                                                                         \
+    "\x00\x00\x00\x01\x72" "\x00\x00\x00\x04\x31\x2e\x32\x30" "\x00\x00\x00\x03\x55\x53\x44"       \
+    "\x00\x00\x00\x03\x45\x55\x52" "\x00\x00\x00\x01\x35" "\x00\x00\x00\x01\x36"
+// ERV1 E1: basis 01 + B(136-byte RSV1). Total 4 + 37 + 1 + 4 + 136 = 182.
+inline constexpr char erv1_e1_head_bytes[] = "\x45\x52\x56\x31" SUBATHON_E1_COMMON "\x01\x00\x00\x00\x88";
+// EVK1 E1: basis 01 + B(S). Total 4 + 37 + 1 + 5 = 47.
+inline constexpr char evk1_e1_bytes[] = "\x45\x56\x4b\x31" SUBATHON_E1_COMMON "\x01\x00\x00\x00\x01\x53";
+#undef SUBATHON_E1_COMMON
+
+// E3 identity: ERV1 B(r) B(1) B(U) B(U) B(1) B(1) 00 = 4 + 6*5 + 1 = 35 (SC l.655-657).
+#define SUBATHON_E3_BODY                                                                           \
+    "\x00\x00\x00\x01\x72" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x55" "\x00\x00\x00\x01\x55"     \
+    "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x31" "\x00"
+inline constexpr char erv1_identity_bytes[] = "\x45\x52\x56\x31" SUBATHON_E3_BODY;
+inline constexpr char evk1_identity_bytes[] = "\x45\x56\x4b\x31" SUBATHON_E3_BODY;
+#undef SUBATHON_E3_BODY
+
+// E4 manual U->V 2/1, entered U->V 2, d/a/x: 35 + 6*5 + 1 = 66; UTC 0 adds 8 = 74.
+#define SUBATHON_E4_BODY                                                                           \
+    "\x45\x52\x56\x31" "\x00\x00\x00\x01\x72" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x55"         \
+    "\x00\x00\x00\x01\x56" "\x00\x00\x00\x01\x32" "\x00\x00\x00\x01\x31" "\x02"                     \
+    "\x00\x00\x00\x01\x55" "\x00\x00\x00\x01\x56" "\x00\x00\x00\x01\x32"                            \
+    "\x00\x00\x00\x01\x64" "\x00\x00\x00\x01\x61" "\x00\x00\x00\x01\x78"
+inline constexpr char erv1_manual_bytes[] = SUBATHON_E4_BODY "\x00";
+inline constexpr char erv1_manual_utc0_bytes[] = SUBATHON_E4_BODY "\x01\x00\x00\x00\x00\x00\x00\x00\x00";
+#undef SUBATHON_E4_BODY
+
+// clang-format on
+template <std::size_t N> constexpr std::string_view bytes(const char (&value)[N]) {
+    return {value, N - 1};
+}
+inline constexpr auto rsv1_s = bytes(rsv1_s_bytes);
+inline constexpr auto erv1_e1_head = bytes(erv1_e1_head_bytes);
+inline constexpr auto evk1_e1 = bytes(evk1_e1_bytes);
+inline constexpr auto erv1_identity = bytes(erv1_identity_bytes);
+inline constexpr auto evk1_identity = bytes(evk1_identity_bytes);
+inline constexpr auto erv1_manual = bytes(erv1_manual_bytes);
+inline constexpr auto erv1_manual_utc0 = bytes(erv1_manual_utc0_bytes);
+static_assert(erv1_format.size() == 36 && evk1_format.size() == 40 && rsv1_format.size() == 39);
+static_assert(rsv1_s.size() == 136 && erv1_e1_head.size() + 136 == 182 && evk1_e1.size() == 47);
+static_assert(erv1_identity.size() == 35 && evk1_identity.size() == 35);
+static_assert(erv1_manual.size() == 66 && erv1_manual_utc0.size() == 74);
+} // namespace subathon::test::exact_valuation
