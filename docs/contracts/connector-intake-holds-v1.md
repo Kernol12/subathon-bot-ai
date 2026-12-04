@@ -295,4 +295,4 @@ l.46). Results are intake statuses unless named attempts.
 | C4 | empty | 512-byte token `1` + 511 zeros (512 digits over the 256 limit); 513-byte token `1` + 512 zeros | both held; head = all 512 bytes, then the first 512 of 513 with length 513 | H5 |
 | U2 | upgraded store (U1, §4) with pre-upgrade support receipt P, ref (ns,"tx-5") | new support A, ref (ns,"tx-5"); then support B, same ref | A not held, registry → A; B held | H10, 882.2 point 1 |
 
-Edge-case example rows R3, R8, R10–R12, R13b, R17, R18, O9, O13 and O14a–O14i, with the O14 note, are in the PR's examples table as E3, E8, E10–E12, E13b, E17, E18, E9, E13 and E14a–E14i (882.13).
+§6 example rows R3, R8, R10–R12, R13b, R17, R18, O9, O13 and O14a–O14i, with the O14 note, are in the PR's examples table as E3, E8, E10–E12, E13b, E17, E18, E9, E13 and E14a–E14i (882.13).
