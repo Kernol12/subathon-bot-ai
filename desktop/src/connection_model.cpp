@@ -3,14 +3,19 @@
 
 namespace subathon::desktop {
 
-// Tests-stage stubs (DESKTOP-001A): the model stays Connecting and never negotiates.
+// Tests-stage stubs (DESKTOP-001A): the model stays Connecting, never negotiates, never
+// schedules and accepts every policy.
 ConnectionModel::ConnectionModel(NegotiateTransport &transport, QStringList requiredCapabilities,
-                                 int maxRetries, QObject *parent)
-    : QObject(parent), client_(transport, std::move(requiredCapabilities)),
-      maxRetries_(maxRetries) {}
+                                 RetryPolicy policy, Clock &clock, QObject *parent)
+    : QObject(parent), client_(transport, std::move(requiredCapabilities)), policy_(policy),
+      clock_(clock) {}
 
 ConnectionState ConnectionModel::state() const { return state_; }
 std::optional<IncompatibleReason> ConnectionModel::reason() const { return std::nullopt; }
+bool ConnectionModel::hasReason() const { return false; }
+IncompatibleReason ConnectionModel::reasonValue() const {
+    return IncompatibleReason::UnrecognizedResponse;
+}
 QStringList ConnectionModel::capabilities() const { return {}; }
 bool ConnectionModel::hasCapability(const QString &) const { return false; }
 void ConnectionModel::start() {}

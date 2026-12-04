@@ -29,7 +29,8 @@ class DesktopQuickSetup : public QObject {
         language_ = std::make_unique<LanguageModel>(QStringLiteral("en_US"), std::nullopt);
         appearance_ = std::make_unique<AppearanceModel>(false);
         server_.replies = {test::negotiatedEmpty()};
-        connection_ = std::make_unique<ConnectionModel>(server_, QStringList{}, 2);
+        connection_ = std::make_unique<ConnectionModel>(
+            server_, QStringList{}, RetryPolicy{std::chrono::milliseconds(1000), 2}, clock_);
         engine->rootContext()->setContextProperty("languageModel", language_.get());
         engine->rootContext()->setContextProperty("appearanceModel", appearance_.get());
         engine->rootContext()->setContextProperty("connectionModel", connection_.get());
@@ -43,6 +44,7 @@ class DesktopQuickSetup : public QObject {
 
   private:
     test::FakeServer server_;
+    test::FakeClock clock_;
     std::unique_ptr<LanguageModel> language_;
     std::unique_ptr<AppearanceModel> appearance_;
     std::unique_ptr<ConnectionModel> connection_;

@@ -10,7 +10,7 @@
 // | Connected                  | connection.status.connected    | Connected              | Verbunden                         |
 // | Offline                    | connection.status.disconnected | Disconnected           | Nicht verbunden                   |
 // | Reconnecting               | connection.status.reconnecting | Reconnecting           | Verbindung wird wiederhergestellt |
-// | Incompatible               | connection.status.incompatible | Incompatible version   | Inkompatible Version              |
+// | Incompatible               | connection.status.incompatible | Incompatible server    | Inkompatibler Server              |
 // | Incompatible only (§6)     | connection.guidance.upgrade    | Use a client and server release that support each other. | Bitte eine Client- und Server-Version verwenden, die einander unterstützen. |
 // | Appearance choices         | appearance.system/.light/.dark | System, Light, Dark    | System, Hell, Dunkel              |
 //
@@ -60,8 +60,8 @@ TestCase {
             { tag: "offline-de", state: Connection.Offline, language: "de", label: "Nicht verbunden", guidance: "" },
             { tag: "reconnecting-en", state: Connection.Reconnecting, language: "en", label: "Reconnecting", guidance: "" },
             { tag: "reconnecting-de", state: Connection.Reconnecting, language: "de", label: "Verbindung wird wiederhergestellt", guidance: "" },
-            { tag: "incompatible-en", state: Connection.Incompatible, language: "en", label: "Incompatible version", guidance: guidanceEn },
-            { tag: "incompatible-de", state: Connection.Incompatible, language: "de", label: "Inkompatible Version", guidance: guidanceDe }
+            { tag: "incompatible-en", state: Connection.Incompatible, language: "en", label: "Incompatible server", guidance: guidanceEn },
+            { tag: "incompatible-de", state: Connection.Incompatible, language: "de", label: "Inkompatibler Server", guidance: guidanceDe }
         ]
     }
 

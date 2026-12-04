@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "subathon/desktop/connection_model.hpp"
 #include "subathon/desktop/negotiate_client.hpp"
 
 #include <QFile>
@@ -60,6 +61,26 @@ class FakeServer : public NegotiateTransport {
             return TransportFailure{};
         return replies.size() > 1 ? replies.takeFirst() : replies.first();
     }
+};
+
+// Manually advanced clock: advance() fires the pending callback once its due time is reached.
+class FakeClock : public Clock {
+  public:
+    void singleShot(std::chrono::milliseconds delay, std::function<void()> callback) override {
+        due_ = now_ + delay;
+        pending_ = std::move(callback);
+    }
+    void cancel() override { pending_ = nullptr; }
+    void advance(std::chrono::milliseconds by) {
+        now_ += by;
+        if (pending_ && due_ <= now_)
+            std::exchange(pending_, nullptr)();
+    }
+
+  private:
+    std::chrono::milliseconds now_{0};
+    std::chrono::milliseconds due_{0};
+    std::function<void()> pending_;
 };
 
 } // namespace subathon::desktop::test

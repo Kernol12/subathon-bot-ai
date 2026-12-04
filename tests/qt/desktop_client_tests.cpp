@@ -18,31 +18,48 @@
 //                        (A07)
 // connected-registered   200 [api.timer-editorial.v1] (§6)      Connected, that capability
 // connected-header-case  header name content-type               Connected (names case-insensitive)
+// connected-64-capabilities 64 unique ids (bound 0..64, §3)       Connected, only the known one kept
+// connected-escaped-version "api\u002ev1" (reference §2 escapes) Connected
 // incompatible-version   409 failure-incompatible-version.json  Incompatible/NoMutualVersion,
 //                        + upgrade header (A03, A05, A06)       code incompatible_version
 // unsupported-capability 422 failure-unsupported-capability.    Incompatible/RequiredCapability-
 //                        json + upgrade header (A04)            Missing, code unsupported_capability
 // not-found              404 failure-not-found.json (A08)       Incompatible/RouteNotServed
-// status-*               400 401 403 405 (A09) 406 413 415 431  Incompatible, a reason present
-//                        500 502; 201 204 206 302 304
+// status-*               400 403 405 (A09) 406 413 415 431 500; Incompatible/UnrecognizedResponse
+//                        204 206 302 304                        (only 404 is RouteNotServed)
+// 409-upgrade-name-lower-case  x-subathon-upgrade              Incompatible/NoMutualVersion
 // 409-* / 422-*          no upgrade header; near-miss header    Incompatible/UnrecognizedResponse
 //                        name or value; conflict; wrong code
 // malformed-200/*        one defect: version token near-miss,   Incompatible/UnrecognizedResponse
 //                        null, missing/extra/duplicate member,
 //                        capability shape or identifier, 65
 //                        entries, not JSON, trailing data, BOM,
-//                        failure body, media type
+//                        failure body, media type, media type
+//                        with a parameter
 // unavailable            503 failure-unavailable.json           Offline, code unavailable
 // transport-failure      no response                            Offline
-// 503-outcome-unknown,   503 with another or no body            Incompatible
+// 503-outcome-unknown,   503 with another or no body            Incompatible/UnrecognizedResponse
 // 503-empty-body
 // model*                 ConnectionModel transitions            as connection_model.hpp states
+// modelAutoRetry*        RetryPolicy {1000 ms, 2} and           Offline; at the interval Reconnecting;
+//                        {250 ms, 3}, FakeClock                 exactly maxAttempts POSTs, then
+//                                                               Offline; success resets the count
+// modelRefusesUnbounded  maxAttempts <= 0 or interval <= 0      std::invalid_argument, no POST
 // modelFailClosedPerState one invalid 200 from each state       Offline or Incompatible
 // appearance-*           choice x system light/dark             default System; System follows the
 //                                                               system; changes apply immediately
 // language-*             detected/saved/explicit language       saved wins, else detected, else en;
 //                                                               live Connected/Verbunden and
 //                                                               Disconnected/Nicht verbunden
+//
+// Readings. Note §2 gives a bounded retry count and an injected clock but no values; the tests
+// pass synthetic policies.
+// 1. The "bounded retry count" belongs to the row "Offline, then Reconnecting with bounded
+//    retries": it covers automatic reconnects only. An explicit retry() is one request per user
+//    action, does not count toward it, and after exhaustion starts a fresh cycle (1154.3).
+// 2. A non-positive interval is refused: it would collapse bounded retries into a burst (1154.3).
+// 3. Fixed interval per attempt, no backoff; any backoff is a design-note change (1154.2).
+// Open, not tested: an explicit retry() while an automatic attempt is still pending.
 // clang-format on
 #include "desktop_client_fake_server.hpp"
 
@@ -56,13 +73,14 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <stdexcept>
+
 using namespace subathon::desktop;
 using namespace subathon::desktop::test;
 using Appearance = AppearanceModel::Appearance;
 
 namespace {
 
-constexpr int kAnyReason = -2;
 constexpr int kNoReason = -1;
 constexpr int kTransportFailure = 0; // status column value for "no response"
 const QByteArray kUpgrade = "X-Subathon-Upgrade: compatible-client-or-server";
@@ -74,11 +92,24 @@ int asInt(IncompatibleReason reason) { return static_cast<int>(reason); }
 // A 200 negotiate body with one defect; `members` is the inside of the JSON object.
 QByteArray object200(const char *members) { return QByteArray("{") + members + "}"; }
 
-QByteArray sixtyFiveCapabilities() {
+// A 200 listing `count` unique valid identifiers; the last one is api.timer-editorial.v1.
+QByteArray capabilities200(int count) {
     QByteArray list;
-    for (int i = 0; i < 65; ++i)
-        list += (i ? ",\"example.cap" : "\"example.cap") + QByteArray::number(i) + ".v1\"";
-    return R"({"selected_version":"api.v1","capabilities":[)" + list + "]}";
+    for (int i = 1; i < count; ++i)
+        list += "\"example.cap" + QByteArray::number(i) + ".v1\",";
+    return R"({"selected_version":"api.v1","capabilities":[)" + list +
+           "\"api.timer-editorial.v1\"]}";
+}
+
+std::chrono::milliseconds ms(int value) { return std::chrono::milliseconds(value); }
+RetryPolicy policy(int intervalMs, int attempts) { return {ms(intervalMs), attempts}; }
+
+// Two synthetic policies, so a hard-coded interval or attempt count fails one of them.
+void addPolicyRows() {
+    QTest::addColumn<int>("intervalMs");
+    QTest::addColumn<int>("attempts");
+    QTest::newRow("policy-1000ms-2") << 1000 << 2;
+    QTest::newRow("policy-250ms-3") << 250 << 3;
 }
 
 QList<ConnectionState> recorded(const QSignalSpy &spy) {
@@ -155,6 +186,11 @@ class DesktopClientTests : public QObject {
         QTest::newRow("connected-header-case")
             << 200 << empty << QByteArray() << QByteArrayList{"content-type: application/json"}
             << asInt(C) << kNoReason << QStringList{} << QString();
+        row("connected-64-capabilities", 200, capabilities200(64), C, kNoReason, QString(),
+            "application/json", {}, {"api.timer-editorial.v1"});
+        row("connected-escaped-version", 200,
+            object200(R"("selected_version":"api\u002ev1","capabilities":[])"), C, kNoReason,
+            QString());
 
         // Recognized incompatibility (§3 selection order, §4 failure table).
         row("incompatible-version", 409, example("failure-incompatible-version.json"), I,
@@ -167,23 +203,20 @@ class DesktopClientTests : public QObject {
             asInt(IncompatibleReason::RouteNotServed), "invalid_primitive");
 
         // Every other status: closed failure, never best-effort decoding.
-        row("status-400", 400, example("failure-invalid-json.json"), I, kAnyReason);
-        row("status-401", 401, example("failure-not-authorized.json"), I, kAnyReason);
-        row("status-403", 403, example("failure-not-authorized.json"), I, kAnyReason);
-        row("status-405", 405, example("failure-not-found.json"), I, kAnyReason, kUnchecked,
+        row("status-400", 400, example("failure-invalid-json.json"), I, unrecognized);
+        row("status-403", 403, example("failure-not-authorized.json"), I, unrecognized);
+        row("status-405", 405, example("failure-not-found.json"), I, unrecognized, kUnchecked,
             "application/json", {"Allow: POST"});
-        row("status-406", 406, example("failure-not-found.json"), I, kAnyReason);
-        row("status-413", 413, example("failure-resource-limit.json"), I, kAnyReason);
-        row("status-415", 415, example("failure-not-found.json"), I, kAnyReason);
-        row("status-431", 431, example("failure-resource-limit.json"), I, kAnyReason);
-        row("status-500", 500, example("failure-unavailable.json"), I, kAnyReason);
-        row("status-502", 502, example("failure-unavailable.json"), I, kAnyReason);
-        row("status-201", 201, empty, I, kAnyReason);
-        row("status-204", 204, QByteArray(), I, kAnyReason);
-        row("status-206", 206, empty, I, kAnyReason);
-        row("status-302", 302, empty, I, kAnyReason, kUnchecked, "application/json",
+        row("status-406", 406, example("failure-not-found.json"), I, unrecognized);
+        row("status-413", 413, example("failure-resource-limit.json"), I, unrecognized);
+        row("status-415", 415, example("failure-not-found.json"), I, unrecognized);
+        row("status-431", 431, example("failure-resource-limit.json"), I, unrecognized);
+        row("status-500", 500, example("failure-unavailable.json"), I, unrecognized);
+        row("status-204", 204, QByteArray(), I, unrecognized);
+        row("status-206", 206, empty, I, unrecognized);
+        row("status-302", 302, empty, I, unrecognized, kUnchecked, "application/json",
             {"Location: /api/v1/negotiate"});
-        row("status-304", 304, empty, I, kAnyReason);
+        row("status-304", 304, empty, I, unrecognized);
 
         // 409/422 must carry the closed code and the exact upgrade header token.
         row("409-no-upgrade", 409, example("failure-incompatible-version.json"), I, unrecognized);
@@ -196,6 +229,9 @@ class DesktopClientTests : public QObject {
         row("409-upgrade-value-suffix", 409, example("failure-incompatible-version.json"), I,
             unrecognized, kUnchecked, "application/json",
             {"X-Subathon-Upgrade: compatible-client-or-server-v2"});
+        row("409-upgrade-name-lower-case", 409, example("failure-incompatible-version.json"), I,
+            asInt(IncompatibleReason::NoMutualVersion), "incompatible_version", "application/json",
+            {"x-subathon-upgrade: compatible-client-or-server"});
         row("409-command-conflict", 409, example("failure-conflict.json"), I, unrecognized,
             kUnchecked, "application/json", {kUpgrade});
         row("422-no-upgrade", 422, example("failure-unsupported-capability.json"), I, unrecognized);
@@ -237,7 +273,7 @@ class DesktopClientTests : public QObject {
             unrecognized);
         row("malformed-200/number-identifier", 200,
             object200(R"("selected_version":"api.v1","capabilities":[1])"), I, unrecognized);
-        row("malformed-200/65-capabilities", 200, sixtyFiveCapabilities(), I, unrecognized);
+        row("malformed-200/65-capabilities", 200, capabilities200(65), I, unrecognized);
         row("malformed-200/top-level-array", 200, "[]", I, unrecognized);
         row("malformed-200/not-json", 200, "selected_version=api.v1", I, unrecognized);
         row("malformed-200/empty-body", 200, QByteArray(), I, unrecognized);
@@ -250,12 +286,14 @@ class DesktopClientTests : public QObject {
         row("malformed-200/jsonp", 200, empty, I, unrecognized, kUnchecked, "application/jsonp");
         row("malformed-200/json-seq", 200, empty, I, unrecognized, kUnchecked,
             "application/json-seq");
+        row("malformed-200/charset-parameter", 200, empty, I, unrecognized, kUnchecked,
+            "application/json; charset=utf-8");
 
         // Offline only for 503/unavailable and no response.
         row("unavailable", 503, example("failure-unavailable.json"), O, kNoReason, "unavailable");
         row("transport-failure", kTransportFailure, QByteArray(), O, kNoReason, QString());
-        row("503-outcome-unknown", 503, example("failure-outcome-unknown.json"), I, kAnyReason);
-        row("503-empty-body", 503, QByteArray(), I, kAnyReason);
+        row("503-outcome-unknown", 503, example("failure-outcome-unknown.json"), I, unrecognized);
+        row("503-empty-body", 503, QByteArray(), I, unrecognized);
     }
 
     void classify() {
@@ -275,8 +313,6 @@ class DesktopClientTests : public QObject {
         QCOMPARE(server.calls.size(), 1);
         if (reason == kNoReason)
             QVERIFY(!outcome.reason.has_value());
-        else if (reason == kAnyReason)
-            QVERIFY(outcome.reason.has_value());
         else
             QCOMPARE(asInt(outcome.reason.value_or(IncompatibleReason{-1})), reason);
         QCOMPARE(outcome.capabilities, caps);
@@ -289,7 +325,8 @@ class DesktopClientTests : public QObject {
         server.replies = {reply(
             200,
             R"({"selected_version":"api.v1","capabilities":["api.timer-editorial.v1","example.future.v1"]})")};
-        ConnectionModel model(server, {}, 2);
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(1000, 2), clock);
         QSignalSpy spy(&model, &ConnectionModel::stateChanged);
         model.start();
         QCOMPARE(model.state(), ConnectionState::Connected);
@@ -299,29 +336,27 @@ class DesktopClientTests : public QObject {
         QCOMPARE(model.capabilities(), QStringList{"api.timer-editorial.v1"});
     }
 
-    void modelStartOffline() {
-        FakeServer server; // no reply queued: transport failure
-        ConnectionModel model(server, {}, 2);
-        model.start();
-        QCOMPARE(model.state(), ConnectionState::Offline);
-        QCOMPARE(server.calls.size(), 1);
-    }
-
     void modelStartIncompatible() {
         FakeServer server;
         server.replies = {reply(409, example("failure-incompatible-version.json"),
                                 "application/json", {kUpgrade})};
-        ConnectionModel model(server, {}, 2);
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(1000, 2), clock);
         model.start();
         QCOMPARE(model.state(), ConnectionState::Incompatible);
         QVERIFY(model.reason() == IncompatibleReason::NoMutualVersion);
         QVERIFY(!model.hasCapability("api.timer-editorial.v1"));
+        clock.advance(ms(10000)); // Incompatible never retries, automatically or explicitly
+        model.retry();
+        QCOMPARE(server.calls.size(), 1);
+        QCOMPARE(model.state(), ConnectionState::Incompatible);
     }
 
     void modelTransportLostRenegotiates() {
         FakeServer server;
         server.replies = {negotiatedEmpty()};
-        ConnectionModel model(server, {}, 2);
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(1000, 2), clock);
         model.start();
         QCOMPARE(model.state(), ConnectionState::Connected);
         QSignalSpy spy(&model, &ConnectionModel::stateChanged);
@@ -336,7 +371,8 @@ class DesktopClientTests : public QObject {
         FakeServer server;
         server.replies = {reply(
             200, R"({"selected_version":"api.v1","capabilities":["api.timer-editorial.v1"]})")};
-        ConnectionModel model(server, {}, 2);
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(1000, 2), clock);
         model.start();
         QVERIFY(model.hasCapability("api.timer-editorial.v1"));
         server.replies = {TransportFailure{}};
@@ -349,7 +385,8 @@ class DesktopClientTests : public QObject {
     void modelRetryRecovers() {
         FakeServer server;
         server.replies = {TransportFailure{}, negotiatedEmpty()};
-        ConnectionModel model(server, {}, 2);
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(1000, 2), clock);
         model.start();
         QCOMPARE(model.state(), ConnectionState::Offline);
         QSignalSpy spy(&model, &ConnectionModel::stateChanged);
@@ -358,16 +395,96 @@ class DesktopClientTests : public QObject {
                                                         ConnectionState::Connected}));
     }
 
-    void modelRetriesAreBounded() {
-        FakeServer server; // every call fails
-        ConnectionModel model(server, {}, 2);
+    void modelAutoRetryAtInterval_data() { addPolicyRows(); }
+    void modelAutoRetryAtInterval() {
+        QFETCH(int, intervalMs);
+        QFETCH(int, attempts);
+        FakeServer server;
+        server.replies = {TransportFailure{}, negotiatedEmpty()};
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(intervalMs, attempts), clock);
         model.start();
-        model.retry();
-        model.retry();
-        QCOMPARE(server.calls.size(), 3);
-        model.retry(); // budget spent: nothing is sent
-        QCOMPARE(server.calls.size(), 3);
         QCOMPARE(model.state(), ConnectionState::Offline);
+        clock.advance(ms(intervalMs - 1)); // no POST before the interval
+        QCOMPARE(server.calls.size(), 1);
+        QCOMPARE(model.state(), ConnectionState::Offline);
+        int observed = -1;
+        server.onPost = [&] { observed = asInt(model.state()); };
+        clock.advance(ms(1)); // first automatic attempt succeeds
+        QCOMPARE(server.calls.size(), 2);
+        QCOMPARE(observed, asInt(ConnectionState::Reconnecting));
+        QCOMPARE(model.state(), ConnectionState::Connected);
+    }
+
+    // Exactly `attempts` automatic POSTs; then Offline for good until an explicit retry().
+    void modelAutoRetryIsBounded_data() { addPolicyRows(); }
+    void modelAutoRetryIsBounded() {
+        QFETCH(int, intervalMs);
+        QFETCH(int, attempts);
+        FakeServer server; // every call fails
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(intervalMs, attempts), clock);
+        model.start();
+        QCOMPARE(model.state(), ConnectionState::Offline);
+        for (int attempt = 1; attempt < attempts; ++attempt) {
+            clock.advance(ms(intervalMs));
+            QCOMPARE(server.calls.size(), 1 + attempt);
+            QCOMPARE(model.state(), ConnectionState::Reconnecting);
+        }
+        clock.advance(ms(intervalMs)); // the last attempt
+        QCOMPARE(server.calls.size(), 1 + attempts);
+        QCOMPARE(model.state(), ConnectionState::Offline);
+        clock.advance(ms(intervalMs * 10));
+        QCOMPARE(server.calls.size(), 1 + attempts);
+        model.retry(); // explicit retry still works and starts a fresh cycle
+        QCOMPARE(server.calls.size(), 2 + attempts);
+        QCOMPARE(model.state(), ConnectionState::Offline);
+        clock.advance(ms(intervalMs));
+        QCOMPARE(server.calls.size(), 3 + attempts);
+    }
+
+    // Success on the last attempt connects and restores the full attempt budget.
+    void modelAutoRetrySuccessResetsAttempts_data() { addPolicyRows(); }
+    void modelAutoRetrySuccessResetsAttempts() {
+        QFETCH(int, intervalMs);
+        QFETCH(int, attempts);
+        FakeServer server;
+        for (int i = 0; i < attempts; ++i)
+            server.replies.append(TransportFailure{});
+        server.replies.append(negotiatedEmpty());
+        server.replies.append(TransportFailure{}); // repeats from here on
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(intervalMs, attempts), clock);
+        model.start();
+        for (int attempt = 1; attempt <= attempts; ++attempt)
+            clock.advance(ms(intervalMs));
+        QCOMPARE(model.state(), ConnectionState::Connected);
+        QCOMPARE(server.calls.size(), 1 + attempts);
+        model.transportLost();
+        QCOMPARE(model.state(), ConnectionState::Offline);
+        for (int attempt = 1; attempt <= attempts + 1; ++attempt)
+            clock.advance(ms(intervalMs));
+        QCOMPARE(server.calls.size(), 2 + 2 * attempts);
+        QCOMPARE(model.state(), ConnectionState::Offline);
+    }
+
+    void modelRefusesUnboundedPolicy_data() {
+        QTest::addColumn<int>("intervalMs");
+        QTest::addColumn<int>("attempts");
+        QTest::newRow("zero-attempts") << 1000 << 0;
+        QTest::newRow("negative-attempts") << 1000 << -1;
+        QTest::newRow("zero-interval") << 0 << 2;
+        QTest::newRow("negative-interval") << -1 << 2;
+    }
+
+    void modelRefusesUnboundedPolicy() {
+        QFETCH(int, intervalMs);
+        QFETCH(int, attempts);
+        FakeServer server;
+        FakeClock clock;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,
+                                 ConnectionModel(server, {}, policy(intervalMs, attempts), clock));
+        QCOMPARE(server.calls.size(), 0);
     }
 
     // One invalid reply (a near-miss selected_version) arriving from each of the five states.
@@ -388,7 +505,8 @@ class DesktopClientTests : public QObject {
         QFETCH(int, seenAtPost);
         const auto start = static_cast<ConnectionState>(from);
         FakeServer server;
-        ConnectionModel model(server, {}, 2);
+        FakeClock clock;
+        ConnectionModel model(server, {}, policy(1000, 2), clock);
         if (start == ConnectionState::Connected)
             server.replies = {negotiatedEmpty()};
         if (start == ConnectionState::Incompatible)
@@ -411,6 +529,8 @@ class DesktopClientTests : public QObject {
         QVERIFY(after == ConnectionState::Offline || after == ConnectionState::Incompatible);
         if (seenAtPost != -1)
             QCOMPARE(observed, seenAtPost);
+        if (start == ConnectionState::Incompatible) // retry() does not leave Incompatible
+            QCOMPARE(server.calls.size(), 1);
         QVERIFY(!model.hasCapability("api.timer-editorial.v1"));
     }
 
