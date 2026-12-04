@@ -4,6 +4,8 @@
 // Synthetic, non-random secret bytes only. Admitted-path rows are simulated (R4).
 #include "fixture.hpp"
 
+#include <condition_variable>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <thread>
@@ -20,6 +22,49 @@ std::vector<std::byte> owned(std::span<const std::byte> s) { return {s.begin(), 
 bool zero(const std::vector<std::byte> &b) {
     return std::all_of(b.begin(), b.end(), [](std::byte x) { return x == std::byte{0}; });
 }
+// One real thread running one posted task at a time; run() returns once the task ran. C11
+// uses it so every worker step happens on the same live thread, with no id reuse involved.
+class Lane {
+  public:
+    Lane() : thread_([this] { loop(); }) {}
+    ~Lane() {
+        {
+            std::lock_guard lock(mutex_);
+            quit_ = true;
+        }
+        cv_.notify_all();
+        thread_.join();
+    }
+    void run(std::function<void()> task) {
+        std::unique_lock lock(mutex_);
+        task_ = std::move(task);
+        done_ = false;
+        cv_.notify_all();
+        cv_.wait(lock, [&] { return done_; });
+    }
+
+  private:
+    void loop() {
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            cv_.wait(lock, [&] { return quit_ || task_; });
+            if (!task_)
+                return;
+            auto task = std::move(task_);
+            task_ = nullptr;
+            lock.unlock();
+            task();
+            lock.lock();
+            done_ = true;
+            cv_.notify_all();
+        }
+    }
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::function<void()> task_;
+    bool done_ = false, quit_ = false;
+    std::thread thread_;
+};
 } // namespace
 
 class Api013ResourcesTests final : public QObject {
@@ -415,6 +460,159 @@ class Api013ResourcesTests final : public QObject {
                         "Every concurrent read was made");
                 values(qt, 50, "Qt owner read");
                 values(io, 50, "IO owner read");
+            }
+        });
+    }
+    // Reader lifetime (V600I-1, V600I-2, advisor 600.21; table reader-lifetime-*.md). C:423-426
+    // "valid on its owning worker and IO/Qt owners ... Check host lifetime, job membership/
+    // cancellation before forwarding, and per-reader-owner nonregression"; C:430 "Revocation
+    // makes it unavailable"; C:437-438 a regression cancels Q; 600.19: the worker reader is the
+    // thread that holds the job. Variants:
+    // - returned_same: the worker returns its borrow and reads on the SAME thread: unavailable,
+    //   nothing revoked; the Qt and IO owners still read.
+    // - holder_exited: the holding thread exits (the borrow outlives it elsewhere); a new thread
+    //   reads: unavailable, nothing revoked; the Qt and IO owners still read.
+    // - second_worker: a copy shares the worker's floor; a second facade of the same job keeps
+    //   it: a read below the last worker value is refused and cancels Q.
+    // - second_qt / second_io: the same across facades for the Qt and the IO owner.
+    // - work_ended: password work ended while the worker still holds the job: it, the Qt and
+    //   the IO owner still read.
+    // - cancelled / host_revoked (a policy change seen at the next use) / peer_closed: Qt, IO
+    //   and worker reads are all unavailable.
+    void C11_reader_lifetime_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("returned_same") << 0;
+        QTest::newRow("holder_exited") << 1;
+        QTest::newRow("second_worker") << 2;
+        QTest::newRow("second_qt") << 3;
+        QTest::newRow("work_ended") << 4;
+        QTest::newRow("cancelled") << 5;
+        QTest::newRow("host_revoked") << 6;
+        QTest::newRow("peer_closed") << 7;
+        QTest::newRow("second_io") << 8;
+    }
+    void C11_reader_lifetime() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> held;
+            held.emplace(ok(q.job(), "Job borrow on Qt"));
+            const auto live = [&] {
+                return q.status().state == auth::RequestState::live && !q.status().cause;
+            };
+            const auto ended = [&](AuthFailure cause, const char *where) {
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, where);
+                require(q.status().cause == cause, where);
+            };
+            if (variant == 8) { // two facades, both read on the peer's IO owner
+                auto f1 = ok(held->elapsed(), "First facade");
+                r.elapsed->now = 1000 * ms + 100;
+                require(ok(r.transport->on_io([&] { return f1.read(); }),
+                           "IO read, first facade") == 1000 * ms + 100,
+                        "IO value");
+                auto f2 = ok(held->elapsed(), "Second facade of the same job");
+                r.elapsed->now = 1000 * ms + 99;
+                refused(r.transport->on_io([&] { return f2.read(); }),
+                        AuthFailure::elapsed_unavailable,
+                        "The IO floor holds across facades of the job");
+                return ended(AuthFailure::elapsed_unavailable, "An IO regression cancels Q");
+            }
+            if (variant == 3) { // the job held on the Qt owner, two facades
+                auto f1 = ok(held->elapsed(), "First facade");
+                r.elapsed->now = 1000 * ms + 100;
+                require(ok(f1.read(), "Qt read, first facade") == 1000 * ms + 100, "Qt value");
+                auto f2 = ok(held->elapsed(), "Second facade of the same job");
+                r.elapsed->now = 1000 * ms + 99;
+                refused(f2.read(), AuthFailure::elapsed_unavailable,
+                        "The Qt floor holds across facades of the job");
+                return ended(AuthFailure::elapsed_unavailable, "A Qt regression cancels Q");
+            }
+            std::optional<auth::AuthElapsed> f, f2;
+            std::vector<Read> worker;
+            std::optional<Lane> lane;
+            lane.emplace();
+            lane->run([&] {
+                auto got = held->elapsed();
+                if (auto *e = std::get_if<auth::AuthElapsed>(&got))
+                    f = *e;
+                worker.push_back(f ? f->read() : Read{AuthFailure::unavailable});
+            });
+            require(f.has_value(), "The holding worker obtains the facade");
+            const auto first = ok(std::move(worker[0]), "The holding worker reads");
+            const auto all_refused = [&](const char *where) {
+                refused(f->read(), AuthFailure::elapsed_unavailable, where);
+                refused(r.transport->on_io([&] { return f->read(); }),
+                        AuthFailure::elapsed_unavailable, where);
+                lane->run([&] { worker.push_back(f->read()); });
+                refused(worker.back(), AuthFailure::elapsed_unavailable, where);
+            };
+            switch (variant) {
+            case 0:
+                lane->run([&] {
+                    held.reset(); // the borrow returns on the worker thread
+                    worker.push_back(f->read());
+                });
+                refused(worker[1], AuthFailure::elapsed_unavailable,
+                        "Same thread after its borrow returned: no longer a reader");
+                require(live(), "The refused read revokes nothing");
+                (void)ok(f->read(), "The Qt owner still reads");
+                (void)ok(r.transport->on_io([&] { return f->read(); }), "The IO owner still reads");
+                return;
+            case 1: {
+                lane.reset(); // the holding thread exits; the borrow lives on in this scope
+                std::optional<Read> stray;
+                std::thread([&] { stray = f->read(); }).join();
+                refused(*stray, AuthFailure::elapsed_unavailable,
+                        "A thread after the holder exited is no reader");
+                require(live(), "The refused read revokes nothing");
+                (void)ok(f->read(), "The Qt owner still reads");
+                (void)ok(r.transport->on_io([&] { return f->read(); }), "The IO owner still reads");
+                return;
+            }
+            case 2:
+                r.elapsed->now = 1000 * ms + 100;
+                lane->run([&] {
+                    worker.push_back(f->read());
+                    auto copy = *f;
+                    worker.push_back(copy.read());
+                    auto got = held->elapsed();
+                    if (auto *e = std::get_if<auth::AuthElapsed>(&got))
+                        f2 = *e;
+                });
+                require(ok(std::move(worker[1]), "Worker read") == 1000 * ms + 100 &&
+                            ok(std::move(worker[2]), "Read through a copy") == 1000 * ms + 100,
+                        "A copy shares the worker's floor");
+                require(f2.has_value(), "Second facade of the same job");
+                r.elapsed->now = 1000 * ms + 99;
+                lane->run([&] { worker.push_back(f2->read()); });
+                refused(worker[3], AuthFailure::elapsed_unavailable,
+                        "The worker floor holds across facades of the job");
+                return ended(AuthFailure::elapsed_unavailable, "A worker regression cancels Q");
+            case 4:
+                q.end_password_work(); // the worker still holds the job (C:329-332)
+                lane->run([&] { worker.push_back(f->read()); });
+                require(ok(std::move(worker[1]), "The holding worker still reads") >= first,
+                        "Nondecreasing");
+                (void)ok(f->read(), "The Qt owner still reads");
+                (void)ok(r.transport->on_io([&] { return f->read(); }), "The IO owner still reads");
+                return require(live(), "Q stays live");
+            case 5:
+                q.cancel();
+                return all_refused("After cancellation no reader reads");
+            case 6: // a host revocation, observed at the next use (C:309-313, as B02 before_post)
+                r.publish_g2();
+                refused(q.try_stage(StageKind::initial_read, payload("a")),
+                        AuthFailure::unavailable, "The use sees the superseded pin");
+                ended(AuthFailure::unavailable, "Q revoked by the policy change");
+                return all_refused("After host revocation no reader reads");
+            default:
+                r.disconnect(p);
+                ended(AuthFailure::disconnected, "Q ends at the peer's close");
+                return all_refused("After the peer closed no reader reads");
             }
         });
     }
