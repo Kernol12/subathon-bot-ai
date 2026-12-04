@@ -627,6 +627,8 @@ TEST(ExactValuationBudgets, FactoryAdmitsEveryFieldAtItsCeiling) {
                                          byte(2) + field(u) + field(v) + field(rate) + field(d) +
                                              field(a) + field(x) + byte(0)));
     EXPECT_TRUE(decode_exact_retained_valuation(encoded) == value);
+    EXPECT_TRUE(subathon::server::decode_retained_exact_valuation(
+                    subathon::server::encode_retained_exact_valuation(value)) == value);
 }
 
 // 24 KiB factory site, RSV1 reason shape: raw B = 55 + 5*4096 + L, parsed B = raw + 12.
