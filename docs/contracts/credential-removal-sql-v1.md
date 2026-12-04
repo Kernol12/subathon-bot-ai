@@ -37,7 +37,7 @@ The audit preserves the authorized historical facts through the parent.
 The 4096 installation bound derives from #270 credential scope.
 Principal refs use existing configurable writer limits. The authority BLOB
 has one tag byte (01 grant, 02 role, 03 individual override, 04 delegated
-grant) followed by a 1–4096 byte ref. Accepted UTC is signed 64-bit.
+grant) followed by a 1–4096 byte ref. Accepted UTC is signed 64-bit. Correction 04 in [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md) reserves tag 04: it is never written.
 
 ## DDL
 
