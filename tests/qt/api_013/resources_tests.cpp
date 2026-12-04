@@ -739,6 +739,144 @@ class Api013ResourcesTests final : public QObject {
                      "The IO owner still reads through A's facade");
         });
     }
+    // Oracle predicate (advisor 600.24): a read through facade f on thread t is allowed iff Q is
+    // live, not revoked, f's job has not been freed, and (t is the Qt owner, t is the peer's IO
+    // owner, or t obtained f and the borrow f was obtained from is still live); otherwise
+    // elapsed_unavailable, revoking nothing. T600I-23: worker W holds borrows A and B and
+    // obtains fa and fb; after A returns on W, fa on W is refused and fb still reads
+    // (returned_a). W returns A and later receives a new borrow B: the old fa on W is still
+    // refused (later_borrow). In both, the Qt and IO owners read fa (the job is live) and
+    // another worker X holding its own live borrow C reads fa: refused (not the obtainer).
+    void C13_same_worker_borrow_data() {
+        QTest::addColumn<bool>("later");
+        QTest::newRow("returned_a") << false;
+        QTest::newRow("later_borrow") << true;
+    }
+    void C13_same_worker_borrow() {
+        QFETCH(bool, later);
+        scenario([later] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a, b, c;
+            a.emplace(ok(q.job(), "Borrow A"));
+            if (!later)
+                b.emplace(ok(q.job(), "Borrow B, out with A"));
+            c.emplace(ok(q.job(), "Borrow C, for another worker X"));
+            Lane w, x;
+            std::optional<auth::AuthElapsed> fa, fb, fc;
+            std::vector<Read> reads;
+            const auto facade = [](auth::AuthJob &j, std::optional<auth::AuthElapsed> &out) {
+                auto got = j.elapsed();
+                if (auto *e = std::get_if<auth::AuthElapsed>(&got))
+                    out = *e;
+            };
+            const auto take = [&](std::optional<auth::AuthElapsed> &f) {
+                reads.push_back(f ? f->read() : Read{AuthFailure::unavailable});
+            };
+            w.run([&] {
+                facade(*a, fa);
+                take(fa);
+                if (b) {
+                    facade(*b, fb);
+                    take(fb);
+                }
+            });
+            x.run([&] {
+                facade(*c, fc);
+                take(fc);
+            });
+            require(fa && fc && (later || fb), "Each holder obtains its facade");
+            for (auto &v : reads)
+                (void)ok(std::move(v), "Each holder reads while its borrow is out");
+            reads.clear();
+            w.run([&] { a.reset(); }); // A returns on W
+            if (later) {
+                b.emplace(ok(q.job(), "A new borrow B for W after A returned"));
+                w.run([&] { facade(*b, fb); });
+                require(fb.has_value(), "W obtains fb from its new borrow");
+            }
+            w.run([&] {
+                take(fa);
+                take(fb);
+            });
+            refused(reads[0], AuthFailure::elapsed_unavailable,
+                    "fa on W after A returned: refused although W holds another live borrow");
+            (void)ok(std::move(reads[1]), "fb on W still reads");
+            x.run([&] { take(fa); });
+            refused(reads[2], AuthFailure::elapsed_unavailable,
+                    "Another worker holding its own borrow is no reader of fa");
+            require(q.status().state == auth::RequestState::live && !q.status().cause,
+                    "Nothing revoked; Q stays live");
+            (void)ok(fa->read(), "The Qt owner reads fa: the job is live");
+            (void)ok(r.transport->on_io([&] { return fa->read(); }), "The IO owner reads fa");
+        });
+    }
+    // T600I-24 (600.22, 600.24): password work ended and A returned while B is still out: the
+    // job is not freed, so the Qt and IO owners still read fa, W (A's former holder) does not,
+    // and Q stays live. Once B returns too the job is freed and the Qt and IO reads of fa are
+    // refused, revoking nothing. B is held on the Qt owner (_qt) or on a second worker.
+    void C14_work_ended_other_borrow_data() {
+        QTest::addColumn<bool>("on_worker");
+        QTest::newRow("other_qt") << false;
+        QTest::newRow("other_worker") << true;
+    }
+    void C14_work_ended_other_borrow() {
+        QFETCH(bool, on_worker);
+        scenario([on_worker] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a, b;
+            a.emplace(ok(q.job(), "Borrow A"));
+            b.emplace(ok(q.job(), "Borrow B"));
+            Lane w;
+            std::optional<Lane> wb;
+            if (on_worker)
+                wb.emplace();
+            std::optional<auth::AuthElapsed> fa;
+            std::vector<Read> reads;
+            w.run([&] {
+                auto got = a->elapsed();
+                if (auto *e = std::get_if<auth::AuthElapsed>(&got))
+                    fa = *e;
+                reads.push_back(fa ? fa->read() : Read{AuthFailure::unavailable});
+            });
+            require(fa.has_value(), "W obtains fa");
+            (void)ok(std::move(reads[0]), "W reads fa while A is out");
+            if (wb) // B moves to the second worker
+                wb->run([&] {
+                    auto moved = std::move(*b);
+                    b.reset();
+                    b.emplace(std::move(moved));
+                });
+            q.end_password_work();
+            w.run([&] {
+                a.reset(); // A returns; B is still out, so the job is not freed
+                reads.push_back(fa->read());
+            });
+            refused(reads[1], AuthFailure::elapsed_unavailable, "W after A returned: refused");
+            (void)ok(fa->read(), "Work ended, A returned, B out: the Qt owner reads fa");
+            (void)ok(r.transport->on_io([&] { return fa->read(); }),
+                     "Work ended, A returned, B out: the IO owner reads fa");
+            require(q.status().state == auth::RequestState::live && !q.status().cause,
+                    "Nothing revoked; Q stays live");
+            if (wb)
+                wb->run([&] { b.reset(); }); // the last borrow returns
+            else
+                b.reset();
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "The job is freed");
+            refused(fa->read(), AuthFailure::elapsed_unavailable, "Qt read after the job freed");
+            refused(r.transport->on_io([&] { return fa->read(); }),
+                    AuthFailure::elapsed_unavailable, "IO read after the job freed");
+            require(q.status().state == auth::RequestState::live && !q.status().cause,
+                    "Nothing revoked after the free; Q stays live");
+        });
+    }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
     // runs; the stage settles once with its actual truth and nothing is overwritten.
     void C08_stage_after_cancel() {

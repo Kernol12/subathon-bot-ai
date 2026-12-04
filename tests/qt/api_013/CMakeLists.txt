@@ -94,7 +94,9 @@ foreach(api_013_case IN ITEMS
         C11_reader_lifetime:second_facade_worker C12_other_borrow:returned_same_qt
         C12_other_borrow:returned_same_worker C12_other_borrow:holder_exited_qt
         C12_other_borrow:holder_exited_worker C12_other_borrow:second_facades_qt
-        C12_other_borrow:second_facades_worker)
+        C12_other_borrow:second_facades_worker C13_same_worker_borrow:returned_a
+        C13_same_worker_borrow:later_borrow C14_work_ended_other_borrow:other_qt
+        C14_work_ended_other_borrow:other_worker)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server" TIMEOUT 180
