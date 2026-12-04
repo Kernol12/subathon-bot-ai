@@ -564,9 +564,10 @@ TEST(ExactValuationBudgets, OuterCeilingsAtAndOverTheLimit) {
     }
 }
 
-// T553A-1: factory preflight of each borrowed field (SC §3 l.173/l.177, §4 l.233-235,
-// §7 l.504). At the ceiling the field passes and the stage-2 fault decides (empty
-// resolution_ref; money "x" for the resolution row); ceiling + 1 is resource_limit.
+// T553A-1: stage-1 preflight order of each borrowed field (SC §3 l.173/l.177, §4
+// l.233-235, §7 l.504). At the ceiling the field passes preflight and the stage-2 fault
+// decides (empty resolution_ref; money "x" for the resolution row); ceiling + 1 is
+// resource_limit. FactoryAdmitsEveryFieldAtItsCeiling pins admission (T553A-10).
 TEST(ExactValuationBudgets, FactoryChargesEveryBorrowedField) {
     struct Field {
         const char *name;
@@ -608,6 +609,24 @@ TEST(ExactValuationBudgets, FactoryChargesEveryBorrowedField) {
             refuses_make(size == f.limit ? f.at_limit : Error::resource_limit, in);
         }
     }
+}
+
+// T553A-10: one valid manual input with all ten fields AT their ceilings is admitted
+// (SC §4 l.233-235, §3 l.177). "1e"/"2e" + 510 zeros spell 1 and 2 in 512 bytes: the
+// parser (SC l.175) limits exponent magnitude, not leading exponent zeros.
+TEST(ExactValuationBudgets, FactoryAdmitsEveryFieldAtItsCeiling) {
+    const std::string u(64, 'U'), v(64, 'V'), r(256, 'r'), d(256, 'd'), a(256, 'a');
+    const std::string x(4096, 'x'), money = "1e" + std::string(510, '0');
+    const std::string rate = "2e" + std::string(510, '0');
+    const auto value = make_exact_retained_valuation(
+        Input{r, {money, u}, v, "2", "1", ManualValuationBasis{u, v, rate, d, a, x, {}}});
+    EXPECT_EQ(value.data().original_money.original_decimal, money);
+    EXPECT_EQ(std::get<ManualValuationBasis>(value.data().basis).reason, x);
+    const auto encoded = encode_exact_retained_valuation(value); // 6200 bytes
+    EXPECT_EQ(encoded.document, erv1_doc(r, money, u, v, "2", "1",
+                                         byte(2) + field(u) + field(v) + field(rate) + field(d) +
+                                             field(a) + field(x) + byte(0)));
+    EXPECT_TRUE(decode_exact_retained_valuation(encoded) == value);
 }
 
 // 24 KiB factory site, RSV1 reason shape: raw B = 55 + 5*4096 + L, parsed B = raw + 12.
@@ -689,6 +708,9 @@ TEST(ExactValuationBudgets, FactoryValuationItemCeiling) {
     const auto &model = std::get<SnapshotValuationBasis>(fitting.data().basis).snapshot.data();
     EXPECT_EQ(model.sources.at(0).data().quotes.size(), 4091U);
     refuses_make(Error::resource_limit, framed_input(1, 4092)); // I = 4097
+    auto items_first = framed_input(1, 4092); // T553A-11: I is stage 1 (SC l.504), so
+    items_first.resolution_ref.clear();       // it beats the stage-2 reference fault
+    refuses_make(Error::resource_limit, items_first);
 }
 
 // ---- Comparison leaf table (SC §2 operator==) ----------------------------------
