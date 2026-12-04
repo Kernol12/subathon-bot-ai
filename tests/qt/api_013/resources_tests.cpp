@@ -1108,6 +1108,54 @@ class Api013ResourcesTests final : public QObject {
             require(q_live(q2), "Nothing revoked; Q2 stays live");
         });
     }
+    // Moved borrow (advisor 600.27 MB; 600.24 "t is the thread that obtained f ∧ the borrow f
+    // was obtained from is still live", superseding 600.19's "holds the job"; AuthJob is
+    // move-only): W obtains f from J, then J moves to T2. W still reads f; T2 reading a copy of
+    // f is refused and revokes nothing; T2 obtains its own facade g from J and reads it with its
+    // own floor (W read +100, T2 then reads +99: allowed). Kills holder-based eligibility.
+    void C18_moved_borrow() {
+        scenario([] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> j;
+            j.emplace(ok(q.job(), "Borrow J"));
+            Lane w, t2;
+            std::optional<auth::AuthElapsed> f, copy, g;
+            Read got{AuthFailure::unavailable};
+            w.run([&] { obtain(*j, f); });
+            require(f.has_value(), "W obtains f from J");
+            t2.run([&] { // J moves to T2; it stays live
+                auto moved = std::move(*j);
+                j.reset();
+                j.emplace(std::move(moved));
+            });
+            r.elapsed->foreign_override = true; // W and T2 sample foreign_now
+            r.elapsed->foreign_now = 1000 * ms + 100;
+            w.run([&] { got = f->read(); });
+            require(ok(got, "W reads f after J moved") == 1000 * ms + 100, "W value");
+            require(q_live(q), "Q live after W's read");
+            t2.run([&] {
+                copy = *f;
+                got = copy->read();
+            });
+            refused(got, AuthFailure::elapsed_unavailable,
+                    "T2 holds J but did not obtain f: a copy of f is refused");
+            require(q_live(q), "T2's refused read revokes nothing");
+            r.elapsed->foreign_now = 1000 * ms + 99;
+            t2.run([&] {
+                obtain(*j, g);
+                if (g)
+                    got = g->read();
+            });
+            require(g.has_value(), "T2 obtains its own facade from J");
+            require(ok(got, "T2 reads its own facade") == 1000 * ms + 99,
+                    "T2's floor is its own, independent of W's");
+            require(q_live(q), "Nothing revoked; Q stays live");
+        });
+    }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
     // runs; the stage settles once with its actual truth and nothing is overwritten.
     void C08_stage_after_cancel() {

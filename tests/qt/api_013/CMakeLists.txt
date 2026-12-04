@@ -100,7 +100,7 @@ foreach(api_013_case IN ITEMS
         C15_revoked_pending:io_regression C15_revoked_pending:source_failed
         C16_floor_pairs:w_x C16_floor_pairs:io_w C16_floor_pairs:qt_w C16_floor_pairs:w_io
         C16_floor_pairs:w_qt C16_floor_pairs:io_qt C17_floor_scope:w_two_borrows
-        C17_floor_scope:other_job)
+        C17_floor_scope:other_job C18_moved_borrow)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server" TIMEOUT 180
