@@ -92,10 +92,12 @@ class ScannerControl(unittest.TestCase):
                          [(form, want) for _, form, want in cases])
 
     def test_s1_live_sink_capture(self):  # AI l.448: the capture reaches Caddy's real output
+        # Revised baseline (593.2 Q4): S6 needs this same LOGGING text refused by the
+        # launcher, so the sink-capture control starts Caddy directly instead.
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory, True)
         (directory / 'Caddyfile').write_text(LOGGING)
-        edge = Edge(config=directory / 'Caddyfile')
+        edge = Edge(config=directory / 'Caddyfile', direct=True)
         self.addCleanup(edge.close)
         c = canaries(b'scan')
         edge.send(canary_request(c))

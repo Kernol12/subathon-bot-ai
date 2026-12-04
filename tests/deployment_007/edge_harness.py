@@ -268,9 +268,10 @@ class Edge:
 
     `config`, `upstream` and `port` override the repository config, the observer peer
     and the listen port. With `require_ready=False` a launch that never accepts
-    connections sets `ready = False` instead of raising (S6, R2)."""
+    connections sets `ready = False` instead of raising (S6, R2). `direct=True` starts
+    Caddy itself, bypassing the launcher (S1-live positive control, ruling 593.2 Q4)."""
 
-    def __init__(self, config=CONFIG, upstream=None, port=None, require_ready=True):
+    def __init__(self, config=CONFIG, upstream=None, port=None, require_ready=True, direct=False):
         caddy = os.environ.get('SUBATHON_SESSION010_CADDY', '')
         if not caddy:
             raise RuntimeError('SUBATHON_SESSION010_CADDY is not set')  # never a skip
@@ -295,7 +296,8 @@ class Edge:
                    'SUBATHON_EDGE_KEY': str(self.work / 'leaf.key.pem'),
                    'SUBATHON_EDGE_UPSTREAM': upstream}
             self.stderr = open(self.work / 'caddy.stderr', 'wb')
-            self.caddy = subprocess.Popen([str(LAUNCHER), caddy, str(config)], env=env,
+            argv = [caddy, 'run', '--config', str(config)] if direct else [str(LAUNCHER), caddy, str(config)]
+            self.caddy = subprocess.Popen(argv, env=env,
                                           cwd=self.work, stdin=subprocess.DEVNULL,
                                           stdout=self.stderr, stderr=self.stderr)
             self.ready = self._await_listener()
