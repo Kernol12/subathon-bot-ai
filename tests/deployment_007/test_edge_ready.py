@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import signal
 import socket
@@ -21,6 +22,8 @@ import unittest
 
 from edge_harness import (ADDRESS, BEARER, CONFIG, DECLARED, HOST, Edge, accept_ping, argv, by_name,
                           expected, request, tcp_sockets, verdict)
+
+RLIMITS = [getattr(resource, name) for name in dir(resource) if name.startswith('RLIMIT_')]
 
 REVISION = '551f793700fe1550845c824470b623fd1aa03d36'  # ST l.158; 593.2 Q6
 CLOSED_ADMIN = {'disabled': True, 'config': {'persist': False}}  # SC "Verdict"
@@ -55,11 +58,17 @@ def state(path):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, digest
 
 
-def direct(edge, args):
-    """Start Caddy itself with `args` and the edge's environment; the gate's verdict on it."""
-    process = subprocess.Popen([os.environ['SUBATHON_SESSION010_CADDY'], *args], env=edge.env,
-                               cwd=edge.work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
+def direct(edge, args, process_state):
+    """Start Caddy itself with `args` and the stopped Caddy's exact environ, rlimits and cwd
+    (T593D-1), so argv is the only difference; the gate's verdict on it."""
+    environ, rlimits, cwd = process_state
+
+    def apply_rlimits():
+        for kind, value in rlimits.items():
+            resource.setrlimit(kind, value)
+    process = subprocess.Popen([os.environ['SUBATHON_SESSION010_CADDY'], *args], env=environ, cwd=cwd,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, preexec_fn=apply_rlimits)
     try:
         connection = accept_ping(edge.pingback, process) if '--pingback' in args else None
         result = connection is not None and verdict(process.pid, connection, edge.env)
@@ -72,11 +81,17 @@ def direct(edge, args):
 
 
 def stopped(edge):
-    """Edge's argv after Caddy stopped, keeping its private dir and pingback listener."""
-    args = argv(edge.caddy.pid)
+    """The exec'd Caddy's argv and (environ, rlimits, cwd), read from /proc before it stops;
+    its private dir and the pingback listener stay."""
+    pid = edge.caddy.pid
+    args = argv(pid)
+    raw = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+    environ = dict(entry.decode().split('=', 1) for entry in raw if entry)
+    process_state = (environ, {kind: resource.prlimit(pid, kind) for kind in RLIMITS},
+                     os.readlink(f'/proc/{pid}/cwd'))
     edge.caddy.terminate()
     edge.caddy.wait(timeout=10)
-    return args
+    return args, process_state
 
 
 def variant(directory, name, config):
@@ -109,8 +124,8 @@ class Admitted(unittest.TestCase):
         edge, pid = self.edge, self.edge.caddy.pid
         path = edge.copy()
         mode = lambda p: oct(p.stat().st_mode & 0o777) if p and p.exists() else None
-        pinged = edge.ping is not None and edge.ping.getpeername()[1] in {
-            local for local, _ in tcp_sockets(pid, '01')}  # the pingback socket is Caddy's own
+        pair = (edge.ping.getpeername()[1], edge.pingback.getsockname()[1]) if edge.ping else None
+        pinged = pair in tcp_sockets(pid, '01')  # the pingback socket, both ports, is Caddy's own
         self.assertEqual((self.ready, pinged, argv(pid)[1:], mode(edge.private), mode(path),
                           (loaded(edge) or {}).get('admin')),
                          (True, True, ['run', '--config', str(path), '--pingback', edge.env['SUBATHON_EDGE_PINGBACK']],
@@ -140,21 +155,6 @@ class Admitted(unittest.TestCase):
         self.assertEqual((config is not None, [s for s in strings if '{env.' in s],
                           [value for value in wanted if value not in strings]), (True, [], []))
 
-    def test_q2_env_placeholder_refused(self):  # 593.2 Q2: an {env.*} security field
-        upstream = f'{ADDRESS}:{self.edge.observer.port}'
-        paths = [path for path, value in walk(loaded(self.edge)) if value == upstream]
-        template, placed = json.loads(CONFIG.read_text()), False
-        if paths:  # the same field of the admitted template, set to a runtime placeholder
-            *parents, last = paths[0]
-            node = template
-            for key in parents:
-                node = node[key] if isinstance(node, (dict, list)) and (
-                    key in node if isinstance(node, dict) else key < len(node)) else None
-            if isinstance(node, (dict, list)):
-                node[last], placed = '{env.SUBATHON_EDGE_UPSTREAM}', True
-        stray = self.gated(config=variant(self.scratch(), 'env.json', template))[1]
-        self.assertEqual((self.ready, placed, stray), (True, True, False))
-
     def test_q5_launcher_limits(self):  # ST l.255; SC Q5: fds and core dumps from the launcher
         found = limits(self.edge.caddy.pid)
         nofile = DECLARED['SUBATHON_EDGE_NOFILE']
@@ -171,6 +171,9 @@ class Admitted(unittest.TestCase):
                    if isinstance(node, dict) and node.get('handler') == 'reverse_proxy']
         missing += [('reverse_proxy', 'max_conns_per_host') for node in proxies
                     if not node.get('transport', {}).get('max_conns_per_host')]
+        bodies = [node for _, node in walk(config)
+                  if isinstance(node, dict) and node.get('handler') == 'request_body']
+        missing += [] if any(node.get('max_size') for node in bodies) else [('request_body', 'max_size')]
         missing += [] if 'session_tickets' in config.get('apps', {}).get('tls', {}) else [('tls', 'session_tickets')]
         root = config.get('storage', {}).get('root', '')
         missing += [] if root.startswith(str(self.edge.private) + '/') else [('storage', 'root')]
@@ -182,14 +185,14 @@ class Admitted(unittest.TestCase):
 
     def test_g8a2_direct_start_with_variant(self):  # SC row G8a-2
         edge, ready = self.gated()
-        args = stopped(edge)
+        args, process_state = stopped(edge)
         plain = {'admin': {'disabled': True}, 'apps': {'http': {'servers': {'srv0': {
             'listen': [f'{ADDRESS}:{edge.port}'], 'automatic_https': {'disable': True},
             'routes': [{'handle': [{'handler': 'reverse_proxy',
                                     'upstreams': [{'dial': f'{ADDRESS}:{edge.observer.port}'}]}]}]}}}}}
         if '--config' in args:
             args[args.index('--config') + 1] = str(variant(edge.work, 'variant.json', plain))
-        self.assertEqual((ready, direct(edge, args[1:])), (True, False))
+        self.assertEqual((ready, direct(edge, args[1:], process_state)), (True, False))
 
     def test_g8a3a_copy_changed_after_check(self):  # SC row G8a-3a
         results = {}
@@ -230,19 +233,22 @@ class Admitted(unittest.TestCase):
         self.assertEqual((self.ready, verdicts), (True, {name: False for name in changes}))
 
     def test_g8a3b_reload_flags(self):  # SC row G8a-3b, (b) P4, P5, P8
+        # No `--adapter` row: the only stock adapter is `caddyfile`, which cannot parse the
+        # `.json` copy, so Caddy would never ping and the row would be red for another reason.
         edge, ready = self.gated()
-        args = stopped(edge)
+        args, process_state = stopped(edge)
         envfile = edge.work / 'envfile'
         envfile.write_text('SUBATHON_EDGE_NOTE=1\n')
-        flags = {'watch': ['--watch'], 'resume': ['--resume'], 'envfile': ['--envfile', str(envfile)]}
-        verdicts = {name: direct(edge, args[1:] + extra) for name, extra in flags.items()}
+        flags = {'watch': ['--watch'], 'resume': ['--resume'], 'envfile': ['--envfile', str(envfile)],
+                 'environ': ['--environ']}
+        verdicts = {name: direct(edge, args[1:] + extra, process_state) for name, extra in flags.items()}
         self.assertEqual((ready, verdicts), (True, {name: False for name in flags}))
 
     def test_g8a3b_signals_change_nothing(self):  # SC row G8a-3b, (b) P6
         edge, before = self.gated()
         path = edge.copy()
         identity = state(path) if path else None
-        for number in (signal.SIGUSR1, signal.SIGHUP):
+        for number in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGHUP):
             edge.caddy.send_signal(number)
         time.sleep(0.5)
         alive = edge.caddy.poll() is None

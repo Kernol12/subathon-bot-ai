@@ -16,8 +16,10 @@ from edge_harness import (BEARER, Edge, EdgeCase, by_name, echoes, expected, for
 SINK_LIMIT = 8 << 20  # bounded observation: a larger sink is a failure (AI l.447)
 NAMES = (b'cookie', b'auth', b'expect', b'path', b'query', b'header', b'body', b'forwarded')
 # Test-owned scratch config (JSON, 593.2 Q2): the stock proxy plus debug logging and an
-# access log to stderr, equivalent to `caddy adapt` of the former Caddyfile text. S1 uses it as
-# the scanner's live positive control, S6 as a forbidden logging profile.
+# access log to stderr. For requests to timer.example it behaves like `caddy adapt` of the
+# former Caddyfile text; it differs in form only (subroute flattened, `default_logger_name`
+# for `logger_names`, no SNI-matched TLS policy). S1 uses it as the scanner's live positive
+# control, S6 as a forbidden logging profile.
 LOGGING = """{"admin": {"disabled": true},
  "logging": {"logs": {"default": {"level": "DEBUG", "exclude": ["http.log.access.log0"]},
    "log0": {"writer": {"output": "stderr"}, "level": "DEBUG", "include": ["http.log.access.log0"]}}},
