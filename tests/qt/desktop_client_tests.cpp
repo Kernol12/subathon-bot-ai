@@ -52,14 +52,13 @@
 //                                                               live Connected/Verbunden and
 //                                                               Disconnected/Nicht verbunden
 //
-// Readings. Note §2 gives a bounded retry count and an injected clock but no values; the tests
-// pass synthetic policies.
+// Readings. Note §2 gives a bounded retry count and an injected clock but no values (synthetic).
 // 1. The "bounded retry count" belongs to the row "Offline, then Reconnecting with bounded
 //    retries": it covers automatic reconnects only. An explicit retry() is one request per user
 //    action, does not count toward it, and after exhaustion starts a fresh cycle (1154.3).
 // 2. A non-positive interval is refused: it would collapse bounded retries into a burst (1154.3).
 // 3. Fixed interval per attempt, no backoff; any backoff is a design-note change (1154.2).
-// Open, not tested: an explicit retry() while an automatic attempt is still pending.
+// Open, not tested: an explicit retry() while an automatic attempt is in flight.
 // clang-format on
 #include "desktop_client_fake_server.hpp"
 
@@ -110,6 +109,7 @@ void addPolicyRows() {
     QTest::addColumn<int>("attempts");
     QTest::newRow("policy-1000ms-2") << 1000 << 2;
     QTest::newRow("policy-250ms-3") << 250 << 3;
+    QTest::newRow("policy-1ms-1") << 1 << 1; // the smallest accepted policy
 }
 
 QList<ConnectionState> recorded(const QSignalSpy &spy) {
@@ -393,6 +393,8 @@ class DesktopClientTests : public QObject {
         model.retry();
         QCOMPARE(recorded(spy), (QList<ConnectionState>{ConnectionState::Reconnecting,
                                                         ConnectionState::Connected}));
+        clock.advance(ms(1000)); // retry() cancelled the pending automatic attempt
+        QCOMPARE(server.calls.size(), 2);
     }
 
     void modelAutoRetryAtInterval_data() { addPolicyRows(); }
