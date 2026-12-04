@@ -101,6 +101,45 @@ foreach(api_013_case IN ITEMS
         C16_floor_pairs:w_x C16_floor_pairs:io_w C16_floor_pairs:qt_w C16_floor_pairs:w_io
         C16_floor_pairs:w_qt C16_floor_pairs:io_qt C17_floor_scope:w_two_borrows
         C17_floor_scope:other_job C18_moved_borrow)
+    list(APPEND api_013_resources_cases "${api_013_case}")
+endforeach()
+foreach(api_013_case IN ITEMS host_gone job_freed own_returned foreign cancelled revoked_pending)
+    list(APPEND api_013_resources_cases "C19_before_forwarding:${api_013_case}")
+endforeach()
+foreach(api_013_case IN ITEMS
+        io_ret_pal_wend_fail o_copy_fail o_mv_copy o_mv_copy_fail o_mv_fail o_mvo_copy
+        o_mvo_copy_fail o_mvo_fail o_ob_copy o_ob_copy_fail o_ob_fail o_pal_copy o_pal_copy_fail
+        o_pal_mv o_pal_mv_copy o_pal_mv_copy_fail o_pal_mv_fail o_pal_ob o_pal_ob_copy
+        o_pal_ob_copy_fail o_pal_ob_fail o_pbl_copy o_pbl_copy_fail o_pbl_fail o_pbl_mv
+        o_pbl_mv_copy o_pbl_mv_copy_fail o_pbl_mv_fail o_pbl_mvo o_pbl_mvo_copy
+        o_pbl_mvo_copy_fail o_pbl_mvo_fail o_ret_newo_fail qt_ret_fail x_mv_fail x_mvo_fail x_ob
+        x_ob_fail x_pal_fail x_par x_par_fail x_pbl x_pbl_fail x_pbl_ob x_pbl_ob_fail x_pbr
+        x_pbr_fail)
+    list(APPEND api_013_resources_cases "C21_reader_cells:${api_013_case}")
+endforeach()
+# C20 rows, as C20_floor_order_data names them: every ordered pair of different readers, and
+# each reader with itself through each path, under each obtaining order.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_first IN ITEMS qt io w x y)
+        foreach(api_013_second IN ITEMS qt io w x y)
+            if(NOT api_013_first STREQUAL api_013_second)
+                set(api_013_paths "")
+            elseif(api_013_first MATCHES "^(qt|io)$")
+                set(api_013_paths same_ facade_)
+            else()
+                set(api_013_paths same_ copy_ facade_ borrow_)
+            endif()
+            foreach(api_013_path IN ITEMS ${api_013_paths} "")
+                if(api_013_path STREQUAL "" AND api_013_first STREQUAL api_013_second)
+                    continue()
+                endif()
+                list(APPEND api_013_resources_cases
+                     "C20_floor_order:${api_013_first}_${api_013_second}_${api_013_path}${api_013_order}")
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
+foreach(api_013_case IN LISTS api_013_resources_cases)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server" TIMEOUT 180

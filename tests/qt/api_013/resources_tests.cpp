@@ -1154,6 +1154,340 @@ class Api013ResourcesTests final : public QObject {
             require(ok(got, "T2 reads its own facade") == 1000 * ms + 99,
                     "T2's floor is its own, independent of W's");
             require(q_live(q), "Nothing revoked; Q stays live");
+            // T600I-31: obtaining g from J makes T2 g's reader only. W stays f's reader, and T2
+            // stays no reader of f (kills "the borrow's last obtainer is its reader").
+            r.elapsed->foreign_now = 1000 * ms + 150;
+            w.run([&] { got = f->read(); });
+            require(ok(got, "W reads f after T2 obtained g") == 1000 * ms + 150,
+                    "W's value after T2 obtained g");
+            t2.run([&] { got = copy->read(); });
+            refused(got, AuthFailure::elapsed_unavailable,
+                    "T2 obtained g from J: a copy of f is still refused");
+            require(q_live(q), "Nothing revoked after g; Q stays live");
+        });
+    }
+    // T600I-34 (C:426-427 "Check host lifetime, job membership/cancellation before forwarding";
+    // 600.22 "under the host lock, before the source is sampled"). W holds A with fa; X is a
+    // stray thread. Each variant makes the reads a check refuses, first with the source failing
+    // (a sampled read would then revoke Q), then with it available, and asserts each time that
+    // the source's sample count did not change:
+    // - host_gone: A returns, the host stops (Q ends) and is destroyed; Qt, W and X (the
+    //   IO owner ends with the host);
+    // - job_freed: work ended and A returned, so the job is freed; Qt, IO, W and X;
+    // - own_returned: A returns while B is out on the Qt owner; W and X;
+    // - foreign: A is out; X;
+    // - cancelled: Q cancelled while A is out; Qt, IO, W and X;
+    // - revoked_pending: W's read of the failing source revokes Q; then Qt, IO, W and X, before
+    //   any owner turn.
+    // Where Q stays live, an accepted stage shows nothing was revoked.
+    void C19_before_forwarding_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("host_gone") << 0;
+        QTest::newRow("job_freed") << 1;
+        QTest::newRow("own_returned") << 2;
+        QTest::newRow("foreign") << 3;
+        QTest::newRow("cancelled") << 4;
+        QTest::newRow("revoked_pending") << 5;
+    }
+    void C19_before_forwarding() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a, b;
+            a.emplace(ok(q.job(), "Borrow A for W"));
+            if (variant == 2)
+                b.emplace(ok(q.job(), "Borrow B, out on the Qt owner"));
+            Lane w, x;
+            std::optional<auth::AuthElapsed> fa;
+            Read got{AuthFailure::unavailable};
+            const auto on = [&](Lane &lane) {
+                lane.run([&] { got = fa->read(); });
+                return got;
+            };
+            const auto on_io = [&] { return r.transport->on_io([&] { return fa->read(); }); };
+            w.run([&] { obtain(*a, fa); });
+            require(fa.has_value(), "W obtains fa");
+            (void)ok(on(w), "W reads fa");
+            if (variant == 0 || variant == 1 || variant == 2) {
+                if (variant == 1)
+                    q.end_password_work();
+                w.run([&] { a.reset(); }); // A returns on W
+            }
+            if (variant == 0) {
+                r.stop();
+                require(q.status().state == auth::RequestState::ended, "The host's stop ends Q");
+                r.instance.reset();
+            }
+            if (variant == 1)
+                r.wait([&] { return !r.inspect_auth().permit_held; }, "The job is freed");
+            if (variant == 4)
+                q.cancel();
+            const auto refusals = [&](const char *where) {
+                const auto sampled = r.elapsed->reads.load();
+                if (variant < 2 || variant >= 4)
+                    refused(fa->read(), AuthFailure::elapsed_unavailable, "Qt read refused");
+                if (variant == 1 || variant >= 4) // the IO owner ends with the host
+                    refused(on_io(), AuthFailure::elapsed_unavailable, "IO read refused");
+                if (variant != 3)
+                    refused(on(w), AuthFailure::elapsed_unavailable, "W read refused");
+                refused(on(x), AuthFailure::elapsed_unavailable, "Stray X read refused");
+                require(r.elapsed->reads.load() == sampled, where);
+            };
+            r.elapsed->available = false;
+            if (variant == 5) {
+                refused(on(w), AuthFailure::elapsed_unavailable, "W read: the source failed");
+                require(q.status().state == auth::RequestState::live, "Revoked, not yet ended");
+            }
+            refusals("Refused before the source was sampled (source failing)");
+            r.elapsed->available = true;
+            refusals("Refused before the source was sampled (source available)");
+            if (variant == 0 || variant >= 4)
+                return;
+            require(q_live(q), "Nothing revoked; Q stays live");
+            stage_passes(r, q, "The refusals revoked nothing (gates)");
+        });
+    }
+    // T600I-32 and reader order (600.26, 600.30; C:427-428 "per-reader-owner nonregression
+    // without falsely ordering concurrent cross-thread reads"). Workers W, X and Y each hold two
+    // borrows and obtain, in the row's order (wxy, xyw or ywx), two facades from the first and
+    // one from the second. With foreign_override as in C16, a first reader reads 1000 ms+100,
+    // then a second reads 1000 ms+99. A different reader (Qt and IO read W's facade): allowed
+    // with value 99, Q live. The same reader, through the same facade, a copy, its other facade
+    // of the same borrow or its facade of its other borrow (Qt and IO: the same facade or X's):
+    // refused, and the regression ends Q (C:437-438).
+    void C20_floor_order_data() {
+        QTest::addColumn<int>("first");
+        QTest::addColumn<int>("second");
+        QTest::addColumn<int>("via");
+        QTest::addColumn<int>("order");
+        const char *readers[] = {"qt", "io", "w", "x", "y"};
+        const char *vias[] = {"same", "copy", "facade", "borrow"};
+        const char *orders[] = {"wxy", "xyw", "ywx"};
+        for (int o = 0; o < 3; ++o)
+            for (int a = 0; a < 5; ++a)
+                for (int b = 0; b < 5; ++b)
+                    for (int v = 0; v < 4; ++v) {
+                        if ((a != b && v) || (a == b && a < 2 && (v == 1 || v == 3)))
+                            continue;
+                        auto tag = std::string(readers[a]) + "_" + readers[b] + "_";
+                        if (a == b)
+                            tag += std::string(vias[v]) + "_";
+                        QTest::newRow((tag + orders[o]).c_str()) << a << b << v << o;
+                    }
+    }
+    void C20_floor_order() {
+        QFETCH(int, first);
+        QFETCH(int, second);
+        QFETCH(int, via);
+        QFETCH(int, order);
+        scenario([first, second, via, order] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> b[3][2];
+            std::optional<auth::AuthElapsed> f[3][3];
+            Lane lanes[3]; // W, X, Y
+            for (auto &k : b)
+                for (auto &j : k)
+                    j.emplace(ok(q.job(), "Two borrows per worker"));
+            for (int i = 0; i < 3; ++i) { // the order starts at worker `order`
+                const int k = (order + i) % 3;
+                lanes[k].run([&b, &f, k] {
+                    obtain(*b[k][0], f[k][0]);
+                    obtain(*b[k][0], f[k][1]);
+                    obtain(*b[k][1], f[k][2]);
+                });
+                require(f[k][0] && f[k][1] && f[k][2], "The worker obtains its three facades");
+            }
+            const auto read = [&](int who, int path) {
+                Read out{AuthFailure::unavailable};
+                auto &g = f[path == 2 && who < 2 ? 1 : 0][0];
+                if (who < 2)
+                    return who == 0 ? g->read() : r.transport->on_io([&] { return g->read(); });
+                auto &own = f[who - 2];
+                lanes[who - 2].run([&] {
+                    if (path == 1) {
+                        const auto copy = *own[0];
+                        out = copy.read();
+                    } else
+                        out = own[path == 0 ? 0 : path == 2 ? 1 : 2]->read();
+                });
+                return out;
+            };
+            r.elapsed->foreign_override = true;
+            r.elapsed->now = r.elapsed->foreign_now = 1000 * ms + 100;
+            require(ok(read(first, 0), "First reader") == 1000 * ms + 100, "First value");
+            r.elapsed->now = r.elapsed->foreign_now = 1000 * ms + 99;
+            if (first != second) {
+                require(ok(read(second, 0), "A different reader reads lower") == 1000 * ms + 99,
+                        "No order across readers (C:427-428)");
+                return require(q_live(q), "Nothing revoked; Q stays live");
+            }
+            refused(read(second, via), AuthFailure::elapsed_unavailable,
+                    "The same reader reads lower");
+            r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                   "A same-reader regression ends Q");
+            require(q.status().cause == AuthFailure::elapsed_unavailable,
+                    "Q ends with elapsed_unavailable");
+        });
+    }
+    // Reader cells (600.24 predicate, 600.26 collapse rule, reader order 600.30): each row builds
+    // one cell of reader-lifetime-r7-*.md and makes one read through f, O's facade from borrow J.
+    // Tag tokens, whole: the reader (qt, io, o = O, x = T if J moved, else peer P, else a stray
+    // thread); ret: J returned; pbl, pbr, pal, par: P obtained a facade from its own borrow
+    // before/after O obtained f, that borrow live/returned; mv: J moved to T after f; mvo: then
+    // T obtained its own facade from J; ob: T obtained from J first, then J moved to O; newo: O
+    // got a new borrow after J returned and obtained from it; copy: a copy of f is read; wend:
+    // password work ended; fail: the source fails. Expected, from the predicate: A allowed; R
+    // refused with nothing sampled or revoked; V refused, and Q ends (C:437-438).
+    void C21_reader_cells_data() {
+        QTest::addColumn<char>("expected");
+        const std::pair<const char *, char> rows[] = {{"io_ret_pal_wend_fail", 'V'},
+                                                      {"o_copy_fail", 'V'},
+                                                      {"o_mv_copy", 'A'},
+                                                      {"o_mv_copy_fail", 'V'},
+                                                      {"o_mv_fail", 'V'},
+                                                      {"o_mvo_copy", 'A'},
+                                                      {"o_mvo_copy_fail", 'V'},
+                                                      {"o_mvo_fail", 'V'},
+                                                      {"o_ob_copy", 'A'},
+                                                      {"o_ob_copy_fail", 'V'},
+                                                      {"o_ob_fail", 'V'},
+                                                      {"o_pal_copy", 'A'},
+                                                      {"o_pal_copy_fail", 'V'},
+                                                      {"o_pal_mv", 'A'},
+                                                      {"o_pal_mv_copy", 'A'},
+                                                      {"o_pal_mv_copy_fail", 'V'},
+                                                      {"o_pal_mv_fail", 'V'},
+                                                      {"o_pal_ob", 'A'},
+                                                      {"o_pal_ob_copy", 'A'},
+                                                      {"o_pal_ob_copy_fail", 'V'},
+                                                      {"o_pal_ob_fail", 'V'},
+                                                      {"o_pbl_copy", 'A'},
+                                                      {"o_pbl_copy_fail", 'V'},
+                                                      {"o_pbl_fail", 'V'},
+                                                      {"o_pbl_mv", 'A'},
+                                                      {"o_pbl_mv_copy", 'A'},
+                                                      {"o_pbl_mv_copy_fail", 'V'},
+                                                      {"o_pbl_mv_fail", 'V'},
+                                                      {"o_pbl_mvo", 'A'},
+                                                      {"o_pbl_mvo_copy", 'A'},
+                                                      {"o_pbl_mvo_copy_fail", 'V'},
+                                                      {"o_pbl_mvo_fail", 'V'},
+                                                      {"o_ret_newo_fail", 'R'},
+                                                      {"qt_ret_fail", 'V'},
+                                                      {"x_mv_fail", 'R'},
+                                                      {"x_mvo_fail", 'R'},
+                                                      {"x_ob", 'R'},
+                                                      {"x_ob_fail", 'R'},
+                                                      {"x_pal_fail", 'R'},
+                                                      {"x_par", 'R'},
+                                                      {"x_par_fail", 'R'},
+                                                      {"x_pbl", 'R'},
+                                                      {"x_pbl_fail", 'R'},
+                                                      {"x_pbl_ob", 'R'},
+                                                      {"x_pbl_ob_fail", 'R'},
+                                                      {"x_pbr", 'R'},
+                                                      {"x_pbr_fail", 'R'}};
+        for (const auto &[tag, expected] : rows)
+            QTest::newRow(tag) << expected;
+    }
+    void C21_reader_cells() {
+        QFETCH(char, expected);
+        const std::string tag = std::string("_") + QTest::currentDataTag() + "_";
+        scenario([expected, tag] {
+            const auto has = [&](const char *t) {
+                return tag.find(std::string("_") + t + "_") != std::string::npos;
+            };
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> j, pb, n;
+            j.emplace(ok(q.job(), "Borrow J"));
+            const bool peer = has("pbl") || has("pbr") || has("pal") || has("par");
+            const bool moved = has("mv") || has("mvo");
+            if (peer)
+                pb.emplace(ok(q.job(), "P's own borrow"));
+            Lane o, t, pl, stray;
+            std::optional<auth::AuthElapsed> f, g, fp, fn;
+            const auto move_to = [&](Lane &lane) {
+                lane.run([&] {
+                    auto m = std::move(*j);
+                    j.reset();
+                    j.emplace(std::move(m));
+                });
+            };
+            const auto peer_obtains = [&] {
+                pl.run([&] { obtain(*pb, fp); });
+                require(fp.has_value(), "P obtains a facade from its borrow");
+            };
+            if (has("pbl") || has("pbr"))
+                peer_obtains();
+            if (has("ob")) {
+                t.run([&] { obtain(*j, g); });
+                require(g.has_value(), "T obtains g from J first");
+                move_to(o);
+            }
+            o.run([&] { obtain(*j, f); });
+            require(f.has_value(), "O obtains f from J");
+            if (has("pal") || has("par"))
+                peer_obtains();
+            if (moved)
+                move_to(t);
+            if (has("mvo")) {
+                t.run([&] { obtain(*j, g); });
+                require(g.has_value(), "T obtains its own g from J");
+            }
+            if (has("pbr") || has("par"))
+                pl.run([&] { pb.reset(); });
+            if (has("ret"))
+                (moved ? t : o).run([&] { j.reset(); });
+            if (has("newo")) {
+                n.emplace(ok(q.job(), "A new borrow for O"));
+                o.run([&] { obtain(*n, fn); });
+                require(fn.has_value(), "O obtains a facade from its new borrow");
+            }
+            if (has("wend"))
+                q.end_password_work();
+            if (has("fail"))
+                r.elapsed->available = false;
+            const auto sampled = r.elapsed->reads.load();
+            auth::AuthResult<std::uint64_t> got{AuthFailure::unavailable};
+            const std::function<void()> through = [&] {
+                if (has("copy")) {
+                    const auto copy = *f;
+                    got = copy.read();
+                } else
+                    got = f->read();
+            };
+            if (has("qt"))
+                through();
+            else if (has("io"))
+                r.transport->on_io(through);
+            else
+                (has("o") ? o : moved || has("ob") ? t : peer ? pl : stray).run(through);
+            if (expected == 'A') {
+                (void)ok(std::move(got), "Allowed read");
+                return require(q_live(q), "Nothing revoked; Q stays live");
+            }
+            refused(got, AuthFailure::elapsed_unavailable, "Refused read");
+            r.elapsed->available = true; // the owner turn's own sample succeeds
+            if (expected == 'V') {
+                r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                       "The read's revocation ends Q");
+                return require(q.status().cause == AuthFailure::elapsed_unavailable,
+                               "Q ends with elapsed_unavailable");
+            }
+            require(r.elapsed->reads.load() == sampled, "Refused before the source was sampled");
+            require(q_live(q), "Nothing revoked; Q stays live");
+            stage_passes(r, q, "The refusal revoked nothing (gates)");
         });
     }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
