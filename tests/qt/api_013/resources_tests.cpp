@@ -74,6 +74,15 @@ void obtain(auth::AuthJob &j, std::optional<auth::AuthElapsed> &out) {
 bool q_live(const auth::AuthRequestHandle &q) {
     return q.status().state == auth::RequestState::live && !q.status().cause;
 }
+// A pending revocation shows in status() only after the next owner turn. try_stage runs Q's
+// owner-side gates at once, the revocation first (C:223-225), so an accepted stage that
+// completes shows nothing was revoked without waiting for a turn.
+void stage_passes(AuthRig &r, auth::AuthRequestHandle &q, const char *where) {
+    read_body(r);
+    const auto n = r.consumer->completions + 1;
+    (void)ok(q.try_stage(StageKind::initial_read, payload("a")), where);
+    r.wait([&] { return r.consumer->completions == n; }, "The stage completes");
+}
 // The four readers of C15-C16: the Qt owner, the peer's IO owner, worker W (obtained fa from
 // its borrow A) and worker X (obtained fc from its own borrow C).
 enum Reader { qt_reader, io_reader, w_reader, x_reader };
@@ -619,7 +628,8 @@ class Api013ResourcesTests final : public QObject {
                 refused(f->read(), AuthFailure::elapsed_unavailable, "Qt read after the job freed");
                 refused(r.transport->on_io([&] { return f->read(); }),
                         AuthFailure::elapsed_unavailable, "IO read after the job freed");
-                return require(live(), "Nothing revoked; Q stays live");
+                require(live(), "Nothing revoked; Q stays live");
+                return stage_passes(r, q, "The membership refusals revoked nothing (gates)");
             case 10:
                 r.elapsed->now = 1000 * ms + 100;
                 lane->run([&] {
@@ -894,6 +904,7 @@ class Api013ResourcesTests final : public QObject {
                     AuthFailure::elapsed_unavailable, "IO read after the job freed");
             require(q.status().state == auth::RequestState::live && !q.status().cause,
                     "Nothing revoked after the free; Q stays live");
+            stage_passes(r, q, "The membership refusals revoked nothing (gates)");
         });
     }
     // T600I-26 (600.24 "Q is live ∧ not revoked"; C:430 "Revocation makes it unavailable";
