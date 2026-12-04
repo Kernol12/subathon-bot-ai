@@ -206,7 +206,7 @@ PermissionDelegationDecision delegate(const PermissionCatalog &catalog, const ch
     in.proposed = {{op, {set("provider", p1), set("connector", "C1")}, {}}};
     return evaluate_permission_delegation(in);
 }
-// Fix round 5 (V1083T-1): one single-leaf forgery per leaf, in fix-r5 leaf-table order.
+// Fix rounds 5-6 (V1083T-1, T1083-8): one single-leaf forgery per leaf, leaf-table order.
 using Forgery = std::function<void(PermissionGraphTrust &)>;
 std::vector<Forgery> leaf_forgeries() {
     using Op = PermissionOperationDefinition;
@@ -231,15 +231,15 @@ std::vector<Forgery> leaf_forgeries() {
         add([to](Op &o) { o.classification = to; });
         for (std::size_t j = 0; j < d.resource_slots.size(); ++j)
             add([j](Op &o) { o.resource_slots[j] += "x"; });
+        add([](Op &o) { o.resource_slots.push_back("x"); }); // Fix round 6: slot-list length.
         if (d.resource_slots.size() > 1)
             add([](Op &o) { std::swap(o.resource_slots[0], o.resource_slots[1]); });
         if (d.helper_target_slot)
             add([](Op &o) { o.helper_target_slot.reset(); });
         else if (!d.resource_slots.empty())
             add([](Op &o) { o.helper_target_slot = o.resource_slots[0]; });
-        if (d.quantity_slots.empty())
-            add([amount](Op &o) { o.quantity_slots = {amount}; });
-        else {
+        add([amount](Op &o) { o.quantity_slots.push_back(amount); }); // Round 6: list length.
+        if (!d.quantity_slots.empty()) {
             add([](Op &o) { o.quantity_slots[0].slot += "x"; });
             add([](Op &o) { o.quantity_slots[0].unit = "s"; });
             add([](Op &o) { o.quantity_slots[0].kind = PermissionNumberKind::rational; });
@@ -354,7 +354,7 @@ class SqlitePermissionCredentialsTests final : public QObject {
     }
 
     // Fix round 4 (T1083-6): every single-byte change at positions 0-24 is another revision.
-    // Gates that ignore several bytes at once cannot be enumerated (plan addendum, limit).
+    // Uncovered gates are the stated limit in plan-507febc9-r6.md (T1083-9).
     void e02cEverySingleBytePositionIsAnotherRevision() {
         scenario([] {
             const auto credential = credential_permission_graph_trust();
