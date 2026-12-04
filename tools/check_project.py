@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import argparse
+import ubuntu_pins
 import workflow
 from pathlib import Path
 from workflow import evidence_path, local_path
@@ -55,6 +56,11 @@ def check_repository(root: Path) -> dict:
             target = (document.parent / href.split("#")[0]).resolve()
             if not target.is_relative_to(root) or not target.exists():
                 raise ValueError(f"Broken Markdown link in {document.relative_to(root)}: {href}")
+    # The native Ubuntu pin manifest is read beside ubuntu_pins.py, as the CI steps read it.
+    try:
+        ubuntu_pins.validate(json.loads(ubuntu_pins.MANIFEST.read_text(encoding="utf-8")))
+    except ubuntu_pins.PinError as error:
+        raise ValueError(f"Ubuntu pin manifest refused: {error}") from None
     count = len(re.findall(r"\bTEST\(TimeCreditAcceptance,", (root / "tests/acceptance/time_credit_tests.cpp").read_text()))
     return dict(decisions=len(ids), time_credit_declarations=count)
 
