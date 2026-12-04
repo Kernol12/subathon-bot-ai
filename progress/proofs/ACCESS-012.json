@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "task_id": "ACCESS-012",
+  "issue": {
+    "repository": "Kernol12/subathon-bot-ai",
+    "number": 1083
+  },
+  "kind": "implementation",
+  "brief": "docs/tasks/ACCESS-012.md",
+  "evidence": [
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1157",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1168",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/730",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1156",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7403262578",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7403693513",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7404525673",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7404833113",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7407055095",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7407669226",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7408800373",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7408867986",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7411262388",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7411830476",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7425087520",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7425087788",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7425147045",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7425269663",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7426007442",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7426231496",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7426260691",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1083#issuecomment-7426360999",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1157#issuecomment-7403696459",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1157#issuecomment-7403696739",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1157#issuecomment-7403696998",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1157#issuecomment-7403697242",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1157#issuecomment-7403697563",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408803274",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408803782",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408804279",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408804693",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408805054",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408807395",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408847057",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7425088102",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7425088451",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7425088752",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7425147313",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7425269977",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1168#issuecomment-7426231722",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1168#issuecomment-7426260949",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1168#issuecomment-7426361295"
+  ],
+  "limitations": [
+    "Scope: ACCESS-012 (#1083) adds permission-graph catalog revision permission-credentials-v1 (docs/contracts/sqlite-permission-graph-v1.md §6): the reference trust's ten definitions and three bindings unchanged, then credentials.remove.v1 and credentials.recovery-reset.v1, both ordinary over resource slots provider,connector, with no quantities and no helper target. The production change is credential_permission_graph_trust() (638e5677). The §6 'Slot values' fail-closed check of credential use (provider 01-07, connector 1-4096 bytes), E15, E17 and the credential-use half of E18 are owned by #730 (advisor ruling 1083.3) and are not claimed here. The combined revision is #1156. Synthetic fixtures only.",
+    "Stage chain. Contract: PR #1157 a02ec81a -> f1d140d7 -> 701076dd -> 2d9eb54e0f943b944aba4b435017f808c4ad0a84, merged as 507febc949113d17a3cb29269040699ccb80fa98 (issue comment 7404525673). Tests: PR #1160 on 507febc9, 1b2edac2 (seam) -> 504ab1f5 -> 8cdf51c1 -> 97581b0d -> 0c9e69ec -> 9b49cdbc -> cf571584 -> 8620ef6416b96adc0cd9ae850216ab790b1576be, merged as 599c11f07d5d43d8a79edfb224f423190bf6e2a4 (comment 7426007442). Implementation: PR #1168 on 599c11f0, 638e5677 (implementation) -> 3a5a44de (drop intentional-red) -> 6d6ebcdf (closure entry) -> b35d46dd2e6aed8a85d3a3dd6b49979c922c8291 (CI enrolment). The three contract paths and tests/qt/sqlite_permission_credentials_tests.cpp are byte-identical at their stage revisions and at b35d46dd. tests/qt/CMakeLists.txt changed one LABELS line in 3a5a44de (intentional-red dropped); the header and server/src/sqlite_permission_graph.cpp declaration and stub of the tests stage were replaced in 638e5677 and are bound in the implementation packet.",
+    "Packet binding (advisor rulings 1083.9 (a) and 1083.10). The tests packet stays bound at 8620ef6416b96adc0cd9ae850216ab790b1576be and lists the #1083 tests-PR test file except tests/qt/CMakeLists.txt; the implementation packet at b35d46dd lists tests/qt/CMakeLists.txt. The tests-stage content of tests/qt/CMakeLists.txt was reviewed at 8620ef64; implementation commit 3a5a44de0646ab68f74009e656bd29d0ec5a427d changed exactly one line in it (drops the intentional-red label; git diff --numstat 599c11f0 b35d46dd -- tests/ = '1 1 tests/qt/CMakeLists.txt'). All three implementation reviews (initial 1849bb12, Codex 01a24338, closing 52d99ce5) covered it, and check 2 of the initial review names it.",
+    "Two-dot diff 8620ef64..b35d46dd -- tests/ also shows tests/tooling/test_ubuntu_pins.py (+560). It is not a #1083 file and is in no #1083 packet: it arrived on main through #1126 (PR #1161; commits 1cb3e5ee518bd29e3a5e13248494b7726a45fdaf, 25b59aa011f82427c5ab450694364cf388518018) before the #1160 merge. git diff --numstat 8620ef64 599c11f0 -- tests/ = '560 0 tests/tooling/test_ubuntu_pins.py'; git diff --numstat 599c11f0 b35d46dd -- tests/ = '1 1 tests/qt/CMakeLists.txt'. d7db65e4efbf3fafe653096b8e7451ffc3fa36ff (#1161) is an ancestor of 599c11f07d5d43d8a79edfb224f423190bf6e2a4 (git merge-base --is-ancestor; advisor 1083.10).",
+    "Claude re-check receipts have no phase in the schema (one initial per stage; verification is Codex), so they are cited here and in evidence, not as packet reviews (precedent STORAGE-043). Contract: re-check r1 d4f9e20d-1c98-4066-93ca-77a3e668caa1 at 701076dd, changes requested (blockers C1083C-6, C1083C-7; C1083C-8 nit; comment 7403696739); re-check r2 e4b3c8f1-e4a6-4d57-a6f8-529fdec1fe36 at 2d9eb54e, approved (C1083C-9 nit, PR body only; comment 7403696998). The contract closing review 8ee6bc71 raised no new finding and restates C1083C-9 as harmless. Tests: r1 af5fd721-3092-4d60-95fe-38523d504ef2 at 8cdf51c1, changes requested (blocker T1083-4; comment 7408803782); r2 293478a5-86c7-4966-a6b5-5e80ef23dfa7 at 97581b0d, changes requested (blocker T1083-5; comment 7408804279); r3 86d6004c-9e31-4b3d-bf1d-0e9620a26520 at 0c9e69ec, approved (T1083-6 non-blocking; comment 7408804693); r4 ef159851-4f25-44f6-86a8-cbd80f06bb4f at 9b49cdbc, approved (T1083-7 non-blocking; comment 7408805054); r5 c522bfdb-cb4c-461c-99e0-014b3dbc9649 at cf5715845a733beb1a211a3b4862ff3b98ed7997, changes requested (blocker T1083-8; T1083-9 non-blocking; comment 7425088102); r6 7baa18d8-18fb-4725-a944-af1b77396757 at 8620ef64, approved (T1083-10, T1083-11 non-blocking; comment 7425088451). Fix rounds 3-6 ran under advisor rulings 1083.4-1083.6 and 1083.8 (owner decision U2: A, comment 7411830476).",
+    "Packet findings list the IDs first raised in that receipt. Codex 01a24305 (tests, 8620ef64) and Codex 01a24338 (implementation, b35d46dd) raised no new finding: 01a24305 closed V1083T-1, V1083T-2 and T1083-8 and dispositioned V1083T-3, V1083T-4, T1083-9 to T1083-11; 01a24338 resolved V1083T-3 (validation before any DML, including identical-byte writes) and V1083T-4 (whole-token revision equality, full-encoding same-revision comparison) and closed R1083I-1.",
+    "Intended red (ADR-0014 point 1), recorded on PR #1160. 9b49cdbc (comment 7408807395, after re-check r4): ctest exit code 8, 141 of 142 tests pass; sqlite-permission-credentials.suite fails 16 of 16 rows at the stub's PermissionGraphNotImplemented; initTestCase and cleanupTestCase pass; 0 skipped; log intended-red-9b49cdbc.log SHA-256 a018133aa78f5ae86b3300b7f9df1988a689146d3eb11042f40d41e28eea59a3. 8620ef64 (comment 7425088752, after re-check r6): 141 of 142 pass, the stage suite fails 18 of 18 rows at the stub, no skip, compile failure or abort; author log red-8620ef64.log SHA-256 0e3366b7d531f769f473e8edb24a0a22cacfaf0050de92fb0dc435dfd929671c; re-checker 7baa18d8 reproduced it. Round 5 (cf571584) was not credited.",
+    "Stated limit of the tests stage (rulings 1083.5 and 1083.8 (ii)): the single-position revision-alias sweep is not widened to every allowed byte value. The suite does not cover a gate that accepts, at one position, one or more specific substitute bytes outside the exercised bytes (C1083T-2, T1083-11), nor aliases that change several positions at once (T1083-9). The reason is runtime, not lines (T1083-10): the full sweep of 6,375 spellings would take about 9.0-9.4 minutes against the default 120 s CTest TIMEOUT (cmake/AcceptanceRegistration.cmake; the suite sets none), while the stage stays at 798 of 800 lines. The shipped gate compares whole revision strings with == and same-revision trusts by full encoding (V1083T-4, verified by Codex 01a24338 and closing 52d99ce5).",
+    "C1083T-1 (leaf granularity): leaf_forgeries() changes QuantityDefinition minimum and maximum at field granularity (numerator only); it has no presence-tag (nullopt endpoint) or denominator-only forgery. Ruling 1083.6 masks whole fields, and the shipped full-encoding same-revision gate covers the rest.",
+    "R1083I-1 (the new CI step has no --verbose or --output-on-failure) is closed: the step runs ctest --preset sqlite-reference-capture-debug, whose test preset sets output.outputOnFailure true (CMakePresets.json l.808-812), confirmed by Codex 01a24338 and closing 52d99ce5.",
+    "C1083I-1 (non-blocking, not fixed in this PR): contract §6 'Compatibility' (sqlite-permission-graph-v1.md l.282) cites sqlite_permission_graph.cpp:284-287 for the stored-channel validation in synchronization (source(true)). After 638e5677 the cited branch is at l.293-297. Behaviour is unaffected.",
+    "Proof level: implemented, reviewed at b35d46dd. Closure and suite evidence comes from hosted CI on the final head, not from the author's local Arch run: the author's impl-binary-closure-local.log has rc=1 because of the Arch host and is not closure evidence (closing 52d99ce5). CI run 47440394459 on b35d46dd was still in progress when this record was committed (read with gh run view before the commit: scaffold, core and schema-validation on ubuntu-22.04 and 24.04 success; qt and native in progress), so no hosted CI result is recorded here.",
+    "Stage lines on #1083: contract 2d9eb54e, packet digest 796513d246d45835f63566098dacca5a43526cfeb6a366b36a8226f0e5b93c2f (comment 7403693513); tests 9b49cdbc, bb388e46012eef66d97a06f2dde7fb28faad08072858f3aa97f518e8809393f9 (comment 7408800373); tests r5 cf571584, b17f577484a0b3a41acddc2c433c232ac14f2ea6521c309c9a033b3fbf5a01dc (7425087520); tests r6 8620ef64, af9e9e48bbe70f2c291530d8593ceed773ba568bf80e30baab4b9b65a7c869a6 (7425087788); tests Codex 8620ef64, 17bb50b57f164afa650779861228db437a302a852ca1b67395e34dd5ffb7a099 (7425147045); tests closing 8620ef64, 2e0c7127ba9b3abc6cc6c51c4bef56b0c788205b070936763f2bd97fab102f9c (7425269663); implementation initial, Codex and closing at b35d46dd, d0f750deeffbaf6ad0f9cc8e565359935a90d307e7ed9fd298fc9dded28b269f, e8fb10033174d4dab5325b8205b72b506b55a3dcb1754f67bf9557483104b284 and 7cc835d3df7197c72005dd22705e69afb873a94204c09b0f7d15fd7e3475a59c (7426231496, 7426260691, 7426360999). Digests are quoted from those lines and were not recomputed.",
+    "Reviewers are identified by the session ids stated in their relayed receipts. The implementation Codex verifier's receipt says its id was unavailable inside its export-only scope; 01a24338-c4ca-7050-a871-a844a5a6903d is from its session-log filename, as the relay states. Every receipt was relayed unchanged by the coordinator thread. Review times are omitted.",
+    "Authorship: this record is written by delegated Claude sessions for the coordinator thread mcp:launch:2fa6f2e2..., from the coordinator's briefs: the draft by 16f59bf4-2294-4f8a-b489-39b6806e3e90 and the 1083.9/1083.10 changes by 08583e79-8708-4ce1-9615-fc59a3cf2241 (each id read from its scratchpad path). git:Kernol12 in authors is the commit identity; the contract, tests and implementation were written by delegated Claude sessions whose ids no receipt or commit names, so they are not recorded. The task pointer docs/tasks/ACCESS-012.md is not yet in a reviewed packet: it is added by data commit D (advisor ruling 1083.9 (b)), and binding it needs a reviewed packet at a revision that contains it, recorded by a later record-only commit R (precedents STORAGE-043 02e48bdb -> e5f53e3d, API-043 f7160ed2 -> 518a6f48)."
+  ],
+  "verification": {
+    "intended_red_9b49cdbc": "observed_red",
+    "intended_red_8620ef64": "observed_red"
+  },
+  "review": null,
+  "workflow": {
+    "required_stages": [
+      "contract",
+      "tests",
+      "implementation"
+    ],
+    "stages": {
+      "contract": {
+        "revision": "2d9eb54e0f943b944aba4b435017f808c4ad0a84",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          "docs/contracts/credential-removal-repin-v26-corrections.md",
+          "docs/contracts/credential-removal-sql-v1.md",
+          "docs/contracts/sqlite-permission-graph-v1.md"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:534f2f9a-bbec-4eda-9f0d-3c659cc35786",
+            "revision": "f1d140d741f54d3c3e6eed468555219f7f96a878",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1157#issuecomment-7403696459",
+            "findings": [
+              "C1083C-1",
+              "C1083C-2",
+              "C1083C-3",
+              "C1083C-4",
+              "C1083C-5"
+            ],
+            "blocking_findings": [
+              "C1083C-1",
+              "C1083C-2"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23fc3-2709-7c81-a841-168e7e6d0ce7",
+            "revision": "2d9eb54e0f943b944aba4b435017f808c4ad0a84",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1157#issuecomment-7403697242",
+            "findings": [
+              "V1083C-1",
+              "V1083C-2",
+              "V1083C-3",
+              "V1083C-4",
+              "V1083C-5"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:8ee6bc71-7203-4d02-bbcd-defce4885280",
+            "revision": "2d9eb54e0f943b944aba4b435017f808c4ad0a84",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1157#issuecomment-7403697563",
+            "findings": [],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "tests": {
+        "revision": "8620ef6416b96adc0cd9ae850216ab790b1576be",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          "tests/qt/sqlite_permission_credentials_tests.cpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:58220921-86a5-44e9-ad13-c93c05eb2a80",
+            "revision": "504ab1f5c41d387b84eb0cff55d0a94e1e63d59b",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408803274",
+            "findings": [
+              "T1083-1",
+              "T1083-2",
+              "T1083-3"
+            ],
+            "blocking_findings": [
+              "T1083-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2409b-167c-7b03-a250-c35c2492182c",
+            "revision": "9b49cdbc21d8a43a099ba06e6b09bd7b519d7ccf",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7408847057",
+            "findings": [
+              "V1083T-1",
+              "V1083T-2",
+              "V1083T-3",
+              "V1083T-4"
+            ],
+            "blocking_findings": [
+              "V1083T-1",
+              "V1083T-2"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a24305-2102-7251-a4aa-2cdfc28f8b1a",
+            "revision": "8620ef6416b96adc0cd9ae850216ab790b1576be",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7425147313",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:3b64d0a9-00b8-47e3-a5a6-4030a374e71e",
+            "revision": "8620ef6416b96adc0cd9ae850216ab790b1576be",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1160#issuecomment-7425269977",
+            "findings": [
+              "C1083T-1",
+              "C1083T-2"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "revision": "b35d46dd2e6aed8a85d3a3dd6b49979c922c8291",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          ".github/workflows/ci.yml",
+          "server/include/subathon/server/sqlite_permission_graph.hpp",
+          "server/src/sqlite_permission_graph.cpp",
+          "tests/qt/CMakeLists.txt",
+          "tools/binary_closures/sqlite-reference-capture-debug.json"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:1849bb12-0cf4-4bf7-97ac-4b207ab6af36",
+            "revision": "b35d46dd2e6aed8a85d3a3dd6b49979c922c8291",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1168#issuecomment-7426231722",
+            "findings": [
+              "R1083I-1"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a24338-c4ca-7050-a871-a844a5a6903d",
+            "revision": "b35d46dd2e6aed8a85d3a3dd6b49979c922c8291",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1168#issuecomment-7426260949",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:52d99ce5-3a23-4b54-bb97-6100646fd8f3",
+            "revision": "b35d46dd2e6aed8a85d3a3dd6b49979c922c8291",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1168#issuecomment-7426361295",
+            "findings": [
+              "C1083I-1"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      }
+    }
+  }
+}
