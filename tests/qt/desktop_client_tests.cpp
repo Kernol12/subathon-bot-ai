@@ -52,13 +52,15 @@
 //                                                               live Connected/Verbunden and
 //                                                               Disconnected/Nicht verbunden
 //
-// Readings. Note §2 gives a bounded retry count and an injected clock but no values (synthetic).
+// Readings. Note §2 gives a bounded retry count and an injected clock but no values; the tests
+// pass synthetic policies.
 // 1. The "bounded retry count" belongs to the row "Offline, then Reconnecting with bounded
 //    retries": it covers automatic reconnects only. An explicit retry() is one request per user
 //    action, does not count toward it, and after exhaustion starts a fresh cycle (1154.3).
 // 2. A non-positive interval is refused: it would collapse bounded retries into a burst (1154.3).
 // 3. Fixed interval per attempt, no backoff; any backoff is a design-note change (1154.2).
-// Open, not tested: an explicit retry() while an automatic attempt is in flight.
+// 4. retry() from Offline cancels the pending automatic attempt, as connection_model.hpp states.
+// Open, deferred to #412: retry() while an automatic attempt is in flight (two POSTs at once).
 // clang-format on
 #include "desktop_client_fake_server.hpp"
 
@@ -395,6 +397,7 @@ class DesktopClientTests : public QObject {
                                                         ConnectionState::Connected}));
         clock.advance(ms(1000)); // retry() cancelled the pending automatic attempt
         QCOMPARE(server.calls.size(), 2);
+        QCOMPARE(model.state(), ConnectionState::Connected);
     }
 
     void modelAutoRetryAtInterval_data() { addPolicyRows(); }
