@@ -6,7 +6,11 @@ G8-a mechanism C+ (Q1): the launcher copies the admitted JSON into an owned 0700
 dir, makes the copy read-only, checks its sha256 and execs `caddy run --config <copy>.json
 --pingback 127.0.0.1:<port>`. Readiness is the gate's verdict on that pingback (AI
 l.331-333, 592.3), never the listener: the consumer (here the harness) holds it. Each
-negative row carries the class's admitted positive control in its own comparison."""
+negative row carries the class's admitted positive control in its own comparison.
+Conjunct table: build/evidence/593/tests/fix-r3/gate-table.md. Limit (593.4): every
+unprivileged change to the copy moves its ctime (fix-r3/ctime-probe.log), so the gate's
+pingback-time re-hash cannot be separated from its launch-time digest or from ctime without
+privilege; G8a-5 isolates the digest against the admitted template instead (V593T-1)."""
 import hashlib
 import json
 import os
@@ -28,6 +32,9 @@ RLIMITS = [getattr(resource, name) for name in dir(resource) if name.startswith(
 REVISION = '551f793700fe1550845c824470b623fd1aa03d36'  # ST l.158; 593.2 Q6
 CLOSED_ADMIN = {'disabled': True, 'config': {'persist': False}}  # SC "Verdict"
 DISCARD = {'writer': {'output': 'discard'}}  # ST l.285-287
+# Config-sourced Q5 facts (SC Q5 table; ST l.251-255), each removable from the template.
+FACTS = ('max_header_bytes', 'read_header_timeout', 'read_timeout', 'write_timeout', 'idle_timeout',
+         'max_conns_per_host', 'max_size', 'session_tickets', 'storage', 'logging')
 
 
 def limits(pid):
@@ -58,26 +65,45 @@ def state(path):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, digest
 
 
-def direct(edge, args, process_state):
+def direct(edge, args, process_state, sink=subprocess.DEVNULL):
     """Start Caddy itself with `args` and the stopped Caddy's exact environ, rlimits and cwd
-    (T593D-1), so argv is the only difference; the gate's verdict on it."""
+    (T593D-1), so argv, or a named rlimit or sink, is the only difference; the gate's verdict
+    on its pingback, or None when it never pinged (V593T-3: a refusal is False)."""
     environ, rlimits, cwd = process_state
 
     def apply_rlimits():
         for kind, value in rlimits.items():
             resource.setrlimit(kind, value)
     process = subprocess.Popen([os.environ['SUBATHON_SESSION010_CADDY'], *args], env=environ, cwd=cwd,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, preexec_fn=apply_rlimits)
+                               stdin=subprocess.DEVNULL, stdout=sink, stderr=sink,
+                               preexec_fn=apply_rlimits)
     try:
         connection = accept_ping(edge.pingback, process) if '--pingback' in args else None
-        result = connection is not None and verdict(process.pid, connection, edge.env)
+        result = None if connection is None else verdict(process.pid, connection, edge.env)
         if connection is not None:
             connection.close()
         return result
     finally:
         process.terminate()
         process.wait(timeout=10)
+
+
+def drop(node, key):
+    """Remove `key` from every object of a JSON tree; how many objects held it."""
+    if isinstance(node, dict):
+        held = node.pop(key, drop) is not drop
+        return held + sum(drop(value, key) for value in node.values())
+    return sum(drop(value, key) for value in node) if isinstance(node, list) else 0
+
+
+def places(config, value):
+    """Key paths (list indices and the server name left out) at which `value` occurs."""
+    found = set()
+    for path, node in walk(config):
+        keys = [key for key in path if isinstance(key, str)]
+        if node == value:
+            found.add(tuple(keys[:3] + keys[4:] if keys[:3] == ['apps', 'http', 'servers'] else keys))
+    return found
 
 
 def stopped(edge):
@@ -152,12 +178,21 @@ class Admitted(unittest.TestCase):
                          ('/dev/null', '/dev/null', ['/dev/null'], {'sink': DISCARD, 'logs': {'default': DISCARD}}, []))
 
     def test_q2_per_install_values_inside_copy(self):  # 593.2 Q2; SC "gate verifies" 5
-        config = loaded(self.edge)
-        strings = [value for _, value in walk(config) if isinstance(value, str)]
-        wanted = (HOST, f'{ADDRESS}:{self.edge.port}', f'{ADDRESS}:{self.edge.observer.port}',
-                  str(self.edge.work / 'leaf.crt.pem'), str(self.edge.work / 'leaf.key.pem'))
-        self.assertEqual((config is not None, [s for s in strings if '{env.' in s],
-                          [value for value in wanted if value not in strings]), (True, [], []))
+        path = self.edge.copy()
+        text = path.read_bytes() if path else b''
+        config = json.loads(text) if path else None
+        # Keys included (V593T-5): the raw bytes, then every decoded key and value.
+        strings = [s for p, value in walk(config) for s in (*p, value) if isinstance(s, str)]
+        leaks = ['raw'] * (b'{env.' in text) + [s for s in strings if '{env.' in s]
+        server, files = ('apps', 'http', 'servers'), ('apps', 'tls', 'certificates', 'load_files')
+        wanted = ((HOST, server + ('routes', 'match', 'host')),
+                  (f'{ADDRESS}:{self.edge.port}', server + ('listen',)),
+                  (f'{ADDRESS}:{self.edge.observer.port}', ('handle', 'upstreams', 'dial')),
+                  (str(self.edge.work / 'leaf.crt.pem'), files + ('certificate',)),
+                  (str(self.edge.work / 'leaf.key.pem'), files + ('key',)))
+        misplaced = [value for value, tail in wanted
+                     if not any(p[-len(tail):] == tail for p in places(config, value))]
+        self.assertEqual((config is not None, leaks, misplaced), (True, [], []))
 
     def test_q5_launcher_limits(self):  # ST l.255; SC Q5: fds and core dumps from the launcher
         found = limits(self.edge.caddy.pid)
@@ -187,6 +222,45 @@ class Admitted(unittest.TestCase):
         verdicts = {name: self.gated(omit=(name,))[1] for name in DECLARED}
         self.assertEqual((self.ready, verdicts), (True, {name: False for name in DECLARED}))
 
+    def test_q5_config_fact_removed_keeps_readiness_closed(self):  # V593T-2; ST l.251-255
+        directory = Path(self.scratch())
+        control = self.gated(config=Path(shutil.copy(CONFIG, directory / 'admitted.json')))[1]
+        verdicts = {}
+        for key in FACTS:  # one launch per fact, that key removed wherever the template has it
+            config = json.loads(CONFIG.read_text())
+            removed = drop(config, key)
+            verdicts[key] = (removed > 0, self.gated(config=variant(directory, key + '.json', config))[1])
+        self.assertEqual((self.ready, control, verdicts), (True, True, {key: (True, False) for key in FACTS}))
+
+    def test_q5_launcher_facts_decide(self):  # SC Q5 NOFILE, core and output, each alone
+        edge, ready = self.gated()
+        args, (environ, rlimits, cwd) = stopped(edge)
+        n = int(DECLARED['SUBATHON_EDGE_NOFILE'])
+        with open(edge.work / 'output', 'wb') as sink:
+            verdicts = {name: direct(edge, args[1:], (environ, {**rlimits, **change}, cwd),
+                                     sink if name == 'output' else subprocess.DEVNULL)
+                        for name, change in (('nofile', {resource.RLIMIT_NOFILE: (n - 1, n - 1)}),
+                                             ('core', {resource.RLIMIT_CORE: (1 << 20, 1 << 20)}),
+                                             ('output', {}))}
+        self.assertEqual((ready, verdicts), (True, {'nofile': False, 'core': False, 'output': False}))
+
+    def test_g8a5_admitted_digest_decides(self):  # V593T-1; SC "gate verifies" 4-5
+        # The launcher's own copy of a non-admitted variant: its inode, size, mtime and ctime
+        # are the real file's, unchanged across the verdict, so only the digest refuses it.
+        directory = Path(self.scratch())
+        control = self.gated(config=Path(shutil.copy(CONFIG, directory / 'admitted.json')))[1]
+        config = json.loads(CONFIG.read_text())
+        servers = config.get('apps', {}).get('http', {}).get('servers', {}).values()
+        changed = [s['automatic_https'].update(disable_redirects=True)  # moot: automation is off
+                   for s in servers if s.get('automatic_https', {}).get('disable') is True]
+        edge = Edge(config=variant(directory, 'variant.json', config), require_ready=False)
+        self.addCleanup(edge.close)
+        path = edge.copy()
+        before = state(path)[:5] if path else None
+        refused = edge.gate()
+        self.assertEqual((self.ready, control, len(changed) > 0, path is not None and state(path)[:5] == before,
+                          refused), (True, True, True, True, False))
+
     def test_g8a2_direct_start_with_variant(self):  # SC row G8a-2
         edge, ready = self.gated()
         args, process_state = stopped(edge)
@@ -200,7 +274,7 @@ class Admitted(unittest.TestCase):
 
     def test_g8a3a_copy_changed_after_check(self):  # SC row G8a-3a
         results = {}
-        for change in ('rewritten-and-restored', 'replaced'):
+        for change in ('rewritten-and-restored', 'replaced', 'dir-opened'):
             edge, before = self.gated()
             path, after = edge.copy(), None
             if path:
@@ -210,6 +284,8 @@ class Admitted(unittest.TestCase):
                     spare.write_bytes(data)
                     spare.chmod(0o400)
                     os.replace(spare, path)
+                elif change == 'dir-opened':  # the copy untouched; only the private dir's mode
+                    edge.private.chmod(0o750)
                 else:  # same inode, bytes and mtime; only ctime moves
                     path.chmod(0o600)
                     path.write_bytes(data)
@@ -217,7 +293,8 @@ class Admitted(unittest.TestCase):
                     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
                 after = edge.gate()
             results[change] = (before, after)
-        self.assertEqual(results, {'rewritten-and-restored': (True, False), 'replaced': (True, False)})
+        self.assertEqual(results, {'rewritten-and-restored': (True, False), 'replaced': (True, False),
+                                   'dir-opened': (True, False)})
 
     def test_g8a3b_reload_paths_in_config(self):  # SC row G8a-3b, (b) P1-P3, P5
         probe = Edge._free_port()
@@ -252,15 +329,24 @@ class Admitted(unittest.TestCase):
         edge, before = self.gated()
         path = edge.copy()
         identity = state(path) if path else None
-        for number in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGHUP):
+        numbers = (signal.SIGUSR1, signal.SIGUSR2, signal.SIGHUP)
+        for number in numbers:
             edge.caddy.send_signal(number)
+        # Positive sync (V593T-3): the kernel has delivered all three (none left in ShdPnd).
+        delivered, deadline = False, time.monotonic() + 5
+        while not delivered and time.monotonic() < deadline and edge.caddy.poll() is None:
+            shared = Path(f'/proc/{edge.caddy.pid}/status').read_text().split('ShdPnd:')[1].split()[0]
+            delivered = int(shared, 16) & sum(1 << (n - 1) for n in numbers) == 0
+            time.sleep(0.01)
+        # No later observable point: the handler only logs (SC P6) and output is discarded,
+        # so a bounded window remains for the handler goroutine after delivery.
         time.sleep(0.5)
         alive = edge.caddy.poll() is None
         status = edge.send(request(b'Authorization: ' + BEARER)).status if alive else None
         forwarded = [by_name(d.fields) for d in edge.observer.dispatches()]
-        self.assertEqual((before, alive, path is not None and state(path) == identity, status, forwarded,
-                          edge.gate()),
-                         (True, True, True, 200, [expected((b'Authorization', BEARER))], True))
+        self.assertEqual((before, delivered, alive, path is not None and state(path) == identity, status,
+                          forwarded, edge.gate()),
+                         (True, True, True, True, 200, [expected((b'Authorization', BEARER))], True))
 
     def test_g8a4_unknown_pingback(self):  # SC row G8a-4
         pid, env = self.edge.caddy.pid, self.edge.env
@@ -269,7 +355,9 @@ class Admitted(unittest.TestCase):
             refused = verdict(pid, foreign, env)
             if foreign is not None:
                 foreign.close()
-        self.assertEqual((self.ready, refused, verdict(pid, None, env)), (True, False, False))
+        # The foreign connection reached the harness (V593T-3) before its verdict.
+        self.assertEqual((self.ready, foreign is not None, refused, verdict(pid, None, env)),
+                         (True, True, False, False))
 
 
 class Artifact(unittest.TestCase):

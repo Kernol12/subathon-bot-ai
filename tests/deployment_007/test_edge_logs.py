@@ -100,7 +100,9 @@ class ScannerControl(unittest.TestCase):
         self.addCleanup(edge.close)
         c = canaries(b'scan')
         edge.send(canary_request(c))
-        time.sleep(0.5)
+        deadline = time.monotonic() + 5  # poll for the positive condition (V593T-3)
+        while (b'path', 'raw') not in hits(edge, c) and time.monotonic() < deadline:
+            time.sleep(0.05)
         self.assertIn((b'path', 'raw'), hits(edge, c))
 
 

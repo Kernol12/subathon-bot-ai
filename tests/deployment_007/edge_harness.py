@@ -462,10 +462,7 @@ def tcp_sockets(pid, state):
     base = Path('/proc') / str(pid)
     inodes = set()
     for fd in (base / 'fd').iterdir():
-        try:
-            target = os.readlink(fd)
-        except OSError:
-            continue
+        target = os.readlink(fd)  # an unreadable fd raises (V593T-3); nothing is dropped
         if target.startswith('socket:['):
             inodes.add(target[8:-1])
     found = []
