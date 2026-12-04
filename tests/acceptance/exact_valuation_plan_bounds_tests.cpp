@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// RATES-009 T1b (#553): exact-containing capture/revise bounds and mixed history.
+// Sources: exact-valuation-storage-v1 (SC) §2 l.145-169, §4 l.219-224 (logical B), §7
+// l.495, §8 l.668; rate-snapshots-api-v1 l.304-312 (metric table); advisor 553.5.
+// Every expected number is derived in build/evidence/553/t1b/README.md.
+#include <cstddef>
+#include <cstdint>
+#include <gtest/gtest.h>
+#include <initializer_list>
+#include <optional>
+#include <source_location>
+#include <string>
+#include <subathon/core/application_plan.hpp>
+#include <subathon/core/exact_valuation.hpp>
+#include <type_traits>
+#include <typeinfo>
+#include <utility>
+#include <vector>
+
+namespace {
+using namespace subathon::core;
+
+// ---- Signatures (SC l.162-163: unchanged; this suite adds no API) ------------
+static_assert(std::is_same_v<decltype(&capture_application_plan),
+                             ApplicationPlan (*)(std::string, const PlanCapture &,
+                                                 RulePlanSource &, ModifierPlanSource &)>);
+static_assert(std::is_same_v<decltype(&revise_application_plan),
+                             ApplicationPlan (*)(const ApplicationPlan &, std::uint64_t,
+                                                 const PlanCapture &, const PlanOverrideDecision &,
+                                                 RulePlanSource &, ModifierPlanSource &)>);
+static_assert(std::is_same_v<decltype(PlanValuation::exact), std::optional<ExactRetainedValuation>>);
+
+// ---- Counting sources ---------------------------------------------------------
+struct Rules final : RulePlanSource {
+    std::vector<RuleSelection> out;
+    int calls{0};
+    std::vector<RuleSelection> capture(const PlanEvent &) override {
+        ++calls;
+        return out;
+    }
+};
+struct Modifiers final : ModifierPlanSource {
+    std::vector<ModifierSelection> out;
+    int calls{0};
+    std::vector<ModifierSelection> capture(const PlanEvent &) override {
+        ++calls;
+        return out;
+    }
+};
+RuleSelection rule(std::string explanation = "x") { return {"r", "v", true, std::move(explanation)}; }
+ModifierSelection modifier() { return {"d", "i", "t", "g", "o", "p", "2"}; }
+std::vector<RuleSelection> rules(std::size_t n) { return std::vector<RuleSelection>(n, rule()); }
+std::vector<ModifierSelection> modifiers(std::size_t n) {
+    return std::vector<ModifierSelection>(n, modifier());
+}
+
+// ---- Inputs (README "base capture" table; W = the three unlisted scalars) ----
+// Event: e/e refs, receipt 1, identity p/a/n/i, facts t + schema 1 + money 1 U,
+// arrival 0/connection/g/m, contribution 1. B = 35 + |connection| + W1.
+PlanEvent event(std::string connection = "c") {
+    return {"e",
+            std::nullopt,
+            "e",
+            ReceiptId{1},
+            {{"p", "a"}, "n", "i"},
+            {"t", 1, std::nullopt, std::nullopt, std::nullopt, ReceiptMoney{"1", "U"}, std::nullopt,
+             std::nullopt},
+            {0, std::move(connection), "g", "m"},
+            ContributionId{1}};
+}
+// Monetary captured projection: money 1 U, resolution r, missing_rate false.
+// Policy refs empty, no review decisions. B = 11 + W2 + W3.
+ContributionState contribution() {
+    ContributionState state;
+    state.conditions.valuation = {true, ReceiptMoney{"1", "U"}, std::string("r"), false};
+    return state;
+}
+// Identity exact value (SC l.655-657 shape): B = r1 + money 2 + U1 + N1 + D1 + tag1 = 7.
+ExactRetainedValuation identity_exact() {
+    return make_exact_retained_valuation({"r", {"1", "U"}, "U", "1", "1", IdentityValuationBasis{}});
+}
+HistoricalValuation legacy_value() {
+    return {"r", {"1", "U"}, "U", "1", std::nullopt, "s",
+            std::nullopt, std::nullopt, std::nullopt, std::nullopt};
+}
+RequestedEffect request() {
+    return {"a", "v", "r", "t", RequestedUnit::milliseconds, true, Exact(0), 0, "x", "b"};
+}
+// The factory is called only for exact shapes, so legacy controls never reach the stub.
+PlanCapture capture(bool exact, std::size_t requests = 0, std::string connection = "c") {
+    PlanCapture value;
+    value.event = event(std::move(connection));
+    value.contribution_state = contribution();
+    if (exact)
+        value.valuation = {PlanValuationState::resolved, std::nullopt, identity_exact()};
+    else
+        value.valuation = {PlanValuationState::resolved, legacy_value(), std::nullopt};
+    value.requested_effects.assign(requests, request());
+    return value;
+}
+PlanOverrideDecision decision(std::string reason = "x") {
+    return {OverrideAuthority::authorized, "a", std::move(reason), "d"};
+}
+// Revision 1 carries `first`; revisions 2..count are parented, audited `later` captures.
+ApplicationPlan history(std::size_t count, const PlanCapture &first, const PlanCapture &later) {
+    ApplicationPlan plan{"p", {{1, std::nullopt, first, {}, {}, std::nullopt}}};
+    for (std::uint64_t n = 2; n <= count; ++n)
+        plan.revisions.push_back({n, n - 1, later, {}, {}, decision()});
+    return plan;
+}
+std::size_t elements(const ApplicationPlan &plan) {
+    std::size_t total = 0;
+    for (const auto &revision : plan.revisions)
+        total += revision.rules.size() + revision.modifiers.size() +
+                 revision.captured.requested_effects.size();
+    return total;
+}
+
+// One limit+1 row: exact type ExactValuationFailure, code resource_limit (553.5 point 2).
+// `before_sources` rows also require that neither source was consulted (553.5 point 3).
+template <typename Call>
+void refuses(Call call, const Rules &r, const Modifiers &m, bool before_sources,
+             std::source_location where = std::source_location::current()) {
+    SCOPED_TRACE(testing::Message() << "line " << where.line());
+    EXPECT_THROW(
+        {
+            try {
+                static_cast<void>(call());
+            } catch (const ExactValuationFailure &failure) {
+                EXPECT_EQ(typeid(failure), typeid(ExactValuationFailure));
+                EXPECT_EQ(failure.code(), ExactValuationError::resource_limit);
+                throw;
+            }
+        },
+        ExactValuationFailure);
+    if (before_sources) {
+        EXPECT_EQ(r.calls, 0);
+        EXPECT_EQ(m.calls, 0);
+    }
+}
+
+// ---- 1024 revisions (SC l.166) --------------------------------------------------
+// Exact only in revision 1 and legacy replacement: the result is exact-containing
+// through its history alone. 1025 revisions stay far below 4096 elements and 1 MiB.
+TEST(ExactPlanBounds, RevisionsAtLimitAreAccepted) {
+    Rules r;
+    Modifiers m;
+    const auto original = history(1023, capture(true), capture(false));
+    const auto plan = revise_application_plan(original, 1023, capture(false), decision(), r, m);
+    ASSERT_EQ(plan.revisions.size(), 1024U);
+    EXPECT_EQ(plan.revisions.back().revision, 1024U);
+    EXPECT_EQ(plan.revisions.back().parent_revision, std::optional<std::uint64_t>{1023});
+    EXPECT_EQ(r.calls, 1);
+    EXPECT_EQ(m.calls, 1);
+}
+TEST(ExactPlanBounds, RevisionsOverLimitRefusedBeforeSources) {
+    Rules r;
+    Modifiers m;
+    const auto original = history(1024, capture(true), capture(false));
+    refuses([&] { return revise_application_plan(original, 1024, capture(false), decision(), r, m); },
+            r, m, true);
+}
+
+// ---- 4096 total rule/modifier/request elements (SC l.166) ------------------------
+TEST(ExactPlanBounds, CaptureElementsAtLimitAreAccepted) {
+    Rules r;
+    Modifiers m;
+    r.out = rules(1);
+    m.out = modifiers(1);
+    const auto plan = capture_application_plan("p", capture(true, 4094), r, m);
+    ASSERT_EQ(plan.revisions.size(), 1U);
+    EXPECT_EQ(elements(plan), 4096U);
+}
+TEST(ExactPlanBounds, CaptureRequestsOverLimitRefusedBeforeSources) {
+    Rules r;
+    Modifiers m;
+    const auto input = capture(true, 4097);
+    refuses([&] { return capture_application_plan("p", input, r, m); }, r, m, true);
+}
+// Source output is part of the returned plan: 4094 requests + 3 selections = 4097.
+TEST(ExactPlanBounds, CaptureSourceSelectionsOverLimitRefused) {
+    for (const auto &[rule_count, modifier_count] : {std::pair{2U, 1U}, std::pair{1U, 2U}}) {
+        SCOPED_TRACE(testing::Message() << rule_count << " rules, " << modifier_count << " modifiers");
+        Rules r;
+        Modifiers m;
+        r.out = rules(rule_count);
+        m.out = modifiers(modifier_count);
+        const auto input = capture(true, 4094);
+        refuses([&] { return capture_application_plan("p", input, r, m); }, r, m, false);
+    }
+}
+// Legacy history and exact replacement: the bound counts all revisions (2048 + 2048).
+TEST(ExactPlanBounds, ReviseElementsAtLimitAreAccepted) {
+    Rules r;
+    Modifiers m;
+    const auto original = history(1, capture(false, 2048), capture(false));
+    const auto plan = revise_application_plan(original, 1, capture(true, 2048), decision(), r, m);
+    ASSERT_EQ(plan.revisions.size(), 2U);
+    EXPECT_EQ(elements(plan), 4096U);
+}
+TEST(ExactPlanBounds, ReviseElementsOverLimitRefusedBeforeSources) {
+    Rules r;
+    Modifiers m;
+    const auto original = history(1, capture(false, 2048), capture(false));
+    const auto replacement = capture(true, 2049);
+    refuses([&] { return revise_application_plan(original, 1, replacement, decision(), r, m); }, r,
+            m, true);
+}
+
+// ---- Whole returned plan <= 1 MiB logical bytes (SC l.167, §4 metric) -------------
+// The metric does not price bool or uint32 (W1..W3); each is read as 0..8 bytes. At-limit
+// rows fit at the widest reading (W = 24 per capture), over rows exceed at W = 0.
+constexpr std::size_t mib = 1048576;
+constexpr std::size_t capture_at = 1048489;  // 63 + 24 + |C| = mib
+constexpr std::size_t capture_over = 1048514; // 63 + 0 + |C| = mib + 1
+constexpr std::size_t revise_at = 1048390;   // 138 + 48 + |R| = mib
+constexpr std::size_t revise_over = 1048439; // 138 + 0 + |R| = mib + 1
+constexpr std::size_t rule_over = 1048511;   // 66 + 0 + |E| = mib + 1
+
+TEST(ExactPlanBounds, CaptureBytesAtLimitAreAccepted) {
+    Rules r;
+    Modifiers m;
+    const auto plan =
+        capture_application_plan("p", capture(true, 0, std::string(capture_at, 'c')), r, m);
+    ASSERT_EQ(plan.revisions.size(), 1U);
+    EXPECT_EQ(plan.revisions[0].captured.event.arrival.connection_ref.size(), capture_at);
+}
+TEST(ExactPlanBounds, CaptureBytesOverLimitRefusedBeforeSources) {
+    Rules r;
+    Modifiers m;
+    const auto input = capture(true, 0, std::string(capture_over, 'c'));
+    refuses([&] { return capture_application_plan("p", input, r, m); }, r, m, true);
+}
+// The overage comes only from a source's selection, so the sources must have run.
+TEST(ExactPlanBounds, CaptureSourceBytesOverLimitRefused) {
+    Rules r;
+    Modifiers m;
+    r.out = {rule(std::string(rule_over, 'x'))};
+    const auto input = capture(true);
+    refuses([&] { return capture_application_plan("p", input, r, m); }, r, m, false);
+}
+TEST(ExactPlanBounds, ReviseBytesAtLimitAreAccepted) {
+    Rules r;
+    Modifiers m;
+    const auto original = history(1, capture(true), capture(true));
+    const auto plan = revise_application_plan(original, 1, capture(true),
+                                              decision(std::string(revise_at, 'x')), r, m);
+    ASSERT_EQ(plan.revisions.size(), 2U);
+    ASSERT_TRUE(plan.revisions[1].override_decision.has_value());
+    EXPECT_EQ(plan.revisions[1].override_decision->reason.size(), revise_at);
+}
+TEST(ExactPlanBounds, ReviseBytesOverLimitRefusedBeforeSources) {
+    Rules r;
+    Modifiers m;
+    const auto original = history(1, capture(true), capture(true));
+    const auto replacement = capture(true);
+    const auto audit = decision(std::string(revise_over, 'x'));
+    refuses([&] { return revise_application_plan(original, 1, replacement, audit, r, m); }, r, m,
+            true);
+}
+
+// ---- Legacy-only calls are not newly limited (SC l.168-169) -----------------------
+// Expected pass on the stub: the same over-limit shapes with every valuation legacy.
+TEST(ExactPlanBounds, LegacyOnlyShapesOverEveryBoundAreAccepted) {
+    Rules r;
+    Modifiers m;
+    const auto legacy = capture(false);
+    EXPECT_EQ(revise_application_plan(history(1024, legacy, legacy), 1024, legacy, decision(), r, m)
+                  .revisions.size(),
+              1025U);
+    EXPECT_EQ(elements(capture_application_plan("p", capture(false, 4097), r, m)), 4097U);
+    EXPECT_EQ(elements(revise_application_plan(history(1, capture(false, 2048), legacy), 1,
+                                               capture(false, 2049), decision(), r, m)),
+              4097U);
+    EXPECT_NO_THROW(static_cast<void>(
+        capture_application_plan("p", capture(false, 0, std::string(capture_over, 'c')), r, m)));
+    EXPECT_NO_THROW(static_cast<void>(revise_application_plan(
+        history(1, legacy, legacy), 1, legacy, decision(std::string(revise_over, 'x')), r, m)));
+    Rules big;
+    big.out = {rule(std::string(rule_over, 'x'))};
+    EXPECT_NO_THROW(static_cast<void>(capture_application_plan("p", legacy, big, m)));
+    Rules selections;
+    selections.out = rules(2);
+    m.out = modifiers(1);
+    EXPECT_EQ(elements(capture_application_plan("p", capture(false, 4094), selections, m)), 4097U);
+}
+// Expected pass on the stub: default absence keeps legacy aggregates (SC l.146-147).
+TEST(ExactPlanBounds, ExactAlternativeIsAbsentByDefault) {
+    EXPECT_FALSE(PlanValuation{}.exact.has_value());
+    const PlanValuation legacy{PlanValuationState::resolved, legacy_value()};
+    EXPECT_FALSE(legacy.exact.has_value());
+    EXPECT_EQ(legacy.historical, std::optional<HistoricalValuation>{legacy_value()});
+}
+
+// ---- Mixed legacy and exact history (SC §8 l.668) -------------------------------
+// Expected plans are literal aggregates; operator== compares every revision field.
+TEST(ExactPlanHistory, CaptureRetainsExactValuationAndSourceSelections) {
+    Rules r;
+    Modifiers m;
+    r.out = rules(1);
+    m.out = modifiers(1);
+    const auto input = capture(true, 1);
+    const auto plan = capture_application_plan("p", input, r, m);
+    const ApplicationPlan expected{"p", {{1, std::nullopt, input, rules(1), modifiers(1), std::nullopt}}};
+    EXPECT_EQ(plan, expected);
+    ASSERT_EQ(plan.revisions.size(), 1U);
+    ASSERT_TRUE(plan.revisions[0].captured.valuation.exact.has_value());
+    EXPECT_FALSE(plan.revisions[0].captured.valuation.historical.has_value());
+    EXPECT_EQ(plan.revisions[0].captured.valuation.exact->data().effective_numerator, "1");
+}
+// EV12 shape: legacy 1 -> exact 2 -> legacy 3; earlier revisions stay literal.
+TEST(ExactPlanHistory, LegacyExactLegacyRevisionsKeepEveryRevision) {
+    Rules r;
+    Modifiers m;
+    const auto legacy = capture(false);
+    const auto exact = capture(true);
+    const auto first = capture_application_plan("p", legacy, r, m);
+    const auto second = revise_application_plan(first, 1, exact, decision("e"), r, m);
+    const auto third = revise_application_plan(second, 2, legacy, decision("l"), r, m);
+    const ApplicationPlan expected{"p",
+                                   {{1, std::nullopt, legacy, {}, {}, std::nullopt},
+                                    {2, 1, exact, {}, {}, decision("e")},
+                                    {3, 2, legacy, {}, {}, decision("l")}}};
+    EXPECT_EQ(second.revisions.size(), 2U);
+    EXPECT_EQ(third, expected);
+    EXPECT_EQ(third.revisions[0].captured.valuation.historical,
+              std::optional<HistoricalValuation>{legacy_value()});
+    EXPECT_EQ(r.calls, 3);
+    EXPECT_EQ(m.calls, 3);
+}
+TEST(ExactPlanHistory, ExactCaptureRevisedToLegacyKeepsExactRevision) {
+    Rules r;
+    Modifiers m;
+    const auto exact = capture(true);
+    const auto legacy = capture(false);
+    const auto plan = revise_application_plan(capture_application_plan("p", exact, r, m), 1, legacy,
+                                              decision(), r, m);
+    const ApplicationPlan expected{"p",
+                                   {{1, std::nullopt, exact, {}, {}, std::nullopt},
+                                    {2, 1, legacy, {}, {}, decision()}}};
+    EXPECT_EQ(plan, expected);
+    ASSERT_EQ(plan.revisions.size(), 2U);
+    EXPECT_TRUE(plan.revisions[0].captured.valuation.exact.has_value());
+    EXPECT_FALSE(plan.revisions[1].captured.valuation.exact.has_value());
+}
+} // namespace

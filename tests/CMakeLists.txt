@@ -526,6 +526,12 @@ if(SUBATHON_BUILD_RATES_009_STAGE1)
     subathon_target_options(core_rates_009_stage1)
     subathon_discover_gtests(core_rates_009_stage1
         LABELS "rates-009;acceptance;core;intentional-red" TIMEOUT 60)
+    # T1b: exact-containing capture/revise bounds and mixed history (advisor 553.5).
+    add_executable(core_rates_009_stage1b acceptance/exact_valuation_plan_bounds_tests.cpp)
+    target_link_libraries(core_rates_009_stage1b PRIVATE subathon_application_plan GTest::gtest_main)
+    subathon_target_options(core_rates_009_stage1b)
+    subathon_discover_gtests(core_rates_009_stage1b
+        LABELS "rates-009;acceptance;core;intentional-red" TIMEOUT 60)
 endif()
 
 if(SUBATHON_BUILD_RULE_SELECTION_TESTS)
