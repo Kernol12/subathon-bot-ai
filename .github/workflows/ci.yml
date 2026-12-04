@@ -1243,54 +1243,11 @@ jobs:
           persist-credentials: false
       - name: Prepare authenticated Ubuntu package acquisition
         run: python3 tools/prepare_ubuntu_apt.py
-      - name: Download and verify exact Ubuntu SDK inputs before installation
-        run: |
-          python3 - <<'PYTHON'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          import tempfile
-          manifest = json.loads(Path("tools/native_websocket_ubuntu.json").read_text())
-          if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != "amd64":
-              raise SystemExit("The admitted baseline packages require Ubuntu amd64")
-          expected = {p["name"]: p for p in manifest["packages"]}
-          directory = Path(tempfile.mkdtemp(prefix="native-ws-packages-", dir=os.environ["RUNNER_TEMP"]))
-          subprocess.run(["apt-get", "download", *[f'{p["name"]}={p["version"]}' for p in expected.values()]],
-                         cwd=directory, check=True)
-          archives = []
-          seen = set()
-          for path in sorted(directory.glob("*.deb")):
-              fields = subprocess.check_output(["dpkg-deb", "--show", "--showformat=${Package}\n${Version}\n${Architecture}",
-                                                str(path)], text=True).splitlines()
-              if len(fields) != 3 or fields[0] not in expected or fields[0] in seen:
-                  raise SystemExit("Unexpected or duplicate SDK package")
-              item = expected[fields[0]]
-              if fields[1:] != [item["version"], item["architecture"]]:
-                  raise SystemExit("Unexpected SDK package version/architecture")
-              data = path.read_bytes()
-              if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
-                  raise SystemExit("SDK archive hash/size mismatch")
-              seen.add(fields[0])
-              archives.append(str(path))
-              print(fields, item["sha256"])
-          if seen != set(expected):
-              raise SystemExit("The complete pinned SDK package set was not downloaded")
-          # Direct installation cannot resolve/download any unreviewed extra archive.
-          # A missing host dependency is a setup failure; never force or repair it here.
-          subprocess.run(["sudo", "dpkg", "--install", *archives], check=True)
-          for item in expected.values():
-              installed = subprocess.check_output(
-                  ["dpkg-query", "--show", "--showformat=${Status}\n${Version}\n${Architecture}",
-                   item["name"]], text=True).splitlines()
-              if installed != ["install ok installed", item["version"], item["architecture"]]:
-                  raise SystemExit("Installed SDK package state/version/architecture mismatch")
-              notice = Path(item["copyright_path"])
-              if hashlib.sha256(notice.read_bytes()).hexdigest() != item["copyright_sha256"]:
-                  raise SystemExit("Installed package copyright differs from admitted bytes")
-              print(item["copyright_path"], item["copyright_sha256"])
-          PYTHON
+      - name: Acquire the exact Ubuntu SDK inputs from the fixed snapshot
+        # One private signed apt update and one download, no retry (ci-setup-gates-v1 §7).
+        run: python3 tools/ubuntu_pins.py acquire
+      - name: Verify exact Ubuntu SDK inputs before installation, then install them
+        run: python3 tools/ubuntu_pins.py admit
       - name: Record the selected host toolchain and runtime package identities
         run: |
           uname -srmo
