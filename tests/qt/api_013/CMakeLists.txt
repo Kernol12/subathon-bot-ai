@@ -148,6 +148,39 @@ foreach(api_013_order IN ITEMS wxy xyw ywx)
         list(APPEND api_013_resources_cases "C22_floor_read_order:${api_013_reads}_${api_013_order}")
     endforeach()
 endforeach()
+# C23 rows (V600I-6, 600.34), as C23_floor_interleave_data names them. Each pair item is
+# F_I_others: N is F, I or one of the others; t takes every value of the height.
+set(api_013_t_lo 39 40 45 50 51)
+set(api_013_t_eq 49 50 51)
+set(api_013_t_hi 49 50 99 100 101)
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_pair IN ITEMS w_x_qt_io_y w_qt_io_x w_io_qt_x qt_x_io_w qt_io_w io_x_qt_w
+            io_qt_w)
+        string(REPLACE "_" ";" api_013_next "${api_013_pair}")
+        list(GET api_013_next 0 api_013_f)
+        list(GET api_013_next 1 api_013_i)
+        foreach(api_013_height IN ITEMS lo eq hi)
+            foreach(api_013_n IN LISTS api_013_next)
+                foreach(api_013_t IN LISTS api_013_t_${api_013_height})
+                    list(APPEND api_013_resources_cases
+                         "C23_floor_interleave:${api_013_f}_${api_013_i}_${api_013_n}_${api_013_height}_t${api_013_t}_${api_013_order}")
+                endforeach()
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
+# C24 rows (600.34 sweep), as C24_floor_events_data names them.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_reader IN ITEMS qt io w)
+        foreach(api_013_event IN ITEMS wobtain xobtain qtobtain ioobtain take xreturn work_end
+                stray copy)
+            foreach(api_013_kind IN ITEMS drop kept)
+                list(APPEND api_013_resources_cases
+                     "C24_floor_events:${api_013_reader}_${api_013_event}_${api_013_kind}_${api_013_order}")
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
 foreach(api_013_case IN LISTS api_013_resources_cases)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES

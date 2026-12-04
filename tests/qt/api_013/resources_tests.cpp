@@ -87,6 +87,48 @@ void stage_passes(AuthRig &r, auth::AuthRequestHandle &q, const char *where) {
 // The four readers of C15-C16: the Qt owner, the peer's IO owner, worker W (obtained fa from
 // its borrow A) and worker X (obtained fc from its own borrow C).
 enum Reader { qt_reader, io_reader, w_reader, x_reader };
+// C23-C24 (600.34): Q's job is lent to workers W, X and Y, one borrow each, and each obtains
+// one facade from it on its own Lane in the row's obtaining order (0 wxy, 1 xyw, 2 ywx, as in
+// C22). Readers: 0 Qt owner, 1 IO owner (both read W's facade), 2 W, 3 X, 4 Y. With
+// foreign_override the Qt owner samples `now` and every other thread `foreign_now`.
+struct FloorRig {
+    AuthRig r;
+    host::PeerLease p = (r.start_auth(), r.peer());
+    auth::AuthRequestHandle q = r.admit(p, false);
+    std::optional<auth::AuthJob> b[3];
+    std::optional<auth::AuthElapsed> f[3];
+    Lane lanes[3]; // W, X, Y
+    explicit FloorRig(int order) {
+        for (auto &j : b)
+            j.emplace(ok(q.job(), "One borrow per worker"));
+        for (int i = 0; i < 3; ++i) { // the order starts at worker `order`
+            const int k = (order + i) % 3;
+            lanes[k].run([this, k] { obtain(*b[k], f[k]); });
+            require(f[k].has_value(), "The worker obtains its facade");
+        }
+        r.elapsed->foreign_override = true;
+    }
+    // Both samples become 1000 ms + ns.
+    void at(std::uint64_t ns) { r.elapsed->now = r.elapsed->foreign_now = 1000 * ms + ns; }
+    auth::AuthResult<std::uint64_t> read(int who) {
+        if (who < 2)
+            return who == 0 ? f[0]->read() : r.transport->on_io([&] { return f[0]->read(); });
+        auth::AuthResult<std::uint64_t> out{AuthFailure::unavailable};
+        lanes[who - 2].run([&] { out = f[who - 2]->read(); });
+        return out;
+    }
+    // A reader reads 1000 ms + ns: allowed with that value, or refused with Q ended (C:437-438).
+    void allowed(int who, std::uint64_t ns, const char *where) {
+        require(ok(read(who), where) == 1000 * ms + ns, where);
+    }
+    void refused_ends_q(int who, const char *where) {
+        refused(read(who), AuthFailure::elapsed_unavailable, where);
+        r.wait([&] { return q.status().state == auth::RequestState::ended; },
+               "A same-reader regression ends Q");
+        require(q.status().cause == AuthFailure::elapsed_unavailable,
+                "Q ends with elapsed_unavailable");
+    }
+};
 } // namespace
 
 class Api013ResourcesTests final : public QObject {
@@ -1587,6 +1629,152 @@ class Api013ResourcesTests final : public QObject {
                    "A same-reader regression ends Q");
             require(q.status().cause == AuthFailure::elapsed_unavailable,
                     "Q ends with elapsed_unavailable");
+        });
+    }
+    // V600I-6 and the floor sweep (600.34; C:427-428 "per-reader-owner nonregression without
+    // falsely ordering concurrent cross-thread reads"; 600.26 and 600.27 F7: one floor per job ×
+    // reader-owner thread; C:437-438: a refused regression ends Q). FloorRig readers and
+    // orders. A first reader F reads 1000 ms+50, its floor; a different reader I reads lower
+    // (lo, +40), equal (eq, +50) or higher (hi, +100); then a reader N reads +t, where N is F
+    // again, I again or a third reader, and t takes every place relative to +50 and I's value.
+    // Expected from the floors alone: N's read is allowed with its value iff N has not read
+    // before or t is at least N's own earlier value; otherwise it is refused and Q ends.
+    // Tags: <F>_<I>_<N>_<lo|eq|hi>_t<t>_<order>, e.g. w_io_w_hi_t49_wxy (W +50, IO +100, W +49).
+    void C23_floor_interleave_data() {
+        QTest::addColumn<int>("first");
+        QTest::addColumn<int>("second");
+        QTest::addColumn<int>("third");
+        QTest::addColumn<int>("height");
+        QTest::addColumn<int>("value");
+        QTest::addColumn<int>("order");
+        const char *readers[] = {"qt", "io", "w", "x", "y"};
+        const char *heights[] = {"lo", "eq", "hi"};
+        const char *orders[] = {"wxy", "xyw", "ywx"};
+        // Every ordered pair of reader classes (F, I) as in C22's dn rows, with every reader of
+        // a third class, or a third worker, as the other N.
+        const std::tuple<int, int, std::vector<int>> pairs[] = {
+            {2, 3, {0, 1, 4}}, {2, 0, {1, 3}}, {2, 1, {0, 3}}, {0, 3, {1, 2}},
+            {0, 1, {2}},       {1, 3, {0, 2}}, {1, 0, {2}}};
+        const std::vector<int> values[] = {
+            {39, 40, 45, 50, 51}, {49, 50, 51}, {49, 50, 99, 100, 101}};
+        for (int o = 0; o < 3; ++o)
+            for (const auto &[a, b, others] : pairs)
+                for (int h = 0; h < 3; ++h) {
+                    auto next = std::vector<int>{a, b};
+                    next.insert(next.end(), others.begin(), others.end());
+                    for (const int n : next)
+                        for (const int t : values[h]) {
+                            const auto tag = std::string(readers[a]) + "_" + readers[b] + "_" +
+                                             readers[n] + "_" + heights[h] + "_t" +
+                                             std::to_string(t) + "_" + orders[o];
+                            QTest::newRow(tag.c_str()) << a << b << n << h << t << o;
+                        }
+                }
+    }
+    void C23_floor_interleave() {
+        QFETCH(int, first);
+        QFETCH(int, second);
+        QFETCH(int, third);
+        QFETCH(int, height);
+        QFETCH(int, value);
+        QFETCH(int, order);
+        scenario([first, second, third, height, value, order] {
+            FloorRig g(order);
+            const std::uint64_t i = height == 0 ? 40 : height == 1 ? 50 : 100;
+            g.at(50);
+            g.allowed(first, 50, "F reads its floor");
+            g.at(i);
+            g.allowed(second, i, "A different reader I reads (no order across readers)");
+            g.at(value);
+            using Floor = std::optional<std::uint64_t>;
+            const Floor own = third == first ? Floor{50} : third == second ? Floor{i} : Floor{};
+            if (!own || std::uint64_t(value) >= *own) {
+                g.allowed(third, value, "N reads at or above its own floor, or has none");
+                return require(q_live(g.q), "Nothing revoked; Q stays live");
+            }
+            g.refused_ends_q(third, "N reads below its own floor across another reader's read");
+        });
+    }
+    // Floors across borrow and host events (600.34 sweep; C:427-428; 600.26, 600.27 F7;
+    // C:437-438). FloorRig readers and orders. F (Qt, IO or W) reads 1000 ms+100; at +200 one
+    // event happens; F reads again through the same facade: +99 (drop) is refused and Q ends;
+    // +150 (kept) is allowed, Q live. Events: wobtain / xobtain (W / X obtains a second facade
+    // from its borrow), qtobtain / ioobtain (the Qt / IO owner obtains a facade from X's
+    // borrow), take (the Qt owner takes a fourth borrow), xreturn (X returns its borrow),
+    // work_end (password work ends, the borrows stay out), stray (a stray thread reads W's
+    // facade: refused, nothing sampled), copy (the Qt owner copies W's facade).
+    void C24_floor_events_data() {
+        QTest::addColumn<int>("reader");
+        QTest::addColumn<int>("event");
+        QTest::addColumn<bool>("drop");
+        QTest::addColumn<int>("order");
+        const char *readers[] = {"qt", "io", "w"};
+        const char *events[] = {"wobtain", "xobtain",  "qtobtain", "ioobtain", "take",
+                                "xreturn", "work_end", "stray",    "copy"};
+        const char *orders[] = {"wxy", "xyw", "ywx"};
+        for (int o = 0; o < 3; ++o)
+            for (int a = 0; a < 3; ++a)
+                for (int e = 0; e < 9; ++e)
+                    for (const bool d : {true, false}) {
+                        const auto tag = std::string(readers[a]) + "_" + events[e] +
+                                         (d ? "_drop_" : "_kept_") + orders[o];
+                        QTest::newRow(tag.c_str()) << a << e << d << o;
+                    }
+    }
+    void C24_floor_events() {
+        QFETCH(int, reader);
+        QFETCH(int, event);
+        QFETCH(bool, drop);
+        QFETCH(int, order);
+        scenario([reader, event, drop, order] {
+            FloorRig g(order);
+            g.at(100);
+            g.allowed(reader, 100, "F reads its floor");
+            g.at(200);
+            std::optional<auth::AuthElapsed> h;
+            std::optional<auth::AuthJob> extra;
+            switch (event) {
+            case 0:
+                g.lanes[0].run([&] { obtain(*g.b[0], h); });
+                break;
+            case 1:
+                g.lanes[1].run([&] { obtain(*g.b[1], h); });
+                break;
+            case 2:
+                obtain(*g.b[1], h);
+                break;
+            case 3:
+                g.r.transport->on_io([&] { obtain(*g.b[1], h); });
+                break;
+            case 4:
+                extra.emplace(ok(g.q.job(), "A fourth borrow"));
+                break;
+            case 5:
+                g.lanes[1].run([&] { g.b[1].reset(); });
+                break;
+            case 6:
+                g.q.end_password_work();
+                break;
+            case 7: {
+                const auto sampled = g.r.elapsed->reads.load();
+                std::optional<auth::AuthResult<std::uint64_t>> stray;
+                std::thread([&] { stray = g.f[0]->read(); }).join();
+                refused(*stray, AuthFailure::elapsed_unavailable, "A stray thread is no reader");
+                require(g.r.elapsed->reads.load() == sampled, "The stray read sampled nothing");
+                break;
+            }
+            default:
+                h = *g.f[0];
+            }
+            require(event > 3 || h.has_value(), "The event's facade is obtained");
+            require(q_live(g.q), "The event revokes nothing");
+            if (!drop) {
+                g.at(150);
+                g.allowed(reader, 150, "F reads above its floor after the event");
+                return require(q_live(g.q), "Nothing revoked; Q stays live");
+            }
+            g.at(99);
+            g.refused_ends_q(reader, "F's floor holds across the event");
         });
     }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
