@@ -65,6 +65,18 @@ class Lane {
     bool done_ = false, quit_ = false;
     std::thread thread_;
 };
+// Obtains the job borrow's AuthElapsed on the calling thread; `out` stays empty on refusal.
+void obtain(auth::AuthJob &j, std::optional<auth::AuthElapsed> &out) {
+    auto got = j.elapsed();
+    if (auto *e = std::get_if<auth::AuthElapsed>(&got))
+        out = *e;
+}
+bool q_live(const auth::AuthRequestHandle &q) {
+    return q.status().state == auth::RequestState::live && !q.status().cause;
+}
+// The four readers of C15-C16: the Qt owner, the peer's IO owner, worker W (obtained fa from
+// its borrow A) and worker X (obtained fc from its own borrow C).
+enum Reader { qt_reader, io_reader, w_reader, x_reader };
 } // namespace
 
 class Api013ResourcesTests final : public QObject {
@@ -747,6 +759,8 @@ class Api013ResourcesTests final : public QObject {
     // (returned_a). W returns A and later receives a new borrow B: the old fa on W is still
     // refused (later_borrow). In both, the Qt and IO owners read fa (the job is live) and
     // another worker X holding its own live borrow C reads fa: refused (not the obtainer).
+    // T600I-27: X, holding live C and having obtained fc, also reads fa while A is still out,
+    // so only "t obtained f" refuses it: refused, nothing revoked.
     void C13_same_worker_borrow_data() {
         QTest::addColumn<bool>("later");
         QTest::newRow("returned_a") << false;
@@ -791,6 +805,11 @@ class Api013ResourcesTests final : public QObject {
             require(fa && fc && (later || fb), "Each holder obtains its facade");
             for (auto &v : reads)
                 (void)ok(std::move(v), "Each holder reads while its borrow is out");
+            reads.clear();
+            x.run([&] { take(fa); });
+            refused(reads[0], AuthFailure::elapsed_unavailable,
+                    "X holds live C and obtained fc; A is still out: X is no reader of fa");
+            require(q_live(q), "X's refused read of fa revokes nothing");
             reads.clear();
             w.run([&] { a.reset(); }); // A returns on W
             if (later) {
@@ -875,6 +894,207 @@ class Api013ResourcesTests final : public QObject {
                     AuthFailure::elapsed_unavailable, "IO read after the job freed");
             require(q.status().state == auth::RequestState::live && !q.status().cause,
                     "Nothing revoked after the free; Q stays live");
+        });
+    }
+    // T600I-26 (600.24 "Q is live ∧ not revoked"; C:430 "Revocation makes it unavailable";
+    // C:437-438 a failure or regression cancels Q): Q is revoked but not yet ended. A reader's
+    // failure only sets the revocation and posts; Q ends on the next owner turn. Lanes and
+    // on_io block without running the Qt event loop, so no owner turn runs until r.wait. W
+    // holds A with fa, X holds C with fc. The revocation comes from W's regression
+    // (worker_regression), the IO owner's regression (io_regression) or a failed source
+    // (source_failed). Then, at a value above every floor and with the source available, the
+    // Qt and IO owners reading fa, W reading fa and X reading fc are all elapsed_unavailable
+    // while Q's state is still live: only "not revoked" refuses. After the owner turn Q ends
+    // with elapsed_unavailable and the same reads stay refused.
+    void C15_revoked_pending_data() {
+        QTest::addColumn<int>("cause");
+        QTest::newRow("worker_regression") << 0;
+        QTest::newRow("io_regression") << 1;
+        QTest::newRow("source_failed") << 2;
+    }
+    void C15_revoked_pending() {
+        QFETCH(int, cause);
+        scenario([cause] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a, c;
+            a.emplace(ok(q.job(), "Borrow A for W"));
+            c.emplace(ok(q.job(), "Borrow C for X"));
+            Lane w, x;
+            std::optional<auth::AuthElapsed> fa, fc;
+            w.run([&] { obtain(*a, fa); });
+            x.run([&] { obtain(*c, fc); });
+            require(fa && fc, "W and X obtain their facades");
+            Read got{AuthFailure::unavailable};
+            const auto on_w = [&] {
+                w.run([&] { got = fa->read(); });
+                return got;
+            };
+            const auto on_io = [&] { return r.transport->on_io([&] { return fa->read(); }); };
+            r.elapsed->foreign_override = true; // W, X and IO sample foreign_now
+            r.elapsed->foreign_now = 1000 * ms + 100;
+            if (cause == 2) {
+                r.elapsed->available = false;
+                refused(on_w(), AuthFailure::elapsed_unavailable, "W read: the source failed");
+                r.elapsed->available = true;
+            } else {
+                require(ok(cause == 0 ? on_w() : on_io(), "First read") == 1000 * ms + 100,
+                        "First value");
+                r.elapsed->foreign_now = 1000 * ms + 99;
+                refused(cause == 0 ? on_w() : on_io(), AuthFailure::elapsed_unavailable,
+                        "Same-reader regression refused");
+            }
+            require(q.status().state == auth::RequestState::live,
+                    "Revoked, not yet ended: no owner turn has run");
+            r.elapsed->now = r.elapsed->foreign_now = 1000 * ms + 200;
+            const auto all_refused = [&](const char *qt, const char *io, const char *wr,
+                                         const char *xr) {
+                refused(fa->read(), AuthFailure::elapsed_unavailable, qt);
+                refused(on_io(), AuthFailure::elapsed_unavailable, io);
+                refused(on_w(), AuthFailure::elapsed_unavailable, wr);
+                x.run([&] { got = fc->read(); });
+                refused(got, AuthFailure::elapsed_unavailable, xr);
+            };
+            all_refused("Revoked, not ended: Qt read of fa", "Revoked, not ended: IO read of fa",
+                        "Revoked, not ended: W read of fa (own borrow live)",
+                        "Revoked, not ended: X read of fc (own borrow live)");
+            require(q.status().state == auth::RequestState::live,
+                    "Still not ended: the refused reads ran no owner turn");
+            r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                   "The next owner turn ends Q");
+            require(q.status().cause == AuthFailure::elapsed_unavailable,
+                    "Q ends with elapsed_unavailable");
+            all_refused("Ended: Qt read of fa", "Ended: IO read of fa", "Ended: W read of fa",
+                        "Ended: X read of fc");
+        });
+    }
+    // T600I-28 (C:427-428 "per-reader-owner nonregression without falsely ordering concurrent
+    // cross-thread reads"; 600.21 "history is kept per job and reader"): one floor per job and
+    // reader. With foreign_override the Qt owner samples `now` and every other thread
+    // `foreign_now`. A first reader reads 1000 ms+100, then a DIFFERENT reader of the same job
+    // reads 1000 ms+99: allowed with value 99, Q live. W reads fa, X reads fc (its own borrow
+    // C), the Qt and IO owners read fa. Qt then IO is C04 cross_thread.
+    void C16_floor_pairs_data() {
+        QTest::addColumn<int>("first");
+        QTest::addColumn<int>("second");
+        QTest::newRow("w_x") << int(w_reader) << int(x_reader);
+        QTest::newRow("io_w") << int(io_reader) << int(w_reader);
+        QTest::newRow("qt_w") << int(qt_reader) << int(w_reader);
+        QTest::newRow("w_io") << int(w_reader) << int(io_reader);
+        QTest::newRow("w_qt") << int(w_reader) << int(qt_reader);
+        QTest::newRow("io_qt") << int(io_reader) << int(qt_reader);
+    }
+    void C16_floor_pairs() {
+        QFETCH(int, first);
+        QFETCH(int, second);
+        scenario([first, second] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a, c;
+            a.emplace(ok(q.job(), "Borrow A for W"));
+            c.emplace(ok(q.job(), "Borrow C for X"));
+            Lane w, x;
+            std::optional<auth::AuthElapsed> fa, fc;
+            w.run([&] { obtain(*a, fa); });
+            x.run([&] { obtain(*c, fc); });
+            require(fa && fc, "W and X obtain their facades");
+            const auto read = [&](int who) -> Read {
+                Read out{AuthFailure::unavailable};
+                if (who == qt_reader)
+                    out = fa->read();
+                else if (who == io_reader)
+                    out = r.transport->on_io([&] { return fa->read(); });
+                else if (who == w_reader)
+                    w.run([&] { out = fa->read(); });
+                else
+                    x.run([&] { out = fc->read(); });
+                return out;
+            };
+            r.elapsed->foreign_override = true;
+            r.elapsed->now = r.elapsed->foreign_now = 1000 * ms + 100;
+            require(ok(read(first), "First reader") == 1000 * ms + 100, "First value");
+            r.elapsed->now = r.elapsed->foreign_now = 1000 * ms + 99;
+            require(ok(read(second), "A different reader reads lower") == 1000 * ms + 99,
+                    "No order across readers (C:427-428)");
+            require(q_live(q), "Nothing revoked; Q stays live");
+        });
+    }
+    // T600I-28, floor scope (600.21 "per job and reader"; C:427 "per-reader-owner"). With
+    // foreign_override as in C16:
+    // - w_two_borrows: W is one reader across its borrows. W holds A and B and obtains fa and
+    //   fb; W reads fa at 1000 ms+100, then fb at 1000 ms+99: refused, and the same-reader
+    //   regression cancels Q (C:437-438).
+    // - other_job: the floors are per job. W, the Qt owner and the IO owner read Q1's job at
+    //   1000 ms+100; Q1's job is freed; the same three threads read a second request Q2's job at
+    //   1000 ms+99: each allowed with value 99, Q2 live.
+    void C17_floor_scope_data() {
+        QTest::addColumn<bool>("other_job");
+        QTest::newRow("w_two_borrows") << false;
+        QTest::newRow("other_job") << true;
+    }
+    void C17_floor_scope() {
+        QFETCH(bool, other_job);
+        scenario([other_job] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a, b;
+            a.emplace(ok(q.job(), "Borrow A for W"));
+            if (!other_job)
+                b.emplace(ok(q.job(), "Borrow B, also for W"));
+            Lane w;
+            std::optional<auth::AuthElapsed> fa, fb;
+            Read got{AuthFailure::unavailable};
+            r.elapsed->foreign_override = true;
+            r.elapsed->now = r.elapsed->foreign_now = 1000 * ms + 100;
+            w.run([&] {
+                obtain(*a, fa);
+                if (b)
+                    obtain(*b, fb);
+                if (fa)
+                    got = fa->read();
+            });
+            require(fa && (other_job || fb), "W obtains its facades");
+            require(ok(got, "W reads fa") == 1000 * ms + 100, "W value");
+            if (!other_job) {
+                r.elapsed->foreign_now = 1000 * ms + 99;
+                w.run([&] { got = fb->read(); });
+                refused(got, AuthFailure::elapsed_unavailable,
+                        "W's floor holds across its borrows of the job");
+                r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                       "A worker regression ends Q");
+                return require(q.status().cause == AuthFailure::elapsed_unavailable,
+                               "Q ends with elapsed_unavailable");
+            }
+            require(ok(fa->read(), "Qt reads Q1's job") == 1000 * ms + 100, "Qt value");
+            require(ok(r.transport->on_io([&] { return fa->read(); }), "IO reads Q1's job") ==
+                        1000 * ms + 100,
+                    "IO value");
+            q.end_password_work();
+            w.run([&] { a.reset(); });
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "Q1's job is freed");
+            auto q2 = r.admit(p, false);
+            b.emplace(ok(q2.job(), "Q2's job borrow for W"));
+            w.run([&] { obtain(*b, fb); });
+            require(fb.has_value(), "W obtains Q2's facade");
+            r.elapsed->now = r.elapsed->foreign_now = 1000 * ms + 99;
+            w.run([&] { got = fb->read(); });
+            require(ok(got, "W reads Q2's job lower") == 1000 * ms + 99,
+                    "The worker floor is per job");
+            require(ok(fb->read(), "Qt reads Q2's job lower") == 1000 * ms + 99,
+                    "The Qt floor is per job");
+            require(ok(r.transport->on_io([&] { return fb->read(); }), "IO reads Q2's job lower") ==
+                        1000 * ms + 99,
+                    "The IO floor is per job");
+            require(q_live(q2), "Nothing revoked; Q2 stays live");
         });
     }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
