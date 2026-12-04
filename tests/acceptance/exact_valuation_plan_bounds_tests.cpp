@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RATES-009 T1b (#553): exact-containing capture/revise bounds and mixed history.
 // Sources: exact-valuation-storage-v1 (SC) §2 l.145-169, §4 l.219-224 (logical B), §7
-// l.495, §8 l.668; rate-snapshots-api-v1 l.304-312 (metric table); advisor 553.5.
-// Every expected number is derived in build/evidence/553/t1b/README.md.
+// l.495, §8 l.668; rate-snapshots-api-v1 l.304-312 (metric table); advisor 553.5, 553.8
+// (bool = 1, uint32 = 4). Byte sizes: field walks in build/evidence/553/t1b/pin-r1/README.md.
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -54,9 +54,9 @@ std::vector<ModifierSelection> modifiers(std::size_t n) {
     return std::vector<ModifierSelection>(n, modifier());
 }
 
-// ---- Inputs (README "base capture" table; W = the three unlisted scalars) ----
+// ---- Inputs (pin-r1 README tables T1-T3) ---------------------------------------
 // Event: e/e refs, receipt 1, identity p/a/n/i, facts t + schema 1 + money 1 U,
-// arrival 0/connection/g/m, contribution 1. B = 35 + |connection| + W1.
+// arrival 0/connection/g/m, contribution 1. B = 39 + |connection| (T1).
 PlanEvent event(std::string connection = "c") {
     return {"e",
             std::nullopt,
@@ -69,7 +69,7 @@ PlanEvent event(std::string connection = "c") {
             ContributionId{1}};
 }
 // Monetary captured projection: money 1 U, resolution r, missing_rate false.
-// Policy refs empty, no review decisions. B = 11 + W2 + W3.
+// Policy refs empty, no review decisions. B = 13 (T2).
 ContributionState contribution() {
     ContributionState state;
     state.conditions.valuation = {true, ReceiptMoney{"1", "U"}, std::string("r"), false};
@@ -208,14 +208,18 @@ TEST(ExactPlanBounds, ReviseElementsOverLimitRefusedBeforeSources) {
 }
 
 // ---- Whole returned plan <= 1 MiB logical bytes (SC l.167, §4 metric) -------------
-// The metric does not price bool or uint32 (W1..W3); each is read as 0..8 bytes. At-limit
-// rows fit at the widest reading (W = 24 per capture), over rows exceed at W = 0.
+// Exact pins under 553.8: at-limit plans are exactly mib bytes, over plans mib + 1.
+// Hand field walks: pin-r1 README T4 (capture), T5 (revise), T6 (source rule), T7 (legacy).
 constexpr std::size_t mib = 1048576;
-constexpr std::size_t capture_at = 1048489;  // 63 + 24 + |C| = mib
-constexpr std::size_t capture_over = 1048514; // 63 + 0 + |C| = mib + 1
-constexpr std::size_t revise_at = 1048390;   // 138 + 48 + |R| = mib
-constexpr std::size_t revise_over = 1048439; // 138 + 0 + |R| = mib + 1
-constexpr std::size_t rule_over = 1048511;   // 66 + 0 + |E| = mib + 1
+constexpr std::size_t capture_at = 1048507;   // T4: 69 + |C| = mib
+constexpr std::size_t capture_over = 1048508; // T4: 69 + |C| = mib + 1
+constexpr std::size_t revise_at = 1048426;    // T5: 150 + |R| = mib
+constexpr std::size_t revise_over = 1048427;  // T5: 150 + |R| = mib + 1
+constexpr std::size_t rule_over = 1048504;    // T6: 73 + |E| = mib + 1
+// Legacy controls keep their dfb08759 inputs; each legacy plan exceeds mib (T7).
+constexpr std::size_t legacy_c_over = 1048514; // 68 + |C| = mib + 6
+constexpr std::size_t legacy_r_over = 1048439; // 148 + |R| = mib + 11
+constexpr std::size_t legacy_e_over = 1048511; // 72 + |E| = mib + 7
 
 TEST(ExactPlanBounds, CaptureBytesAtLimitAreAccepted) {
     Rules r;
@@ -273,11 +277,11 @@ TEST(ExactPlanBounds, LegacyOnlyShapesOverEveryBoundAreAccepted) {
                                                capture(false, 2049), decision(), r, m)),
               4097U);
     EXPECT_NO_THROW(static_cast<void>(
-        capture_application_plan("p", capture(false, 0, std::string(capture_over, 'c')), r, m)));
+        capture_application_plan("p", capture(false, 0, std::string(legacy_c_over, 'c')), r, m)));
     EXPECT_NO_THROW(static_cast<void>(revise_application_plan(
-        history(1, legacy, legacy), 1, legacy, decision(std::string(revise_over, 'x')), r, m)));
+        history(1, legacy, legacy), 1, legacy, decision(std::string(legacy_r_over, 'x')), r, m)));
     Rules big;
-    big.out = {rule(std::string(rule_over, 'x'))};
+    big.out = {rule(std::string(legacy_e_over, 'x'))};
     EXPECT_NO_THROW(static_cast<void>(capture_application_plan("p", legacy, big, m)));
     Rules selections;
     selections.out = rules(2);
