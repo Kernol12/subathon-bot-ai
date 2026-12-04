@@ -461,6 +461,22 @@ class SqlitePermissionCredentialsTests final : public QObject {
                  [](PermissionGraphTrust &t) {
                      t.catalog.operations[9].resource_slots = {"timer", "source"};
                  }});
+            // Fix round 2 (T1083-4): V16, V19 and V20 are refused by shape validation, so
+            // defs 1, 4 and 5 also get a shape-valid change only the same-revision rule refuses.
+            // V8, V12 and V14 are also shape-refused: their groups are covered by other
+            // variants or (catalog.state) have no shape-valid single-leaf change.
+            changes.insert(changes.end(), {[](PermissionGraphTrust &t) {
+                                               t.catalog.operations[1].resource_slots = {
+                                                   "timer", "installation", "source"};
+                                           },
+                                           [](PermissionGraphTrust &t) {
+                                               t.catalog.operations[4].classification =
+                                                   PermissionOperationClass::protected_recovery;
+                                           },
+                                           [](PermissionGraphTrust &t) {
+                                               t.catalog.operations[5].classification =
+                                                   PermissionOperationClass::protected_recovery;
+                                           }});
             for (const auto change : changes) {
                 Database db;
                 auto forged = expected_trust();
