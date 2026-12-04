@@ -46,6 +46,11 @@
 //                                                               Offline; success resets the count
 // modelRefusesUnbounded  maxAttempts <= 0 or interval <= 0      std::invalid_argument, no POST
 // modelFailClosedPerState one invalid 200 from each state       Offline or Incompatible
+// defaultRetryPolicy     default_retry_policy()                 {2000 ms, 15} (owner answer Z)
+// qtimerClock*           QTimerClock, 50 ms, real event loop    fires once; a later call replaces;
+//                                                               cancel prevents firing
+// modelQTimerClockRetry  {50 ms, 1}, QTimerClock, no response   Offline, Reconnecting at the POST,
+//                                                               one more POST, Offline, no more
 // appearance-*           choice x system light/dark             default System; System follows the
 //                                                               system; changes apply immediately
 // language-*             detected/saved/explicit language       saved wins, else detected, else en;
@@ -61,6 +66,8 @@
 // 3. Fixed interval per attempt, no backoff; any backoff is a design-note change (1154.2).
 // 4. retry() from Offline cancels the pending automatic attempt, as connection_model.hpp states.
 // Open, deferred to #412: retry() while an automatic attempt is in flight (two POSTs at once).
+// 5. QTimerClock rows wait with QTRY_* up to kGenerousMs and check "did not fire" only after
+//    kQuietMs (10 intervals); no row depends on scheduler jitter (1154.6).
 // clang-format on
 #include "desktop_client_fake_server.hpp"
 
@@ -120,6 +127,10 @@ QList<ConnectionState> recorded(const QSignalSpy &spy) {
         states.append(args.at(0).value<ConnectionState>());
     return states;
 }
+
+constexpr int kTimerMs = 50;       // QTimerClock rows: a short synthetic interval
+constexpr int kQuietMs = 500;      // "did not fire" waits 10 intervals
+constexpr int kGenerousMs = 10000; // upper bound for "fired"
 
 const QByteArray kNearMissVersion = R"({"selected_version":"reference.v1","capabilities":[]})";
 
@@ -537,6 +548,71 @@ class DesktopClientTests : public QObject {
         if (start == ConnectionState::Incompatible) // retry() does not leave Incompatible
             QCOMPARE(server.calls.size(), 1);
         QVERIFY(!model.hasCapability("api.timer-editorial.v1"));
+    }
+
+    // Source: owner answer Z (#1154 decision 1154.5): "the RetryPolicy defaults are every 2 s,
+    // up to 15 attempts, then Offline with Retry."
+    void defaultRetryPolicy() {
+        const RetryPolicy defaults = default_retry_policy();
+        QCOMPARE(defaults.interval, ms(2000));
+        QCOMPARE(defaults.maxAttempts, 15);
+    }
+
+    void qtimerClockFiresOnce() {
+        QTimerClock clock;
+        int fired = 0;
+        clock.singleShot(ms(kTimerMs), [&] { ++fired; });
+        QCOMPARE(fired, 0); // never inside singleShot()
+        QTRY_COMPARE_WITH_TIMEOUT(fired, 1, kGenerousMs);
+        QTest::qWait(kQuietMs);
+        QCOMPARE(fired, 1);
+    }
+
+    void qtimerClockLaterCallReplaces() {
+        QTimerClock clock;
+        int first = 0;
+        int second = 0;
+        clock.singleShot(ms(kTimerMs), [&] { ++first; });
+        clock.singleShot(ms(kTimerMs), [&] { ++second; });
+        QTRY_COMPARE_WITH_TIMEOUT(second, 1, kGenerousMs);
+        QTest::qWait(kQuietMs);
+        QCOMPARE(first, 0);
+        QCOMPARE(second, 1);
+    }
+
+    void qtimerClockCancelPreventsFiring() {
+        QTimerClock clock;
+        int cancelled = 0;
+        int later = 0;
+        clock.singleShot(ms(kTimerMs), [&] { ++cancelled; });
+        clock.cancel();
+        QTest::qWait(kQuietMs);
+        QCOMPARE(cancelled, 0);
+        clock.singleShot(ms(kTimerMs), [&] { ++later; }); // the clock still works after cancel
+        QTRY_COMPARE_WITH_TIMEOUT(later, 1, kGenerousMs);
+        QCOMPARE(cancelled, 0);
+    }
+
+    // The real clock drives one automatic retry; the FakeClock rows above pin the counts.
+    void modelQTimerClockRetry() {
+        FakeServer server; // empty queue: every POST is a transport failure
+        QTimerClock clock;
+        ConnectionModel model(server, {}, policy(kTimerMs, 1), clock);
+        QSignalSpy spy(&model, &ConnectionModel::stateChanged);
+        int observed = -1;
+        server.onPost = [&] { observed = asInt(model.state()); };
+        model.start();
+        QCOMPARE(model.state(), ConnectionState::Offline);
+        QCOMPARE(server.calls.size(), 1); // the retry waits for the event loop
+        QTRY_COMPARE_WITH_TIMEOUT(server.calls.size(), 2, kGenerousMs);
+        QCOMPARE(observed, asInt(ConnectionState::Reconnecting));
+        QCOMPARE(server.calls.at(1).path, QStringLiteral("/api/v1/negotiate"));
+        QCOMPARE(recorded(spy),
+                 (QList<ConnectionState>{ConnectionState::Offline, ConnectionState::Reconnecting,
+                                         ConnectionState::Offline}));
+        QTest::qWait(kQuietMs); // maxAttempts 1: nothing more is sent
+        QCOMPARE(server.calls.size(), 2);
+        QCOMPARE(model.state(), ConnectionState::Offline);
     }
 
     void appearance_data() {

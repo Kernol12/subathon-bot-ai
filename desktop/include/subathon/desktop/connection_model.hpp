@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include <QStringList>
+#include <QTimer>
 
 #include <chrono>
 #include <functional>
@@ -23,12 +24,29 @@ class Clock {
     virtual void cancel() = 0;
 };
 
+// The application's clock: one single-shot QTimer on the owning thread's event loop. A
+// callback fires only while that loop runs, never inside singleShot() itself.
+class QTimerClock : public Clock {
+  public:
+    QTimerClock();
+    void singleShot(std::chrono::milliseconds delay, std::function<void()> callback) override;
+    void cancel() override;
+
+  private:
+    QTimer timer_;
+    std::function<void()> callback_;
+};
+
 // Automatic retry schedule: up to `maxAttempts` attempts, each `interval` after the previous
-// failure (a fixed interval, no backoff). Product defaults are chosen by the application.
+// failure (a fixed interval, no backoff). default_retry_policy() gives the product defaults.
 struct RetryPolicy {
     std::chrono::milliseconds interval;
     int maxAttempts;
 };
+
+// Product defaults (owner answer Z, #1154 decision 1154.5): every 2 s, up to 15 attempts,
+// then Offline with Retry.
+RetryPolicy default_retry_policy();
 
 // Connection state for the shell. Every transition that can reach Connected renegotiates first.
 //

@@ -7,6 +7,12 @@
 
 namespace subathon::desktop {
 
+// Stubs for the #1154 tests stage; the implementation stage replaces them.
+QTimerClock::QTimerClock() = default;
+void QTimerClock::singleShot(std::chrono::milliseconds, std::function<void()>) {}
+void QTimerClock::cancel() {}
+RetryPolicy default_retry_policy() { return {}; }
+
 ConnectionModel::ConnectionModel(NegotiateTransport &transport, QStringList requiredCapabilities,
                                  RetryPolicy policy, Clock &clock, QObject *parent)
     : QObject(parent), client_(transport, std::move(requiredCapabilities)), policy_(policy),
