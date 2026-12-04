@@ -258,22 +258,22 @@ class Admitted(unittest.TestCase):
                                              ('output', {}))}
         self.assertEqual((ready, verdicts), (True, {'nofile': False, 'core': False, 'output': False}))
 
-    def test_g8a5_admitted_digest_decides(self):  # V593T-1; SC "gate verifies" 4-5
-        # The launcher's own copy of a non-admitted variant: its inode, size, mtime and ctime
-        # are the real file's, unchanged across the verdict, so only the digest refuses it.
+    def test_g8a5_admitted_digest_decides(self):  # V593T-1, T593D-15; SC "gate verifies" 4-5
+        # The launcher's own copy of the admitted template re-serialized: the same JSON value, so
+        # every fact and per-install value is the template's, in other bytes. Its inode, size,
+        # mtime and ctime are the real file's, unchanged across the verdict: only the digest refuses.
         directory = Path(self.scratch())
         control = self.gated(config=Path(shutil.copy(CONFIG, directory / 'admitted.json')))[1]
-        config = json.loads(CONFIG.read_text())
-        servers = config.get('apps', {}).get('http', {}).get('servers', {}).values()
-        changed = [s['automatic_https'].update(disable_redirects=True)  # moot: automation is off
-                   for s in servers if s.get('automatic_https', {}).get('disable') is True]
-        edge = Edge(config=variant(directory, 'variant.json', config), require_ready=False)
+        text = CONFIG.read_text()
+        source = variant(directory, 'variant.json', json.loads(text))
+        other = source.read_text()
+        edge = Edge(config=source, require_ready=False)
         self.addCleanup(edge.close)
         path = edge.copy()
         before = state(path)[:5] if path else None
         refused = edge.gate()
-        self.assertEqual((self.ready, control, len(changed) > 0, path is not None and state(path)[:5] == before,
-                          refused), (True, True, True, True, False))
+        self.assertEqual((self.ready, control, other != text, json.loads(other) == json.loads(text),
+                          path is not None and state(path)[:5] == before, refused), (True, True, True, True, True, False))
 
     def test_g8a6_process_identity_decides(self):  # SC "gate verifies" 2 and 6 (T593D-10)
         edge, ready = self.gated()
