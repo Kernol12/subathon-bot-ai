@@ -87,6 +87,16 @@ using AccountSessionResolution = std::variant<ResolvedAccountSession, SessionFai
 
 // Borrow the transport secret synchronously; callers erase their original after handoff.
 [[nodiscard]] PreparedAccountSession prepare_account_session(std::string_view token_hex);
+// Steps 1-4 of the resolver (session-resolution-v1 l.209-226): limits, request bounds,
+// one bounded load, record consistency, then revocation and both epochs, with the
+// resolver's exact failures and order. No clock is read. Declared for the #730 removal
+// owner, which calls it and then applies its own freshness rule (730.37 item 1); the
+// resolver itself is unchanged (730.38). Defined by #730's implementation stage.
+// Exceptions propagate; callers report them unavailable.
+using CurrentSessionCheck = std::variant<CompleteSessionFacts, SessionFailure>;
+[[nodiscard]] CurrentSessionCheck check_current_session(const SessionLookupRequest &,
+                                                        CurrentSessionSource &,
+                                                        const SessionLimits & = {});
 // A resolved value is owned metadata, never authority for a later execution scope.
 [[nodiscard]] AccountSessionResolution resolve_current_account_session(const SessionLookupRequest &,
                                                                        bool require_fresh,

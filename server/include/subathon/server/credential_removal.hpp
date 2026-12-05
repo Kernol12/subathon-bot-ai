@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <string>
+#include <string_view>
 #include <subathon/server/credential_storage.hpp>
 #include <subathon/server/session_resolution.hpp>
 #include <subathon/server/sqlite_permission_graph.hpp>
@@ -26,20 +26,33 @@ enum class CredentialRemovalAction : std::uint8_t { remove = 0, reset = 1 };
 // 16 process-epoch bytes and an 8-byte big-endian positive counter (sql l.88-92).
 using CredentialRemovalRef = std::array<std::uint8_t, 25>;
 
-// Redacted refusal categories. Each names its contract source.
+// Redacted refusal categories. Each names its contract source; correction 05
+// (credential-removal-repin-v26-corrections.md) maps the logic contract's unnamed refusals.
+// Check order: version gate; session and freshness; graph and enrolled trust; slot domains;
+// grant. Authority has passed only after the grant. Then receipt, scope, command references
+// and live handle; then selection. Nothing before selection reads a credential row.
 enum class CredentialRemovalRefusal : std::uint8_t {
-    not_implemented,       // Test-first stub sentinel only; never a contract result.
-    unsupported_version,   // Head outside verified_v26 (sql l.117-120).
-    invalid_input,         // Bad or foreign scope (logic l.14; sql l.125-129).
-    denied,                // No complete current grant (logic l.17-26).
-    renewal_required,      // Age outside [0, 300000) ms, future or unknown (logic l.30-33).
-    stale,                 // Selected row changed or missing (logic l.58-60).
-    conflict,              // Same intent ID, different canonical command (logic l.134-136).
-    absent,                // Redacted absence at prepare (logic example l.171).
-    ineligible,            // Record not eligible for the action (logic l.64-73).
-    resource_limit,        // Over-bound or unbounded stored value (logic l.50-55).
-    compatibility,         // Recognizable envelope, unknown version (logic l.74-76).
-    unavailable,           // Key, crypto or issuance (logic l.68-69; sql l.92).
+    not_implemented,     // Test-first stub sentinel only; never a contract result.
+    unsupported_version, // Head outside verified_v26 (sql l.117-120).
+    invalid_input,       // Bad or foreign scope (logic l.14; sql l.125-129), or a malformed
+                         // command reference: domain byte or counter (sql l.130; corr. 05.5).
+    denied,              // No complete current grant (logic l.17-26), or an out-of-domain
+                         // provider/connector slot value in either channel (graph §6; 05.7).
+    renewal_required,    // Owner rule, not the resolver's: age outside [0, 300000) ms, a future
+                         // authentication or no trusted clock sample (logic l.28-33; 730.37 item 1).
+    stale,               // Selected row changed or missing (logic l.58-60), or the handle no
+                         // longer denotes a live held selection for this session and
+                         // authentication (logic l.44-47, example l.177; 05.4-05.6).
+    conflict,            // Same intent ID, different canonical command, including a wrong
+                         // confirmation (logic l.134-136, example l.180; 05.3).
+    absent,              // Redacted absence, prepare only and only after authority (logic l.171;
+                         // reset target, 05.2). Apply reports stale; readback NoReceipt.
+    ineligible,          // Record not eligible for the action (logic l.64-73): unreadable record
+                         // for remove (05.1), healthy record for reset (05.2).
+    resource_limit,      // Over-bound or unbounded stored value (logic l.50-55).
+    compatibility,       // Recognizable envelope, unknown version (logic l.74-76).
+    unavailable,         // Key, crypto or issuance (logic l.68-69; sql l.92), or a permission
+                         // trust that is not the enrolled permission-credentials-v1 digest.
     invalid_retained_data, // Broken receipt closure (logic l.126; sql l.137, l.147).
     uncertain              // Writer outcome not yet resolved (logic l.98-100, l.141-142).
 };
@@ -57,18 +70,19 @@ class SodiumCredentialRemovalRandomness final : public CredentialRemovalRandomne
     std::optional<std::array<std::uint8_t, 16>> draw_epoch() override;
 };
 
-// Trusted composition dependency, never decoded from a request: the catalog operations
-// for the two distinct granular grants (logic l.25-26) and the resource slots their
-// request binds from the exact connector scope (logic l.20-21).
-struct CredentialRemovalPermissionBinding {
-    std::string remove_operation;
-    std::string reset_operation;
-    std::string installation_slot;
-    std::string connector_slot;
-};
+// The permission binding is fixed by revision permission-credentials-v1 (graph §6), not
+// injected: remove uses credentials.remove.v1 and reset credentials.recovery-reset.v1
+// (logic l.25-26), each over slots provider (the scope's one-byte provider tag) and
+// connector (the exact connector instance ref). Installation, subject and secret slot are
+// not permission resources (graph §6; sql l.125-129).
+inline constexpr std::string_view credential_remove_operation = "credentials.remove.v1";
+inline constexpr std::string_view credential_reset_operation = "credentials.recovery-reset.v1";
 
 // The sources of one serialized writer turn (logic l.28-31). All are borrowed for the
-// call and must read the same active caller-owned work.
+// call and must read the same active caller-owned work. The owner reads the session
+// through check_current_session (session_resolution.hpp), the resolver's own bounds,
+// consistency, revocation and epoch checks, then samples the clock once and applies its
+// own freshness rule. It never calls the resolver for freshness (730.37 item 1).
 struct CredentialRemovalTurn {
     const SqliteWorkSession &work;
     CurrentSessionSource &sessions; // Authoritative session record, e.g. SqliteAccountSessionUnit.
@@ -113,11 +127,18 @@ using CredentialRemovalReadbackResult =
 // The serialized owner. It holds the process epoch, the counter and the live handle map
 // (sql l.88-104); destroying it is process loss. Every call re-resolves the principal,
 // the grant and freshness inside the given turn. SqliteWorkFailure propagates unchanged.
+// The trust is borrowed for the owner's lifetime. Each call compares the SHA-256 of its
+// canonical encoding and the stored graph's catalog against the enrolled
+// permission-credentials-v1 entry, as rates do; any mismatch refuses unavailable.
+// Constructor change (730.38 Q3): the former fourth parameter, the injected
+// CredentialRemovalPermissionBinding, is removed; the operations and slots are the
+// compiled constants above, checked through the enrolled trust.
 class CredentialRemovalOwner final {
   public:
     CredentialRemovalOwner(CredentialRemovalRandomness &randomness,
-                           const CredentialProvisionResult &key, const PermissionGraphTrust &trust,
-                           CredentialRemovalPermissionBinding binding);
+                           const CredentialProvisionResult &key, const PermissionGraphTrust &trust);
+    CredentialRemovalOwner(CredentialRemovalRandomness &, const CredentialProvisionResult &,
+                           PermissionGraphTrust &&) = delete;
     ~CredentialRemovalOwner();
     CredentialRemovalOwner(const CredentialRemovalOwner &) = delete;
     CredentialRemovalOwner &operator=(const CredentialRemovalOwner &) = delete;

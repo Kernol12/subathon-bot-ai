@@ -13,8 +13,7 @@ std::optional<std::array<std::uint8_t, 16>> SodiumCredentialRemovalRandomness::d
 
 CredentialRemovalOwner::CredentialRemovalOwner(CredentialRemovalRandomness &,
                                                const CredentialProvisionResult &,
-                                               const PermissionGraphTrust &,
-                                               CredentialRemovalPermissionBinding) {}
+                                               const PermissionGraphTrust &) {}
 CredentialRemovalOwner::~CredentialRemovalOwner() = default;
 
 CredentialRemovalPrepareResult CredentialRemovalOwner::prepare(const CredentialRemovalTurn &,
