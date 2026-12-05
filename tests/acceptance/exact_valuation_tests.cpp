@@ -6,6 +6,7 @@
 #include "../fixtures/valuation_snapshot_codec_vectors.hpp"
 #include "rules_005/fixture.hpp"
 
+#include <array>
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <initializer_list>
@@ -1577,5 +1578,251 @@ TEST(ExactValuationFraming, WrongMagicInEitherFormat) {
           wrong({std::string(vec::evk1_identity), std::string(vec::evk1_manual)}, "ERV1"), true);
     sweep(Error::malformed_document, wrong({evk1_s}, "ERV1"), true, rsv1);
     sweep(Error::malformed_document, wrong({evk1_skey}, "ERV1"), true, rsv1_skey);
+}
+// ---- r12 (553.23): fix-r12-draft/order-table-r12.md, R553T11-1..-3 ----
+// The nested RSV1 bytes p must refuse with `expected` in both wrappers: a fitting E1 ERV1
+// frame, and supplied behind K_S.
+void refuses_nested(Error expected, const std::string &p) {
+    sweep(expected, {rsv1_frame(p)}, false);
+    sweep_supplies(expected, evk1_s, {p});
+}
+// The override m (A -> B, 1, decision d, reason r) with the given kind, actor and recorded tags.
+std::string override_with(unsigned char kind, unsigned char actor, unsigned char recorded) {
+    return field("m") + byte(kind) + wire::quote("A", "B", "1") + field("d") + byte(actor) +
+           field("r") + byte(recorded);
+}
+
+// Table section 3 (R553T11-1, R553T11-2; 553.20 reading, SC l.220-226, l.230, l.235,
+// l.520-521): an override count and member counts in the running I, and the RSV1 owned
+// bytes (24576, pin valuation_snapshot_codec_tests.cpp:413), in both wrappers.
+TEST(ExactValuationBudgets, OverrideMemberAndOwnedBytesInsideBothWrappers) {
+    const auto base = wire::base_prefix();
+    const auto p1 = base + u32(0) + u32(1) + override_with(0, 0, 0);      // V(Constraint) next
+    refuses_nested(Error::malformed_document, p1 + u32(4095));            // I 4096
+    refuses_nested(Error::resource_limit, p1 + u32(4096));                // I 4097
+    const auto p2 = base + std::string(12, '\0');                         // V(Component) next
+    refuses_nested(Error::malformed_document, p2 + u32(3840) + u32(256)); // I 4096
+    refuses_nested(Error::resource_limit, p2 + u32(3841) + u32(256));     // I 4097
+    const auto owned = [&](std::size_t last) { // six overrides, the last reason `last` bytes
+        auto p = base + u32(0) + u32(6);
+        for (const char key : std::string_view("abcdef"))
+            p += wire::temporary_override(std::string(1, key), "1",
+                                          std::string(key == 'f' ? last : 4096, 'x'));
+        p.back() = '\x01'; // the last recorded_at present
+        return p + wire::u64(0);
+    };
+    refuses_nested(Error::resource_limit, owned(4052));
+    refuses_nested(Error::malformed_document, owned(4051));
+}
+
+// Table section 2 (R553T11-3, 553.23): first fault in byte order across the nested scan.
+TEST(ExactValuationFraming, NestedFaultOrderInsideBothWrappers) {
+    const auto q46 = rsv1.substr(0, 46); // V(Quote) after one observation comes next
+    const auto with = [](std::string p, std::size_t at, char value) {
+        p[at] = value;
+        return p;
+    };
+    // Y1-Y4 (553.23 b; SC l.304, l.385, l.513-517): a magic, O tag, override kind or
+    // constraint tag fault before a later running-I overflow is malformed.
+    std::vector<std::string> earlier = {"RSVX" + q46.substr(4) + u32(4096)};
+    for (const std::size_t at : {9U, 10U, 40U, 41U, 42U, 43U, 44U, 45U})
+        earlier.push_back(with(q46, at, '\x02') + u32(4096));
+    const auto one_override = wire::base_prefix() + u32(0) + u32(1);
+    for (const auto &o : {override_with(0, 2, 0), override_with(0, 0, 2), override_with(2, 0, 0)})
+        earlier.push_back(one_override + o + u32(4096));
+    earlier.push_back(with(rsv1.substr(0, 94), 80, '\x02') + u32(4094));
+    for (const auto &p : earlier)
+        refuses_nested(Error::malformed_document, p);
+    // X5 (553.23 a; SC l.270, l.310, l.350, l.513): a nested fault before a byte after the frame.
+    const auto trailing = [](const std::string &p) { return rsv1_frame(p) + std::string(1, '\0'); };
+    const auto over = q46 + u32(4096);
+    sweep(Error::resource_limit,
+          {trailing(over), trailing(rsv1.substr(0, 4) + u32(257)),
+           trailing(rsv1.substr(0, 64) + u32(513))},
+          false);
+    sweep(Error::malformed_document, {trailing(q46 + u32(4095))}, false);
+    // X4: a frame declaring 10 bytes more than present (SC l.304, l.350, l.517).
+    sweep(Error::malformed_document,
+          {std::string(vec::erv1_e1_common) + "\x01" +
+           u32(static_cast<std::uint32_t>(over.size() + 10)) + over},
+          false);
+    // X6: a nested semantic fault (quote spelling 1x20) after the outer trailing byte (SC l.311,
+    // l.522).
+    const auto bad_rate = with(rsv1, 69, 'x');
+    sweep(Error::malformed_document, {trailing(bad_rate)}, false);
+    // Z2-Z4 (SC l.378-380, l.527-528): key trailing byte, key common semantics and an
+    // unexpected supply come before the supply's own scan.
+    sweep_supplies(Error::malformed_document, evk1_s + std::string(1, '\0'), {over, bad_rate});
+    sweep_supplies(Error::invalid_reference, "EVK1" + u32(0) + evk1_s.substr(9), {over});
+    sweep_supplies(Error::identity_conflict, std::string(vec::evk1_identity), {over});
+    // Z5 (SC l.512, l.528-529): an unknown supply format before its body.
+    auto unknown = evk1(evk1_s, over);
+    unknown.snapshot->format_ref = std::string(256, 'u');
+    refuses_evk1(Error::unsupported_format, unknown);
+    // Z6 (SC l.311, l.378): the supply scan before its identity T != S.
+    const auto t_supply = "RSV1" + field("T") + byte(0) + byte(0) + u32(1) + wire::context("o");
+    sweep_supplies(Error::resource_limit, evk1_s, {t_supply + u32(4096)});
+    sweep_supplies(Error::malformed_document, evk1_s, {t_supply + u32(4095)});
+}
+
+// Table section 2d (553.24): a nested semantic fault belongs to the consistency stage, after
+// outer common semantics and basis shape and before the pair lookup (SC l.193-196, l.504-507).
+TEST(ExactValuationFraming, NestedSemanticFaultStageInsideBothWrappers) {
+    auto bad_rate = rsv1; // quote 1x20: invalid_rate (codec suite :594-598)
+    bad_rate[69] = 'x';
+    const auto empty_ref = "RSV1" + u32(0) + rsv1.substr(9);      // invalid_reference (codec :516)
+    const auto t_rate = "RSV1" + field("T") + bad_rate.substr(9); // identity T, content 1x20
+    struct Row {
+        Error expected;
+        std::array<std::string_view, 6> common; // resolution, money, currency, comparison, N, D
+        const std::string &nested;
+        bool key; // also under EVK1 (S4: ic against shape is outside 553.24)
+    };
+    const Row rows[] = {
+        {Error::invalid_reference, {"", "1.20", "USD", "EUR", "5", "6"}, bad_rate, true}, // S1 T1
+        {Error::invalid_money, {"r", "x", "USD", "EUR", "5", "6"}, empty_ref, true},      // S2 T2
+        {Error::invalid_rate, {"r", "1.20", "USD", "EUR", "05", "6"}, empty_ref, true},   // S3 T3
+        {Error::invalid_basis, {"r", "1.20", "USD", "USD", "5", "6"}, empty_ref, false},  // S4 (a)
+        {Error::invalid_basis, {"r", "1.20", "USD", "USD", "5", "6"}, bad_rate, true}, // S4b T4 (a)
+        {Error::invalid_rate, {"r", "1.20", "CHF", "EUR", "5", "6"}, bad_rate, true},  // S5 T6
+        {Error::invalid_rate, {"r", "1.20", "USD", "EUR", "6", "5"}, bad_rate, true},  // S6 T7
+    }; // (a): reading 553.24, shape before a nested reference/rational fault
+    for (const auto &[expected, c, nested, key] : rows) {
+        SCOPED_TRACE(testing::Message() << c[0] << '|' << c[1] << '|' << c[2] << '|' << c[3] << '|'
+                                        << c[4] << '|' << c[5]);
+        sweep(expected, {erv1_doc(c[0], c[1], c[2], c[3], c[4], c[5], byte(1) + field(nested))},
+              false);
+        if (key)
+            sweep_supplies(
+                expected,
+                erv1_doc(c[0], c[1], c[2], c[3], c[4], c[5], byte(1) + field("S"), "EVK1"),
+                {nested});
+    }
+    // T5, T8 (SC l.378-380, l.527-528; 553.24 item 3): ic before the supply's content.
+    sweep_supplies(Error::identity_conflict, evk1_s, {t_rate});
+    sweep_supplies(Error::identity_conflict, std::string(vec::evk1_identity), {bad_rate});
+}
+
+// unplaced-order-r12.md section 5 and 553.25/553.26 (R1-R4): one row per stage pair, each in
+// both wrappers where reachable (SC l.175-186, l.193-196, l.232, l.268, l.311, l.383,
+// l.504-507, l.511-512, l.526-529).
+TEST(ExactValuationGates, StagePairsInsideBothWrappers) {
+    const auto padded = [](std::string doc, std::size_t size) { // zero bytes appended
+        doc.resize(size);
+        return doc;
+    };
+    const auto mb = [](std::string_view from, std::string_view to, std::string_view entered,
+                       std::string_view reason) { // manual body, decision d, actor a, time absent
+        return byte(2) + field(from) + field(to) + field(entered) + field("d") + field("a") +
+               field(reason) + byte(0);
+    };
+    // Raw B 55 + 5 * 4096 + 4030 = 24565 fits; parsed B 24577 does not (codec suite :385-396).
+    auto parsed = wire::base_prefix() + u32(0) + u32(6);
+    for (const char key : std::string_view("abcdef"))
+        parsed += wire::temporary_override(std::string(1, key), "1",
+                                           std::string(key == 'f' ? 4030 : 4096, 'x'));
+    parsed += u32(6);
+    for (const char key : std::string_view("abcdef"))
+        parsed += wire::manual(std::string(1, key));
+    parsed += u32(1) + wire::unit_component();
+    auto parsed_t = parsed; // the same content under identity T
+    parsed_t[8] = 'T';
+    const auto rsv1_t = "RSV1" + field("T") + rsv1.substr(9);
+    const std::string money257 = "1" + std::string(256, '0'), dec257 = money257;
+    const auto over_bits = power_of_two_8192(0);
+    struct Row {
+        Error expected;
+        std::array<std::string_view, 6> common; // resolution, money, currency, comparison, N, D
+        std::string basis; // identity 00, a manual body, or the nested/supplied RSV1 (`snapshot`)
+        bool snapshot;
+    };
+    const Row rows[] = {
+        // Pairs 6-10 (SC l.175, l.507, l.526): common fields in declaration order.
+        {Error::invalid_reference, {"", "x", "U", "U", "1", "1"}, byte(0), false},
+        {Error::invalid_money, {"r", "x", "U", "U", "05", "1"}, byte(0), false},
+        {Error::invalid_money, {"r", "1.20", "", "EUR", "05", "6"}, rsv1, true},
+        {Error::resource_limit, {"r", money257, "U", "U", "05", "1"}, byte(0), false},
+        {Error::invalid_reference, {"", money257, "U", "U", "1", "1"}, byte(0), false},
+        {Error::invalid_reference, {"", "1", "U", "U", over_bits, "1"}, byte(0), false},
+        {Error::invalid_money, {"r", "x", "U", "U", over_bits, "1"}, byte(0), false},
+        // Pair 11: common before shape; pair 12: shape before consistency (SC l.505-506).
+        {Error::invalid_rate, {"r", "1", "U", "V", "05", "1"}, byte(0), false},
+        {Error::invalid_rate, {"r", "1", "U", "V", "05", "1"}, mb("U", "V", "2", ""), false},
+        {Error::invalid_rate, {"r", "1.20", "USD", "USD", "05", "6"}, rsv1, true},
+        {Error::invalid_basis, {"r", "1", "U", "V", "3", "1"}, mb("U", "V", "2", ""), false},
+        {Error::invalid_basis, {"r", "1.20", "EUR", "EUR", "7", "1"}, rsv1, true},
+        // Reading 553.26-R3: the entered decimal after shape, after common semantics.
+        {Error::invalid_basis, {"r", "1", "U", "V", "2", "1"}, mb("U", "V", "x", ""), false},
+        {Error::invalid_basis, {"r", "1", "U", "V", "2", "1"}, mb("U", "V", dec257, ""), false},
+        {Error::invalid_money, {"r", "x", "U", "V", "2", "1"}, mb("U", "V", "x", "x"), false},
+        // Reading 553.26-R4: an empty comparison currency is invalid_money after the money
+        // currency and before N (SC l.176-177, l.500), so before shape and consistency.
+        {Error::invalid_money, {"r", "1.20", "USD", "", "5", "6"}, rsv1, true},
+        {Error::invalid_money, {"r", "1.20", "USD", "", "05", "6"}, rsv1, true},
+        {Error::invalid_reference, {"", "1.20", "USD", "", "5", "6"}, rsv1, true},
+        {Error::invalid_money, {"r", "1", "U", "", "1", "1"}, byte(0), false},
+        {Error::invalid_money, {"r", "1", "U", "", "2", "1"}, mb("U", "", "2", "x"), false},
+        // Pair 30 (553.24 items 1-2): the parsed size after common and shape, before lookup.
+        {Error::invalid_reference, {"", "1.20", "USD", "EUR", "5", "6"}, parsed, true},
+        {Error::invalid_basis, {"r", "1.20", "USD", "USD", "5", "6"}, parsed, true},
+        {Error::resource_limit, {"r", "1.20", "CHF", "EUR", "5", "6"}, parsed, true},
+    };
+    for (const auto &[expected, c, basis, snapshot] : rows) {
+        SCOPED_TRACE(testing::Message()
+                     << c[0] << '|' << c[1].substr(0, 4) << '|' << c[2] << '|' << c[3] << '|'
+                     << c[4].substr(0, 4) << '|' << c[5] << '|' << basis.size());
+        const auto doc = [&](const std::string &tail, std::string_view magic) {
+            return erv1_doc(c[0], c[1], c[2], c[3], c[4], c[5], tail, magic);
+        };
+        refuses_erv1(expected, doc(snapshot ? byte(1) + field(basis) : basis, "ERV1"));
+        if (snapshot)
+            sweep_supplies(expected, doc(byte(1) + field("S"), "EVK1"), {basis});
+        else
+            refuses_evk1(expected, evk1(doc(basis, "EVK1")));
+    }
+    // 5: the outer scan before common semantics; 29: a parsed-size rl is semantic (SC l.268,
+    // l.311).
+    refuses_erv1(Error::malformed_document,
+                 erv1_doc("", "1.20", "USD", "EUR", "5", "6", snapshot_basis()) + byte(0));
+    sweep_supplies(Error::malformed_document,
+                   erv1_doc("", "1.20", "USD", "EUR", "5", "6", byte(1) + field("S"), "EVK1") +
+                       byte(0),
+                   {rsv1});
+    refuses_erv1(Error::malformed_document, rsv1_frame(parsed) + byte(0));
+    // 15-17 (reading 553.25): mt and ic before basis shape. 31: ic before the parsed size.
+    const auto usd_usd =
+        erv1_doc("r", "1.20", "USD", "USD", "5", "6", byte(1) + field("S"), "EVK1");
+    refuses_evk1(Error::missing_target, evk1(usd_usd));
+    sweep_supplies(Error::identity_conflict, usd_usd, {rsv1_t});
+    sweep_supplies(Error::identity_conflict,
+                   erv1_doc("r", "1", "U", "V", "1", "1", byte(0), "EVK1"), {rsv1});
+    sweep_supplies(Error::identity_conflict,
+                   erv1_doc("r", "1", "U", "U", "2", "1", mb("U", "V", "2", "x"), "EVK1"), {rsv1});
+    sweep_supplies(Error::identity_conflict, evk1_s, {parsed_t});
+    // 19, 20: key bounds and format before presence. 25, 26, 28: supply bounds, then its
+    // format, before its identity. R1, R2 (readings 553.26-R1/-R2): key step 1, supply step 1,
+    // key step 2, supply step 2, then the key scan, common semantics and presence.
+    const std::string unknown(256, 'u'), identity_key(vec::evk1_identity);
+    const auto with_format = [](RetainedExactValuationDocument d, std::string format) {
+        d.snapshot->format_ref = std::move(format);
+        return d;
+    };
+    refuses_evk1(Error::unsupported_format, evk1(evk1_s, {}, unknown));
+    refuses_evk1(Error::unsupported_format, evk1(identity_key, rsv1, unknown));
+    refuses_evk1(Error::resource_limit, evk1(padded(evk1_s, 65537)));
+    refuses_evk1(Error::resource_limit, evk1(padded(identity_key, 65537), rsv1));
+    refuses_evk1(Error::resource_limit, with_format(evk1(evk1_s, padded(rsv1, 32769)), unknown));
+    refuses_evk1(Error::resource_limit, evk1(evk1_s, padded(rsv1_t, 32769)));
+    refuses_evk1(Error::unsupported_format, with_format(evk1(evk1_s, rsv1_t), unknown));
+    const std::string keys[] = {
+        evk1_s + byte(0),
+        erv1_doc("", "1.20", "USD", "EUR", "5", "6", byte(1) + field("S"), "EVK1"), identity_key};
+    for (const auto &key : keys) {
+        refuses_evk1(Error::resource_limit, evk1(key, padded(rsv1, 32769))); // R1
+        refuses_evk1(Error::resource_limit, with_format(evk1(key, rsv1), std::string(257, 'u')));
+        refuses_evk1(Error::unsupported_format, with_format(evk1(key, rsv1), unknown)); // R2
+    }
+    refuses_evk1(Error::resource_limit, evk1(evk1_s, padded(rsv1, 32769), unknown)); // R1
+    refuses_evk1(Error::resource_limit, with_format(evk1(padded(evk1_s, 65537), rsv1), unknown));
 }
 } // namespace
