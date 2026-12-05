@@ -1,11 +1,11 @@
-# Provider credential removal storage — corrections 03 to 09 (fixture v26 identity, authority tag 04, refusal categories, slot-domain classes and session mapping, graph failures, check order, step 6 per operation)
+# Provider credential removal storage — corrections 03 to 10 (fixture v26 identity, authority tag 04, refusal categories, slot-domain classes and session mapping, graph failures, check order, step 6 per operation, canonical replay)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A. This file holds correction 03 to
-the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and corrections 05 to 09, the refusal
+the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and corrections 05 to 10, the refusal
 categories and check order of the [logical contract](credential-removal-logic-v1.md): 05 (refusal categories),
 06 (slot-domain classes and session mapping), 07 (graph failures, in-domain wording, projection limits), 08 (check
-order, evaluator mapping and key-failure position) and 09 (step 6 per operation, step-1 action checks, unresolved
-and broken intents). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
+order, evaluator mapping and key-failure position), 09 (step 6 per operation, step-1 action checks, unresolved
+and broken intents) and 10 (full canonical replay, undecodable-row order, step-7 continuation, suspended scope). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
 its [fixes file](credential-removal-repin-v26-fixes.md) and [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md)
 [65]) stays byte-stable; this sibling changes the readings below. Advisor decision
 [730.17 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7306820964), option (a), following
@@ -509,3 +509,98 @@ by quotation. The logical contract stays byte-identical.
   - Each refuses with zero writes and no repair.
 
 Unchanged: the text of corrections 03 to 08, the logical contract, the DDL, v26 and its values.
+
+## Correction 10 (full canonical replay, undecodable-row order, step-7 continuation, suspended scope)
+
+[#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), advisor decisions
+[730.47](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7431044370) (a reading on a suspended
+intent and new work on the same scope) and
+[730.48](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7431073659) on the Codex verification of
+`eca54e5c` (findings V730P3A-10 to V730P3A-14, repeating R730H4R-1 to R730H4R-5). The text of corrections 03 to 09
+stays as written; 10 supersedes 09.1 item 1, the 09.3 readback replay wording, the scope of 09.6 and 09.1 item 4 by
+quotation. The logical contract stays byte-identical.
+
+- **10.1 — exact replay compares the full canonical command.** Old (09.1, item 1):
+
+  > 1. Exact receipt replay: the same principal, intent, kind and selection binding returns the retained outcome
+  >    (logic l.131–134; SQL contract l.101).
+
+  Old (09.3, readback):
+
+  > exact receipt → that receipt;
+
+  New, for apply and readback: an exact replay requires the full canonical command to equal the retained one:
+  action, scope, principal, selection and confirmation (SQL contract l.122–123, "compare canonical stored scope,
+  action, principal, selection and confirmation exactly"; logic l.132–133 read with example l.180, which lists
+  "different action, scope, principal, selection, or confirmation" as a collision). Only then is the retained
+  outcome returned. Any single difference goes to item 3, `conflict`. Example (V730P3A-10): a retained reset with
+  the same principal, intent, action, scope and selection but another well-formed confirmation refuses `conflict`
+  and returns no receipt.
+
+- **10.2 — retained lookup and the undecodable-row order (narrows 09.6).** Old (09.6, third bullet):
+
+  > A retained row for (installation, intent) that cannot be decoded far enough to compare the canonical command →
+  > `invalid_retained_data` at item 1 (SQL contract l.131: "Unknown retained tag or inconsistent relation fails
+  > closed"). Neither exact nor different can be established, so no comparison takes place.
+
+  New: the retained row is looked up by the command's own key, the installation from the decoded scope and the
+  intent ref (the primary key, SQL contract l.68), for apply and readback. A command whose scope names another
+  installation finds no row and refuses at item 2 (09.1). For the row found, in this order:
+  1. if any retained field that can be decoded differs from the command → `conflict` (item 3; logic l.134–136;
+     SQL contract l.138);
+  2. otherwise, if a field needed for the comparison cannot be decoded → `invalid_retained_data` (SQL contract
+     l.131–132);
+  3. otherwise the command is exact: verify the audit closure (SQL contract l.136–138), then return the receipt,
+     or refuse `invalid_retained_data` (logic l.181).
+
+  Example (V730P3A-11): the retained principal differs from the command and the retained scope is malformed →
+  `conflict`; equality is already disproved, so record health is not disclosed. 09.6's first two bullets (exact
+  command with broken closure; differing command against it) are unchanged.
+
+- **10.3 — the stale condition and the continuation to step 7 (makes 09.1 item 4 explicit).** Old (09.1, item 4):
+
+  > 4. Otherwise → `stale` (05.4): no live handle for this intent, or a live handle that the current session and
+  >    authentication did not issue, with the command otherwise equal to it. A session or authentication difference
+  >    alone is not a canonical-command difference.
+
+  New, for apply, after item 3 and 09.5's `uncertain`:
+  - `stale` when there is no live handle for the intent, or the live handle was not issued to the current session
+    and authentication (05.4);
+  - otherwise, when the handle is live, unsuspended, exact and issued to the current session and authentication,
+    continue to step 7 (selection and classification). Example (V730P3A-12): that handle reaches step 7.
+
+  Readback never continues to step 7; in its order the same cases answer `NoReceipt` (09.3, 09.5).
+
+- **10.4 — a different intent on the same scope while another is suspended (730.47, 730.48 Q2).** Step 6 adds no
+  refusal for it. In-process no such work reaches the owner: an uncertain outcome closes the shipped writer for the
+  process (`server/include/subathon/server/sqlite_writer.hpp` l.139–141, "Active rollback failure returns
+  uncertain_outcome and closes the writer"; `server/src/sqlite_writer.cpp` l.1036–1046, `make_unknown()` calling
+  `fail_close_()`), and later work is refused `not_started` / `writer_unavailable` before the owner runs
+  (`sqlite_writer.cpp` l.1250–1251). This is the project's rule for an uncertain COMMIT
+  ([application-transaction-bundle-v1.md](application-transaction-bundle-v1.md) l.51–55;
+  [contribution-review-writer-v1.md](contribution-review-writer-v1.md) l.277–278). After recovery no handle survives
+  (SQL contract l.95–96); a fresh authorized exact readback reconciles the original intent (logic l.127–128;
+  contribution-review-writer-v1 l.296–299), and a different intent selects from the recovered store at step 7,
+  where the exact-row check keeps logic l.101 (committed: `absent` or `stale`; rolled back: the unchanged row).
+  A known rollback is not uncertain: the handle may be kept (SQL contract l.99) and new work is ordinary. 09.5's
+  step-6 `uncertain` for a suspended exact intent stays as the owner-level guard of SQL contract l.98–99.
+
+- **10.5 — citations (V730P3A-13).**
+  - Evidence that prepare takes no confirmation (`pr3-fix4/step-matrix-v2.md`, row l.159 prepare). Old:
+
+    > (header l.128–132)
+
+    New:
+
+    > (header l.228–230, the `prepare(turn, action, scope)` signature at `eca54e5c`)
+
+  - SQL fail-closed sentence (09.6). Old:
+
+    > SQL contract l.131
+
+    New:
+
+    > SQL contract l.131–132
+
+The file title and opening paragraph now list corrections 03 to 10 (prose only). Unchanged: the text of corrections
+03 to 09, the logical contract, the DDL, v26 and its values.
