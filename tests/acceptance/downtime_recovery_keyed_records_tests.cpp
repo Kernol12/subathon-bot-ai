@@ -2209,7 +2209,9 @@ TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
               // R1133P-3: one byte over the output tariff (l.54-65) in each keyed variant. K03's
               // Review preview is 75 bytes besides epoch_ref; with a closure of one retained and
               // one selected row "S", one merged window, one trace entry and one Freeze
-              // transition and slice, 65 + 27 + 27 + 16 + 9 + 10 + 16 = 170.
+              // transition and slice, 65 + 27 + 27 + 16 + 9 + 10 + 16 = 170. R1133P-4: each
+              // proposal part charges for each caller (l.124-139): Freeze reason 1, Count 50,
+              // hold transition and slice 26, so 247.
               {"unavailability preview one byte over", stored,
                [](Ctx &c) {
                    c.record.preview = k03_record_for(Policy::Review)(c.input);
@@ -2224,7 +2226,15 @@ TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
                    c.record.preview.count_schedule_trace = {{at(2'000), entered}};
                    pv(c).freeze.transitions = {finished};
                    pv(c).freeze.progression = {slice};
-                   c.record.preview.epoch_ref.assign(recovery_keyed_max_output_bytes - 169, 'e');
+                   pv(c).freeze.pause.reasons = {PauseReason::RecoveryReview};
+                   pv(c).count_elapsed =
+                       RecoveryTimerProposal{main_at(3'500),
+                                             {.reasons = {PauseReason::RecoveryReview}},
+                                             {finished},
+                                             {slice}};
+                   pv(c).review_hold->transitions = {finished};
+                   pv(c).review_hold->progression = {slice};
+                   c.record.preview.epoch_ref.assign(recovery_keyed_max_output_bytes - 246, 'e');
                },
                Want::InputLimit},
               {"record ref version 2", stored, [](Ctx &c) { c.record.ref.version = 2; },
