@@ -1,7 +1,8 @@
-# Provider credential removal storage — corrections 03 (fixture v26 identity) and 04 (authority tag 04)
+# Provider credential removal storage — corrections 03 (fixture v26 identity), 04 (authority tag 04) and 05 (refusal categories)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A. This file holds correction 03 to
-the v26 re-pin and correction 04 to the [SQL contract](credential-removal-sql-v1.md). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
+the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and correction 05, the refusal
+categories of the [logical contract](credential-removal-logic-v1.md). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
 its [fixes file](credential-removal-repin-v26-fixes.md) and [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md)
 [65]) stays byte-stable; this sibling changes the readings below. Advisor decision
 [730.17 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7306820964), option (a), following
@@ -88,3 +89,102 @@ delegated grant participates normally (logic l.24). No stored permission fact ma
 Unchanged: the DDL, its CHECK `substr(authority_ref,1,1) IN (X'01',X'02',X'03',X'04')`, its SHA-256
 `1a814bb89e044696d0264bc14a1be771a0eea340cbb9dd237f19ab9dedd46781` and v26. No v26 store exists, so no
 retained tag-04 row can exist.
+
+## Correction 05 (refusal categories)
+
+[#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), advisor decisions
+[730.37](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7326938358) item 4,
+[1083.3](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7404829942) and
+[730.38](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429267689). The logical contract
+names seven refusals without a category. Each maps to an existing named category of
+`CredentialRemovalRefusal`; no category is added. The logical contract stays byte-identical. Every mapping
+keeps its non-disclosure rules: denial precedes selection and discloses no presence, record health or key
+facts (logic l.32–33); the reply carries only action eligibility or a redacted category (logic l.43);
+fixed-category diagnostics (logic l.85–86).
+
+**Check order.** The owner checks (1) the version gate (SQL contract "Writer closure", first sentence),
+(2) principal, session and its own freshness rule, (3) the permission graph and its enrolled trust, (4) the
+credential slot domains of both channels, (5) the action's grant. Authority has passed only after (5). Then
+(6) receipt lookup, scope installation, command reference shape and the live handle, and (7) selection and
+classification. Steps (1)–(5) read no credential, intent or audit row. "Before evaluating authority" in
+[sqlite-permission-graph-v1.md](sqlite-permission-graph-v1.md) §6 l.276 means before grant evaluation, step (5)
+(730.38 Q5).
+
+**Freshness (730.37 item 1, 730.38 Q2).** The owner applies logic l.28–33 itself: fresh only for an age in
+[0, 300000) ms. Exactly 300000 ms and a future authentication require renewal, and no trusted clock sample =
+unknown time → renewal_required (logic l.31–32; resolver unchanged, #1082).
+
+- **05.1 — ordinary removal on an unreadable record.** Old (logic l.167, example "Ordinary removal on
+  unreadable A"):
+
+  > Typed local refusal, no deletion, no provisioning, no diagnosis leak.
+
+  New reading: the typed refusal is `ineligible`, the same for an unknown key ID and for failed
+  authentication (logic l.64, l.79–80). A crypto or runtime fault while classifying stays `unavailable`
+  (logic l.161).
+
+- **05.2 — healthy or absent reset target.** Old (logic l.184, example "Healthy or absent target for
+  reset"):
+
+  > Exceptional reset refuses; absence proves no earlier removal.
+
+  New reading: a healthy target refuses `ineligible`; an absent target refuses `absent`, as normal removal
+  on absence does (logic l.171). `absent` is returned only by prepare, at step (7). Apply reports a missing
+  selected row as `stale` (logic l.59–60) and readback reports no receipt, never absence (logic l.128–129),
+  so `absent` cannot appear before authority passes.
+
+- **05.3 — wrong confirmation.** Old (logic l.159, example "Wrong reset confirmation"):
+
+  > Refuse before record mutation.
+
+  New reading: `conflict`. The typed confirmation is bound to the exact selection (logic l.34–35); a
+  confirmation other than the one bound to the intent is a different canonical command under the same
+  intent ID (logic l.134–136; example l.180 lists "confirmation"). It is decided at step (6) before
+  selection, with no other receipt, scope or presence payload.
+
+- **05.4 — lost unaccepted handle.** Old (logic l.177, example "Unaccepted handle lost"):
+
+  > Refuse old selection, require new preparation.
+
+  New reading: `stale` when the handle no longer denotes a live held selection for this session and
+  authentication: after process loss, or when the current session or authentication is not the issuing one
+  (logic l.44–47 and the l.177 example). When the issuing authentication has aged out, the freshness check at
+  step (2) refuses `renewal_required` first (logic l.46). The live map is consulted at step (6), before
+  selection, and `stale` does not say whether the handle or the row changed.
+
+- **05.5 — invalid handle closure.** Old (SQL contract l.160, case "Invalid handle closure"):
+
+  > Wrong domain, malformed counter or missing original live handle cannot admit fresh work.
+
+  New reading: an exact receipt replay is matched before all of the following (logic l.131–134). A command
+  reference with a wrong domain byte, or a counter outside 1 to 2^63−1, refuses `invalid_input` (SQL
+  contract l.130–131). A live intent whose binding differs refuses `conflict` (05.3). A well-formed reference
+  without a live handle refuses `stale` (05.4).
+
+- **05.6 — expired intent.** Old (logic l.179, example "Expired intent"):
+
+  > Old intent cannot delete A2 or admit new work.
+
+  New reading: with no receipt and no live handle, apply refuses `stale` (05.4), even with fresh authority
+  (SQL contract l.165), and readback returns no receipt and never acts. The answer does not depend on A2
+  (logic l.117–118).
+
+- **05.7 — credential slot domains.** Old ([sqlite-permission-graph-v1.md](sqlite-permission-graph-v1.md)
+  l.276–279, §6 "Slot values"):
+
+  > Credential use refuses (fails closed) before evaluating authority if, in either channel and for
+  > either effect, any `allowed_set` value of either operation is a `provider` other than one byte
+  > `01`–`07` or a `connector` outside 1–4096 bytes; Any stays valid. This follows rates (l.75–76;
+  > `validate_rate_scopes`, `sqlite_rate_overrides.cpp:194–217`) minus its enumerated-allows rule
+  > (l.39–40); #730 owns the category (730.37 item 4).
+
+  New reading: the category is `denied`, as rates refuses the same class (`sqlite_rate_overrides.cpp:201`,
+  `:205`, `:210`). The check is step (4): after session, freshness and trust, before grant evaluation and
+  selection. The answer is the same whether a grant elsewhere would allow or deny.
+
+- **05.8 — category definitions.** `stale` covers a changed or missing selected row and a handle that no
+  longer denotes a live held selection for this session and authentication (05.4). `invalid_input` covers a
+  bad or foreign scope and a malformed command reference (05.5). `conflict` covers a retained or live intent
+  whose canonical command differs (05.3). No other category changes.
+
+Unchanged: the logical contract, the DDL, v26 and its values, corrections 03 and 04.

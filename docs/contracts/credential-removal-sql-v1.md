@@ -264,3 +264,6 @@ census, the budget arithmetic and the scratch probe.
   [credential-removal-repin-v26-fixes.md](credential-removal-repin-v26-fixes.md); advisor board.9).
 - R18-C1 (correction of R18's refusal column) and R18-R2 (reading of its store) for
   [advisor 730.32 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7322575622), tests PR2d.
+- Correction 05 (refusal categories of the logical contract; 730.37 item 4, 1083.3 and
+  [730.38](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429267689)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
