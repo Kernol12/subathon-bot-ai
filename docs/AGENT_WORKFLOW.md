@@ -112,10 +112,15 @@ continues under its recorded limits and review sequence.
   the reason, as above. The review packet records the draft count and the initial
   stage limit.
 - **One raise by the advisor.** The advisor may raise the stage limit once per
-  tests stage, solely for a round that adds tests for findings that repeat an
-  earlier kind as the sweep rule defines it. The new total is at most 130% of the
-  initial stage limit recorded for the first review, rounded down to whole lines.
-  The stage limit counts here, whatever smaller cap a fix round has. Only the
+  tests stage, only when the round's changes consist of adding tests and every
+  finding it addresses repeats an earlier kind under the sweep rule. A round that
+  rewrites existing tests or addresses any new kind needs the owner's approval
+  for the raise. The new total is at most 130% of the stage limit in force when
+  the first review began, rounded down to whole lines. For a stage without a case
+  table that limit is 800 lines, unless the issue already named a larger number
+  and the reason. The stage limit counts here, whatever smaller cap a fix round
+  has. If the raise takes the stage above 800 lines, the new total and the reason
+  are recorded in the issue before the round proceeds. Only the
   owner may raise a limit the owner set, and only the owner approves a raise
   outside these conditions. The advisor records the stage, the initial and the
   new limit, the round and the earlier findings on the task issue and in the
@@ -179,7 +184,10 @@ The coordinator states the tier in the PR description when the task is claimed.
   row for every place where that kind can occur, including affected paths
   outside the edited lines. Each row names the place, the fix or why the place
   was already correct, and the test or code that shows it. The author fixes all
-  of them in the same round, and the re-check packet links the table. The
+  of them in the same round, and the re-check packet links the table. When a
+  tier B tests stage has no PR yet, the sweep table is included in the local
+  re-check packet instead and posted with the tests review when the draft PR
+  opens. The
   reviewer checks the match with the earlier finding and the table for missing
   rows before anything else. A later finding of that kind in a place the table
   missed is recorded as a sweep miss in the review receipt and is judged under
@@ -214,7 +222,8 @@ plausibly have caught; the owner then keeps, widens or narrows tier A.
 Give the reviewer one packet per stage: task and brief, exact commit, owned paths,
 the contract sections and acceptance criteria that apply, checks actually run and open
 findings. Link the relevant sections instead of sending the whole contract closure.
-For a re-check, send only the changed commit, the findings and their resolutions.
+For a re-check, send the changed commit, the findings and their resolutions, plus
+the changed case-table rows and any sweep table that the rules above require.
 
 For each SQLite catalog step, list every existing reader and its version and
 migration marker checks in the first catalog review packet. Include one upgrade
