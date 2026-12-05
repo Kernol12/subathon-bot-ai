@@ -164,13 +164,19 @@ apply to that stage.
   review and the intended-red record, as before. The implementation author checks
   each obligation on the actual candidate:
   - First the author checks whether the unmodified candidate already violates
-    the contract in the way the obligation describes.
-  - Otherwise the author makes the described behaviour occur in an uncommitted
-    local copy of the candidate in the author's assigned worktree. The deliberate
-    wrong change stays out of every commit and every PR.
-  - A reviewed test detects the behaviour only if it passes on the unmodified
-    candidate and fails on the changed copy at the assertion for that behaviour.
-    A failure elsewhere, a red baseline or a setup failure settles nothing.
+    the contract in the way the obligation describes. If it does, the author
+    runs the applicable reviewed test on that candidate: a failure at the
+    assertion for the violation establishes that the test detects it. If no
+    reviewed test detects it, a test is added as described below and its failure
+    at that assertion is recorded before the code is fixed. The record names the
+    defective and the fixed commit and the test result on each.
+  - If the unmodified candidate is correct, the author makes the described
+    behaviour occur in an uncommitted local copy of the candidate in the author's
+    assigned worktree. The deliberate wrong change stays out of every commit and
+    every PR. A reviewed test detects the behaviour only if it passes on the
+    unmodified candidate and fails on the changed copy at the assertion for that
+    behaviour.
+  - A failure elsewhere, a red baseline or a setup failure settles nothing.
   - If the design rules the behaviour out, the record cites the specific code
     invariant and explains why it holds.
   - An inconclusive check leaves the obligation open.
@@ -185,8 +191,12 @@ apply to that stage.
   before the behaviour it covers is changed: tier A uses the initial review, the
   independent verification and a fresh closing review; tier B uses one
   independent reviewer, who also re-checks fixes. The source stays local until it
-  is approved; the receipts are then posted on the implementation PR, which in
-  tier B is the task's one PR. If the unmodified candidate is wrong, the record
+  is approved. Each local review receipt is kept with its exact commit, verdict
+  and findings. Once the approved commit is on the implementation PR, which in
+  tier B is the task's one PR, its receipt is published under the standing rules.
+  Rejected local receipts stay in the review packet, and the coordinator names
+  them on the PR as local review history, with the reviewed commit and the packet
+  digest. If the unmodified candidate is wrong, the record
   shows the reviewed test failing there for the intended reason before the code
   is fixed. If the candidate is correct, the record shows the reviewed test
   passing there and failing for the intended reason on the deliberately wrong
@@ -200,7 +210,14 @@ apply to that stage.
   the candidate commit, the test and the command, the results on the unmodified
   and on the deliberately wrong candidate with the assertion concerned, or the
   code reference and reasoning that show the behaviour is impossible, and links
-  the approved test-only commit where there is one. An entry closes when the
+  the approved test-only commit where there is one. Each obligation's final
+  disposition and evidence are kept in the implementation PR's review record. In
+  tier A the coordinator writes the existing implementation proof after the
+  final closing approval, against the final reviewed candidate; the test-only
+  review remains a linked receipt. The implementation reviewer checks that
+  required CI on the final head selects the added tests, or that the existing
+  ADR-0014 local-only exception is recorded for a test that cannot run on a
+  hosted runner. An entry closes when the
   independent implementation reviewer accepts the evidence; in tier A the closing
   reviewer confirms it on the final reviewed candidate. Before code approval the
   frozen baseline and the added tests run on the clean candidate, and a
@@ -210,9 +227,12 @@ apply to that stage.
   changes owner-approved scope and goes to the owner.
 - **Sweep and rounds.** A carried obligation keeps its original finding ID, its
   kind and any sweep-miss record. The sweep rule and the class audit apply in the
-  stage that makes the fix. A fix and its re-check inside an implementation
-  review keep that review's round count, and a separate test-only commit starts
-  no new count. The existing round approvals and owner stops apply.
+  stage that makes the fix. When an obligation is addressed in an existing
+  implementation fix round, the test-only review, the code fix and their
+  re-checks belong to that same round, and the approval and small-round rules
+  apply to the full round. A separate test-only commit or review packet does not
+  restart its count. The checkpoint's revision rule applies to a genuinely new
+  review, and its owner stop to new defects found after a fix round.
 
 ## Roles
 
