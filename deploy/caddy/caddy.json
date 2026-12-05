@@ -45,7 +45,7 @@
             "transport": {"protocol": "http", "versions": ["1.1"], "compression": false,
                           "dial_timeout": "3s", "response_header_timeout": "15s",
                           "read_buffer_size": 4096, "write_buffer_size": 4096,
-                          "max_conns_per_host": 1, "read_timeout": "15s", "write_timeout": "15s",
+                          "max_conns_per_host": 64, "read_timeout": "15s", "write_timeout": "15s",
                           "max_response_header_size": 2048}}],
          "terminal": true},
         {"handle": [{"handler": "static_response", "status_code": 400, "headers": {"Cache-Control": ["no-store"]}, "body": "", "close": true}],

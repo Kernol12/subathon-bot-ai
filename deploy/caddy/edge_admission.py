@@ -31,7 +31,7 @@ import sys
 # The admitted artifact and configuration (593.2 Q6; THIRD_PARTY_NOTICES.md). A change to
 # either is a new admission (ST l.157-162): the template pin moves with its review.
 CADDY_SHA256 = '4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6'  # 2.10.2
-TEMPLATE_SHA256 = 'fa365a1859deb29ca00e4096142283f8e77b6f22fecde64516677a86dfb9a475'
+TEMPLATE_SHA256 = 'fe400a33d0d777791c8e6136ecba873806bcd56e124d0eb446f87a47dc086590'
 TEMPLATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'caddy.json')
 COPY, RECORD = 'edge.json', 'record.json'  # inside SUBATHON_EDGE_PRIVATE; `.json` forces no adapter
 
@@ -62,6 +62,15 @@ def _hostport(value, loopback=False):
     return _ipv4(host) and _port(port) and (not loopback or host == '127.0.0.1')
 
 
+# The least RLIMIT_NOFILE (593.24 item 5): the 64 upstream connections per host
+# (`max_conns_per_host`), the inbound connections they serve and Caddy's own files.
+NOFILE_FLOOR = 256
+
+
+def _nofile(value):
+    return bool(_NUMBER.fullmatch(value)) and int(value) >= NOFILE_FLOOR
+
+
 # Declared inputs (593.2 Q2, Q5; 593.3): every one is required, and absent or malformed
 # keeps readiness closed. NOFILE is applied by the launcher; MEMORY_MAX and THREADS_MAX
 # are caps the deployment owner enforces (cgroup) and declares; they are not inferred.
@@ -74,7 +83,7 @@ DECLARED = {
     'SUBATHON_EDGE_UPSTREAM': _hostport,
     'SUBATHON_EDGE_PINGBACK': lambda v: _hostport(v, loopback=True),
     'SUBATHON_EDGE_PRIVATE': _path,
-    'SUBATHON_EDGE_NOFILE': _NUMBER.fullmatch,
+    'SUBATHON_EDGE_NOFILE': _nofile,
     'SUBATHON_EDGE_MEMORY_MAX': _NUMBER.fullmatch,
     'SUBATHON_EDGE_THREADS_MAX': _NUMBER.fullmatch,
 }
@@ -180,6 +189,47 @@ def private_ok(path):
     return stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o700
 
 
+def ancestor_ok(uid, gid, mode, euid):
+    """One ancestor directory of PRIVATE, from its lstat (593.23 item 3, 593.24 item 3): a
+    directory, owned by root or the edge uid, writable by no group or other unless sticky.
+    Under owner RR = B only root and the edge uid are trusted; gid decides nothing, because
+    group write lets every group member other than the edge uid rename PRIVATE."""
+    del gid  # deliberately unused: see above
+    return stat.S_ISDIR(mode) and uid in (0, euid) and (mode & 0o022 == 0 or bool(mode & stat.S_ISVTX))
+
+
+def chain_ok(private):
+    """PRIVATE is canonical (no symlink in it, itself included) and every ancestor up to /
+    passes `ancestor_ok`, so nobody but root and the edge uid can swap it (593.24 item 2)."""
+    if os.path.realpath(private) != private:
+        return False
+    euid, parent = os.geteuid(), os.path.dirname(private)
+    while True:
+        st = os.lstat(parent)
+        if not ancestor_ok(st.st_uid, st.st_gid, st.st_mode, euid):
+            return False
+        if parent == '/':
+            return True
+        parent = os.path.dirname(parent)
+
+
+def storage_inside(config, private):
+    """SC Q5 C9: certificate storage normalizes to a path inside PRIVATE."""
+    root = config.get('storage', {}).get('root')
+    return isinstance(root, str) and os.path.normpath(root).startswith(private + '/')
+
+
+def caddy_environ(env):
+    """Caddy's whole environment (R593I-8, 593.24 item 4): the declared inputs, and HOME,
+    the XDG dirs and TMPDIR inside PRIVATE with a fixed PATH, whatever the caller passed.
+    LANG and LC_* are not passed."""
+    private = env['SUBATHON_EDGE_PRIVATE']
+    out = {name: env[name] for name in DECLARED}
+    out.update(HOME=private + '/home', XDG_DATA_HOME=private + '/data', XDG_CONFIG_HOME=private + '/config',
+               TMPDIR=private + '/tmp', PATH='/usr/bin:/bin')
+    return out
+
+
 def _write_new(path, data):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o400)
     try:
@@ -200,7 +250,9 @@ def argv_for(caddy, env):
 
 def launch(argv):
     """`launch CADDY CONFIG`: admit, write the private copy and its record, set the limits,
-    then exec Caddy (T592-11: the started PID is Caddy itself)."""
+    then exec Caddy (T592-11: the started PID is Caddy itself). The order is fixed: usage,
+    environment, artifact, config, PRIVATE's chain, PRIVATE, copy and record, the saved
+    stderr, limits, then the redirect and exec."""
     try:
         if len(argv) != 3:
             raise Refused('usage')
@@ -214,6 +266,10 @@ def launch(argv):
         if data != admitted(env):
             raise Refused('config-unadmitted')
         private = env['SUBATHON_EDGE_PRIVATE']
+        if not storage_inside(json.loads(data), private):
+            raise Refused('config-storage')
+        if not chain_ok(private):
+            raise Refused('private-ancestor')
         try:
             os.mkdir(private, 0o700)
             os.chmod(private, 0o700)
@@ -229,6 +285,10 @@ def launch(argv):
                   'mtime_ns': st.st_mtime_ns, 'ctime_ns': st.st_ctime_ns,
                   'sha256': hashlib.sha256(data).hexdigest()}
         _write_new(os.path.join(private, RECORD), json.dumps(record, sort_keys=True).encode())
+        # The original stderr, kept for the exec-failed line after the redirect below. os.dup
+        # returns a non-inheritable (CLOEXEC) fd, so Caddy never holds it (593.22). Taken
+        # before setrlimit, which may leave no free fd below the new limit.
+        saved = os.dup(2)
         nofile = int(env['SUBATHON_EDGE_NOFILE'])
         resource.setrlimit(resource.RLIMIT_NOFILE, (nofile, nofile))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -237,18 +297,22 @@ def launch(argv):
     except Exception:  # noqa: BLE001 - any other failure is a refusal, never a traceback
         return _refuse('launch', 'failed')
     # ST l.290-292: Caddy's stdout and stderr go to /dev/null from launch; stdin is empty,
-    # so the pingback payload is empty too. Nothing can be refused or logged after this.
-    null_in = os.open('/dev/null', os.O_RDONLY)
-    null_out = os.open('/dev/null', os.O_WRONLY)
-    os.dup2(null_in, 0)
-    os.dup2(null_out, 1)
-    os.dup2(null_out, 2)
-    os.execve(caddy, argv_for(caddy, env), env)
-
-
-def _refuse(role, code):
+    # so the pingback payload is empty too. A failure from here on (R593I-7) is reported on
+    # the saved stderr; nothing else is refused or logged.
     try:
-        os.write(2, f'{role}: refused: {code}\n'.encode('ascii'))
+        null_in = os.open('/dev/null', os.O_RDONLY)
+        null_out = os.open('/dev/null', os.O_WRONLY)
+        os.dup2(null_in, 0)
+        os.dup2(null_out, 1)
+        os.dup2(null_out, 2)
+        os.execve(caddy, argv_for(caddy, env), caddy_environ(env))
+    except OSError:
+        return _refuse('launch', 'exec-failed', saved)
+
+
+def _refuse(role, code, fd=2):
+    try:
+        os.write(fd, f'{role}: refused: {code}\n'.encode('ascii'))
     except OSError:
         pass
     return 2 if role == 'launch' else 1
@@ -331,8 +395,8 @@ def _facts(config, private):
     checks = {
         'K4': config.get('admin') == CLOSED_ADMIN,
         'C10': config.get('logging') == {'sink': DISCARD, 'logs': {'default': DISCARD}},
-        'C9': str(config.get('storage', {}).get('root', '')).startswith(private + '/'),
-        'C8': 'session_tickets' in config.get('apps', {}).get('tls', {}),
+        'C9': storage_inside(config, private),
+        'C8': config.get('apps', {}).get('tls', {}).get('session_tickets') == {'disabled': True},
         'C6': bool(proxies) and all(p.get('transport', {}).get('max_conns_per_host') for p in proxies),
         'C7': bool(bodies) and all(b.get('max_size') for b in bodies),
         'servers': bool(servers),
@@ -385,7 +449,7 @@ def ready(argv):
                                                                    'ctime_ns')) and
               hashlib.sha256(data).hexdigest() == record['sha256'])
         check('K6', lambda: data == admitted(env))
-        check('V1', lambda: environ_of(pid) == env)
+        check('V1', lambda: environ_of(pid) == caddy_environ(env))
         nofile = env['SUBATHON_EDGE_NOFILE']
         check('L1', lambda: _limit(pid, 'Max open files') == (nofile, nofile))
         check('L2', lambda: _limit(pid, 'Max core file size') == ('0', '0'))
