@@ -241,6 +241,55 @@ foreach(api_013_order IN ITEMS wxy xyw ywx)
         endforeach()
     endforeach()
 endforeach()
+# C28 rows (round 12, T600I-47 to -50), as C28_floor_ops_data names them; the cases come from
+# the round-12 matrix's rows12.py.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_reader IN ITEMS qt io w)
+        foreach(api_013_run IN ITEMS
+                fl_qmv0 fl_qmv0_qhret_wnew fl_qmv0_qmfend0 fl_qmv1 fl_qmv1_qhret fl_qmv1_qmfend1
+                take_fl_qmvat0 take_fl_qmvat1 take_fl_qmva0t_wnew take_fl_qmva1t fl_qmva01_wnew
+                fl_qmva10 fl_imv0 fl_imv0_ihret_wnew fl_imv0_imfend0 fl_imv1 fl_imv1_ihret
+                fl_imv1_imfend1 take_fl_imvat0 take_fl_imvat1 take_fl_imva0t_wnew take_fl_imva1t
+                fl_imva01_wnew fl_imva10 fl_wmv0 fl_wmv0_whret_wnew fl_wmv0_wmfend0 fl_wmv1
+                fl_wmv1_whret fl_wmv1_wmfend1 take_fl_wmvat0 take_fl_wmvat1 take_fl_wmva0t_wnew
+                take_fl_wmva1t fl_wmva01_wnew fl_wmva10 fl_xmv0 fl_xmv0_xhret_wnew fl_xmv0_xmfend0
+                fl_xmv1 fl_xmv1_xhret fl_xmv1_xmfend1 take_fl_xmvat0 take_fl_xmvat1
+                take_fl_xmva0t_wnew take_fl_xmva1t fl_xmva01_wnew fl_xmva10 fl_smv0
+                fl_smv0_shret_wnew fl_smv0_smfend0 fl_smv1 fl_smv1_shret fl_smv1_smfend1
+                take_fl_smvat0 take_fl_smvat1 take_fl_smva0t_wnew take_fl_smva1t fl_smva01_wnew
+                fl_smva10 fl_xmv0_xfac fl_xmv0_xobth_xrd fl_srd_srd fl_srd_srd_srd xret_fl_m3_m3_m3
+                xrd_xret_fl_m3_m3 xrd_xret_fl_m3_m3_m3 fl_xfac_xfac fl_xfac_xfac_xfac
+                xrd_fl_xfac_xfac xrd_fl_xfac_xfac_xfac fl_wret0_wm3_wm3_wnew
+                fl_wret0_wm3_wm3_wm3_wnew wrd_fl_wret0_wm3_wnew wrd_fl_wret0_wm3_wm3_wnew
+                wrd_fl_wret0_wm3_wm3_wm3_wnew fl_wfac_wfac fl_wfac_wfac_wfac wrd_fl_wfac_wfac
+                wrd_fl_wfac_wfac_wfac fl_wobt_qasgl0 fl_qasgs0 fl_qasgl1 fl_qasgself fl_wobt_iasgl0
+                fl_iasgs0 fl_iasgl1 fl_iasgself fl_wobt_wasgl0 fl_wasgs0 fl_wasgl1 fl_wasgself
+                fl_wobt_xasgl0 fl_xasgs0 fl_xasgl1 fl_xasgself fl_wobt_sasgl0 fl_sasgs0 fl_sasgl1
+                fl_sasgself fl_qcpy0_oo_cend fl_qcpy0_cend_oo fl_qcpy0_xrd_cend fl_qcpy0_cend_xrd
+                fl_oo_qasg fl_qasg_oo fl_xrd_qasg fl_qasg_xrd fl_wobt_oo_qasgl0 fl_wobt_qasgl0_oo
+                fl_wobt_xrd_qasgl0 fl_wobt_qasgl0_xrd fl_oo_qasgs0 fl_qasgs0_oo fl_xrd_qasgs0
+                fl_qasgs0_xrd fl_oo_qasgl1 fl_qasgl1_oo fl_xrd_qasgl1 fl_oo_qasgself fl_qasgself_oo
+                fl_xrd_qasgself fl_qasgself_xrd fl_wobt_oo_qend0 fl_wobt_qend0_oo fl_wobt_xrd_qend0
+                fl_wobt_qend0_xrd take_fl_oo_qtret take_fl_qtret_oo take_fl_xrd_qtret
+                take_fl_qtret_xrd fl_oo_itake fl_itake_oo fl_xrd_itake fl_itake_xrd fl_oo_iwork
+                fl_iwork_oo fl_xrd_iwork fl_iwork_xrd fl_oo_istat fl_istat_oo fl_xrd_istat
+                fl_istat_xrd fl_oo_wpw0 fl_wpw0_oo fl_xrd_wpw0 fl_wpw0_xrd fl_oo_qmv1 fl_qmv1_oo
+                fl_xrd_qmv1 fl_qmv1_xrd fl_qmv1_oo_qhret fl_qmv1_qhret_oo fl_qmv1_xrd_qhret
+                fl_qmv1_oo_qmfend1 fl_qmv1_qmfend1_oo fl_qmv1_xrd_qmfend1 fl_qmv1_qmfend1_xrd
+                take_fl_oo_qmvat1 take_fl_qmvat1_oo take_fl_xrd_qmvat1 take_fl_qmvat1_xrd fl_oo_hmv
+                fl_hmv_oo fl_xrd_hmv fl_hmv_xrd fl_qasg_qasg fl_qasg_qasg_qasg fl_qmv1_qmv0
+                fl_qcpy0_cend_qcpy1_cend fl_qasgs0_qmv1_istat fl_qmv1_qasg_qcpy0_cend
+                take_fl_qtret_qmv1_qhret fl_wpw0_xpw1
+            )
+            foreach(api_013_height IN ITEMS hi lo)
+                foreach(api_013_kind IN ITEMS drop kept)
+                    list(APPEND api_013_resources_cases
+                         "C28_floor_ops:${api_013_reader}_${api_013_run}_${api_013_height}_${api_013_kind}_${api_013_order}")
+                endforeach()
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
 foreach(api_013_case IN LISTS api_013_resources_cases)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
