@@ -270,3 +270,6 @@ census, the budget arithmetic and the scratch probe.
 - Correction 06 (slot-domain classes and session mapping; R730H-2 and R730H-4 under
   [730.39](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429622638)) in
   [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 07 (graph-failure table, in-domain wording of 06.1, projection limits; Codex V730P3A-2/-3/-6 under
+  [730.42](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429943542)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).

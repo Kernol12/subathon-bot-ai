@@ -231,3 +231,43 @@ mapping. The logical contract stays byte-identical.
 
 Unchanged: correction 05 apart from the 05.7 narrowing above, the logical contract, the DDL, v26 and its values,
 corrections 03 and 04.
+
+## Correction 07 (graph failures, in-domain wording, projection limits)
+
+[#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), advisor decision
+[730.42](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429943542) on the Codex verification of
+`40118eac` (V730P3A-2, V730P3A-3, V730P3A-6). Corrections 05 and 06 stay as written; 07 adds to 06.1 and changes the
+reading of its closing sentence. The logical contract stays byte-identical.
+
+- **07.1 — graph-failure table (step 3).** New text: the step-3 graph load maps every `PermissionGraphFailure`
+  before authority and discloses no presence, record health or key facts, as rates does
+  (`sqlite_rate_overrides.cpp:247–248`):
+
+  | Graph load result | Category |
+  | --- | --- |
+  | `resource_limit` | `resource_limit` |
+  | `missing` | `unavailable` |
+  | `unavailable` | `unavailable` |
+  | `invalid_data` | `unavailable` |
+
+  A load that returns `missing` or `unavailable` therefore refuses `unavailable` at step (3).
+
+- **07.2 — in-domain values (rewords 06.1).** Old (06.1, last sentence of the connector-edge paragraph):
+
+  > Every class refuses before authority, in either channel and for either effect,
+  > and none depends on credential presence, record health or key facts.
+
+  New:
+
+  > Only the loader-refused classes (step (3)) and the out-of-domain class (step (4)) refuse, before authority,
+  > in either channel and for either effect, and none depends on credential presence, record health or key facts.
+  > In-domain values (`provider` one byte `01`–`07`, `connector` 1–4096 bytes, or Any) do not refuse here; they go
+  > on to grant evaluation at step (5).
+
+- **07.3 — projection limits.** New text: every step-3 graph load and projection, including any second projection
+  of the loaded graph, uses the `PermissionGraphLimits` supplied to the owner's constructor, never a fixed default.
+  So under raised limits a 4097-byte connector reaches step (4) and refuses `denied`, and under default limits it
+  refuses `resource_limit` at step (3) (06.1).
+
+Unchanged: corrections 05 and 06 as written apart from the 07.2 reading, the logical contract, the DDL, v26 and its
+values, corrections 03 and 04.
