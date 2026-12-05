@@ -286,3 +286,6 @@ census, the budget arithmetic and the scratch probe.
   V730P3A-14 under [730.47](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7431044370) and
   [730.48](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7431073659)) in
   [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 11 (composition invariant after an uncertain outcome; 10.4 corrected; V730P3A-17 and R730H5R-1 under the
+  owner's decision HH = A, recorded by advisor 730.50) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).

@@ -1,11 +1,12 @@
-# Provider credential removal storage — corrections 03 to 10 (fixture v26 identity, authority tag 04, refusal categories, slot-domain classes and session mapping, graph failures, check order, step 6 per operation, canonical replay)
+# Provider credential removal storage — corrections 03 to 11 (fixture v26 identity, authority tag 04, refusal categories, slot-domain classes and session mapping, graph failures, check order, step 6 per operation, canonical replay, composition invariant)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A. This file holds correction 03 to
-the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and corrections 05 to 10, the refusal
+the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and corrections 05 to 11, the refusal
 categories and check order of the [logical contract](credential-removal-logic-v1.md): 05 (refusal categories),
 06 (slot-domain classes and session mapping), 07 (graph failures, in-domain wording, projection limits), 08 (check
 order, evaluator mapping and key-failure position), 09 (step 6 per operation, step-1 action checks, unresolved
-and broken intents) and 10 (full canonical replay, undecodable-row order, step-7 continuation, suspended scope). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
+and broken intents), 10 (full canonical replay, undecodable-row order, step-7 continuation, suspended scope) and 11
+(composition invariant after an uncertain outcome, with 10.4 corrected). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
 its [fixes file](credential-removal-repin-v26-fixes.md) and [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md)
 [65]) stays byte-stable; this sibling changes the readings below. Advisor decision
 [730.17 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7306820964), option (a), following
@@ -604,3 +605,67 @@ quotation. The logical contract stays byte-identical.
 
 The file title and opening paragraph now list corrections 03 to 10 (prose only). Unchanged: the text of corrections
 03 to 09, the logical contract, the DDL, v26 and its values.
+
+## Correction 11 (composition invariant after an uncertain outcome; 10.4 corrected)
+
+[#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), the owner's decision HH = A with the test condition
+(2026-12-05), recorded by advisor 730.50, on Codex V730P3A-17 and re-check R730H5R-1 (advisor note 730.49). The text
+of corrections 03 to 10.3 stays as written; 11.2 supersedes 10.4 by quotation. The logical contract stays
+byte-identical.
+
+- **11.1 — composition invariant (owner, HH = A).** After an uncertain outcome, the credential-removal owner is
+  discarded with the failed writer; a new owner and writer exist only after a process restart or a validated
+  recovery. Sources in the merged host contract
+  ([api-host-lifecycle-boundary-v1.md](api-host-lifecycle-boundary-v1.md)):
+  - l.128–129: "outcome_unknown/uncertain_outcome then two not_started/writer_unavailable, storage inactive, no
+    handoff";
+  - l.235 (HL10): "No serving admission; one fence/deadline/cleanup; restart refuses";
+  - l.263: "No protected reply after stop/uncertainty … Host has no source-rebind/publication facade."
+
+  The writer alone does not enforce it: the failed instance stays closed (`server/src/sqlite_writer.cpp`
+  l.1433–1436 set `stopping_` and close; l.1170–1171 refuse reopening it), but `close()` releases the file lease
+  (l.1358–1363), so a fresh writer could open in the same process (730.49). The invariant is therefore a
+  composition rule. The owner's binding test condition (730.50) is a PR3b obligation: after an uncertain outcome,
+  opening a new writer or owner in the same process is refused until restart or validated recovery. If PR3b shows
+  that no composition point refuses a fresh writer in-process, the work stops and goes to the advisor and the owner,
+  with option B as the safe option.
+
+  Consequences for step 6: a suspended handle (09.5) is never met by a production turn. Through the failed writer
+  no turn is admitted (`not_started` / `writer_unavailable`, `sqlite_writer.cpp` l.1250–1251), and the owner that
+  holds the handle is discarded with it. 09.5's step-6 `uncertain` stays as the owner-level guard of SQL contract
+  l.98–99; it is observable only through the public `finish(intent, SqliteWorkResult)` with a synthetic uncertain
+  completion (V730P3A-18), which PR3b keeps apart from writer fail-close tests and recovery tests.
+
+- **11.2 — 10.4 corrected.** Old (10.4, in full):
+
+  > Step 6 adds no refusal for it. In-process no such work reaches the owner: an uncertain outcome closes the shipped
+  > writer for the process (`server/include/subathon/server/sqlite_writer.hpp` l.139–141, "Active rollback failure
+  > returns uncertain_outcome and closes the writer"; `server/src/sqlite_writer.cpp` l.1036–1046, `make_unknown()`
+  > calling `fail_close_()`), and later work is refused `not_started` / `writer_unavailable` before the owner runs
+  > (`sqlite_writer.cpp` l.1250–1251). This is the project's rule for an uncertain COMMIT
+  > ([application-transaction-bundle-v1.md](application-transaction-bundle-v1.md) l.51–55;
+  > [contribution-review-writer-v1.md](contribution-review-writer-v1.md) l.277–278). After recovery no handle survives
+  > (SQL contract l.95–96); a fresh authorized exact readback reconciles the original intent (logic l.127–128;
+  > contribution-review-writer-v1 l.296–299), and a different intent selects from the recovered store at step 7,
+  > where the exact-row check keeps logic l.101 (committed: `absent` or `stale`; rolled back: the unchanged row).
+  > A known rollback is not uncertain: the handle may be kept (SQL contract l.99) and new work is ordinary. 09.5's
+  > step-6 `uncertain` for a suspended exact intent stays as the owner-level guard of SQL contract l.98–99.
+
+  New (10.4 as corrected): Step 6 adds no refusal for it; 730.47 (a) stands. In-process no such work reaches the
+  owner because of the composition invariant (11.1): after an uncertain outcome the owner is discarded with the
+  failed writer, and that writer refuses later work `not_started` / `writer_unavailable` before any owner runs
+  (`sqlite_writer.hpp` l.139–141; `sqlite_writer.cpp` l.1036–1046, l.1250–1251). Closing the failed writer instance
+  does not by itself stop a fresh writer in the same process (`sqlite_writer.cpp` l.1358–1363; 730.49); 11.1 does,
+  and PR3b tests its refusal (730.50). This is the project's rule for an uncertain COMMIT
+  ([application-transaction-bundle-v1.md](application-transaction-bundle-v1.md) l.51–55;
+  [contribution-review-writer-v1.md](contribution-review-writer-v1.md) l.277–278). After a process restart or a
+  validated recovery a new owner and writer exist (11.1) and no handle survives (SQL contract l.95–96); a fresh
+  authorized exact readback reconciles the original intent (logic l.127–128; contribution-review-writer-v1
+  l.296–299), and a different intent selects from the recovered store at step 7, where the exact-row check keeps
+  logic l.101 (committed: `absent` or `stale`, or the replacement selected afresh; rolled back: the unchanged row).
+  A known rollback is not uncertain: the handle may be kept (SQL contract l.99) and new work is ordinary. 09.5's
+  step-6 `uncertain` for a suspended exact intent stays as the owner-level guard of SQL contract l.98–99, observable
+  only through the synthetic `finish()` seam (11.1).
+
+The file title and opening paragraph now list corrections 03 to 11 (prose only). Unchanged: the text of corrections
+03 to 10, the logical contract, the DDL, v26 and its values.
