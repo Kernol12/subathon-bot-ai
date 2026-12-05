@@ -189,7 +189,8 @@ std::variant<IntakeAdmission, Status> classify(const Lane &lane, const Item &ite
         return IntakeAdmission::audit_only;
     if (!item.activity) {
         // Unresolved potential overlap holds (r3 S8); a proved disjoint partition uses its
-        // own receipt identity (r3 L72-73, STORAGE-026 #993).
+        // own receipt identity (r3 L72-73, STORAGE-026 #993). For a live item the bytes are
+        // only a candidate: receipt_unit admits it on the registered profile's verdict (#1002).
         if (item.disjointness_proof.isEmpty())
             return IntakeAdmission::audit_only;
     }
@@ -410,43 +411,56 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
     const auto lane = read_lane(session, scope, head->fence.policy_revision);
     if (!lane)
         return refused(session, Status::stale);
-    const auto admission = classify(*lane, item, request.slot_evidence);
-    if (const auto *status = std::get_if<Status>(&admission))
+    const auto classified = classify(*lane, item, request.slot_evidence);
+    if (const auto *status = std::get_if<Status>(&classified))
         return refused(session, *status);
+    auto admission = std::get<IntakeAdmission>(classified);
+    // #1002: live primary individual support without verified activity rests only on its
+    // non-empty disjointness proof (classify holds empty bytes), which the registered
+    // profile's validator decides. History slots keep their #780 evidence.
+    const bool proof_dependent = !item.activity && !request.slot &&
+                                 admission == IntakeAdmission::creation_eligible_verified_support;
     // An admitted key replays only with its complete immutable input: every Item field is
     // retained in the receipt (identity, facts), the entry (key, normalized bytes,
     // activity, slot, admission) or the AIC1 capture (the rest), and all must match. The
     // replay reads back the retained receipt and capture and never samples arrival again
-    // (V288I-1, V288I-2, V288I-8).
+    // (V288I-1, V288I-2, V288I-8). The entry is read before the validator, which is never
+    // called for a retained key; its verdict is not compared, so a later profile revision
+    // replays the retained admission or hold (#1002 R1002-1).
     if (const auto retained = read_entry(session, scope, request.key, head->fence)) {
         const auto &kept = retained->input;
         const auto capture = decode_capture(kept.capture);
+        const bool same_admission =
+            kept.admission == admission ||
+            (proof_dependent && kept.admission == IntakeAdmission::audit_only);
         if (!capture || capture->item != captured_item(item) ||
             kept.normalized != item.normalized ||
             kept.receipt.identity != receipt_identity(scope, item) ||
             kept.receipt.facts != item.facts || kept.activity != item.activity ||
-            kept.history != request.slot || kept.admission != std::get<IntakeAdmission>(admission))
+            kept.history != request.slot || !same_admission)
             return refused(session, Status::conflict);
         const auto replay = read_attempt(session, kept, retained->attempt);
         session.commit();
         return {managed_status(replay.status), retained->attempt};
     }
-    // C-13 (288.19): live disjoint support without verified activity is admitted only for
-    // the overlap set's current registered primary source under the installation's current
-    // policy; non-empty proof bytes are not yet validated by the provider profile (#1002).
-    if (!item.activity && !request.slot &&
-        std::get<IntakeAdmission>(admission) ==
-            IntakeAdmission::creation_eligible_verified_support) {
+    if (proof_dependent) {
+        // C-13 (288.19): live disjoint support without verified activity is admitted only
+        // for the overlap set's current registered primary source under the installation's
+        // current policy. The verdict below adds to this guard (R1002-3).
         const auto policies = session.execute(
             {"SELECT max(revision) FROM main.subathon_intake_policies WHERE installation=?",
              {scope.installation}});
         if (policies.size() != 1 ||
             policies.front().front().toLongLong() != head->fence.policy_revision)
             return refused(session, Status::held);
+        // Only `proved` from the currently registered profile's validator admits; a refusal
+        // or a profile without a validator holds the observation as audit only (r3 S8).
+        if (!inputs.disjointness ||
+            inputs.disjointness(request.selection, item) != DisjointnessVerdict::proved)
+            admission = IntakeAdmission::audit_only;
     }
     auto support = request.captured ? *request.captured : inputs.capture(item);
-    if (std::get<IntakeAdmission>(admission) ==
-        IntakeAdmission::creation_eligible_verified_support) {
+    if (admission == IntakeAdmission::creation_eligible_verified_support) {
         if (const auto status =
                 effective_conditions(session, scope, *head, request.slot, support.conditions);
             status != Status::committed)
@@ -459,7 +473,7 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                              encode_capture(capture),
                              {receipt_identity(scope, item), item.facts, capture.support.arrival},
                              item.activity,
-                             std::get<IntakeAdmission>(admission),
+                             admission,
                              request.slot,
                              {},
                              {},

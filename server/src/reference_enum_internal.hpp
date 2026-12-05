@@ -30,13 +30,23 @@ template <class E> constexpr unsigned tag_max() {
                          unsigned(E::record_only)});
     if constexpr (std::is_same_v<E, subathon::core::EvidenceReviewChoice>)
         return std::max({unsigned(E::await_confirmation), unsigned(E::accept_labelled_report)});
+    if constexpr (std::is_same_v<E, subathon::core::SettlementPolicy>)
+        return std::max({unsigned(E::require_settlement_review),
+                         unsigned(E::accept_provider_settlement), unsigned(E::record_only)});
+    if constexpr (std::is_same_v<E, subathon::core::SettlementReviewChoice>)
+        return std::max(
+            {unsigned(E::await_settlement), unsigned(E::accept_labelled_completion)});
+    if constexpr (std::is_same_v<E, subathon::core::UnresolvedSettlementReason>)
+        return std::max(
+            {unsigned(E::unclassified), unsigned(E::refund_coverage_unverified)});
     if constexpr (std::is_same_v<E, subathon::core::ContributionBlocker>)
         return std::max({unsigned(E::payment_evidence_required),
                          unsigned(E::evidence_review_required), unsigned(E::record_only_policy),
                          unsigned(E::missing_source_amount), unsigned(E::missing_rate),
                          unsigned(E::valuation_unresolved), unsigned(E::review_pending),
                          unsigned(E::review_rejected), unsigned(E::already_applied),
-                         unsigned(E::settlement_review_required)});
+                         unsigned(E::settlement_review_required),
+                         unsigned(E::settlement_record_only)});
     if constexpr (std::is_same_v<E, subathon::core::PermissionDelegationContext>)
         return std::max({unsigned(E::role_edit), unsigned(E::invitation),
                          unsigned(E::individual_override), unsigned(E::automation_authorization)});

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# RULES-007 tests stage, default OFF. rule_chain_state_stub.cpp is a test-only
-# placeholder; the implementation replaces it with server/src definitions.
+# RULES-007 tests stage, default OFF. rule_chain_state_stub.cpp is a test-only placeholder
+# for the members RULES-009 (#1027) still owes; it replaces them with server/src definitions.
 # The fakes in this directory stand in for #943, #944, #867, MILE-07 reset and the
 # restore owner, and each is an implementation-stage gate. The stage-1 store starts from
 # the shipped v23 base (built from a blank file with the storage_021 test hold issuer) and
@@ -10,9 +10,11 @@
 if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
     message(FATAL_ERROR "RULES-007 stage 1 requires the STORAGE-021 stage option (v22 donor)")
 endif()
-# 776.86: the stage-1 cases are split by implementation part into three executables, each
-# enrolled in CI by the part that turns it fully green: upgrade (a, RULES-007), chain
-# (b, RULES-008) and milestones (c, RULES-009). They share sources, libraries and labels.
+# 776.86: the stage-1 cases are split by implementation part into executables, each
+# enrolled in CI by the part that turns it fully green: upgrade (a, RULES-007), chain and
+# recovery (b, RULES-008 sub-PRs b1 and b2, 1026.3 Q6) and milestones (c, RULES-009). They share
+# sources, libraries and labels. Recovery compiles chain_tests.cpp with RULES_007_CHAIN_RECOVERY,
+# which selects the b2 rows.
 set(rules_007_case_sources rule_chain_state_stub.cpp
     reserved_origin_paths.cpp vn_reader_controls.cpp vn_owning_ports.cpp
     "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
@@ -26,12 +28,14 @@ set(rules_007_case_libraries subathon_contribution_review subathon_sqlite_receip
     subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql
     subathon_rule_chain subathon_rule_chain_state)
 set(rules_007_case_targets)
-foreach(part upgrade chain milestones)
+foreach(part upgrade chain recovery milestones)
     string(REPLACE "milestones" "milestone" source "${part}")
-    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2); chain and milestones stay
-    # intentional red until RULES-008 (#1026) and RULES-009 (#1027).
+    string(REPLACE "recovery" "chain" source "${source}")
+    # Part (a) turns the upgrade target green (CI-enrolled, I776A-2), and RULES-008 (#1026) the
+    # chain (sub-PR b1) and recovery (b2) targets; milestones (RULES-009, #1027) stays
+    # intentional red until its part lands.
     set(labels "rules-007;acceptance;qt;server")
-    if(NOT part STREQUAL "upgrade")
+    if(part STREQUAL "milestones")
         string(APPEND labels ";intentional-red")
     endif()
     subathon_add_qt_suite(server_rules_007_${part}
@@ -70,5 +74,11 @@ foreach(target ${rules_007_case_targets})
 endforeach()
 set_tests_properties(rules-007-upgrade.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
     ENVIRONMENT "STORAGE_021_DONOR=${CMAKE_CURRENT_BINARY_DIR}/../storage-021-donors/v22-1024.sqlite")
-# G776-2's notice read-back goes through the shipped job owner (contract [63]).
-target_link_libraries(server_rules_007_chain PRIVATE subathon_sqlite_delivery_jobs)
+target_compile_definitions(server_rules_007_recovery PRIVATE RULES_007_CHAIN_RECOVERY)
+# G776-2's notice read-back goes through the shipped job owner (contract [63]). Both executables
+# compile chain_tests.cpp, so both link it.
+# The chain cases also decode a child's MCA1 context through the shipped codec (1026.12).
+target_link_libraries(server_rules_007_chain PRIVATE subathon_sqlite_delivery_jobs
+    subathon_modifier_capture)
+target_link_libraries(server_rules_007_recovery PRIVATE subathon_sqlite_delivery_jobs
+    subathon_modifier_capture)

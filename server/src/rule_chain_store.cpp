@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "rule_chain_store.hpp"
+
+#include <stdexcept>
+#include <subathon/server/sqlite_receipts.hpp>
+
+namespace subathon::server::rule_chain_state::store {
+namespace {
+
+[[noreturn]] void malformed() { throw std::runtime_error("Malformed rule-chain row"); }
+
+QList<QVariant> key_values(const chain::ChainKey &key) {
+    return {bytes(key.installation), bytes(key.root)};
+}
+std::uint32_t u32(const QVariant &cell) {
+    if (cell.isNull())
+        malformed();
+    const auto value = cell.toLongLong();
+    if (value < 0 || value > 0xffffffffLL)
+        malformed();
+    return std::uint32_t(value);
+}
+std::optional<std::string> optional_text(const QVariant &cell) {
+    return cell.isNull() ? std::nullopt : std::optional{text(cell)};
+}
+core::ReceiptId receipt(const QVariant &cell) {
+    if (cell.isNull())
+        malformed();
+    return {decode_receipt_uint64(cell.toByteArray())};
+}
+chain::UnitPurpose purpose(const QVariant &cell) {
+    const auto value = u32(cell);
+    if (value > 1)
+        malformed();
+    return value == 0 ? chain::UnitPurpose::event_pass : chain::UnitPurpose::released_occurrences;
+}
+SqlRows select(const SqliteWorkSession &session, const QString &sql, const chain::ChainKey &key) {
+    return session.execute({sql, key_values(key)});
+}
+
+} // namespace
+
+QByteArray bytes(const std::string &value) {
+    return value.empty() ? QByteArray("", 0) : QByteArray(value.data(), qsizetype(value.size()));
+}
+std::string text(const QVariant &cell) {
+    const auto data = cell.toByteArray();
+    return std::string(data.constData(), std::size_t(data.size()));
+}
+
+StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &key) {
+    StoredChain out;
+    out.key = key;
+    constexpr auto where = " WHERE installation_ref=? AND root_ref=?";
+    if (const auto rows =
+            select(session,
+                   QStringLiteral("SELECT normalized_occurrence_ref,admission_ref,"
+                                  "profile_depth,profile_count,profile_active_roots,"
+                                  "profile_pending_events,profile_owned_bytes,"
+                                  "first_unit_ref FROM main.subathon_rule_chain_roots") +
+                       where,
+                   key);
+        !rows.isEmpty()) {
+        const auto &r = rows.front();
+        out.root = StoredRoot{
+            text(r[0]),
+            text(r[1]),
+            {{u32(r[2]), u32(r[3])}, u32(r[4]), u32(r[5]), std::size_t(r[6].toLongLong())},
+            text(r[7])};
+    }
+    for (const auto &r :
+         select(session,
+                QStringLiteral("SELECT event_ref,ordinal,depth,parent_ref,capture_ref,unit_ref,"
+                               "cause_kind,rule_ref,rule_version,action_ref,action_version,"
+                               "position,source_unit_ref,occurrence_ref,occurrence_ordinal,"
+                               "receipt_id FROM main.subathon_rule_chain_events") +
+                    where + " ORDER BY ordinal",
+                key)) {
+        chain::EventBinding binding{key, text(r[0]), optional_text(r[3]), text(r[4]), {}};
+        if (!r[6].isNull()) {
+            if (u32(r[6]) == 0)
+                binding.cause = chain::NamedAction{
+                    {text(r[7]), text(r[8]), text(r[9]), text(r[10]), std::size_t(u32(r[11]))}};
+            else
+                binding.cause = chain::MilestoneOccurrence{text(r[12]), text(r[13]), u32(r[14])};
+        }
+        out.events.push_back(
+            {{std::move(binding), u32(r[2]), u32(r[1])}, receipt(r[15]), text(r[5])});
+    }
+    for (const auto &r :
+         select(session,
+                QStringLiteral("SELECT unit_ref,sequence,purpose,anchor_ref,receipt_id,"
+                               "operation_scope,operation_ref,pass_document,pass_format FROM "
+                               "main.subathon_rule_chain_units") +
+                    where + " ORDER BY sequence",
+                key))
+        out.units.push_back({text(r[0]), u32(r[1]), purpose(r[2]), text(r[3]), receipt(r[4]),
+                             text(r[5]), text(r[6]),
+                             r[8].isNull() ? std::nullopt : std::optional{r[8].toLongLong()},
+                             r[7].isNull() ? std::nullopt : std::optional{r[7].toByteArray()}});
+    for (const auto &r : select(session,
+                                QStringLiteral("SELECT unit_ref,purpose,anchor_ref,receipt_id FROM "
+                                               "main.subathon_rule_chain_attempts") +
+                                    where + " ORDER BY rowid",
+                                key))
+        out.attempts.push_back({text(r[0]), purpose(r[1]), text(r[2]),
+                                r[3].isNull() ? std::nullopt : std::optional{receipt(r[3])}});
+    for (const auto &r : select(session,
+                                QStringLiteral("SELECT unit_ref,kind,decision_ref FROM "
+                                               "main.subathon_rule_chain_closures") +
+                                    where + " ORDER BY rowid",
+                                key))
+        out.closures.push_back({text(r[0]), int(u32(r[1])), optional_text(r[2])});
+    for (const auto &r : select(session,
+                                QStringLiteral("SELECT kind,decision_ref FROM "
+                                               "main.subathon_rule_chain_ends") +
+                                    where + " ORDER BY kind",
+                                key))
+        out.ends.push_back({int(u32(r[0])), optional_text(r[1])});
+    for (const auto &r : select(session,
+                                QStringLiteral("SELECT event_ref,kind,unit_ref FROM "
+                                               "main.subathon_rule_chain_cancellations") +
+                                    where + " ORDER BY rowid",
+                                key))
+        out.cancellations.push_back({text(r[0]), int(u32(r[1])), optional_text(r[2])});
+    for (const auto &r :
+         select(session,
+                QStringLiteral("SELECT source_unit_ref,occurrence_ref,ordinal,parent_ref,unit_ref,"
+                               "disposition,event_ref,capture_ref FROM "
+                               "main.subathon_rule_chain_occurrences") +
+                    where + " ORDER BY rowid",
+                key))
+        out.occurrences.push_back({text(r[0]), text(r[1]), u32(r[2]), text(r[3]), text(r[4]),
+                                   int(u32(r[5])), optional_text(r[6]), optional_text(r[7])});
+    if (const auto rows = select(session,
+                                 QStringLiteral("SELECT last_event_ref,reason,unit_ref FROM "
+                                                "main.subathon_rule_chain_cutoffs") +
+                                     where,
+                                 key);
+        !rows.isEmpty())
+        out.cutoff =
+            StoredCutoff{text(rows.front()[0]), int(u32(rows.front()[1])), text(rows.front()[2])};
+    for (const auto &r : select(session,
+                                QStringLiteral("SELECT capture_ref,configuration_ref,document FROM "
+                                               "main.subathon_rule_chain_captures") +
+                                    where,
+                                key))
+        out.captures[text(r[0])] = {text(r[1]), r[2].toByteArray()};
+    for (const auto &[ref, capture] : out.captures) {
+        (void)ref;
+        if (out.configurations.contains(capture.configuration_ref))
+            continue;
+        const auto rows =
+            session.execute({"SELECT document FROM main.subathon_rule_chain_configurations WHERE "
+                             "installation_ref=? AND configuration_ref=?",
+                             {bytes(key.installation), bytes(capture.configuration_ref)}});
+        if (!rows.isEmpty())
+            out.configurations[capture.configuration_ref] = rows.front()[0].toByteArray();
+    }
+    return out;
+}
+
+std::vector<std::string> chain_roots(const SqliteWorkSession &session,
+                                     const std::string &installation) {
+    std::vector<std::string> out;
+    for (const auto &r :
+         session.execute({"SELECT root_ref FROM main.subathon_rule_chain_roots WHERE "
+                          "installation_ref=? UNION SELECT root_ref FROM "
+                          "main.subathon_rule_chain_attempts WHERE installation_ref=? ORDER BY 1",
+                          {bytes(installation), bytes(installation)}}))
+        out.push_back(text(r[0]));
+    return out;
+}
+
+std::optional<std::string> root_for_occurrence(const SqliteWorkSession &session,
+                                               const std::string &installation,
+                                               const std::string &normalized_occurrence) {
+    const auto rows = session.execute({"SELECT root_ref FROM main.subathon_rule_chain_roots WHERE "
+                                       "installation_ref=? AND normalized_occurrence_ref=?",
+                                       {bytes(installation), bytes(normalized_occurrence)}});
+    return rows.isEmpty() ? std::nullopt : std::optional{text(rows.front()[0])};
+}
+
+bool receipt_has_operation(const SqliteWorkSession &session, core::ReceiptId id) {
+    return !session
+                .execute({"SELECT 1 FROM main.subathon_app_operations WHERE operation_kind=0 AND "
+                          "receipt_id=? LIMIT 1",
+                          {encode_receipt_uint64(id.value)}})
+                .isEmpty();
+}
+
+bool receipt_has_open_attempt(const SqliteWorkSession &session, const std::string &installation,
+                              core::ReceiptId id) {
+    return !session
+                .execute(
+                    {"SELECT 1 FROM main.subathon_rule_chain_attempts a WHERE "
+                     "a.installation_ref=? AND a.receipt_id=? AND NOT EXISTS(SELECT 1 FROM "
+                     "main.subathon_rule_chain_units u WHERE u.installation_ref=a.installation_"
+                     "ref AND u.root_ref=a.root_ref AND u.unit_ref=a.unit_ref) AND NOT "
+                     "EXISTS(SELECT 1 FROM main.subathon_rule_chain_closures c WHERE "
+                     "c.installation_ref=a.installation_ref AND c.root_ref=a.root_ref AND "
+                     "c.unit_ref=a.unit_ref) LIMIT 1",
+                     {bytes(installation), encode_receipt_uint64(id.value)}})
+                .isEmpty();
+}
+
+namespace {
+std::uint32_t count(const SqliteWorkSession &session, const char *table,
+                    const chain::ChainKey &key) {
+    const auto rows = select(
+        session,
+        QStringLiteral("SELECT count(*) FROM main.%1 WHERE installation_ref=? AND root_ref=?")
+            .arg(QLatin1StringView(table)),
+        key);
+    return u32(rows.front()[0]);
+}
+} // namespace
+
+std::uint32_t attempt_count(const SqliteWorkSession &session, const chain::ChainKey &key) {
+    return count(session, "subathon_rule_chain_attempts", key);
+}
+std::uint32_t unit_count(const SqliteWorkSession &session, const chain::ChainKey &key) {
+    return count(session, "subathon_rule_chain_units", key);
+}
+std::uint32_t closure_count(const SqliteWorkSession &session, const chain::ChainKey &key) {
+    return count(session, "subathon_rule_chain_closures", key);
+}
+
+bool uncleared_marker(const SqliteWorkSession &session) {
+    return !session
+                .execute({"SELECT 1 FROM main.subathon_restore_markers m WHERE NOT EXISTS(SELECT 1 "
+                          "FROM main.subathon_rule_chain_clearances c WHERE "
+                          "c.marker_ref=m.marker_ref) LIMIT 1",
+                          {}})
+                .isEmpty();
+}
+
+void insert_attempt(const SqliteWorkSession &session, const chain::ChainKey &key,
+                    const std::string &unit, chain::UnitPurpose purpose, const std::string &anchor,
+                    std::optional<core::ReceiptId> receipt,
+                    const std::optional<std::string> &normalized_occurrence) {
+    const QVariant none(QMetaType::fromType<QByteArray>());
+    (void)session.execute(
+        {"INSERT INTO main.subathon_rule_chain_attempts(installation_ref,root_ref,unit_ref,"
+         "purpose,anchor_ref,receipt_id,normalized_occurrence_ref) VALUES(?,?,?,?,?,?,?)",
+         {bytes(key.installation), bytes(key.root), bytes(unit),
+          qint64(purpose == chain::UnitPurpose::event_pass ? 0 : 1), bytes(anchor),
+          receipt ? QVariant(encode_receipt_uint64(receipt->value)) : none,
+          normalized_occurrence ? QVariant(bytes(*normalized_occurrence)) : none}});
+}
+
+void insert_closure(const SqliteWorkSession &session, const chain::ChainKey &key,
+                    const std::string &unit, int kind, const std::optional<std::string> &decision) {
+    const QVariant none(QMetaType::fromType<QByteArray>());
+    (void)session.execute(
+        {"INSERT INTO main.subathon_rule_chain_closures(installation_ref,root_ref,unit_ref,kind,"
+         "decision_ref) VALUES(?,?,?,?,?)",
+         {bytes(key.installation), bytes(key.root), bytes(unit), qint64(kind),
+          decision ? QVariant(bytes(*decision)) : none}});
+}
+
+} // namespace subathon::server::rule_chain_state::store

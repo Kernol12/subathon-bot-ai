@@ -11,7 +11,7 @@ native profile's exact correction patches are tracked. System tools are not redi
 | Boost.Multiprecision | Exact arithmetic | Bounded numeric primitives use installed headers; local1.92.0 and pinned Ubuntu1.83.0 CI tested; Boost Software License1.0; no sources/binaries bundled |
 | libsodium | Passwords/credentials/backups | Selected; not integrated |
 | QtKeychain | Linux remembered login | Selected; not integrated |
-| SQLite via Qt SQL | Durable state | Bounded Qt SQL writer/reader tested with disposable files; application schema/recovery remain pending |
+| SQLite via Qt SQL | Durable state | SQLite ≥3.43.0 (`octet_length`, STORAGE-025); bounded Qt SQL writer/reader tested with disposable files; application schema/recovery remain pending |
 | React/TypeScript/Vite | Browser management/viewer | Selected; manifests await frontend foundation task |
 | Vitest/Playwright | Browser tests | Selected; not installed/bundled |
 | Noto Sans | Default fonts | Selected; no font files bundled yet |
@@ -41,9 +41,9 @@ source identity; its configuration manifest is not ABI, native or distribution p
 
 [Ubuntu baseline inputs](tools/native_websocket_ubuntu.json) record the exact eight
 JsonCpp/OpenSSL/UUID/zlib development/runtime archives, hashes, declared dependencies
-and full installed copyright-file hashes. The workflow verifies archives before
-installation and retains the package copyright files. The runner's libc/compiler
-runtime remains a recorded host dependency. Local Arch loaded-library evidence and
+and full installed copyright-file hashes. The workflow verifies archives from a fixed
+Ubuntu snapshot before installation and retains the package copyright files. The
+runner's libc/compiler runtime remains a recorded host dependency. Local Arch loaded-library evidence and
 Ubuntu CI are different proof levels; neither establishes release packaging,
 all provider modules, complete ABI compatibility or license/source obligations for
 future distribution.

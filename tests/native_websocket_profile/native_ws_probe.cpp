@@ -33,6 +33,10 @@
 #include <thread>
 #include <unistd.h>
 #include <utility>
+#if defined(SUBATHON_NATIVE_WS_CUTOFF)
+#include "cutoff_send_shim.hpp"
+#include <vector>
+#endif
 
 namespace ws = subathon::server::native_ws;
 namespace {
@@ -318,6 +322,9 @@ Json::Value snapshot(const ws::Snapshot &s) {
     v["frame_deadline"] = instant(s.frame_deadline);
     v["message_deadline"] = instant(s.message_deadline);
     v["close_deadline"] = instant(s.close_deadline);
+#if defined(SUBATHON_NATIVE_WS_CUTOFF)
+    v["ws_bytes_handed"] = Json::UInt64(s.ws_bytes_handed); // §C7
+#endif
     return v;
 }
 
@@ -441,6 +448,167 @@ Json::Value parse(std::string_view text) {
         throw std::runtime_error("json object");
     return value;
 }
+
+#if defined(SUBATHON_NATIVE_WS_CUTOFF)
+// #1023 cutoff fixture (insertion-only; native44 compiles none of this).
+// FakeHost stands in for the host's write gate (corrections-2 §1.17). Before D it returns
+// write. From D on it returns the first matching rule for the WriteState it is shown, so
+// rows do not depend on how many write checks an implementation makes. It records each
+// state and counts peer Close notifications. A rule may queue follow-up operations with
+// queueInLoop; they run after the current IO handler and before the next poll, never
+// inside the observer call (§C0: observer calls must not call Profile).
+std::string unhex(const Json::Value &value) {
+    const auto text = value.asString();
+    if (text.size() % 2 || text.size() > 128)
+        throw std::runtime_error("hex input");
+    std::string out;
+    for (std::size_t i = 0; i < text.size(); i += 2)
+        out += static_cast<char>(std::stoul(text.substr(i, 2), nullptr, 16));
+    return out;
+}
+
+ws::LocalClose localClose(const Json::Value &j) {
+    if (!j.isMember("code"))
+        return ws::CloseWithoutStatus{};
+    const auto reason = j["reason"].asString();
+    if (reason.size() > 123 || j["code"].asUInt() > 65535)
+        throw std::runtime_error("close input");
+    ws::CloseWithStatus s{};
+    s.code = static_cast<std::uint16_t>(j["code"].asUInt());
+    s.reason_size = static_cast<std::uint8_t>(reason.size());
+    std::memcpy(s.reason.data(), reason.data(), reason.size());
+    return s;
+}
+
+const char *actionName(ws::WriteAction a) {
+    switch (a) {
+    case ws::WriteAction::write:
+        return "write";
+    case ws::WriteAction::close_only:
+        return "close_only";
+    case ws::WriteAction::abort:
+        return "abort";
+    case ws::WriteAction::teardown:
+        return "teardown";
+    }
+    return "invalid_enum";
+}
+
+class FakeHost final : public ws::ConnectionObserver {
+  public:
+    struct Rule {
+        std::array<int, 4> match; // -1 any, else the required WriteState field value
+        ws::WriteAction action;
+        std::optional<ws::LocalClose> close;
+        Json::Value then;
+        bool once, used;
+        bool reenter = false; // V1023-I4: call the Profile from inside this observer call.
+    };
+    FakeHost(trantor::EventLoop *loop, std::function<void(const Json::Value &)> run,
+             std::function<Json::Value()> reenter = {})
+        : loop_(loop), run_(std::move(run)), reenter_(std::move(reenter)) {}
+    // passed: D has already passed when the script is set; otherwise pass_d sets it.
+    void script(std::vector<Rule> rules, bool passed) {
+        rules_ = std::move(rules);
+        d_ = passed;
+        callsAtD_ = calls_;
+    }
+    void passD() {
+        d_ = true;
+        callsAtD_ = calls_;
+    }
+    ws::WriteDecision before_handoff(const ws::WriteState &s) noexcept override {
+        try {
+            const std::array<int, 4> fields{s.frame_partial, s.close_handed_off,
+                                            s.close_requested, s.close_permitted};
+            Rule *chosen = nullptr;
+            if (d_)
+                for (auto &rule : rules_) {
+                    bool match = !(rule.once && rule.used);
+                    for (std::size_t i = 0; match && i < 4; ++i)
+                        match = rule.match[i] < 0 || rule.match[i] == fields[i];
+                    if (match) {
+                        chosen = &rule;
+                        break;
+                    }
+                }
+            const auto action = chosen ? chosen->action : ws::WriteAction::write;
+            Json::Value r(Json::objectValue);
+            r["call"] = Json::UInt64(++calls_);
+            r["frame_partial"] = s.frame_partial;
+            r["close_handed_off"] = s.close_handed_off;
+            r["close_requested"] = s.close_requested;
+            r["close_permitted"] = s.close_permitted;
+            r["returned"] = actionName(action);
+            if (first_.size() < 32)
+                first_.append(r);
+            last_ = r;
+            if (!s.close_permitted)
+                ++unpermittedCalls_;
+            if (!chosen)
+                return {ws::WriteAction::write, std::nullopt};
+            chosen->used = true;
+            // Deliberate §C0 probe: the Profile must refuse this call with wrong_owner.
+            if (chosen->reenter && reenter_ && reentries_.size() < 8)
+                reentries_.append(reenter_());
+            if (!chosen->then.isNull())
+                loop_->queueInLoop([run = run_, then = chosen->then] { run(then); });
+            return {chosen->action, chosen->close};
+        } catch (...) {
+            std::_Exit(97); // Fixture allocation failure, never native evidence.
+        }
+    }
+    void peer_close_received() noexcept override { ++peerCloses_; }
+    void queued(Json::Value result) {
+        if (queued_.size() < 8)
+            queued_.append(std::move(result));
+    }
+    Json::Value records() const {
+        Json::Value v(Json::objectValue);
+        v["calls"] = Json::UInt64(calls_);
+        v["calls_at_d"] = Json::UInt64(callsAtD_);
+        v["unpermitted_calls"] = Json::UInt64(unpermittedCalls_);
+        v["peer_close_notifications"] = Json::UInt64(peerCloses_);
+        v["first"] = first_;
+        v["last"] = last_;
+        v["queued"] = queued_;
+        v["reentries"] = reentries_;
+        return v;
+    }
+
+  private:
+    trantor::EventLoop *loop_;
+    std::function<void(const Json::Value &)> run_;
+    std::function<Json::Value()> reenter_;
+    Json::Value reentries_{Json::arrayValue};
+    std::vector<Rule> rules_;
+    bool d_ = false;
+    std::uint64_t calls_ = 0, callsAtD_ = 0, unpermittedCalls_ = 0, peerCloses_ = 0;
+    Json::Value first_{Json::arrayValue}, last_{Json::nullValue}, queued_{Json::arrayValue};
+};
+
+FakeHost::Rule parseRule(const Json::Value &j) {
+    const auto name = j["action"].asString();
+    FakeHost::Rule rule{{-1, -1, -1, -1}, ws::WriteAction::write, std::nullopt, j["then"],
+                        j["once"].asBool(), false};
+    rule.reenter = j["reenter"].asBool();
+    if (name == "close_only")
+        rule.action = ws::WriteAction::close_only;
+    else if (name == "abort")
+        rule.action = ws::WriteAction::abort;
+    else if (name == "teardown")
+        rule.action = ws::WriteAction::teardown;
+    else if (name != "write")
+        throw std::runtime_error("rule action");
+    if (j.isMember("close"))
+        rule.close = localClose(j["close"]);
+    const char *names[]{"frame_partial", "close_handed_off", "close_requested", "close_permitted"};
+    for (std::size_t i = 0; i < 4; ++i)
+        if (j["match"].isMember(names[i]))
+            rule.match[i] = j["match"][names[i]].asBool() ? 1 : 0;
+    return rule;
+}
+#endif
 
 Json::Value identity() {
     auto v = event("identity");
@@ -722,6 +890,9 @@ class Harness {
     }
     void closed(const ws::Connection &connection) {
         const auto id = find(connection);
+#if defined(SUBATHON_NATIVE_WS_CUTOFF)
+        closedSeen_[id - 1] = true;
+#endif
         auto v = event("closed");
         v["connection"] = id;
         if (profile_) {
@@ -1097,6 +1268,10 @@ class Harness {
                 if (view)
                     v["payload"] = payload(view->bytes);
                 v["status"] = "ok";
+#if defined(SUBATHON_NATIVE_WS_CUTOFF)
+            } else if (cutoff(op, c, connection, v)) {
+                // Cutoff fixture operation; v holds its result.
+#endif
             } else
                 throw std::runtime_error("unknown operation");
             v["clock_audit_scope"] = "current_caller_thread";
@@ -1116,6 +1291,151 @@ class Harness {
             requestStop();
         }
     }
+#if defined(SUBATHON_NATIVE_WS_CUTOFF)
+    FakeHost &host(unsigned id) {
+        if (id == 0 || id > maxPeers || !hosts_[id - 1])
+            throw std::runtime_error("cutoff host");
+        return *hosts_[id - 1];
+    }
+    // A follow-up queued by FakeHost; it runs on the IO loop outside any observer call.
+    void runThen(unsigned id, const Json::Value &then) {
+        if (then.isArray()) {
+            for (const auto &item : then)
+                runThen(id, item);
+            return;
+        }
+        const auto connection = peer(id).connection;
+        const auto op = then["op"].asString();
+        Json::Value r(Json::objectValue);
+        r["op"] = op;
+        if (op == "clock") {
+            clock_->set(then["now"].asUInt64(), !then["unavailable"].asBool());
+            r["status"] = "ok";
+        } else if (op == "clock_recheck") {
+            // Call-origin marker: host counts just before and after the explicit recheck, so a
+            // row can show which write check ran inside recheck_deadlines itself.
+            clock_->set(then["now"].asUInt64(), !then["unavailable"].asBool());
+            const auto before = host(id).records();
+            r["result"] = status(profile_->recheck_deadlines(connection));
+            const auto after = host(id).records();
+            r["calls_before"] = before["calls"];
+            r["calls_after"] = after["calls"];
+            r["unpermitted_before"] = before["unpermitted_calls"];
+            r["unpermitted_after"] = after["unpermitted_calls"];
+        } else if (op == "pass_d") {
+            host(id).passD();
+            r["status"] = "ok";
+        } else if (op == "request_write") {
+            // Records whether the framework close callback (after native closed()) had
+            // already run when this request was made.
+            r["closed_seen_before"] = closedSeen_[id - 1];
+            // R1023I-1: the binding's state just before the call, by a nonmutating inspect
+            // (boundary l.258–261): ok while still owned, not_owned once retired.
+            r["inspect_before"] = status(profile_->inspect(connection));
+            r["result"] = status(profile_->request_write(connection));
+        } else
+            std::_Exit(97);
+        host(id).queued(std::move(r));
+    }
+    bool cutoff(const std::string &op, const Json::Value &c, const ws::Connection &connection,
+                Json::Value &v) {
+        const auto id = c["connection"].asUInt();
+        if (op == "lane") {
+            v["lane"] = SUBATHON_NATIVE_WS_LANE_BOUNDED ? "bounded" : "native-only";
+            v["status"] = "ok";
+        } else if (op == "attach") {
+            if (!connection || hosts_[id - 1])
+                throw std::runtime_error("attach input");
+            hosts_[id - 1] = std::make_shared<FakeHost>(
+                trantor::EventLoop::getEventLoopOfCurrentThread(),
+                [this, id](const Json::Value &then) { runThen(id, then); },
+                [this, id] {
+                    Json::Value r(Json::objectValue);
+                    r["global"] = status(profile_->inspect_global());
+                    r["connection"] = status(profile_->inspect(peer(id).connection));
+                    return r;
+                });
+            v = result(v, status(profile_->attach_observer(connection, hosts_[id - 1])));
+        } else if (op == "script") {
+            std::vector<FakeHost::Rule> rules;
+            if (!c["rules"].isArray() || c["rules"].size() > 16)
+                throw std::runtime_error("script input");
+            for (const auto &rule : c["rules"])
+                rules.push_back(parseRule(rule));
+            host(id).script(std::move(rules), c["d_passed"].asBool());
+            v["status"] = "ok";
+        } else if (op == "pass_d") {
+            host(id).passD();
+            v["status"] = "ok";
+        } else if (op == "admit" || op == "send_hex") {
+            const auto body = c.isMember("hex")
+                                  ? unhex(c["hex"])
+                                  : std::string(static_cast<std::size_t>(c["length"].asUInt64()),
+                                                static_cast<char>(c["octet"].asUInt()));
+            if (!connection || body.size() > maxPayload)
+                throw std::runtime_error("admit input");
+            const auto kind = c["binary"].asBool() ? ws::MessageKind::binary : ws::MessageKind::text;
+            v = result(v, status(op == "admit" ? profile_->try_admit(connection, kind, bytes(body))
+                                               : profile_->try_send(connection, kind, bytes(body))));
+        } else if (op == "request_write") {
+            v = result(v, status(profile_->request_write(connection)));
+        } else if (op == "clock_admit_pass_d") {
+            // E16 (advisor 1023.33): set the clock, try_admit and pass D in one IO-loop task,
+            // so no deadline tick can carry out the expiry between them.
+            if (!connection || !clock_ || !c["now"].isUInt64())
+                throw std::runtime_error("clock_admit_pass_d input");
+            const auto body = unhex(c["hex"]);
+            clock_->set(c["now"].asUInt64(), true);
+            v["admit"] = status(profile_->try_admit(connection, ws::MessageKind::text, bytes(body)));
+            host(id).passD();
+            v["status"] = "ok";
+        } else if (op == "shim") {
+            std::array<long long, cutoff_shim::maxScript> steps{};
+            if (!c["steps"].isArray() || c["steps"].size() > steps.size())
+                throw std::runtime_error("shim input");
+            for (Json::ArrayIndex i = 0; i < c["steps"].size(); ++i)
+                steps[i] = c["steps"][i].asInt64();
+            // after_step queues the "then" operations right after that send step.
+            std::function<void()> hook;
+            if (c.isMember("then")) {
+                if (!hosts_[id - 1])
+                    throw std::runtime_error("shim hook host");
+                hook = [this, id, then = c["then"]] {
+                    trantor::EventLoop::getEventLoopOfCurrentThread()->queueInLoop(
+                        [this, id, then] { runThen(id, then); });
+                };
+            } else if (c.isMember("sync_clock")) {
+                // V1023-I1: move the fixture clock inside the send step itself, so the next
+                // handoff in the same write callback meets the new time. No Profile call.
+                if (!clock_ || !c["sync_clock"].isUInt64())
+                    throw std::runtime_error("shim sync_clock input");
+                hook = [this, now = c["sync_clock"].asUInt64()] { clock_->set(now, true); };
+            }
+            cutoff_shim::arm(steps.data(), c["steps"].size(), c["hold"].asBool(),
+                             c.isMember("after_step") ? c["after_step"].asUInt64()
+                                                      : cutoff_shim::maxScript,
+                             std::move(hook));
+            v["status"] = "ok";
+        } else if (op == "shim_release") {
+            cutoff_shim::release();
+            v["status"] = "ok";
+        } else if (op == "records") {
+            const auto shim = cutoff_shim::snapshot();
+            v["shim"]["calls"] = Json::UInt64(shim.calls);
+            v["shim"]["refusals"] = Json::UInt64(shim.refusals);
+            v["shim"]["hold_refusals"] = Json::UInt64(shim.hold_refusals);
+            v["shim"]["passed"] = Json::UInt64(shim.passed);
+            v["shim"]["script_remaining"] = Json::UInt64(shim.length - shim.cursor);
+            if (id != 0 && id <= maxPeers && hosts_[id - 1])
+                v["host"] = hosts_[id - 1]->records();
+            if (id != 0 && id <= maxPeers)
+                v["closed_seen"] = closedSeen_[id - 1];
+            v["status"] = "ok";
+        } else
+            return false;
+        return true;
+    }
+#endif
     static Json::Value result(Json::Value v, const Json::Value &fields) {
         for (const auto &key : fields.getMemberNames())
             v[key] = fields[key];
@@ -1198,6 +1518,10 @@ class Harness {
     Json::UInt64 retirementObserverRequest_ = 0;
     bool stopping_ = false, quotaObserverQueued_ = false;
     std::thread reader_;
+#if defined(SUBATHON_NATIVE_WS_CUTOFF)
+    std::array<std::shared_ptr<FakeHost>, maxPeers> hosts_{};
+    std::array<bool, maxPeers> closedSeen_{};
+#endif
 };
 
 void Controller::handleNewConnection(const drogon::HttpRequestPtr &, const ws::Connection &c) {

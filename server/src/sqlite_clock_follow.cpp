@@ -9,14 +9,25 @@ namespace {
 
 // The r5 joined witness: head token, the 13 slot columns after singleton and
 // seven root columns. One row costs 21 eight-byte cells plus its payloads.
-const QString read_join =
-    "SELECT h.token,s.base_token,s.configuration_ref,s.format_version,s.generation,s.revision,"
-    "s.root_ordinal,s.pending_revision,s.pending_ordinal,s.main_ms,s.grace_ms,s.cadence_ms,"
-    "s.ledger_revision,s.document,e.kind,e.member_count,e.operation_scope,e.operation_ref,"
-    "e.base_token,e.configuration_ref,e.document FROM subathon_clock_checkpoint s LEFT JOIN "
-    "subathon_app_head h ON h.singleton=s.singleton AND length(h.token) BETWEEN 1 AND 4096 JOIN "
-    "subathon_clock_evidence e ON e.revision=s.revision AND e.ordinal=s.root_ordinal "
-    "WHERE s.singleton=1 LIMIT 2";
+// STORAGE-025 C11 read_join (21 entries; h.token is also bounded by its JOIN
+// predicate). The companions follow main's 21 cells and are excluded from every
+// charge and from the witness rows.
+ClockSelect read_join() {
+    return clock_select(
+        {"h.token",           "s.base_token",        "s.configuration_ref",
+         "s.format_version",  "s.generation",        "s.revision",
+         "s.root_ordinal",    "s.pending_revision",  "s.pending_ordinal",
+         "s.main_ms",         "s.grace_ms",          "s.cadence_ms",
+         "s.ledger_revision", "s.document",          "e.kind",
+         "e.member_count",    "e.operation_scope",   "e.operation_ref",
+         "e.base_token",      "e.configuration_ref", "e.document"},
+        "rrrssssssssssdssrrrrd",
+        "FROM subathon_clock_checkpoint s LEFT JOIN "
+        "subathon_app_head h ON h.singleton=s.singleton AND length(h.token) BETWEEN 1 AND 4096 "
+        "JOIN "
+        "subathon_clock_evidence e ON e.revision=s.revision AND e.ordinal=s.root_ordinal "
+        "WHERE s.singleton=1 LIMIT 2");
+}
 
 // Joined-row positions.
 enum Column {
@@ -46,31 +57,21 @@ enum Column {
 
 QVariant null_integer() { return QVariant(QMetaType::fromType<qint64>()); }
 
-// Typed cell equality: an expected integer accepts only an SQLite integer and
-// an expected NULL only NULL; every other value compares type and bytes.
-bool same_row(const SqlRow &actual, const SqlRow &expected) {
-    if (actual.size() != expected.size())
-        return false;
-    for (qsizetype i = 0; i < expected.size(); ++i) {
-        const auto &have = actual[i];
-        const auto &want = expected[i];
-        if (want.isNull()) {
-            if (!have.isNull())
-                return false;
-        } else if (want.metaType().id() == QMetaType::LongLong) {
-            if (have.isNull() || !detail::integer_value(have) ||
-                have.toLongLong() != want.toLongLong())
-                return false;
-        } else if (have.metaType() != want.metaType() || have != want) {
-            return false;
-        }
-    }
-    return true;
+// Typed cell equality on a guarded row: `same_cells` (C4, C11), so a withheld value
+// never matches and an expected NULL matches only typeof 'null' (presence :57-58).
+bool same_row(const SqlRow &actual, const ClockSelect &select, const SqlRow &expected) {
+    return same_cells(actual, select, expected);
 }
 
-bool is_blob(const QVariant &value) {
-    return !value.isNull() && value.metaType().id() == QMetaType::QByteArray;
+// The typeof companion decides (C4; :71-74): a withheld BLOB is still a BLOB here,
+// and its NULL value cell then fails the caller's own value check.
+bool is_blob(const SqlRow &row, const ClockSelect &select, int column) {
+    return stored_as(row, select.cells[column], "blob");
 }
+bool is_integer(const SqlRow &row, const ClockSelect &select, int column) {
+    return stored_as(row, select.cells[column], "integer");
+}
+// The unguarded changes() witness keeps main's value check.
 bool is_integer(const QVariant &value) { return !value.isNull() && detail::integer_value(value); }
 
 bool take_ref(QByteArrayView &document, QByteArray &ref) {
@@ -207,13 +208,14 @@ bool same_record(const RecordedApplicationBundle &r, const PreparedApplicationBu
 bool root_identity_matches(const SqliteWorkSession &session, qint64 revision,
                            const QByteArray &installation, const QByteArray &timer,
                            const QByteArray &lineage) {
-    const auto rows = session.execute(
-        {"SELECT installation_ref,timer_ref,lineage_ref FROM main.subathon_clock_evidence "
-         "WHERE revision=? AND ordinal=0 AND kind=0 LIMIT 2",
-         {revision}});
-    return rows.size() == 1 && rows.front().size() == 3 && is_blob(rows.front()[0]) &&
-           is_blob(rows.front()[1]) && is_blob(rows.front()[2]) &&
-           rows.front()[0].toByteArray() == installation &&
+    const auto select = clock_select({"installation_ref", "timer_ref", "lineage_ref"}, "rrr",
+                                     "FROM main.subathon_clock_evidence "
+                                     "WHERE revision=? AND ordinal=0 AND kind=0 LIMIT 2",
+                                     {revision});
+    const auto rows = session.execute(select.statement);
+    return rows.size() == 1 && main_width(rows.front(), select) == 3 &&
+           is_blob(rows.front(), select, 0) && is_blob(rows.front(), select, 1) &&
+           is_blob(rows.front(), select, 2) && rows.front()[0].toByteArray() == installation &&
            rows.front()[1].toByteArray() == timer && rows.front()[2].toByteArray() == lineage;
 }
 
@@ -233,6 +235,13 @@ ClockWitness metered(const SqliteWorkSession &session, const SqlStatement &state
     detail::ClockStatementLedger ledger{};
     auto rows = detail::CatalogWriterAccess::metered(session, statement, ledger);
     return {std::move(rows), ledger.result_bytes};
+}
+// The witness of a guarded read keeps main's cells only (C11 C5, L9); the caller
+// checks the full rows, companions included, first.
+ClockWitness main_witness(ClockWitness witness, const ClockSelect &select) {
+    for (auto &row : witness.rows)
+        row = main_cells(row, select);
+    return witness;
 }
 
 } // namespace
@@ -258,9 +267,16 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
 
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const PreparedApplicationBundle &bundle) {
+    return clock_follow_basis(access, head, bundle.intent.operation, bundle.after);
+}
+
+std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
+                                              const ApplicationOperationKey &operation,
+                                              const ApplicationStateSnapshot &next) {
     if (!governed_checkpoint(access.session_))
         return std::nullopt;
-    const auto selected = metered(access.session_, {read_join, {}}).rows;
+    const auto join = read_join();
+    const auto selected = metered(access.session_, join.statement).rows;
     if (selected.isEmpty()) {
         // No joined cut: a slotless store keeps the shipped path, but a slot
         // whose root is missing refuses before any write.
@@ -272,16 +288,16 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
     const auto token = bytes(head.token);
     const auto configuration = bytes(head.configuration_ref);
     const auto &row = selected.front();
-    if (selected.size() != 1 || row.size() != joined_columns)
+    if (selected.size() != 1 || main_width(row, join) != joined_columns)
         refuse_unit(access.session_);
     for (const int column :
          {slot_format, slot_generation, slot_revision, slot_root_ordinal, slot_main, slot_grace,
           slot_cadence, slot_ledger, root_kind, root_members})
-        if (!is_integer(row[column]))
+        if (!is_integer(row, join, column))
             refuse_unit(access.session_);
     for (const int column : {head_token, slot_base, slot_configuration, slot_document, root_scope,
                              root_operation, root_base, root_configuration, root_document})
-        if (!is_blob(row[column]))
+        if (!is_blob(row, join, column))
             refuse_unit(access.session_);
     const auto generation = row[slot_generation].toLongLong();
     const auto revision = row[slot_revision].toLongLong();
@@ -310,15 +326,14 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
         revision == std::numeric_limits<qint64>::max())
         detail::CatalogWriterAccess::refuse_limit(access.session_);
 
-    const auto &operation = bundle.intent.operation;
-    const auto after = bytes(bundle.after.token);
-    const auto after_configuration = bytes(bundle.after.configuration_ref);
+    const auto after = bytes(next.token);
+    const auto after_configuration = bytes(next.configuration_ref);
     const auto document = clock_root_document(operation, token, after, generation, revision,
                                               generation + 1, revision + 1);
     const auto null = null_integer();
     ClockFollow follow;
     follow.head = head;
-    follow.before = row;
+    follow.before = main_cells(row, join); // main's cells; the readback reads typeof afresh
     follow.root = {revision + 1,
                    qint64(0),
                    qint64(0),
@@ -345,18 +360,17 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
                   "base_token=? AND configuration_ref=? AND generation=? AND revision=? AND "
                   "root_ordinal=0",
                   {after, after_configuration, generation + 1, revision + 1,
-                   qint64(bundle.after.timer.main_remaining_ms),
-                   qint64(bundle.after.timer.grace_remaining_ms), token, configuration, generation,
-                   revision}};
+                   qint64(next.timer.main_remaining_ms), qint64(next.timer.grace_remaining_ms),
+                   token, configuration, generation, revision}};
     // The readback keeps cadence, ledger, pending pair and slot document.
-    follow.after = row;
+    follow.after = follow.before;
     follow.after[head_token] = after;
     follow.after[slot_base] = after;
     follow.after[slot_configuration] = after_configuration;
     follow.after[slot_generation] = generation + 1;
     follow.after[slot_revision] = revision + 1;
-    follow.after[slot_main] = qint64(bundle.after.timer.main_remaining_ms);
-    follow.after[slot_grace] = qint64(bundle.after.timer.grace_remaining_ms);
+    follow.after[slot_main] = qint64(next.timer.main_remaining_ms);
+    follow.after[slot_grace] = qint64(next.timer.grace_remaining_ms);
     follow.after[root_scope] = bytes(operation.operation_scope);
     follow.after[root_operation] = bytes(operation.operation_ref);
     follow.after[root_base] = after;
@@ -385,14 +399,33 @@ void clock_move_slot(const SqliteWorkSession &session, const ClockFollow &follow
 }
 
 ClockWitness clock_joined(const SqliteWorkSession &session) {
-    return metered(session, {read_join, {}});
+    const auto join = read_join();
+    return main_witness(metered(session, join.statement), join);
 }
+
+namespace {
+// The joined head/slot/root row read back in the session must be the follow's after-cut.
+ClockWitness joined_readback(Access &access, const ClockFollow &follow) {
+    const auto join = read_join();
+    auto joined = metered(access.session_, join.statement);
+    if (joined.rows.size() != 1 || !same_row(joined.rows.front(), join, follow.after))
+        refuse_unit(access.session_);
+    return main_witness(std::move(joined), join);
+}
+
+// Root append and slot CAS after the caller's checked head witness.
+void move_cut(Access &access, const ClockFollow &follow, ClockWitness &root_changes,
+              ClockWitness &slot_changes) {
+    clock_append_root(access.session_, follow);
+    root_changes = clock_changes(access.session_);
+    clock_move_slot(access.session_, follow);
+    slot_changes = clock_changes(access.session_);
+}
+} // namespace
 
 ClockReadback clock_readback(Access &access, const ClockFollow &follow,
                              const PreparedApplicationBundle &bundle) {
-    auto joined = clock_joined(access.session_);
-    if (joined.rows.size() != 1 || !same_row(joined.rows.front(), follow.after))
-        refuse_unit(access.session_);
+    auto joined = joined_readback(access, follow);
     auto record = access.lookup(bundle.intent.operation);
     if (!record)
         refuse_unit(access.session_);
@@ -403,35 +436,63 @@ ClockReadback clock_readback(Access &access, const ClockFollow &follow,
 
 ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
                                 const PreparedApplicationBundle &bundle) {
+    return clock_follow(access, follow, bundle, clock_changes(access.session_));
+}
+
+ClockFollowWitness clock_follow(Access &access, const ClockFollow &follow,
+                                const PreparedApplicationBundle &bundle,
+                                ClockWitness head_changes) {
     ClockFollowWitness witness;
-    witness.head_changes = clock_changes(access.session_);
-    clock_append_root(access.session_, follow);
-    witness.root_changes = clock_changes(access.session_);
-    clock_move_slot(access.session_, follow);
-    witness.slot_changes = clock_changes(access.session_);
+    witness.head_changes = std::move(head_changes);
+    move_cut(access, follow, witness.root_changes, witness.slot_changes);
     witness.readback = clock_readback(access, follow, bundle);
     return witness;
+}
+
+ClockWitness clock_follow(Access &access, const ClockFollow &follow,
+                          const std::function<bool()> &own_record) {
+    (void)clock_changes(access.session_);
+    ClockWitness root_changes, slot_changes;
+    move_cut(access, follow, root_changes, slot_changes);
+    auto joined = joined_readback(access, follow);
+    if (!own_record())
+        refuse_unit(access.session_);
+    return joined;
 }
 
 void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
                          const RecordedApplicationBundle &record,
                          const std::optional<std::string> &installation) {
+    clock_closure_fence(session, limits, record.intent.operation, record.persisted_head,
+                        record.after, installation);
+}
+
+void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLimits &limits,
+                         const ApplicationOperationKey &operation,
+                         const ApplicationStateSnapshot &persisted,
+                         const ApplicationStateSnapshot &next,
+                         const std::optional<std::string> &installation) {
     if (!governed_checkpoint(session))
         return;
-    const auto &operation = record.intent.operation;
     const auto scope = bytes(operation.operation_scope);
     const auto ref = bytes(operation.operation_ref);
-    const auto before = bytes(record.persisted_head.token);
-    const auto after = bytes(record.after.token);
+    const auto before = bytes(persisted.token);
+    const auto after = bytes(next.token);
     // The record's own root, by key, ordered and bounded: a second row is
     // a truncated or duplicated selection and refuses.
-    const auto own = session.execute(
-        {"SELECT revision,ordinal,kind,installation_ref,timer_ref,lineage_ref,base_token,"
-         "configuration_ref,ledger_revision,operation_scope,operation_ref,episode_ref,"
-         "schedule_id,nominal_ms,fold_run,member_count,link_revision,link_ordinal,page_no,"
-         "format_version,document FROM main.subathon_clock_evidence WHERE kind=0 AND "
-         "operation_scope=? AND operation_ref=? ORDER BY revision,ordinal LIMIT 2",
-         {scope, ref}});
+    // C11 :429, as select_root (21 entries).
+    const auto own_select =
+        clock_select({"revision",        "ordinal",         "kind",          "installation_ref",
+                      "timer_ref",       "lineage_ref",     "base_token",    "configuration_ref",
+                      "ledger_revision", "operation_scope", "operation_ref", "episode_ref",
+                      "schedule_id",     "nominal_ms",      "fold_run",      "member_count",
+                      "link_revision",   "link_ordinal",    "page_no",       "format_version",
+                      "document"},
+                     "sssrrrrrsrrrrsssssssd",
+                     "FROM main.subathon_clock_evidence WHERE kind=0 AND "
+                     "operation_scope=? AND operation_ref=? ORDER BY revision,ordinal LIMIT 2",
+                     {scope, ref});
+    const auto own = session.execute(own_select.statement);
     if (own.size() > 1)
         refuse_unit(session);
     if (own.isEmpty()) {
@@ -446,15 +507,16 @@ void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLim
             refuse_unit(session);
         return;
     }
-    if (own.front().size() != 21 || !is_blob(own.front()[20]))
+    if (main_width(own.front(), own_select) != 21 || !is_blob(own.front(), own_select, 20))
         refuse_unit(session);
     // r5 correction 03: the own root's installation, timer and lineage equal the
     // slot document's, and the installation also equals the work's typed one.
-    const auto slot_rows = session.execute(
-        {"SELECT document FROM main.subathon_clock_checkpoint WHERE singleton=1 LIMIT 2", {}});
+    const auto slot_select = clock_select(
+        {"document"}, "d", "FROM main.subathon_clock_checkpoint WHERE singleton=1 LIMIT 2");
+    const auto slot_rows = session.execute(slot_select.statement); // C11 :454
     QByteArray slot_installation, slot_timer, slot_lineage;
-    if (slot_rows.size() != 1 || slot_rows.front().size() != 1 ||
-        !is_blob(slot_rows.front().front()) ||
+    if (slot_rows.size() != 1 || main_width(slot_rows.front(), slot_select) != 1 ||
+        !is_blob(slot_rows.front(), slot_select, 0) ||
         !slot_identity(slot_rows.front().front().toByteArray(), slot_installation, slot_timer,
                        slot_lineage) ||
         (installation && slot_installation != bytes(*installation)) ||
@@ -468,19 +530,22 @@ void clock_closure_fence(const SqliteWorkSession &session, const SqliteBundleLim
     const auto revision = body->counters[3];
     const auto null = null_integer();
     const auto bounded = [&](int column) {
-        return is_blob(row[column]) && row[column].toByteArray().size() <= limits.reference_bytes;
+        // Type, then the stored length from the companion (C4): a withheld reference
+        // is out of bounds, as main's fetched oversized value was.
+        return is_blob(row, own_select, column) &&
+               stored_bytes(row, own_select.cells[column]) <= limits.reference_bytes;
     };
     if (body->scope != scope || body->operation != ref || body->before != before ||
         body->after != after || body->counters[0] == std::numeric_limits<qint64>::max() ||
         body->counters[1] == std::numeric_limits<qint64>::max() ||
         body->counters[2] != body->counters[0] + 1 || body->counters[3] != body->counters[1] + 1 ||
-        !bounded(3) || !bounded(4) || !bounded(5) || !is_integer(row[8]) ||
-        !same_row(row, {revision, qint64(0), qint64(0), row[3],
-                        row[4],   row[5],    after,     bytes(record.after.configuration_ref),
-                        row[8],   scope,     ref,       null,
-                        null,     null,      null,      qint64(1),
-                        null,     null,      null,      qint64(1),
-                        row[20]}))
+        !bounded(3) || !bounded(4) || !bounded(5) || !is_integer(row, own_select, 8) ||
+        !same_row(row, own_select, {revision, qint64(0), qint64(0), row[3],
+                                    row[4],   row[5],    after,     bytes(next.configuration_ref),
+                                    row[8],   scope,     ref,       null,
+                                    null,     null,      null,      qint64(1),
+                                    null,     null,      null,      qint64(1),
+                                    row[20]}))
         refuse_unit(session);
 }
 

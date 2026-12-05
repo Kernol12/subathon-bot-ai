@@ -10,35 +10,50 @@ template <class Reader, class Reason> class ContributionReader {
     Reader &self() { return static_cast<Reader &>(*this); }
 
   public:
-    ContributionEvidenceRecord read_observation(const SqlRow &row) {
+    // The guarded projection of one contribution observation row (C1).
+    std::pair<guarded_sql::Projection, ObservationEntries> observation_projection() {
+        auto p = guarded_sql::Projection::triples(self().bounds());
+        auto e = observation_entries(p);
+        return {std::move(p), e};
+    }
+    ContributionEvidenceRecord read_observation(const SqlRow &row, const ObservationEntries &e) {
         self().shape(row, 23);
-        const core::ReceiptId receipt{self().id(row, 0, true)};
+        const core::ReceiptId receipt{self().id(row, e.receipt_id, true)};
         auto source = self().original(receipt);
         if (!source)
             self().fail(Reason::invalid_stored_data);
         std::optional<core::ContributionId> associated;
-        if (!self().null(row, 1))
-            associated = core::ContributionId{self().id(row, 1)};
-        const auto kind = static_cast<ContributionObservationKind>(self().enumeration(row, 2, 1));
-        const auto evidence = static_cast<core::PaymentEvidence>(self().enumeration(row, 3, 3));
-        auto activity = self().read_activity(row, 4);
+        if (!self().null(row, e.contribution_id))
+            associated = core::ContributionId{self().id(row, e.contribution_id)};
+        const auto kind =
+            static_cast<ContributionObservationKind>(self().enumeration(row, e.kind, 1));
+        const auto evidence =
+            static_cast<core::PaymentEvidence>(self().enumeration(row, e.evidence, 3));
+        auto activity = self().read_activity(row, e.activity);
         std::optional<VerifiedActivityLink> verified;
         if (activity) {
             if (activity->origin != source->identity.origin)
                 self().fail(Reason::invalid_stored_data);
-            verified = VerifiedActivityLink{
-                std::move(*activity), self().string(row, 8, self().limits_.reference_bytes, true)};
-        } else if (!self().null(row, 8))
+            verified = VerifiedActivityLink{std::move(*activity),
+                                            self().string(row, e.verification_ref, true)};
+        } else if (!self().null(row, e.verification_ref))
             self().fail(Reason::invalid_stored_data);
         std::optional<core::ContributionConditions> conditions;
         if (kind == ContributionObservationKind::support)
-            conditions = self().read_conditions(row, 9);
+            conditions = self().read_conditions(row, e.support);
         else {
             if (evidence != core::PaymentEvidence::confirmed)
                 self().fail(Reason::invalid_stored_data);
-            for (qsizetype i = 9; i < 23; ++i)
-                if (!self().null(row, i))
-                    self().fail(Reason::invalid_stored_data);
+            // Presence of every support cell reads its typeof companion (C4).
+            const auto &c = e.support;
+            if (!self().null(row, c.monetary) || !self().null(row, c.original_decimal) ||
+                !self().null(row, c.currency) || !self().null(row, c.resolution_ref) ||
+                !self().null(row, c.missing_rate) || !self().null(row, c.review) ||
+                !self().null(row, c.evidence_policy) || !self().null(row, c.policy_ref) ||
+                !self().null(row, c.decision_choice) || !self().null(row, c.decision_ref) ||
+                !self().null(row, c.decision_actor_ref) || !self().null(row, c.application) ||
+                !self().null(row, c.reversal) || !self().null(row, c.settlement))
+                self().fail(Reason::invalid_stored_data);
         }
         return {{std::move(*source), kind, evidence, std::move(verified), std::move(conditions)},
                 associated};
@@ -64,25 +79,25 @@ template <class Reader, class Reason> class ContributionReader {
 
     std::optional<ContributionRecord> contribution(const QString &where, QList<QVariant> bindings,
                                                    bool anchor = true) {
-        const auto rows =
-            self().execute({"SELECT " + projection(contribution_columns()) +
-                                " FROM main.subathon_contributions WHERE " + where + " LIMIT 2",
-                            std::move(bindings)});
+        auto p = guarded_sql::Projection::triples(self().bounds());
+        const auto e = contribution_entries(p);
+        const auto rows = self().execute(p.select(
+            "FROM main.subathon_contributions WHERE " + where + " LIMIT 2", std::move(bindings)));
         if (rows.isEmpty())
             return std::nullopt;
         if (rows.size() != 1)
             self().fail(Reason::invalid_stored_data);
         const auto &row = rows.front();
         self().shape(row, 21);
-        const core::ContributionId cid{self().id(row, 0)};
-        const core::ReceiptId rid{self().id(row, 1, true)};
-        auto key = self().read_activity(row, 2);
+        const core::ContributionId cid{self().id(row, e.contribution_id)};
+        const core::ReceiptId rid{self().id(row, e.original_receipt_id, true)};
+        auto key = self().read_activity(row, e.activity);
         auto receipt = self().original(rid);
         if (!receipt || (key && key->origin != receipt->identity.origin))
             self().fail(Reason::invalid_stored_data);
         core::ContributionState state{
-            static_cast<core::PaymentEvidence>(self().enumeration(row, 6, 3)),
-            self().read_conditions(row, 7)};
+            static_cast<core::PaymentEvidence>(self().enumeration(row, e.payment_evidence, 3)),
+            self().read_conditions(row, e.conditions)};
         ContributionRecord result{cid,
                                   std::move(key),
                                   rid,
@@ -107,15 +122,15 @@ template <class Reader, class Reason> class ContributionReader {
 
     std::optional<ContributionEvidenceRecord> observation(core::ReceiptId rid,
                                                           bool validate_association) {
+        auto [p, e] = observation_projection();
         const auto rows = self().execute(
-            {"SELECT " + projection(observation_columns()) +
-                 " FROM main.subathon_contribution_observations WHERE receipt_id=? LIMIT 2",
-             {self().receipt_key(rid)}});
+            p.select("FROM main.subathon_contribution_observations WHERE receipt_id=? LIMIT 2",
+                     {self().receipt_key(rid)}));
         if (rows.isEmpty())
             return std::nullopt;
         if (rows.size() != 1)
             self().fail(Reason::invalid_stored_data);
-        auto result = read_observation(rows.front());
+        auto result = read_observation(rows.front(), e);
         if (result.observation.receipt.id != rid)
             self().fail(Reason::invalid_stored_data);
         if (validate_association && result.contribution_id) {

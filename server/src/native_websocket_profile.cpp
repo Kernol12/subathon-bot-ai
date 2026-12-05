@@ -142,6 +142,20 @@ bool status_code(unsigned code) noexcept {
     return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) ||
            (code >= 3000 && code <= 4999);
 }
+// The owner whose host observer is running on this thread (boundary corrections §C0):
+// a Profile call made from inside an observer call is refused wrong_owner.
+thread_local const Owner *observing = nullptr;
+// Encoded size of the server frame whose header starts at p (unmasked, minimal length).
+U frame_size(const std::byte *p) noexcept {
+    const U short_length = std::to_integer<U>(p[1]) & 127;
+    if (short_length < 126)
+        return 2 + short_length;
+    const U bytes = short_length == 126 ? 2 : 8;
+    U length = 0;
+    for (U i = 0; i < bytes; ++i)
+        length = (length << 8) | std::to_integer<U>(p[2 + i]);
+    return 2 + bytes + length;
+}
 constexpr U fixed_scratch = sizeof(std::array<std::byte, 4>) +
                             2 * sizeof(std::array<std::byte, 125>) + sizeof(PeerClose) +
                             3 * sizeof(unsigned);
@@ -180,6 +194,42 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
     std::optional<ElapsedInstant> prior, upgrade_deadline, frame_deadline, message_deadline,
         close_deadline;
     trantor::TimerId timer{trantor::InvalidTimerId};
+    // Pending application output is a FIFO of encoded frames in `output` (§C5):
+    // [head_start, head_end) is the frame being handed off, output_offset its progress
+    // and output_size the end of the queue.
+    U head_start{}, head_end{};
+    // Host cutoff seam (boundary corrections §C0–§C7). All of it is owned by this
+    // connection's IO loop thread, like the rest of the native state.
+    std::shared_ptr<ConnectionObserver> observer; // Released once, in closed().
+    U handed{};                    // §C7 ws_bytes_handed: frame bytes the kernel accepted.
+    int retained_fd{-1};           // §C2: descriptor of the last native read or write.
+    std::optional<Failure> recorded; // §C3: forced close recorded by an admission step.
+    std::optional<WriteAction> decided; // Last non-write decision carried out (§C6 sticky).
+    bool observed{};      // An observer was attached; it changes nothing before the cutoff.
+    bool record_only{};   // Inside try_admit: record a forced close instead of starting it.
+    bool stopping{};      // The profile has started a forced close, teardown or abort.
+    bool transport_gone{}; // closed() runs: the SDK has already retired the socket.
+    bool close_incomplete{}; // §C2: SO_LINGER could not be set; never reported as success.
+    // Outermost-frame close (§C2; V1023-I3/I5, advisor 1023.43). With an observer,
+    // abort_close() and finish() only latch close_pending; the outermost Entry of this
+    // connection then calls forceClose as its last act, so no frame of this connection
+    // runs after it. entry_depth counts the open Entry scopes on the IO loop thread.
+    U entry_depth{};
+    bool close_pending{};
+    struct Entry {
+        Owner &owner;
+        explicit Entry(Owner &o) noexcept : owner(o) { ++owner.entry_depth; }
+        Entry(const Entry &) = delete;
+        Entry &operator=(const Entry &) = delete;
+        ~Entry() {
+            if (--owner.entry_depth || !owner.close_pending)
+                return;
+            owner.close_pending = false;
+            auto self = owner.weak_from_this().lock(); // Owner outlives the call below.
+            if (auto t = owner.tcp.lock())
+                t->forceClose(); // §C2: the last act; nothing of this connection follows.
+        }
+    };
     explicit Owner(std::shared_ptr<Context> c, const trantor::TcpConnectionPtr &t)
         : context(std::move(c)), tcp(t), loop(t->getLoop()), thread(std::this_thread::get_id()) {}
     const Limits &limits() const noexcept { return context->limits; }
@@ -189,28 +239,188 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         peak.application_output = std::max(peak.application_output, output.capacity);
         peak.control_output = std::max(peak.control_output, controls.capacity);
     }
+    // A native forced close. With an observer it first runs one write check (§C1
+    // "Native forced closes"); inside try_admit it is only recorded (§C3).
     void force() noexcept {
+        if (std::this_thread::get_id() != thread) { // Wrong-thread guard paths only.
+            if (auto t = tcp.lock())
+                t->forceClose();
+            return;
+        }
+        if (record_only) {
+            if (!recorded)
+                recorded = Failure::closed;
+            return;
+        }
+        if (observed && stopping)
+            return;
+        if (observer && !terminal && !gate(true))
+            return; // abort or teardown was carried out instead.
+        finish();
+    }
+    // Non-abortive TCP teardown without a write check: ordinary Close completion, or a
+    // forced close whose check already returned write.
+    void finish() noexcept {
+        stopping = true;
+        if (observed && entry_depth) {
+            close_pending = true; // The outermost Entry calls forceClose.
+            return;
+        }
         if (auto t = tcp.lock())
             t->forceClose();
     }
-    std::optional<Failure> guard() noexcept {
+    // One elapsed sample against all active deadlines; forces nothing.
+    std::optional<Failure> evaluate() noexcept {
         auto value = context->source->sample();
         auto *now = std::get_if<ElapsedInstant>(&value);
-        if (!now) {
-            force();
+        if (!now)
             return Failure::elapsed_unavailable;
-        }
-        if (prior && now->nanoseconds < prior->nanoseconds) {
-            force();
+        if (prior && now->nanoseconds < prior->nanoseconds)
             return Failure::elapsed_regression;
-        }
         prior = *now;
         for (auto d : {upgrade_deadline, frame_deadline, message_deadline, close_deadline})
-            if (d && now->nanoseconds >= d->nanoseconds) {
-                force();
+            if (d && now->nanoseconds >= d->nanoseconds)
                 return Failure::deadline_expired;
-            }
         return {};
+    }
+    std::optional<Failure> guard() noexcept {
+        if (recorded && !record_only) { // A native IO turn carries out the recorded close.
+            const auto e = *recorded;
+            force();
+            return e;
+        }
+        auto e = evaluate();
+        if (e) {
+            if (record_only && !recorded)
+                recorded = e;
+            force();
+        }
+        return e;
+    }
+    bool frame_partial() const noexcept {
+        return (pong_offset && pong_offset < pong_size) ||
+               (close_offset && close_offset < close_size) ||
+               (output.data && output_offset > head_start && output_offset < head_end);
+    }
+    // One write check (§C1, §C6): build WriteState, ask the host once, carry out the
+    // decision. Returns true only when a handoff may follow. `forced`: the check runs
+    // for a native forced close, so a forced close is pending.
+    bool gate(bool forced) noexcept {
+        if (!observer)
+            return true;
+        if (stopping)
+            return false;
+        const WriteState s{frame_partial(), sent && !close_size, sent && close_size && !close_offset,
+                           !forced && !recorded && !error_drain && !terminal && !transport_gone &&
+                               controls.data};
+        auto keep = observer; // The host object outlives its own call.
+        WriteDecision d{};
+        {
+            struct Scope {
+                const Owner *previous;
+                explicit Scope(const Owner *o) : previous(observing) { observing = o; }
+                ~Scope() { observing = previous; }
+            } scope(this);
+            d = keep->before_handoff(s);
+        }
+        return act(s, d, forced);
+    }
+    bool valid_local(const LocalClose &value) const noexcept {
+        if (const auto *b = std::get_if<CloseWithStatus>(&value))
+            return b->reason_size <= 123 && status_code(b->code) && b->code != 1010 &&
+                   utf8(b->reason.data(), b->reason_size);
+        return true;
+    }
+    bool act(const WriteState &s, const WriteDecision &d, bool forced) noexcept {
+        const bool cut = decided.has_value(); // The cutoff point already happened.
+        auto a = d.action;
+        // §C6: a decision not allowed for this WriteState is carried out as abort.
+        if (a == WriteAction::write) {
+            if (cut)
+                a = WriteAction::abort;
+        } else if (a == WriteAction::close_only) {
+            if (s.close_handed_off || (s.frame_partial && !cut) || !s.close_permitted ||
+                (!sent && !(d.close && valid_local(*d.close))))
+                a = WriteAction::abort; // Items 2, 4 and 5.
+        } else if (a == WriteAction::teardown) {
+            // §C1 item 5 governs a partial frame at the cutoff point (a Pong may still be
+            // partly handed off after our Close): "the only abort for a partial frame".
+            if (!s.close_handed_off || (s.frame_partial && !cut))
+                a = WriteAction::abort;
+        } else if (a != WriteAction::abort)
+            a = WriteAction::abort;
+        if (decided == WriteAction::teardown && a != WriteAction::teardown)
+            a = WriteAction::abort;
+        if (a == WriteAction::write)
+            return true;
+        decided = a;
+        if (a == WriteAction::abort) {
+            abort_close();
+            return false;
+        }
+        discard(); // Item 1, once at the cutoff point; later calls find nothing.
+        if (a == WriteAction::close_only)
+            return sent || latch_close(*d.close);
+        // Item 6. Reading 1023.16: a forced close after the full Close handoff proceeds at
+        // once, non-abortively; otherwise wait for peer Close and drain or the Close deadline.
+        if (!transport_gone && (forced || received))
+            finish();
+        return false;
+    }
+    // §C1 item 1: drop unsent application output and Pongs, releasing the reservation.
+    void discard() noexcept {
+        output.reset();
+        output_size = output_offset = head_start = head_end = 0;
+        pong_size = pong_offset = next_pong_size = 0;
+    }
+    // §C1 item 2: the decision's Close, from the control reserve, anchoring the deadline.
+    bool latch_close(const LocalClose &value) noexcept {
+        if (!prior || limits().close_ms > (maximum - prior->nanoseconds) / 1000000) {
+            decided = WriteAction::abort;
+            abort_close();
+            return false;
+        }
+        if (!close_deadline)
+            close_deadline = ElapsedInstant{prior->nanoseconds + limits().close_ms * 1000000};
+        assembly.reset();
+        assembly_size = 0;
+        U n = 0;
+        controls.data[0] = std::byte{0x88};
+        if (const auto *b = std::get_if<CloseWithStatus>(&value)) {
+            n = b->reason_size + 2U;
+            controls.data[2] = std::byte(b->code >> 8);
+            controls.data[3] = std::byte(b->code & 255);
+            if (b->reason_size)
+                std::memcpy(controls.data + 4, b->reason.data(), b->reason_size);
+        }
+        controls.data[1] = std::byte(n);
+        sent = true;
+        close_size = n + 2;
+        close_offset = 0;
+        return true;
+    }
+    // §C2: the only reset the profile causes. SO_LINGER is set here, at the decision; the
+    // forceClose itself is made by the outermost Entry of this connection as its last act,
+    // so the profile uses no descriptor, observer or connection state after it (V1023-I3,
+    // V1023-I5, advisor 1023.43). Send-path callers also return on Handoff::aborted, and
+    // gate() returns false to its callers, so no handoff follows the decision.
+    void abort_close() noexcept {
+        stopping = true;
+        discard();
+        if (transport_gone) { // closed() entry (reading I1023-R4): the socket is gone.
+            close_incomplete = true;
+            return;
+        }
+        const linger value{1, 0};
+        close_incomplete = retained_fd < 0 ||
+                           ::setsockopt(retained_fd, SOL_SOCKET, SO_LINGER, &value, sizeof value);
+        if (entry_depth) {
+            close_pending = true; // The outermost Entry calls forceClose.
+            return;
+        }
+        auto self = weak_from_this().lock();
+        if (auto t = tcp.lock())
+            t->forceClose();
     }
     bool anchor(std::optional<ElapsedInstant> &target, U ms) noexcept {
         if (target)
@@ -231,6 +441,9 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         return true;
     }
     void tick() noexcept {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return;
+        Entry entry(*this); // Deadline wake: a timer callback is an outermost frame.
         if (!terminal)
             (void)guard();
     }
@@ -241,17 +454,26 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             std::lock_guard lock(context->mutex);
             record = std::make_shared<Queued>(shared_from_this());
         }
-        timer = loop->runEvery(0.005, [record] { record->owner->tick(); });
+        // The owner thread is captured by value, so a foreign thread is refused before the
+        // record is read through (V1023-I9).
+        timer = loop->runEvery(0.005, [record, owner_thread = thread] {
+            if (std::this_thread::get_id() != owner_thread)
+                return;
+            record->owner->tick();
+        });
     }
     void want_write() noexcept {
         if (auto t = tcp.lock())
             t->requestNativeProfileWrite();
     }
     bool beginUpgrade() noexcept override {
+        // Owner-thread check first (V1023-I6): the wrong-thread branch touches no member
+        // except the thread-safe forceClose through force()'s own wrong-thread path.
         if (std::this_thread::get_id() != thread || !loop->isInLoopThread()) {
             force();
             return false;
         }
+        Entry entry(*this); // SDK callback: the outermost frame of this connection.
         if (terminal || established || upgrade_pending || guard())
             return false;
         // Leave all HTTP read-ahead in place. Until the synchronous owner-thread
@@ -265,6 +487,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             force();
             return false;
         }
+        Entry entry(*this); // After the owner-thread check (V1023-I6).
         if (terminal || established || !upgrade_pending || guard())
             return false;
         try {
@@ -313,6 +536,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             force();
             return;
         }
+        Entry entry(*this); // After the owner-thread check (V1023-I6).
         auto source = tcp.lock();
         if (!source || input != source->getRecvBuffer() || !established || terminal || guard())
             return;
@@ -326,7 +550,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             return;
         }
         peaks();
-        while (input->readableBytes() && !terminal) {
+        // A latched close (observed) ends the read-ahead too, not only turn() (V1023-I8).
+        while (input->readableBytes() && !terminal && !(observed && stopping)) {
             if (continuation) {
                 fail(1009);
                 break;
@@ -352,8 +577,12 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         ingress_capacity = 0;
     }
     bool read(int fd) noexcept override {
-        if (terminal)
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
             return true;
+        Entry entry(*this);
+        if (terminal || (observed && stopping)) // A latched close parses nothing more.
+            return true;
+        retained_fd = fd;
         if (guard())
             return true;
         if (!established)
@@ -384,22 +613,50 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             turn();
         return true;
     }
-    bool guardWrite() noexcept override { return !terminal && !guard(); }
-    bool write_bytes(int fd, const std::byte *p, U size, U &offset) noexcept {
+    bool guardWrite() noexcept override {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return false;
+        Entry entry(*this);
+        return !terminal && !guard();
+    }
+    // Result of one handoff attempt (V1023-I3). `aborted` means a forced close or abort has
+    // called forceClose: §C2, the caller must return at once and touch no owner, observer
+    // or connection state. `blocked` means a zero-byte or partial write; nothing closed.
+    enum class Handoff { complete, blocked, aborted };
+    Handoff write_bytes(int fd, const std::byte *p, U size, U &offset) noexcept {
         if (offset == size)
-            return true;
+            return Handoff::complete;
         auto n = ::send(fd, p + offset, size - offset, MSG_NOSIGNAL);
         if (n < 0) {
-            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
-                force();
-            return false;
+            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                force(); // Transport failure: may abort (§C2). Nothing below runs.
+                return Handoff::aborted;
+            }
+            return Handoff::blocked;
         }
         offset += static_cast<U>(n);
-        return offset == size;
+        if (n > 0 && !add(handed, static_cast<U>(n)))
+            return Handoff::aborted; // add() forced the close on counter overflow.
+        return offset == size ? Handoff::complete : Handoff::blocked;
     }
-    bool drain_pong(int fd) noexcept {
-        if (!write_bytes(fd, controls.data + 127, pong_size, pong_offset))
-            return false;
+    // Hands off the head application frame; complete once it is (§C5: one frame per
+    // message, in admission order, each started after the previous one is complete).
+    Handoff drain_output(int fd) noexcept {
+        if (const auto r = write_bytes(fd, output.data, head_end, output_offset);
+            r != Handoff::complete)
+            return r;
+        head_start = head_end;
+        if (head_start == output_size) {
+            output.reset();
+            output_size = output_offset = head_start = head_end = 0;
+        } else
+            head_end = head_start + frame_size(output.data + head_start);
+        return Handoff::complete;
+    }
+    Handoff drain_pong(int fd) noexcept {
+        if (const auto r = write_bytes(fd, controls.data + 127, pong_size, pong_offset);
+            r != Handoff::complete)
+            return r;
         pong_size = pong_offset = 0;
         if (next_pong_size) {
             auto *out = controls.data + 127;
@@ -409,50 +666,82 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
                 std::memcpy(out + 2, next_pong.data(), next_pong_size - 2);
             pong_size = std::exchange(next_pong_size, 0);
         }
-        return true;
+        return Handoff::complete;
     }
-    bool drain_close(int fd) noexcept {
-        if (!write_bytes(fd, controls.data, close_size, close_offset))
-            return false;
+    Handoff drain_close(int fd) noexcept {
+        if (const auto r = write_bytes(fd, controls.data, close_size, close_offset);
+            r != Handoff::complete)
+            return r;
         close_size = close_offset = 0;
-        return true;
+        return Handoff::complete;
     }
-    void write(int fd) noexcept override {
-        if (terminal || guard() || !established)
-            return;
+    // The next frame to hand off: 1 Pong, 2 Close, 3 application output, 0 none.
+    int next_frame() const noexcept {
         // Only one frame can be started. Finish it before selecting any other
         // frame, even if application output or a Pong has arrived meanwhile.
-        if ((pong_offset && !drain_pong(fd)) || (close_offset && !drain_close(fd))) {
-            want_write();
-            return;
-        }
+        if (pong_offset)
+            return 1;
+        if (close_offset)
+            return 2;
         // Unstarted frames retain application -> Pong -> Close order. No encoded
         // copy is passed to Trantor's growable MemBufferNode.
-        if (output.data) {
-            if (!write_bytes(fd, output.data, output_size, output_offset)) {
-                want_write();
+        return output.data ? 3 : pong_size ? 1 : close_size ? 2 : 0;
+    }
+    void write(int fd) noexcept override {
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return;
+        Entry entry(*this); // Nested when want_write() runs it synchronously.
+        if (terminal || (observed && stopping))
+            return;
+        retained_fd = fd; // Before guard(): an abort it causes may need this descriptor.
+        if (guard() || !established)
+            return;
+        bool handed_one = false;
+        while (next_frame()) {
+            // §C1: each write check builds its WriteState from a current elapsed sample
+            // (V1023-I1). The entry guard() sampled for the first handoff; every later
+            // handoff in this callback, of any frame kind, samples again, so an expiry
+            // in between is a forced close whose one check sees close_permitted false.
+            if (handed_one && observer && guard())
+                return;
+            // §C1: one write check immediately before each handoff. Its decision may
+            // discard output or latch the Close, so the frame is selected again after it.
+            if (!gate(false))
+                return;
+            const int frame = next_frame();
+            if (!frame)
+                break;
+            const auto result =
+                frame == 1 ? drain_pong(fd) : frame == 2 ? drain_close(fd) : drain_output(fd);
+            if (result == Handoff::aborted)
+                return; // §C2: forceClose was called; touch nothing of this connection.
+            if (result == Handoff::blocked) {
+                want_write(); // No forced close started: wait for the next writability.
                 return;
             }
-            output.reset();
-            output_size = output_offset = 0;
-        }
-        while (pong_size) {
-            if (!drain_pong(fd)) {
-                want_write();
-                return;
-            }
-        }
-        if (close_size) {
-            if (!drain_close(fd)) {
-                want_write();
-                return;
-            }
+            handed_one = true;
         }
         if ((received && sent) || error_drain)
-            force();
+            finish();
     }
     void closed() noexcept override {
+        // Owner-thread check first (V1023-I6). The SDK retires the socket on the owner loop;
+        // any other thread touches nothing here.
+        if (std::this_thread::get_id() != thread)
+            return;
+        retained_fd = -1;
+        transport_gone = true;
+        // Reading I1023-R4: the SDK can retire the socket without a profile read (a reset
+        // in the bounded lane). That transport end is a native forced close, so with an
+        // observer and no forced close or abort started, it gets exactly one write check
+        // here, carried out before terminal latches. Afterwards no observer call runs.
+        if (observer && !stopping && !terminal) {
+            (void)gate(true);
+            stopping = true;
+        }
+        std::shared_ptr<ConnectionObserver> released; // Destroyed after the lock below.
         std::lock_guard lock(context->mutex);
+        released = std::move(observer);
         terminal = true;
         ingress_capacity = 0;
         if (timer != trantor::InvalidTimerId) {
@@ -479,6 +768,13 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
     struct Queued {
         std::shared_ptr<Owner> owner;
         explicit Queued(std::shared_ptr<Owner> p) : owner(std::move(p)) { ++owner->work; }
+        // Reading I1023-R10 (advisor 1023.45): this release may run after a §C2 forceClose,
+        // for example when the queued continuation that decided an abort is destroyed. The
+        // boundary's slot-release rule requires exactly that order (native close first,
+        // then the queued work). It touches only profile-owned bookkeeping: Owner::work and
+        // Context::retire(), which reads owner flags and counters and drops the owner slot.
+        // No SDK connection object, descriptor or observer is used (the observer was
+        // released in closed(), which retirement requires).
         ~Queued() {
             auto p = std::move(owner);
             std::lock_guard lock(p->context->mutex);
@@ -507,8 +803,12 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
                 std::lock_guard lock(context->mutex);
                 record = std::make_shared<Queued>(shared_from_this());
             }
-            loop->queueInLoop([record] {
+            loop->queueInLoop([record, owner_thread = thread] {
+                // Owner-thread check first, before the record is read through (V1023-I9).
+                if (std::this_thread::get_id() != owner_thread)
+                    return;
                 auto &p = *record->owner;
+                Entry entry(p); // Quota continuation: an outermost frame.
                 p.continuation = false;
                 if (!p.terminal && !p.guard())
                     p.turn();
@@ -522,7 +822,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         if (terminal || !controls.data)
             return;
         if (op == 10) {
-            if (received)
+            if (received || decided) // §C1 item 3: no Pong after the cutoff point.
                 return;
             if (pong_offset) {
                 if (n)
@@ -552,6 +852,10 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         want_write();
     }
     void fail(unsigned code) noexcept {
+        // §C1: a read-path failure is a native forced close. With an observer its write
+        // check runs first, before the failure Close is latched; only write continues here.
+        if (observer && !gate(true))
+            return;
         assembly.reset();
         assembly_size = 0;
         message_opcode = 0;
@@ -561,7 +865,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         std::byte body[]{std::byte(code >> 8), std::byte(code & 255)};
         control(8, body, 2);
         if (!close_size && !output.data)
-            force();
+            finish();
     }
     std::optional<Failure> request_close(bool has_status, unsigned code, const std::byte *reason,
                                          U reason_size, CloseDisposition &result) noexcept {
@@ -570,7 +874,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         if (reason_size > 123 ||
             (has_status && (!status_code(code) || code == 1010 || !utf8(reason, reason_size))))
             return Failure::invalid_input;
-        if (sent || received) {
+        if (sent || received || decided) { // §C1: start_close after the cutoff point.
             result = CloseDisposition::already_closing;
             return {};
         }
@@ -601,41 +905,66 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
             return request_close(true, body->code, body->reason.data(), body->reason_size, result);
         return request_close(false, 0, nullptr, 0, result);
     }
-    std::optional<Failure> application_send(unsigned op, const std::byte *p, U n) noexcept {
+    // Admission only (§C3 try_admit): validate, reserve and copy one encoded frame into
+    // the pending FIFO. Never hands bytes to the kernel or requests a write.
+    std::optional<Failure> admit_output(unsigned op, const std::byte *p, U n) noexcept {
         if (auto error = guard())
             return error;
-        if (sent || received)
+        if (sent || received || decided || (observed && stopping))
             return Failure::closed;
         if (op != 1 && op != 2)
             return Failure::invalid_input;
         const U header = n <= 125 ? 2 : n <= 65535 ? 4 : 10;
+        // §C5: bounded by pending wire bytes. A partly handed-off head frame counts as
+        // pending until it is complete (reading I1023-R6).
+        const U pending = output.data ? output_size - head_start : 0;
         if (n > limits().frame_bytes || n > maximum - header ||
-            n + header > limits().application_output_bytes || output.data)
+            n + header > limits().application_output_bytes - pending)
             return Failure::resource_limit;
         if (op == 1 && !utf8(p, n))
             return Failure::invalid_input;
-        auto buffer = context->region(region_slot, 2);
-        if (!buffer.data)
-            return Failure::resource_limit;
-        buffer.data[0] = std::byte(0x80 | op);
+        if (!output.data) {
+            auto buffer = context->region(region_slot, 2);
+            if (!buffer.data)
+                return Failure::resource_limit;
+            output = std::move(buffer);
+            output_size = output_offset = head_start = head_end = 0;
+        } else if (n + header > output.capacity - output_size) {
+            // Compact completed frames away; the pending bytes fit the region by the check.
+            std::memmove(output.data, output.data + head_start, output_size - head_start);
+            output_size -= head_start;
+            output_offset -= head_start;
+            head_end -= head_start;
+            head_start = 0;
+        }
+        auto *frame = output.data + output_size;
+        frame[0] = std::byte(0x80 | op);
         if (header == 2)
-            buffer.data[1] = std::byte(n);
+            frame[1] = std::byte(n);
         else {
-            buffer.data[1] = header == 4 ? std::byte{126} : std::byte{127};
+            frame[1] = header == 4 ? std::byte{126} : std::byte{127};
             for (U i = 2; i < header; ++i)
-                buffer.data[i] = std::byte((n >> (8 * (header - i - 1))) & 255);
+                frame[i] = std::byte((n >> (8 * (header - i - 1))) & 255);
         }
         if (n)
-            std::memcpy(buffer.data + header, p, n);
-        output_size = n + header;
-        output_offset = 0;
-        output = std::move(buffer);
+            std::memcpy(frame + header, p, n);
+        if (head_end == head_start)
+            head_end = output_size + n + header;
+        output_size += n + header;
         peaks();
+        return {};
+    }
+    std::optional<Failure> application_send(unsigned op, const std::byte *p, U n) noexcept {
+        if (auto error = admit_output(op, p, n))
+            return error;
         want_write();
         return {};
     }
     void send(unsigned op, const char *p, std::size_t n) noexcept override {
-        if (std::this_thread::get_id() != thread || terminal || !established)
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return;
+        Entry entry(*this);
+        if (terminal || !established)
             return;
         if (op == 1 || op == 2)
             (void)application_send(op, reinterpret_cast<const std::byte *>(p), n);
@@ -653,7 +982,10 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         // Legacy Ping/Pong sends cannot replace a response owed to a peer Ping.
     }
     void close(unsigned short code, const std::string &reason) noexcept override {
-        if (std::this_thread::get_id() != thread || terminal || !established)
+        if (std::this_thread::get_id() != thread) // Owner-thread check first (V1023-I6).
+            return;
+        Entry entry(*this);
+        if (terminal || !established)
             return;
         CloseDisposition result{};
         (void)request_close(true, code, reinterpret_cast<const std::byte *>(reason.data()),
@@ -766,6 +1098,13 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
                     body.reason_size = static_cast<std::uint8_t>(payload_length - 2);
                     std::memcpy(body.reason.data(), control_body.data() + 2, body.reason_size);
                 }
+                // §C4: once, after the first valid Close is latched and before any echo.
+                if (observer) {
+                    auto keep = observer;
+                    const Owner *previous = std::exchange(observing, this);
+                    keep->peer_close_received();
+                    observing = previous;
+                }
                 assembly.reset();
                 assembly_size = message_size = message_frames = 0;
                 message_opcode = 0;
@@ -775,7 +1114,7 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
                 if (!sent)
                     control(8, control_body.data(), code == 1010 ? 0 : payload_length);
                 if (!output.data && !close_size)
-                    force();
+                    finish(); // Both Close frames exchanged: ordinary teardown.
             }
         }
     }
@@ -881,7 +1220,8 @@ struct Owner final : drogon::native_profile::Session, std::enable_shared_from_th
         if (terminal || guard())
             return;
         last_turn = 0;
-        while (raw_begin < raw_end && !terminal && !error_drain) {
+        // With an observer, a latched forced close, abort or teardown ends parsing here.
+        while (raw_begin < raw_end && !terminal && !error_drain && !(observed && stopping)) {
             if (!anchor(frame_deadline, limits().frame_ms))
                 return;
             if (last_turn == limits().frames_per_turn) {
@@ -959,7 +1299,8 @@ std::optional<Failure> find_owner(const std::shared_ptr<Context> &c, const Conne
     }
     if (!result)
         return Failure::not_owned;
-    if (result->thread != std::this_thread::get_id())
+    // §C0: a Profile call from inside a host observer call has no effect.
+    if (result->thread != std::this_thread::get_id() || observing)
         return Failure::wrong_owner;
     if (!inspect && result->terminal)
         return Failure::closed;
@@ -1061,6 +1402,7 @@ LeaseResult Profile::accept_callback(const Connection &connection) noexcept {
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return {Unavailable{*e}};
+    Owner::Entry entry(*p); // Profile entry: a nested or outermost frame of this connection.
     if (!delivery)
         return {Unavailable{Failure::outside_delivery}};
     if (delivery != p.get() || !p->in_dispatch)
@@ -1099,16 +1441,76 @@ Result<Admitted> Profile::try_send(const Connection &connection, MessageKind kin
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    Owner::Entry entry(*p);
+    if (p->observer) {
+        // §C3 (V1023-I2): with an observer, try_send is try_admit followed by request_write,
+        // so its one write check runs at once, with its own elapsed sample and any recorded
+        // forced close, whether or not the socket is writable. A refusal that recorded a
+        // forced close still lets request_write carry that close out, as try_send would.
+        const auto admitted = try_admit(connection, kind, bytes);
+        if (std::holds_alternative<Admitted>(admitted) || p->recorded)
+            (void)request_write(connection);
+        return admitted; // A close it decided is made by the outermost Entry (§C2).
+    }
     const unsigned op = kind == MessageKind::text ? 1 : kind == MessageKind::binary ? 2 : 0;
     if (auto e = p->application_send(op, bytes.data(), bytes.size()))
         return Unavailable{*e};
     return Admitted{};
+}
+Result<Attached> Profile::attach_observer(const Connection &connection,
+                                          std::shared_ptr<ConnectionObserver> observer) noexcept {
+    std::shared_ptr<Owner> p;
+    if (auto e = find_owner(state_->context, connection, p))
+        return Unavailable{*e};
+    if (p->stopping) // A forced close has started: the connection is closing.
+        return Unavailable{Failure::closed};
+    if (!observer || p->observed)
+        return Unavailable{Failure::invalid_input};
+    p->observer = std::move(observer);
+    p->observed = true;
+    return Attached{};
+}
+Result<Admitted> Profile::try_admit(const Connection &connection, MessageKind kind,
+                                    std::span<const std::byte> bytes) noexcept {
+    std::shared_ptr<Owner> p;
+    if (auto e = find_owner(state_->context, connection, p))
+        return Unavailable{*e};
+    Owner::Entry entry(*p);
+    const unsigned op = kind == MessageKind::text ? 1 : kind == MessageKind::binary ? 2 : 0;
+    // §C3: a forced close that try_send would start is recorded for the next
+    // request_write or native IO turn of this connection.
+    p->record_only = true;
+    const auto e = p->admit_output(op, bytes.data(), bytes.size());
+    p->record_only = false;
+    if (e)
+        return Unavailable{*e};
+    return Admitted{};
+}
+Result<WriteRequested> Profile::request_write(const Connection &connection) noexcept {
+    std::shared_ptr<Owner> p;
+    if (auto e = find_owner(state_->context, connection, p))
+        return Unavailable{*e};
+    Owner::Entry entry(*p);
+    if (p->stopping) // §C3: from a started forced close or abort until closed().
+        return Unavailable{Failure::closed};
+    // One write check at once, whether or not the socket is writable, from one sample.
+    const auto cause = p->recorded ? p->recorded : p->evaluate();
+    if (!p->gate(cause.has_value()))
+        return WriteRequested{}; // abort, teardown or close_only failure carried out.
+    if (cause) {
+        p->recorded.reset();
+        p->finish(); // write: the recorded or observed forced close as today.
+        return WriteRequested{};
+    }
+    p->want_write();
+    return WriteRequested{};
 }
 Result<CloseDisposition> Profile::start_close(const Connection &connection,
                                               const LocalClose &body) noexcept {
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    Owner::Entry entry(*p);
     CloseDisposition result{};
     if (auto e = p->local_close(body, result))
         return Unavailable{*e};
@@ -1118,6 +1520,7 @@ Result<Rechecked> Profile::recheck_deadlines(const Connection &connection) noexc
     std::shared_ptr<Owner> p;
     if (auto e = find_owner(state_->context, connection, p))
         return Unavailable{*e};
+    Owner::Entry entry(*p);
     if (auto e = p->guard())
         return Unavailable{*e};
     return Rechecked{};
@@ -1161,9 +1564,12 @@ Result<Snapshot> Profile::inspect(const Connection &connection) const noexcept {
     s.frame_deadline = p->frame_deadline;
     s.message_deadline = p->message_deadline;
     s.close_deadline = p->close_deadline;
+    s.ws_bytes_handed = p->handed;
     return s;
 }
 Result<GlobalSnapshot> Profile::inspect_global() const noexcept {
+    if (observing) // §C0 (V1023-I4): no Profile call from inside an observer call.
+        return Unavailable{Failure::wrong_owner};
     std::lock_guard lock(state_->context->mutex);
     return state_->context->global;
 }
@@ -1291,6 +1697,8 @@ CreateResult create_profile(const Limits &l, std::shared_ptr<const ElapsedSource
             try {
                 auto p = std::make_shared<Owner>(c, tcp);
                 // sample/anchor may force-close; never hold the global lock here.
+                // No Entry (V1023-I7): the new owner has no observer, so force() closes at
+                // once, and this factory returns immediately without touching it again.
                 if (p->guard() || !p->anchor(p->upgrade_deadline, c->limits.upgrade_ms))
                     return {};
                 {

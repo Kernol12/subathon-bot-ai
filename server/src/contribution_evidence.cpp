@@ -9,6 +9,13 @@ void validate_observation(const ContributionObservation &observation) {
         if (!observation.support_conditions) {
             throw std::invalid_argument("Support observation requires captured conditions");
         }
+        // Eligibility Correction 1, rule 2: refused before anything is committed.
+        if (observation.support_conditions->settlement == core::SettlementGate::clear &&
+            observation.support_conditions->settlement_admission.reason ==
+                core::UnresolvedSettlementReason::refund_coverage_unverified) {
+            throw std::invalid_argument(
+                "A clear settlement gate cannot carry an unresolved settlement reason");
+        }
         break;
     case ContributionObservationKind::confirmation:
         if (observation.support_conditions ||

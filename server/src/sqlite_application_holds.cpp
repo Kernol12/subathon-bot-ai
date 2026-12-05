@@ -114,6 +114,193 @@ const QStringList hold_resolution_entries_columns{
     "expected_version_ref", "proposed_version_ref",
     "decision_format_ref",  "decision_document",
     "replacement_hold_ref", "replacement_detection_ref"};
+// STORAGE-025 C1 entries of the hold column lists; kinds come from their decoders.
+struct VersionEntries {
+    guarded_sql::Ref hold_ref, version_ref;
+    guarded_sql::Scalar position;
+    guarded_sql::Ref parent_version_ref;
+    guarded_sql::Scalar state;
+    guarded_sql::Ref mutation_ref, replacement_hold_ref, replacement_detection_ref;
+};
+VersionEntries version_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    VersionEntries e;
+    e.hold_ref = p.ref("hold_ref");
+    e.version_ref = p.ref("version_ref");
+    e.position = p.scalar("position");
+    e.parent_version_ref = p.ref("parent_version_ref");
+    e.state = p.scalar("state");
+    e.mutation_ref = p.ref("mutation_ref");
+    e.replacement_hold_ref = p.ref("replacement_hold_ref");
+    e.replacement_detection_ref = p.ref("replacement_detection_ref");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, hold_versions_columns);
+    return e;
+}
+struct ObservationEntries {
+    guarded_sql::Ref key, persisted_state_token;
+    EnvelopeEntries envelope;
+    guarded_sql::Ref policy_revision_ref, permission_revision_ref, actor_ref, decision_ref;
+    guarded_sql::Scalar observed_utc_ms, elapsed_ms;
+};
+ObservationEntries observation_entries(guarded_sql::Projection &p, const QString &key) {
+    [[maybe_unused]] const auto from = p.size();
+    ObservationEntries e;
+    e.key = p.ref(key);
+    e.persisted_state_token = p.ref("persisted_state_token");
+    e.envelope = envelope_entries(p);
+    e.policy_revision_ref = p.ref("policy_revision_ref");
+    e.permission_revision_ref = p.ref("permission_revision_ref");
+    e.actor_ref = p.ref("actor_ref");
+    e.decision_ref = p.ref("decision_ref");
+    e.observed_utc_ms = p.scalar("observed_utc_ms");
+    e.elapsed_ms = p.scalar("elapsed_ms");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from,
+                               key == "hold_ref" ? hold_cause_observations_columns
+                                                 : hold_detection_observations_columns);
+    return e;
+}
+struct MutationEntries {
+    guarded_sql::Ref mutation_ref;
+    guarded_sql::Scalar mutation_kind, subject_kind;
+    guarded_sql::Id subject_id;
+    guarded_sql::Scalar expected_count, entry_count;
+    guarded_sql::Ref actor_ref, decision_ref;
+    guarded_sql::Value reason;
+    EnvelopeEntries options;
+    guarded_sql::Scalar application_link_kind;
+    guarded_sql::Ref application_scope, application_ref;
+    guarded_sql::Id application_receipt_id;
+    guarded_sql::Ref application_plan_ref;
+    guarded_sql::Id application_plan_revision;
+    guarded_sql::Ref held_hold_ref, held_version_ref;
+    guarded_sql::Scalar held_request_ordinal, held_component_kind, remaining_units;
+};
+MutationEntries mutation_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    MutationEntries e;
+    e.mutation_ref = p.ref("mutation_ref");
+    e.mutation_kind = p.scalar("mutation_kind");
+    e.subject_kind = p.scalar("subject_kind");
+    e.subject_id = p.id("subject_id");
+    e.expected_count = p.scalar("expected_count");
+    e.entry_count = p.scalar("entry_count");
+    e.actor_ref = p.ref("actor_ref");
+    e.decision_ref = p.ref("decision_ref");
+    e.reason = p.value("reason");
+    e.options = envelope_entries(p, "options_");
+    e.application_link_kind = p.scalar("application_link_kind");
+    e.application_scope = p.ref("application_scope");
+    e.application_ref = p.ref("application_ref");
+    e.application_receipt_id = p.id("application_receipt_id");
+    e.application_plan_ref = p.ref("application_plan_ref");
+    e.application_plan_revision = p.id("application_plan_revision");
+    e.held_hold_ref = p.ref("held_hold_ref");
+    e.held_version_ref = p.ref("held_version_ref");
+    e.held_request_ordinal = p.scalar("held_request_ordinal");
+    e.held_component_kind = p.scalar("held_component_kind");
+    e.remaining_units = p.scalar("remaining_units");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, hold_mutations_columns);
+    return e;
+}
+struct CauseEntries {
+    guarded_sql::Ref hold_ref;
+    guarded_sql::Scalar subject_kind;
+    guarded_sql::Id subject_id, contribution_id, source_receipt_id;
+    guarded_sql::Ref event_ref, parent_event_ref, root_event_ref, configuration_ref,
+        arrival_context_ref, command_scope, command_ref;
+    EnvelopeEntries command;
+    guarded_sql::Scalar cause_kind;
+    guarded_sql::Ref supersedes_hold_ref, first_detection_ref;
+    guarded_sql::Scalar plan_evidence_kind;
+    guarded_sql::Ref plan_ref;
+    guarded_sql::Id plan_revision;
+    guarded_sql::Scalar extent, stopped_for;
+    EnvelopeEntries failed_capture;
+    guarded_sql::Scalar occurrence_count, failure_stage, failing_ordinal;
+    guarded_sql::Ref failing_target_ref;
+    guarded_sql::Component failure_numerator, failure_denominator;
+    EnvelopeEntries failure;
+    guarded_sql::Scalar timer_request_ordinal, timer_component_kind, timer_request_units,
+        deficit_policy, deficit_disposition, unapplied_units, composition;
+    EnvelopeEntries composition_decision;
+    guarded_sql::Value missing_policy_reason;
+    guarded_sql::Ref associated_scope, associated_ref;
+    guarded_sql::Scalar associated_request_ordinal;
+};
+CauseEntries cause_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    CauseEntries e;
+    e.hold_ref = p.ref("hold_ref");
+    e.subject_kind = p.scalar("subject_kind");
+    e.subject_id = p.id("subject_id");
+    e.contribution_id = p.id("contribution_id");
+    e.source_receipt_id = p.id("source_receipt_id");
+    e.event_ref = p.ref("event_ref");
+    e.parent_event_ref = p.ref("parent_event_ref");
+    e.root_event_ref = p.ref("root_event_ref");
+    e.configuration_ref = p.ref("configuration_ref");
+    e.arrival_context_ref = p.ref("arrival_context_ref");
+    e.command_scope = p.ref("command_scope");
+    e.command_ref = p.ref("command_ref");
+    e.command = envelope_entries(p, "command_");
+    e.cause_kind = p.scalar("cause_kind");
+    e.supersedes_hold_ref = p.ref("supersedes_hold_ref");
+    e.first_detection_ref = p.ref("first_detection_ref");
+    e.plan_evidence_kind = p.scalar("plan_evidence_kind");
+    e.plan_ref = p.ref("plan_ref");
+    e.plan_revision = p.id("plan_revision");
+    e.extent = p.scalar("extent");
+    e.stopped_for = p.scalar("stopped_for");
+    e.failed_capture = envelope_entries(p, "failed_capture_");
+    e.occurrence_count = p.scalar("occurrence_count");
+    e.failure_stage = p.scalar("failure_stage");
+    e.failing_ordinal = p.scalar("failing_ordinal");
+    e.failing_target_ref = p.ref("failing_target_ref");
+    e.failure_numerator = p.component("failure_numerator");
+    e.failure_denominator = p.component("failure_denominator");
+    e.failure = envelope_entries(p, "failure_");
+    e.timer_request_ordinal = p.scalar("timer_request_ordinal");
+    e.timer_component_kind = p.scalar("timer_component_kind");
+    e.timer_request_units = p.scalar("timer_request_units");
+    e.deficit_policy = p.scalar("deficit_policy");
+    e.deficit_disposition = p.scalar("deficit_disposition");
+    e.unapplied_units = p.scalar("unapplied_units");
+    e.composition = p.scalar("composition");
+    e.composition_decision = envelope_entries(p, "composition_");
+    e.missing_policy_reason = p.value("missing_policy_reason");
+    e.associated_scope = p.ref("associated_scope");
+    e.associated_ref = p.ref("associated_ref");
+    e.associated_request_ordinal = p.scalar("associated_request_ordinal");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, hold_causes_columns);
+    return e;
+}
+struct OccurrenceEntries {
+    guarded_sql::Ref hold_ref;
+    guarded_sql::Scalar ordinal;
+    guarded_sql::Ref action_ref, action_version_ref, rule_ref, target_ref;
+    guarded_sql::Scalar unit;
+    guarded_sql::Component attempted_numerator, attempted_denominator;
+    guarded_sql::Scalar finalized_units;
+    guarded_sql::Value explanation;
+};
+OccurrenceEntries occurrence_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    OccurrenceEntries e;
+    e.hold_ref = p.ref("hold_ref");
+    e.ordinal = p.scalar("ordinal");
+    e.action_ref = p.ref("action_ref");
+    e.action_version_ref = p.ref("action_version_ref");
+    e.rule_ref = p.ref("rule_ref");
+    e.target_ref = p.ref("target_ref");
+    e.unit = p.scalar("unit");
+    e.attempted_numerator = p.component("attempted_numerator");
+    e.attempted_denominator = p.component("attempted_denominator");
+    e.finalized_units = p.scalar("finalized_units");
+    e.explanation = p.value("explanation");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, hold_occurrences_columns);
+    return e;
+}
+
 // All strict reads and writes use this one borrowed revocable writer capability.
 // Metadata is streamed; full event ownership never recurses through current views.
 class HoldAccess : public Access {
@@ -185,56 +372,57 @@ class HoldAccess : public Access {
             fail(HR::result_limit);
         return a + b;
     }
-    SqlRow required(const QString &t, const QStringList &c, const QString &w, Values b) {
-        auto r = one(t, c, w, std::move(b));
+    SqlRow required(const QString &t, const guarded_sql::Projection &p, const QString &w,
+                    Values b) {
+        auto r = one(t, p, w, std::move(b));
         if (!r)
             fail(HR::invalid_stored_data);
         return std::move(*r);
     }
-    std::string ref(const SqlRow &r, qsizetype i) {
-        return string(r, i, limits_.reference_bytes, true);
+    std::string ref(const SqlRow &r, guarded_sql::Ref e) { return string(r, e, true); }
+    std::optional<std::string> optref(const SqlRow &r, guarded_sql::Ref e) {
+        return null(r, e) ? std::nullopt : std::optional{ref(r, e)};
     }
-    std::optional<std::string> optref(const SqlRow &r, qsizetype i) {
-        return null(r, i) ? std::nullopt : std::optional{ref(r, i)};
+    std::optional<std::int64_t> optint(const SqlRow &r, guarded_sql::Scalar e) {
+        return null(r, e) ? std::nullopt : std::optional<std::int64_t>{integer(r, e)};
     }
-    std::optional<std::int64_t> optint(const SqlRow &r, qsizetype i) {
-        return null(r, i) ? std::nullopt : std::optional<std::int64_t>{integer(r, i)};
+    template <class E>
+    std::optional<E> optenum(const SqlRow &r, guarded_sql::Scalar e, qint64 max) {
+        return null(r, e) ? std::nullopt : std::optional{static_cast<E>(enumeration(r, e, max))};
     }
-    template <class E> std::optional<E> optenum(const SqlRow &r, qsizetype i, qint64 max) {
-        return null(r, i) ? std::nullopt : std::optional{static_cast<E>(enumeration(r, i, max))};
-    }
-    std::optional<ApplicationEnvelope> optenv(const SqlRow &r, qsizetype i) {
-        if (null(r, i) != null(r, i + 1))
+    std::optional<ApplicationEnvelope> optenv(const SqlRow &r, const EnvelopeEntries &e) {
+        if (null(r, e.format_ref) != null(r, e.document))
             fail(HR::invalid_stored_data);
-        return null(r, i) ? std::nullopt : std::optional{envelope(r, i)};
+        return null(r, e.format_ref) ? std::nullopt : std::optional{envelope(r, e)};
     }
-    void all_null(const SqlRow &r, qsizetype first, qsizetype last) {
-        for (auto i = first; i <= last; ++i)
-            if (!null(r, i))
-                fail(HR::invalid_stored_data);
+    // Presence of each cell reads its typeof companion (C4), in the given order.
+    template <class... E> void all_null(const SqlRow &r, E... entries) {
+        if ((!null(r, entries) || ...))
+            fail(HR::invalid_stored_data);
     }
-    std::optional<core::Exact> optional_exact(const SqlRow &r, qsizetype i) {
-        const bool a = null(r, i), b = null(r, i + 1);
+    std::optional<core::Exact> optional_exact(const SqlRow &r, guarded_sql::Component n,
+                                              guarded_sql::Component d) {
+        const bool a = null(r, n), b = null(r, d);
         if (a != b)
             fail(HR::invalid_stored_data);
         if (a)
             return {};
-        // Both storage classes/nonempty shapes precede BOTH size checks.
-        for (qsizetype n = i; n < i + 2; ++n) {
-            const auto &v = r[n * 3], &length = r[n * 3 + 2];
-            if (!type(r, n, "blob") ||
+        // Both storage classes/nonempty shapes precede BOTH size checks. A value
+        // withheld above its bound (C3) is decided by its length companion (C4).
+        for (const auto &e : {n, d}) {
+            const auto &v = r[e.value], &length = r[e.length];
+            if (!type(r, e, "blob") ||
                 (length.metaType().id() != QMetaType::Int &&
                  length.metaType().id() != QMetaType::LongLong) ||
-                length.toLongLong() <= 0 || v.metaType().id() != QMetaType::QByteArray ||
-                v.toByteArray().size() != length.toLongLong())
+                length.toLongLong() <= 0 ||
+                (length.toLongLong() <= e.bound && (v.metaType().id() != QMetaType::QByteArray ||
+                                                    v.toByteArray().size() != length.toLongLong())))
                 fail(HR::invalid_stored_data);
         }
-        if (r[i * 3 + 2].toLongLong() > limits_.component_bytes ||
-            r[(i + 1) * 3 + 2].toLongLong() > limits_.component_bytes)
+        if (r[n.length].toLongLong() > n.bound || r[d.length].toLongLong() > d.bound)
             fail(HR::result_limit);
         try {
-            return decode_plan_exact({r[i * 3].toByteArray(), r[(i + 1) * 3].toByteArray()},
-                                     limits_.component_bytes);
+            return decode_plan_exact({r[n.value].toByteArray(), r[d.value].toByteArray()}, n.bound);
         } catch (const SqlitePlanInputFailure &e) {
             if (e.error() == SqlitePlanInputError::exact_component_limit)
                 fail(HR::result_limit);
@@ -245,10 +433,11 @@ class HoldAccess : public Access {
     static std::uint64_t subject_id(const ApplicationHoldSubject &s) {
         return std::visit([](auto x) { return x.value; }, s.id);
     }
-    ApplicationHoldSubject read_subject(const SqlRow &r, qsizetype i) {
+    ApplicationHoldSubject read_subject(const SqlRow &r, guarded_sql::Scalar kind,
+                                        guarded_sql::Id subject) {
         ApplicationHoldSubject s;
-        const auto k = enumeration(r, i, 1);
-        const auto n = id(r, i + 1, k == 1);
+        const auto k = enumeration(r, kind, 1);
+        const auto n = id(r, subject, k == 1);
         if (k == 0)
             s.id = core::ContributionId{n};
         else
@@ -256,13 +445,13 @@ class HoldAccess : public Access {
         return s;
     }
     qint64 count(const QString &t, const QString &where, Values b) {
-        auto rows =
-            execute({"SELECT " + projection({"count(*)"}) + " FROM main." + t + " WHERE " + where,
-                     std::move(b)});
+        auto p = projection();
+        const auto total = p.computed("count(*)");
+        auto rows = execute(p.select("FROM main." + t + " WHERE " + where, std::move(b)));
         if (rows.size() != 1)
             fail(HR::invalid_stored_data);
         shape(rows.front(), 1);
-        auto n = integer(rows.front(), 0);
+        auto n = integer(rows.front(), total);
         if (n < 0)
             fail(HR::invalid_stored_data);
         return n;
@@ -294,40 +483,43 @@ class HoldAccess : public Access {
                     "OR length(replacement_hold_ref)=0 OR "
                     "typeof(replacement_detection_ref)<>'blob' OR "
                     "length(replacement_detection_ref)=0))");
-            auto rows =
-                execute({"SELECT " +
-                             projection({"count(*)", "coalesce(max(CASE WHEN " + bad.join(" OR ") +
-                                                         " THEN 1 ELSE 0 END),0)"}) +
-                             " FROM main." + t + " WHERE " + where,
-                         std::move(b)});
+            auto p = projection();
+            const auto total = p.computed("count(*)");
+            const auto invalid =
+                p.computed("coalesce(max(CASE WHEN " + bad.join(" OR ") + " THEN 1 ELSE 0 END),0)");
+            auto rows = execute(p.select("FROM main." + t + " WHERE " + where, std::move(b)));
             if (rows.size() != 1)
                 fail(HR::invalid_stored_data);
             shape(rows.front(), 2);
-            const auto n = integer(rows.front(), 0);
-            if (n != declared || integer(rows.front(), 1) != 0)
+            const auto n = integer(rows.front(), total);
+            if (n != declared || integer(rows.front(), invalid) != 0)
                 fail(HR::invalid_stored_data);
             return n;
         }
         const auto bad = "coalesce(max(CASE WHEN typeof(" + ordinal + ")<>'integer' OR " + ordinal +
                          "<1 THEN 1 ELSE 0 END),0)";
-        auto rows = execute(
-            {"SELECT " +
-                 projection({"count(*)", "min(" + ordinal + ")", "max(" + ordinal + ")", bad}) +
-                 " FROM main." + t + " WHERE " + where,
-             std::move(b)});
+        // min() and max() of a stored scalar keep the column's own kind (C1).
+        auto p = projection();
+        const auto total = p.computed("count(*)");
+        const auto first = p.scalar("min(" + ordinal + ")");
+        const auto last = p.scalar("max(" + ordinal + ")");
+        const auto invalid = p.computed(bad);
+        auto rows = execute(p.select("FROM main." + t + " WHERE " + where, std::move(b)));
         if (rows.size() != 1)
             fail(HR::invalid_stored_data);
         const auto &r = rows.front();
         shape(r, 4);
-        auto n = integer(r, 0);
-        if (n != declared || integer(r, 3) != 0 ||
-            (n == 0 ? !null(r, 1) || !null(r, 2) : integer(r, 1) != 1 || integer(r, 2) != n))
+        auto n = integer(r, total);
+        if (n != declared || integer(r, invalid) != 0 ||
+            (n == 0 ? !null(r, first) || !null(r, last)
+                    : integer(r, first) != 1 || integer(r, last) != n))
             fail(HR::invalid_stored_data);
         return n;
     }
+    // `key` names the projection's ordering column; `key_entry` is its entry.
     template <class F>
-    void keyed(const QString &table, const QStringList &cols, const QString &where, Values values,
-               const QString &key, F f) {
+    void keyed(const QString &table, const guarded_sql::Projection &p, const QString &where,
+               Values values, const QString &key, guarded_sql::Ref key_entry, F f) {
         std::optional<std::string> previous;
         for (;;) {
             auto b = values;
@@ -336,13 +528,13 @@ class HoldAccess : public Access {
                 w += " AND " + key + ">?";
                 b.append(bytes(*previous));
             }
-            auto rows = execute({"SELECT " + projection(cols) + " FROM main." + table + " WHERE " +
-                                     w + " ORDER BY " + key + " LIMIT 65",
-                                 std::move(b)});
+            auto rows = execute(
+                p.select("FROM main." + table + " WHERE " + w + " ORDER BY " + key + " LIMIT 65",
+                         std::move(b)));
             const auto n = std::min<qsizetype>(64, rows.size());
             for (qsizetype i = 0; i < n; ++i) {
-                shape(rows[i], cols.size());
-                auto current = ref(rows[i], cols.indexOf(key));
+                shape(rows[i], p.size());
+                auto current = ref(rows[i], key_entry);
                 if (previous && !hold_detail::raw_less(*previous, current))
                     fail(HR::invalid_stored_data);
                 previous = current;
@@ -359,14 +551,21 @@ class HoldAccess : public Access {
         qint64 expected, entries;
     };
     std::optional<MutationMeta> mutation_meta(const std::string &key) {
-        const QStringList cols{"mutation_ref", "mutation_kind",  "subject_kind",
-                               "subject_id",   "expected_count", "entry_count"};
-        auto row = one("subathon_hold_mutations", cols, "mutation_ref=?", {bytes(key)});
+        auto mp = projection();
+        const auto mutation_ref = mp.ref("mutation_ref");
+        const auto mutation_kind = mp.scalar("mutation_kind");
+        const auto subject_kind = mp.scalar("subject_kind");
+        const auto subject = mp.id("subject_id");
+        const auto expected_count = mp.scalar("expected_count");
+        const auto entry_count = mp.scalar("entry_count");
+        auto row = one("subathon_hold_mutations", mp, "mutation_ref=?", {bytes(key)});
         if (!row)
             return {};
         const auto &registry = *row;
-        MutationMeta m{ref(registry, 0), static_cast<HM>(enumeration(registry, 1, 1)),
-                       read_subject(registry, 2), integer(registry, 4), integer(registry, 5)};
+        MutationMeta m{ref(registry, mutation_ref),
+                       static_cast<HM>(enumeration(registry, mutation_kind, 1)),
+                       read_subject(registry, subject_kind, subject),
+                       integer(registry, expected_count), integer(registry, entry_count)};
         if (m.ref != key || m.expected < 0 || m.entries < 1)
             fail(HR::invalid_stored_data);
         const auto dc = count("subathon_hold_detections", "mutation_ref=?", {bytes(key)});
@@ -391,24 +590,35 @@ class HoldAccess : public Access {
             // Audit ALL scalar batch ownership without loading old event documents
             // or recursively expanding another hold's current view.
             qint64 expected_seen = 0, entries_seen = 0;
-            keyed("subathon_hold_resolution_expected", hold_resolution_expected_columns,
-                  "mutation_ref=?", {bytes(key)}, "hold_ref", [&](const SqlRow &r) {
-                      if (ref(r, 0) != key)
+            auto xp = projection();
+            const auto x_mutation = xp.ref("mutation_ref");
+            const auto x_hold = xp.ref("hold_ref");
+            const auto x_version = xp.ref("version_ref");
+            keyed("subathon_hold_resolution_expected", xp, "mutation_ref=?", {bytes(key)},
+                  "hold_ref", x_hold, [&](const SqlRow &r) {
+                      if (ref(r, x_mutation) != key)
                           fail(HR::invalid_stored_data);
-                      const auto h = ref(r, 1);
+                      const auto h = ref(r, x_hold);
                       auto a = anchor(h);
                       if (!a || !hold_detail::same(a->subject, m.subject) ||
-                          version(h, ref(r, 2)).state != HS::active)
+                          version(h, ref(r, x_version)).state != HS::active)
                           fail(HR::invalid_stored_data);
                       ++expected_seen;
                   });
-            keyed("subathon_hold_resolution_entries",
-                  {"mutation_ref", "hold_ref", "expected_version_ref", "proposed_version_ref",
-                   "replacement_hold_ref", "replacement_detection_ref"},
-                  "mutation_ref=?", {bytes(key)}, "hold_ref", [&](const SqlRow &r) {
-                      if (ref(r, 0) != key || null(r, 4) != null(r, 5))
+            auto np = projection();
+            const auto n_mutation = np.ref("mutation_ref");
+            const auto n_hold = np.ref("hold_ref");
+            const auto n_expected = np.ref("expected_version_ref");
+            const auto n_proposed = np.ref("proposed_version_ref");
+            const auto n_replacement = np.ref("replacement_hold_ref");
+            const auto n_detection = np.ref("replacement_detection_ref");
+            keyed("subathon_hold_resolution_entries", np, "mutation_ref=?", {bytes(key)},
+                  "hold_ref", n_hold, [&](const SqlRow &r) {
+                      if (ref(r, n_mutation) != key ||
+                          null(r, n_replacement) != null(r, n_detection))
                           fail(HR::invalid_stored_data);
-                      const auto h = ref(r, 1), before = ref(r, 2), after = ref(r, 3);
+                      const auto h = ref(r, n_hold), before = ref(r, n_expected),
+                                 after = ref(r, n_proposed);
                       auto a = anchor(h);
                       if (!a || !hold_detail::same(a->subject, m.subject))
                           fail(HR::invalid_stored_data);
@@ -419,25 +629,31 @@ class HoldAccess : public Access {
                           produced.parent_version_ref != std::optional{before} ||
                           produced.state != HS::resolved || produced.producer_mutation_ref != key)
                           fail(HR::invalid_stored_data);
+                      auto vp = projection();
+                      const auto v_version = vp.ref("version_ref");
                       auto expected =
-                          required("subathon_hold_resolution_expected", {"version_ref"},
+                          required("subathon_hold_resolution_expected", vp,
                                    "mutation_ref=? AND hold_ref=?", {bytes(key), bytes(h)});
-                      if (ref(expected, 0) != before || bool(produced.replacement) != !null(r, 4))
+                      if (ref(expected, v_version) != before ||
+                          bool(produced.replacement) != !null(r, n_replacement))
                           fail(HR::invalid_stored_data);
                       if (produced.replacement) {
-                          auto next = anchor(ref(r, 4));
+                          auto next = anchor(ref(r, n_replacement));
                           if (!next || !hold_detail::same(next->subject, m.subject) ||
-                              next->supersedes != std::optional{h} || next->first != ref(r, 5) ||
-                              produced.replacement->hold_ref != ref(r, 4) ||
-                              produced.replacement->detection_ref != ref(r, 5))
+                              next->supersedes != std::optional{h} ||
+                              next->first != ref(r, n_detection) ||
+                              produced.replacement->hold_ref != ref(r, n_replacement) ||
+                              produced.replacement->detection_ref != ref(r, n_detection))
                               fail(HR::invalid_stored_data);
-                          auto d =
-                              required("subathon_hold_detections",
-                                       {"hold_ref", "expected_version_ref", "proposed_version_ref"},
-                                       "mutation_ref=?", {bytes(next->first)});
-                          auto first = version(ref(r, 4), ref(d, 2));
-                          if (ref(d, 0) != ref(r, 4) || !null(d, 1) || first.position != 1 ||
-                              first.producer_mutation_ref != next->first)
+                          auto dp = projection();
+                          const auto d_hold = dp.ref("hold_ref");
+                          const auto d_expected = dp.ref("expected_version_ref");
+                          const auto d_proposed = dp.ref("proposed_version_ref");
+                          auto d = required("subathon_hold_detections", dp, "mutation_ref=?",
+                                            {bytes(next->first)});
+                          auto first = version(ref(r, n_replacement), ref(d, d_proposed));
+                          if (ref(d, d_hold) != ref(r, n_replacement) || !null(d, d_expected) ||
+                              first.position != 1 || first.producer_mutation_ref != next->first)
                               fail(HR::invalid_stored_data);
                       }
                       ++entries_seen;
@@ -453,31 +669,38 @@ class HoldAccess : public Access {
         std::optional<std::string> supersedes;
     };
     std::optional<Anchor> anchor(const std::string &h) {
-        const QStringList cols{"hold_ref",        "subject_kind",        "subject_id",
-                               "contribution_id", "first_detection_ref", "supersedes_hold_ref"};
-        auto r = one("subathon_hold_causes", cols, "hold_ref=?", {bytes(h)});
+        auto p = projection();
+        const auto hold_ref = p.ref("hold_ref");
+        const auto subject_kind = p.scalar("subject_kind");
+        const auto subject = p.id("subject_id");
+        const auto contribution = p.id("contribution_id");
+        const auto first_detection = p.ref("first_detection_ref");
+        const auto supersedes = p.ref("supersedes_hold_ref");
+        auto r = one("subathon_hold_causes", p, "hold_ref=?", {bytes(h)});
         if (!r)
             return {};
-        if (ref(*r, 0) != h)
+        if (ref(*r, hold_ref) != h)
             fail(HR::invalid_stored_data);
-        auto s = read_subject(*r, 1);
-        if (tag(s) == 0 ? null(*r, 3) || id(*r, 3) != subject_id(s) : !null(*r, 3))
+        auto s = read_subject(*r, subject_kind, subject);
+        if (tag(s) == 0 ? null(*r, contribution) || id(*r, contribution) != subject_id(s)
+                        : !null(*r, contribution))
             fail(HR::invalid_stored_data);
-        return Anchor{std::move(s), ref(*r, 4), optref(*r, 5)};
+        return Anchor{std::move(s), ref(*r, first_detection), optref(*r, supersedes)};
     }
-    HV read_version(const SqlRow &r, const std::string &h = {}) {
-        HV v{{ref(r, 0), ref(r, 1)},
-             integer(r, 2),
-             optref(r, 3),
-             static_cast<HS>(enumeration(r, 4, 1)),
-             ref(r, 5),
+    HV read_version(const SqlRow &r, const VersionEntries &e, const std::string &h = {}) {
+        HV v{{ref(r, e.hold_ref), ref(r, e.version_ref)},
+             integer(r, e.position),
+             optref(r, e.parent_version_ref),
+             static_cast<HS>(enumeration(r, e.state, 1)),
+             ref(r, e.mutation_ref),
              {}};
         if (!h.empty() && v.locator.hold_ref != h)
             fail(HR::invalid_stored_data);
-        if (null(r, 6) != null(r, 7))
+        if (null(r, e.replacement_hold_ref) != null(r, e.replacement_detection_ref))
             fail(HR::invalid_stored_data);
-        if (!null(r, 6))
-            v.replacement = ApplicationHoldReplacementLocator{ref(r, 6), ref(r, 7)};
+        if (!null(r, e.replacement_hold_ref))
+            v.replacement = ApplicationHoldReplacementLocator{ref(r, e.replacement_hold_ref),
+                                                              ref(r, e.replacement_detection_ref)};
         if (v.position < 1 ||
             (v.position == 1 ? bool(v.parent_version_ref) || v.state != HS::active
                              : !v.parent_version_ref) ||
@@ -486,9 +709,11 @@ class HoldAccess : public Access {
         return v;
     }
     HV version(const std::string &h, const std::string &v) {
-        auto r = required("subathon_hold_versions", hold_versions_columns,
-                          "hold_ref=? AND version_ref=?", {bytes(h), bytes(v)});
-        auto out = read_version(r, h);
+        auto p = projection();
+        const auto e = version_entries(p);
+        auto r = required("subathon_hold_versions", p, "hold_ref=? AND version_ref=?",
+                          {bytes(h), bytes(v)});
+        auto out = read_version(r, e, h);
         if (out.locator.version_ref != v)
             fail(HR::invalid_stored_data);
         return out;
@@ -517,33 +742,47 @@ class HoldAccess : public Access {
         if (!m || !hold_detail::same(m->subject, s))
             fail(HR::invalid_stored_data);
         if (m->kind == HM::detection) {
-            const QStringList cols{"mutation_ref", "hold_ref", "expected_version_ref",
-                                   "proposed_version_ref"};
-            auto r = required("subathon_hold_detections", cols, "mutation_ref=?", {bytes(m->ref)});
-            if (ref(r, 0) != m->ref || ref(r, 1) != v.locator.hold_ref ||
-                optref(r, 2) != v.parent_version_ref || ref(r, 3) != v.locator.version_ref ||
-                v.state != HS::active || v.replacement)
+            auto dp = projection();
+            const auto d_mutation = dp.ref("mutation_ref");
+            const auto d_hold = dp.ref("hold_ref");
+            const auto d_expected = dp.ref("expected_version_ref");
+            const auto d_proposed = dp.ref("proposed_version_ref");
+            auto r = required("subathon_hold_detections", dp, "mutation_ref=?", {bytes(m->ref)});
+            if (ref(r, d_mutation) != m->ref || ref(r, d_hold) != v.locator.hold_ref ||
+                optref(r, d_expected) != v.parent_version_ref ||
+                ref(r, d_proposed) != v.locator.version_ref || v.state != HS::active ||
+                v.replacement)
                 fail(HR::invalid_stored_data);
         } else {
-            auto r = required(
-                "subathon_hold_resolution_entries",
-                {"mutation_ref", "hold_ref", "expected_version_ref", "proposed_version_ref",
-                 "replacement_hold_ref", "replacement_detection_ref"},
-                "mutation_ref=? AND hold_ref=?", {bytes(m->ref), bytes(v.locator.hold_ref)});
-            if (ref(r, 0) != m->ref || ref(r, 1) != v.locator.hold_ref || !v.parent_version_ref ||
-                ref(r, 2) != *v.parent_version_ref || ref(r, 3) != v.locator.version_ref ||
-                v.state != HS::resolved || null(r, 4) != null(r, 5))
+            auto np = projection();
+            const auto n_mutation = np.ref("mutation_ref");
+            const auto n_hold = np.ref("hold_ref");
+            const auto n_expected = np.ref("expected_version_ref");
+            const auto n_proposed = np.ref("proposed_version_ref");
+            const auto n_replacement = np.ref("replacement_hold_ref");
+            const auto n_detection = np.ref("replacement_detection_ref");
+            auto r =
+                required("subathon_hold_resolution_entries", np, "mutation_ref=? AND hold_ref=?",
+                         {bytes(m->ref), bytes(v.locator.hold_ref)});
+            if (ref(r, n_mutation) != m->ref || ref(r, n_hold) != v.locator.hold_ref ||
+                !v.parent_version_ref || ref(r, n_expected) != *v.parent_version_ref ||
+                ref(r, n_proposed) != v.locator.version_ref || v.state != HS::resolved ||
+                null(r, n_replacement) != null(r, n_detection))
                 fail(HR::invalid_stored_data);
-            if (bool(v.replacement) != !null(r, 4))
+            if (bool(v.replacement) != !null(r, n_replacement))
                 fail(HR::invalid_stored_data);
-            if (v.replacement &&
-                (v.replacement->hold_ref != ref(r, 4) || v.replacement->detection_ref != ref(r, 5)))
+            if (v.replacement && (v.replacement->hold_ref != ref(r, n_replacement) ||
+                                  v.replacement->detection_ref != ref(r, n_detection)))
                 fail(HR::invalid_stored_data);
-            auto e = required("subathon_hold_resolution_expected", hold_resolution_expected_columns,
-                              "mutation_ref=? AND hold_ref=?",
-                              {bytes(m->ref), bytes(v.locator.hold_ref)});
-            if (ref(e, 0) != m->ref || ref(e, 1) != v.locator.hold_ref ||
-                ref(e, 2) != *v.parent_version_ref)
+            auto xp = projection();
+            const auto x_mutation = xp.ref("mutation_ref");
+            const auto x_hold = xp.ref("hold_ref");
+            const auto x_version = xp.ref("version_ref");
+            auto e =
+                required("subathon_hold_resolution_expected", xp, "mutation_ref=? AND hold_ref=?",
+                         {bytes(m->ref), bytes(v.locator.hold_ref)});
+            if (ref(e, x_mutation) != m->ref || ref(e, x_hold) != v.locator.hold_ref ||
+                ref(e, x_version) != *v.parent_version_ref)
                 fail(HR::invalid_stored_data);
             if (v.replacement) {
                 auto next = anchor(v.replacement->hold_ref);
@@ -551,13 +790,17 @@ class HoldAccess : public Access {
                     next->supersedes != std::optional{v.locator.hold_ref} ||
                     next->first != v.replacement->detection_ref)
                     fail(HR::invalid_stored_data);
-                auto d = required(
-                    "subathon_hold_detections",
-                    {"mutation_ref", "hold_ref", "expected_version_ref", "proposed_version_ref"},
-                    "mutation_ref=?", {bytes(next->first)});
-                if (ref(d, 0) != next->first || ref(d, 1) != v.replacement->hold_ref || !null(d, 2))
+                auto dp = projection();
+                const auto d_mutation = dp.ref("mutation_ref");
+                const auto d_hold = dp.ref("hold_ref");
+                const auto d_expected = dp.ref("expected_version_ref");
+                const auto d_proposed = dp.ref("proposed_version_ref");
+                auto d = required("subathon_hold_detections", dp, "mutation_ref=?",
+                                  {bytes(next->first)});
+                if (ref(d, d_mutation) != next->first ||
+                    ref(d, d_hold) != v.replacement->hold_ref || !null(d, d_expected))
                     fail(HR::invalid_stored_data);
-                auto first = version(v.replacement->hold_ref, ref(d, 3));
+                auto first = version(v.replacement->hold_ref, ref(d, d_proposed));
                 if (first.position != 1 || first.producer_mutation_ref != next->first ||
                     first.state != HS::active)
                     fail(HR::invalid_stored_data);
@@ -575,10 +818,14 @@ class HoldAccess : public Access {
         auto a = anchor(h);
         if (!a)
             return {};
-        auto head = required("subathon_hold_heads", hold_heads_columns, "hold_ref=?", {bytes(h)});
-        if (ref(head, 0) != h)
+        auto hp = projection();
+        const auto head_hold = hp.ref("hold_ref");
+        const auto head_version = hp.ref("version_ref");
+        const auto head_count = hp.scalar("version_count");
+        auto head = required("subathon_hold_heads", hp, "hold_ref=?", {bytes(h)});
+        if (ref(head, head_hold) != h)
             fail(HR::invalid_stored_data);
-        const auto declared = integer(head, 2);
+        const auto declared = integer(head, head_count);
         if (declared < 1)
             fail(HR::invalid_stored_data);
         collection("subathon_hold_versions", "hold_ref=?", {bytes(h)}, declared, "position");
@@ -591,14 +838,15 @@ class HoldAccess : public Access {
                 w += " AND position>?";
                 b.append(qint64(previous->position));
             }
-            auto rows = execute({"SELECT " + projection(hold_versions_columns) +
-                                     " FROM main.subathon_hold_versions WHERE " + w +
-                                     " ORDER BY position LIMIT 65",
-                                 std::move(b)});
+            auto vp = projection();
+            const auto ve = version_entries(vp);
+            auto rows = execute(vp.select("FROM main.subathon_hold_versions WHERE " + w +
+                                              " ORDER BY position LIMIT 65",
+                                          std::move(b)));
             auto n = std::min<qsizetype>(64, rows.size());
             for (qsizetype i = 0; i < n; ++i) {
                 shape(rows[i], 8);
-                auto v = read_version(rows[i], h);
+                auto v = read_version(rows[i], ve, h);
                 if (seen == std::numeric_limits<qint64>::max() || v.position != seen + 1 ||
                     (previous &&
                      (previous->state == HS::resolved ||
@@ -614,34 +862,39 @@ class HoldAccess : public Access {
                 break;
         }
         if (seen != declared || !first || !previous ||
-            ref(head, 1) != previous->locator.version_ref ||
+            ref(head, head_version) != previous->locator.version_ref ||
             first->producer_mutation_ref != a->first)
             fail(HR::invalid_stored_data);
         return Metadata{std::move(*a), std::move(*first), std::move(*previous), seen};
     }
     void reciprocal(const std::string &h, const Metadata &m) {
-        const QStringList cols{"mutation_ref",         "hold_ref",
-                               "expected_version_ref", "proposed_version_ref",
-                               "replacement_hold_ref", "replacement_detection_ref"};
+        auto np = projection();
+        const auto n_mutation = np.ref("mutation_ref");
+        const auto n_hold = np.ref("hold_ref");
+        const auto n_expected = np.ref("expected_version_ref");
+        const auto n_proposed = np.ref("proposed_version_ref");
+        const auto n_replacement = np.ref("replacement_hold_ref");
+        const auto n_detection = np.ref("replacement_detection_ref");
         auto row =
-            one("subathon_hold_resolution_entries", cols, "replacement_hold_ref=?", {bytes(h)});
+            one("subathon_hold_resolution_entries", np, "replacement_hold_ref=?", {bytes(h)});
         // A standalone later reoverflow legitimately has no producing replacement
         // entry. Its supplied predecessor still receives the full scalar audit.
         if (!row)
             return;
         const auto &r = *row;
-        if (ref(r, 4) != h || ref(r, 5) != m.anchor.first ||
-            m.anchor.supersedes != std::optional{ref(r, 1)})
+        if (ref(r, n_replacement) != h || ref(r, n_detection) != m.anchor.first ||
+            m.anchor.supersedes != std::optional{ref(r, n_hold)})
             fail(HR::invalid_stored_data);
-        auto old = metadata_core(ref(r, 1));
+        auto old = metadata_core(ref(r, n_hold));
         if (!old || !hold_detail::same(old->anchor.subject, m.anchor.subject) ||
-            old->current.state != HS::resolved || old->current.locator.version_ref != ref(r, 3) ||
-            old->current.parent_version_ref != std::optional{ref(r, 2)} ||
-            old->current.producer_mutation_ref != ref(r, 0) || !old->current.replacement ||
+            old->current.state != HS::resolved ||
+            old->current.locator.version_ref != ref(r, n_proposed) ||
+            old->current.parent_version_ref != std::optional{ref(r, n_expected)} ||
+            old->current.producer_mutation_ref != ref(r, n_mutation) || !old->current.replacement ||
             old->current.replacement->hold_ref != h ||
             old->current.replacement->detection_ref != m.anchor.first)
             fail(HR::invalid_stored_data);
-        auto producer = mutation_meta(ref(r, 0));
+        auto producer = mutation_meta(ref(r, n_mutation));
         if (!producer || producer->kind != HM::resolution ||
             !hold_detail::same(producer->subject, m.anchor.subject))
             fail(HR::invalid_stored_data);
@@ -661,15 +914,21 @@ class HoldAccess : public Access {
         auto a = anchor(h);
         if (!a)
             return {};
-        auto head = required("subathon_hold_heads", hold_heads_columns, "hold_ref=?", {bytes(h)});
-        if (ref(head, 0) != h || integer(head, 2) < 1)
+        auto hp = projection();
+        const auto head_hold = hp.ref("hold_ref");
+        const auto head_version = hp.ref("version_ref");
+        const auto head_count = hp.scalar("version_count");
+        auto head = required("subathon_hold_heads", hp, "hold_ref=?", {bytes(h)});
+        if (ref(head, head_hold) != h || integer(head, head_count) < 1)
             fail(HR::invalid_stored_data);
-        auto first_row = required("subathon_hold_versions", hold_versions_columns,
-                                  "hold_ref=? AND position=1", {bytes(h)});
-        auto first = read_version(first_row, h);
-        auto current = version(h, ref(head, 1));
+        auto vp = projection();
+        const auto ve = version_entries(vp);
+        auto first_row =
+            required("subathon_hold_versions", vp, "hold_ref=? AND position=1", {bytes(h)});
+        auto first = read_version(first_row, ve, h);
+        auto current = version(h, ref(head, head_version));
         if (first.position != 1 || first.producer_mutation_ref != a->first ||
-            current.position != integer(head, 2))
+            current.position != integer(head, head_count))
             fail(HR::invalid_stored_data);
         if (current.parent_version_ref) {
             auto parent = version(h, *current.parent_version_ref);
@@ -681,7 +940,8 @@ class HoldAccess : public Access {
         owner(first, a->subject);
         if (first.locator.version_ref != current.locator.version_ref)
             owner(current, a->subject);
-        return Metadata{std::move(*a), std::move(first), std::move(current), integer(head, 2)};
+        return Metadata{std::move(*a), std::move(first), std::move(current),
+                        integer(head, head_count)};
     }
     std::optional<Metadata> selected_detection_metadata(const std::string &h, const std::string &d,
                                                         const std::string &v) {
@@ -717,7 +977,9 @@ class HoldAccess : public Access {
     void known_state(const std::optional<std::string> &token, bool incoming) {
         if (!token)
             return;
-        if (!one("subathon_app_states", {"token"}, "token=?", {bytes(*token)}))
+        auto p = projection();
+        p.ref("token");
+        if (!one("subathon_app_states", p, "token=?", {bytes(*token)}))
             reference_failure(incoming, true);
         auto s = Access::state(*token);
         Access::result_size(s.balances.size(), bundle_detail::logical_bytes(s));
@@ -833,45 +1095,55 @@ class HoldAccess : public Access {
     }
     ApplicationHoldObservation load_observation(const QString &t, const QString &key,
                                                 const std::string &value) {
-        const auto &cols = t == "subathon_hold_cause_observations"
-                               ? hold_cause_observations_columns
-                               : hold_detection_observations_columns;
-        auto r = required(t, cols, key + "=?", {bytes(value)});
-        if (ref(r, 0) != value)
+        auto p = projection();
+        const auto e = observation_entries(p, key);
+        auto r = required(t, p, key + "=?", {bytes(value)});
+        if (ref(r, e.key) != value)
             fail(HR::invalid_stored_data);
-        ApplicationHoldObservation o{optref(r, 1), envelope(r, 2), optref(r, 4), optref(r, 5),
-                                     optref(r, 6), optref(r, 7),   optint(r, 8), optint(r, 9)};
+        ApplicationHoldObservation o{optref(r, e.persisted_state_token),
+                                     envelope(r, e.envelope),
+                                     optref(r, e.policy_revision_ref),
+                                     optref(r, e.permission_revision_ref),
+                                     optref(r, e.actor_ref),
+                                     optref(r, e.decision_ref),
+                                     optint(r, e.observed_utc_ms),
+                                     optint(r, e.elapsed_ms)};
         stored_shape([&] { hold_detail::shape_observation(o, holds); });
         return o;
     }
     ApplicationHoldCause full_cause(const std::string &h) {
-        auto r = required("subathon_hold_causes", hold_causes_columns, "hold_ref=?", {bytes(h)});
+        auto cp = projection();
+        const auto e = cause_entries(cp);
+        auto r = required("subathon_hold_causes", cp, "hold_ref=?", {bytes(h)});
         ApplicationHoldCause c;
-        c.hold_ref = ref(r, 0);
-        c.source.subject = read_subject(r, 1);
-        if (c.hold_ref != h ||
-            (tag(c.source.subject) == 0 ? null(r, 3) || id(r, 3) != subject_id(c.source.subject)
-                                        : !null(r, 3)))
+        c.hold_ref = ref(r, e.hold_ref);
+        c.source.subject = read_subject(r, e.subject_kind, e.subject_id);
+        if (c.hold_ref != h || (tag(c.source.subject) == 0
+                                    ? null(r, e.contribution_id) ||
+                                          id(r, e.contribution_id) != subject_id(c.source.subject)
+                                    : !null(r, e.contribution_id)))
             fail(HR::invalid_stored_data);
-        c.source.receipt_id = {id(r, 4, true)};
-        c.source.event_ref = optional_string(r, 5, limits_.reference_bytes);
-        c.source.parent_event_ref = optional_string(r, 6, limits_.reference_bytes);
-        c.source.root_event_ref = optional_string(r, 7, limits_.reference_bytes);
-        c.source.configuration_ref = ref(r, 8);
-        c.source.arrival_context_ref = ref(r, 9);
-        c.command = {{ref(r, 10), ref(r, 11)}, envelope(r, 12)};
-        c.kind = static_cast<HC>(enumeration(r, 14, 2));
-        c.supersedes_hold_ref = optref(r, 15);
-        const auto first = ref(r, 16);
-        c.plan_evidence.kind = static_cast<ApplicationHoldPlanKind>(enumeration(r, 17, 1));
-        if (null(r, 18) != null(r, 19))
+        c.source.receipt_id = {id(r, e.source_receipt_id, true)};
+        c.source.event_ref = optional_string(r, e.event_ref);
+        c.source.parent_event_ref = optional_string(r, e.parent_event_ref);
+        c.source.root_event_ref = optional_string(r, e.root_event_ref);
+        c.source.configuration_ref = ref(r, e.configuration_ref);
+        c.source.arrival_context_ref = ref(r, e.arrival_context_ref);
+        c.command = {{ref(r, e.command_scope), ref(r, e.command_ref)}, envelope(r, e.command)};
+        c.kind = static_cast<HC>(enumeration(r, e.cause_kind, 2));
+        c.supersedes_hold_ref = optref(r, e.supersedes_hold_ref);
+        const auto first = ref(r, e.first_detection_ref);
+        c.plan_evidence.kind =
+            static_cast<ApplicationHoldPlanKind>(enumeration(r, e.plan_evidence_kind, 1));
+        if (null(r, e.plan_ref) != null(r, e.plan_revision))
             fail(HR::invalid_stored_data);
-        if (!null(r, 18))
-            c.plan_evidence.plan = ApplicationPlanKey{ref(r, 18), id(r, 19, true)};
-        c.plan_evidence.extent = static_cast<ApplicationHoldExtent>(enumeration(r, 20, 2));
-        c.plan_evidence.stopped_for = optenum<ApplicationHoldStoppedFor>(r, 21, 1);
-        c.plan_evidence.failed_capture = optenv(r, 22);
-        const auto n = integer(r, 24);
+        if (!null(r, e.plan_ref))
+            c.plan_evidence.plan =
+                ApplicationPlanKey{ref(r, e.plan_ref), id(r, e.plan_revision, true)};
+        c.plan_evidence.extent = static_cast<ApplicationHoldExtent>(enumeration(r, e.extent, 2));
+        c.plan_evidence.stopped_for = optenum<ApplicationHoldStoppedFor>(r, e.stopped_for, 1);
+        c.plan_evidence.failed_capture = optenv(r, e.failed_capture);
+        const auto n = integer(r, e.occurrence_count);
         collection("subathon_hold_occurrences", "hold_ref=?", {bytes(h)}, n, "ordinal");
         if (n > holds.known_occurrences_per_cause)
             fail(HR::result_limit);
@@ -885,25 +1157,27 @@ class HoldAccess : public Access {
                 w += " AND ordinal>?";
                 b.append(seen);
             }
-            auto rows = execute({"SELECT " + projection(hold_occurrences_columns) +
-                                     " FROM main.subathon_hold_occurrences WHERE " + w +
-                                     " ORDER BY ordinal LIMIT 65",
-                                 std::move(b)});
+            auto op = projection();
+            const auto oe = occurrence_entries(op);
+            auto rows = execute(op.select("FROM main.subathon_hold_occurrences WHERE " + w +
+                                              " ORDER BY ordinal LIMIT 65",
+                                          std::move(b)));
             const auto take = std::min<qsizetype>(64, rows.size());
             for (qsizetype i = 0; i < take; ++i) {
                 auto &o = rows[i];
                 shape(o, 11);
-                if (ref(o, 0) != h || integer(o, 1) != seen + 1)
+                if (ref(o, oe.hold_ref) != h || integer(o, oe.ordinal) != seen + 1)
                     fail(HR::invalid_stored_data);
-                ApplicationHoldProposedOccurrence v{integer(o, 1),
-                                                    optional_string(o, 2, limits_.reference_bytes),
-                                                    optional_string(o, 3, limits_.reference_bytes),
-                                                    optional_string(o, 4, limits_.reference_bytes),
-                                                    optional_string(o, 5, limits_.reference_bytes),
-                                                    optenum<core::RequestedUnit>(o, 6, 2),
-                                                    optional_exact(o, 7),
-                                                    optint(o, 9),
-                                                    optional_string(o, 10, limits_.value_bytes)};
+                ApplicationHoldProposedOccurrence v{
+                    integer(o, oe.ordinal),
+                    optional_string(o, oe.action_ref),
+                    optional_string(o, oe.action_version_ref),
+                    optional_string(o, oe.rule_ref),
+                    optional_string(o, oe.target_ref),
+                    optenum<core::RequestedUnit>(o, oe.unit, 2),
+                    optional_exact(o, oe.attempted_numerator, oe.attempted_denominator),
+                    optint(o, oe.finalized_units),
+                    optional_string(o, oe.explanation)};
                 c.plan_evidence.occurrences.push_back(std::move(v));
                 ++seen;
             }
@@ -912,41 +1186,47 @@ class HoldAccess : public Access {
         }
         if (seen != n)
             fail(HR::invalid_stored_data);
-        if (null(r, 25)) {
-            all_null(r, 26, 31);
+        if (null(r, e.failure_stage)) {
+            all_null(r, e.failing_ordinal, e.failing_target_ref, e.failure_numerator,
+                     e.failure_denominator, e.failure.format_ref, e.failure.document);
         } else {
             ApplicationHoldFailureEvidence f;
-            f.stage = static_cast<ApplicationHoldFailureStage>(enumeration(r, 25, 1));
-            f.failing_ordinal = optint(r, 26);
-            f.failing_target_ref = optional_string(r, 27, limits_.reference_bytes);
-            f.attempted_units = optional_exact(r, 28);
-            f.annotation = envelope(r, 30);
+            f.stage = static_cast<ApplicationHoldFailureStage>(enumeration(r, e.failure_stage, 1));
+            f.failing_ordinal = optint(r, e.failing_ordinal);
+            f.failing_target_ref = optional_string(r, e.failing_target_ref);
+            f.attempted_units = optional_exact(r, e.failure_numerator, e.failure_denominator);
+            f.annotation = envelope(r, e.failure);
             c.failure = std::move(f);
         }
-        if (null(r, 32)) {
-            all_null(r, 33, 40);
+        if (null(r, e.timer_request_ordinal)) {
+            all_null(r, e.timer_component_kind, e.timer_request_units, e.deficit_policy,
+                     e.deficit_disposition, e.unapplied_units, e.composition,
+                     e.composition_decision.format_ref, e.composition_decision.document);
         } else {
             ApplicationHoldTimerEvidence t;
-            t.request_ordinal = integer(r, 32);
-            t.component_kind = static_cast<CK>(enumeration(r, 33, 5));
-            t.request_units = integer(r, 34);
-            t.deficit_policy = static_cast<core::RefundDeficitPolicy>(enumeration(r, 35, 2));
-            t.deficit_disposition =
-                static_cast<core::TimeReversalDisposition>(enumeration(r, 36, 1));
-            t.unapplied_units = integer(r, 37);
-            t.composition = optenum<ApplicationHoldComposition>(r, 38, 1);
-            t.composition_decision = envelope(r, 39);
+            t.request_ordinal = integer(r, e.timer_request_ordinal);
+            t.component_kind = static_cast<CK>(enumeration(r, e.timer_component_kind, 5));
+            t.request_units = integer(r, e.timer_request_units);
+            t.deficit_policy =
+                static_cast<core::RefundDeficitPolicy>(enumeration(r, e.deficit_policy, 2));
+            t.deficit_disposition = static_cast<core::TimeReversalDisposition>(
+                enumeration(r, e.deficit_disposition, 1));
+            t.unapplied_units = integer(r, e.unapplied_units);
+            t.composition = optenum<ApplicationHoldComposition>(r, e.composition, 1);
+            t.composition_decision = envelope(r, e.composition_decision);
             c.timer = std::move(t);
         }
-        c.missing_policy_reason = optional_string(r, 41, limits_.value_bytes);
-        const bool associated = !null(r, 42);
-        if (associated != !null(r, 43) || associated != !null(r, 44))
+        c.missing_policy_reason = optional_string(r, e.missing_policy_reason);
+        const bool associated = !null(r, e.associated_scope);
+        if (associated != !null(r, e.associated_ref) ||
+            associated != !null(r, e.associated_request_ordinal))
             fail(HR::invalid_stored_data);
         if (associated) {
             if (!c.timer)
                 fail(HR::invalid_stored_data);
-            c.timer->associated =
-                ApplicationHoldAssociatedApplication{{ref(r, 42), ref(r, 43)}, integer(r, 44)};
+            c.timer->associated = ApplicationHoldAssociatedApplication{
+                {ref(r, e.associated_scope), ref(r, e.associated_ref)},
+                integer(r, e.associated_request_ordinal)};
         }
         c.first_observation = load_observation("subathon_hold_cause_observations", "hold_ref", h);
         stored_shape([&] { hold_detail::shape_cause(c, holds); });
@@ -957,21 +1237,32 @@ class HoldAccess : public Access {
         return c;
     }
     ApplicationHoldDetectionData full_data(const std::string &d, const ApplicationHoldCause &c) {
-        auto registry = required("subathon_hold_mutations", hold_mutations_columns,
-                                 "mutation_ref=?", {bytes(d)});
-        if (ref(registry, 0) != d || enumeration(registry, 1, 1) != 0 ||
-            !hold_detail::same(read_subject(registry, 2), c.source.subject) ||
-            integer(registry, 4) != 0 || integer(registry, 5) != 1)
+        auto mp = projection();
+        const auto m = mutation_entries(mp);
+        auto registry = required("subathon_hold_mutations", mp, "mutation_ref=?", {bytes(d)});
+        if (ref(registry, m.mutation_ref) != d || enumeration(registry, m.mutation_kind, 1) != 0 ||
+            !hold_detail::same(read_subject(registry, m.subject_kind, m.subject_id),
+                               c.source.subject) ||
+            integer(registry, m.expected_count) != 0 || integer(registry, m.entry_count) != 1)
             fail(HR::invalid_stored_data);
-        all_null(registry, 6, 21);
-        auto r = required("subathon_hold_detections", hold_detections_columns, "mutation_ref=?",
-                          {bytes(d)});
-        if (ref(r, 0) != d || ref(r, 1) != c.hold_ref)
+        all_null(registry, m.actor_ref, m.decision_ref, m.reason, m.options.format_ref,
+                 m.options.document, m.application_link_kind, m.application_scope,
+                 m.application_ref, m.application_receipt_id, m.application_plan_ref,
+                 m.application_plan_revision, m.held_hold_ref, m.held_version_ref,
+                 m.held_request_ordinal, m.held_component_kind, m.remaining_units);
+        auto dp = projection();
+        const auto d_mutation = dp.ref("mutation_ref");
+        const auto d_hold = dp.ref("hold_ref");
+        const auto d_expected = dp.ref("expected_version_ref");
+        const auto d_proposed = dp.ref("proposed_version_ref");
+        const auto d_audit = envelope_entries(dp, "audit_");
+        auto r = required("subathon_hold_detections", dp, "mutation_ref=?", {bytes(d)});
+        if (ref(r, d_mutation) != d || ref(r, d_hold) != c.hold_ref)
             fail(HR::invalid_stored_data);
         ApplicationHoldDetectionData data{
-            ref(r, 0), optref(r, 2), ref(r, 3),
+            ref(r, d_mutation), optref(r, d_expected), ref(r, d_proposed),
             load_observation("subathon_hold_detection_observations", "mutation_ref", d),
-            envelope(r, 4)};
+            envelope(r, d_audit)};
         stored_shape([&] { hold_detail::shape_detection_data(data, holds); });
         if (c.plan_evidence.kind == ApplicationHoldPlanKind::captured_revision &&
             !data.observation.persisted_state_token)
@@ -984,11 +1275,13 @@ class HoldAccess : public Access {
         auto m = mutation_meta(d);
         if (!m || m->kind != HM::detection)
             fail(HR::invalid_stored_data);
-        auto r = required("subathon_hold_detections", {"hold_ref", "proposed_version_ref"},
-                          "mutation_ref=?", {bytes(d)});
-        const auto h = ref(r, 0);
+        auto dp = projection();
+        const auto d_hold = dp.ref("hold_ref");
+        const auto d_proposed = dp.ref("proposed_version_ref");
+        auto r = required("subathon_hold_detections", dp, "mutation_ref=?", {bytes(d)});
+        const auto h = ref(r, d_hold);
         const auto meta = checked      ? std::optional<Metadata>{}
-                          : selected() ? selected_detection_metadata(h, d, ref(r, 1))
+                          : selected() ? selected_detection_metadata(h, d, ref(r, d_proposed))
                                        : metadata(h);
         const auto *actual = checked ? checked : (meta ? &*meta : nullptr);
         if (!actual || actual->current.locator.hold_ref != h ||
@@ -1074,49 +1367,60 @@ class HoldAccess : public Access {
         auto m = mutation_meta(key);
         if (!m || m->kind != HM::resolution)
             fail(HR::invalid_stored_data);
-        auto r = required("subathon_hold_mutations", hold_mutations_columns, "mutation_ref=?",
-                          {bytes(key)});
-        if (ref(r, 0) != key || enumeration(r, 1, 1) != 1)
+        auto mp = projection();
+        const auto me = mutation_entries(mp);
+        auto r = required("subathon_hold_mutations", mp, "mutation_ref=?", {bytes(key)});
+        if (ref(r, me.mutation_ref) != key || enumeration(r, me.mutation_kind, 1) != 1)
             fail(HR::invalid_stored_data);
         ApplicationHoldRecordedResolution out;
         auto &b = out.request;
         b.mutation_ref = key;
-        b.subject = read_subject(r, 2);
+        b.subject = read_subject(r, me.subject_kind, me.subject_id);
         if (m->expected > holds.active_holds_per_result || m->entries > holds.resolution_entries)
             fail(HR::result_limit);
         // Actual counts were audited in mutation_meta, before either collection reserve.
         b.expected_active.reserve(size_t(m->expected));
         b.entries.reserve(size_t(m->entries));
-        b.actor_ref = ref(r, 6);
-        b.decision_ref = ref(r, 7);
-        b.reason = string(r, 8, limits_.value_bytes);
-        b.options = envelope(r, 9);
-        if (null(r, 11)) {
-            all_null(r, 12, 21);
+        b.actor_ref = ref(r, me.actor_ref);
+        b.decision_ref = ref(r, me.decision_ref);
+        b.reason = string(r, me.reason);
+        b.options = envelope(r, me.options);
+        if (null(r, me.application_link_kind)) {
+            all_null(r, me.application_scope, me.application_ref, me.application_receipt_id,
+                     me.application_plan_ref, me.application_plan_revision, me.held_hold_ref,
+                     me.held_version_ref, me.held_request_ordinal, me.held_component_kind,
+                     me.remaining_units);
         } else {
             ApplicationHoldApplicationLink link{
-                static_cast<ApplicationHoldApplicationLinkKind>(enumeration(r, 11, 1)),
-                {ref(r, 12), ref(r, 13)},
-                {id(r, 14, true)},
-                {ref(r, 15), id(r, 16, true)},
+                static_cast<ApplicationHoldApplicationLinkKind>(
+                    enumeration(r, me.application_link_kind, 1)),
+                {ref(r, me.application_scope), ref(r, me.application_ref)},
+                {id(r, me.application_receipt_id, true)},
+                {ref(r, me.application_plan_ref), id(r, me.application_plan_revision, true)},
                 {}};
-            if (null(r, 17)) {
-                all_null(r, 18, 21);
+            if (null(r, me.held_hold_ref)) {
+                all_null(r, me.held_version_ref, me.held_request_ordinal, me.held_component_kind,
+                         me.remaining_units);
             } else {
-                ApplicationHoldHeldOrigin o{{ref(r, 17), ref(r, 18)},
-                                            integer(r, 19),
-                                            static_cast<CK>(enumeration(r, 20, 5)),
-                                            optint(r, 21)};
+                ApplicationHoldHeldOrigin o{
+                    {ref(r, me.held_hold_ref), ref(r, me.held_version_ref)},
+                    integer(r, me.held_request_ordinal),
+                    static_cast<CK>(enumeration(r, me.held_component_kind, 5)),
+                    optint(r, me.remaining_units)};
                 link.held_origin = std::move(o);
             }
             b.application = std::move(link);
         }
         qint64 expected_seen = 0;
-        keyed("subathon_hold_resolution_expected", hold_resolution_expected_columns,
-              "mutation_ref=?", {bytes(key)}, "hold_ref", [&](const SqlRow &v) {
-                  if (ref(v, 0) != key)
+        auto xp = projection();
+        const auto x_mutation = xp.ref("mutation_ref");
+        const auto x_hold = xp.ref("hold_ref");
+        const auto x_version = xp.ref("version_ref");
+        keyed("subathon_hold_resolution_expected", xp, "mutation_ref=?", {bytes(key)}, "hold_ref",
+              x_hold, [&](const SqlRow &v) {
+                  if (ref(v, x_mutation) != key)
                       fail(HR::invalid_stored_data);
-                  const auto h = ref(v, 1), token = ref(v, 2);
+                  const auto h = ref(v, x_hold), token = ref(v, x_version);
                   auto a = selected() ? std::optional<Metadata>{} : metadata(h);
                   auto selected_anchor = selected() ? anchor(h) : std::optional<Anchor>{};
                   if (selected() ? !selected_anchor ||
@@ -1133,29 +1437,41 @@ class HoldAccess : public Access {
             fail(HR::invalid_stored_data);
         // Derive complete replacement cardinality before allocating produced versions/full
         // replacements.
-        auto totals = execute(
-            {"SELECT " +
-                 projection({"count(*)",
-                             "coalesce(sum(CASE WHEN replacement_hold_ref IS NOT NULL THEN 1 ELSE "
-                             "0 END),0)",
-                             "coalesce(max(CASE WHEN (replacement_hold_ref IS "
-                             "NULL)<>(replacement_detection_ref IS NULL) THEN 1 ELSE 0 END),0)"}) +
-                 " FROM main.subathon_hold_resolution_entries WHERE mutation_ref=?",
-             {bytes(key)}});
+        auto tp = projection();
+        const auto t_count = tp.computed("count(*)");
+        const auto t_replacements = tp.computed(
+            "coalesce(sum(CASE WHEN replacement_hold_ref IS NOT NULL THEN 1 ELSE 0 END),0)");
+        const auto t_invalid =
+            tp.computed("coalesce(max(CASE WHEN (replacement_hold_ref IS "
+                        "NULL)<>(replacement_detection_ref IS NULL) THEN 1 ELSE 0 END),0)");
+        auto totals = execute(tp.select(
+            "FROM main.subathon_hold_resolution_entries WHERE mutation_ref=?", {bytes(key)}));
         if (totals.size() != 1)
             fail(HR::invalid_stored_data);
         shape(totals.front(), 3);
-        auto replacements = integer(totals.front(), 1);
-        if (integer(totals.front(), 0) != m->entries || integer(totals.front(), 2) != 0 ||
-            replacements < 0 || replacements > m->entries)
+        auto replacements = integer(totals.front(), t_replacements);
+        if (integer(totals.front(), t_count) != m->entries ||
+            integer(totals.front(), t_invalid) != 0 || replacements < 0 ||
+            replacements > m->entries)
             fail(HR::invalid_stored_data);
         out.produced_versions.reserve(add(size_t(m->entries), size_t(replacements)));
         qint64 entries_seen = 0;
-        keyed("subathon_hold_resolution_entries", hold_resolution_entries_columns, "mutation_ref=?",
-              {bytes(key)}, "hold_ref", [&](const SqlRow &v) {
-                  ApplicationHoldResolutionEntry e{
-                      ref(v, 1), ref(v, 2), ref(v, 3), envelope(v, 4), {}};
-                  if (ref(v, 0) != key || null(v, 6) != null(v, 7))
+        auto np = projection();
+        const auto n_mutation = np.ref("mutation_ref");
+        const auto n_hold = np.ref("hold_ref");
+        const auto n_expected = np.ref("expected_version_ref");
+        const auto n_proposed = np.ref("proposed_version_ref");
+        const auto n_decision = envelope_entries(np, "decision_");
+        const auto n_replacement = np.ref("replacement_hold_ref");
+        const auto n_detection = np.ref("replacement_detection_ref");
+        keyed("subathon_hold_resolution_entries", np, "mutation_ref=?", {bytes(key)}, "hold_ref",
+              n_hold, [&](const SqlRow &v) {
+                  ApplicationHoldResolutionEntry e{ref(v, n_hold),
+                                                   ref(v, n_expected),
+                                                   ref(v, n_proposed),
+                                                   envelope(v, n_decision),
+                                                   {}};
+                  if (ref(v, n_mutation) != key || null(v, n_replacement) != null(v, n_detection))
                       fail(HR::invalid_stored_data);
                   auto a = selected() ? std::optional<Metadata>{} : metadata(e.hold_ref);
                   auto selected_anchor = selected() ? anchor(e.hold_ref) : std::optional<Anchor>{};
@@ -1178,9 +1494,9 @@ class HoldAccess : public Access {
                                    }))
                       fail(HR::invalid_stored_data);
                   out.produced_versions.push_back(produced);
-                  if (!null(v, 6)) {
-                      auto replacement = full_detection(ref(v, 7));
-                      if (replacement.cause.hold_ref != ref(v, 6) ||
+                  if (!null(v, n_replacement)) {
+                      auto replacement = full_detection(ref(v, n_detection));
+                      if (replacement.cause.hold_ref != ref(v, n_replacement) ||
                           replacement.cause.supersedes_hold_ref != std::optional{e.hold_ref} ||
                           replacement.request.expected_version_ref ||
                           !hold_detail::same(replacement.cause.source.subject, b.subject) ||
@@ -1248,8 +1564,10 @@ class HoldAccess : public Access {
         qint64 seen = 0;
         bool over_limit = false;
         std::vector<Metadata> out;
-        keyed("subathon_hold_causes", {"hold_ref"}, where, args, "hold_ref", [&](const SqlRow &r) {
-            auto m = metadata(ref(r, 0));
+        auto kp = projection();
+        const auto hold_ref = kp.ref("hold_ref");
+        keyed("subathon_hold_causes", kp, where, args, "hold_ref", hold_ref, [&](const SqlRow &r) {
+            auto m = metadata(ref(r, hold_ref));
             if (!m || !hold_detail::same(m->anchor.subject, s) || seen == total)
                 fail(HR::invalid_stored_data);
             ++seen;
@@ -1267,11 +1585,13 @@ class HoldAccess : public Access {
         return out;
     }
     size_t occurrence_items(const std::string &h) {
-        auto r = required("subathon_hold_causes", {"hold_ref", "occurrence_count"}, "hold_ref=?",
-                          {bytes(h)});
-        if (ref(r, 0) != h)
+        auto p = projection();
+        const auto hold_ref = p.ref("hold_ref");
+        const auto occurrence_count = p.scalar("occurrence_count");
+        auto r = required("subathon_hold_causes", p, "hold_ref=?", {bytes(h)});
+        if (ref(r, hold_ref) != h)
             fail(HR::invalid_stored_data);
-        const auto n = integer(r, 1);
+        const auto n = integer(r, occurrence_count);
         collection("subathon_hold_occurrences", "hold_ref=?", {bytes(h)}, n, "ordinal");
         if (n > holds.known_occurrences_per_cause)
             fail(HR::result_limit);
@@ -1285,16 +1605,22 @@ class HoldAccess : public Access {
             fail(HR::result_limit);
         size_t total = add(size_t(m->expected), size_t(m->entries));
         total = add(total, size_t(m->entries));
-        keyed("subathon_hold_resolution_entries",
-              {"mutation_ref", "hold_ref", "replacement_hold_ref", "replacement_detection_ref"},
-              "mutation_ref=?", {bytes(key)}, "hold_ref", [&](const SqlRow &r) {
-                  if (ref(r, 0) != key || null(r, 2) != null(r, 3))
+        auto np = projection();
+        const auto n_mutation = np.ref("mutation_ref");
+        const auto n_hold = np.ref("hold_ref");
+        const auto n_replacement = np.ref("replacement_hold_ref");
+        const auto n_detection = np.ref("replacement_detection_ref");
+        keyed("subathon_hold_resolution_entries", np, "mutation_ref=?", {bytes(key)}, "hold_ref",
+              n_hold, [&](const SqlRow &r) {
+                  if (ref(r, n_mutation) != key || null(r, n_replacement) != null(r, n_detection))
                       fail(HR::invalid_stored_data);
-                  if (!null(r, 2)) {
-                      const auto h = ref(r, 2), d = ref(r, 3);
-                      auto target = required("subathon_hold_detections", {"hold_ref"},
-                                             "mutation_ref=?", {bytes(d)});
-                      if (ref(target, 0) != h)
+                  if (!null(r, n_replacement)) {
+                      const auto h = ref(r, n_replacement), d = ref(r, n_detection);
+                      auto tp = projection();
+                      const auto target_hold = tp.ref("hold_ref");
+                      auto target =
+                          required("subathon_hold_detections", tp, "mutation_ref=?", {bytes(d)});
+                      if (ref(target, target_hold) != h)
                           fail(HR::invalid_stored_data);
                       total = add(total, add(1, occurrence_items(h)));
                   }
@@ -1353,21 +1679,27 @@ class HoldAccess : public Access {
         if (q.checked_version_ref && *q.checked_version_ref != m->current.locator.version_ref)
             return {SqliteHoldHistoryDisposition::stale_history, {}};
         if (q.after_position != 0 &&
-            !one("subathon_hold_versions", {"position"}, "hold_ref=? AND position=?",
-                 {bytes(q.hold_ref), qint64(q.after_position)}))
+            !one("subathon_hold_versions",
+                 [&] {
+                     auto p = projection();
+                     p.scalar("position");
+                     return p;
+                 }(),
+                 "hold_ref=? AND position=?", {bytes(q.hold_ref), qint64(q.after_position)}))
             return {SqliteHoldHistoryDisposition::cursor_conflict, {}};
         ApplicationHoldHistoryPage page{q.hold_ref, m->current.locator.version_ref, {}, {}, false};
-        auto rows =
-            execute({"SELECT " + projection(hold_versions_columns) +
-                         " FROM main.subathon_hold_versions WHERE hold_ref=? AND position>? ORDER "
-                         "BY position LIMIT ?",
-                     {bytes(q.hold_ref), qint64(q.after_position), qint64(q.page_count + 1)}});
+        auto vp = projection();
+        const auto ve = version_entries(vp);
+        auto rows = execute(
+            vp.select("FROM main.subathon_hold_versions WHERE hold_ref=? AND position>? "
+                      "ORDER BY position LIMIT ?",
+                      {bytes(q.hold_ref), qint64(q.after_position), qint64(q.page_count + 1)}));
         const auto take = std::min(q.page_count, rows.size());
         size_t total = size_t(take);
         std::optional<size_t> cause_items;
         for (qsizetype i = 0; i < take; ++i) {
             shape(rows[i], 8);
-            auto v = read_version(rows[i], q.hold_ref);
+            auto v = read_version(rows[i], ve, q.hold_ref);
             auto event = mutation_meta(v.producer_mutation_ref);
             if (!event)
                 fail(HR::invalid_stored_data);
@@ -1386,7 +1718,7 @@ class HoldAccess : public Access {
         std::optional<ApplicationHoldCause> checked_cause;
         for (qsizetype i = 0; i < take; ++i) {
             shape(rows[i], 8);
-            auto v = read_version(rows[i], q.hold_ref);
+            auto v = read_version(rows[i], ve, q.hold_ref);
             auto event = mutation_meta(v.producer_mutation_ref);
             if (!event)
                 fail(HR::invalid_stored_data);
@@ -1610,7 +1942,8 @@ class HoldAccess : public Access {
     }
     bool reserved_financial_hold(const std::string &hold_ref) {
         return financial_sql::selected(session_) &&
-               one("subathon_financial_refunds", {"hold_ref"}, "hold_ref=?", {bytes(hold_ref)});
+               one("subathon_financial_refunds", refs<1>({"hold_ref"}).projection, "hold_ref=?",
+                   {bytes(hold_ref)});
     }
     ApplicationHoldMutationResult record(const ApplicationHoldDetection &d) {
         if (auto r = replay(d.request.mutation_ref, HM::detection, d))
@@ -1628,7 +1961,8 @@ class HoldAccess : public Access {
                 return normal(HD::hold_conflict);
             if (d.request.expected_version_ref != std::optional{old->current.locator.version_ref})
                 return normal(HD::stale_version);
-            if (one("subathon_hold_versions", {"version_ref"}, "hold_ref=? AND version_ref=?",
+            if (one("subathon_hold_versions", refs<1>({"version_ref"}).projection,
+                    "hold_ref=? AND version_ref=?",
                     {bytes(d.cause.hold_ref), bytes(d.request.proposed_version_ref)}))
                 return normal(HD::version_conflict);
         } else if (d.request.expected_version_ref)
@@ -1699,6 +2033,14 @@ class HoldAccess : public Access {
                 v.append(QVariant{});
         append(out, "subathon_hold_mutations", hold_mutations_columns, std::move(v));
     }
+    // One financial hold candidate of the subject; main projected the bare `f.hold_ref`,
+    // so the guard adds its companions after main's cell (C1 baseline shape).
+    SqlStatement financial_hold_candidate(const ApplicationHoldSubject &s) {
+        auto p = guarded_sql::Projection::bare(bounds(), 1);
+        p.ref("f.hold_ref");
+        return p.select((financial_sql::hold_candidates_for_subject + " LIMIT 1").trimmed(),
+                        {encode_plan_revision_uint64(subject_id(s))});
+    }
     ApplicationHoldMutationResult
     resolve(const ApplicationHoldResolutionBatch &b, bool mixed_set_checked = false,
             const review_detail::LinkedReviewReads *review = nullptr) {
@@ -1708,9 +2050,7 @@ class HoldAccess : public Access {
         if (!mixed_set_checked && b.application &&
             std::holds_alternative<core::ContributionId>(b.subject.id) &&
             financial_sql::selected(session_) &&
-            !execute({"SELECT f.hold_ref" + financial_sql::hold_candidates_for_subject + " LIMIT 1",
-                      {encode_plan_revision_uint64(subject_id(b.subject))}})
-                 .empty())
+            !execute(financial_hold_candidate(b.subject)).empty())
             return normal(HD::stale_active_set);
         const auto active = active_metadata(b.subject);
         if (active.size() != b.expected_active.size() ||
@@ -1735,7 +2075,8 @@ class HoldAccess : public Access {
                 return normal(HD::closed_hold);
             if (m->current.locator.version_ref != e.expected_version_ref)
                 return normal(HD::stale_version);
-            if (one("subathon_hold_versions", {"version_ref"}, "hold_ref=? AND version_ref=?",
+            if (one("subathon_hold_versions", refs<1>({"version_ref"}).projection,
+                    "hold_ref=? AND version_ref=?",
                     {bytes(e.hold_ref), bytes(e.proposed_version_ref)}))
                 return normal(HD::version_conflict);
             if (!hold_detail::same(m->anchor.subject, b.subject))
@@ -1869,8 +2210,9 @@ class SelectedHoldMetadata : public SelectedMetadata {
         auto r = required_meta(t, cols, "rRrvRRRRII", key + "=?", {bytes(ref)});
         hold_row(out, r, {1, 2, 3, 4, 5, 6, 7, 8, 9});
         if (!null(r, 1)) {
-            auto route_ = route(t, {"persisted_state_token"}, key + "=?", {bytes(ref)});
-            state_source(string(route_, 0, limits_.reference_bytes, true));
+            const auto token = refs<1>({"persisted_state_token"});
+            auto route_ = route(t, token.projection, key + "=?", {bytes(ref)});
+            state_source(string(route_, token.entries[0], true));
         }
     }
     std::map<std::string, Budget> detection_plans, cause_plans;
@@ -1886,11 +2228,11 @@ class SelectedHoldMetadata : public SelectedMetadata {
         required_meta("subathon_hold_mutations", hold_mutations_columns, "riiuiiRRVRVIRRURURRIII",
                       "mutation_ref=?", {bytes(d)});
         observation_meta(out, "subathon_hold_detection_observations", "mutation_ref", d);
-        auto v = route("subathon_hold_detections", {"hold_ref", "proposed_version_ref"},
-                       "mutation_ref=?", {bytes(d)});
-        if (string(v, 0, limits_.reference_bytes, true) != h)
+        const auto keys = refs<2>({"hold_ref", "proposed_version_ref"});
+        auto v = route("subathon_hold_detections", keys.projection, "mutation_ref=?", {bytes(d)});
+        if (string(v, keys.entries[0], true) != h)
             throw Failure::invalid_data;
-        version_meta(h, string(v, 1, limits_.reference_bytes, true));
+        version_meta(h, string(v, keys.entries[1], true));
         detection_plans.emplace(d, out);
         hold_charge(result, out.bytes, out.items);
     }
@@ -1926,23 +2268,29 @@ class SelectedHoldMetadata : public SelectedMetadata {
                 hold_charge(out, 1);
         }
         observation_meta(out, "subathon_hold_cause_observations", "hold_ref", h);
-        auto links =
-            route("subathon_hold_causes",
-                  {"configuration_ref", "arrival_context_ref", "source_receipt_id", "subject_kind",
-                   "subject_id", "plan_ref", "plan_revision", "associated_scope", "associated_ref"},
-                  "hold_ref=?", {bytes(h)});
-        retained(string(links, 0, limits_.reference_bytes, true));
-        retained(string(links, 1, limits_.reference_bytes, true), true);
-        receipt(ReceiptId{id(links, 2, true)});
-        if (integer(links, 3) == 0) {
-            contribution(ContributionId{id(links, 4)}, true);
-            observation_source(ReceiptId{id(links, 2, true)});
+        auto lp = projection();
+        const auto configuration_ref = lp.ref("configuration_ref");
+        const auto arrival_context_ref = lp.ref("arrival_context_ref");
+        const auto source_receipt = lp.id("source_receipt_id");
+        const auto subject_kind = lp.scalar("subject_kind");
+        const auto subject = lp.id("subject_id");
+        const auto plan_ref = lp.ref("plan_ref");
+        const auto plan_revision = lp.id("plan_revision");
+        const auto associated_scope = lp.ref("associated_scope");
+        const auto associated_ref = lp.ref("associated_ref");
+        auto links = route("subathon_hold_causes", lp, "hold_ref=?", {bytes(h)});
+        retained(string(links, configuration_ref, true));
+        retained(string(links, arrival_context_ref, true), true);
+        receipt(ReceiptId{id(links, source_receipt, true)});
+        if (integer(links, subject_kind) == 0) {
+            contribution(ContributionId{id(links, subject)}, true);
+            observation_source(ReceiptId{id(links, source_receipt, true)});
         }
-        if (!null(links, 5))
-            plan_source({string(links, 5, limits_.reference_bytes, true), id(links, 6, true)});
-        if (!null(links, 7))
-            application({string(links, 7, limits_.reference_bytes, true),
-                         string(links, 8, limits_.reference_bytes, true)});
+        if (!null(links, plan_ref))
+            plan_source({string(links, plan_ref, true), id(links, plan_revision, true)});
+        if (!null(links, associated_scope))
+            application(
+                {string(links, associated_scope, true), string(links, associated_ref, true)});
         cause_plans.emplace(h, out);
         hold_charge(result, out.bytes, out.items);
     }
@@ -1976,49 +2324,52 @@ class SelectedHoldMetadata : public SelectedMetadata {
             hold_row(out, e, {1, 2, 3, 4, 5});
         // All routing columns have been type/byte admitted above. Read only those
         // bounded keys; documents remain unowned until the whole plan completes.
-        auto er = execute({"SELECT " + projection(hold_resolution_expected_columns) +
-                               " FROM main.subathon_hold_resolution_expected WHERE mutation_ref=? "
-                               "ORDER BY hold_ref LIMIT ?",
-                           {bytes(d), qint64(holds.active_holds_per_result + 1)}});
+        const auto expected_keys = refs<3>({"mutation_ref", "hold_ref", "version_ref"});
+        auto er = execute(
+            expected_keys.projection.select("FROM main.subathon_hold_resolution_expected WHERE "
+                                            "mutation_ref=? ORDER BY hold_ref LIMIT ?",
+                                            {bytes(d), qint64(holds.active_holds_per_result + 1)}));
         for (const auto &e : er) {
-            const auto h = string(e, 1, limits_.reference_bytes, true);
+            const auto h = string(e, expected_keys.entries[1], true);
             anchor_meta(h);
-            version_meta(h, string(e, 2, limits_.reference_bytes, true));
+            version_meta(h, string(e, expected_keys.entries[2], true));
         }
-        const QStringList route_cols{"hold_ref", "expected_version_ref", "proposed_version_ref",
-                                     "replacement_hold_ref", "replacement_detection_ref"};
-        auto nr = execute({"SELECT " + projection(route_cols) +
-                               " FROM main.subathon_hold_resolution_entries WHERE mutation_ref=? "
-                               "ORDER BY hold_ref LIMIT ?",
-                           {bytes(d), qint64(holds.resolution_entries + 1)}});
+        const auto entry_keys = refs<5>({"hold_ref", "expected_version_ref", "proposed_version_ref",
+                                         "replacement_hold_ref", "replacement_detection_ref"});
+        const auto &[n_hold, n_expected, n_proposed, n_replacement, n_detection] =
+            entry_keys.entries;
+        auto nr =
+            execute(entry_keys.projection.select("FROM main.subathon_hold_resolution_entries WHERE "
+                                                 "mutation_ref=? ORDER BY hold_ref LIMIT ?",
+                                                 {bytes(d), qint64(holds.resolution_entries + 1)}));
         for (const auto &e : nr) {
-            const auto h = string(e, 0, limits_.reference_bytes, true);
+            const auto h = string(e, n_hold, true);
             anchor_meta(h);
-            version_meta(h, string(e, 1, limits_.reference_bytes, true));
-            auto produced = version_meta(h, string(e, 2, limits_.reference_bytes, true));
+            version_meta(h, string(e, n_expected, true));
+            auto produced = version_meta(h, string(e, n_proposed, true));
             version_output(out, produced);
             hold_charge(out, 0, 1);
-            if (!null(e, 3)) {
-                const auto next = string(e, 3, limits_.reference_bytes, true),
-                           det = string(e, 4, limits_.reference_bytes, true);
+            if (!null(e, n_replacement)) {
+                const auto next = string(e, n_replacement, true),
+                           det = string(e, n_detection, true);
                 cause(out, next);
                 detection(out, next, det);
-                auto dr = route("subathon_hold_detections", {"proposed_version_ref"},
-                                "mutation_ref=?", {bytes(det)});
-                version_output(out,
-                               version_meta(next, string(dr, 0, limits_.reference_bytes, true)));
+                const auto proposed = refs<1>({"proposed_version_ref"});
+                auto dr = route("subathon_hold_detections", proposed.projection, "mutation_ref=?",
+                                {bytes(det)});
+                version_output(out, version_meta(next, string(dr, proposed.entries[0], true)));
                 hold_charge(out, 0, 1);
             }
         }
         if (!null(r, 12)) {
-            auto app = route("subathon_hold_mutations", {"application_scope", "application_ref"},
-                             "mutation_ref=?", {bytes(d)});
-            application({string(app, 0, limits_.reference_bytes, true),
-                         string(app, 1, limits_.reference_bytes, true)});
+            const auto link = refs<2>({"application_scope", "application_ref"});
+            auto app =
+                route("subathon_hold_mutations", link.projection, "mutation_ref=?", {bytes(d)});
+            application({string(app, link.entries[0], true), string(app, link.entries[1], true)});
             // Owning application-link invariants inspect each directly selected cause.
             for (const auto &e : nr) {
                 Budget local;
-                cause(local, string(e, 0, limits_.reference_bytes, true));
+                cause(local, string(e, n_hold, true));
             }
         }
     }
@@ -2032,29 +2383,31 @@ class SelectedHoldMetadata : public SelectedMetadata {
                                   {bytes(h)});
         auto first = required_meta("subathon_hold_versions", hold_versions_columns, "rriRirRR",
                                    "hold_ref=? AND position=1", {bytes(h)});
-        auto firstkey = route("subathon_hold_versions", {"version_ref"},
+        const auto version_key = refs<1>({"version_ref"});
+        const auto version_ref = version_key.entries[0];
+        auto firstkey = route("subathon_hold_versions", version_key.projection,
                               "hold_ref=? AND position=1", {bytes(h)});
-        version_plans.emplace(std::pair{h, string(firstkey, 0, limits_.reference_bytes, true)},
-                              first);
-        auto hr = route("subathon_hold_heads", {"version_ref"}, "hold_ref=?", {bytes(h)});
-        auto cr = version_meta(h, string(hr, 0, limits_.reference_bytes, true));
+        version_plans.emplace(std::pair{h, string(firstkey, version_ref, true)}, first);
+        auto hr = route("subathon_hold_heads", version_key.projection, "hold_ref=?", {bytes(h)});
+        auto cr = version_meta(h, string(hr, version_ref, true));
         version_output(out, first);
         version_output(out, cr);
+        const auto detection_key = refs<1>({"first_detection_ref"});
         auto keys =
-            route("subathon_hold_causes", {"first_detection_ref"}, "hold_ref=?", {bytes(h)});
-        const auto d = string(keys, 0, limits_.reference_bytes, true);
+            route("subathon_hold_causes", detection_key.projection, "hold_ref=?", {bytes(h)});
+        const auto d = string(keys, detection_key.entries[0], true);
         detection(out, h, d);
+        const auto chain = refs<3>({"parent_version_ref", "mutation_ref", "version_ref"});
+        const auto &[c_parent, c_mutation, c_version] = chain.entries;
         auto current =
-            route("subathon_hold_versions", {"parent_version_ref", "mutation_ref", "version_ref"},
-                  "hold_ref=? AND version_ref=?",
-                  {bytes(h), bytes(string(hr, 0, limits_.reference_bytes, true))});
-        if (!null(current, 0))
-            version_meta(h, string(current, 0, limits_.reference_bytes, true));
+            route("subathon_hold_versions", chain.projection, "hold_ref=? AND version_ref=?",
+                  {bytes(h), bytes(string(hr, version_ref, true))});
+        if (!null(current, c_parent))
+            version_meta(h, string(current, c_parent, true));
 
-        if (string(firstkey, 0, limits_.reference_bytes, true) !=
-            string(current, 2, limits_.reference_bytes, true)) {
+        if (string(firstkey, version_ref, true) != string(current, c_version, true)) {
             hold_charge(out, 1); // current_event variant discriminator
-            const auto producer = string(current, 1, limits_.reference_bytes, true);
+            const auto producer = string(current, c_mutation, true);
             auto m = required_meta("subathon_hold_mutations", {"mutation_kind"}, "i",
                                    "mutation_ref=?", {bytes(producer)});
             if (integer(m, 0) == 0)

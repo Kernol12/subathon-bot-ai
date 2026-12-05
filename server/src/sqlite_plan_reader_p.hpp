@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "sqlite_row_values_p.hpp"
+#include <array>
 #include <subathon/server/sqlite_application_plans.hpp>
 
 namespace subathon::server::sqlite_row_values {
@@ -13,6 +14,67 @@ extern const QStringList request_columns;
 
 bool valid_valuation(const core::PlanValuation &v, const core::PlanEvent &event, bool dependent,
                      qsizetype reference_bytes, qsizetype value_bytes);
+
+// STORAGE-025 C1 entries of the plan column lists, in the lists' order.
+struct PlanKey {
+    guarded_sql::Ref plan_ref;
+    guarded_sql::Id revision;
+};
+struct RevisionEntries {
+    PlanKey key;
+    guarded_sql::Id parent_revision;
+    guarded_sql::Scalar payment_evidence;
+    ConditionEntries conditions;
+    guarded_sql::Scalar valuation_state;
+    guarded_sql::Ref historical_resolution_ref;
+    guarded_sql::Value historical_original_decimal, historical_currency, comparison_currency,
+        effective_rate_decimal, fetched_rate_decimal;
+    guarded_sql::Ref snapshot_ref, rate_source_ref;
+    guarded_sql::Scalar rate_timestamp_utc_ms, fetch_timestamp_utc_ms;
+    guarded_sql::Ref manual_decision_ref;
+    guarded_sql::Scalar override_authority;
+    guarded_sql::Ref override_actor_ref;
+    guarded_sql::Value override_reason;
+    guarded_sql::Ref override_decision_ref;
+    std::optional<guarded_sql::Scalar> valuation_format; // the v23 plan schema only
+};
+inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = false) {
+    [[maybe_unused]] const auto from = p.size();
+    RevisionEntries e;
+    e.key = {p.ref("plan_ref"), p.id("revision")};
+    e.parent_revision = p.id("parent_revision");
+    e.payment_evidence = p.scalar("payment_evidence");
+    e.conditions = condition_entries(p);
+    e.valuation_state = p.scalar("valuation_state");
+    e.historical_resolution_ref = p.ref("historical_resolution_ref");
+    e.historical_original_decimal = p.value("historical_original_decimal");
+    e.historical_currency = p.value("historical_currency");
+    e.comparison_currency = p.value("comparison_currency");
+    e.effective_rate_decimal = p.value("effective_rate_decimal");
+    e.fetched_rate_decimal = p.value("fetched_rate_decimal");
+    e.snapshot_ref = p.ref("snapshot_ref");
+    e.rate_source_ref = p.ref("rate_source_ref");
+    e.rate_timestamp_utc_ms = p.scalar("rate_timestamp_utc_ms");
+    e.fetch_timestamp_utc_ms = p.scalar("fetch_timestamp_utc_ms");
+    e.manual_decision_ref = p.ref("manual_decision_ref");
+    e.override_authority = p.scalar("override_authority");
+    e.override_actor_ref = p.ref("override_actor_ref");
+    e.override_reason = p.value("override_reason");
+    e.override_decision_ref = p.ref("override_decision_ref");
+    if (v23)
+        e.valuation_format = p.scalar("valuation_format");
+    GUARDED_SQL_EXPECT_COLUMNS(
+        p, from, v23 ? revision_columns + QStringList{"valuation_format"} : revision_columns);
+    return e;
+}
+// Every child table starts with plan_ref, revision and ordinal.
+struct ChildKey {
+    PlanKey key;
+    guarded_sql::Scalar ordinal;
+};
+inline ChildKey child_key(guarded_sql::Projection &p) {
+    return {{p.ref("plan_ref"), p.id("revision")}, p.scalar("ordinal")};
+}
 
 // Shared legacy plan projections. The owning facade and selected bundle
 // reader retain their respective traversal, work error and rollback policies.
@@ -27,56 +89,70 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
         std::uint64_t head;
     };
 
+    guarded_sql::Projection plan_projection() {
+        return guarded_sql::Projection::triples(this->bounds());
+    }
+
     void contribution_identity(core::ContributionId wanted, Reason missing) {
-        const auto rows =
-            self().execute({"SELECT " + projection({"contribution_id", "original_receipt_id"}) +
-                                " FROM main.subathon_contributions WHERE contribution_id=? LIMIT 2",
-                            {encode_plan_revision_uint64(wanted.value)}});
+        auto p = plan_projection();
+        const auto contribution = p.id("contribution_id");
+        const auto original = p.id("original_receipt_id");
+        const auto rows = self().execute(
+            p.select("FROM main.subathon_contributions WHERE contribution_id=? LIMIT 2",
+                     {encode_plan_revision_uint64(wanted.value)}));
         if (rows.isEmpty())
             self().fail(missing);
         if (rows.size() != 1)
             self().fail(Reason::invalid_stored_data);
         this->shape(rows.front(), 2);
-        if (this->id(rows.front(), 0) != wanted.value)
+        if (this->id(rows.front(), contribution) != wanted.value)
             self().fail(Reason::invalid_stored_data);
-        const auto receipt = this->id(rows.front(), 1, true);
+        const auto receipt = this->id(rows.front(), original, true);
+        auto q = plan_projection();
+        const auto receipt_id = q.id("receipt_id");
+        const std::array identity{q.ref("provider"), q.ref("source_account"),
+                                  q.ref("identifier_namespace"), q.ref("opaque_id")};
         const auto identities =
-            self().execute({"SELECT " +
-                                projection({"receipt_id", "provider", "source_account",
-                                            "identifier_namespace", "opaque_id"}) +
-                                " FROM main.subathon_receipts WHERE receipt_id=? LIMIT 2",
-                            {encode_plan_revision_uint64(receipt)}});
+            self().execute(q.select("FROM main.subathon_receipts WHERE receipt_id=? LIMIT 2",
+                                    {encode_plan_revision_uint64(receipt)}));
         if (identities.size() != 1)
             self().fail(Reason::invalid_stored_data);
         const auto &row = identities.front();
         this->shape(row, 5);
-        if (this->id(row, 0, true) != receipt)
+        if (this->id(row, receipt_id, true) != receipt)
             self().fail(Reason::invalid_stored_data);
-        for (qsizetype i = 1; i < 5; ++i)
-            (void)this->string(row, i, limits().reference_bytes, true);
+        for (const auto &e : identity)
+            (void)this->string(row, e, true);
     }
 
     std::optional<Header> header(const std::string &ref) {
-        const auto rows =
-            self().execute({"SELECT " + projection(header_columns) +
-                                " FROM main.subathon_plan_headers WHERE plan_ref=? LIMIT 2",
-                            {bytes(ref)}});
+        auto p = plan_projection();
+        const auto plan_ref = p.ref("plan_ref");
+        const auto event_ref = p.ref("event_ref");
+        const auto parent_event_ref = p.ref("parent_event_ref");
+        const auto root_event_ref = p.ref("root_event_ref");
+        const auto receipt_id = p.id("receipt_id");
+        const auto contribution_id = p.id("contribution_id");
+        const auto head_revision = p.id("head_revision");
+        GUARDED_SQL_EXPECT_COLUMNS(p, 0, header_columns);
+        const auto rows = self().execute(
+            p.select("FROM main.subathon_plan_headers WHERE plan_ref=? LIMIT 2", {bytes(ref)}));
         if (rows.isEmpty())
             return std::nullopt;
         if (rows.size() != 1)
             self().fail(Reason::invalid_stored_data);
         const auto &row = rows.front();
         this->shape(row, 7);
-        if (this->string(row, 0, limits().reference_bytes, true) != ref)
+        if (this->string(row, plan_ref, true) != ref)
             self().fail(Reason::invalid_stored_data);
         core::PlanEvent e;
-        e.event_ref = this->string(row, 1, limits().reference_bytes, true);
-        e.parent_event_ref = this->optional_string(row, 2, limits().reference_bytes);
-        e.root_event_ref = this->string(row, 3, limits().reference_bytes, true);
-        e.receipt_id = {this->id(row, 4, true)};
-        if (!this->null(row, 5))
-            e.contribution_id = core::ContributionId{this->id(row, 5)};
-        const auto head = this->id(row, 6, true);
+        e.event_ref = this->string(row, event_ref, true);
+        e.parent_event_ref = this->optional_string(row, parent_event_ref);
+        e.root_event_ref = this->string(row, root_event_ref, true);
+        e.receipt_id = {this->id(row, receipt_id, true)};
+        if (!this->null(row, contribution_id))
+            e.contribution_id = core::ContributionId{this->id(row, contribution_id)};
+        const auto head = this->id(row, head_revision, true);
         const auto receipt = self().original(e.receipt_id);
         if (!receipt)
             self().fail(Reason::invalid_stored_data);
@@ -88,9 +164,9 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
         return Header{std::move(e), head};
     }
 
-    void key(const SqlRow &row, const std::string &ref, std::uint64_t revision) {
-        if (this->string(row, 0, limits().reference_bytes, true) != ref ||
-            this->id(row, 1, true) != revision)
+    void key(const SqlRow &row, const PlanKey &e, const std::string &ref, std::uint64_t revision) {
+        if (this->string(row, e.plan_ref, true) != ref ||
+            this->id(row, e.revision, true) != revision)
             self().fail(Reason::invalid_stored_data);
     }
 
@@ -100,197 +176,246 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
         const QString bad =
             "coalesce(sum(CASE WHEN typeof(revision)<>'blob' OR length(revision)<>8 OR "
             "revision=X'0000000000000000' THEN 1 ELSE 0 END),0)";
+        auto p = plan_projection();
+        const auto count = p.computed("count(*)");
+        // min() and max() of a stored column keep the column's own kind (C1).
+        const auto first = p.id("min(revision)");
+        const auto last = p.id("max(revision)");
+        const auto invalid = p.computed(bad);
         const auto rows = self().execute(
-            {"SELECT " + projection({"count(*)", "min(revision)", "max(revision)", bad}) +
-                 " FROM main.subathon_plan_revisions WHERE plan_ref=?",
-             {bytes(ref)}});
+            p.select("FROM main.subathon_plan_revisions WHERE plan_ref=?", {bytes(ref)}));
         if (rows.size() != 1)
             self().fail(Reason::invalid_stored_data);
         const auto &row = rows.front();
         this->shape(row, 4);
-        const auto n = this->integer(row, 0);
-        if (n <= 0 || this->integer(row, 3) != 0 || this->id(row, 1, true) != 1 ||
-            this->id(row, 2, true) != h.head || std::uint64_t(n) != h.head)
+        const auto n = this->integer(row, count);
+        if (n <= 0 || this->integer(row, invalid) != 0 || this->id(row, first, true) != 1 ||
+            this->id(row, last, true) != h.head || std::uint64_t(n) != h.head)
             self().fail(Reason::invalid_stored_data);
     }
 
     void selected_max(const std::string &ref, const Header &h) {
+        auto p = plan_projection();
+        const PlanKey k{p.ref("plan_ref"), p.id("revision")};
         const auto rows =
-            self().execute({"SELECT " + projection({"plan_ref", "revision"}) +
-                                " FROM main.subathon_plan_revisions WHERE plan_ref=? ORDER "
-                                "BY revision DESC LIMIT 1",
-                            {bytes(ref)}});
+            self().execute(p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? ORDER "
+                                    "BY revision DESC LIMIT 1",
+                                    {bytes(ref)}));
         if (rows.size() != 1)
             self().fail(Reason::invalid_stored_data);
         this->shape(rows.front(), 2);
-        key(rows.front(), ref, h.head);
+        key(rows.front(), k, ref, h.head);
     }
 
     bool dependent(const std::string &ref, std::uint64_t revision) {
         const QString bad =
             "coalesce(sum(CASE WHEN typeof(requires_historical_valuation)<>'integer' OR "
             "requires_historical_valuation NOT IN (0,1) THEN 1 ELSE 0 END),0)";
+        auto p = plan_projection();
+        const auto count = p.computed("count(*)");
+        const auto invalid = p.computed(bad);
+        // The max of a stored scalar column keeps the column's kind (C1).
+        const auto any = p.scalar("coalesce(max(requires_historical_valuation),0)");
         const auto rows = self().execute(
-            {"SELECT " +
-                 projection({"count(*)", bad, "coalesce(max(requires_historical_valuation),0)"}) +
-                 " FROM main.subathon_plan_requests WHERE plan_ref=? AND revision=?",
-             {bytes(ref), encode_plan_revision_uint64(revision)}});
+            p.select("FROM main.subathon_plan_requests WHERE plan_ref=? AND revision=?",
+                     {bytes(ref), encode_plan_revision_uint64(revision)}));
         if (rows.size() != 1)
             self().fail(Reason::invalid_stored_data);
         const auto &row = rows.front();
         this->shape(row, 3);
-        if (this->integer(row, 0) < 0 || this->integer(row, 1) != 0)
+        if (this->integer(row, count) < 0 || this->integer(row, invalid) != 0)
             self().fail(Reason::invalid_stored_data);
-        return this->enumeration(row, 2, 1) != 0;
+        return this->enumeration(row, any, 1) != 0;
     }
 
     void parent_target(const std::string &ref, const core::CapturedPlanRevision &r) {
         if (!r.parent_revision)
             return;
+        auto p = plan_projection();
+        const PlanKey k{p.ref("plan_ref"), p.id("revision")};
         const auto rows = self().execute(
-            {"SELECT " + projection({"plan_ref", "revision"}) +
-                 " FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
-             {bytes(ref), encode_plan_revision_uint64(*r.parent_revision)}});
+            p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
+                     {bytes(ref), encode_plan_revision_uint64(*r.parent_revision)}));
         if (rows.size() != 1)
             self().fail(Reason::invalid_stored_data);
         this->shape(rows.front(), 2);
-        key(rows.front(), ref, *r.parent_revision);
+        key(rows.front(), k, ref, *r.parent_revision);
     }
 
-    SqlRows children(const QString &table, const QStringList &columns, const std::string &ref,
-                     std::uint64_t revision) {
-        auto rows = self().execute({"SELECT " + projection(columns) + " FROM main." + table +
-                                        " WHERE plan_ref=? AND revision=? ORDER BY ordinal LIMIT ?",
-                                    {bytes(ref), encode_plan_revision_uint64(revision),
-                                     qint64(self().plan_child_limit() + 1)}});
+    SqlRows children(const QString &table, const guarded_sql::Projection &p, const ChildKey &k,
+                     const std::string &ref, std::uint64_t revision) {
+        auto rows = self().execute(p.select(
+            "FROM main." + table + " WHERE plan_ref=? AND revision=? ORDER BY ordinal LIMIT ?",
+            {bytes(ref), encode_plan_revision_uint64(revision),
+             qint64(self().plan_child_limit() + 1)}));
         if (rows.size() > self().plan_child_limit())
             self().fail(Reason::result_limit);
         qint64 ordinal = 0;
         for (const auto &row : rows) {
-            this->shape(row, columns.size());
-            key(row, ref, revision);
-            if (this->integer(row, 2) != ++ordinal)
+            this->shape(row, p.size());
+            key(row, k.key, ref, revision);
+            if (this->integer(row, k.ordinal) != ++ordinal)
                 self().fail(Reason::invalid_stored_data);
         }
         return rows;
     }
 
     // Validate both SQL component shapes before checking their shared bound.
-    // Only then invoke the canonical mathematical decoder.
-    core::Exact exact(const SqlRow &row, qsizetype n, qsizetype d) {
-        for (const auto i : {n, d}) {
-            const auto &length = row[i * 3 + 2], &value = row[i * 3];
-            if (!this->type(row, i, "blob") ||
+    // Only then invoke the canonical mathematical decoder. A component withheld
+    // above its bound (C3) is decided by its length companion (C4).
+    core::Exact exact(const SqlRow &row, guarded_sql::Component n, guarded_sql::Component d) {
+        for (const auto &e : {n, d}) {
+            const auto &length = row[e.length], &value = row[e.value];
+            if (!this->type(row, e, "blob") ||
                 (length.metaType().id() != QMetaType::Int &&
                  length.metaType().id() != QMetaType::LongLong) ||
-                length.toLongLong() <= 0 || value.metaType().id() != QMetaType::QByteArray ||
-                value.toByteArray().size() != length.toLongLong())
+                length.toLongLong() <= 0 ||
+                (length.toLongLong() <= e.bound &&
+                 (value.metaType().id() != QMetaType::QByteArray ||
+                  value.toByteArray().size() != length.toLongLong())))
                 self().fail(Reason::invalid_stored_data);
         }
-        if (row[n * 3 + 2].toLongLong() > limits().component_bytes ||
-            row[d * 3 + 2].toLongLong() > limits().component_bytes)
+        if (row[n.length].toLongLong() > n.bound || row[d.length].toLongLong() > d.bound)
             self().fail(Reason::result_limit);
         try {
-            return decode_plan_exact({row[n * 3].toByteArray(), row[d * 3].toByteArray()},
-                                     limits().component_bytes);
+            return decode_plan_exact({row[n.value].toByteArray(), row[d.value].toByteArray()},
+                                     n.bound);
         } catch (const SqlitePlanInputFailure &) {
             self().fail(Reason::invalid_stored_data);
         }
     }
 
     void body(const std::string &ref, core::CapturedPlanRevision &r) {
-        const auto rules = children("subathon_plan_rules", rule_columns, ref, r.revision);
-        r.rules.reserve(size_t(rules.size()));
-        for (const auto &row : rules)
-            r.rules.push_back({this->string(row, 3, limits().reference_bytes),
-                               this->string(row, 4, limits().reference_bytes),
-                               this->enumeration(row, 5, 1) != 0,
-                               this->string(row, 6, limits().value_bytes)});
-        const auto modifiers =
-            children("subathon_plan_modifiers", modifier_columns, ref, r.revision);
-        r.modifiers.reserve(size_t(modifiers.size()));
-        for (const auto &row : modifiers)
-            r.modifiers.push_back({this->string(row, 3, limits().reference_bytes),
-                                   this->string(row, 4, limits().reference_bytes),
-                                   this->string(row, 5, limits().reference_bytes),
-                                   this->string(row, 6, limits().reference_bytes),
-                                   this->string(row, 7, limits().reference_bytes),
-                                   this->string(row, 8, limits().reference_bytes),
-                                   this->string(row, 9, limits().value_bytes)});
-        const auto requests = children("subathon_plan_requests", request_columns, ref, r.revision);
+        {
+            auto p = plan_projection();
+            const auto k = child_key(p);
+            const auto rule_ref = p.ref("rule_ref"), version_ref = p.ref("version_ref");
+            const auto selected = p.scalar("selected");
+            const auto explanation = p.value("explanation");
+            GUARDED_SQL_EXPECT_COLUMNS(p, 0, rule_columns);
+            const auto rules = children("subathon_plan_rules", p, k, ref, r.revision);
+            r.rules.reserve(size_t(rules.size()));
+            for (const auto &row : rules)
+                r.rules.push_back({this->string(row, rule_ref), this->string(row, version_ref),
+                                   this->enumeration(row, selected, 1) != 0,
+                                   this->string(row, explanation)});
+        }
+        {
+            auto p = plan_projection();
+            const auto k = child_key(p);
+            const std::array refs{p.ref("definition_version_ref"),
+                                  p.ref("instance_revision_ref"),
+                                  p.ref("target_ref"),
+                                  p.ref("group_ref"),
+                                  p.ref("group_operator"),
+                                  p.ref("target_operator")};
+            const auto factor = p.value("original_factor_decimal");
+            GUARDED_SQL_EXPECT_COLUMNS(p, 0, modifier_columns);
+            const auto modifiers = children("subathon_plan_modifiers", p, k, ref, r.revision);
+            r.modifiers.reserve(size_t(modifiers.size()));
+            for (const auto &row : modifiers)
+                r.modifiers.push_back({this->string(row, refs[0]), this->string(row, refs[1]),
+                                       this->string(row, refs[2]), this->string(row, refs[3]),
+                                       this->string(row, refs[4]), this->string(row, refs[5]),
+                                       this->string(row, factor)});
+        }
+        auto p = plan_projection();
+        const auto k = child_key(p);
+        const auto action_ref = p.ref("action_ref"),
+                   action_version_ref = p.ref("action_version_ref"), rule_ref = p.ref("rule_ref"),
+                   target_ref = p.ref("target_ref");
+        const auto unit = p.scalar("unit");
+        const auto historical = p.scalar("requires_historical_valuation");
+        const auto numerator = p.component("exact_numerator");
+        const auto denominator = p.component("exact_denominator");
+        const auto units = p.scalar("requested_units");
+        const auto explanation = p.value("calculation_explanation");
+        const auto reversal = p.ref("reversal_behavior_ref");
+        GUARDED_SQL_EXPECT_COLUMNS(p, 0, request_columns);
+        const auto requests = children("subathon_plan_requests", p, k, ref, r.revision);
         r.captured.requested_effects.reserve(size_t(requests.size()));
         for (const auto &row : requests)
             r.captured.requested_effects.push_back(
-                {this->string(row, 3, limits().reference_bytes),
-                 this->string(row, 4, limits().reference_bytes),
-                 this->string(row, 5, limits().reference_bytes),
-                 this->string(row, 6, limits().reference_bytes),
-                 static_cast<core::RequestedUnit>(this->enumeration(row, 7, 2)),
-                 this->enumeration(row, 8, 1) != 0, exact(row, 9, 10), this->integer(row, 11),
-                 this->string(row, 12, limits().value_bytes),
-                 this->string(row, 13, limits().reference_bytes)});
+                {this->string(row, action_ref), this->string(row, action_version_ref),
+                 this->string(row, rule_ref), this->string(row, target_ref),
+                 static_cast<core::RequestedUnit>(this->enumeration(row, unit, 2)),
+                 this->enumeration(row, historical, 1) != 0, exact(row, numerator, denominator),
+                 this->integer(row, units), this->string(row, explanation),
+                 this->string(row, reversal)});
     }
 
-    core::CapturedPlanRevision revision_key(const SqlRow &row, const std::string &ref) {
+    core::CapturedPlanRevision revision_key(const SqlRow &row, const RevisionEntries &e,
+                                            const std::string &ref) {
         core::CapturedPlanRevision r;
-        r.revision = this->id(row, 1, true);
-        key(row, ref, r.revision);
-        if (!this->null(row, 2))
-            r.parent_revision = this->id(row, 2, true);
+        r.revision = this->id(row, e.key.revision, true);
+        key(row, e.key, ref, r.revision);
+        if (!this->null(row, e.parent_revision))
+            r.parent_revision = this->id(row, e.parent_revision, true);
         return r;
     }
 
-    void validate_revision_metadata(const SqlRow &row, core::CapturedPlanRevision &r) {
+    // The four override cells, absent on revision 1 and present after it.
+    bool override_absent(const SqlRow &row, const RevisionEntries &e) {
+        return this->null(row, e.override_authority) && this->null(row, e.override_actor_ref) &&
+               this->null(row, e.override_reason) && this->null(row, e.override_decision_ref);
+    }
+
+    void validate_revision_metadata(const SqlRow &row, const RevisionEntries &e,
+                                    core::CapturedPlanRevision &r) {
         if (r.revision == 1) {
-            if (r.parent_revision)
+            if (r.parent_revision || !override_absent(row, e))
                 self().fail(Reason::invalid_stored_data);
-            for (qsizetype i = 30; i < 34; ++i)
-                if (!this->null(row, i))
-                    self().fail(Reason::invalid_stored_data);
         } else {
             if (!r.parent_revision || *r.parent_revision != r.revision - 1 ||
-                this->enumeration(row, 30, 2) != 2)
+                this->enumeration(row, e.override_authority, 2) != 2)
                 self().fail(Reason::invalid_stored_data);
-            r.override_decision =
-                core::PlanOverrideDecision{core::OverrideAuthority::authorized,
-                                           this->string(row, 31, limits().reference_bytes, true),
-                                           this->string(row, 32, limits().value_bytes, true),
-                                           this->string(row, 33, limits().reference_bytes, true)};
+            r.override_decision = core::PlanOverrideDecision{
+                core::OverrideAuthority::authorized, this->string(row, e.override_actor_ref, true),
+                this->string(row, e.override_reason, true),
+                this->string(row, e.override_decision_ref, true)};
         }
     }
 
-    core::CapturedPlanRevision scalar(const SqlRow &row, const std::string &ref, const Header &h,
-                                      qsizetype columns = 34) {
+    core::CapturedPlanRevision scalar(const SqlRow &row, const RevisionEntries &e,
+                                      const std::string &ref, const Header &h, qsizetype columns) {
         this->shape(row, columns);
-        auto r = revision_key(row, ref);
+        auto r = revision_key(row, e, ref);
         r.captured.event = h.event;
         r.captured.contribution_state = {
-            static_cast<core::PaymentEvidence>(this->enumeration(row, 3, 3)),
-            this->read_conditions(row, 4)};
+            static_cast<core::PaymentEvidence>(this->enumeration(row, e.payment_evidence, 3)),
+            this->read_conditions(row, e.conditions)};
         auto &v = r.captured.valuation;
-        v.state = static_cast<core::PlanValuationState>(this->enumeration(row, 18, 2));
+        v.state =
+            static_cast<core::PlanValuationState>(this->enumeration(row, e.valuation_state, 2));
         if (v.state == core::PlanValuationState::resolved) {
-            core::HistoricalValuation q{this->string(row, 19, limits().reference_bytes),
-                                        {this->string(row, 20, limits().value_bytes),
-                                         this->string(row, 21, limits().value_bytes)},
-                                        this->string(row, 22, limits().value_bytes),
-                                        this->string(row, 23, limits().value_bytes),
-                                        this->optional_string(row, 24, limits().value_bytes),
-                                        this->string(row, 25, limits().reference_bytes),
-                                        this->optional_string(row, 26, limits().reference_bytes),
+            core::HistoricalValuation q{this->string(row, e.historical_resolution_ref),
+                                        {this->string(row, e.historical_original_decimal),
+                                         this->string(row, e.historical_currency)},
+                                        this->string(row, e.comparison_currency),
+                                        this->string(row, e.effective_rate_decimal),
+                                        this->optional_string(row, e.fetched_rate_decimal),
+                                        this->string(row, e.snapshot_ref),
+                                        this->optional_string(row, e.rate_source_ref),
                                         {},
                                         {},
-                                        this->optional_string(row, 29, limits().reference_bytes)};
-            if (!this->null(row, 27))
-                q.rate_timestamp_utc_ms = this->integer(row, 27);
-            if (!this->null(row, 28))
-                q.fetch_timestamp_utc_ms = this->integer(row, 28);
+                                        this->optional_string(row, e.manual_decision_ref)};
+            if (!this->null(row, e.rate_timestamp_utc_ms))
+                q.rate_timestamp_utc_ms = this->integer(row, e.rate_timestamp_utc_ms);
+            if (!this->null(row, e.fetch_timestamp_utc_ms))
+                q.fetch_timestamp_utc_ms = this->integer(row, e.fetch_timestamp_utc_ms);
             v.historical = std::move(q);
-        } else
-            for (qsizetype i = 19; i < 30; ++i)
-                if (!this->null(row, i))
-                    self().fail(Reason::invalid_stored_data);
-        validate_revision_metadata(row, r);
+        } else if (!this->null(row, e.historical_resolution_ref) ||
+                   !this->null(row, e.historical_original_decimal) ||
+                   !this->null(row, e.historical_currency) ||
+                   !this->null(row, e.comparison_currency) ||
+                   !this->null(row, e.effective_rate_decimal) ||
+                   !this->null(row, e.fetched_rate_decimal) || !this->null(row, e.snapshot_ref) ||
+                   !this->null(row, e.rate_source_ref) ||
+                   !this->null(row, e.rate_timestamp_utc_ms) ||
+                   !this->null(row, e.fetch_timestamp_utc_ms) ||
+                   !this->null(row, e.manual_decision_ref))
+            self().fail(Reason::invalid_stored_data);
+        validate_revision_metadata(row, e, r);
         if (!valid_valuation(v, h.event, dependent(ref, r.revision), limits().reference_bytes,
                              limits().value_bytes))
             self().fail(Reason::invalid_stored_data);

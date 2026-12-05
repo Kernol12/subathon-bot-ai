@@ -4,6 +4,7 @@
 #include "intake_recovery_codec.hpp"
 #include "intake_recovery_writer_access.hpp"
 #include "sqlite_connection.hpp"
+#include "sqlite_guarded_projection.hpp"
 #include "sqlite_receipt_read.hpp"
 
 #include <QtEndian>
@@ -256,28 +257,46 @@ struct ExactOriginal {
     bool valid;
 };
 
+// STORAGE-025 C11: the contribution ids are `bytes(8)` entries (C1, C3). A fixed-width
+// cell is never withheld and converts as on main; a TEXT or BLOB whose length companion
+// exceeds 8 was withheld and is no id, so decode_receipt_uint64 refuses it with
+// invalid_codec, as it refused main's fetched 9-byte value (L7).
+QByteArray bytes_of(const SqlRow &row, guarded_sql::Bytes e) {
+    if ((guarded_sql::stored_type(row, e, "text") || guarded_sql::stored_type(row, e, "blob")) &&
+        guarded_sql::stored_length(row, e) > e.bound)
+        return {};
+    return row[e.value].toByteArray();
+}
+guarded_sql::Projection id_projection(qsizetype main_cells) {
+    return guarded_sql::Projection::bare({}, main_cells);
+}
+
 std::optional<ExactOriginal> original(const SqliteWorkSession &session, const Scope &scope,
                                       const VerifiedActivityLink &activity) {
+    auto p = id_projection(3); // C11 :262
+    const auto cid = p.bytes("c.contribution_id");
+    const auto receipt = p.bytes("c.original_receipt_id");
+    const auto linked = p.computed(
+        "o.contribution_id=c.contribution_id AND o.kind=0 AND "
+        "o.activity_provider=c.activity_provider "
+        "AND o.activity_source_account=c.activity_source_account "
+        "AND o.activity_namespace=c.activity_namespace AND o.activity_id=c.activity_id "
+        "AND typeof(o.verification_ref)='blob' AND length(o.verification_ref) BETWEEN 1 AND 4096 "
+        "AND r.provider=c.activity_provider AND r.source_account=c.activity_source_account");
     const auto rows = session.execute(
-        {"SELECT c.contribution_id,c.original_receipt_id,"
-         "o.contribution_id=c.contribution_id AND o.kind=0 AND "
-         "o.activity_provider=c.activity_provider "
-         "AND o.activity_source_account=c.activity_source_account "
-         "AND o.activity_namespace=c.activity_namespace AND o.activity_id=c.activity_id "
-         "AND typeof(o.verification_ref)='blob' AND length(o.verification_ref) BETWEEN 1 AND 4096 "
-         "AND r.provider=c.activity_provider AND r.source_account=c.activity_source_account "
-         "FROM main.subathon_contributions c LEFT JOIN main.subathon_contribution_observations o "
-         "ON o.receipt_id=c.original_receipt_id "
-         "LEFT JOIN main.subathon_receipts r ON r.receipt_id=c.original_receipt_id "
-         "WHERE c.activity_provider=? AND c.activity_source_account=? AND c.activity_namespace=? "
-         "AND c.activity_id=?",
-         activity_key(scope, activity)});
+        p.select("FROM main.subathon_contributions c LEFT JOIN "
+                 "main.subathon_contribution_observations o "
+                 "ON o.receipt_id=c.original_receipt_id "
+                 "LEFT JOIN main.subathon_receipts r ON r.receipt_id=c.original_receipt_id "
+                 "WHERE c.activity_provider=? AND c.activity_source_account=? AND "
+                 "c.activity_namespace=? AND c.activity_id=?",
+                 activity_key(scope, activity)));
     if (rows.isEmpty())
         return {};
     const auto &r = rows.front();
-    return ExactOriginal{{decode_receipt_uint64(r[0].toByteArray())},
-                         {decode_receipt_uint64(r[1].toByteArray())},
-                         r[2].toLongLong() == 1};
+    return ExactOriginal{{decode_receipt_uint64(bytes_of(r, cid))},
+                         {decode_receipt_uint64(bytes_of(r, receipt))},
+                         r[linked.value].toLongLong() == 1};
 }
 
 // The ACCT-002 original of unkeyed support is bound to its exact receipt: the
@@ -285,19 +304,22 @@ std::optional<ExactOriginal> original(const SqliteWorkSession &session, const Sc
 // different unkeyed original never qualifies.
 std::optional<ExactOriginal> unkeyed_original(const SqliteWorkSession &session,
                                               core::ReceiptId receipt) {
-    const auto rows = session.execute(
-        {"SELECT o.contribution_id,"
-         "o.kind=0 AND o.activity_provider IS NULL AND c.activity_provider IS NULL "
-         "AND c.original_receipt_id=o.receipt_id "
-         "FROM main.subathon_contribution_observations o LEFT JOIN main.subathon_contributions c "
-         "ON c.contribution_id=o.contribution_id WHERE o.receipt_id=?",
-         {encode_receipt_uint64(receipt.value)}});
+    auto p = id_projection(2); // C11 :289
+    const auto cid = p.bytes("o.contribution_id");
+    const auto unkeyed = p.computed("o.kind=0 AND o.activity_provider IS NULL AND "
+                                    "c.activity_provider IS NULL "
+                                    "AND c.original_receipt_id=o.receipt_id");
+    const auto rows =
+        session.execute(p.select("FROM main.subathon_contribution_observations o LEFT JOIN "
+                                 "main.subathon_contributions c "
+                                 "ON c.contribution_id=o.contribution_id WHERE o.receipt_id=?",
+                                 {encode_receipt_uint64(receipt.value)}));
     if (rows.isEmpty())
         return {};
     const auto &r = rows.front();
-    if (r[1].toLongLong() != 1)
+    if (r[unkeyed.value].toLongLong() != 1)
         return ExactOriginal{{}, receipt, false};
-    return ExactOriginal{{decode_receipt_uint64(r[0].toByteArray())}, receipt, true};
+    return ExactOriginal{{decode_receipt_uint64(bytes_of(r, cid))}, receipt, true};
 }
 
 struct Basis {
@@ -857,17 +879,20 @@ HistoryStatus stage_intake_disposition(const SqliteWorkSession &session, const M
         auto args = activity_key(input.scope, activity);
         args.prepend(encode_receipt_uint64(locator.receipt.value));
         args.append({blob(activity.verification_ref), expected_kind});
+        auto p = id_projection(1); // C11 :861
+        const auto observed = p.bytes("contribution_id");
         const auto rows = session.execute(
-            {"SELECT contribution_id FROM main.subathon_contribution_observations "
-             "WHERE receipt_id=? AND activity_provider=? AND activity_source_account=? "
-             "AND activity_namespace=? AND activity_id=? AND verification_ref=? AND kind=?",
-             args});
+            p.select("FROM main.subathon_contribution_observations "
+                     "WHERE receipt_id=? AND activity_provider=? AND activity_source_account=? "
+                     "AND activity_namespace=? AND activity_id=? AND verification_ref=? AND kind=?",
+                     args));
         if (rows.size() != 1)
             return H::stale;
-        if (!rows.front().front().isNull()) {
+        // Presence by typeof (C4; :867): a withheld id is present and refuses in decode.
+        if (!guarded_sql::stored_type(rows.front(), observed, "null")) {
             const auto actual = original(session, input.scope, activity);
             const auto cid =
-                core::ContributionId{decode_receipt_uint64(rows.front().front().toByteArray())};
+                core::ContributionId{decode_receipt_uint64(bytes_of(rows.front(), observed))};
             if (!actual || !actual->valid || actual->cid != cid ||
                 (expected_kind == 0 && select_evidence(session, input).original != cid))
                 return H::conflict;

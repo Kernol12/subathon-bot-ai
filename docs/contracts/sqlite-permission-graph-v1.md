@@ -253,3 +253,47 @@ committed+exception publishes no success, uncertain outcome claims neither rollb
 nor success. Replays with an old head are stale, not idempotent success. #249 owns
 session/current-auth binding, audit and client publication; this CAS is not a save
 service and does not implement original-author capability lifecycle.
+
+## 6. Extension 01: credential catalog `permission-credentials-v1` (#1083)
+[#1083](https://github.com/Kernol12/subathon-bot-ai/issues/1083), tier A, advisor [730.37](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7326938358) items 2–3; §§1–5 unchanged. The new trust keeps §1's ten definitions byte-identical and in order, and its three bindings, then appends, in this order:
+
+| Operation | Class | Resource slots | Quantities / helper target |
+| --- | --- | --- | --- |
+| credentials.remove.v1 | ordinary | provider,connector | none |
+| credentials.recovery-reset.v1 | ordinary | provider,connector | none |
+
+Revision `permission-credentials-v1` names this exact twelve-operation trust. The producer is
+`credential_permission_graph_trust()` beside §1's, built like the `permission-rates-v1` extension
+([sqlite-rate-overrides-v1.md](sqlite-rate-overrides-v1.md) l.67–79). Sources: the integrations/credentials family
+(specification l.369); distinct remove and recovery-reset grants (logic l.25–26); the override "for the exact
+connector resource" (logic l.20). `provider` binds the stable one-byte provider tag (Twitch `01` … TipeeeStream `07`,
+[server-credential-storage-v1.md](server-credential-storage-v1.md) l.67–69); `connector` binds the exact connector
+instance ref (1–4096 bytes, same contract l.33). Installation, subject and secret slot are not permission resources:
+the writer refuses a foreign installation before selection (SQL contract, 730.1). Both are ordinary: logic l.20–24
+needs role/override precedence and delegated grants; protected classes are owner-only (effective-permissions-v1 §5)
+and nondelegable (`delegated_permissions.hpp:66–67`). The owner gets no implicit use of either.
+
+**Slot values.** Generic graph validation does not check these domains. Credential use refuses (fails closed) before evaluating
+authority if, in either channel and for either effect, any `allowed_set` value of either operation is a `provider` other than
+one byte `01`–`07` or a `connector` outside 1–4096 bytes; Any stays valid. This follows rates (l.75–76; `validate_rate_scopes`,
+`sqlite_rate_overrides.cpp:194–217`) minus its enumerated-allows rule (l.39–40); #730 owns the category (730.37 item 4).
+
+**Compatibility.** Synchronization validates both stored channels against the new catalog (`source(true)`,
+`sqlite_permission_graph.cpp:284–287`). Each check of `validate_permission_graph` (`delegated_permissions.cpp:1291`)
+ignores the catalog or looks up the entry's own operation by unique key (`tuple_shape`, `validate_rows_shape`,
+`validate_domains`). Every operation in a stored `permission-reference-v1` graph is one of the ten retained
+definitions, so each lookup returns the same definition. The catalog-wide scans (`numeric`, the domain loop,
+`validate_catalog_shape`) see only new definitions with no quantities, no helper slot and keys unique against the ten.
+`trust_shape` resolves the unchanged bindings. So every graph valid under `permission-reference-v1` validates here and
+synchronizes with both channels unchanged; before that, §1 makes loads and writes `unavailable`. The §3 codec encodes
+any operation vector: no SQL, migration or schema step. Reference consumers keep exact-match behavior. **Single
+revision:** an installation holds one catalog revision, so it serves either the rate or the credential consumer. A
+store synchronized here is `unavailable` to the `permission-rates-v1` consumer (§1); a `permission-rates-v1` store
+holding rate rows cannot synchronize here, because those rows name an unknown operation (`invalid_data`, §1). The
+combined revision is [#1156](https://github.com/Kernol12/subathon-bot-ai/issues/1156); this extension adds no
+composition rule.
+
+**Delegation.** The GRANT channel (channel 1, §2 l.106) holds the owner-configured grant authority, validated against
+the same catalog. Credential use evaluates USE only, so GRANT alone never permits remove or reset (logic l.25). A
+received delegated grant is an ordinary USE row with its individual or role origin (logic l.24). No stored fact marks
+a row as delegated and this extension adds none; SQL tag 04 is reserved ([correction 04](credential-removal-repin-v26-corrections.md)).

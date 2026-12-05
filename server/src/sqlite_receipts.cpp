@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sqlite_connection.hpp"
+#include "sqlite_guarded_projection.hpp"
+#include "sqlite_internal_receipts.hpp"
 #include "sqlite_receipt_read.hpp"
 #include <subathon/server/sqlite_retained_context.hpp>
 
@@ -89,14 +91,72 @@ QStringList attempt_columns() {
     columns.append("disposition");
     return columns;
 }
-QString projection(const QStringList &columns) {
-    QStringList fields;
-    for (const auto &column : columns) {
-        fields.append(column);
-        fields.append("typeof(" + column + ")");
-        fields.append("length(" + column + ")");
-    }
-    return fields.join(',');
+// STORAGE-025 C1 entries of the receipt column lists, in the lists' order.
+struct FactsEntries {
+    guarded_sql::Value event_type;
+    guarded_sql::Scalar schema_version, source_timestamp_utc_ms;
+    guarded_sql::Value actor_id, actor_display_name, money_original_decimal, money_currency;
+    guarded_sql::Ref payment_namespace, payment_opaque_id, activity_namespace, activity_opaque_id;
+};
+FactsEntries facts_entries(guarded_sql::Projection &p) {
+    FactsEntries e;
+    e.event_type = p.value("event_type");
+    e.schema_version = p.scalar("schema_version");
+    e.source_timestamp_utc_ms = p.scalar("source_timestamp_utc_ms");
+    e.actor_id = p.value("actor_id");
+    e.actor_display_name = p.value("actor_display_name");
+    e.money_original_decimal = p.value("money_original_decimal");
+    e.money_currency = p.value("money_currency");
+    e.payment_namespace = p.ref("payment_namespace");
+    e.payment_opaque_id = p.ref("payment_opaque_id");
+    e.activity_namespace = p.ref("activity_namespace");
+    e.activity_opaque_id = p.ref("activity_opaque_id");
+    return e;
+}
+struct ArrivalEntries {
+    guarded_sql::Scalar server_timestamp_utc_ms;
+    guarded_sql::Ref connection_ref, configuration_ref, modifier_context_ref;
+};
+ArrivalEntries arrival_entries(guarded_sql::Projection &p) {
+    return {p.scalar("server_timestamp_utc_ms"), p.ref("connection_ref"),
+            p.ref("configuration_ref"), p.ref("modifier_context_ref")};
+}
+struct OriginalEntries {
+    guarded_sql::Id receipt_id;
+    guarded_sql::Ref provider, source_account, identifier_namespace, opaque_id;
+    FactsEntries facts;
+    ArrivalEntries arrival;
+};
+OriginalEntries original_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    OriginalEntries e;
+    e.receipt_id = p.id("receipt_id");
+    e.provider = p.ref("provider");
+    e.source_account = p.ref("source_account");
+    e.identifier_namespace = p.ref("identifier_namespace");
+    e.opaque_id = p.ref("opaque_id");
+    e.facts = facts_entries(p);
+    e.arrival = arrival_entries(p);
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, original_columns());
+    return e;
+}
+struct AttemptEntries {
+    guarded_sql::Id receipt_id;
+    guarded_sql::Scalar ordinal;
+    FactsEntries facts;
+    ArrivalEntries arrival;
+    guarded_sql::Scalar disposition;
+};
+AttemptEntries attempt_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    AttemptEntries e;
+    e.receipt_id = p.id("receipt_id");
+    e.ordinal = p.scalar("ordinal");
+    e.facts = facts_entries(p);
+    e.arrival = arrival_entries(p);
+    e.disposition = p.scalar("disposition");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, attempt_columns());
+    return e;
 }
 SqlStatement insertion(const QString &table, const QStringList &columns, QList<QVariant> values) {
     QStringList marks;
@@ -215,6 +275,25 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         session_ = std::move(session);
         owns_session_ = true;
     }
+    // Uses the caller's active session without owning it: no commit and no cleanup on
+    // destruction. The caller's unit commits or rolls back the writes.
+    void attach(SqliteWorkSession session) noexcept { session_ = std::move(session); }
+    // RULES-007 §3.3: an internal receipt and its single attempt (ordinal 1, created), through
+    // the allocator. An identity that already exists is returned as is, with no new attempt;
+    // the chain owner decides whether it is bound to the same tuple.
+    InternalReceiptWrite write_internal(const core::ReceiptIdentity &identity,
+                                        const core::ReceiptFacts &facts,
+                                        const core::ReceiptArrival &arrival) {
+        if (identity.origin.provider != reserved_internal_provider ||
+            (identity.identifier_namespace != internal_event_namespace &&
+             identity.identifier_namespace != internal_release_namespace))
+            invalid(SqliteReceiptInputError::invalid_identity);
+        if (const auto prior = find_original(identity))
+            return {InternalReceiptStatus::existing, prior->id};
+        const auto receipt = create_original(identity, facts, arrival, true);
+        append(receipt, {arrival, facts, core::ReceiptDisposition::created}, qint64{1}, true);
+        return {InternalReceiptStatus::created, receipt};
+    }
     std::optional<core::ReceiptRecord> find(const core::ReceiptIdentity &identity) override {
         return with_attempts(find_original(identity));
     }
@@ -235,15 +314,16 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         auto record = original("receipt_id=?", {encoded});
         if (!record)
             return {};
-        const auto rows = execute({"SELECT " + projection(attempt_columns()) +
-                                       " FROM main.subathon_receipt_attempts "
-                                       "WHERE receipt_id=? AND ordinal=? LIMIT 2",
-                                   {encoded, ordinal}});
+        auto p = projection();
+        const auto e = attempt_entries(p);
+        const auto rows = execute(p.select("FROM main.subathon_receipt_attempts "
+                                           "WHERE receipt_id=? AND ordinal=? LIMIT 2",
+                                           {encoded, ordinal}));
         if (rows.isEmpty())
             return {};
         if (rows.size() != 1)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        auto attempt = decode_attempt(receipt, ordinal, rows.front(), false);
+        auto attempt = decode_attempt(receipt, ordinal, rows.front(), e, false);
         // The original already verified these immutable references in this
         // writer turn. Only a distinct attempt needs another context lookup.
         if (attempt.arrival.configuration_ref != record->original_arrival.configuration_ref ||
@@ -253,15 +333,19 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
     }
     std::optional<qint64> managed_ordinal(core::ReceiptId receipt) {
         check_owner(owner_);
-        const auto rows = execute({"SELECT ordinal,typeof(ordinal) "
-                                   "FROM main.subathon_receipt_attempts WHERE receipt_id=? "
-                                   "ORDER BY ordinal LIMIT 1025",
-                                   {encode_receipt_uint64(receipt.value)}});
+        // Main projected `ordinal,typeof(ordinal)`; the guard adds only the length (C1).
+        auto p = guarded_sql::Projection::bare(bounds(), 2);
+        const auto ordinal = p.scalar_with_typeof("ordinal");
+        const auto rows = execute(p.select("FROM main.subathon_receipt_attempts WHERE receipt_id=? "
+                                           "ORDER BY ordinal LIMIT 1025",
+                                           {encode_receipt_uint64(receipt.value)}));
         if (rows.isEmpty() || rows.size() >= 1024)
             return {};
         for (qsizetype i = 0; i < rows.size(); ++i) {
             const auto &row = rows[i];
-            if (row.size() != 2 || row[1].toString() != "integer" || row[0].toLongLong() != i + 1)
+            // Main's two cells; the added length companion follows them.
+            if (row.size() != 3 || row[ordinal.type].toString() != "integer" ||
+                row[ordinal.value].toLongLong() != i + 1)
                 return {};
         }
         return rows.size() + 1;
@@ -285,37 +369,39 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         auto record = original("receipt_id=?", {encoded});
         if (!record)
             return {};
-        const auto rows = execute({"SELECT " + projection(attempt_columns()) +
-                                       " FROM main.subathon_receipt_attempts "
-                                       "WHERE receipt_id=? AND ordinal=1 LIMIT 2",
-                                   {encoded}});
+        auto p = projection();
+        const auto e = attempt_entries(p);
+        const auto rows = execute(p.select("FROM main.subathon_receipt_attempts "
+                                           "WHERE receipt_id=? AND ordinal=1 LIMIT 2",
+                                           {encoded}));
         if (rows.size() != 1)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        append_selected_attempts(*record, rows);
+        append_selected_attempts(*record, rows, e);
         return record;
     }
     std::optional<core::ReceiptRecord> with_attempts(std::optional<core::ReceiptRecord> record) {
         if (!record)
             return {};
-        const auto rows = execute(
-            {"SELECT " + projection(attempt_columns()) +
-                 " FROM main.subathon_receipt_attempts WHERE receipt_id=? ORDER BY ordinal LIMIT ?",
-             {encode_receipt_uint64(record->id.value), qint64(limits_.attempts_per_find + 1)}});
+        auto p = projection();
+        const auto e = attempt_entries(p);
+        const auto rows = execute(p.select(
+            "FROM main.subathon_receipt_attempts WHERE receipt_id=? ORDER BY ordinal LIMIT ?",
+            {encode_receipt_uint64(record->id.value), qint64(limits_.attempts_per_find + 1)}));
         if (rows.size() > limits_.attempts_per_find)
             fail(SqliteReceiptStorageReason::result_limit);
         if (rows.isEmpty() && !pending(record->id.value))
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        append_selected_attempts(*record, rows);
+        append_selected_attempts(*record, rows, e);
         return record;
     }
     core::ReceiptAttempt decode_attempt(core::ReceiptId receipt, qint64 ordinal, const SqlRow &row,
-                                        bool resolve_references = true) {
+                                        const AttemptEntries &e, bool resolve_references = true) {
         shape(row, 18);
-        if (id(row, 0) != receipt.value || integer(row, 1) != ordinal)
+        if (id(row, e.receipt_id) != receipt.value || integer(row, e.ordinal) != ordinal)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        auto facts = read_facts(row, 2);
-        auto arrival = read_arrival(row, 13, resolve_references);
-        const auto value = integer(row, 17);
+        auto facts = read_facts(row, e.facts);
+        auto arrival = read_arrival(row, e.arrival, resolve_references);
+        const auto value = integer(row, e.disposition);
         core::ReceiptDisposition disposition;
         switch (value) {
         case 0:
@@ -334,21 +420,35 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
     }
     ReceiptObservation decode_observation(core::ReceiptId receipt, qint64 ordinal,
                                           const SqlRow &original_row, const SqlRow &attempt_row) {
-        auto original = decode_original(original_row, false);
+        // These rows come from the intake recovery's own triples in the lists' order.
+        auto originals = projection();
+        const auto original_e = original_entries(originals);
+        auto attempts = projection();
+        const auto attempt_e = attempt_entries(attempts);
+        auto original = decode_original(original_row, original_e, false);
         if (original.id != receipt)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        return {std::move(original), decode_attempt(receipt, ordinal, attempt_row, false)};
+        return {std::move(original),
+                decode_attempt(receipt, ordinal, attempt_row, attempt_e, false)};
     }
-    void append_selected_attempts(core::ReceiptRecord &record, const SqlRows &rows) {
+    void append_selected_attempts(core::ReceiptRecord &record, const SqlRows &rows,
+                                  const AttemptEntries &e) {
         record.attempts.reserve(size_t(rows.size()));
         qint64 ordinal = 0;
         for (const auto &row : rows)
-            record.attempts.push_back(decode_attempt(record.id, ++ordinal, row));
+            record.attempts.push_back(decode_attempt(record.id, ++ordinal, row, e));
     }
     core::ReceiptId create(const core::ReceiptIdentity &identity, const core::ReceiptFacts &facts,
                            const core::ReceiptArrival &arrival) override {
+        return create_original(identity, facts, arrival, false);
+    }
+    // `internal` only from write_internal: the reserved origin is admitted there alone.
+    core::ReceiptId create_original(const core::ReceiptIdentity &identity,
+                                    const core::ReceiptFacts &facts,
+                                    const core::ReceiptArrival &arrival, bool internal) {
         validate_identity(identity, limits_);
-        refuse_reserved_origin(identity);
+        if (!internal)
+            refuse_reserved_origin(identity);
         validate_facts(facts, limits_);
         validate_arrival(arrival, limits_);
         check_owner(owner_);
@@ -380,7 +480,7 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         append(receipt, attempt, std::nullopt);
     }
     void append(core::ReceiptId receipt, const core::ReceiptAttempt &attempt,
-                std::optional<qint64> qualified_ordinal) {
+                std::optional<qint64> qualified_ordinal, bool internal = false) {
         if (receipt.value == 0)
             invalid(SqliteReceiptInputError::invalid_receipt_id);
         validate_facts(attempt.observed_facts, limits_);
@@ -408,7 +508,10 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         // §3.3 (a), I776A-1: no intake or connector attempt lands on an internal receipt, also
         // when an intake retry finds the existing receipt by identity.
-        refuse_reserved_origin(stored->identity);
+        if (!internal)
+            refuse_reserved_origin(stored->identity);
+        else if (stored->identity.origin.provider != reserved_internal_provider)
+            invalid(SqliteReceiptInputError::invalid_identity);
         const auto ordinal =
             qualified_ordinal ? *qualified_ordinal : next_ordinal(receipt.value, encoded);
         resolve(attempt.arrival);
@@ -496,98 +599,112 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
     bool pending(std::uint64_t value) const {
         return std::find(pending_.begin(), pending_.end(), value) != pending_.end();
     }
+    guarded_sql::Bounds bounds() const {
+        guarded_sql::Bounds b;
+        b.reference = limits_.reference_bytes;
+        b.value = limits_.value_bytes;
+        return b;
+    }
+    guarded_sql::Projection projection() const {
+        return guarded_sql::Projection::triples(bounds());
+    }
     void shape(const SqlRow &row, qsizetype fields) {
         if (row.size() != fields * 3)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
     }
-    bool type(const SqlRow &row, qsizetype index, const char *expected) const {
-        return row[index * 3 + 1].metaType().id() == QMetaType::QString &&
-               row[index * 3 + 1].toString() == expected;
+    // STORAGE-025 decoders take their entry and read its own cells (C1); presence
+    // reads the typeof companion (C4).
+    static bool type_at(const SqlRow &row, qsizetype cell, const char *expected) {
+        return row[cell].metaType().id() == QMetaType::QString && row[cell].toString() == expected;
     }
-    bool null(const SqlRow &row, qsizetype index) {
-        if (!type(row, index, "null"))
+    template <guarded_sql::Kind K> bool null(const SqlRow &row, guarded_sql::Entry<K> e) {
+        if (!type_at(row, e.type, "null"))
             return false;
-        if (!row[index * 3].isNull() || !row[index * 3 + 2].isNull())
+        if (!row[e.value].isNull() || !row[e.length].isNull())
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         return true;
     }
-    qint64 integer(const SqlRow &row, qsizetype index) {
-        const auto &value = row[index * 3];
-        if (!type(row, index, "integer") || (value.metaType().id() != QMetaType::Int &&
-                                             value.metaType().id() != QMetaType::LongLong))
+    template <guarded_sql::Kind K>
+        requires(K == guarded_sql::Kind::scalar || K == guarded_sql::Kind::computed)
+    qint64 integer(const SqlRow &row, guarded_sql::Entry<K> e) {
+        const auto &value = row[e.value];
+        if (!type_at(row, e.type, "integer") || (value.metaType().id() != QMetaType::Int &&
+                                                 value.metaType().id() != QMetaType::LongLong))
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         return value.toLongLong();
     }
-    std::string string(const SqlRow &row, qsizetype index, qsizetype bound, bool required = false) {
-        const auto &value = row[index * 3];
-        const auto &length = row[index * 3 + 2];
-        if (!type(row, index, "blob") ||
+    // C4: type, then length and bound, before the value; a withheld value is never read.
+    template <guarded_sql::Kind K>
+        requires guarded_sql::blob_kind<K>
+    std::string string(const SqlRow &row, guarded_sql::Entry<K> e, bool required = false) {
+        const auto &value = row[e.value];
+        const auto &length = row[e.length];
+        if (!type_at(row, e.type, "blob") ||
             (length.metaType().id() != QMetaType::Int &&
              length.metaType().id() != QMetaType::LongLong) ||
             length.toLongLong() < 0)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         const auto size = length.toLongLong();
+        if (required && size == 0)
+            fail(SqliteReceiptStorageReason::invalid_stored_data);
+        if (size > e.bound)
+            fail(SqliteReceiptStorageReason::result_limit);
         if (!(size == 0 && value.isNull()) &&
             (value.metaType().id() != QMetaType::QByteArray || value.toByteArray().size() != size))
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        if (required && size == 0)
-            fail(SqliteReceiptStorageReason::invalid_stored_data);
-        if (size > bound)
-            fail(SqliteReceiptStorageReason::result_limit);
         const auto data = value.toByteArray();
         return size == 0 ? std::string{} : std::string(data.constData(), size_t(data.size()));
     }
-    std::uint64_t id(const SqlRow &row, qsizetype index) {
+    std::uint64_t id(const SqlRow &row, guarded_sql::Id e) {
         // Wrong ID length is corruption, not a configured value bound.
-        if (!type(row, index, "blob") || row[index * 3 + 2].toLongLong() != 8)
+        if (!type_at(row, e.type, "blob") || row[e.length].toLongLong() != 8)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        const auto raw = string(row, index, 8, true);
+        const auto raw = string(row, e, true);
         const auto decoded = decode_receipt_uint64(bytes(raw));
         if (decoded == 0)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         return decoded;
     }
-    std::optional<std::string> optional_string(const SqlRow &row, qsizetype index,
-                                               qsizetype bound) {
-        return null(row, index) ? std::nullopt
-                                : std::optional<std::string>(string(row, index, bound));
+    template <guarded_sql::Kind K>
+    std::optional<std::string> optional_string(const SqlRow &row, guarded_sql::Entry<K> e) {
+        return null(row, e) ? std::nullopt : std::optional<std::string>(string(row, e));
     }
-    std::optional<std::pair<std::string, std::string>> group(const SqlRow &row, qsizetype index,
-                                                             qsizetype bound) {
-        const bool first = null(row, index), second = null(row, index + 1);
+    template <guarded_sql::Kind K>
+    std::optional<std::pair<std::string, std::string>>
+    group(const SqlRow &row, guarded_sql::Entry<K> a, guarded_sql::Entry<K> b) {
+        const bool first = null(row, a), second = null(row, b);
         if (first != second)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         if (first)
             return std::nullopt;
-        return std::pair{string(row, index, bound), string(row, index + 1, bound)};
+        return std::pair{string(row, a), string(row, b)};
     }
-    core::ReceiptFacts read_facts(const SqlRow &row, qsizetype offset) {
+    core::ReceiptFacts read_facts(const SqlRow &row, const FactsEntries &e) {
         core::ReceiptFacts facts;
-        facts.event_type = string(row, offset, limits_.value_bytes);
-        const auto schema = integer(row, offset + 1);
+        facts.event_type = string(row, e.event_type);
+        const auto schema = integer(row, e.schema_version);
         if (schema < 0 || std::uint64_t(schema) > std::numeric_limits<std::uint32_t>::max())
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         facts.schema_version = std::uint32_t(schema);
-        if (!null(row, offset + 2))
-            facts.source_timestamp_utc_ms = integer(row, offset + 2);
-        facts.actor_id = optional_string(row, offset + 3, limits_.value_bytes);
-        facts.actor_display_name = optional_string(row, offset + 4, limits_.value_bytes);
-        if (auto money = group(row, offset + 5, limits_.value_bytes))
+        if (!null(row, e.source_timestamp_utc_ms))
+            facts.source_timestamp_utc_ms = integer(row, e.source_timestamp_utc_ms);
+        facts.actor_id = optional_string(row, e.actor_id);
+        facts.actor_display_name = optional_string(row, e.actor_display_name);
+        if (auto money = group(row, e.money_original_decimal, e.money_currency))
             facts.money = core::ReceiptMoney{std::move(money->first), std::move(money->second)};
-        if (auto payment = group(row, offset + 7, limits_.reference_bytes))
+        if (auto payment = group(row, e.payment_namespace, e.payment_opaque_id))
             facts.payment_reference =
                 core::ReceiptLinkReference{std::move(payment->first), std::move(payment->second)};
-        if (auto activity = group(row, offset + 9, limits_.reference_bytes))
+        if (auto activity = group(row, e.activity_namespace, e.activity_opaque_id))
             facts.activity_reference =
                 core::ReceiptLinkReference{std::move(activity->first), std::move(activity->second)};
         return facts;
     }
-    core::ReceiptArrival read_arrival(const SqlRow &row, qsizetype offset,
+    core::ReceiptArrival read_arrival(const SqlRow &row, const ArrivalEntries &e,
                                       bool resolve_references = true) {
-        core::ReceiptArrival arrival{integer(row, offset),
-                                     string(row, offset + 1, limits_.reference_bytes),
-                                     string(row, offset + 2, limits_.reference_bytes, true),
-                                     string(row, offset + 3, limits_.reference_bytes, true)};
+        core::ReceiptArrival arrival{
+            integer(row, e.server_timestamp_utc_ms), string(row, e.connection_ref),
+            string(row, e.configuration_ref, true), string(row, e.modifier_context_ref, true)};
         if (resolve_references)
             resolve(arrival, true);
         return arrival;
@@ -611,47 +728,50 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         }
     }
     std::optional<core::ReceiptRecord> original(const QString &where, QList<QVariant> bindings) {
-        const auto rows = execute({"SELECT " + projection(original_columns()) +
-                                       " FROM main.subathon_receipts WHERE " + where,
-                                   std::move(bindings)});
+        auto p = projection();
+        const auto e = original_entries(p);
+        const auto rows =
+            execute(p.select("FROM main.subathon_receipts WHERE " + where, std::move(bindings)));
         if (rows.isEmpty())
             return std::nullopt;
         if (rows.size() != 1)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        return decode_original(rows.front(), true);
+        return decode_original(rows.front(), e, true);
     }
-    core::ReceiptRecord decode_original(const SqlRow &row, bool resolve_references) {
+    core::ReceiptRecord decode_original(const SqlRow &row, const OriginalEntries &e,
+                                        bool resolve_references) {
         shape(row, 20);
-        const core::ReceiptId receipt{id(row, 0)};
-        core::ReceiptIdentity identity{{string(row, 1, limits_.reference_bytes, true),
-                                        string(row, 2, limits_.reference_bytes, true)},
-                                       string(row, 3, limits_.reference_bytes, true),
-                                       string(row, 4, limits_.reference_bytes, true)};
-        auto facts = read_facts(row, 5);
-        auto arrival = read_arrival(row, 16, resolve_references);
+        const core::ReceiptId receipt{id(row, e.receipt_id)};
+        core::ReceiptIdentity identity{
+            {string(row, e.provider, true), string(row, e.source_account, true)},
+            string(row, e.identifier_namespace, true),
+            string(row, e.opaque_id, true)};
+        auto facts = read_facts(row, e.facts);
+        auto arrival = read_arrival(row, e.arrival, resolve_references);
         return core::ReceiptRecord{
             receipt, std::move(identity), std::move(facts), std::move(arrival), {}};
     }
     std::uint64_t next_id() {
-        const auto rows = execute({"SELECT " + projection({"singleton", "last_allocated"}) +
-                                       " FROM main.subathon_receipt_allocator",
-                                   {}});
+        auto allocator = projection();
+        const auto singleton = allocator.scalar("singleton");
+        const auto last_allocated = allocator.id("last_allocated");
+        const auto rows = execute(allocator.select("FROM main.subathon_receipt_allocator"));
         if (rows.size() != 1)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         shape(rows.front(), 2);
-        if (integer(rows.front(), 0) != 1)
+        if (integer(rows.front(), singleton) != 1)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
-        const bool absent = null(rows.front(), 1);
-        const auto last = absent ? std::uint64_t(0) : id(rows.front(), 1);
+        const bool absent = null(rows.front(), last_allocated);
+        const auto last = absent ? std::uint64_t(0) : id(rows.front(), last_allocated);
+        auto top = projection();
+        const auto receipt_id = top.id("receipt_id");
         const auto greatest =
-            execute({"SELECT " + projection({"receipt_id"}) +
-                         " FROM main.subathon_receipts ORDER BY receipt_id DESC LIMIT 1",
-                     {}});
+            execute(top.select("FROM main.subathon_receipts ORDER BY receipt_id DESC LIMIT 1"));
         if (greatest.size() > 1 || absent != greatest.isEmpty())
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         if (!greatest.isEmpty()) {
             shape(greatest.front(), 1);
-            if (id(greatest.front(), 0) != last)
+            if (id(greatest.front(), receipt_id) != last)
                 fail(SqliteReceiptStorageReason::invalid_stored_data);
         }
         if (last == std::numeric_limits<std::uint64_t>::max())
@@ -659,25 +779,28 @@ class SqliteReceiptTransaction final : public ReceiptTransaction {
         return last + 1;
     }
     qint64 next_ordinal(std::uint64_t receipt, const QByteArray &encoded) {
-        const QStringList columns{
-            "COUNT(*)", "MIN(ordinal)", "MAX(ordinal)",
-            "COUNT(CASE WHEN typeof(ordinal)<>'integer' OR ordinal<=0 THEN 1 END)"};
-        const auto rows = execute({"SELECT " + projection(columns) +
-                                       " FROM main.subathon_receipt_attempts WHERE receipt_id=?",
-                                   {encoded}});
+        // min()/max() of a stored column use the column's own kind (C1).
+        auto p = projection();
+        const auto total = p.computed("COUNT(*)");
+        const auto first = p.scalar("MIN(ordinal)");
+        const auto last = p.scalar("MAX(ordinal)");
+        const auto bad =
+            p.computed("COUNT(CASE WHEN typeof(ordinal)<>'integer' OR ordinal<=0 THEN 1 END)");
+        const auto rows =
+            execute(p.select("FROM main.subathon_receipt_attempts WHERE receipt_id=?", {encoded}));
         if (rows.size() != 1)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         const auto &row = rows.front();
         shape(row, 4);
-        const auto count = integer(row, 0);
-        if (count < 0 || integer(row, 3) != 0)
+        const auto count = integer(row, total);
+        if (count < 0 || integer(row, bad) != 0)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         if (count == 0) {
-            if (!null(row, 1) || !null(row, 2) || !pending(receipt))
+            if (!null(row, first) || !null(row, last) || !pending(receipt))
                 fail(SqliteReceiptStorageReason::invalid_stored_data);
             return 1;
         }
-        const auto minimum = integer(row, 1), maximum = integer(row, 2);
+        const auto minimum = integer(row, first), maximum = integer(row, last);
         if (minimum != 1 || maximum != count)
             fail(SqliteReceiptStorageReason::invalid_stored_data);
         if (maximum == std::numeric_limits<qint64>::max())
@@ -819,6 +942,15 @@ bool preflight_managed_receipt_binds(const core::ReceiptInput &input, bool creat
                             !account(facts) || !account(arrival)))
         return false;
     return account({id, 1, 0}) && account(facts) && account(arrival);
+}
+
+InternalReceiptWrite write_internal_receipt(const SqliteWorkSession &session,
+                                            const core::ReceiptIdentity &identity,
+                                            const core::ReceiptFacts &facts,
+                                            const core::ReceiptArrival &arrival) {
+    SqliteReceiptTransaction owner({}, QThread::currentThread());
+    owner.attach(session);
+    return owner.write_internal(identity, facts, arrival);
 }
 
 ManagedReceiptWrite write_managed_receipt(const SqliteWorkSession &session,

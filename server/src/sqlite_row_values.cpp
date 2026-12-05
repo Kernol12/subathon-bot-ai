@@ -52,14 +52,89 @@ QStringList observation_columns() {
     return columns;
 }
 
-QString projection(const QStringList &columns) {
-    QStringList fields;
-    for (const auto &column : columns) {
-        fields.append(column);
-        fields.append("typeof(" + column + ")");
-        fields.append("length(" + column + ")");
-    }
-    return fields.join(',');
+ConditionEntries condition_entries(guarded_sql::Projection &p, const QString &prefix) {
+    [[maybe_unused]] const auto from = p.size();
+    ConditionEntries e;
+    e.monetary = p.scalar(prefix + "monetary");
+    e.original_decimal = p.value(prefix + "original_decimal");
+    e.currency = p.value(prefix + "currency");
+    e.resolution_ref = p.ref(prefix + "resolution_ref");
+    e.missing_rate = p.scalar(prefix + "missing_rate");
+    e.review = p.scalar(prefix + "review");
+    e.evidence_policy = p.scalar(prefix + "evidence_policy");
+    e.policy_ref = p.ref(prefix + "policy_ref");
+    e.decision_choice = p.scalar(prefix + "decision_choice");
+    e.decision_ref = p.ref(prefix + "decision_ref");
+    e.decision_actor_ref = p.ref(prefix + "decision_actor_ref");
+    e.application = p.scalar(prefix + "application");
+    e.reversal = p.scalar(prefix + "reversal");
+    e.settlement = p.scalar(prefix + "settlement");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, condition_columns, prefix);
+    return e;
+}
+
+ActivityEntries activity_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    ActivityEntries e;
+    e.provider = p.ref("activity_provider");
+    e.source_account = p.ref("activity_source_account");
+    e.identifier_namespace = p.ref("activity_namespace");
+    e.id = p.ref("activity_id");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, activity_columns);
+    return e;
+}
+
+ReceiptEntries receipt_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    ReceiptEntries e;
+    e.receipt_id = p.id("receipt_id");
+    e.provider = p.ref("provider");
+    e.source_account = p.ref("source_account");
+    e.identifier_namespace = p.ref("identifier_namespace");
+    e.opaque_id = p.ref("opaque_id");
+    e.event_type = p.value("event_type");
+    e.schema_version = p.scalar("schema_version");
+    e.source_timestamp_utc_ms = p.scalar("source_timestamp_utc_ms");
+    e.actor_id = p.value("actor_id");
+    e.actor_display_name = p.value("actor_display_name");
+    e.money_original_decimal = p.value("money_original_decimal");
+    e.money_currency = p.value("money_currency");
+    e.payment_namespace = p.ref("payment_namespace");
+    e.payment_opaque_id = p.ref("payment_opaque_id");
+    e.activity_namespace = p.ref("activity_namespace");
+    e.activity_opaque_id = p.ref("activity_opaque_id");
+    e.server_timestamp_utc_ms = p.scalar("server_timestamp_utc_ms");
+    e.connection_ref = p.ref("connection_ref");
+    e.configuration_ref = p.ref("configuration_ref");
+    e.modifier_context_ref = p.ref("modifier_context_ref");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, receipt_columns);
+    return e;
+}
+
+ContributionEntries contribution_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    ContributionEntries e;
+    e.contribution_id = p.id("contribution_id");
+    e.original_receipt_id = p.id("original_receipt_id");
+    e.activity = activity_entries(p);
+    e.payment_evidence = p.scalar("payment_evidence");
+    e.conditions = condition_entries(p);
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, contribution_columns());
+    return e;
+}
+
+ObservationEntries observation_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    ObservationEntries e;
+    e.receipt_id = p.id("receipt_id");
+    e.contribution_id = p.id("contribution_id");
+    e.kind = p.scalar("kind");
+    e.evidence = p.scalar("evidence");
+    e.activity = activity_entries(p);
+    e.verification_ref = p.ref("verification_ref");
+    e.support = condition_entries(p, "support_");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, observation_columns());
+    return e;
 }
 
 SqlStatement insertion(const QString &table, const QStringList &columns, QList<QVariant> values) {

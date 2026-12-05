@@ -16,11 +16,12 @@ option(SUBATHON_BUILD_MILESTONE_006_SLICE2 "Build the remaining MILESTONE-006 St
 option(SUBATHON_BUILD_MILESTONE_006_STAGE1 "Build the opt-in MILESTONE-006 Stage 1 fixtures" OFF)
 option(SUBATHON_BUILD_STREAMELEMENTS_001_STAGE1 "Build offline StreamElements adapter acceptance tests" OFF)
 option(SUBATHON_BUILD_STREAMELEMENTS_002_STAGE1 "Build the StreamElements payment identity baseline (intentional red)" OFF)
-option(SUBATHON_BUILD_ACCT_012_STAGE1 "Build the ACCT-012 settlement policy baseline (intentional red)" OFF)
+option(SUBATHON_BUILD_ACCT_012_STAGE1 "Build the ACCT-012 settlement policy suites (PR-I2 suites intentional red)" OFF)
 option(SUBATHON_BUILD_STORAGE_003_STAGE1 "Build the reviewed STORAGE-003 structural baseline" OFF)
 option(SUBATHON_BUILD_API_036_STAGE1 "Build the API-036 acceptance suites" OFF)
-option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer tests (intentional red; with the api-host suite)" OFF)
-option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (chain and milestones stay intentional red until RULES-008/009)" OFF)
+option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer acceptance tests (with the api-host suite)" OFF)
+option(SUBATHON_BUILD_API_013_STAGE1 "Build the API-013 auth continuation tests (intentional red; with the api-host suite)" OFF)
+option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (milestones stays intentional red until RULES-009)" OFF)
 option(SUBATHON_BUILD_STORAGE_021_STAGE1 "Build the inert STORAGE-021 private interface link target" OFF)
 option(SUBATHON_BUILD_STORAGE_027_STAGE1 "Build the STORAGE-027 reviewed acceptance suites" OFF)
 option(SUBATHON_BUILD_RATES_012_STAGE1 "Build the reviewed RATES-012 acceptance suite" OFF)
@@ -34,6 +35,7 @@ option(SUBATHON_BUILD_SESSION_TRANSPORT_STAGE1 "Build the SESSION-010 S1 intenti
 option(SUBATHON_BUILD_SESSION_POLICY_S2_TESTS "Build the opt-in SESSION-010 S2 policy tests (requires session-resolution suite)" OFF)
 option(SUBATHON_BUILD_SESSION_INGRESS_S3_TESTS "Build the opt-in SESSION-010 S3 ingress binding intentional-red tests (requires account-capture suite)" OFF)
 option(SUBATHON_BUILD_SESSION_HOST_S4_TESTS "Build the opt-in SESSION-010 S4 host composition tests (requires account-capture suite)" OFF)
+option(SUBATHON_BUILD_DEPLOYMENT_007_TESTS "Register the DEPLOYMENTTEST-007 bundled Caddy edge tests (intentional red; needs SUBATHON_SESSION010_CADDY)" OFF)
 option(SUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE "Build the ACCT-007 Qt acceptance suite explicitly" OFF)
 option(SUBATHON_BUILD_MODIFIER_005_STAGE1 "Build the reviewed MODIFIER-005 acceptance suite" OFF)
 option(SUBATHON_BUILD_MODIFIER_CLOCK_BASELINE "Build the modifier-clock acceptance suite explicitly" OFF)
@@ -121,7 +123,7 @@ if(SUBATHON_SODIUM_ROOT OR (BUILD_TESTING AND (SUBATHON_BUILD_PASSWORD_HASHING_T
         OR SUBATHON_BUILD_CREDENTIAL_RECORD_TESTS OR SUBATHON_BUILD_SQLITE_CREDENTIALS_TESTS
         OR SUBATHON_BUILD_SQLITE_CREDENTIAL_CATALOG_TESTS OR SUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE
         OR SUBATHON_BUILD_STORAGE_003_STAGE1 OR SUBATHON_BUILD_API_036_STAGE1 OR SUBATHON_BUILD_RULES_007_STAGE1
-        OR SUBATHON_BUILD_STORAGE_021_STAGE1
+        OR SUBATHON_BUILD_STORAGE_021_STAGE1 OR SUBATHON_BUILD_TWITCH_001_STAGE1
         OR SUBATHON_BUILD_MILESTONE_006_SLICE2 OR SUBATHON_BUILD_MILESTONE_006_SLICE3
         OR SUBATHON_BUILD_MILESTONE_006_STAGE1 OR SUBATHON_BUILD_STORAGE_027_STAGE1
         OR SUBATHON_BUILD_MODIFIER_CAPTURE_TESTS

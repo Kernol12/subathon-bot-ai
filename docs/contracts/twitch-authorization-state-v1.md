@@ -1,7 +1,7 @@
 # Twitch authorization state and flows, revision 1 draft
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, contract stage, [draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960)
-(contract r10 draft; decisions 333.19 split, 333.21 slice, 333.22 credentials, 333.23–333.25 writer and authority).
+(contract r11; decisions 333.19 split, 333.21 slice, 333.22 credentials, 333.23–333.28 writer and authority).
 
 **Scope:** the state machine and flows for application setup, credential changes and the broadcaster and bot
 grants; the app-token lifecycle and optional sign-in are #965 (TWITCH-001b). **Consumers:** TWITCH-002, TWITCH-003
@@ -9,7 +9,7 @@ and TWITCH-004 depend on §2. **Related texts:** the PR body owns the public hea
 authorize URL, projection, budget, examples and gates; the persisted bytes are in
 [twitch-authorization-records-v1.md](twitch-authorization-records-v1.md). **Evidence:** every Twitch fact is
 *documented, not observed*; D1–D5 are cited as in the PR body §0.
-**Clarifications** C333-STAGE, C333-CB and C333-STATE: [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md).
+**Clarifications and corrections** (C333-REG to C333-EMPTY, advisors 333.29–333.53): [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md).
 
 ## 1. Validation classifier
 
@@ -60,8 +60,8 @@ Response fields not named in this contract are ignored and never mapped to a val
 - **Waiting.** While a role's flow is in flight, acquisitions wait. They then receive the new generation if one
   committed, otherwise g if g is still leasable, otherwise `grant_unavailable`.
 - **`rejected`** (reason `01`) means a documented refresh 401, an `invalid` validation without a successful
-  refresh, or a 200 validation that does not match the stored grant. Operator text: "Twitch did not confirm this
-  authorization".
+  refresh, or a 200 validation that does not match the stored grant, outside §6's refresh-result row. Operator
+  text: "Twitch did not confirm this authorization".
 
 ## 3. Store units, writer outcomes, authority, cleanup and audit
 
@@ -147,9 +147,9 @@ none for `stale`, `denied`, `not_started`, `rolled_back`, `writer_unavailable` o
 
 - **Callback URL.** `guidance` echoes the configured `installation_callback_url` byte for byte. Without one,
   `submit_application` and `begin_authorization` refuse `callback_unconfigured`. D1 states no redirect-URL rules,
-  so none are checked.
-- **Single-flow admission.** A management flow refuses `store_failed` before any I/O while another flow is in
-  flight, while a service unit is held, or while store-unavailable. Callbacks are admitted by §7 steps 3 and 5.
+  so none are checked. `submit_application` checks the callback before the probe (C333P2A-2).
+- **Single-flow admission.** A management flow refuses `store_failed` before any I/O while another flow is in flight, while a
+  service unit is held, or while store-unavailable; its `AuthorityPort` pre-check comes first (`denied` before `store_failed`; PR §4; C333-5). Callbacks are admitted by §7 steps 3 and 5.
 
 **Probe.** Every submission first runs one probe of the submitted pair (spec l.486):
 1. **Client credentials** with the submitted pair (D2). A 200 must have a JSON object body with `access_token` a
@@ -191,7 +191,7 @@ At `start()`:
 | --- | --- |
 | missing or `01` | `absent` |
 | `03` | `reauthorization_required` with its reason |
-| `04` | `uncertain`; stage `03`{refresh_uncertain} at g + 1 (V11). Once committed, `reauthorization_required{refresh_uncertain}` |
+| `04` | `uncertain`; stage `03`{refresh_uncertain} at g + 1 (V11, queued as a follow-up: C333-V11Q). Once committed, `reauthorization_required{refresh_uncertain}` |
 | `02` | validate. `valid` → `healthy`; `invalid` → refresh (401 trigger); `mismatch` → `03`{rejected} at g + 1; `unavailable` → stays `uncertain`, retried by `maintain` |
 
 Validation also runs hourly for each leasable grant (D3), and at once on `report_rejected(role, g)`. A report
@@ -282,7 +282,7 @@ linked login is shown, and the identity and session checks apply.
 
 ## 8. Disconnect
 
-1. Admission and the `AuthorityPort` pre-check (`store_failed` or `denied`).
+1. The `AuthorityPort` pre-check, then admission (`denied` before `store_failed`; C333-5).
 2. If the record is `02`, hold its access token in memory. Emit `ended(g)`; the role is `uncertain`.
 3. Stage `01` at g + 1, guarded by the exact bytes, with authority resolved from the request's binding. Absence is
    durable before any provider call.

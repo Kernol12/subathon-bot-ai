@@ -127,3 +127,15 @@ retired writer (F7). The product entry is `server/src/connector_intake_owner.cpp
   fence, the fixture's `successors` table supplies B's handoff generation g5, and B's
   envelope is fixture-owned and empty in S10. The peer answers only B and keeps its own
   record of the cuts it issued.
+
+## #1002 disjointness rows
+
+`disjointness_tests.cpp` holds rows D1–D11 with D9b of the PR #1080 contract. It builds
+with the other API-006 suites and runs under the `api-006` label in the `qt` CI job.
+`receipt_unit` (`server/src/connector_intake_live.cpp`) admits a live proof only on the
+registered profile's `proved` verdict. The fixture's `OwnerInputs` validator proves only the
+bytes its current revision declares; by default revision `r1` declares only
+`proved-partition`, the only bytes the frozen live rows use. Changing
+`disjointness_revision` is the revision seam (C1002-2): registry binding, selection,
+fence and cut stay unchanged. `slot_overlap` is the D7 seam that replaces the overlap
+the fixture derives for a history slot.

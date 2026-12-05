@@ -111,6 +111,114 @@ const QStringList app_reversal_heads_columns{"original_scope",
                                              "last_operation",
                                              "last_request_ordinal"};
 
+StateEntries state_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    StateEntries e;
+    e.token = p.ref("token");
+    e.envelope = envelope_entries(p);
+    e.configuration_ref = p.ref("configuration_ref");
+    e.lifecycle = p.scalar("lifecycle");
+    e.phase = p.scalar("phase");
+    e.main_remaining_ms = p.scalar("main_remaining_ms");
+    e.grace_remaining_ms = p.scalar("grace_remaining_ms");
+    e.awaiting_confirmation = p.scalar("awaiting_confirmation");
+    e.time_debt_ms = p.scalar("time_debt_ms");
+    e.balance_count = p.scalar("balance_count");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, app_states_columns);
+    return e;
+}
+BalanceEntries balance_entries(guarded_sql::Projection &p, bool units) {
+    [[maybe_unused]] const auto from = p.size();
+    BalanceEntries e{p.ref("token"), p.scalar("balance_kind"), p.ref("target_ref"), {}};
+    if (units)
+        e.units = p.scalar("units");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from,
+                               units ? app_balances_columns : app_balances_columns.mid(0, 3));
+    return e;
+}
+OperationEntries operation_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    OperationEntries e;
+    e.key = operation_key_entries(p);
+    e.operation_kind = p.scalar("operation_kind");
+    e.subject_kind = p.scalar("subject_kind");
+    e.receipt_id = p.id("receipt_id");
+    e.contribution_id = p.id("contribution_id");
+    e.plan_ref = p.ref("plan_ref");
+    e.plan_revision = p.id("plan_revision");
+    e.head_token = p.ref("head_token");
+    e.before_token = p.ref("before_token");
+    e.after_token = p.ref("after_token");
+    e.advance_explanation = p.value("advance_explanation");
+    e.choices = envelope_entries(p, "choices_");
+    e.reversal_ref = p.ref("reversal_ref");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, app_operations_columns);
+    return e;
+}
+EffectEntries effect_entries(guarded_sql::Projection &p, bool full) {
+    [[maybe_unused]] const auto from = p.size();
+    EffectEntries e;
+    e.key = operation_key_entries(p);
+    e.request_ordinal = p.scalar("request_ordinal");
+    e.plan_ref = p.ref("plan_ref");
+    e.plan_revision = p.id("plan_revision");
+    e.arithmetic_role = p.scalar("arithmetic_role");
+    e.unit = p.scalar("unit");
+    if (full) {
+        EffectDetailEntries d;
+        d.exact_numerator = p.component("exact_numerator");
+        d.exact_denominator = p.component("exact_denominator");
+        d.requested_units = p.scalar("requested_units");
+        d.residual_numerator = p.component("residual_numerator");
+        d.residual_denominator = p.component("residual_denominator");
+        d.maximum_main_ms = p.scalar("maximum_main_ms");
+        d.deficit_policy = p.scalar("deficit_policy");
+        d.deficit_disposition = p.scalar("deficit_disposition");
+        d.application_explanation = p.value("application_explanation");
+        e.detail = d;
+    }
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, full ? app_effects_columns : app_effects_columns.mid(0, 7));
+    return e;
+}
+ReversalEntries reversal_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    ReversalEntries e;
+    e.key = operation_key_entries(p);
+    e.request_ordinal = p.scalar("request_ordinal");
+    e.original_scope = p.ref("original_scope");
+    e.original_operation = p.ref("original_operation");
+    e.original_request_ordinal = p.scalar("original_request_ordinal");
+    e.original_component_kind = p.scalar("original_component_kind");
+    e.basis_position = p.scalar("basis_position");
+    e.fraction_numerator = p.component("fraction_numerator");
+    e.fraction_denominator = p.component("fraction_denominator");
+    e.entitlement_numerator = p.component("entitlement_numerator");
+    e.entitlement_denominator = p.component("entitlement_denominator");
+    e.residual_numerator = p.component("residual_numerator");
+    e.residual_denominator = p.component("residual_denominator");
+    e.previous_cumulative = p.scalar("previous_cumulative");
+    e.cumulative = p.scalar("cumulative");
+    e.requested_increment = p.scalar("requested_increment");
+    e.full_refund = p.scalar("full_refund");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, app_reversals_columns);
+    return e;
+}
+ReversalHeadEntries reversal_head_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    ReversalHeadEntries e;
+    e.original_scope = p.ref("original_scope");
+    e.original_operation = p.ref("original_operation");
+    e.original_request_ordinal = p.scalar("original_request_ordinal");
+    e.original_component_kind = p.scalar("original_component_kind");
+    e.basis_position = p.scalar("basis_position");
+    e.cumulative = p.scalar("cumulative");
+    e.last_scope = p.ref("last_scope");
+    e.last_operation = p.ref("last_operation");
+    e.last_request_ordinal = p.scalar("last_request_ordinal");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, app_reversal_heads_columns);
+    return e;
+}
+
 Access::Access(SqliteWorkSession s, SqliteBundleLimits l, ReadPolicy policy)
     : session_(std::move(s)), limits_(l), policy_(policy) {}
 
@@ -174,16 +282,17 @@ std::optional<ContributionReceipt> Access::original(core::ReceiptId receipt) {
 
 std::optional<CapturedPlanRevision>
 Access::selected_scalar(const std::string &ref, std::uint64_t revision, const Header &h) {
-    const auto rows =
-        execute({"SELECT " + projection(revision_columns) +
-                     " FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
-                 {bytes(ref), encode_plan_revision_uint64(revision)}});
+    auto p = projection();
+    const auto e = revision_entries(p);
+    const auto rows = execute(
+        p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
+                 {bytes(ref), encode_plan_revision_uint64(revision)}));
     if (rows.isEmpty())
         return std::nullopt;
     if (rows.size() != 1)
         fail(Reason::invalid_stored_data);
-    shape(rows.front(), revision_columns.size());
-    auto r = scalar(rows.front(), ref, h);
+    shape(rows.front(), p.size());
+    auto r = scalar(rows.front(), e, ref, h, p.size());
     if (r.revision != revision)
         fail(Reason::invalid_stored_data);
     return r;
@@ -196,30 +305,28 @@ std::optional<CapturedPlanRevision> Access::audit(const std::string &ref, const 
     const bool v23 = owning_read && (detail::CatalogWriterAccess::verified_v23(session_) ||
                                      detail::CatalogWriterAccess::verified_v24(session_) ||
                                      detail::CatalogWriterAccess::verified_rules007(session_));
-    auto columns = revision_columns;
-    if (v23)
-        columns.append("valuation_format");
+    auto p = projection();
+    const auto e = revision_entries(p, v23);
     std::optional<CapturedPlanRevision> result;
     std::uint64_t previous = 0;
     for (;;) {
-        const auto rows = execute({"SELECT " + projection(columns) +
-                                       " FROM main.subathon_plan_revisions WHERE plan_ref=? "
-                                       "AND revision>? ORDER BY revision LIMIT 65",
-                                   {bytes(ref), encode_plan_revision_uint64(previous)}});
+        const auto rows = execute(p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? "
+                                           "AND revision>? ORDER BY revision LIMIT 65",
+                                           {bytes(ref), encode_plan_revision_uint64(previous)}));
         if (rows.isEmpty())
             break;
         for (qsizetype index = 0; index < std::min<qsizetype>(64, rows.size()); ++index) {
             const auto &row = rows[index];
-            shape(row, columns.size());
+            shape(row, p.size());
             CapturedPlanRevision r;
-            if (v23 && enumeration(row, revision_columns.size(), 1) == 1) {
+            if (v23 && enumeration(row, *e.valuation_format, 1) == 1) {
                 // An unselected exact revision contributes only chain metadata.
-                r = revision_key(row, ref);
+                r = revision_key(row, e, ref);
                 if (r.revision == wanted)
                     fail(Reason::invalid_stored_data);
-                validate_revision_metadata(row, r);
+                validate_revision_metadata(row, e, r);
             } else {
-                r = scalar(row, ref, h, columns.size());
+                r = scalar(row, e, ref, h, p.size());
             }
             if (previous == std::numeric_limits<std::uint64_t>::max() || r.revision != previous + 1)
                 fail(Reason::invalid_stored_data);
@@ -235,11 +342,10 @@ std::optional<CapturedPlanRevision> Access::audit(const std::string &ref, const 
     return result;
 }
 
-std::optional<SqlRow> Access::one(const QString &table, const QStringList &cols,
+std::optional<SqlRow> Access::one(const QString &table, const guarded_sql::Projection &p,
                                   const QString &where, Values values, bool required) {
-    auto rows = execute(
-        {"SELECT " + projection(cols) + " FROM main." + table + " WHERE " + where + " LIMIT 2",
-         std::move(values)});
+    auto rows =
+        execute(p.select("FROM main." + table + " WHERE " + where + " LIMIT 2", std::move(values)));
     if (rows.isEmpty()) {
         if (required)
             fail(Reason::invalid_stored_data);
@@ -247,7 +353,7 @@ std::optional<SqlRow> Access::one(const QString &table, const QStringList &cols,
     }
     if (rows.size() != 1)
         fail(Reason::invalid_stored_data);
-    shape(rows.front(), cols.size());
+    shape(rows.front(), p.size());
     return rows.front();
 }
 
@@ -257,27 +363,31 @@ Access::Values Access::operation_values(const ApplicationOperationKey &k) {
 
 QString Access::operation_where() { return "operation_scope=? AND operation_ref=?"; }
 
-void Access::operation_key(const SqlRow &row, const ApplicationOperationKey &key_) {
-    if (string(row, 0, limits_.reference_bytes, true) != key_.operation_scope ||
-        string(row, 1, limits_.reference_bytes, true) != key_.operation_ref)
+void Access::operation_key(const SqlRow &row, const OperationKeyEntries &e,
+                           const ApplicationOperationKey &key_) {
+    if (string(row, e.scope, true) != key_.operation_scope ||
+        string(row, e.ref, true) != key_.operation_ref)
         fail(Reason::invalid_stored_data);
 }
 
 std::optional<RetainedDocument> Access::selected_retained(const RetainedKey &k) {
     const bool configuration = k.kind == RetainedKind::configuration;
-    QStringList cols{"reference", "document"};
+    auto p = projection();
+    const auto reference = p.ref("reference");
+    const auto document = p.value("document");
+    std::optional<guarded_sql::Ref> configuration_ref;
     if (!configuration)
-        cols.append("configuration_ref");
+        configuration_ref = p.ref("configuration_ref");
     auto r = one(configuration ? "subathon_retained_configurations" : "subathon_retained_contexts",
-                 cols, "reference=?", {bytes(k.reference)});
+                 p, "reference=?", {bytes(k.reference)});
     if (!r)
         return {};
-    if (string(*r, 0, limits_.reference_bytes, true) != k.reference)
+    if (string(*r, reference, true) != k.reference)
         fail(Reason::invalid_stored_data);
-    auto doc = bytes(string(*r, 1, limits_.value_bytes));
+    auto doc = bytes(string(*r, document));
     std::optional<ConfigurationReference> link;
-    if (!configuration && !null(*r, 2)) {
-        link = ConfigurationReference{string(*r, 2, limits_.reference_bytes, true)};
+    if (configuration_ref && !null(*r, *configuration_ref)) {
+        link = ConfigurationReference{string(*r, *configuration_ref, true)};
         if (!selected_retained({RetainedKind::configuration, link->reference}))
             fail(Reason::invalid_stored_data);
     }
@@ -371,26 +481,27 @@ std::optional<Access::Plan> Access::plan(const ApplicationPlanKey &key_, bool cu
     return Plan{std::move(*r), h->head};
 }
 
-ApplicationEnvelope Access::envelope(const SqlRow &r, qsizetype pos) {
-    return {string(r, pos, limits_.reference_bytes, true),
-            bytes(string(r, pos + 1, limits_.value_bytes))};
+ApplicationEnvelope Access::envelope(const SqlRow &r, const EnvelopeEntries &e) {
+    return {string(r, e.format_ref, true), bytes(string(r, e.document))};
 }
 
 ApplicationStateSnapshot Access::state(const std::string &token, bool metadata) {
-    const auto rows =
-        one("subathon_app_states", app_states_columns, "token=?", {bytes(token)}, true);
+    auto p = projection();
+    const auto e = state_entries(p);
+    const auto rows = one("subathon_app_states", p, "token=?", {bytes(token)}, true);
     const auto &r = *rows;
     ApplicationStateSnapshot s;
-    s.token = string(r, 0, limits_.reference_bytes, true);
+    s.token = string(r, e.token, true);
     if (s.token != token)
         fail(Reason::invalid_stored_data);
-    s.envelope = envelope(r, 1);
-    s.configuration_ref = string(r, 3, limits_.reference_bytes, true);
-    s.timer = {static_cast<TimerLifecycle>(enumeration(r, 4, 2)),
-               static_cast<CountdownPhase>(enumeration(r, 5, 1)), integer(r, 6), integer(r, 7),
-               enumeration(r, 8, 1) != 0};
-    s.time_debt_ms = integer(r, 9);
-    const auto count = integer(r, 10);
+    s.envelope = envelope(r, e.envelope);
+    s.configuration_ref = string(r, e.configuration_ref, true);
+    s.timer = {static_cast<TimerLifecycle>(enumeration(r, e.lifecycle, 2)),
+               static_cast<CountdownPhase>(enumeration(r, e.phase, 1)),
+               integer(r, e.main_remaining_ms), integer(r, e.grace_remaining_ms),
+               enumeration(r, e.awaiting_confirmation, 1) != 0};
+    s.time_debt_ms = integer(r, e.time_debt_ms);
+    const auto count = integer(r, e.balance_count);
     if (count < 0 || s.timer.main_remaining_ms < 0 || s.timer.grace_remaining_ms < 0 ||
         s.time_debt_ms < 0 ||
         (s.timer.phase == CountdownPhase::Grace &&
@@ -410,25 +521,23 @@ ApplicationStateSnapshot Access::state(const std::string &token, bool metadata) 
     qint64 seen = 0;
     qint64 previous_kind = 1;
     std::string previous;
+    auto balances = projection();
+    const auto b = balance_entries(balances, !(selected() && metadata));
     for (;;) {
-        auto rows_ = execute(
-            {"SELECT " +
-                 projection(selected() && metadata
-                                ? QStringList{"token", "balance_kind", "target_ref"}
-                                : app_balances_columns) +
-                 " FROM main.subathon_app_balances WHERE token=? AND (balance_kind>? OR "
-                 "(balance_kind=? AND target_ref>?)) ORDER BY balance_kind,target_ref LIMIT 65",
-             {bytes(token), previous_kind, previous_kind, bytes(previous)}});
+        auto rows_ = execute(balances.select(
+            "FROM main.subathon_app_balances WHERE token=? AND (balance_kind>? OR "
+            "(balance_kind=? AND target_ref>?)) ORDER BY balance_kind,target_ref LIMIT 65",
+            {bytes(token), previous_kind, previous_kind, bytes(previous)}));
         const auto n = std::min<qsizetype>(64, rows_.size());
         for (qsizetype i = 0; i < n; ++i) {
             const auto &v = rows_[i];
-            shape(v, selected() && metadata ? 3 : 4);
-            if (string(v, 0, limits_.reference_bytes, true) != token)
+            shape(v, balances.size());
+            if (string(v, b.token, true) != token)
                 fail(Reason::invalid_stored_data);
-            const auto kind = enumeration(v, 1, 3);
+            const auto kind = enumeration(v, b.kind, 3);
             if (kind < 2)
                 fail(Reason::invalid_stored_data);
-            auto target = string(v, 2, limits_.reference_bytes, true);
+            auto target = string(v, b.target_ref, true);
             if (kind < previous_kind || (kind == previous_kind && bytes(target) <= bytes(previous)))
                 fail(Reason::invalid_stored_data);
             previous_kind = kind;
@@ -437,8 +546,8 @@ ApplicationStateSnapshot Access::state(const std::string &token, bool metadata) 
                 fail(Reason::invalid_stored_data);
             ++seen;
             if (!metadata)
-                s.balances.push_back(
-                    {static_cast<ApplicationBalanceKind>(kind), std::move(target), integer(v, 3)});
+                s.balances.push_back({static_cast<ApplicationBalanceKind>(kind), std::move(target),
+                                      integer(v, *b.units)});
         }
         if (rows_.size() <= 64)
             break;
@@ -449,8 +558,11 @@ ApplicationStateSnapshot Access::state(const std::string &token, bool metadata) 
 }
 
 std::optional<ApplicationStateSnapshot> Access::current() {
-    auto rows = execute(
-        {"SELECT " + projection(app_head_columns) + " FROM main.subathon_app_head LIMIT 2", {}});
+    auto p = projection();
+    const auto singleton = p.scalar("singleton");
+    const auto head_token = p.ref("token");
+    GUARDED_SQL_EXPECT_COLUMNS(p, 0, app_head_columns);
+    auto rows = execute(p.select("FROM main.subathon_app_head LIMIT 2"));
     if (rows.isEmpty()) {
         auto count = execute({"SELECT count(*) FROM main.subathon_app_states", {}});
         if (count.size() != 1 || count.front().size() != 1 ||
@@ -461,9 +573,9 @@ std::optional<ApplicationStateSnapshot> Access::current() {
     if (rows.size() != 1)
         fail(Reason::invalid_stored_data);
     shape(rows.front(), 2);
-    if (integer(rows.front(), 0) != 1)
+    if (integer(rows.front(), singleton) != 1)
         fail(Reason::invalid_stored_data);
-    return state(string(rows.front(), 1, limits_.reference_bytes, true));
+    return state(string(rows.front(), head_token, true));
 }
 
 void Access::write(std::vector<SqlStatement> prepared) {
@@ -548,32 +660,32 @@ ApplicationBundleInputResult Access::inputs(const ApplicationPlanKey &key_,
 }
 
 std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, bool metadata) {
-    auto op = one("subathon_app_operations", app_operations_columns, operation_where(),
-                  operation_values(k));
+    auto op_p = projection();
+    const auto oe = operation_entries(op_p);
+    auto op = one("subathon_app_operations", op_p, operation_where(), operation_values(k));
     if (!op)
         return std::nullopt;
     const auto &r = *op;
-    operation_key(r, k);
+    operation_key(r, oe.key, k);
     Fixed f;
     auto &v = f.record;
     auto &i = v.intent;
     i.operation = k;
-    i.kind = static_cast<ApplicationOperationKind>(enumeration(r, 2, 1));
-    i.subject_kind = static_cast<ApplicationSubjectKind>(enumeration(r, 3, 1));
-    i.receipt_id = {id(r, 4, true)};
-    if (!null(r, 5))
-        i.contribution_id = ContributionId{id(r, 5)};
+    i.kind = static_cast<ApplicationOperationKind>(enumeration(r, oe.operation_kind, 1));
+    i.subject_kind = static_cast<ApplicationSubjectKind>(enumeration(r, oe.subject_kind, 1));
+    i.receipt_id = {id(r, oe.receipt_id, true)};
+    if (!null(r, oe.contribution_id))
+        i.contribution_id = ContributionId{id(r, oe.contribution_id)};
     if ((i.subject_kind == ApplicationSubjectKind::contribution) != bool(i.contribution_id))
         fail(Reason::invalid_stored_data);
-    i.plan = {string(r, 6, limits_.reference_bytes, true), id(r, 7, true)};
-    i.expected_state_token = string(r, 8, limits_.reference_bytes, true);
-    const auto before = string(r, 9, limits_.reference_bytes, true),
-               after = string(r, 10, limits_.reference_bytes, true);
+    i.plan = {string(r, oe.plan_ref, true), id(r, oe.plan_revision, true)};
+    i.expected_state_token = string(r, oe.head_token, true);
+    const auto before = string(r, oe.before_token, true), after = string(r, oe.after_token, true);
     if (after == before || after == i.expected_state_token)
         fail(Reason::invalid_stored_data);
-    v.advance_explanation = string(r, 11, limits_.value_bytes);
-    i.choices = envelope(r, 12);
-    i.reversal_ref = optional_string(r, 14, limits_.reference_bytes);
+    v.advance_explanation = string(r, oe.advance_explanation);
+    i.choices = envelope(r, oe.choices);
+    i.reversal_ref = optional_string(r, oe.reversal_ref);
     if ((i.kind == ApplicationOperationKind::reversal) != bool(i.reversal_ref) ||
         (i.reversal_ref && i.reversal_ref->empty()))
         fail(Reason::invalid_stored_data);
@@ -591,20 +703,26 @@ std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, boo
     const auto &event = f.source.selected.captured.event;
     if (event.receipt_id != i.receipt_id || event.contribution_id != i.contribution_id)
         fail(Reason::invalid_stored_data);
-    auto cs = one("subathon_app_contributions", app_contributions_columns, operation_where(),
-                  operation_values(k));
+    auto cs_p = projection();
+    const auto cs_key = operation_key_entries(cs_p);
+    const auto cs_id = cs_p.id("contribution_id");
+    const auto cs_evidence = cs_p.scalar("payment_evidence");
+    const auto cs_conditions = condition_entries(cs_p);
+    const auto cs_after = cs_p.scalar("application_after");
+    GUARDED_SQL_EXPECT_COLUMNS(cs_p, 0, app_contributions_columns);
+    auto cs = one("subathon_app_contributions", cs_p, operation_where(), operation_values(k));
     if (bool(cs) != bool(i.contribution_id))
         fail(Reason::invalid_stored_data);
     if (cs) {
-        operation_key(*cs, k);
-        if (id(*cs, 2) != i.contribution_id->value)
+        operation_key(*cs, cs_key, k);
+        if (id(*cs, cs_id) != i.contribution_id->value)
             fail(Reason::invalid_stored_data);
-        ContributionState c{static_cast<PaymentEvidence>(enumeration(*cs, 3, 3)),
-                            read_conditions(*cs, 4)};
+        ContributionState c{static_cast<PaymentEvidence>(enumeration(*cs, cs_evidence, 3)),
+                            read_conditions(*cs, cs_conditions)};
         i.expected_contribution_state = c;
         v.contribution = ApplicationContributionSnapshot{
             *i.contribution_id, std::move(c),
-            static_cast<ContributionApplication>(enumeration(*cs, 18, 1))};
+            static_cast<ContributionApplication>(enumeration(*cs, cs_after, 1))};
         if (v.contribution->application_after !=
             (i.kind == ApplicationOperationKind::original
                  ? ContributionApplication::applied
@@ -612,26 +730,39 @@ std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, boo
             fail(Reason::invalid_stored_data);
         // The selected plan already verified this same contribution identity.
     }
-    auto claim = one("subathon_app_claims", app_claims_columns,
-                     "operation_scope=? AND operation_ref=?", operation_values(k));
+    auto claim_p = projection();
+    const auto claim_kind = claim_p.scalar("subject_kind");
+    const auto claim_subject = claim_p.id("subject_id");
+    const auto claim_key = operation_key_entries(claim_p);
+    GUARDED_SQL_EXPECT_COLUMNS(claim_p, 0, app_claims_columns);
+    auto claim = one("subathon_app_claims", claim_p, "operation_scope=? AND operation_ref=?",
+                     operation_values(k));
     if (i.kind == ApplicationOperationKind::original) {
         if (!claim)
             fail(Reason::invalid_stored_data);
-        if (enumeration(*claim, 0, 1) != int(i.subject_kind) ||
-            id(*claim, 1, i.subject_kind == ApplicationSubjectKind::receipt) !=
+        if (enumeration(*claim, claim_kind, 1) != int(i.subject_kind) ||
+            id(*claim, claim_subject, i.subject_kind == ApplicationSubjectKind::receipt) !=
                 (i.contribution_id ? i.contribution_id->value : i.receipt_id.value) ||
-            string(*claim, 2, limits_.reference_bytes, true) != k.operation_scope ||
-            string(*claim, 3, limits_.reference_bytes, true) != k.operation_ref)
+            string(*claim, claim_key.scope, true) != k.operation_scope ||
+            string(*claim, claim_key.ref, true) != k.operation_ref)
             fail(Reason::invalid_stored_data);
     } else if (claim)
         fail(Reason::invalid_stored_data);
-    auto result = one("subathon_app_results", app_results_columns, operation_where(),
-                      operation_values(k), true);
-    operation_key(*result, k);
-    v.result = envelope(*result, 2);
-    for (qsizetype n = 0; n < 5; ++n) {
-        f.counts[size_t(n)] = integer(*result, 4 + n);
-        if (f.counts[size_t(n)] < 0)
+    auto result_p = projection();
+    const auto result_key = operation_key_entries(result_p);
+    const auto result_envelope = envelope_entries(result_p);
+    const std::array result_counts{result_p.scalar("effect_count"),
+                                   result_p.scalar("component_count"), result_p.scalar("job_count"),
+                                   result_p.scalar("transition_count"),
+                                   result_p.scalar("reversal_count")};
+    GUARDED_SQL_EXPECT_COLUMNS(result_p, 0, app_results_columns);
+    auto result =
+        one("subathon_app_results", result_p, operation_where(), operation_values(k), true);
+    operation_key(*result, result_key, k);
+    v.result = envelope(*result, result_envelope);
+    for (size_t n = 0; n < result_counts.size(); ++n) {
+        f.counts[n] = integer(*result, result_counts[n]);
+        if (f.counts[n] < 0)
             fail(Reason::invalid_stored_data);
     }
     if (metadata && v.result.format_ref == terminal_partition::result_format) {
@@ -640,12 +771,17 @@ std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, boo
         v.after = state(after);
         metadata = false;
     }
-    auto audit_ =
-        one("subathon_app_audit", app_audit_columns, operation_where(), operation_values(k), true);
-    operation_key(*audit_, k);
-    v.audit = {optional_string(*audit_, 2, limits_.reference_bytes),
-               optional_string(*audit_, 3, limits_.reference_bytes),
-               optional_string(*audit_, 4, limits_.value_bytes), envelope(*audit_, 5)};
+    auto audit_p = projection();
+    const auto audit_key = operation_key_entries(audit_p);
+    const auto actor_ref = audit_p.ref("actor_ref");
+    const auto decision_ref = audit_p.ref("decision_ref");
+    const auto reason = audit_p.value("reason");
+    const auto audit_envelope = envelope_entries(audit_p);
+    GUARDED_SQL_EXPECT_COLUMNS(audit_p, 0, app_audit_columns);
+    auto audit_ = one("subathon_app_audit", audit_p, operation_where(), operation_values(k), true);
+    operation_key(*audit_, audit_key, k);
+    v.audit = {optional_string(*audit_, actor_ref), optional_string(*audit_, decision_ref),
+               optional_string(*audit_, reason), envelope(*audit_, audit_envelope)};
     // A narrow source projection validates all state target identities without
     // materializing unrelated historical balance amounts.
     if (metadata) {
@@ -704,11 +840,15 @@ terminal_partition::Mask Access::partition(const Fixed &f) {
         fail(Reason::result_limit);
     auto values = operation_values(record.intent.operation);
     values.append(qint64(mask.terminals + 1));
-    const auto rows = execute(
-        {"SELECT " + projection({"plan_ref", "plan_revision", "request_ordinal", "disposition"}) +
-             " FROM main.subathon_review_terminal_requests WHERE " + operation_where() +
-             " ORDER BY request_ordinal LIMIT ?",
-         std::move(values)});
+    auto terminal_p = projection();
+    const auto terminal_plan = terminal_p.ref("plan_ref");
+    const auto terminal_revision = terminal_p.id("plan_revision");
+    const auto terminal_ordinal = terminal_p.scalar("request_ordinal");
+    const auto terminal_disposition = terminal_p.scalar("disposition");
+    const auto rows =
+        execute(terminal_p.select("FROM main.subathon_review_terminal_requests WHERE " +
+                                      operation_where() + " ORDER BY request_ordinal LIMIT ?",
+                                  std::move(values)));
     if (size_t(rows.size()) != mask.terminals)
         fail(Reason::invalid_stored_data);
     qsizetype row_index = 0;
@@ -721,32 +861,35 @@ terminal_partition::Mask Access::partition(const Fixed &f) {
             continue;
         const auto &row = rows[row_index++];
         shape(row, 4);
-        if (string(row, 0, limits_.reference_bytes, true) != record.intent.plan.plan_ref ||
-            id(row, 1, true) != record.intent.plan.revision || integer(row, 2) != index + 1 ||
-            integer(row, 3) != tag)
+        if (string(row, terminal_plan, true) != record.intent.plan.plan_ref ||
+            id(row, terminal_revision, true) != record.intent.plan.revision ||
+            integer(row, terminal_ordinal) != index + 1 ||
+            integer(row, terminal_disposition) != tag)
             fail(Reason::invalid_stored_data);
     }
     return mask;
 }
 
 template <class F>
-qint64 Access::ordinal_rows(const QString &table, const QStringList &columns,
-                            const ApplicationOperationKey &k, F fn, bool sparse) {
+qint64 Access::ordinal_rows(const QString &table, const guarded_sql::Projection &p,
+                            const OperationKeyEntries &key, guarded_sql::Scalar ordinal_entry,
+                            const QString &ordinal_column, const ApplicationOperationKey &k, F fn,
+                            bool sparse) {
     qint64 previous = 0;
     qint64 count = 0;
     for (;;) {
         auto values = operation_values(k);
         values.append(previous);
-        auto rows = execute({"SELECT " + projection(columns) + " FROM main." + table + " WHERE " +
-                                 operation_where() + " AND " + columns[2] + ">? ORDER BY " +
-                                 columns[2] + " LIMIT 65",
-                             std::move(values)});
+        auto rows =
+            execute(p.select("FROM main." + table + " WHERE " + operation_where() + " AND " +
+                                 ordinal_column + ">? ORDER BY " + ordinal_column + " LIMIT 65",
+                             std::move(values)));
         const auto n = std::min<qsizetype>(64, rows.size());
         for (qsizetype x = 0; x < n; ++x) {
             const auto &r = rows[x];
-            shape(r, columns.size());
-            operation_key(r, k);
-            const auto ordinal = integer(r, 2);
+            shape(r, p.size());
+            operation_key(r, key, k);
+            const auto ordinal = integer(r, ordinal_entry);
             if (ordinal <= previous || (!sparse && ordinal - previous != 1))
                 fail(Reason::invalid_stored_data);
             previous = ordinal;
@@ -759,23 +902,26 @@ qint64 Access::ordinal_rows(const QString &table, const QStringList &columns,
     return count;
 }
 
-ApplicationEffect Access::effect(const SqlRow &r, const ApplicationPlanKey &p) {
-    if (string(r, 3, limits_.reference_bytes, true) != p.plan_ref || id(r, 4, true) != p.revision)
+ApplicationEffect Access::effect(const SqlRow &r, const EffectEntries &x,
+                                 const ApplicationPlanKey &p) {
+    if (string(r, x.plan_ref, true) != p.plan_ref || id(r, x.plan_revision, true) != p.revision)
         fail(Reason::invalid_stored_data);
+    const auto &d = *x.detail;
     ApplicationEffect e;
-    e.request_ordinal = integer(r, 2);
-    e.arithmetic_role = static_cast<AR>(enumeration(r, 5, 2));
-    e.unit = static_cast<RequestedUnit>(enumeration(r, 6, 2));
-    e.exact_requested_units = exact(r, 7, 8);
-    e.requested_units = integer(r, 9);
-    e.rounding_residual = exact(r, 10, 11);
-    if (!null(r, 12))
-        e.maximum_main_ms = integer(r, 12);
-    if (!null(r, 13))
-        e.deficit_policy = static_cast<RefundDeficitPolicy>(enumeration(r, 13, 2));
-    if (!null(r, 14))
-        e.deficit_disposition = static_cast<TimeReversalDisposition>(enumeration(r, 14, 2));
-    e.application_explanation = string(r, 15, limits_.value_bytes);
+    e.request_ordinal = integer(r, x.request_ordinal);
+    e.arithmetic_role = static_cast<AR>(enumeration(r, x.arithmetic_role, 2));
+    e.unit = static_cast<RequestedUnit>(enumeration(r, x.unit, 2));
+    e.exact_requested_units = exact(r, d.exact_numerator, d.exact_denominator);
+    e.requested_units = integer(r, d.requested_units);
+    e.rounding_residual = exact(r, d.residual_numerator, d.residual_denominator);
+    if (!null(r, d.maximum_main_ms))
+        e.maximum_main_ms = integer(r, d.maximum_main_ms);
+    if (!null(r, d.deficit_policy))
+        e.deficit_policy = static_cast<RefundDeficitPolicy>(enumeration(r, d.deficit_policy, 2));
+    if (!null(r, d.deficit_disposition))
+        e.deficit_disposition =
+            static_cast<TimeReversalDisposition>(enumeration(r, d.deficit_disposition, 2));
+    e.application_explanation = string(r, d.application_explanation);
     return e;
 }
 
@@ -785,14 +931,23 @@ std::vector<ApplicationComponent> Access::components(const ApplicationOperationK
                                                      bool full, bool complete_state) {
     auto values = operation_values(k);
     values.append(qint64(e.request_ordinal));
-    auto cols = app_components_columns;
-    if (!full)
-        cols = {"operation_scope", "operation_ref", "request_ordinal",
-                "component_kind",  "before_token",  "target_ref"};
-    auto rows =
-        execute({"SELECT " + projection(cols) + " FROM main.subathon_app_components WHERE " +
-                     operation_where() + " AND request_ordinal=? ORDER BY component_kind LIMIT 4",
-                 std::move(values)});
+    auto cp = projection();
+    const auto c_key = operation_key_entries(cp);
+    const auto c_ordinal = cp.scalar("request_ordinal");
+    const auto c_kind = cp.scalar("component_kind");
+    std::optional<guarded_sql::Scalar> c_units;
+    if (full)
+        c_units = cp.scalar("units");
+    const auto c_before = cp.ref("before_token");
+    const auto c_target = cp.ref("target_ref");
+    GUARDED_SQL_EXPECT_COLUMNS(cp, 0,
+                               full ? app_components_columns
+                                    : QStringList{"operation_scope", "operation_ref",
+                                                  "request_ordinal", "component_kind",
+                                                  "before_token", "target_ref"});
+    auto rows = execute(cp.select("FROM main.subathon_app_components WHERE " + operation_where() +
+                                      " AND request_ordinal=? ORDER BY component_kind LIMIT 4",
+                                  std::move(values)));
     const std::vector<int> expected =
         e.arithmetic_role == AR::direct
             ? std::vector<int>{e.unit == RequestedUnit::micro_points ? 2 : 3}
@@ -803,13 +958,14 @@ std::vector<ApplicationComponent> Access::components(const ApplicationOperationK
     std::vector<ApplicationComponent> out;
     for (qsizetype n = 0; n < rows.size(); ++n) {
         const auto &r = rows[n];
-        shape(r, cols.size());
-        operation_key(r, k);
-        if (integer(r, 2) != e.request_ordinal || enumeration(r, 3, 5) != expected[size_t(n)] ||
-            string(r, full ? 5 : 4, limits_.reference_bytes, true) != before.token)
+        shape(r, cp.size());
+        operation_key(r, c_key, k);
+        if (integer(r, c_ordinal) != e.request_ordinal ||
+            enumeration(r, c_kind, 5) != expected[size_t(n)] ||
+            string(r, c_before, true) != before.token)
             fail(Reason::invalid_stored_data);
-        ApplicationComponent c{static_cast<CK>(expected[size_t(n)]), full ? integer(r, 4) : 0,
-                               optional_string(r, full ? 6 : 5, limits_.reference_bytes)};
+        ApplicationComponent c{static_cast<CK>(expected[size_t(n)]),
+                               c_units ? integer(r, *c_units) : 0, optional_string(r, c_target)};
         if ((int(c.kind) == 2 || int(c.kind) == 3) != bool(c.target_ref) ||
             (c.target_ref && c.target_ref->empty()))
             fail(Reason::invalid_stored_data);
@@ -819,15 +975,14 @@ std::vector<ApplicationComponent> Access::components(const ApplicationOperationK
                 }))
                 fail(Reason::invalid_stored_data);
         } else if (c.target_ref) {
+            auto bp = projection();
+            const auto b = balance_entries(bp, !(selected() && !full));
             auto target =
-                one("subathon_app_balances",
-                    selected() && !full ? QStringList{"token", "balance_kind", "target_ref"}
-                                        : app_balances_columns,
-                    "token=? AND balance_kind=? AND target_ref=?",
+                one("subathon_app_balances", bp, "token=? AND balance_kind=? AND target_ref=?",
                     {bytes(before.token), int(c.kind), bytes(*c.target_ref)}, true);
-            if (string(*target, 0, limits_.reference_bytes, true) != before.token ||
-                enumeration(*target, 1, 3) != int(c.kind) ||
-                string(*target, 2, limits_.reference_bytes, true) != *c.target_ref)
+            if (string(*target, b.token, true) != before.token ||
+                enumeration(*target, b.kind, 3) != int(c.kind) ||
+                string(*target, b.target_ref, true) != *c.target_ref)
                 fail(Reason::invalid_stored_data);
         }
         out.push_back(std::move(c));
@@ -863,32 +1018,33 @@ void Access::children(Fixed &f, std::optional<qint64> selected) {
          f.counts[3] > limits_.transitions_per_bundle || f.counts[4] > limits_.links_per_bundle))
         fail(Reason::result_limit);
     qint64 component_count = 0;
-    const QStringList meta_effects{
-        "operation_scope", "operation_ref", "request_ordinal", "plan_ref", "plan_revision",
-        "arithmetic_role", "unit"};
+    auto ep = projection();
+    const auto ee = effect_entries(ep, full);
     auto count = ordinal_rows(
-        "subathon_app_effects", full ? app_effects_columns : meta_effects, k,
+        "subathon_app_effects", ep, ee.key, ee.request_ordinal, "request_ordinal", k,
         [&](const SqlRow &r) {
-            const auto pos = integer(r, 2);
-            if (string(r, 3, limits_.reference_bytes, true) != v.intent.plan.plan_ref ||
-                id(r, 4, true) != v.intent.plan.revision || pos < 1 || size_t(pos) > reqs.size() ||
-                (mask.terminals && !mask.has_effect(size_t(pos))))
+            const auto pos = integer(r, ee.request_ordinal);
+            if (string(r, ee.plan_ref, true) != v.intent.plan.plan_ref ||
+                id(r, ee.plan_revision, true) != v.intent.plan.revision || pos < 1 ||
+                size_t(pos) > reqs.size() || (mask.terminals && !mask.has_effect(size_t(pos))))
                 fail(Reason::invalid_stored_data);
             ApplicationEffect e;
             e.request_ordinal = pos;
-            e.arithmetic_role = static_cast<AR>(enumeration(r, 5, 2));
-            e.unit = static_cast<RequestedUnit>(enumeration(r, 6, 2));
+            e.arithmetic_role = static_cast<AR>(enumeration(r, ee.arithmetic_role, 2));
+            e.unit = static_cast<RequestedUnit>(enumeration(r, ee.unit, 2));
             if ((e.arithmetic_role == AR::direct) == (e.unit == RequestedUnit::milliseconds))
                 fail(Reason::invalid_stored_data);
             const bool take = full || *selected == pos;
             if (full) {
-                e = effect(r, v.intent.plan);
+                e = effect(r, ee, v.intent.plan);
             } else if (take) {
                 auto b = operation_values(k);
                 b.append(pos);
-                auto row = one("subathon_app_effects", app_effects_columns,
+                auto one_p = projection();
+                const auto one_e = effect_entries(one_p, true);
+                auto row = one("subathon_app_effects", one_p,
                                operation_where() + " AND request_ordinal=?", std::move(b), true);
-                e = effect(*row, v.intent.plan);
+                e = effect(*row, one_e, v.intent.plan);
             }
             e.components = components(k, e, v.advanced_before, take, full);
             if (e.components.size() >
@@ -910,31 +1066,39 @@ void Access::children(Fixed &f, std::optional<qint64> selected) {
     if (count != f.counts[0] || size_t(count) + mask.terminals != reqs.size() ||
         component_count != f.counts[1])
         fail(Reason::invalid_stored_data);
-    const QStringList meta_jobs{"operation_scope", "operation_ref",          "ordinal",
-                                "job_ref",         "source_request_ordinal", "group_ref",
-                                "group_ordinal"};
-    const auto jobs = ordinal_rows(
-        "subathon_app_jobs", full ? app_jobs_columns : meta_jobs, k, [&](const SqlRow &r) {
+    auto jp = projection();
+    const auto j_key = operation_key_entries(jp);
+    const auto j_ordinal = jp.scalar("ordinal");
+    const auto j_ref = jp.ref("job_ref");
+    const auto j_source = jp.scalar("source_request_ordinal");
+    const auto j_group = jp.ref("group_ref");
+    const auto j_group_ordinal = jp.scalar("group_ordinal");
+    std::optional<EnvelopeEntries> j_envelope;
+    if (full)
+        j_envelope = envelope_entries(jp);
+    GUARDED_SQL_EXPECT_COLUMNS(jp, 0, full ? app_jobs_columns : app_jobs_columns.mid(0, 7));
+    const auto jobs =
+        ordinal_rows("subathon_app_jobs", jp, j_key, j_ordinal, "ordinal", k, [&](const SqlRow &r) {
             ApplicationJobIntent j;
-            j.job_ref = string(r, 3, limits_.reference_bytes, true);
-            if (!null(r, 4)) {
-                auto n = integer(r, 4);
+            j.job_ref = string(r, j_ref, true);
+            if (!null(r, j_source)) {
+                auto n = integer(r, j_source);
                 if (n < 1 || (mask.terminals ? !mask.has_effect(size_t(n)) : n > count))
                     fail(Reason::invalid_stored_data);
                 j.source_request_ordinal = n;
             }
-            if (null(r, 5) != null(r, 6))
+            if (null(r, j_group) != null(r, j_group_ordinal))
                 fail(Reason::invalid_stored_data);
-            if (!null(r, 5)) {
-                j.group_ref = string(r, 5, limits_.reference_bytes, true);
-                j.group_ordinal = integer(r, 6);
+            if (!null(r, j_group)) {
+                j.group_ref = string(r, j_group, true);
+                j.group_ordinal = integer(r, j_group_ordinal);
                 if (*j.group_ordinal < 1)
                     fail(Reason::invalid_stored_data);
                 // Group order is checked by SQL ordinal count/min/max below, not an
                 // unbounded materialization vector or a delivery policy.
             }
             if (full) {
-                j.envelope = envelope(r, 7);
+                j.envelope = envelope(r, *j_envelope);
                 v.jobs.push_back(std::move(j));
             }
         });
@@ -952,9 +1116,14 @@ void Access::children(Fixed &f, std::optional<qint64> selected) {
     if (grouped.size() != 1 || grouped.front().size() != 2 ||
         grouped.front()[0].toLongLong() != jobs || grouped.front()[1].toLongLong() != 0)
         fail(Reason::invalid_stored_data);
-    auto transitions =
-        ordinal_rows("subathon_app_transitions", app_transitions_columns, k, [&](const SqlRow &r) {
-            auto t = static_cast<TimerTransition>(enumeration(r, 3, 5));
+    auto tp = projection();
+    const auto t_key = operation_key_entries(tp);
+    const auto t_ordinal = tp.scalar("ordinal");
+    const auto t_transition = tp.scalar("transition");
+    GUARDED_SQL_EXPECT_COLUMNS(tp, 0, app_transitions_columns);
+    auto transitions = ordinal_rows(
+        "subathon_app_transitions", tp, t_key, t_ordinal, "ordinal", k, [&](const SqlRow &r) {
+            auto t = static_cast<TimerTransition>(enumeration(r, t_transition, 5));
             if (full)
                 v.transitions.push_back(t);
         });
@@ -980,23 +1149,22 @@ QString Access::basis_where() {
            "original_component_kind=?";
 }
 
-ApplicationReversalOccurrence Access::occurrence(const SqlRow &r,
+ApplicationReversalOccurrence Access::occurrence(const SqlRow &r, const ReversalEntries &e,
                                                  const ApplicationOperationKey &k) {
-    operation_key(r, k);
+    operation_key(r, e.key, k);
     ApplicationReversalOccurrence o;
-    o.request_ordinal = integer(r, 2);
-    o.original = {
-        {string(r, 3, limits_.reference_bytes, true), string(r, 4, limits_.reference_bytes, true)},
-        integer(r, 5),
-        static_cast<CK>(enumeration(r, 6, 3))};
-    o.basis_position = integer(r, 7);
-    o.cumulative_fraction = exact(r, 8, 9);
-    o.exact_entitlement = exact(r, 10, 11);
-    o.rounding_residual = exact(r, 12, 13);
-    o.previous_cumulative = integer(r, 14);
-    o.cumulative = integer(r, 15);
-    o.requested_increment = integer(r, 16);
-    o.full_refund = enumeration(r, 17, 1) != 0;
+    o.request_ordinal = integer(r, e.request_ordinal);
+    o.original = {{string(r, e.original_scope, true), string(r, e.original_operation, true)},
+                  integer(r, e.original_request_ordinal),
+                  static_cast<CK>(enumeration(r, e.original_component_kind, 3))};
+    o.basis_position = integer(r, e.basis_position);
+    o.cumulative_fraction = exact(r, e.fraction_numerator, e.fraction_denominator);
+    o.exact_entitlement = exact(r, e.entitlement_numerator, e.entitlement_denominator);
+    o.rounding_residual = exact(r, e.residual_numerator, e.residual_denominator);
+    o.previous_cumulative = integer(r, e.previous_cumulative);
+    o.cumulative = integer(r, e.cumulative);
+    o.requested_increment = integer(r, e.requested_increment);
+    o.full_refund = enumeration(r, e.full_refund, 1) != 0;
     if (o.request_ordinal < 1 || o.original.request_ordinal < 1 ||
         o.original.component_kind == CK::debt_delta || o.basis_position < 1)
         fail(Reason::invalid_stored_data);
@@ -1015,28 +1183,34 @@ void Access::reversal_algebra(const ApplicationReversalOccurrence &o, std::int64
 
 ApplicationReversalProgress Access::selected_progress(const ApplicationOriginalComponent &o,
                                                       std::int64_t actual) {
-    auto head = one("subathon_app_reversal_heads", app_reversal_heads_columns, basis_where(),
-                    basis_values(o), true);
-    if (string(*head, 0, limits_.reference_bytes, true) != o.operation.operation_scope ||
-        string(*head, 1, limits_.reference_bytes, true) != o.operation.operation_ref ||
-        integer(*head, 2) != o.request_ordinal ||
-        enumeration(*head, 3, 3) != int(o.component_kind) || integer(*head, 4) < 1 ||
-        integer(*head, 5) < 0 || integer(*head, 5) > actual)
+    auto hp = projection();
+    const auto h = reversal_head_entries(hp);
+    auto head = one("subathon_app_reversal_heads", hp, basis_where(), basis_values(o), true);
+    if (string(*head, h.original_scope, true) != o.operation.operation_scope ||
+        string(*head, h.original_operation, true) != o.operation.operation_ref ||
+        integer(*head, h.original_request_ordinal) != o.request_ordinal ||
+        enumeration(*head, h.original_component_kind, 3) != int(o.component_kind) ||
+        integer(*head, h.basis_position) < 1 || integer(*head, h.cumulative) < 0 ||
+        integer(*head, h.cumulative) > actual)
         fail(Reason::invalid_stored_data);
-    ApplicationOperationKey key_{string(*head, 6, limits_.reference_bytes, true),
-                                 string(*head, 7, limits_.reference_bytes, true)};
+    ApplicationOperationKey key_{string(*head, h.last_scope, true),
+                                 string(*head, h.last_operation, true)};
     auto bindings = operation_values(key_);
-    bindings.append(integer(*head, 8));
+    bindings.append(integer(*head, h.last_request_ordinal));
     bindings.append(basis_values(o));
+    auto rp = projection();
+    const auto re = reversal_entries(rp);
     auto row =
-        one("subathon_app_reversals", app_reversals_columns,
+        one("subathon_app_reversals", rp,
             operation_where() + " AND request_ordinal=? AND " + basis_where(), bindings, true);
-    auto terminal = occurrence(*row, key_);
-    if (terminal.basis_position != integer(*head, 4) || terminal.cumulative != integer(*head, 5))
+    auto terminal = occurrence(*row, re, key_);
+    if (terminal.basis_position != integer(*head, h.basis_position) ||
+        terminal.cumulative != integer(*head, h.cumulative))
         fail(Reason::invalid_stored_data);
     reversal_algebra(terminal, actual);
     return {terminal.basis_position, terminal.cumulative, terminal.cumulative_fraction,
-            terminal.full_refund, ApplicationReversalOccurrenceKey{key_, integer(*head, 8), o}};
+            terminal.full_refund,
+            ApplicationReversalOccurrenceKey{key_, integer(*head, h.last_request_ordinal), o}};
 }
 
 void Access::selected_reversal_parent(const ApplicationReversalOccurrence &o, std::int64_t actual,
@@ -1053,11 +1227,12 @@ void Access::selected_reversal_parent(const ApplicationReversalOccurrence &o, st
     }
     auto bindings = basis_values(o.original);
     bindings.append(qint64(o.basis_position - 1));
-    auto row = one("subathon_app_reversals", app_reversals_columns,
-                   basis_where() + " AND basis_position=?", bindings, true);
-    ApplicationOperationKey key_{string(*row, 0, limits_.reference_bytes, true),
-                                 string(*row, 1, limits_.reference_bytes, true)};
-    auto previous = occurrence(*row, key_);
+    auto rp = projection();
+    const auto re = reversal_entries(rp);
+    auto row =
+        one("subathon_app_reversals", rp, basis_where() + " AND basis_position=?", bindings, true);
+    ApplicationOperationKey key_{string(*row, re.key.scope, true), string(*row, re.key.ref, true)};
+    auto previous = occurrence(*row, re, key_);
     if (previous.basis_position != o.basis_position - 1 ||
         previous.cumulative != o.previous_cumulative)
         fail(Reason::invalid_stored_data);
@@ -1068,37 +1243,40 @@ ApplicationReversalProgress Access::progress(const ApplicationOriginalComponent 
                                              std::int64_t actual) {
     if (selected())
         return selected_progress(o, actual);
-    auto h = one("subathon_app_reversal_heads", app_reversal_heads_columns, basis_where(),
-                 basis_values(o));
+    auto hp = projection();
+    const auto he = reversal_head_entries(hp);
+    auto h = one("subathon_app_reversal_heads", hp, basis_where(), basis_values(o));
     qint64 position = 0, cumulative = 0;
     std::optional<ApplicationReversalOccurrenceKey> last;
-    const QStringList cols{"operation_scope",         "operation_ref",
-                           "request_ordinal",         "original_scope",
-                           "original_operation",      "original_request_ordinal",
-                           "original_component_kind", "basis_position",
-                           "previous_cumulative",     "cumulative"};
+    auto lp = projection();
+    const auto l_key = operation_key_entries(lp);
+    const auto l_ordinal = lp.scalar("request_ordinal");
+    const auto l_scope = lp.ref("original_scope");
+    const auto l_operation = lp.ref("original_operation");
+    const auto l_original_ordinal = lp.scalar("original_request_ordinal");
+    const auto l_kind = lp.scalar("original_component_kind");
+    const auto l_position = lp.scalar("basis_position");
+    const auto l_previous = lp.scalar("previous_cumulative");
+    const auto l_cumulative = lp.scalar("cumulative");
     for (;;) {
         auto b = basis_values(o);
         b.append(position);
-        auto rows =
-            execute({"SELECT " + projection(cols) + " FROM main.subathon_app_reversals WHERE " +
-                         basis_where() + " AND basis_position>? ORDER BY basis_position LIMIT 65",
-                     std::move(b)});
+        auto rows = execute(lp.select("FROM main.subathon_app_reversals WHERE " + basis_where() +
+                                          " AND basis_position>? ORDER BY basis_position LIMIT 65",
+                                      std::move(b)));
         for (qsizetype n = 0; n < std::min<qsizetype>(64, rows.size()); ++n) {
             const auto &r = rows[n];
-            shape(r, cols.size());
-            ApplicationOperationKey key_{string(r, 0, limits_.reference_bytes, true),
-                                         string(r, 1, limits_.reference_bytes, true)};
-            const auto ordinal = integer(r, 2);
-            if (ordinal < 1 ||
-                string(r, 3, limits_.reference_bytes, true) != o.operation.operation_scope ||
-                string(r, 4, limits_.reference_bytes, true) != o.operation.operation_ref ||
-                integer(r, 5) != o.request_ordinal ||
-                enumeration(r, 6, 3) != int(o.component_kind) ||
-                position == std::numeric_limits<qint64>::max() || integer(r, 7) != position + 1 ||
-                integer(r, 8) != cumulative)
+            shape(r, lp.size());
+            ApplicationOperationKey key_{string(r, l_key.scope, true), string(r, l_key.ref, true)};
+            const auto ordinal = integer(r, l_ordinal);
+            if (ordinal < 1 || string(r, l_scope, true) != o.operation.operation_scope ||
+                string(r, l_operation, true) != o.operation.operation_ref ||
+                integer(r, l_original_ordinal) != o.request_ordinal ||
+                enumeration(r, l_kind, 3) != int(o.component_kind) ||
+                position == std::numeric_limits<qint64>::max() ||
+                integer(r, l_position) != position + 1 || integer(r, l_previous) != cumulative)
                 fail(Reason::invalid_stored_data);
-            const auto next = integer(r, 9);
+            const auto next = integer(r, l_cumulative);
             if (next < cumulative || next > actual)
                 fail(Reason::invalid_stored_data);
             ++position;
@@ -1119,22 +1297,24 @@ ApplicationReversalProgress Access::progress(const ApplicationOriginalComponent 
             fail(Reason::invalid_stored_data);
         return {};
     }
-    if (position == 0 ||
-        string(*h, 0, limits_.reference_bytes, true) != o.operation.operation_scope ||
-        string(*h, 1, limits_.reference_bytes, true) != o.operation.operation_ref ||
-        integer(*h, 2) != o.request_ordinal || enumeration(*h, 3, 3) != int(o.component_kind) ||
-        integer(*h, 4) != position || integer(*h, 5) != cumulative ||
-        string(*h, 6, limits_.reference_bytes, true) != last->operation.operation_scope ||
-        string(*h, 7, limits_.reference_bytes, true) != last->operation.operation_ref ||
-        integer(*h, 8) != last->request_ordinal)
+    if (position == 0 || string(*h, he.original_scope, true) != o.operation.operation_scope ||
+        string(*h, he.original_operation, true) != o.operation.operation_ref ||
+        integer(*h, he.original_request_ordinal) != o.request_ordinal ||
+        enumeration(*h, he.original_component_kind, 3) != int(o.component_kind) ||
+        integer(*h, he.basis_position) != position || integer(*h, he.cumulative) != cumulative ||
+        string(*h, he.last_scope, true) != last->operation.operation_scope ||
+        string(*h, he.last_operation, true) != last->operation.operation_ref ||
+        integer(*h, he.last_request_ordinal) != last->request_ordinal)
         fail(Reason::invalid_stored_data);
     auto b = operation_values(last->operation);
     b.append(qint64(last->request_ordinal));
     b.append(basis_values(o));
+    auto rp = projection();
+    const auto re = reversal_entries(rp);
     auto terminal =
-        one("subathon_app_reversals", app_reversals_columns,
+        one("subathon_app_reversals", rp,
             operation_where() + " AND request_ordinal=? AND " + basis_where(), std::move(b), true);
-    auto selected = occurrence(*terminal, last->operation);
+    auto selected = occurrence(*terminal, re, last->operation);
     if (selected.basis_position != position || selected.cumulative != cumulative)
         fail(Reason::invalid_stored_data);
     reversal_algebra(selected, actual);
@@ -1188,13 +1368,14 @@ Access::basis_from(const Fixed &f, const ApplicationOriginalComponent &o, bool a
     out.application_before_token = f.record.advanced_before.token;
     out.application_configuration_ref = f.record.advanced_before.configuration_ref;
     if (selected->target_ref) {
-        auto row = one("subathon_app_balances", app_balances_columns,
-                       "token=? AND balance_kind=? AND target_ref=?",
+        auto bp = projection();
+        const auto be = balance_entries(bp, true);
+        auto row = one("subathon_app_balances", bp, "token=? AND balance_kind=? AND target_ref=?",
                        {bytes(out.application_before_token), int(selected->kind),
                         bytes(*selected->target_ref)},
                        true);
         out.target = ApplicationBalance{static_cast<ApplicationBalanceKind>(int(selected->kind)),
-                                        *selected->target_ref, integer(*row, 3)};
+                                        *selected->target_ref, integer(*row, *be.units)};
     }
     // Validate the selected effect against its actual target; unrelated source
     // balances and sibling amounts are intentionally outside this projection.
@@ -1209,11 +1390,13 @@ Access::basis_from(const Fixed &f, const ApplicationOriginalComponent &o, bool a
         fail(Reason::invalid_stored_data);
     }
     if (f.record.intent.contribution_id) {
+        auto cp = projection();
+        cp.id("contribution_id");
+        const auto original_receipt = cp.id("original_receipt_id");
         auto rows =
-            one("subathon_contributions", {"contribution_id", "original_receipt_id"},
-                "contribution_id=?",
+            one("subathon_contributions", cp, "contribution_id=?",
                 {encode_plan_revision_uint64(f.record.intent.contribution_id->value)}, true);
-        out.contribution_original_receipt_id = ReceiptId{id(*rows, 1, true)};
+        out.contribution_original_receipt_id = ReceiptId{id(*rows, original_receipt, true)};
     }
     const bool credit = selected->units >= 0 &&
                         ((o.component_kind == CK::main_delta &&
@@ -1258,16 +1441,20 @@ std::optional<bundle_detail::GroupedTimeEffect>
 Access::grouped_time(const ApplicationOperationKey &k) {
     if (!financial_sql::selected(session_))
         return {};
-    auto row = one("subathon_financial_refunds", {"time_ordinal", "restored"}, operation_where(),
-                   operation_values(k));
-    if (!row || null(*row, 0))
+    auto p = projection();
+    const auto time_ordinal = p.scalar("time_ordinal");
+    const auto restored = p.scalar("restored");
+    auto row = one("subathon_financial_refunds", p, operation_where(), operation_values(k));
+    if (!row || null(*row, time_ordinal))
         return {};
-    return bundle_detail::GroupedTimeEffect{integer(*row, 0), integer(*row, 1)};
+    return bundle_detail::GroupedTimeEffect{integer(*row, time_ordinal), integer(*row, restored)};
 }
 
 bool Access::financial_basis(const ApplicationOriginalComponent &original) {
+    auto p = projection();
+    p.scalar("kind");
     return bool(
-        one("subathon_financial_bases", {"kind"},
+        one("subathon_financial_bases", p,
             "original_scope=? AND original_operation=? AND original_ordinal=? AND kind=?",
             {bytes(original.operation.operation_scope), bytes(original.operation.operation_ref),
              qint64(original.request_ordinal), int(original.component_kind)}));
@@ -1303,21 +1490,22 @@ void Access::complete_record(Fixed &f, const Fixed *checked_original) {
     const auto &k = v.intent.operation;
     // Materialize current-operation links in the declared composite key order;
     // vector count is bounded independently from each basis's lifetime history.
-    auto rows = execute({"SELECT " + projection(app_reversals_columns) +
-                             " FROM main.subathon_app_reversals WHERE " + operation_where() +
-                             " ORDER BY "
-                             "request_ordinal,original_scope,original_operation,original_"
-                             "request_ordinal,original_component_kind LIMIT ?",
-                         [&] {
-                             auto x = operation_values(k);
-                             x.append(qint64(limits_.links_per_bundle + 1));
-                             return x;
-                         }()});
+    auto rp = projection();
+    const auto re = reversal_entries(rp);
+    auto rows = execute(rp.select("FROM main.subathon_app_reversals WHERE " + operation_where() +
+                                      " ORDER BY "
+                                      "request_ordinal,original_scope,original_operation,original_"
+                                      "request_ordinal,original_component_kind LIMIT ?",
+                                  [&] {
+                                      auto x = operation_values(k);
+                                      x.append(qint64(limits_.links_per_bundle + 1));
+                                      return x;
+                                  }()));
     if (rows.size() > limits_.links_per_bundle)
         fail(Reason::result_limit);
     for (const auto &r : rows) {
-        shape(r, app_reversals_columns.size());
-        auto o = occurrence(r, k);
+        shape(r, rp.size());
+        auto o = occurrence(r, re, k);
         const bool same_original =
             checked_original &&
             checked_original->record.intent.kind == ApplicationOperationKind::original &&
@@ -1366,31 +1554,34 @@ std::optional<ApplicationOriginalClaimMatch>
 Access::original_claim(const ApplicationOriginalClaimSelector &selector) {
     const auto subject_id =
         selector.contribution_id ? selector.contribution_id->value : selector.receipt_id.value;
-    const auto claim =
-        one("subathon_app_claims", app_claims_columns, "subject_kind=? AND subject_id=?",
-            {int(selector.subject_kind), encode_plan_revision_uint64(subject_id)});
+    auto cp = projection();
+    const auto claim_kind = cp.scalar("subject_kind");
+    const auto claim_subject = cp.id("subject_id");
+    const auto claim_key = operation_key_entries(cp);
+    const auto claim = one("subathon_app_claims", cp, "subject_kind=? AND subject_id=?",
+                           {int(selector.subject_kind), encode_plan_revision_uint64(subject_id)});
     ApplicationOperationKey key;
     auto kind = SqliteOriginalClaimKind::subject;
     if (claim) {
-        if (enumeration(*claim, 0, 1) != int(selector.subject_kind) ||
-            id(*claim, 1, selector.subject_kind == ApplicationSubjectKind::receipt) != subject_id)
+        if (enumeration(*claim, claim_kind, 1) != int(selector.subject_kind) ||
+            id(*claim, claim_subject, selector.subject_kind == ApplicationSubjectKind::receipt) !=
+                subject_id)
             fail(Reason::invalid_stored_data);
-        key = {string(*claim, 2, limits_.reference_bytes, true),
-               string(*claim, 3, limits_.reference_bytes, true)};
+        key = {string(*claim, claim_key.scope, true), string(*claim, claim_key.ref, true)};
     } else {
-        const auto source =
-            one("subathon_app_operations",
-                {"operation_scope", "operation_ref", "operation_kind", "receipt_id"},
-                "operation_kind=? AND receipt_id=?",
-                {int(ApplicationOperationKind::original),
-                 encode_plan_revision_uint64(selector.receipt_id.value)});
+        auto sp = projection();
+        const auto source_key = operation_key_entries(sp);
+        const auto source_kind = sp.scalar("operation_kind");
+        const auto source_receipt = sp.id("receipt_id");
+        const auto source = one("subathon_app_operations", sp, "operation_kind=? AND receipt_id=?",
+                                {int(ApplicationOperationKind::original),
+                                 encode_plan_revision_uint64(selector.receipt_id.value)});
         if (!source)
             return std::nullopt;
-        if (enumeration(*source, 2, 1) != int(ApplicationOperationKind::original) ||
-            id(*source, 3, true) != selector.receipt_id.value)
+        if (enumeration(*source, source_kind, 1) != int(ApplicationOperationKind::original) ||
+            id(*source, source_receipt, true) != selector.receipt_id.value)
             fail(Reason::invalid_stored_data);
-        key = {string(*source, 0, limits_.reference_bytes, true),
-               string(*source, 1, limits_.reference_bytes, true)};
+        key = {string(*source, source_key.scope, true), string(*source, source_key.ref, true)};
         kind = SqliteOriginalClaimKind::source;
     }
     // A selected corrupt/dangling subject must fail; it never falls through
@@ -1437,9 +1628,11 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
                                            std::optional<ClockFollow> *caller_follow) {
     const auto &i = b.intent;
     const auto typed_catalog = !financial && financial_sql::selected(session_);
-    if (typed_catalog && (one("subathon_financial_resolutions", {"operation_ref"},
-                              operation_where(), operation_values(i.operation)) ||
-                          one("subathon_financial_refunds", {"operation_ref"}, operation_where(),
+    auto presence = projection();
+    presence.ref("operation_ref");
+    if (typed_catalog && (one("subathon_financial_resolutions", presence, operation_where(),
+                              operation_values(i.operation)) ||
+                          one("subathon_financial_refunds", presence, operation_where(),
                               operation_values(i.operation))))
         return {SD::operation_conflict, {}};
     if (auto old = lookup(i.operation)) {
@@ -1447,32 +1640,32 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
             return {SD::already_present, std::move(old)};
         return {SD::operation_conflict, {}};
     }
-    const auto claim_result = [&](const SqlRow &row, SD outcome, qsizetype offset = 0) {
-        const ApplicationOperationKey k{string(row, offset, limits_.reference_bytes, true),
-                                        string(row, offset + 1, limits_.reference_bytes, true)};
+    auto key_p = projection();
+    const auto key_e = operation_key_entries(key_p);
+    const auto claim_result = [&](const SqlRow &row, SD outcome) {
+        const ApplicationOperationKey k{string(row, key_e.scope, true),
+                                        string(row, key_e.ref, true)};
         auto old = lookup(k);
         if (!old)
             fail(Reason::invalid_stored_data);
         return ApplicationBundleStageResult{outcome, std::move(old)};
     };
     if (i.kind == ApplicationOperationKind::original) {
-        auto claim = one("subathon_app_claims", {"operation_scope", "operation_ref"},
-                         "subject_kind=? AND subject_id=?",
+        auto claim = one("subathon_app_claims", key_p, "subject_kind=? AND subject_id=?",
                          {int(i.subject_kind),
                           encode_plan_revision_uint64(i.contribution_id ? i.contribution_id->value
                                                                         : i.receipt_id.value)});
         if (claim)
             return claim_result(*claim, SD::subject_claimed);
     }
-    auto receipt_claim = one("subathon_app_operations", {"operation_scope", "operation_ref"},
-                             "operation_kind=? AND receipt_id=?",
+    auto receipt_claim = one("subathon_app_operations", key_p, "operation_kind=? AND receipt_id=?",
                              {int(i.kind), encode_plan_revision_uint64(i.receipt_id.value)});
     if (receipt_claim)
         return claim_result(*receipt_claim, SD::source_claimed);
     if (i.reversal_ref) {
-        auto reversal = one("subathon_app_operations", {"operation_scope", "operation_ref"},
-                            "operation_scope=? AND reversal_ref=?",
-                            {bytes(i.operation.operation_scope), bytes(*i.reversal_ref)});
+        auto reversal =
+            one("subathon_app_operations", key_p, "operation_scope=? AND reversal_ref=?",
+                {bytes(i.operation.operation_scope), bytes(*i.reversal_ref)});
         if (reversal) {
             (void)claim_result(*reversal, SD::reversal_identity_conflict);
             return {SD::reversal_identity_conflict, {}};
@@ -1509,7 +1702,9 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
         fail(Reason::source_mismatch);
     for (const auto &token : {b.advanced_before.token, b.after.token})
         if (token != head->token || token == b.after.token) {
-            auto row = one("subathon_app_states", {"token"}, "token=?", {bytes(token)});
+            auto token_p = projection();
+            token_p.ref("token");
+            auto row = one("subathon_app_states", token_p, "token=?", {bytes(token)});
             if (row) {
                 (void)state(token);
                 return {SD::state_token_conflict, {}};
@@ -1583,8 +1778,9 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
             previous.position + 1, link.cumulative, link.cumulative_fraction, link.full_refund,
             ApplicationReversalOccurrenceKey{i.operation, link.request_ordinal, link.original}};
     }
-    // The governed checkpoint basis is selected and checked before any write.
-    auto follow = financial ? std::nullopt : clock_follow_basis(*this, *head, b);
+    // The governed checkpoint basis is selected and checked before any write. The financial
+    // acceptance follows too (#949 H2); it completes the follow through `caller_follow`.
+    auto follow = clock_follow_basis(*this, *head, b);
     // Every statement, binding and returned disposition is allocated before
     // writing; the outer guard still covers allocations inside the real writer.
     std::vector<SqlStatement> out;

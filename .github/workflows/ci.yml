@@ -111,6 +111,7 @@ jobs:
           -DSUBATHON_BUILD_SCHEDULE_846_F3=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_001_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1=ON
+          -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
@@ -240,6 +241,7 @@ jobs:
               "rule-chain": ({"acceptance", "core"}, 30),
               "rule-simulator": ({"acceptance", "server"}, 30),
               "chat-commands": ({"acceptance", "core"}, 30),
+              "acct-012": ({"acceptance", "server"}, None),
           }
           discovery = json.loads(subprocess.check_output(
               ["ctest", "--preset", "core-acceptance-debug", "--show-only=json-v1"], text=True))
@@ -320,6 +322,9 @@ jobs:
               raise SystemExit(f"Expected 21 rule simulator cases, got {found['rule-simulator']}")
           if found["chat-commands"] != 41:
               raise SystemExit(f"Expected 41 chat command cases, got {found['chat-commands']}")
+          # ACCT-012 (#1046) PR-I1: 20 settlement policy and 4 simulator budget cases.
+          if found["acct-012"] != 24:
+              raise SystemExit(f"Expected 24 ACCT-012 pure cases, got {found['acct-012']}")
           if found["milestone-target-edit"] != 6:
               raise SystemExit(f"Expected 6 milestone target edit cases, got {found['milestone-target-edit']}")
           print(json.dumps({"time-credit": credit, **found}, indent=2))
@@ -448,6 +453,7 @@ jobs:
           -DSUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE=ON
           -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_003_W2_W5=ON
+          -DSUBATHON_BUILD_STORAGE_025_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_033_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_026_STAGE1=ON
@@ -463,6 +469,9 @@ jobs:
           -DSUBATHON_BUILD_MILESTONE_006_SLICE3=ON
           -DSUBATHON_BUILD_RATE_CATALOG_ENROLLMENT_STAGE1=ON
           -DSUBATHON_BUILD_API_036_STAGE1=ON
+          -DSUBATHON_BUILD_TWITCH_001_STAGE1=ON
+          -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
+          -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
@@ -537,10 +546,10 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-financial-refunds$' --no-tests=error
       - name: Run live financial refund and timer resolution acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^live-financial-refunds$' --no-tests=error
-      - name: Run and verify reviewed STORAGE-003 W1–W4 and STORAGE-033 suites
+      - name: Run and verify reviewed STORAGE-003 W1–W4, head-writer and STORAGE-033 suites
         run: |
           ctest --preset sqlite-reference-capture-debug \
-            -R '^(storage-003-(catalog|w1-writer|w1-open-admission|w1-admission-supplement|w2-w4|w2-w4-probes)|storage-033-stage1)\.suite$' \
+            -R '^(storage-003-(catalog|w1-writer|w1-open-admission|w1-admission-supplement|w2-w4|w2-w4-probes|head-writers)|storage-033-stage1)\.suite$' \
             --no-tests=error --verbose --test-output-size-passed 1048576 \
             --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/storage-003-w1-results.xml"
           python3 - <<'PYTHON'
@@ -554,12 +563,13 @@ jobs:
               "storage-003-w1-admission-supplement.suite": "4",
               "storage-003-w2-w4.suite": "14",
               "storage-003-w2-w4-probes.suite": "10",
+              "storage-003-head-writers.suite": "35",
               "storage-033-stage1.suite": "53",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/storage-003-w1-results.xml").getroot()
           cases = root.findall("testcase")
           if len(cases) != len(expected) or {case.get("name") for case in cases} != expected.keys():
-              raise SystemExit("Expected all seven unfiltered STORAGE-003 W1–W4 and STORAGE-033 suites")
+              raise SystemExit("Expected all eight unfiltered STORAGE-003 W1–W4, head-writer and STORAGE-033 suites")
           for case in cases:
               name = case.get("name")
               if case.find("failure") is not None or case.find("skipped") is not None:
@@ -577,6 +587,12 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+      - name: Run STORAGE-025 guarded shared-reader acceptance
+        # Every storage-025 suite is implemented since I3, so none keeps intentional-red
+        # and the step no longer excludes it (advisor 750.47 Q4).
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^storage-025$'
+          --output-on-failure --no-tests=error --verbose
       - name: Run rate sync publication catalog controls
         run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
       - name: Run and verify the rate sync codec acceptance
@@ -614,6 +630,38 @@ jobs:
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$'
           --output-on-failure --no-tests=error
+      - name: Run and verify TWITCH-001 suites turned green
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^twitch-001$' -LE '^intentional-red$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/twitch-001-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # TWITCH-001 (#333): the suites without intentional-red, each exactly once, with its
+          # reviewed totals (invocations plus both Qt hooks) and no Qt warning. Each I-PR adds
+          # the suites it turns green; the others stay intentional-red and are not run here.
+          expected = {"twitch-001.controls.suite": "4", "twitch-001.records.suite": "29",
+                      "twitch-001.store-outcome.suite": "40", "twitch-001.sqlite-store.suite": "30",
+                      "twitch-001.setup.suite": "32", "twitch-001.callback.suite": "29",
+                      "twitch-001.management.suite": "21", "twitch-001.erasure.suite": "14",
+                      "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "77"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/twitch-001-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"TWITCH-001 ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every reviewed invocation and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance
@@ -630,6 +678,36 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^api-006$' --output-on-failure --no-tests=error
       - name: Run arrival-time rule configuration acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-036$' --output-on-failure --no-tests=error
+      - name: Run and verify the ACCT-012 settlement suites outside the red lane
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^acct-012$' -LE '^intentional-red$' \
+            --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/acct-012-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # ACCT-012 (#1046) PR-I1: reviewed invocations plus both Qt hooks. The refund, status,
+          # storage and codec suites stay intentional-red until PR-I2.
+          expected = {
+              "acct-012-modifier-budget-settlement.suite": "14",
+              "acct-012-reference-settlement.suite": "71",
+          }
+          root = ET.parse("build/sqlite-reference-capture-debug/acct-012-results.xml").getroot()
+          cases = root.findall("testcase")
+          if len(cases) != len(expected) or {case.get("name") for case in cases} != expected.keys():
+              raise SystemExit("Expected exactly the two passing ACCT-012 Qt suites")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass its reviewed invocations and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run all reviewed milestone interruption storage suites
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-027$' \
@@ -765,6 +843,8 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-account-sessions$' --no-tests=error --verbose
       - name: Run reviewed permission-graph acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-permission-graph$' --no-tests=error --verbose
+      - name: Run reviewed permission-credentials catalog acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-permission-credentials$' --no-tests=error
       - name: Run reviewed reference-authority acceptance
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^sqlite-reference-authority$'
@@ -944,6 +1024,31 @@ jobs:
                   raise SystemExit("Disclosure unknown-permission must pass every reviewed invocation and both hooks")
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit("Unexpected Qt warning in disclosure unknown-permission acceptance")
+          PYTHON
+      - name: Run disclosure parity acceptance
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^api-039$'
+          --no-tests=error --verbose --test-output-size-passed 1048576
+          --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/api-039-results.xml"
+      - name: Verify disclosure parity results without skips
+        run: |
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+          # API-039 (#1034): 126 reviewed invocations and both hooks.
+          expected = {"api-039-disclosure-parity.suite": 128}
+          cases = ET.parse("build/sqlite-reference-capture-debug/api-039-results.xml").getroot().findall("testcase")
+          if len(cases) != 1 or {c.get("name") for c in cases} != set(expected):
+              raise SystemExit("Missing unfiltered disclosure parity runtime results")
+          for case in cases:
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit("Disclosure parity acceptance failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(str(expected[case.get("name")]), "0", "0", "0")]:
+                  raise SystemExit("Disclosure parity must pass every reviewed invocation and both hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit("Unexpected Qt warning in disclosure parity acceptance")
           PYTHON
       - name: Run reviewed installation-epoch acceptance
         run: >-
@@ -1141,54 +1246,11 @@ jobs:
           persist-credentials: false
       - name: Prepare authenticated Ubuntu package acquisition
         run: python3 tools/prepare_ubuntu_apt.py
-      - name: Download and verify exact Ubuntu SDK inputs before installation
-        run: |
-          python3 - <<'PYTHON'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          import tempfile
-          manifest = json.loads(Path("tools/native_websocket_ubuntu.json").read_text())
-          if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != "amd64":
-              raise SystemExit("The admitted baseline packages require Ubuntu amd64")
-          expected = {p["name"]: p for p in manifest["packages"]}
-          directory = Path(tempfile.mkdtemp(prefix="native-ws-packages-", dir=os.environ["RUNNER_TEMP"]))
-          subprocess.run(["apt-get", "download", *[f'{p["name"]}={p["version"]}' for p in expected.values()]],
-                         cwd=directory, check=True)
-          archives = []
-          seen = set()
-          for path in sorted(directory.glob("*.deb")):
-              fields = subprocess.check_output(["dpkg-deb", "--show", "--showformat=${Package}\n${Version}\n${Architecture}",
-                                                str(path)], text=True).splitlines()
-              if len(fields) != 3 or fields[0] not in expected or fields[0] in seen:
-                  raise SystemExit("Unexpected or duplicate SDK package")
-              item = expected[fields[0]]
-              if fields[1:] != [item["version"], item["architecture"]]:
-                  raise SystemExit("Unexpected SDK package version/architecture")
-              data = path.read_bytes()
-              if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
-                  raise SystemExit("SDK archive hash/size mismatch")
-              seen.add(fields[0])
-              archives.append(str(path))
-              print(fields, item["sha256"])
-          if seen != set(expected):
-              raise SystemExit("The complete pinned SDK package set was not downloaded")
-          # Direct installation cannot resolve/download any unreviewed extra archive.
-          # A missing host dependency is a setup failure; never force or repair it here.
-          subprocess.run(["sudo", "dpkg", "--install", *archives], check=True)
-          for item in expected.values():
-              installed = subprocess.check_output(
-                  ["dpkg-query", "--show", "--showformat=${Status}\n${Version}\n${Architecture}",
-                   item["name"]], text=True).splitlines()
-              if installed != ["install ok installed", item["version"], item["architecture"]]:
-                  raise SystemExit("Installed SDK package state/version/architecture mismatch")
-              notice = Path(item["copyright_path"])
-              if hashlib.sha256(notice.read_bytes()).hexdigest() != item["copyright_sha256"]:
-                  raise SystemExit("Installed package copyright differs from admitted bytes")
-              print(item["copyright_path"], item["copyright_sha256"])
-          PYTHON
+      - name: Acquire the exact Ubuntu SDK inputs from the fixed snapshot
+        # One private signed apt update and one download, no retry (ci-setup-gates-v1 §7).
+        run: python3 tools/ubuntu_pins.py acquire
+      - name: Verify exact Ubuntu SDK inputs before installation, then install them
+        run: python3 tools/ubuntu_pins.py admit
       - name: Record the selected host toolchain and runtime package identities
         run: |
           uname -srmo
@@ -1213,6 +1275,15 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \
             LD_LIBRARY_PATH="$RUNNER_TEMP/native-ws-candidate4/sdk/lib" \
             "$ctest_command" --preset native-websocket-profile-debug -L '^native-websocket-profile$' --no-tests=error --verbose
+      - name: Gate the native-cutoff consumer against candidate4 (#1023)
+        # Same passive inventory/ELF closure/identity gate as native44, for the cutoff probe.
+        run: python3 tools/native_websocket_ci.py gate --root "$RUNNER_TEMP/native-ws-candidate4" --consumer native-cutoff
+      - name: Run required-success native-cutoff synthetic loopback acceptance
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/native-ws-candidate4/receipts/native-cutoff/ctest-command.txt")"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+            LD_LIBRARY_PATH="$RUNNER_TEMP/native-ws-candidate4/sdk/lib" \
+            "$ctest_command" --preset native-websocket-profile-debug -L '^native-websocket-cutoff$' --no-tests=error --verbose
       - name: Run existing infrastructure and tooling
         run: ctest --preset native-websocket-profile-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Prepare and seal the bounded HTTP successor SDK
@@ -1299,6 +1370,18 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
             LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
             "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^native-websocket-profile$' --no-tests=error --verbose
+      - name: Gate the native-cutoff consumer against the successor (#1023)
+        # Bounded SDK build on the stock close path; the bounded close path is #1120.
+        run: >-
+          python3 tools/native_websocket_ci.py gate --profile bounded-http-foundation
+          --root "$RUNNER_TEMP/bounded-http-foundation"
+          --build-dir build/bounded-http-foundation-debug --consumer native-cutoff
+      - name: Run required-success native-cutoff synthetic loopback acceptance against the successor
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native-cutoff/ctest-command.txt")"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+            LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+            "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^native-websocket-cutoff$' --no-tests=error --verbose
       - name: Gate the foundation consumer against the same successor
         run: >-
           python3 tools/native_websocket_ci.py gate --profile bounded-http-foundation
@@ -1377,6 +1460,7 @@ jobs:
             -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0 \
             -DSUBATHON_BUILD_API_023_HOST_CONSUMER_TESTS=ON \
             -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
+            -DSUBATHON_BUILD_API_040_STAGE1=ON \
             -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --parallel 2
       - name: Verify the shared SDK seal is unchanged after the host baseline build
@@ -1413,6 +1497,17 @@ jobs:
           run_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-023 Host fatal consumer acceptance
         run: ctest --preset api-host-native-debug -L '^api-023-host-consumer$' --no-tests=error --output-on-failure
+      - name: Run required-success API-040 ordered-peer acceptance
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-040$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 128 || { echo "Expected exactly 128 API-040 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
           python3 - <<'PYTHON'

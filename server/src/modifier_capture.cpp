@@ -332,6 +332,10 @@ void request_input(const CapturedPlanRevision &next, std::span<const ModifierBas
     budget.refs({conditions.evidence_admission.policy_ref}, false);
     if (const auto &review = conditions.evidence_admission.review_decision)
         budget.refs({review->decision_ref, review->actor_ref});
+    // Settlement references are charged exactly as the evidence ones (C1046-K-W).
+    budget.refs({conditions.settlement_admission.policy_ref}, false);
+    if (const auto &review = conditions.settlement_admission.review_decision)
+        budget.refs({review->decision_ref, review->actor_ref});
     for (const auto &request : requests) {
         budget.work();
         budget.refs({request.action_ref, request.action_version_ref, request.rule_ref,

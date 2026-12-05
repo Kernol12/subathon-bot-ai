@@ -551,20 +551,16 @@ AccessDecision execute(const ApplicationReferenceReadView &view,
     auto fresh = authority.resolve(view, q); // a NEW full request on EVERY attempt
     return consume(fresh, q, al, l);
 }
-} // namespace
-AccessDecision check_reference_execution(const ApplicationReferenceReadView &view,
-                                         const OriginalApplicationCommand &c,
-                                         ReferenceConfigurationSource &configs,
-                                         ReferenceAuthoritySource &authority, const Limits &l,
-                                         const ReferenceAuthorityLimits &al) {
-    valid_limits(l);      // Caller options retain the declared input-error boundary.
-    authority_limits(al); // Preserve caller errors; only source failures translate below.
-    // Correction 1: every inability (input/result/allocation limit, resource refusal)
-    // escapes unchanged as its original failure, so the service rolls back (503).
-    // Of the effective-permission failures, only facts_unavailable stays unknown
-    // permission (403); the other Unknown cases stay as they are. Nothing permits.
+// Runs one authority region (execution's whole check, or disclosure's capture through
+// consume) and maps a thrown failure. Shared by both paths so that the same cause gives
+// the same outcome (reference-authority-v1 Corrections 1 and 3).
+// Correction 1: every inability (input/result/allocation limit, resource refusal)
+// escapes unchanged as its original failure, so the service rolls back (503).
+// Of the effective-permission failures, only facts_unavailable stays unknown
+// permission (403); the other Unknown cases stay as they are. Nothing permits.
+template <class F> AccessDecision authority_region(F region) {
     try {
-        return execute(view, c, configs, authority, l, al);
+        return region();
     } catch (const ReferenceInputFailure &e) {
         switch (e.code()) {
         case Error::input_limit:
@@ -601,6 +597,52 @@ AccessDecision check_reference_execution(const ApplicationReferenceReadView &vie
     }
     // In particular: no SqliteWorkFailure, RetentionFailure or view exception catch.
     // The actual reader/service owns rollback and preserves its original outcome.
+}
+// Disclosure's capture step: captured_binding's checks, with a missing retained SRX1 or
+// SRA1 document and a ReferenceUnavailable rule evaluation as Unknown (nullopt), as in
+// execution (Correction 3, 996.7). The rule/source comparisons run before the
+// configuration load, so a mismatch is invalid_data whatever the load would do, as in
+// execution. It reads no configuration document and adds none of execution's
+// configuration-document, request_shape or time-add amount checks (1034.1, 1034.2).
+std::optional<ReferenceExecutionBinding>
+disclosure_binding(const ApplicationReferenceReadView &view, const OriginalApplicationCommand &c,
+                   ReferenceConfigurationSource &configs, const Limits &l) {
+    command_preflight(c, l);
+    command_envelope_preflight(c, l);
+    (void)encode_original_application_command(c);
+    auto ref = execution_ref(c, l);
+    auto row = read(view, RetainedKind::arrival_context, ref, l);
+    if (!row)
+        return std::nullopt;
+    data(bool(row->configuration));
+    auto x = reference_capture_detail::decode_execution_body(
+        bytes(row->document), l, reference_capture_detail::BodyBounds::retained);
+    match_command(c, x);
+    data(x.execution_context_ref == ref);
+    auto arrival = read(view, RetainedKind::arrival_context, x.arrival_context_ref, l);
+    if (!arrival)
+        return std::nullopt;
+    data(arrival->configuration == row->configuration);
+    auto a = reference_capture_detail::decode_arrival_body(
+        bytes(arrival->document), l, reference_capture_detail::BodyBounds::retained);
+    data(same(x.rule, a.configuration.rule) && a.arrival_context_ref == x.arrival_context_ref &&
+         a.configuration.synthetic_origin == x.source.origin &&
+         a.configuration.receipt_namespace == x.source.identifier_namespace &&
+         a.observation.event_id == x.source.opaque_id);
+    auto cfg = configs.load(view, row->configuration->reference);
+    if (std::holds_alternative<ReferenceUnavailable>(evaluate_reference_rule(a, cfg, l)))
+        return std::nullopt;
+    return x;
+}
+} // namespace
+AccessDecision check_reference_execution(const ApplicationReferenceReadView &view,
+                                         const OriginalApplicationCommand &c,
+                                         ReferenceConfigurationSource &configs,
+                                         ReferenceAuthoritySource &authority, const Limits &l,
+                                         const ReferenceAuthorityLimits &al) {
+    valid_limits(l);      // Caller options retain the declared input-error boundary.
+    authority_limits(al); // Preserve caller errors; only source failures translate below.
+    return authority_region([&] { return execute(view, c, configs, authority, l, al); });
 }
 namespace reference_detail {
 ReferenceExecutionBinding captured_binding(const ApplicationReferenceReadView &view,
@@ -648,37 +690,31 @@ AccessDecision disclose(const ApplicationReferenceReadView &view,
     sl.intermediate_items = qsizetype(l.value_items);
     auto historical = service_detail::decode_retained_command(history, sl);
     data(same(historical.operation, operation) && same(historical.principal, c.principal));
-    auto x = captured_binding(view, historical, configs, l);
-    // Authority requests retain their OWN input budget, just like execution.
-    // Historical keys are borrowed through the call until this complete pass fits.
-    Projection p{al.input_bytes, UINT64_MAX, al.reference_bytes, 0};
-    p(use, c.principal, x, c.operation);
-    p.fixed(1); // present historical operation
-    p(operation, hold);
-    ReferenceAuthorityRequest q{
-        use,         c.principal, std::move(x),
-        c.operation, operation,   hold ? std::optional<std::string>(*hold) : std::nullopt};
-    // reference-authority-v1 Correction 2 (API-038, #1029; 158.7, 996.6, 996.7,
-    // 996.10): during resolve or consume, a THROWN authority missing/unavailable or
-    // permission facts_unavailable is unknown permission, as in execution, so the
-    // read answers false. Nothing is written before this point. Inability
-    // (resource_limit, input/result/allocation limits) and every other thrown code
-    // escape unchanged; this is deliberately not execution's whole catch.
-    try {
+    // reference-authority-v1 Correction 3 (API-039, #1034; 158.7, 996.6, 996.7, 1034.1,
+    // 1034.2): from the historical command's capture through resolve and consume,
+    // disclosure maps every cause exactly as check_reference_execution. A missing
+    // retained SRX1/SRA1 or an unavailable configuration is Unknown; a thrown failure
+    // goes through execution's own catch (authority_region). Denied and Unknown make
+    // the read answer false; nothing is written before this point. Inability escapes
+    // unchanged (503, 996.6). The limit checks and history decode above stay outside.
+    return authority_region([&]() -> AccessDecision {
+        auto x = disclosure_binding(view, historical, configs, l);
+        if (!x)
+            return ApplicationAccessUnknown{};
+        // Authority requests retain their OWN input budget, just like execution.
+        // Historical keys are borrowed through the call until this complete pass fits.
+        Projection p{al.input_bytes, UINT64_MAX, al.reference_bytes, 0};
+        p(use, c.principal, *x, c.operation);
+        p.fixed(1); // present historical operation
+        p(operation, hold);
+        ReferenceAuthorityRequest q{
+            use,         c.principal, std::move(*x),
+            c.operation, operation,   hold ? std::optional<std::string>(*hold) : std::nullopt};
         auto r = authority.resolve(view, q);
         auto result = projection(l, Error::result_limit);
         result(r.value);
         return consume(r, q, al, l);
-    } catch (const ReferenceAuthorityInputFailure &e) {
-        if (e.code() == ReferenceAuthorityFailure::missing ||
-            e.code() == ReferenceAuthorityFailure::unavailable)
-            return ApplicationAccessUnknown{};
-        throw;
-    } catch (const EffectivePermissionFailure &e) {
-        if (e.code() == EffectivePermissionError::facts_unavailable)
-            return ApplicationAccessUnknown{};
-        throw;
-    }
+    });
 }
 } // namespace reference_detail
 } // namespace subathon::server

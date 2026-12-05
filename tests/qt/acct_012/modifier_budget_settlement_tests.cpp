@@ -120,7 +120,7 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
             ::change(next.captured.contribution_state.conditions, settlement, change);
             const auto want = expected < 0 ? ModifierRecalculationResult{} : Failure(expected);
             require(x.retain(next) == want,
-                    "The reference is charged and refused as the evidence equivalent is");
+                    "The reference is charged as the evidence equivalent is");
         });
     }
 };

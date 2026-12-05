@@ -39,7 +39,10 @@ enum class ReauthorizationReason : std::uint8_t {
     application_changed = 2,
     refresh_uncertain = 3
 };
-enum class ApplicationState : std::uint8_t { absent, validated };
+// unreadable: the stored application record fails #270 loading or TWA1 decoding; the record is
+// preserved and setup and begin refuse credential_unreadable (clarification C333-UNREAD).
+// unknown: no clean committed load has read the application slot yet (C333-UNLOADED).
+enum class ApplicationState : std::uint8_t { absent, validated, unreadable, unknown };
 enum class Operation : std::uint8_t { configure_application, link_grant, disconnect_grant };
 enum class RevokeResult : std::uint8_t {
     confirmed,
@@ -167,7 +170,9 @@ struct HttpRequest {
     std::string method;
     std::string url;
     std::vector<std::pair<std::string, std::string>> headers;
-    std::string form_body; // secrets only here, erased after the call
+    // A secret or token is only here or in a header value (the validate request's Authorization);
+    // both are erased after the call (correction 8, R333I3-2).
+    std::string form_body;
     std::chrono::milliseconds deadline{10000};
     std::size_t max_body_bytes{65536};
     std::size_t max_header_bytes{16384};
@@ -276,7 +281,10 @@ class AuthorityPort {
                                                       bool require_fresh) = 0;
 };
 
-// TWITCH-002/003/004 end every session that uses {role, generation}.
+// TWITCH-002/003/004 end every session that uses {role, generation}. ended() is called
+// synchronously on the authorization thread, also from inside lease_current and
+// acquire_user_token when they observe a cutoff (V333I5-5): an observer must not call back into
+// Authorization directly from ended(); it queues any such call instead.
 class GrantObserver {
   public:
     virtual ~GrantObserver() = default;

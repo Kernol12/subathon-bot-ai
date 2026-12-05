@@ -1,7 +1,7 @@
-# Provider credential removal storage — correction 02 fix rounds (F1–F19)
+# Provider credential removal storage — correction 02 fix rounds (F1–F19) and RULES-008's F20
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, contract re-pin. This file
-holds the review fix rounds F1–F19 of correction 02 with their complete old and new quotations. It
+holds the review fix rounds F1–F19 of correction 02, then F20 (RULES-008, I1026-PINS), with their complete old and new quotations. It
 is a sibling of [credential-removal-repin-v26.md](credential-removal-repin-v26.md), which holds D1–D20,
 and was split from it under the 300-line rule. Tags are as in that file: 730.6–730.10 are the 1 Dec
 decisions.
@@ -135,3 +135,18 @@ Codex fix round 3, approved by advisor [730.10](https://github.com/Kernol12/suba
     > catch-all rules are hand-audited, and the script prints them. Section C (F8, F12) adds a whole-file
     > census of comparisons, membership calls and SQL text. The script and its output are in the PR body. The contract packet now binds
     > `rule-chain-state-v1.md` and `rule-chain-state-v1-corrections.md` beside the #730 files.
+
+## RULES-008 correction (I1026-PINS)
+
+Owner: RULES-008 [#1026](https://github.com/Kernol12/subathon-bot-ai/issues/1026), Tier A, by advisor
+[1026.1](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7325223710) point 2 and
+[1026.3](https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7343756208) Q5. RULES-008 ends the interim
+776.93 refusal for stored chain state ([66] and [67] in
+[rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md)).
+
+- **F20, T730-3 cell.** The input cell (F18) is unchanged. Only the expected cell changes.
+  - Old (F18):
+    > `start()` returns `unavailable` (776.93); the chain, marker, receipt and operation row counts are unchanged
+  - New:
+    > `start()` returns `none` ([66], [67]): the seeded chain is terminal under §6 step 3 from its rows alone; the chain, marker, clearance, receipt and operation row counts are unchanged
+  - T730-3's credited green belongs to #730's v26 implementation, which adds `verified_v26` to §6 step 1 ([65]).

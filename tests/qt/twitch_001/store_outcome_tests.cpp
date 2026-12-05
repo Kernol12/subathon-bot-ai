@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TWITCH-001 PR1: the writer-outcome table (state contract §3, r11) through the internal seam.
-// Intended red until the implementation. The TWA1 codec rows are PR2 rows (800-line cap).
+// TWITCH-001: the writer-outcome table (state contract §3, r11, with C333-WB and C333-ADM)
+// through the internal seam. Intended red until the implementation.
 #include "fixture.hpp"
 #include <subathon/server/detail/twitch_store_outcome.hpp>
 
@@ -15,7 +15,8 @@ class TwitchStoreOutcome : public QObject {
     Q_OBJECT
   private slots:
     // State §3 "Writer outcomes", one data row per writer completion-matrix row
-    // (writer-transactions-v1.md) plus the shutting_down admission refusal. Each row is checked
+    // (writer-transactions-v1.md), with C333-WB's two M03 tags; the admission refusals are M13
+    // below (state §3 and C333-ADM). Each row is checked
     // for all three logical unit results: committed/none returns the logical result
     // (stage -1 below); every other row must not depend on it.
     void M_writer_outcome_table_data() {
@@ -38,6 +39,11 @@ class TwitchStoreOutcome : public QObject {
         row("M02_not_started_work_exception", T::not_started, E::work_exception, not_started,
             failed, false);
         row("M03_not_started_busy", T::not_started, E::busy, not_started, failed, false);
+        // C333-WB: a failing non-busy BEGIN is the "unit never began" row.
+        row("M03_not_started_begin_failure:sql_failure", T::not_started, E::sql_failure,
+            not_started, failed, false);
+        row("M03_not_started_begin_failure:result_limit", T::not_started, E::result_limit,
+            not_started, failed, false);
         row("M04_not_started_missing_transaction", T::not_started, E::missing_transaction,
             not_started, failed, false);
         row("M05_rolled_back_not_committed", T::rolled_back, E::not_committed, rolled_back, failed,
@@ -93,8 +99,55 @@ class TwitchStoreOutcome : public QObject {
             QCOMPARE(got.store_unavailable, unavailable);
         }
     }
-    void M13_admission_shutting_down() {
-        auto got = detail::classify_admission_refusal(StorageError::shutting_down);
+    // Writer admission refusals: state §3 (shutting_down), C333-ADM, and C333-FENCE (advisors
+    // 333.38, 333.39 Q2): a fenced writer's busy maps like queue_full, and every value neither
+    // names maps to writer_terminal.
+    void M13_admission_refusal_data() {
+        QTest::addColumn<int>("refusal");
+        QTest::addColumn<int>("stage");
+        QTest::addColumn<int>("load");
+        QTest::addColumn<bool>("unavailable");
+        using S = StorageError;
+        const int wt = int(StageResult::writer_terminal),
+                  terminal = int(LoadFailure::writer_terminal);
+        QTest::newRow("shutting_down") << int(S::shutting_down) << wt << terminal << true;
+        QTest::newRow("queue_full") << int(S::queue_full) << int(StageResult::not_started)
+                                    << int(LoadFailure::load_failed) << false;
+        QTest::newRow("not_open") << int(S::not_open) << int(StageResult::writer_unavailable)
+                                  << int(LoadFailure::writer_unavailable) << true;
+        QTest::newRow("wrong_thread") << int(S::wrong_thread) << wt << terminal << true;
+        QTest::newRow("invalid_work") << int(S::invalid_work) << wt << terminal << true;
+        QTest::newRow("fence_busy") << int(S::busy) << int(StageResult::not_started)
+                                    << int(LoadFailure::load_failed) << false;
+        // Every StorageError value that C333-ADM and C333-FENCE leave unnamed.
+        const std::pair<const char *, S> unnamed[] = {
+            {"unnamed_none", S::none},
+            {"unnamed_feature_not_implemented", S::feature_not_implemented},
+            {"unnamed_invalid_options", S::invalid_options},
+            {"unnamed_open_failed", S::open_failed},
+            {"unnamed_writer_already_open", S::writer_already_open},
+            {"unnamed_invalid_batch", S::invalid_batch},
+            {"unnamed_sql_failure", S::sql_failure},
+            {"unnamed_result_limit", S::result_limit}};
+        for (const auto &[name, value] : unnamed)
+            QTest::newRow(name) << int(value) << wt << terminal << true;
+    }
+    void M13_admission_refusal() {
+        QFETCH(int, refusal);
+        QFETCH(int, stage);
+        QFETCH(int, load);
+        QFETCH(bool, unavailable);
+        auto got = detail::classify_admission_refusal(static_cast<StorageError>(refusal));
+        QCOMPARE(int(got.stage), stage);
+        QCOMPARE(got.load ? int(*got.load) : -1, load);
+        QCOMPARE(got.store_unavailable, unavailable);
+    }
+    // V333I1-3 (I1 Codex fix round 1): a clean commit whose logical result no UnitLogical value
+    // names is the full terminal outcome, never records for a load (state §3; the C333-FENCE rule
+    // that every unnamed value maps to writer_terminal).
+    void M14_unnamed_logical_terminal() {
+        const SqliteWorkResult clean{TransactionOutcome::committed, WorkError::none, {}};
+        const auto got = detail::classify_completion(clean, static_cast<detail::UnitLogical>(3));
         QCOMPARE(int(got.stage), int(StageResult::writer_terminal));
         QCOMPARE(got.load ? int(*got.load) : -1, int(LoadFailure::writer_terminal));
         QVERIFY(got.store_unavailable);

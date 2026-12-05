@@ -87,6 +87,13 @@ template <typename Enum> Enum enumeration(const QVariant &cell, Enum last) {
         corrupt();
     return Enum(value);
 }
+// The entry decoder (C1, C4): typeof first, through integer(row, e), then the range.
+template <typename Enum> Enum enumeration(const SqlRow &row, guarded_sql::Scalar e, Enum last) {
+    const auto value = integer(row, e);
+    if (value < 0 || value > qint64(last))
+        corrupt();
+    return Enum(value);
+}
 
 class Decoding {
   public:
@@ -135,25 +142,37 @@ inline const QString edit_event_source =
 inline std::optional<MilestoneEditJob> job(const SqliteWorkSession &session,
                                            const Occurrence &selected, qint64 ordinal, bool body) {
     const auto occurrence_ref = blob(selected.group.occurrence->ref);
-    const auto rows = session.execute(
-        {"SELECT a.kind," + ref_column("a.action_ref") + "," + ref_column("a.version_ref") + "," +
-             ref_column("c.action_ref") + "," + ref_column("c.version_ref") + "," +
-             ref_column("c.route_ref") + ",c.sender_selection," + ref_column("c.sender_ref") +
-             ",j.action_ordinal,CASE WHEN typeof(j.job_format)='blob' AND j.job_format=? "
-             "AND typeof(j.action_document)='blob' AND length(j.action_document)<=262144 "
-             "AND j.kind=0 AND (j.installation_ref,j.track_ref,j.edit_ref)=(?,?,?) THEN 1 ELSE 0 "
-             "END" +
-             (body ? ",CASE WHEN typeof(j.action_document)='blob' AND length(j.action_document)"
-                     "<=262144 THEN j.action_document END"
-                   : "") +
-             " FROM main.subathon_milestone_edit_actions a "
-             "LEFT JOIN main.subathon_milestone_edit_jobs j USING(occurrence_ref,action_ordinal) "
-             "LEFT JOIN main.subathon_milestone_edit_captures c "
-             "USING(occurrence_ref,action_ordinal) "
-             "WHERE a.occurrence_ref=? AND a.action_ordinal=?",
-         {blob(delivery_job_format), blob(selected.edit.track.installation_ref),
-          blob(selected.edit.track.track_ref), blob(selected.edit.operation_ref), occurrence_ref,
-          ordinal}});
+    // C1 entries; ref_column cells and the document CASE become C3 entries charged as
+    // main's cells (C5 existing guards, 750.30; 750.49 Q2). The flag stays computed.
+    auto p = bare(body ? 11 : 10);
+    const auto kind_cell = p.scalar("a.kind");
+    const auto action_ref = ref_entry(p, "a.action_ref");
+    const auto version_ref = ref_entry(p, "a.version_ref");
+    const auto captured_action = ref_entry(p, "c.action_ref");
+    const auto captured_version = ref_entry(p, "c.version_ref");
+    const auto route = ref_entry(p, "c.route_ref");
+    const auto selection = p.scalar("c.sender_selection");
+    const auto sender = ref_entry(p, "c.sender_ref");
+    const auto job_ordinal = p.scalar("j.action_ordinal");
+    const auto valid = p.computed(
+        "CASE WHEN typeof(j.job_format)='blob' AND j.job_format=? "
+        "AND typeof(j.action_document)='blob' AND length(j.action_document)<=262144 "
+        "AND j.kind=0 AND (j.installation_ref,j.track_ref,j.edit_ref)=(?,?,?) THEN 1 ELSE 0 "
+        "END");
+    std::optional<guarded_sql::Document> document_cell;
+    if (body)
+        document_cell = p.existing_document(
+            "j.action_document", "CASE WHEN typeof(j.action_document)='blob' AND "
+                                 "length(j.action_document)<=262144 THEN j.action_document END");
+    const auto rows = session.execute(p.select(
+        "FROM main.subathon_milestone_edit_actions a "
+        "LEFT JOIN main.subathon_milestone_edit_jobs j USING(occurrence_ref,action_ordinal) "
+        "LEFT JOIN main.subathon_milestone_edit_captures c "
+        "USING(occurrence_ref,action_ordinal) "
+        "WHERE a.occurrence_ref=? AND a.action_ordinal=?",
+        {blob(delivery_job_format), blob(selected.edit.track.installation_ref),
+         blob(selected.edit.track.track_ref), blob(selected.edit.operation_ref), occurrence_ref,
+         ordinal}));
     const auto *row = unique(rows);
     if (!row) {
         const auto orphan =
@@ -164,21 +183,26 @@ inline std::optional<MilestoneEditJob> job(const SqliteWorkSession &session,
             corrupt();
         return {};
     }
-    const auto kind = enumeration((*row)[0], MilestoneActionKind::bonus);
+    const auto kind = enumeration(*row, kind_cell, MilestoneActionKind::bonus);
     if (kind == MilestoneActionKind::bonus) {
-        if (!(*row)[8].isNull())
+        if (!absent(*row, job_ordinal)) // a withheld ordinal is present (C4)
             corrupt();
         return {};
     }
-    if (integer((*row)[8]) != ordinal || integer((*row)[9]) != 1 ||
-        reference((*row)[1]) != reference((*row)[3]) ||
-        reference((*row)[2]) != reference((*row)[4]))
+    if (integer(*row, job_ordinal) != ordinal || integer((*row)[valid.value]) != 1 ||
+        reference(*row, action_ref) != reference(*row, captured_action) ||
+        reference(*row, version_ref) != reference(*row, captured_version))
         corrupt();
     QByteArray document;
     if (body) {
-        if ((*row)[10].metaType().id() != QMetaType::QByteArray)
+        // Type, then length (C4); the flag above already required a BLOB within 262144 B.
+        if (!stored_type(*row, *document_cell, "blob") ||
+            stored_length(*row, *document_cell) > document_cell->bound)
             corrupt();
-        document = (*row)[10].toByteArray();
+        const auto &cell = (*row)[document_cell->value];
+        if (cell.metaType().id() != QMetaType::QByteArray)
+            corrupt();
+        document = cell.toByteArray();
         if (document.isNull())
             document = QByteArray("", 0);
     }
@@ -186,14 +210,16 @@ inline std::optional<MilestoneEditJob> job(const SqliteWorkSession &session,
         delivery_sql::latest_event(session, edit_event_source, {occurrence_ref, ordinal});
     if (event.revision != 1 && !selected.released)
         corrupt();
-    return MilestoneEditJob{{selected.edit, *selected.group.occurrence, ordinal},
-                            {reference((*row)[5]),
-                             enumeration((*row)[6], DeliverySenderSelection::explicit_identity),
-                             reference((*row)[7]), reference((*row)[3]), reference((*row)[4])},
-                            std::move(document),
-                            event.state,
-                            event.revision,
-                            event.attempt};
+    return MilestoneEditJob{
+        {selected.edit, *selected.group.occurrence, ordinal},
+        {reference(*row, route),
+         enumeration(*row, selection, DeliverySenderSelection::explicit_identity),
+         reference(*row, sender), reference(*row, captured_action),
+         reference(*row, captured_version)},
+        std::move(document),
+        event.state,
+        event.revision,
+        event.attempt};
 }
 
 } // namespace subathon::server::milestone_edit_sql

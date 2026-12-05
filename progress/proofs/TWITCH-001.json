@@ -1,0 +1,374 @@
+{
+  "version": 1,
+  "task_id": "TWITCH-001",
+  "issue": {
+    "repository": "Kernol12/subathon-bot-ai",
+    "number": 333
+  },
+  "kind": "implementation",
+  "brief": "docs/tasks/EPIC-010/TWITCH-001.md",
+  "evidence": [
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/960",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1075",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1077",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1084",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1087",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1091",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1094",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1097",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1102",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1104",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1109",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1115",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1117",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1118",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7273479750",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7309615323",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7321316593",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7334882293",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7334889226",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7336042612",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7336186298",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7339260292",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7346334521",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7348797212",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7352157875",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7353566214",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7353830147",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/333#issuecomment-7354013208",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/960#issuecomment-7264804309",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/960#issuecomment-7320377443",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/960#issuecomment-7320556224",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7334809303",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7334809597",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7334866578",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7335015731",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7335058504",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7335170739",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7335244618",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1075#issuecomment-7324428642",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1077#issuecomment-7326304431",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1084#issuecomment-7327822064",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1087#issuecomment-7329998245",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1091#issuecomment-7331982986",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1094#issuecomment-7333708135",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1102#issuecomment-7336776251",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1115#issuecomment-7345254844",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1115#issuecomment-7345256235",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1117#issuecomment-7348648658",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1117#issuecomment-7348652994",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1117#issuecomment-7348655899",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1117#issuecomment-7348660302",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353981237",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353982958",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353984661",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353986413",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353988028",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353989836",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353991639",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353993353",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353995071",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353996746",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353998429",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7354000175",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7354001959",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7354003787",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7354005512",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7354007360",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7362618046",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7362618420"
+  ],
+  "limitations": [
+    "Parent epic: EPIC-010. Planning only; no tests, implementation, review or verification completed by this decomposition.",
+    "Scope: TWITCH-001 (#333) slice 1 (advisor 333.21): application setup and secret handling; broadcaster and bot grants with health, refresh, revocation and disconnect; the TWA1 records and the state-machine parts they need. Slice 2 (app-token lifecycle and optional sign-in) is #965 [TWITCH-001b]. The contract is the PR #960 body r11 with docs/contracts/twitch-authorization-state-v1.md, twitch-authorization-records-v1.md and twitch-authorization-clarifications-v1.md (clarifications and corrections C333-REG to C333-EMPTY, advisors 333.29-333.53). Synthetic fixtures and fake adapters only; no real Twitch registration, secret, token, network call or chat side effect (board.2, 333.1). Twitch provider behaviour is \"documented, not observed\" (333.1).",
+    "Gate G-5 is open and owned by #1118 [TWITCH-001c] \"Production Twitch HttpPort adapter on the bounded HTTP SDK (gate G-5 of #333)\" (open, mvp, Tier A, filed under 333.53). TWITCH-001 is merged without G-5. Advisor 333.53 (Q333-I5d): \"G-2 (#294) does not own a Twitch `HttpPort`. PR #960 l.287 limits G-2 to the callback route and `SessionBinding`, #294's body has no adapter, and no gate G-1 to G-4 composes one.\" and \"#333's proof names the adapter buffers as an open limitation owned by #1118.\" Until #1118 lands, `Authorization` runs only against fakes (#1118 body), and the production HTTP adapter's request and response buffers (erasure limitation 3 of 333.48; the adapter side of V333I3-4 and C333I3-3) are not covered here.",
+    "Other gates remain as recorded at the contract merge (#333 comment 7321316593): G-1 #961, G-2 #294 (callback route and sign-in cookie composition, 333.11), G-3 #342 (live verification with the owner, including whether Twitch accepts an empty `scope=`, 333.16) and G-4 #963 (durable audit, \"audit not yet durable\", 333.18; `mvp` by the owner, \"963 mvp yes\").",
+    "Contract stage: history only, not a bound packet. 333.39 Q8 asked this record to bind the contract stage (PR #960), but none of PR #960's three files is byte-identical from its reviewed head 1d77c3d0 to ea7375c6: docs/tasks/TWITCH-001.md and the records contract changed in I0 (#1102), and the state contract in tests PR1, PR2a and PR2c, I0 and I5. Their final texts are bound in the implementation packet. PR #960 (head 1d77c3d0, merge a4a52eaa, 7 required checks green): Claude initial review of body r2 by 419f87d3-106c-460c-87b3-70d91cd1ff9a (comment 7264804309, changes requested, R333-1 to R333-7; it names a body digest, not a commit); initial re-checks by 7c8dc173-90c6-4124-b469-2f380721e596 at 09ada46d (7265051316, changes requested, R333-19 to R333-21) and 6ab2110e-99a6-46c7-b8be-8d82a8ba1544 at 6063bd82 (7265238366, approved); Codex verifications, each changes requested, by 01a229d6-f1fc-72c2-a87b-b0cf958ddde6 at 6063bd82 (7265294734), 01a229e0-3fe9-7611-a9d8-3856c8a3c211 at 1765dffa (7265459081), 01a229ea-395d-7bb0-ac60-9b24b99d353c at 26317f09 (7265620786; the slice split of 333.21 followed), 01a229f5-c66d-70c0-8062-ae5d8fe6bbbc at fe31de6f (7265798436), 01a22a00-1675-71e0-a9e5-aa64b6767fc9 at 15517514 (7265951902), 01a22a08-d412-7d83-b9aa-779f385773b2 at 0a6a2061 (7266095780) and round 6 at 870c9cd2 (7273701165, V333-40); round 7 at 1d77c3d0 approved (7320377443); fresh Claude closing by 41f36525-5da7-41c6-95c0-cd3accc30be0 at 1d77c3d0 approved (7320556224). Rounds 6 and 7 were owner-approved (\"333 1\", 333.27; \"333 7\", comment 7309615323). The round 6 and round 7 Codex receipts name their sessions only as T3 thread links; the session ids are not recoverable from the receipts, and the links are cited as given (333.58).",
+    "Tests-stage history (333.39 Q8: the last tests revision is bound; every tests PR's reviews and reds are history): PR1 #1075 (head 3c745ef7, merge 32e86ec4), PR2a #1077 (90d8c475, c1d8b916), PR2b #1084 (7fe4b05e, 1ef6e129), PR2c #1087 (7cb7cafe, fb1f8873), PR3a #1091 (96ae802c, c48b21fd) and PR3b #1094 (637afbab, 9d768557) each ran its own Tier A chain with receipts on the PR and merged pinned to its reviewed head with all 7 required checks. The bound chain is PR4 #1097 at 7dffe8eb (merge c683dc98). History only within PR4: the initial re-check by a7bd8b16-308f-4199-b28b-3fac735c2400 at 006efb71 (approved, comment 7334809597) and the narrow Claude test check by 8b39b7c7-1317-4223-9e74-7e8e1a2df6d1 at 7dffe8eb (approved, comment 7335015731), because a stage has one initial review and a closing must directly follow an approved verification.",
+    "Tests packet paths are the three files byte-identical from 7dffe8eb to ea7375c6. The other tests-stage files changed later in I0-I5 and are bound in the implementation packet. The root CMakeLists.txt (PR4's SUBATHON_BUILD_TWITCH_001_STAGE1 Sodium condition, 333.35 R4-Q5) changed later on main only by #1106 and #1119, outside that line, and is bound nowhere. tests/qt/twitch_001/stub.cpp (PR1) was deleted in I3 #1115 and tests/qt/twitch_001/stub_sqlite_store.cpp (PR4) in I2 #1109; both are bound nowhere.",
+    "Intended red (ADR-0014 point 1), one plain local run per tests PR: #1075 (7324428642), #1077 (7326304431), #1084 (7327822064), #1087 (7329998245, 104 intended reds), #1091 (7331982986, 134), #1094 (7333708135, 195) and #1097 at 7dffe8eb (7335244618: 220 intended reds across nine suites, including sqlite_store's 25; controls 2/2 pass). Implementation-stage test-first reds: I0 at 5e12cf04 (#1102, 7336776251: 236 intended reds, 16 new), I3 at 40125ea8 and b873fab8 (#1115, 7345254844 and 7345256235), I4 at 2fb7be72, bcad0b41 and 001350f0 (#1117, 7348648658, 7348652994 and 7348660302) with an after-the-fact red record for the 333.51 guard rows (7348655899), and I5 at 9789291b, a08e327b, d289cb0d, efcde72e and 2cbeaf28, whose records sit in the I5 author worktree and are cited in the PR #1123 body by SHA-256 (cited from the PR #1123 body; not independently re-derived, 333.58) (80db1cb7..., 49117569..., 7f934039..., 0cddb96f..., 2bea165e...), with the T333I5-6 scratch record (fedf208d...). I1's D16 and M14 have post-hoc red on 797bb71d (comment 7337243931), not test-first. The verification field stays empty, as in the archived TWITCH-001 entry.",
+    "KeyFixture limit (333.37): in the Codex verification of #1097 at 006efb71 (comment 7334866578), V1097-4 states: \"The SQLite executable exited 134 after `initTestCase` passed. `C1_ctrl_repository_round_trip` raised `credential_test_support::FixtureFailure` at `credential_key_fixture.hpp:59` with `Fixture ancestors must be protected and free of symlinks`.\" Under 333.37 the Codex reviewers cover `server_twitch_001_sqlite_store` by source review and inspection-only checking of the independent Claude reviewers' saved run logs (the 730.31 route). The #270 KeyFixture safeguard is unchanged, and no sandbox exception was made. The I5 Codex verifications at a3980b17, 42b8d337, c20980ac and 83879563 state that they skipped or omitted sqlite-store for that safeguard. The Claude closing review ran it at 83879563 (30/0).",
+    "Implementation history (333.39 Q8: one proof record at I5, with I0-I4 as history): I0 #1102 (head 5e12cf04, merge 4bce6da2), I1 #1104 (reviewed d0ac8396; merged at the merge.1 sync fef8ffac, merge 871f41c3), I2 #1109 (reviewed 68f282c1; merged at the merge.1/merge.3 sync 1596fb4f, merge b1e30e01), I3 #1115 (2b0d0ea0, 2a070bc1) and I4 #1117 (4ba8db4e, 03ec3575) each ran a full Tier A chain with receipts on the PR and merged in order, pinned to the reviewed head. I4 merged with 6 required checks passed and GitGuardian SKIPPED after the owner dismissed incidents 42561746-42561749 and re-ran the check (333.52-333.55).",
+    "I5 reviews kept as history only: the initial re-check by 75625633-d9a4-42a4-87fb-ee147f4cff10 at a3980b17 (approved, comment 7353988028), and the test reviews of I5's test-only commits by f245cebb-4960-4994-9472-351b2efeb4a8 at 04edf3db (changes requested, 7353981237), 235f7720-7e10-4d9c-87d9-c94f634b2a1b at 9789291b (approved, 7353982958), 5db4eda3-0ba9-4a7f-a474-bd6af3c0e8ae at a08e327b (approved, 7353986413), 36e63618-939d-484c-8ab5-e1e3214ac2a2 at bbc19a3a (changes requested, 7353991639), 292555f7-c3fe-4e20-b12c-9caee220f4a9 at d289cb0d (approved, 7353993353), 428ebf18-11f3-4b65-957d-3ce287d32759 at efcde72e (approved, 7353996746), 679c78fc-70f9-4dcb-bb2b-d04616ff430a at c52d1d57 (changes requested, 7354000175) and faddb67d at 2cbeaf28 (approved, 7354001959). Codex fix round 3 was approved by the advisor (333.56). Under 333.57, V333I5-8 was the advisor's own wording question, settled in the PR body only and not a code round; the Codex body re-check 01a237e9 then approved the unchanged 83879563.",
+    "Implementation revision bound to the merge.1 sync ea7375c6 (precedent STORAGE-025, 750.52 P3): a --no-ff merge of main c9cf2b89 (#1122, #1128, #1124) into the reviewed 83879563, with merge base 03ec3575. The full I5 chain at 83879563 stays as reviews. The narrow Codex check (01a2392e-f46e-7392-9d02-c395ea251e9d, comment 7362618046, receipt SHA-256 cdff8d7a99095861e009dc0810c21f0e1e2f5c652b2f3fd22aafa3a8e1c79c12) and the fresh closing re-check (a13eba5e-b53f-43c2-90be-f88ac197bc5f, comment 7362618420, receipt SHA-256 a6b3c9206df879334e3a5fdc70d0c8b1c18c8e60f8c9fb1f8e470b18be6a0d66) approved ea7375c6. The closing re-check found diff(83879563, ea7375c6) equal to diff(03ec3575, c9cf2b89) (29 files) and diff(c9cf2b89, ea7375c6) equal to the I5 diff (11 files), after dropping index lines and hunk line numbers. Of the bound paths, only .github/workflows/ci.yml, docs/TEST_STRATEGY.md and server/CMakeLists.txt differ from 83879563, all from main. The closing re-check did no build and no ctest run (C1123-S1: main's changes reach the TWITCH-001 link closure, so required CI on ea7375c6 is the pass that counts).",
+    "Proof level: implemented, local runs plus required CI. The I5 closing review at 83879563 built with 0 warnings, ran ctest -L '^twitch-001$' -LE '^intentional-red$' 10/10, and ran each executable directly: health 77/0, refresh 32/0, erasure 14/0, management 21/0, callback 29/0, setup 32/0, controls 4/0, records 29/0, store-outcome 40/0 and sqlite-store 30/0, with 0 skipped. Required CI on ea7375c6 (run 46998834022) was still running when this record was drafted (qt and native in progress; scaffold, core, both schema-validation jobs and GitGuardian passed), and it is not recorded here. No live Twitch request was made (G-3).",
+    "Open carries: I333-IMPL-FENCE (the adapter's routing of a fenced writer `busy` is confirmed by code reading only, 333.38, 333.39 Q2); R333I5-R2 (the refresh-result hourly timer has no test row and is covered by code review only); C333I5-1 (two source comments still list the hourly validation before the margin refresh; a comment-only follow-up); the I2 residual (a caller still waits while the owner loop is not running; the header states the precondition, and the shutdown order is deferred to G-2, comment 7337753562); the 333.48 erasure limits: stack and register residue, `sodium_malloc` blocks, unscanned malloc-family blocks and Qt containers, copies shorter than 12 bytes, and the production adapter buffers (#1118).",
+    "Local receipts are cited by digest only. SHA256SUMS digests under build/evidence/333/, each verified with sha256sum -c: tests-pr2c fcdddbdad0d03156baa241806563ed451ceaf99c1c2c8dae4c06b9819c560c5f, tests-pr3a 75703955041329a8039dab68ba56478796bd9908f675aea675574d2e5e3b86cb, tests-pr3b 60c56b5b8e0598c92e94144665fe5c8edda730768bcda572f9f7e931cbbbb3e7, tests-pr4 e10178f25d66ddb3cf8c431c4e727164da7d42230e623d0d984310ecc6296f13, impl-plan 3b11ac193418b8701b3e36ece6eee8e2a2092e299a78eb61f4cba140228c1acc, impl-i0 acb870a4fac55083ed5f436f3f96855aae11aeb7c2017cf6c430e80bf07e6c3a, impl-i1 6c2bdc0afdd355eccac16bd330a3972d69ae64ff014fd665e8745ea72bde59a9, impl-i1-sync 3f31e8e4fe6fc7d3bd85f9bc0b2c71840ef81f4ae62e47d3672c906cd72dde89, impl-i2 c91f861fb1f595a8b9fa192e804e6cbc3c622b1432e4c3905af4d3aa31e3a1aa, impl-i2-sync aaf2aa87f0a3ca0a383e6fd16d71bfd9eacec6d0cd989fe124af7b936681956b, impl-i3 50283f657737fa71e53e03ecb994437f0191c84ab8665fcb8ffbda29f3f6f4a9, impl-i4 a4752a629ee612df92457792dd83888fc0ff1a789a6f36a944d54fd9cb6af650, impl-i5 c66b62b4689ac326a078c26e5dab003a61a526dd3bd9e3d0a3b964f3cca2c8a6, i5-sync 03760cde049ee3bc6a7eb725a2d1539b15a10fd03bfad01d24bec4c44473a23d. This record names no credential or token value.",
+    "Reviewers are identified by the session ids stated in their receipts or relays. The I5 closing reviewer c0025cd3 read its id from its scratchpad path. The coordinator took a13eba5e from the session file, because that reviewer could not see its own id. The relay gives faddb67d only in short form; it is kept as a short id (333.58). Every receipt was relayed unchanged by the coordinator thread. Review times are omitted.",
+    "Authorship: this record is written by the coordinator thread mcp:launch:2fa6f2e2... `git:Kernol12` in `authors` is the commit identity, not the author of the work: all TWITCH-001 commits carry that git identity, while the work was authored by delegated Claude sessions whose ids are not recoverable from the receipts or PR bodies (333.58). The receipts name the I5 author worktree t3-acffd8e8-53ffa2e8ac74e3ad (comments 7353988028, 7354007360 and 7362618420); no receipt or PR body names the tests or earlier implementation author sessions by id. The brief stays at the archived path docs/tasks/EPIC-010/TWITCH-001.md, as for the other archived identities. The task pointer docs/tasks/TWITCH-001.md (\"Work type: implementation\") is bound in the implementation packet."
+  ],
+  "verification": {},
+  "review": null,
+  "workflow": {
+    "required_stages": [
+      "tests",
+      "implementation"
+    ],
+    "stages": {
+      "tests": {
+        "revision": "7dffe8ebf672bceb6e1779ff792071776c5e8f4e",
+        "authors": [
+          "git:Kernol12",
+          "claude:mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0"
+        ],
+        "paths": [
+          "tests/qt/twitch_001/controls.cpp",
+          "tests/qt/twitch_001/flows.hpp",
+          "tests/qt/twitch_001/vectors.hpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:4ba6bb65-ba1c-4f51-9d89-aaf3a6dcc621",
+            "revision": "f27b42deefd1c4869c983701e05426760d2c8b0c",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7334809303",
+            "findings": [
+              "R333P4-1",
+              "R333P4-2",
+              "R333P4-3",
+              "R333P4-4"
+            ],
+            "blocking_findings": [
+              "R333P4-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a234fc-07a5-75b0-994f-ff4f1272aa83",
+            "revision": "006efb71f8eb3a9077ce9964ef9e3fbbfb693bf9",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7334866578",
+            "findings": [
+              "V1097-1",
+              "V1097-2",
+              "V1097-3",
+              "V1097-4"
+            ],
+            "blocking_findings": [
+              "V1097-1",
+              "V1097-2",
+              "V1097-4"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23507-1b1f-71f2-8513-75a6a5d936e2",
+            "revision": "7dffe8ebf672bceb6e1779ff792071776c5e8f4e",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7335058504",
+            "findings": [
+              "V1097-5"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:73099a9c-f454-4068-af3d-641855e69534",
+            "revision": "7dffe8ebf672bceb6e1779ff792071776c5e8f4e",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1097#issuecomment-7335170739",
+            "findings": [
+              "C1097-1",
+              "C1097-2",
+              "C1097-3"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "revision": "ea7375c6da0c33588b2b1b611569f1af5d2c7c59",
+        "authors": [
+          "git:Kernol12",
+          "claude:mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0",
+          "claude:t3-acffd8e8-53ffa2e8ac74e3ad"
+        ],
+        "paths": [
+          ".github/workflows/ci.yml",
+          "docs/TEST_STRATEGY.md",
+          "docs/contracts/twitch-authorization-clarifications-v1.md",
+          "docs/contracts/twitch-authorization-records-v1.md",
+          "docs/contracts/twitch-authorization-state-v1.md",
+          "docs/tasks/TWITCH-001.md",
+          "server/CMakeLists.txt",
+          "server/include/subathon/server/detail/twitch_sqlite_grant_store.hpp",
+          "server/include/subathon/server/detail/twitch_store_outcome.hpp",
+          "server/include/subathon/server/twitch_authorization.hpp",
+          "server/include/subathon/server/twitch_authorization_records.hpp",
+          "server/src/twitch/wire.cpp",
+          "server/src/twitch/wire.hpp",
+          "server/src/twitch_authorization.cpp",
+          "server/src/twitch_authorization_records.cpp",
+          "server/src/twitch_secret_bytes.cpp",
+          "server/src/twitch_sqlite_grant_store.cpp",
+          "server/src/twitch_store_outcome.cpp",
+          "tests/qt/CMakeLists.txt",
+          "tests/qt/twitch_001/CMakeLists.txt",
+          "tests/qt/twitch_001/callback_tests.cpp",
+          "tests/qt/twitch_001/erasure_tests.cpp",
+          "tests/qt/twitch_001/fixture.hpp",
+          "tests/qt/twitch_001/health_tests.cpp",
+          "tests/qt/twitch_001/management_tests.cpp",
+          "tests/qt/twitch_001/records_tests.cpp",
+          "tests/qt/twitch_001/refresh_tests.cpp",
+          "tests/qt/twitch_001/setup_tests.cpp",
+          "tests/qt/twitch_001/sqlite_store_fixture.hpp",
+          "tests/qt/twitch_001/sqlite_store_tests.cpp",
+          "tests/qt/twitch_001/store_outcome_tests.cpp",
+          "tools/binary_closures/sqlite-reference-capture-debug.json"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:36804ac1-492c-4799-8b52-c7aad40cb785",
+            "revision": "26b75aa9d1abe67455384fcbe0f291825c6d3f02",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353984661",
+            "findings": [
+              "R333I5-1",
+              "R333I5-2",
+              "R333I5-3",
+              "R333I5-4",
+              "R333I5-5"
+            ],
+            "blocking_findings": [
+              "R333I5-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237bf-ba44-7151-b936-b8acc90aa043",
+            "revision": "a3980b17a6895e20ac4f9619c4234ce748615f15",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353989836",
+            "findings": [
+              "V333I5-1",
+              "V333I5-2",
+              "V333I5-3"
+            ],
+            "blocking_findings": [
+              "V333I5-1",
+              "V333I5-2",
+              "V333I5-3"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237cd-9028-7420-a88f-f7c25068b2c8",
+            "revision": "42b8d337b683c9db267428a85724fb6d4dc79c16",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353995071",
+            "findings": [
+              "V333I5-4",
+              "V333I5-5"
+            ],
+            "blocking_findings": [
+              "V333I5-4"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237d7-e29b-7d13-8abf-a129fc915e5b",
+            "revision": "c20980ac5a0830217b23d85feecd08f77ae9a9ff",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7353998429",
+            "findings": [
+              "V333I5-6",
+              "V333I5-7"
+            ],
+            "blocking_findings": [
+              "V333I5-6"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237e6-f2d8-7b81-b69d-b1ceff00c4f8",
+            "revision": "838795633262a65ee60a134ef34153da1f7e11ea",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7354003787",
+            "findings": [
+              "V333I5-8",
+              "V333I5-9"
+            ],
+            "blocking_findings": [
+              "V333I5-8"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237e9-a2cd-71a2-a9fd-c18ebd6d0eb5",
+            "revision": "838795633262a65ee60a134ef34153da1f7e11ea",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7354005512",
+            "findings": [],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:c0025cd3-622b-4f94-a861-97ba7941e509",
+            "revision": "838795633262a65ee60a134ef34153da1f7e11ea",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7354007360",
+            "findings": [
+              "C333I5-1"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2392e-f46e-7392-9d02-c395ea251e9d",
+            "revision": "ea7375c6da0c33588b2b1b611569f1af5d2c7c59",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7362618046",
+            "findings": [
+              "V1123-S1",
+              "V1123-S2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:a13eba5e-b53f-43c2-90be-f88ac197bc5f",
+            "revision": "ea7375c6da0c33588b2b1b611569f1af5d2c7c59",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1123#issuecomment-7362618420",
+            "findings": [
+              "C1123-S1",
+              "C1123-S2"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      }
+    }
+  }
+}

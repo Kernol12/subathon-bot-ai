@@ -15,11 +15,17 @@
 #include <subathon/server/testing/rule_chain_state_access.hpp>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
+#include "sqlite_clock_checkpoint.hpp"
+
 namespace rules_007 {
 using subathon::server::rule_chain_state::testing::Corruption;
 
 // The stopped v23 base, built once per process from a blank file by the shipped W1 v22 advance
 // and the private v23 rebuild, as storage_036's advance_v22/advance_v23 do. Scenarios copy it.
+// 1026.7: at exactly v22 it also stages W1's initial clock checkpoint and application head
+// through the shipped owner (stage_clock_checkpoint_initial, as storage_035's E12 store), so
+// every rule-chain unit operation can advance the head (route (a), 1026.3 Q2). The rebuild
+// keeps them; each unit stage then appends one clock evidence row.
 inline const QString &v23_base() {
     namespace s3 = storage_003_fixture;
     static const s3::DisposableFile file;
@@ -32,6 +38,30 @@ inline const QString &v23_base() {
             require(writer.open(file.path(), s3::profile(s3::blank_advance)) == StorageError::none,
                     "Open the blank base");
             s3::expect_guarded_v22_advance(writer, s3::compiled_successor(), witness);
+            s3::shutdown_writer(writer);
+        }
+        {
+            SqliteWriter writer;
+            require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
+                    "Open v22 for the clock checkpoint");
+            std::optional<std::variant<SqliteBundleInitialDisposition, WorkError>> staged;
+            s3::expect_commit(writer.run_idle_owner_work([&staged](auto context) {
+                using namespace subathon::core;
+                const auto session = context.begin();
+                const ApplicationStateSnapshot snapshot{
+                    "A", {"E", "active"},
+                    "W", {TimerLifecycle::Active, CountdownPhase::Main, 10000, 0, false},
+                    0,   {}};
+                staged = sqlite_detail::stage_clock_checkpoint_initial(
+                    session, {{RetainedKind::configuration, "W"}, "configuration", {}}, snapshot,
+                    {"I", "T", "L", {"S", "J"}, 1000, 0, s3::slot_document, s3::seed_root});
+                session.commit();
+                return 1;
+            }));
+            require(staged && std::get_if<SqliteBundleInitialDisposition>(&*staged) &&
+                        std::get<SqliteBundleInitialDisposition>(*staged) ==
+                            SqliteBundleInitialDisposition::inserted,
+                    "W1 stages the clock checkpoint and head at v22");
             s3::shutdown_writer(writer);
         }
         auto inspected = sqlite_detail::inspect_v22_pre_open(file.path(), s3::setup_profile);
@@ -48,6 +78,29 @@ inline const QString &v23_base() {
                            }),
                            23, 1);
         s3::shutdown_writer(writer);
+        {
+            SqliteWriter check;
+            require(check.open(file.path(), s3::setup_profile) == StorageError::none,
+                    "Open v23 to check the clock checkpoint");
+            qint64 checkpoints = 0, heads = 0;
+            s3::expect_commit(check.run_idle_owner_work([&](auto context) {
+                const auto session = context.begin();
+                checkpoints =
+                    session.execute({"SELECT count(*) FROM main.subathon_clock_checkpoint", {}})
+                        .at(0)
+                        .at(0)
+                        .toLongLong();
+                heads = session.execute({"SELECT count(*) FROM main.subathon_app_head", {}})
+                            .at(0)
+                            .at(0)
+                            .toLongLong();
+                session.commit();
+                return 1;
+            }));
+            require(checkpoints == 1 && heads == 1,
+                    "The v23 base keeps the clock checkpoint and head");
+            s3::shutdown_writer(check);
+        }
         return true;
     }();
     static_cast<void>(built);
@@ -130,6 +183,9 @@ class Scenario {
     FakeArrivals arrivals;
     FakeActions actions;
     FakeMilestones milestones;
+    FakeAuthority authority;
+    // The authority port the host is made with ([69]); a row may set it to nullptr (no port).
+    AuthorityPort *authority_port = &authority;
     ChainStoreLimits limits;
     std::unique_ptr<SqliteWriter> writer;
     std::unique_ptr<RuleChainHost> host;
@@ -250,6 +306,17 @@ class Scenario {
         require(found.has_value(), "Chain rows are readable");
         return *found;
     }
+    // [73] (1026.13 Q1026-N): review(), notices() and audits() say unavailable with nullopt.
+    // These unwrap a reader a row needs available, behind an explicit has_value() check: an
+    // unavailable reader fails the row instead of reading as an empty list.
+    template <class T>
+    static std::vector<T> available(std::optional<std::vector<T>> read, const char *reader) {
+        require(read.has_value(), std::string(reader) + " is available");
+        return std::move(*read);
+    }
+    std::vector<HeldItem> review() const { return available(host->review(), "review()"); }
+    std::vector<Notice> notices() const { return available(host->notices(), "notices()"); }
+    std::vector<Audit> audits() const { return available(host->audits(), "audits()"); }
     std::string event(const std::string &root, std::size_t ordinal) const {
         return rows(root).events.at(ordinal).event.binding.event;
     }
@@ -335,8 +402,8 @@ class Scenario {
     }
     void make() {
         successor.reopen = [this] { reopen(); };
-        host = std::make_unique<RuleChainHost>(*writer, "I",
-                                               HostPorts{arrivals, actions, milestones}, limits);
+        host = std::make_unique<RuleChainHost>(
+            *writer, "I", HostPorts{arrivals, actions, milestones, authority_port}, limits);
     }
     ChainRefusal unit_fault(faults::WorkControlFault f) {
         return subathon::server::rule_chain_state::testing::ChainStoreAccess::arm_unit_fault(*host,

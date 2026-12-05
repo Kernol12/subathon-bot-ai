@@ -4,6 +4,7 @@
 #include "contribution_review_writer_access.hpp"
 #include "intake_recovery_writer_access.hpp"
 #include "sqlite_connection.hpp"
+#include "sqlite_guarded_projection.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_successor_catalog.hpp"
 #include "sqlite_v22_catalog.hpp"
@@ -22,9 +23,11 @@
 #include <QThread>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <deque>
 #include <limits>
 #include <mutex>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -53,6 +56,43 @@ QString canonical_file(const QString &path) {
         return existing;
     const QString parent = file.dir().canonicalPath();
     return parent.isEmpty() ? QString{} : QDir(parent).filePath(file.fileName());
+}
+
+// C9: the writer needs SQLite 3.43.0 or later (octet_length in the C3 guards). The
+// version comes from a private in-memory connection of the same QSQLITE driver, so a
+// refusal touches no store file, sidecar or lease. Tests may raise the floor.
+std::mutex sqlite_floor_mutex;
+std::optional<detail::SqliteVersion> sqlite_floor_override;
+
+bool sqlite_meets_floor() {
+    detail::SqliteVersion floor{3, 43, 0};
+    {
+        const std::lock_guard lock(sqlite_floor_mutex);
+        if (sqlite_floor_override)
+            floor = *sqlite_floor_override;
+    }
+    Connection probe;
+    if (!probe.open(":memory:", false))
+        return false;
+    QString version;
+    {
+        QSqlQuery query(probe.database());
+        if (!query.exec("SELECT sqlite_version()") || !query.next())
+            return false;
+        version = query.value(0).toString();
+    }
+    const auto parts = version.split('.');
+    if (parts.size() != 3)
+        return false;
+    int number[3]{};
+    for (int i = 0; i < 3; ++i) {
+        bool ok = false;
+        number[i] = parts[i].toInt(&ok);
+        if (!ok || number[i] < 0)
+            return false;
+    }
+    return std::tie(number[0], number[1], number[2]) >=
+           std::tie(floor.major, floor.minor, floor.patch);
 }
 
 bool take_writer_lease(const QString &path) {
@@ -356,7 +396,7 @@ bool valid_batch(const WriteBatch &batch, const StorageLimits &limits, bool gove
         return false;
     qsizetype remaining = limits.bound_value_bytes;
     for (const auto &statement : batch) {
-        if (statement.sql.toUtf8().size() > limits.statement_utf8_bytes ||
+        if (detail::accounted_utf8_bytes(statement) > limits.statement_utf8_bytes ||
             (!allowed_writer_sql(statement.sql) ||
              (governing && !allowed_governing_sql(statement.sql))))
             return false;
@@ -387,6 +427,51 @@ WriteBatch owned_batch(const WriteBatch &batch) {
         }
     }
     return owned;
+}
+
+// STORAGE-025 T1 observation hook (test-only). Inert while no observer is set.
+std::mutex guard_observer_mutex;
+std::atomic_bool guard_observer_set{false};
+detail::GuardObservationAccess::Observer guard_observer;
+
+void observe_guarded(const SqlStatement &statement) {
+    if (!guard_observer_set.load(std::memory_order_acquire))
+        return;
+    const std::lock_guard lock(guard_observer_mutex);
+    if (guard_observer)
+        guard_observer({statement.sql, statement.sql.toUtf8().size(),
+                        detail::accounted_utf8_bytes(statement), statement.guard->entries});
+}
+
+bool is_type(const QVariant &type, const char *expected) {
+    return type.metaType().id() == QMetaType::QString && type.toString() == expected;
+}
+
+// C5: charges one fetched guarded row as main would. A withheld TEXT or BLOB value costs
+// 8 B plus its stored byte length, as a fetched one does; added companions cost nothing.
+// Where main's own projection already withheld the value (an existing guard, 750.30),
+// main's cell was NULL, so the withheld value costs 8 B like any NULL cell.
+bool charge_row(qsizetype &remaining, const SqlRow &row, const detail::SqlGuard &guard) {
+    const qsizetype main_cells = std::min<qsizetype>(row.size(), guard.main_cells);
+    QList<qsizetype> withheld_length(main_cells, -1);
+    for (const auto &g : guard.guarded) {
+        if (g.value >= main_cells || g.type >= row.size() || g.length >= row.size())
+            return false;
+        const auto &value = row[g.value], &type = row[g.type], &length = row[g.length];
+        if (g.existing || !value.isNull() || !(is_type(type, "text") || is_type(type, "blob")))
+            continue;
+        const auto id = length.metaType().id();
+        if ((id != QMetaType::Int && id != QMetaType::LongLong) || length.toLongLong() < 0)
+            return false; // C3 always reports a TEXT or BLOB length; never reached.
+        withheld_length[g.value] = length.toLongLong();
+    }
+    for (qsizetype cell = 0; cell < main_cells; ++cell) {
+        if (withheld_length[cell] < 0
+                ? !consume_value(remaining, row[cell])
+                : !consume(remaining, 8) || !consume(remaining, withheld_length[cell]))
+            return false;
+    }
+    return true;
 }
 
 struct ReviewSqlAllowance {
@@ -426,6 +511,9 @@ ReadResult statement_result(Connection &connection, const SqlStatement &statemen
         ledger.bindings += statement.bindings.size();
         ledger.binding_bytes += clock->binding_bytes;
     }
+    const auto *guard = statement.guard.get();
+    if (guard)
+        observe_guarded(statement);
     if (!query.prepare(statement.sql))
         return {sql_error(query.lastError()), {}};
     for (const auto &value : statement.bindings)
@@ -438,15 +526,26 @@ ReadResult statement_result(Connection &connection, const SqlStatement &statemen
             return {StorageError::result_limit, {}};
         SqlRow row;
         const int columns = query.record().count();
-        if ((authority && !consume(authority->sql.result_cells, columns)) ||
-            (review && !consume(review->result_cells, columns)))
+        // C5: only main's cells count; companions the guard added are excluded.
+        const qsizetype counted = guard ? std::min<qsizetype>(columns, guard->main_cells) : columns;
+        if ((authority && !consume(authority->sql.result_cells, counted)) ||
+            (review && !consume(review->result_cells, counted)))
             return {StorageError::result_limit, {}};
         const auto before = remaining_bytes;
-        for (int column = 0; column < columns; ++column) {
-            QVariant value = query.value(column);
-            if (!consume_value(remaining_bytes, value))
+        if (!guard) {
+            // As on main: charge each value before keeping it; stop at the first over budget.
+            for (int column = 0; column < columns; ++column) {
+                QVariant value = query.value(column);
+                if (!consume_value(remaining_bytes, value))
+                    return {StorageError::result_limit, {}};
+                row.append(std::move(value));
+            }
+        } else {
+            // A guarded row needs its companions to charge a withheld value (C5).
+            for (int column = 0; column < columns; ++column)
+                row.append(query.value(column));
+            if (!charge_row(remaining_bytes, row, *guard))
                 return {StorageError::result_limit, {}};
-            row.append(std::move(value));
         }
         const auto excess = std::max(qsizetype{}, before - remaining_bytes - 18240);
         if ((authority && !consume(authority->sql.result_documents, excess)) ||
@@ -457,7 +556,7 @@ ReadResult statement_result(Connection &connection, const SqlStatement &statemen
             // The ordinary writer budgets bound rows and bytes. Each admitted
             // cell costs at least eight bytes, bounding the cumulative cells too.
             ++clock->ledger.rows;
-            clock->ledger.cells += columns;
+            clock->ledger.cells += counted;
             clock->ledger.result_bytes += before - remaining_bytes;
         }
     }
@@ -789,7 +888,8 @@ class SqliteWorkState final {
                   !consume(authority->sql.binding_cells, statement.bindings.size()))) ||
                 !consume(statements_left_, 1))
                 fail(WorkError::resource_limit);
-            const auto width = statement.sql.toUtf8().size();
+            // C5, 750.17: the guard's own SQL text is excluded from every width limit.
+            const auto width = detail::accounted_utf8_bytes(statement);
             if (width > (review_ ? std::min(limits_.statement_utf8_bytes, qsizetype(65536))
                                  : limits_.statement_utf8_bytes) ||
                 (review_ && !consume(review_->binding_cells, statement.bindings.size())))
@@ -1073,6 +1173,8 @@ class SqliteWriter::Impl {
             return StorageError::writer_already_open;
         if (path.isEmpty() || path == ":memory:" || !valid_limits(limits))
             return StorageError::invalid_options;
+        if (!sqlite_meets_floor())
+            return StorageError::open_failed;
         const QString canonical = canonical_file(path);
         if (canonical.isEmpty())
             return StorageError::open_failed;
@@ -1773,4 +1875,14 @@ ReadResult SqliteReader::read(const SqlStatement &statement, qsizetype max_rows)
     return impl_->read(statement, max_rows);
 }
 StorageError SqliteReader::close() { return impl_->close(); }
+
+void detail::GuardObservationAccess::observe(Observer observer) {
+    const std::lock_guard lock(guard_observer_mutex);
+    guard_observer = std::move(observer);
+    guard_observer_set.store(bool(guard_observer), std::memory_order_release);
+}
+void detail::SqliteFloorAccess::set(std::optional<SqliteVersion> floor) {
+    const std::lock_guard lock(sqlite_floor_mutex);
+    sqlite_floor_override = floor;
+}
 } // namespace subathon::server

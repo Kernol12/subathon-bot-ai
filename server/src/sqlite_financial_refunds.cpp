@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "financial_refund_live_p.hpp"
 #include "sqlite_application_bundle_access_p.hpp"
+#include "sqlite_clock_follow_p.hpp"
 #include "sqlite_financial_catalog.hpp"
 #include "sqlite_financial_hold_access.hpp"
 #include "sqlite_financial_values.hpp"
@@ -53,6 +54,7 @@ using fs::blob;
 using fs::corrupt;
 using fs::integer;
 using fs::reference;
+using milestone_sql::absent;
 using D = FinancialDisposition;
 using Life = core::TimerLifecycle;
 using TD = RefundTimerDisposition;
@@ -105,6 +107,53 @@ QByteArray document(const QVariant &cell) {
     return cell.toByteArray();
 }
 
+// STORAGE-025 (C1): every financial read of a stored value is a bare guarded
+// projection of main's own column list; decoders take the entry that emitted the
+// cell. A withheld value is a NULL value cell, which each decoder refuses exactly
+// as it refused main's fetched value (invalid_stored_data, or a key mismatch).
+guarded_sql::Projection projection(qsizetype main_cells) {
+    guarded_sql::Bounds bounds;
+    bounds.reference = guarded_sql::reference_bytes;
+    bounds.document = fs::document_limit;
+    return guarded_sql::Projection::bare(bounds, main_cells);
+}
+std::optional<SqlRow> one(const SqliteWorkSession &s, const guarded_sql::Projection &p,
+                          const QString &tail, QList<QVariant> values) {
+    auto rows = s.execute(p.select(tail, std::move(values)));
+    if (rows.size() > 1)
+        corrupt();
+    if (rows.empty())
+        return {};
+    return std::move(rows.front());
+}
+// Type, then length (1..fs::document_limit), then the value (C4); every refusal is
+// document()'s for main's fetched value (invalid_stored_data, Refusals table).
+QByteArray document(const SqlRow &row, guarded_sql::Document e) {
+    if (!milestone_sql::stored_type(row, e, "blob"))
+        corrupt();
+    const auto size = milestone_sql::stored_length(row, e);
+    if (size < 1 || size > e.bound)
+        corrupt();
+    return document(row[e.value]);
+}
+// A `bytes` cell compared or decoded as bytes, as main's toByteArray() did. A
+// fixed-width cell is never withheld and converts as on main (C3). A TEXT or BLOB
+// whose length companion exceeds N was withheld: it is no key, so the comparison
+// fails or the codec refuses, as for main's fetched N+1-byte value.
+QByteArray bytes_of(const SqlRow &row, guarded_sql::Bytes e) {
+    if ((milestone_sql::stored_type(row, e, "text") ||
+         milestone_sql::stored_type(row, e, "blob")) &&
+        milestone_sql::stored_length(row, e) > e.bound)
+        return {};
+    return row[e.value].toByteArray();
+}
+struct KeyEntries {
+    guarded_sql::Ref scope, ref;
+};
+KeyEntries key_entries(guarded_sql::Projection &p, const QString &prefix = {}) {
+    return {p.ref(prefix + "operation_scope"), p.ref(prefix + "operation_ref")};
+}
+
 std::string generated_ref(const ApplicationOperationKey &key, const std::string &purpose) {
     fs::Document doc;
     doc.operation(key);
@@ -117,8 +166,8 @@ QList<QVariant> basis_values(const ApplicationOriginalComponent &basis) {
     values.append(int(basis.component_kind));
     return values;
 }
-ApplicationOperationKey row_key(const SqlRow &row, qsizetype start = 0) {
-    return {reference(row[start]), reference(row[start + 1])};
+ApplicationOperationKey row_key(const SqlRow &row, const KeyEntries &e) {
+    return {reference(row, e.scope), reference(row, e.ref)};
 }
 
 void require_catalog(const SqliteWorkSession &session) {
@@ -487,36 +536,41 @@ std::optional<core::RefundTimeCredit> time_credit(const ApplicationEffect *effec
 // shipped delivery decoder. Jobs may have legitimately advanced since acceptance.
 void verify_milestone_jobs(const SqliteWorkSession &s, const MilestoneOccurrenceKey &occurrence) {
     const auto key = blob(occurrence.ref);
-    auto group = one(s,
-                     "SELECT operation_scope,operation_ref FROM main.subathon_milestone_groups "
-                     "WHERE occurrence_ref=?",
-                     {key});
+    auto gp = projection(2);
+    const auto group_key = key_entries(gp);
+    auto group = one(s, gp, "FROM main.subathon_milestone_groups WHERE occurrence_ref=?", {key});
     if (!group)
         corrupt();
-    const auto origin = row_key(*group);
-    const auto rows = s.execute(
-        {"SELECT action_ordinal,kind,action_ref,version_ref,operation_scope,operation_ref,job_ref "
-         "FROM main.subathon_milestone_actions WHERE occurrence_ref=? ORDER BY action_ordinal "
-         "LIMIT ?",
-         {key, fs::collection_limit + 1}});
+    const auto origin = row_key(*group, group_key);
+    auto ap = projection(7);
+    const auto ordinal = ap.scalar("action_ordinal");
+    const auto action_kind = ap.scalar("kind");
+    const auto action_ref = ap.ref("action_ref");
+    const auto version_ref = ap.ref("version_ref");
+    const auto job_key = key_entries(ap);
+    const auto job_ref = ap.ref("job_ref");
+    const auto rows = s.execute(ap.select(
+        "FROM main.subathon_milestone_actions WHERE occurrence_ref=? ORDER BY action_ordinal "
+        "LIMIT ?",
+        {key, fs::collection_limit + 1}));
     if (rows.size() > fs::collection_limit)
         throw SqliteBundleStorageFailure(Reason::result_limit);
     qint64 position = 0;
     const SqliteDeliveryJobStore jobs(s);
     for (const auto &row : rows) {
-        if (integer(row[0]) != ++position)
+        if (integer(row, ordinal) != ++position)
             corrupt();
-        const auto kind = integer(row[1]);
-        const auto action = reference(row[2]);
-        const auto version = reference(row[3]);
+        const auto kind = integer(row, action_kind);
+        const auto action = reference(row, action_ref);
+        const auto version = reference(row, version_ref);
         if (kind == int(MilestoneActionKind::automation)) {
-            const auto operation = row_key(row, 4);
-            const auto job = jobs.lookup({operation, reference(row[6])});
+            const auto operation = row_key(row, job_key);
+            const auto job = jobs.lookup({operation, reference(row, job_ref)});
             if (!same(operation, origin) || !job || job->capture.action_ref != action ||
                 job->capture.action_version_ref != version)
                 corrupt();
-        } else if (kind != int(MilestoneActionKind::bonus) || !row[4].isNull() ||
-                   !row[5].isNull() || !row[6].isNull()) {
+        } else if (kind != int(MilestoneActionKind::bonus) || !absent(row, job_key.scope) ||
+                   !absent(row, job_key.ref) || !absent(row, job_ref)) {
             corrupt();
         }
     }
@@ -524,19 +578,27 @@ void verify_milestone_jobs(const SqliteWorkSession &s, const MilestoneOccurrence
 
 std::optional<FinancialRefundRecord> read_refund(const SqliteWorkSession &s,
                                                  const ApplicationOperationKey &key) {
-    auto route = one(s,
-                     "SELECT payment,position,receipt_id,economic,subject,time_ordinal,restored,"
-                     "hold_ref,document FROM main.subathon_financial_refunds WHERE " +
-                         QString(key_filter),
+    auto rp = projection(9);
+    const auto payment = rp.document("payment");
+    const auto position_cell = rp.scalar("position");
+    const auto receipt_id = rp.bytes("receipt_id");
+    const auto economic = rp.document("economic");
+    const auto subject = rp.bytes("subject");
+    const auto time_ordinal = rp.scalar("time_ordinal");
+    const auto restored = rp.scalar("restored");
+    const auto hold_ref = rp.ref("hold_ref");
+    const auto journal = rp.document("document");
+    auto route = one(s, rp, "FROM main.subathon_financial_refunds WHERE " + QString(key_filter),
                      fs::operation_values(key));
     Access access(s, {});
     if (!route) {
         // A branded bundle without its journal cannot prove absence of the unit.
-        auto operation = one(s,
-                             "SELECT choices_format_ref FROM main.subathon_app_operations WHERE " +
-                                 QString(key_filter),
-                             fs::operation_values(key));
-        if (operation && reference(operation->front()) == refund_format)
+        auto op = projection(1);
+        const auto choices_format = op.ref("choices_format_ref");
+        auto operation =
+            one(s, op, "FROM main.subathon_app_operations WHERE " + QString(key_filter),
+                fs::operation_values(key));
+        if (operation && reference(*operation, choices_format) == refund_format)
             corrupt();
         return {};
     }
@@ -555,13 +617,14 @@ std::optional<FinancialRefundRecord> read_refund(const SqliteWorkSession &s,
     const auto previous_position = intent.number();
     const auto principal = intent.principal();
     intent.finish();
-    const auto position = integer((*route)[1]);
+    const auto position = integer(*route, position_cell);
     const auto receipt = app->intent.receipt_id;
     if (previous_position < 0 || previous_position == maximum ||
-        position != previous_position + 1 || document((*route)[0]) != fs::payment_key(c.payment) ||
-        (*route)[2].toByteArray() != encode_receipt_uint64(receipt.value) ||
-        document((*route)[3]) != fs::economic_key(c) ||
-        (*route)[4].toByteArray() != encode_plan_revision_uint64(c.contribution.value) ||
+        position != previous_position + 1 ||
+        document(*route, payment) != fs::payment_key(c.payment) ||
+        bytes_of(*route, receipt_id) != encode_receipt_uint64(receipt.value) ||
+        document(*route, economic) != fs::economic_key(c) ||
+        bytes_of(*route, subject) != encode_plan_revision_uint64(c.contribution.value) ||
         c.contribution != *app->intent.contribution_id ||
         app->intent.reversal_ref != generated_ref(key, "financial-refund"))
         corrupt();
@@ -594,30 +657,31 @@ std::optional<FinancialRefundRecord> read_refund(const SqliteWorkSession &s,
     std::optional<FinancialTimerHoldReason> hold_reason;
     std::vector<MilestoneRefundObservation> milestones;
     std::optional<financial_live::Evidence> live;
-    auto p = decode_facts(document((*route)[8]), *app, timer, hold_reason, milestones, live);
+    auto p = decode_facts(document(*route, journal), *app, timer, hold_reason, milestones, live);
     const auto amounts = money(*support, *refund, c.payment, p.previous_money);
     if (!amounts || p.accepted_money > amounts->original || !money_matches(p, *amounts) ||
-        p.time.has_value() != !(*route)[5].isNull() ||
-        hold_reason.has_value() != !(*route)[7].isNull() ||
+        p.time.has_value() != !absent(*route, time_ordinal) ||
+        hold_reason.has_value() != !absent(*route, hold_ref) ||
         hold_reason.has_value() != (timer && timer->disposition == TD::held) ||
-        integer((*route)[6]) != (timer ? timer->actual.restored : 0))
+        integer(*route, restored) != (timer ? timer->actual.restored : 0))
         corrupt();
-    auto head =
-        one(s,
-            "SELECT position FROM main.subathon_financial_payment_heads "
-            "WHERE payment=? AND support_receipt=?",
-            {fs::payment_key(c.payment), encode_receipt_uint64(c.payment.support_receipt.value)});
-    if (!head || integer(head->front()) < position)
+    auto hp = projection(1);
+    const auto head_position = hp.scalar("position");
+    auto head = one(
+        s, hp, "FROM main.subathon_financial_payment_heads WHERE payment=? AND support_receipt=?",
+        {fs::payment_key(c.payment), encode_receipt_uint64(c.payment.support_receipt.value)});
+    if (!head || integer(*head, head_position) < position)
         corrupt();
     std::optional<GroupedRefundEntitlement> previous_time;
     if (previous_position != 0) {
-        auto previous = one(s,
-                            "SELECT document FROM main.subathon_financial_refunds "
-                            "WHERE payment=? AND position=?",
-                            {fs::payment_key(c.payment), qint64(previous_position)});
+        auto pp = projection(1);
+        const auto prior_document = pp.document("document");
+        auto previous =
+            one(s, pp, "FROM main.subathon_financial_refunds WHERE payment=? AND position=?",
+                {fs::payment_key(c.payment), qint64(previous_position)});
         if (!previous)
             corrupt();
-        fs::Document prior(document(previous->front()), true);
+        fs::Document prior(document(*previous, prior_document), true);
         (void)prior.exact();
         if (prior.exact() != p.previous_money)
             corrupt();
@@ -641,7 +705,8 @@ std::optional<FinancialRefundRecord> read_refund(const SqliteWorkSession &s,
                  : previous_position != 0 || time.previous != RefundTimeAllocation{}) ||
             !credit || !same(time.original.operation, c.original) ||
             time.original.component_kind != CK::main_delta ||
-            integer((*route)[5]) != time.request_ordinal || !effect || !effect->deficit_policy ||
+            integer(*route, time_ordinal) != time.request_ordinal || !effect ||
+            !effect->deficit_policy ||
             !time_matches(
                 time, core::calculate_refund_time_entitlement(
                           *amounts, *credit, {time.previous.main, time.previous.restoration})) ||
@@ -655,11 +720,11 @@ std::optional<FinancialRefundRecord> read_refund(const SqliteWorkSession &s,
             effect->components[2].units != -timer->actual.unapplied_main)
             corrupt();
         if (hold_reason) {
-            const auto hold_ref = reference((*route)[7]);
-            if (hold_ref != generated_ref(key, "financial-hold"))
+            const auto held_ref = reference(*route, hold_ref);
+            if (held_ref != generated_ref(key, "financial-hold"))
                 corrupt();
             hold = FinancialTimerHold{
-                {hold_ref, "v1"}, c.contribution, c.payment, position, key, time, *hold_reason};
+                {held_ref, "v1"}, c.contribution, c.payment, position, key, time, *hold_reason};
         }
     }
     const auto actual = timer ? timer->actual : RefundTimerActual{};
@@ -703,15 +768,17 @@ std::optional<FinancialRefundRecord> read_refund(const SqliteWorkSession &s,
             corrupt();
         const QString table = edit ? "main.subathon_milestone_edit_refund_decisions"
                                    : "main.subathon_milestone_refund_decisions";
-        auto saved = one(s,
-                         "SELECT score_before_micro_points,score_after_micro_points,"
-                         "current_target_micro_points,policy FROM " +
-                             table + " WHERE occurrence_ref=? AND refund_ref=?",
+        auto sp = projection(4);
+        const auto score_before = sp.scalar("score_before_micro_points");
+        const auto score_after = sp.scalar("score_after_micro_points");
+        const auto current_target = sp.scalar("current_target_micro_points");
+        const auto policy = sp.scalar("policy");
+        auto saved = one(s, sp, "FROM " + table + " WHERE occurrence_ref=? AND refund_ref=?",
                          {blob(m.occurrence.ref), blob(m.refund_ref)});
-        if (!saved || integer((*saved)[0]) != m.score_before_micro_points ||
-            integer((*saved)[1]) != m.score_after_micro_points ||
-            integer((*saved)[2]) != m.current_target_micro_points ||
-            integer((*saved)[3]) != int(m.policy))
+        if (!saved || integer(*saved, score_before) != m.score_before_micro_points ||
+            integer(*saved, score_after) != m.score_after_micro_points ||
+            integer(*saved, current_target) != m.current_target_micro_points ||
+            integer(*saved, policy) != int(m.policy))
             corrupt();
         const SqliteMilestoneGroupDecisions decisions(s);
         (void)decisions.pending_disposition(m.occurrence);
@@ -744,24 +811,27 @@ std::optional<FinancialRefundRecord> read_refund(const SqliteWorkSession &s,
 
 std::optional<FinancialTimerResolution> read_resolution(const SqliteWorkSession &s,
                                                         const ApplicationOperationKey &key) {
-    auto route = one(s,
-                     "SELECT hold_ref,before_token,advanced_token,after_token,document "
-                     "FROM main.subathon_financial_resolutions WHERE " +
-                         QString(key_filter),
+    auto rp = projection(5);
+    const auto hold_cell = rp.ref("hold_ref");
+    const auto before_token = rp.ref("before_token");
+    const auto advanced_token = rp.ref("advanced_token");
+    const auto after_token = rp.ref("after_token");
+    const auto journal = rp.document("document");
+    auto route = one(s, rp, "FROM main.subathon_financial_resolutions WHERE " + QString(key_filter),
                      fs::operation_values(key));
     if (!route)
         return {};
-    const auto hold_ref = reference((*route)[0]);
-    auto source = one(s,
-                      "SELECT operation_scope,operation_ref FROM main.subathon_financial_refunds "
-                      "WHERE hold_ref=?",
-                      {blob(hold_ref)});
+    const auto hold_ref = reference(*route, hold_cell);
+    auto sp = projection(2);
+    const auto source_key = key_entries(sp);
+    auto source =
+        one(s, sp, "FROM main.subathon_financial_refunds WHERE hold_ref=?", {blob(hold_ref)});
     if (!source)
         corrupt();
-    auto refund = read_refund(s, row_key(*source));
+    auto refund = read_refund(s, row_key(*source, source_key));
     if (!refund || !refund->hold)
         corrupt();
-    fs::Document data(document((*route)[4]), true);
+    fs::Document data(document(*route, journal), true);
     auto command = read_timer_command(key, data.bytes());
     const auto timer = data.timer();
     const auto policy = Policy(data.range(0, 2));
@@ -769,9 +839,9 @@ std::optional<FinancialTimerResolution> read_resolution(const SqliteWorkSession 
     const auto live = financial_live::read_evidence(data);
     data.finish();
     Access access(s, {});
-    auto before = access.state(reference((*route)[1]));
-    auto advanced = access.state(reference((*route)[2]));
-    auto after = access.state(reference((*route)[3]));
+    auto before = access.state(reference(*route, before_token));
+    auto advanced = access.state(reference(*route, advanced_token));
+    auto after = access.state(reference(*route, after_token));
     if (std::ranges::count_if(command.expected_active,
                               [&](const auto &loc) { return same(loc, command.origin); }) != 1 ||
         !same(command.origin, refund->hold->locator) || command.payment != refund->hold->payment ||
@@ -815,19 +885,21 @@ std::vector<FinancialTimerHold> active_financial(const SqliteWorkSession &s,
     const auto *cid = std::get_if<core::ContributionId>(&subject.id);
     if (!cid)
         return {};
+    auto cp = projection(4);
+    const auto refund_key = key_entries(cp, "f.");
+    const auto resolution_key = key_entries(cp, "r.");
     const auto rows = s.execute(
-        {"SELECT f.operation_scope,f.operation_ref,r.operation_scope,r.operation_ref" +
-             fs::hold_candidates_for_subject + " ORDER BY f.hold_ref LIMIT ?",
-         {encode_plan_revision_uint64(cid->value), fs::collection_limit + 1}});
+        cp.select((fs::hold_candidates_for_subject + " ORDER BY f.hold_ref LIMIT ?").trimmed(),
+                  {encode_plan_revision_uint64(cid->value), fs::collection_limit + 1}));
     if (rows.size() > fs::collection_limit)
         throw SqliteBundleStorageFailure(Reason::result_limit);
     std::vector<FinancialTimerHold> result;
     for (const auto &row : rows) {
-        const auto key = row_key(row);
-        if (!row[2].isNull() || !row[3].isNull()) {
+        const auto key = row_key(row, refund_key);
+        if (!absent(row, resolution_key.scope) || !absent(row, resolution_key.ref)) {
             // The legacy writer carries the same envelope across a resolution.
             // A rebound envelope requires validation regardless of the tag.
-            const auto closure = read_resolution(s, row_key(row, 2));
+            const auto closure = read_resolution(s, row_key(row, resolution_key));
             if (!closure || closure->held.subject != *cid ||
                 !same(closure->held.refund_operation, key))
                 corrupt();
@@ -849,28 +921,33 @@ std::optional<PaymentHead> payment_head(const SqliteWorkSession &s,
                                         const FinancialPaymentKey &payment) {
     const auto key = fs::payment_key(payment);
     const auto support = encode_receipt_uint64(payment.support_receipt.value);
-    auto head =
-        one(s,
-            "SELECT payment,position,support_receipt FROM main.subathon_financial_payment_heads "
-            "WHERE payment=? OR support_receipt=? LIMIT 1",
-            {key, support});
-    auto last =
-        one(s,
-            "SELECT operation_scope,operation_ref,position FROM main.subathon_financial_refunds "
-            "WHERE payment=? ORDER BY position DESC LIMIT 1",
-            {key});
+    auto hp = projection(3);
+    const auto head_payment = hp.document("payment");
+    const auto head_position = hp.scalar("position");
+    const auto head_support = hp.bytes("support_receipt");
+    auto head = one(s, hp,
+                    "FROM main.subathon_financial_payment_heads WHERE payment=? OR "
+                    "support_receipt=? LIMIT 1",
+                    {key, support});
+    auto lp = projection(3);
+    const auto last_key = key_entries(lp);
+    const auto last_position = lp.scalar("position");
+    auto last = one(s, lp,
+                    "FROM main.subathon_financial_refunds WHERE payment=? ORDER BY position DESC "
+                    "LIMIT 1",
+                    {key});
     if (!head) {
         if (last)
             corrupt();
         return PaymentHead{};
     }
-    if (document(head->front()) != key || (*head)[2].toByteArray() != support)
+    if (document(*head, head_payment) != key || bytes_of(*head, head_support) != support)
         return {};
-    if (!last || integer((*last)[2]) != integer((*head)[1]))
+    if (!last || integer(*last, last_position) != integer(*head, head_position))
         corrupt();
-    const auto latest = read_refund(s, row_key(*last));
+    const auto latest = read_refund(s, row_key(*last, last_key));
     if (!latest || latest->command.correlation->payment != payment ||
-        latest->payment_position != integer((*head)[1]))
+        latest->payment_position != integer(*head, head_position))
         corrupt();
     return PaymentHead{latest->payment_position, latest->entitlement.accepted_money};
 }
@@ -904,18 +981,17 @@ struct BasisHead {
     std::optional<ApplicationOperationKey> last;
 };
 BasisHead basis_head(const SqliteWorkSession &s, const ApplicationOriginalComponent &basis) {
-    auto head =
-        one(s,
-            "SELECT position,operation_scope,operation_ref FROM main.subathon_financial_bases "
-            "WHERE " +
-                QString(basis_filter),
-            basis_values(basis));
+    auto bp = projection(3);
+    const auto basis_position = bp.scalar("position");
+    const auto basis_key = key_entries(bp);
+    auto head = one(s, bp, "FROM main.subathon_financial_bases WHERE " + QString(basis_filter),
+                    basis_values(basis));
     if (!head)
         return {};
-    const auto position = integer(head->front());
+    const auto position = integer(*head, basis_position);
     if (position < 1)
         corrupt();
-    return {position, row_key(*head, 1)};
+    return {position, row_key(*head, basis_key)};
 }
 
 bool valid_audit(const ApplicationAudit &audit) {
@@ -1005,8 +1081,10 @@ D validate_bases(const SqliteWorkSession &s, Access &access, const FinancialEnti
         auto credit = time_credit(find_effect(source.effects, t.original.request_ordinal));
         if (!credit)
             return D::invalid_financial_input;
-        if (one(s,
-                "SELECT basis_position FROM main.subathon_app_reversal_heads WHERE "
+        auto hp = projection(1);
+        hp.scalar("basis_position");
+        if (one(s, hp,
+                "FROM main.subathon_app_reversal_heads WHERE "
                 "original_scope=? AND original_operation=? AND original_request_ordinal=? "
                 "AND original_component_kind=?",
                 basis_values(t.original)))
@@ -1167,6 +1245,12 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
     if (auto old = read_refund(s, command.operation)) {
         if (!match_refund(*old, command, p))
             return refused(D::identity_conflict);
+        // #1139 H2 replay fence (r5 closure fence), as the H1 replay in resolve_timer: on the
+        // routed heads the refund's own root, selected by its key, must echo the retained
+        // application and carry the command's typed installation (#834 correction 03) before
+        // disclosure.
+        clock_closure_fence(s, {}, command.operation, old->application.persisted_head,
+                            old->application.after, command.principal.installation_ref);
         if (!authority.allows(s, FinancialAuthorityUse::disclose, command.principal,
                               command.operation, c.payment))
             return refused(D::denied_disclosure);
@@ -1175,16 +1259,17 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
 
     Access access(s, {});
     const auto identity = fs::operation_values(command.operation);
-    if (one(s,
-            "SELECT operation_ref FROM main.subathon_financial_refunds "
-            "WHERE receipt_id=? OR economic=? LIMIT 1",
+    auto presence = projection(1);
+    presence.ref("operation_ref");
+    if (one(s, presence,
+            "FROM main.subathon_financial_refunds WHERE receipt_id=? OR economic=? LIMIT 1",
             {encode_receipt_uint64(command.receipt.value), fs::economic_key(c)}) ||
         one(s,
             "SELECT operation_ref FROM main.subathon_financial_resolutions WHERE " +
                 QString(key_filter),
             identity) ||
-        one(s,
-            "SELECT operation_ref FROM main.subathon_app_operations WHERE (" + QString(key_filter) +
+        one(s, presence,
+            "FROM main.subathon_app_operations WHERE (" + QString(key_filter) +
                 ") OR (operation_kind=1 AND receipt_id=?) LIMIT 1",
             {identity[0], identity[1], encode_receipt_uint64(command.receipt.value)}) ||
         access.plan(command.financial_plan))
@@ -1399,11 +1484,18 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
                                            score_before, score_after, *value, target.policy});
     }
 
+    // #949 H2: on a slotted routed store the stage checks the clock slot before its writes and
+    // hands the follow back after its head CAS, whose witness is taken at once. The follow
+    // completes after the refund row, which its same-session readback needs (R949T2-1).
     const auto staged_capture =
         SqliteApplicationPlanStore(s).retain_initial(command.financial_plan.plan_ref, capture);
+    std::optional<bundle_access::ClockFollow> follow;
     if (staged_capture != SqlitePlanInitialDisposition::inserted ||
-        access.stage(bundle, true).disposition != SD::staged)
+        access.stage(bundle, true, &follow).disposition != SD::staged)
         corrupt();
+    std::optional<bundle_access::ClockWitness> head_changes;
+    if (follow)
+        head_changes = bundle_access::clock_changes(s);
 
     const auto position = head->position + 1;
     const auto hold_ref = hold ? generated_ref(command.operation, "financial-hold") : std::string{};
@@ -1439,6 +1531,20 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
         advance_basis(s, p.time->original, p.time->expected_basis_position, command.operation);
     for (const auto &link : p.components)
         advance_basis(s, link.original, link.expected_prior_position, command.operation);
+    if (follow) {
+        auto done = bundle_access::clock_follow(access, *follow, bundle, std::move(*head_changes));
+        // #834 correction 03 (as application_service.cpp's fresh applied record): the new root's
+        // installation is the command's typed one.
+        clock_closure_fence(s, {}, done.readback.closure, command.principal.installation_ref);
+#ifdef SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS
+        // Acceptance-only (#949 H2-r, advisor 949.3): the readback the follow just completed.
+        detail::record_clock_financial_readback({command.operation,
+                                                 done.readback.joined.rows.front(),
+                                                 std::move(done.readback.closure)});
+#else
+        (void)done;
+#endif
+    }
 
     auto saved = read_refund(s, command.operation);
     if (!saved)
@@ -1460,6 +1566,11 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
     if (auto old = read_resolution(s, c.operation)) {
         if (time_identity(c) != time_identity(old->command))
             return refused(D::identity_conflict);
+        // #949 H1 replay fence (r5 closure fence): on the routed heads the resolution's own
+        // root, selected by its key, must echo the retained result and carry the command's
+        // typed installation (#834 correction 03) before disclosure.
+        clock_closure_fence(s, {}, c.operation, old->before, old->after,
+                            c.principal.installation_ref);
         if (!authority.allows(s, FinancialAuthorityUse::disclose, c.principal, c.operation,
                               c.payment))
             return refused(D::denied_disclosure);
@@ -1471,12 +1582,14 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
             identity))
         return refused(D::identity_conflict);
 
-    auto origin = one(s, "SELECT subject FROM main.subathon_financial_refunds WHERE hold_ref=?",
+    auto op = projection(1);
+    const auto origin_subject = op.bytes("subject");
+    auto origin = one(s, op, "FROM main.subathon_financial_refunds WHERE hold_ref=?",
                       {blob(c.origin.hold_ref)});
     if (!origin)
         return refused(D::stale_hold);
     const auto cid =
-        core::ContributionId{decode_plan_revision_uint64(origin->front().toByteArray())};
+        core::ContributionId{decode_plan_revision_uint64(bytes_of(*origin, origin_subject))};
     const ApplicationHoldSubject subject{cid};
     const auto holds = active_financial(s, subject);
     const auto at =
@@ -1538,6 +1651,9 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
     if (const auto *live = evidence(*observation))
         financial_live::validate(*live, *current, advanced, after, outcome.actual,
                                  observation->transitions, false);
+    // #949 H1: the clock slot is selected and checked before any write; drift, a missing root
+    // or exhausted counters fail the unit here (r5).
+    const auto follow = clock_follow_basis(access, *current, c.operation, after);
     fs::Document doc(observation->live ? 2 : 1);
     doc.bytes(time_identity(c));
     doc.timer(outcome);
@@ -1556,9 +1672,27 @@ FinancialWorkReply resolve_timer(const SqliteWorkSession &s, const FinancialTime
     writes.push_back({"UPDATE main.subathon_app_head SET token=? WHERE singleton=1 AND token=?",
                       {blob(after.token), blob(current->token)}});
     access.write(std::move(writes));
-    if (integer(s.execute({"SELECT changes()", {}}).front().front()) != 1)
-        corrupt();
-    auto saved = read_resolution(s, c.operation);
+    std::optional<FinancialTimerResolution> saved;
+    const auto read_back = [&] {
+        saved = read_resolution(s, c.operation);
+        return saved.has_value();
+    };
+    if (follow) {
+        // The head witness, root, slot and joined readback, then this resolution read back in
+        // the same session: exactly the staged one (command identity, timer outcome, the head
+        // it moved from and the state it moved to). Then the new root's installation is the
+        // command's typed one (#834 correction 03).
+        (void)clock_follow(access, *follow, [&] {
+            return read_back() && time_identity(saved->command) == time_identity(c) &&
+                   saved->timer == outcome && bundle_detail::same_state(saved->before, *current) &&
+                   bundle_detail::same_state(saved->after, after);
+        });
+        clock_closure_fence(s, {}, c.operation, *current, after, c.principal.installation_ref);
+    } else {
+        if (integer(s.execute({"SELECT changes()", {}}).front().front()) != 1)
+            corrupt();
+        (void)read_back();
+    }
     if (!saved)
         corrupt();
     return {D::resolved, std::move(*saved)};
@@ -1618,17 +1752,18 @@ SqliteFinancialRefundStore::history(const FinancialPaymentKey &payment,
         if (resolutions < 0 || head->position > max_entries ||
             resolutions > max_entries - head->position)
             throw SqliteBundleStorageFailure(Reason::result_limit);
-        const auto rows = session_.execute(
-            {"SELECT operation_scope,operation_ref FROM main.subathon_financial_refunds "
-             "WHERE payment=? ORDER BY position LIMIT ?",
-             {key, qint64(max_entries + 1)}});
+        auto rp = projection(2);
+        const auto refund_key = key_entries(rp);
+        const auto rows = session_.execute(rp.select(
+            "FROM main.subathon_financial_refunds WHERE payment=? ORDER BY position LIMIT ?",
+            {key, qint64(max_entries + 1)}));
         if (rows.size() != head->position)
             corrupt();
         FinancialPaymentHistory result{head->position, head->accepted, {}, {}};
         core::Exact prior = 0;
         Number position = 0;
         for (const auto &row : rows) {
-            auto refund = read_refund(session_, row_key(row));
+            auto refund = read_refund(session_, row_key(row, refund_key));
             if (!refund || refund->payment_position != ++position ||
                 refund->command.correlation->payment != payment ||
                 refund->entitlement.previous_money != prior)
@@ -1638,16 +1773,17 @@ SqliteFinancialRefundStore::history(const FinancialPaymentKey &payment,
         }
         if (prior != head->accepted)
             corrupt();
-        const auto closures =
-            session_.execute({"SELECT r.operation_scope,r.operation_ref FROM "
-                              "main.subathon_financial_resolutions AS r "
-                              "JOIN main.subathon_financial_refunds AS f ON f.hold_ref=r.hold_ref "
-                              "WHERE f.payment=? ORDER BY f.position LIMIT ?",
-                              {key, qint64(max_entries + 1)}});
+        auto cp = projection(2);
+        const auto closure_key = key_entries(cp, "r.");
+        const auto closures = session_.execute(
+            cp.select("FROM main.subathon_financial_resolutions AS r "
+                      "JOIN main.subathon_financial_refunds AS f ON f.hold_ref=r.hold_ref "
+                      "WHERE f.payment=? ORDER BY f.position LIMIT ?",
+                      {key, qint64(max_entries + 1)}));
         if (closures.size() != resolutions)
             corrupt();
         for (const auto &row : closures) {
-            auto closure = read_resolution(session_, row_key(row));
+            auto closure = read_resolution(session_, row_key(row, closure_key));
             if (!closure || closure->command.payment != payment)
                 corrupt();
             result.resolutions.push_back(std::move(*closure));

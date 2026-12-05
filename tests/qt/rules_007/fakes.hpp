@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <set>
 #include <subathon/server/rule_chain_state.hpp>
 #include <subathon/server/sqlite_migrations.hpp>
 #include <subathon/server/sqlite_milestone_interruption.hpp>
@@ -170,6 +171,9 @@ class FakeArrivals final : public ArrivalPort {
     }
 };
 
+// A failure outside the std::exception hierarchy, thrown by an owner (1026.8 (4), V1026b1-4).
+struct ForeignOwnerFailure {};
+
 // Credits 60000 ms x 2 per "M" in the event's retained context (spec l.257/l.260),
 // activates modifiers and queues chat jobs, all inside the unit's session.
 class FakeActions final : public ActionOwner {
@@ -177,8 +181,12 @@ class FakeActions final : public ActionOwner {
     bool oversized_context = false; // Context over 262144 bytes (C26, C34).
     bool refuse_chat = false;       // Chat actions refused by their owner (C30).
     bool bad_observation = false;   // A lineage observed for a delta action (C17 conflict).
+    // A row may script the next apply() to throw ForeignOwnerFailure, before the unit's COMMIT.
+    bool throw_foreign = false;
     std::vector<std::string> dispatched;
     core::RuleOwnerResult apply(const SqliteWorkSession &s, const ActionRequest &r) override {
+        if (std::exchange(throw_foreign, false))
+            throw ForeignOwnerFailure{};
         const auto unit = QByteArray::fromStdString(r.event.event);
         if (std::exchange(bad_observation, false))
             return core::RuleOwnerAcceptance{
@@ -212,7 +220,125 @@ class FakeActions final : public ActionOwner {
             out.push_back(row.at(0).toString().toStdString());
         return out;
     }
-    void dispatch(const std::string &job) override { dispatched.push_back(job); }
+    // A row may script dispatch to throw: the host dispatches only after the unit's COMMIT is
+    // acknowledged, so this models a failure after commit (advisor 1026.8 point 4).
+    bool throw_on_dispatch = false; // Fails before the claim: the job stays queued.
+    // [78] (1026.14): the owner's exactly-once claim (queued -> sending). `claimed` stands for the
+    // delivery store's durable claim, so it outlives a Scenario restart; `dispatched` records every
+    // started job, so a second dispatch of one job would show. A row may script the next claim's
+    // start to fail: that job is then claimed (sending) but not started.
+    std::set<std::string> claimed;
+    bool claim_then_throw = false;
+    void dispatch(const std::string &job) override {
+        if (throw_on_dispatch)
+            throw std::runtime_error("FakeActions dispatch failure");
+        claimed.insert(job);
+        if (std::exchange(claim_then_throw, false))
+            throw std::runtime_error("FakeActions start failure after the claim");
+        dispatched.push_back(job);
+    }
+    // [78] (1026.14): the recovery read. Committed jobs (rules007_jobs rows commit or roll back
+    // with their unit) not yet claimed, in commit order, each with the chain and the event-pass
+    // unit whose anchor queued it (FakeActions names jobs event/action). A row may script an
+    // owner that cannot answer.
+    bool undispatched_unavailable = false;
+    std::optional<std::vector<UndispatchedJob>> undispatched(const SqliteWorkSession &s) override {
+        if (undispatched_unavailable)
+            return std::nullopt;
+        std::vector<UndispatchedJob> out;
+        for (const auto &row : s.execute({"SELECT job FROM rules007_jobs ORDER BY rowid", {}})) {
+            const auto job = row.at(0).toByteArray().toStdString();
+            if (claimed.contains(job))
+                continue;
+            const auto anchor = job.substr(0, job.rfind('/'));
+            const auto unit = s.execute(
+                {"SELECT installation_ref,root_ref,unit_ref FROM main.subathon_rule_chain_units "
+                 "WHERE anchor_ref=? AND purpose=0",
+                 {QByteArray::fromStdString(anchor)}});
+            if (unit.size() != 1)
+                continue;
+            out.push_back({{unit.at(0).at(0).toByteArray().toStdString(),
+                            unit.at(0).at(1).toByteArray().toStdString()},
+                           unit.at(0).at(2).toByteArray().toStdString(),
+                           job});
+        }
+        return out;
+    }
+    // [69] owner-side checks (1026.5): permit, true and supported, unless a row scripts an
+    // execution deny for the bound actions it selects (by payload, never by request names).
+    std::function<bool(const core::RuleBoundAction &)> deny_execution;
+    core::RuleGate execution(const core::RuleBoundAction &bound, std::string_view) override {
+        return deny_execution && deny_execution(bound) ? core::RuleGate::deny
+                                                       : core::RuleGate::permit;
+    }
+    // A row may script an owner without a target check (1026.6): checks_target() answers for
+    // the owner, so the host asks it once per unit.
+    bool silent_target = false;
+    bool checks_target() const override { return !silent_target; }
+    bool valid_target(const core::RuleBoundAction &) override { return true; }
+    core::RuleCapability capability(const core::RuleBoundAction &) override {
+        return core::RuleCapability::supported;
+    }
+};
+
+// I1026-AUTH ([69], spec l.369-371): the rule author's delegated automation authority. Every
+// author holds USE and GRANT for each bound request's exact tuple, as rule_simulator.cpp's
+// modelled grant, unless a row scripts otherwise: a `denied` author holds complete facts with no
+// allow row for a request that binds one of the listed resource values (authorization_hold), and
+// `unavailable` authors get no facts (authority_unavailable). No decision depends on operation,
+// slot or unit names, which [69] leaves non-normative (1026.5 (3)).
+class FakeAuthority final : public AuthorityPort {
+  public:
+    std::map<std::string, std::set<std::string>> denied; // author -> resource values not granted
+    std::set<std::string> unavailable;                   // authors with no facts
+    std::optional<core::RuleActionAuthorityFacts> facts(const SqliteWorkSession &,
+                                                        std::string_view author,
+                                                        const core::PermissionRequest &r) override {
+        const std::string who(author);
+        if (unavailable.contains(who))
+            return std::nullopt;
+        std::vector<std::string> resource_slots;
+        std::vector<core::PermissionResourceConstraint> resources;
+        for (const auto &resource : r.resources) {
+            resource_slots.push_back(resource.slot);
+            resources.push_back(
+                {resource.slot, core::PermissionResourceMode::allowed_set, {resource.resource}});
+        }
+        std::vector<core::PermissionQuantityDefinition> quantity_slots;
+        std::vector<core::PermissionQuantityConstraint> quantities;
+        for (const auto &quantity : r.quantities) {
+            quantity_slots.push_back(
+                {quantity.slot, quantity.unit, core::PermissionNumberKind::rational, {}, {}, 15});
+            quantities.push_back({quantity.slot, quantity.unit,
+                                  core::PermissionQuantityMode::closed_interval, quantity.value,
+                                  quantity.value});
+        }
+        std::vector<core::PermissionPolicyEntry> entries;
+        const auto refused = denied.find(who);
+        if (refused == denied.end() ||
+            std::ranges::none_of(r.resources, [&](const core::PermissionResourceBinding &bound) {
+                return refused->second.contains(bound.resource);
+            }))
+            entries.push_back({core::PermissionOrigin::individual,
+                               who,
+                               {},
+                               r.operation,
+                               core::PermissionEffect::allow,
+                               "fake-grant",
+                               std::move(resources),
+                               std::move(quantities)});
+        return core::RuleActionAuthorityFacts{"fake-authority",
+                                              {core::PermissionFactsState::complete,
+                                               "fake-catalog",
+                                               {{r.operation,
+                                                 core::PermissionOperationClass::ordinary,
+                                                 std::move(resource_slots),
+                                                 std::move(quantity_slots),
+                                                 {}}}},
+                                              {core::PermissionOwnerState::present, "fake-owner"},
+                                              {core::PermissionFactsState::complete, {}, entries},
+                                              {core::PermissionFactsState::complete, {}, entries}};
+    }
 };
 
 // Fixture seed rows for the FK `_occurrences.occurrence_ref` -> subathon_milestone_groups
@@ -290,14 +416,17 @@ inline void origin(const SqliteWorkSession &s) {
 }
 
 // One unreleased group row under the origin operation, at the next queue position.
-inline void group(const SqliteWorkSession &s, const StagedGroup &g) {
+// One unreleased group row under the operation `scope`/`ref` (by default the origin operation).
+inline void group(const SqliteWorkSession &s, const StagedGroup &g,
+                  const QByteArray &scope = b(operation_scope),
+                  const QByteArray &ref = b(operation_ref)) {
     (void)s.execute(
         {"INSERT INTO main.subathon_milestone_groups(occurrence_ref,operation_scope,operation_ref,"
          "queue_order,milestone_ref,definition_revision_ref,target_micro_points,"
          "score_micro_points,completion_context_ref,presentation_ms,gap_ms,released) "
          "SELECT ?,?,?,coalesce(max(queue_order),0)+1,?,?,?,?,?,?,?,? "
          "FROM main.subathon_milestone_groups",
-         {QByteArray::fromStdString(g.occurrence_ref), b(operation_scope), b(operation_ref),
+         {QByteArray::fromStdString(g.occurrence_ref), scope, ref,
           QByteArray::fromStdString(g.milestone_ref), b(definition_revision), target_micro_points,
           score_micro_points, b(completion_context), presentation_ms, gap_ms, released}});
 }
@@ -309,13 +438,41 @@ inline void group(const SqliteWorkSession &s, const StagedGroup &g) {
 class FakeMilestones final : public MilestonePort {
   public:
     std::map<std::string, std::vector<StagedGroup>> plan; // By source event ref.
+    bool staged_unavailable = false; // A row may script an owner that cannot answer staged().
+    // A row may script an owner that answers staged() on a read session but not inside a release
+    // unit's own transaction: it answers nullopt while a release attempt with neither its unit nor
+    // a closure exists, and such an attempt exists only while the release unit's own transaction
+    // runs in a turn (V1026b1-6, T1026b1-16).
+    bool staged_unavailable_in_unit = false;
+    // A row may script the next staged() read to fail with a SQL error (a SqliteWorkFailure),
+    // once, on whichever session reads it (V1026b2-6).
+    bool fail_staged_sql = false;
+    // A row may script the next stage() to fail with a SQL error, after the unit's captures and
+    // events are written: the writer then rolls the unit back (V1026b1-1).
+    bool fail_stage = false;
+    // 1026.12 (Q1026-GRP): the groups are staged under the source unit's own operation, as the
+    // group owner does (§3.1), so staged() reads them back by that operation. The unit's row and
+    // operation exist in the unit's session when the host stages. A direct fixture call with no
+    // chain unit (successor_fixture_tests' seed-group row, 776.64) stages under the seed origin
+    // operation, as before 1026.12.
     std::vector<StagedGroup> stage(const SqliteWorkSession &s,
                                    const chain::EventBinding &source) override {
+        if (std::exchange(fail_stage, false))
+            (void)s.execute({"SELECT * FROM main.rules007_no_such_table", {}});
         const auto found = plan.find(source.event);
         if (found == plan.end())
             return {};
+        const auto unit = s.execute(
+            {"SELECT operation_scope,operation_ref FROM main.subathon_rule_chain_units WHERE "
+             "installation_ref=? AND root_ref=? AND anchor_ref=? AND purpose=0",
+             {QByteArray::fromStdString(source.chain.installation),
+              QByteArray::fromStdString(source.chain.root),
+              QByteArray::fromStdString(source.event)}});
         for (const auto &g : found->second) {
-            seed::group(s, g);
+            if (unit.isEmpty())
+                seed::group(s, g);
+            else
+                seed::group(s, g, unit.at(0).at(0).toByteArray(), unit.at(0).at(1).toByteArray());
             (void)s.execute({"INSERT INTO rules007_groups VALUES(?,?,?,0)",
                              {QByteArray::fromStdString(source.event),
                               QByteArray::fromStdString(g.occurrence_ref), qint64(g.queue_order)}});
@@ -329,6 +486,35 @@ class FakeMilestones final : public MilestonePort {
         if (rows.isEmpty())
             return {};
         return GroupState(rows.at(0).at(0).toInt());
+    }
+    std::optional<std::vector<StagedGroup>> staged(const SqliteWorkSession &s,
+                                                   const std::string &operation_scope,
+                                                   const std::string &operation_ref) override {
+        if (staged_unavailable)
+            return std::nullopt;
+        if (std::exchange(fail_staged_sql, false))
+            (void)s.execute({"SELECT * FROM main.rules007_no_such_table", {}});
+        if (staged_unavailable_in_unit &&
+            !s.execute({"SELECT 1 FROM main.subathon_rule_chain_attempts a WHERE a.purpose=1 AND "
+                        "NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u WHERE "
+                        "u.installation_ref=a.installation_ref AND u.root_ref=a.root_ref AND "
+                        "u.unit_ref=a.unit_ref) AND NOT EXISTS(SELECT 1 FROM "
+                        "main.subathon_rule_chain_closures c WHERE c.installation_ref="
+                        "a.installation_ref AND c.root_ref=a.root_ref AND c.unit_ref=a.unit_ref) "
+                        "LIMIT 1",
+                        {}})
+                 .isEmpty())
+            return std::nullopt;
+        std::vector<StagedGroup> out;
+        for (const auto &row :
+             s.execute({"SELECT occurrence_ref,milestone_ref,queue_order FROM "
+                        "main.subathon_milestone_groups WHERE operation_scope=? AND "
+                        "operation_ref=? ORDER BY queue_order",
+                        {QByteArray::fromStdString(operation_scope),
+                         QByteArray::fromStdString(operation_ref)}}))
+            out.push_back({row.at(0).toByteArray().toStdString(),
+                           row.at(1).toByteArray().toStdString(), row.at(2).toUInt()});
+        return out;
     }
 };
 

@@ -113,6 +113,10 @@ if(SUBATHON_BUILD_BOUNDED_HTTP_FOUNDATION_TESTS)
     add_subdirectory(bounded_http_foundation)
 endif()
 
+if(SUBATHON_BUILD_DEPLOYMENT_007_TESTS)
+    add_subdirectory(deployment_007)
+endif()
+
 if(SUBATHON_BUILD_API_HOST_NATIVE_TESTS)
     add_subdirectory(api_host_lifecycle)
 endif()
@@ -321,19 +325,17 @@ if(SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
         LABELS "contribution-evidence;acceptance;simulation;server")
 endif()
 
-# ACCT-012 (#1046) tests stage: assessor and evidence-service rows (intentional red).
-if(SUBATHON_BUILD_ACCT_012_STAGE1)
-    if(NOT SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
-        message(FATAL_ERROR "SUBATHON_BUILD_ACCT_012_STAGE1 needs the contribution-evidence suite")
-    endif()
+# ACCT-012 (#1046): the pure assessor/evidence-service and simulator-budget suites. Each is
+# built where its prerequisite suite is configured: the CI core job builds both, while the
+# qt job builds only the Qt suites in tests/qt/acct_012. The core job pins their case count.
+if(SUBATHON_BUILD_ACCT_012_STAGE1 AND SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
     add_executable(server_acct_012_settlement_policy acct_012/settlement_policy_tests.cpp)
     target_link_libraries(server_acct_012_settlement_policy PRIVATE subathon_contribution_evidence GTest::gtest_main)
     subathon_target_options(server_acct_012_settlement_policy)
     subathon_discover_gtests(server_acct_012_settlement_policy
         LABELS "acct-012;acceptance;simulation;server")
-    if(NOT TARGET subathon_rule_simulator)
-        message(FATAL_ERROR "SUBATHON_BUILD_ACCT_012_STAGE1 needs the rule-simulator suite")
-    endif()
+endif()
+if(SUBATHON_BUILD_ACCT_012_STAGE1 AND TARGET subathon_rule_simulator)
     add_executable(server_acct_012_simulator_budget acct_012/simulator_budget_tests.cpp)
     target_link_libraries(server_acct_012_simulator_budget PRIVATE subathon_rule_simulator GTest::gtest_main)
     subathon_target_options(server_acct_012_simulator_budget)

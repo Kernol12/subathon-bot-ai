@@ -33,9 +33,15 @@ enum class StorageError {
     invalid_work
 };
 
+namespace detail {
+struct SqlGuard;
+}
 struct SqlStatement {
     QString sql;
     QList<QVariant> bindings;
+    // STORAGE-025 (C5): the guard map of a projection that withholds stored values above
+    // their bound before fetch (server/src/sqlite_guarded_projection.hpp); null otherwise.
+    std::shared_ptr<const detail::SqlGuard> guard{};
 };
 using WriteBatch = QList<SqlStatement>;
 

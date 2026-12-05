@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "sqlite_terminal_partition.hpp"
+#include "sqlite_guarded_projection.hpp"
 #include "sqlite_milestone_interruption_schema.hpp"
 #include "sqlite_successor_readers.hpp"
+#include "sqlite_terminal_partition.hpp"
 
 #include <QMetaType>
 #include <string_view>
@@ -47,7 +48,9 @@ template <typename Work> auto guarded(const SqliteWorkSession &session, Work wor
     }
 }
 
-inline bool bounded_ref(std::string_view ref) { return !ref.empty() && ref.size() <= 4096; }
+inline bool bounded_ref(std::string_view ref) {
+    return !ref.empty() && ref.size() <= size_t(guarded_sql::reference_bytes);
+}
 
 inline QByteArray blob(std::string_view ref) {
     if (!bounded_ref(ref))
@@ -56,8 +59,8 @@ inline QByteArray blob(std::string_view ref) {
 }
 
 inline QString ref_column(const QString &column) {
-    return "CASE WHEN typeof(" + column + ")='blob' AND length(" + column +
-           ") BETWEEN 1 AND 4096 THEN " + column + " END";
+    return "CASE WHEN typeof(" + column + ")='blob' AND length(" + column + ") BETWEEN 1 AND " +
+           QString::number(guarded_sql::reference_bytes) + " THEN " + column + " END";
 }
 
 inline QString integer_column(const QString &column) {
@@ -78,6 +81,41 @@ inline qint64 integer(const QVariant &cell) {
     if (cell.isNull() || (type != QMetaType::Int && type != QMetaType::LongLong))
         corrupt();
     return cell.toLongLong();
+}
+
+// STORAGE-025 entry decoders for bare guarded projections (C1, C4). Each decides
+// from its entry's companions first, type and then length, and only then reads the
+// value; every refusal is the one main's decoder gave its fetched value
+// (invalid_stored_data). A NULL value with a non-null typeof is withheld, never absent.
+using guarded_sql::stored_length;
+using guarded_sql::stored_type;
+inline std::string reference(const SqlRow &row, guarded_sql::Ref e) {
+    // Type, then length (1..bound): a NULL, TEXT, number, empty or oversized cell
+    // refuses here, as reference() refused main's fetched value.
+    if (!stored_type(row, e, "blob"))
+        corrupt();
+    const auto size = stored_length(row, e);
+    if (size < 1 || size > e.bound)
+        corrupt();
+    return reference(row[e.value]);
+}
+inline qint64 integer(const SqlRow &row, guarded_sql::Scalar e) {
+    if (!stored_type(row, e, "integer")) // NULL, REAL, TEXT or BLOB, as integer() refused
+        corrupt();
+    return integer(row[e.value]);
+}
+template <guarded_sql::Kind K> bool absent(const SqlRow &row, guarded_sql::Entry<K> e) {
+    return stored_type(row, e, "null");
+}
+
+// A bare guarded projection of `main_cells` cells with the milestone reference bound (C2).
+inline guarded_sql::Projection bare(qsizetype main_cells) {
+    return guarded_sql::Projection::bare({}, main_cells);
+}
+// A G-site reference main projected through ref_column (750.49 Q2): the C3 `ref` entry,
+// charged as ref_column's cell (C5 existing guards, 750.30).
+inline guarded_sql::Ref ref_entry(guarded_sql::Projection &p, const QString &column) {
+    return p.existing_ref(column, ref_column(column));
 }
 
 enum class Catalog { independent, groups, decisions, edits };

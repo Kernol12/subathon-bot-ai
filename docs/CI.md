@@ -45,7 +45,9 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   build only read it.
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
   and libsodium archives by SHA-256, Boost 1.83 headers by package version. Qt 6.12
-  is required; Ubuntu's older system Qt is not substituted.
+  is required; Ubuntu's older system Qt is not substituted. SQLite comes with that Qt
+  archive's SQL plugin; the writer requires SQLite 3.43.0 or later (STORAGE-025), and
+  the `storage-025-large-value` check prints the version CI observes.
 - Nothing is cached between runs. Add caching only with a reviewed design, because
   the native recipe seals every SDK file before use.
 - Add a suite to the matching job when its module lands. Add Windows/MSVC, Qt/QML,
@@ -141,6 +143,31 @@ lane blocks merge; a remaining source refusal needs a separately reviewed refine
 Local passes or a green run do not show that the originally refused PR126 host
 matched this profile; its unobserved values remain unknown. Rerunning for luck or
 guessing hidden source values does not establish compatibility.
+
+The `native` job then acquires its eight pinned SDK archives with
+[`tools/ubuntu_pins.py`](../tools/ubuntu_pins.py), not from the runner sources. `acquire`
+reads the `snapshot` ID in [the pin manifest](../tools/native_websocket_ubuntu.json) and
+writes one private deb822 `snapshot.sources` file for `https://snapshot.ubuntu.com/ubuntu/<ID>`
+(noble, noble-updates and noble-security `main`, amd64, signed by the Ubuntu archive keyring)
+into a fresh private apt directory. It runs `apt-get update` and `apt-get download` once each,
+both with `-o Acquire::Retries=0` and the update with `--error-on=any`, and checks each pin's
+index stanza before the download. `admit` checks the archives and installed copyright files as
+before. Any failure, including an HTTP 503 from the snapshot service, fails the job with no
+retry; persistent 503s are an owner item. The contract is
+[ci-setup-gates-v1 §7](contracts/ci-setup-gates-v1.md).
+
+The step itself never retries, but a failed `native` job may be re-run by hand (owner
+decision 1125.8, on every PR and `main` push) only when its log shows a 5xx from
+`snapshot.ubuntu.com` in the snapshot acquisition step. Each head SHA gets at most three
+manual re-runs, each started at least 30 minutes after the previous attempt ended. Post every
+re-run on its PR with the run ID, the start time and the log lines that show the 5xx. A
+third failed attempt on the same head SHA goes to the advisor before any further re-run. Any
+other failure is not re-run.
+
+Refresh the snapshot only when a pin must change: choose a new ID, take each pin's version,
+size and sha256 from that snapshot's Packages indexes, update the copyright hashes from the
+installed packages, and have the new values checked independently (as in #1141) before
+merge. `python3 tools/check_project.py` validates the manifest.
 
 ## Repository-schema checks
 

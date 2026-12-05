@@ -18,6 +18,10 @@ destruction and QObject lifetime management remain owner-thread responsibilities
 `synchronous=FULL`, foreign keys ON and SQLite busy timeout zero. It returns success
 only after all setup succeeds. Empty paths, `:memory:` and nonpositive limits are
 `invalid_options`; unavailable files/drivers or failed PRAGMA setup are `open_failed`.
+The driver's SQLite must be 3.43.0 or later (`octet_length`, STORAGE-025 C9): after
+option validation and before any file, sidecar or lease, a private in-memory
+connection of the same driver reads `sqlite_version()`, and an older or unparsable
+version is `open_failed`.
 A failed open closes/removes any partial connection and retains no writer lease.
 An already open object returns `writer_already_open`. Exactly one writer object
 may own a canonical file path in this application process, including equivalent

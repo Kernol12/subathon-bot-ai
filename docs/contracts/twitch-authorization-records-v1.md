@@ -1,8 +1,8 @@
 # Twitch authorization records (TWA1), revision 1 draft
 
 [TWITCH-001 #333](https://github.com/Kernol12/subathon-bot-ai/issues/333) slice 1, Tier A, contract stage,
-[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r10, advisor decisions 333.15, 333.21
-and 333.22).
+[draft PR #960](https://github.com/Kernol12/subathon-bot-ai/pull/960) (contract r11, advisor decisions 333.15, 333.21
+and 333.22; clarifications in [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md)).
 
 - **Scope.** This file freezes the persisted bytes of the Twitch application and grant records.
 - **Storage.** The records are values of the [provider credential repository](server-credential-storage-v1.md)
@@ -42,7 +42,7 @@ Each value starts with ASCII `TWA` and the version byte `01`, then the kind byte
 - Reason: `00` none, `01` rejected, `02` application changed, `03` refresh uncertain. `01` rejected means one of:
   - a documented refresh 401 from any trigger;
   - an `invalid` validation with no successful refresh;
-  - a 200 validation that does not match the stored grant.
+  - a 200 validation that does not match the stored grant, outside the state contract §6's refresh-result row.
 
 Both maxima are below #270's 65536-byte value bound.
 
@@ -98,7 +98,7 @@ Decoding accepts exactly the layouts above and refuses all of the following:
 - unsorted or duplicate scopes;
 - truncated or trailing bytes.
 
-Every refusal maps to the service's `credential_unreadable`. The stored record is preserved, and the role or
+Every refusal maps to the service's `credential_unreadable` (C333-UNREAD). The stored record is preserved, and the role or
 application refuses until #730 provides removal or reset. Encoding is canonical: `decode(encode(r)) == r`, and
 `encode(decode(b)) == b` for every accepted `b`.
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# API-006 (#288) connector intake owner acceptance: policy and phase suites.
+# API-006 (#288) connector intake owner acceptance: policy, phase and disjointness suites.
 function(add_api_006_suite suite)
     subathon_add_qt_suite(server_api_006_${suite}
         NAME api-006-${suite} SOURCES ${suite}_tests.cpp
@@ -14,3 +14,5 @@ endfunction()
 
 add_api_006_suite(policy)
 add_api_006_suite(phase)
+# #1002: the D1-D11 disjointness rows of the PR #1080 contract.
+add_api_006_suite(disjointness)

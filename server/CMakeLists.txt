@@ -100,6 +100,16 @@ if(TARGET Sodium::Sodium)
     target_include_directories(subathon_credential_record PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_credential_record PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_credential_record)
+
+    # TWITCH-001 (#333): the Authorization service, its private wire layer (strict JSON reader,
+    # validation classifier, codecs), guarded secret bytes and the TWA1 codec; no Qt, SQL or
+    # network code.
+    add_library(subathon_twitch_authorization STATIC EXCLUDE_FROM_ALL
+        src/twitch_secret_bytes.cpp src/twitch_authorization_records.cpp
+        src/twitch/wire.cpp src/twitch_authorization.cpp)
+    target_include_directories(subathon_twitch_authorization PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_twitch_authorization PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
+    subathon_target_options(subathon_twitch_authorization)
 endif()
 
 if(TARGET Qt6::Core AND TARGET Qt6::Sql)
@@ -137,6 +147,16 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
         target_link_libraries(subathon_credential_storage PUBLIC
             subathon_credential_record subathon_sqlite_writer PRIVATE Sodium::Sodium)
         subathon_target_options(subathon_credential_storage)
+    endif()
+
+    # TWITCH-001 (#333): the #270-backed GrantStore (SqliteGrantStore) and its writer-outcome
+    # mapping.
+    if(TARGET subathon_twitch_authorization AND TARGET subathon_credential_storage)
+        add_library(subathon_twitch_grant_store STATIC EXCLUDE_FROM_ALL
+            src/twitch_store_outcome.cpp src/twitch_sqlite_grant_store.cpp)
+        target_link_libraries(subathon_twitch_grant_store PUBLIC
+            subathon_twitch_authorization subathon_credential_storage subathon_sqlite_writer)
+        subathon_target_options(subathon_twitch_grant_store)
     endif()
 
     if(TARGET subathon_credential_storage AND TARGET subathon_rate_snapshots)
@@ -335,11 +355,16 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
             subathon_sqlite_v23_rebuild_support subathon_sqlite_catalog_inspection)
     subathon_target_options(subathon_sqlite_successor_advance)
 
-    # RULES-007 (#776) part (a): the rule-chain host's advance and startup step 1.
-    add_library(subathon_rule_chain_state STATIC EXCLUDE_FROM_ALL src/rule_chain_host.cpp)
+    # RULES-007 (#776) part (a) and RULES-008 (#1026) part (b): the rule-chain host (advance,
+    # startup, the §5 unit protocol and read-backs), its vN rows and documents, and the
+    # acceptance-only ChainStoreAccess seam. The RCF1 codec is API-036's (contribution_review).
+    add_library(subathon_rule_chain_state STATIC EXCLUDE_FROM_ALL src/rule_chain_host.cpp
+        src/rule_chain_store.cpp src/rule_chain_codec.cpp src/rule_chain_store_access.cpp)
     target_include_directories(subathon_rule_chain_state PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_rule_chain_state PUBLIC subathon_rule_chain
-        subathon_sqlite_writer subathon_sqlite_successor_advance)
+        subathon_sqlite_writer subathon_sqlite_successor_advance subathon_contribution_review
+        subathon_sqlite_receipts subathon_sqlite_retained_context subathon_sqlite_application_plans
+        subathon_sqlite_delivery_jobs subathon_modifier_capture)
     subathon_target_options(subathon_rule_chain_state)
 endif()
 

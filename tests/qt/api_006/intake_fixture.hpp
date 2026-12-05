@@ -498,7 +498,26 @@ struct Fixture {
             if (id == "UTC")
                 return std::optional{intake::ZoneBasis{0, {}}};
             return id == "Synthetic/Frozen" ? zone : std::nullopt;
+        },
+        // #1002 (PR #1080 "Fixture validator"): the profile registered for the scope proves
+        // only the bytes its current revision declares. It ignores `Selection::profile`
+        // (C1002-2) and counts every consultation.
+        [this](const intake::Selection &, const intake::Item &input) {
+            ++disjointness_calls;
+            return declared_proofs.value(disjointness_revision).contains(input.disjointness_proof)
+                       ? intake::DisjointnessVerdict::proved
+                       : intake::DisjointnessVerdict::unproved;
         }};
+    // The fixture's own declared proof bytes per registered profile revision. The frozen
+    // live rows use only `proved-partition` (policy_tests.cpp:142, :411; phase_tests.cpp:327).
+    // C1002-2 revision seam: changing `disjointness_revision` switches the validator the
+    // registered profile supplies; registry binding, Selection, fence and cut stay unchanged.
+    QMap<QByteArray, QList<QByteArray>> declared_proofs{{"r1", {"proved-partition"}}};
+    QByteArray disjointness_revision{"r1"};
+    int disjointness_calls{};
+    // D7 seam (PR #1080, R1002-4): replaces the overlap that validate() derives for each
+    // history slot, which otherwise reads `disjoint` from any non-empty proof bytes.
+    std::optional<intake::Overlap> slot_overlap;
 
     // 175 A owner composition (288.5), rebuilt per call so no owner outlives its writer (F7).
     // Transcripts, registry, ports and configuration are the fixture's and survive reopen.
@@ -1141,6 +1160,8 @@ Fixture::validate(const intake::PageInvocation &invocation) {
                                   : !item.disjointness_proof.isEmpty()
                                       ? intake::Overlap::disjoint
                                       : intake::Overlap::unresolved};
+        if (slot_overlap)
+            slot.overlap = *slot_overlap;
         slot.activity = item.activity;
         slot.disjointness = item.disjointness_proof;
         if (item.identifier)

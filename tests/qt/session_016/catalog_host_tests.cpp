@@ -362,9 +362,10 @@ QString witness_at(Fixture &f, int head, bool expected) {
 
 // [65] T730-3 (V730R-2, V730R-7): head 26 shown by verified_v26 in an owner-thread session on the
 // writer bound to the host; one complete chain is seeded through that writer with every NOT NULL,
-// CHECK and FK enforced, as upgrade_tests.cpp:527-590, plus the origin operation its first unit
-// names (a cloned application state as its after token, the donor receipt and plan P rev 1).
-// start() then returns unavailable (776.93) and no row count changes.
+// CHECK and FK enforced, as part (a)'s a776 seed (now the chain cases' a776 row), plus the origin
+// operation its first unit names (a cloned application state as its after token, the donor
+// receipt and plan P rev 1). F20 and [67] (I1026-PINS): the chain is terminal under §6 step 3
+// from its rows alone, so start() returns none ([66]) and no row count changes.
 [[maybe_unused]] void t730_3(Fixture &f) {
     build_base(f, 26);
     SqliteWriter writer;
@@ -422,8 +423,9 @@ QString witness_at(Fixture &f, int head, bool expected) {
     });
     const auto counts = [&f] {
         QList<qint64> out;
-        for (const auto *t : {"rule_chain_roots", "rule_chain_events", "rule_chain_attempts",
-                              "rule_chain_units", "restore_markers", "receipts", "app_operations"})
+        for (const auto *t :
+             {"rule_chain_roots", "rule_chain_events", "rule_chain_attempts", "rule_chain_units",
+              "restore_markers", "rule_chain_clearances", "receipts", "app_operations"})
             out.append(read_stopped(f.file, QtStr("SELECT count(*) FROM subathon_%1").arg(t), 1)
                            .front()
                            .front()
@@ -436,9 +438,9 @@ QString witness_at(Fixture &f, int head, bool expected) {
     Host h(writer);
     const auto started = h.host.start();
     shutdown_writer(writer);
-    require(started == rc::ChainRefusal::unavailable,
-            QtStr("T730-3: start() returns unavailable with a chain present (776.93); returned "
-                  "%1%2")
+    require(started == rc::ChainRefusal::none,
+            QtStr("T730-3: start() returns none for the terminal seeded chain ([66], F20); "
+                  "returned %1%2")
                 .arg(static_cast<int>(started))
                 .arg(notes.isEmpty() ? QString{} : " | " + notes.join(" | ")));
     require(notes.isEmpty(), notes.join(" | "));

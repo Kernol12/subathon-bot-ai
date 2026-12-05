@@ -110,7 +110,8 @@ class ContributionEligibilityNotImplemented final : public std::logic_error {
               "Contribution eligibility is intentionally unimplemented; review tests first") {}
 };
 
-// Revision 1: docs/contracts/contribution-eligibility-v1.md. No state mutation or effects.
+// Revision 1 + Correction 1: docs/contracts/contribution-eligibility-v1.md. No state mutation
+// or effects. Throws std::invalid_argument for a clear gate with refund_coverage_unverified.
 [[nodiscard]] ContributionEligibility
 assess_contribution_eligibility(const ContributionState &state);
 } // namespace subathon::core

@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <subathon/core/rule_chain.hpp>
 #include <subathon/server/sqlite_migration_manifest.hpp>
 #include <subathon/server/sqlite_writer.hpp>
@@ -16,9 +17,10 @@ namespace subathon::server {
 [[nodiscard]] qsizetype rule_configuration_document_limit() noexcept; // As #944 r5.
 } // namespace subathon::server
 
-// RULES-007 (#776): durable rule-chain state and host recovery. Contract
-// docs/contracts/rule-chain-state-v1.md with corrections [1]-[62] (PR #938) and
-// 776.33-776.36. The host composes this owner on its single writer (API-009 #294).
+// RULES-007 (#776) and RULES-008 (#1026): durable rule-chain state and host recovery. Contract
+// docs/contracts/rule-chain-state-v1.md with corrections [1]-[62] (PR #938), 776.33-776.36 and
+// [63]-[69] (rule-chain-state-v1-corrections.md). The host composes this owner on its single
+// writer (API-009 #294).
 namespace subathon::server::rule_chain_state {
 namespace chain = core::rule_chain;
 
@@ -87,6 +89,8 @@ struct Resolved {
     Resolution status;
     std::optional<RootCapture> capture; // Present only when resolved.
 };
+// Every call only reads, on the host's session, and never ends it: no commit, rollback or
+// cleanup (C776A-1, V776A-1, [66]). The host owns that session's end.
 class ArrivalPort {
   public:
     virtual ~ArrivalPort() = default;
@@ -106,14 +110,47 @@ struct ActionRequest {
     core::RuleActionPayload payload;
     std::vector<std::string> context_modifiers; // The event receipt's retained context.
 };
+// [78] (1026.14): one of the owner's jobs still `queued`, with the chain and the committed unit
+// that queued it.
+struct UndispatchedJob {
+    chain::ChainKey chain;
+    std::string unit;
+    std::string job_ref;
+};
 class ActionOwner {
   public:
     virtual ~ActionOwner() = default;
     [[nodiscard]] virtual core::RuleOwnerResult apply(const SqliteWorkSession &,
                                                       const ActionRequest &) = 0;
     [[nodiscard]] virtual std::vector<std::string> modifiers(const SqliteWorkSession &) = 0;
-    // Outbound dispatch of a committed job; held under a restore marker [29].
+    // Outbound dispatch of a committed job; held under a restore marker [29]. [78] (1026.14): the
+    // owner's jobs are delivery-store jobs, and dispatch makes the owner's exactly-once claim
+    // (queued -> sending by expected revision, as dispatch_delivery_job). A job already claimed
+    // is never dispatched again.
     virtual void dispatch(const std::string &job_ref) = 0;
+    // [78] (1026.14): the recovery read. The owner's jobs still `queued`, in committed order;
+    // `sending` and `outcome_unknown` jobs are not among them (they stay on recover()). nullopt
+    // means the owner cannot answer: dispatch is held and listed in review(), never read as
+    // "nothing to dispatch". The default answers nullopt.
+    [[nodiscard]] virtual std::optional<std::vector<UndispatchedJob>>
+    undispatched(const SqliteWorkSession &) {
+        return std::nullopt;
+    }
+    // Owner-side checks of one bound action ([69], 1026.5), wired unchanged into the core's
+    // RuleActionChecks and run before submission, after the author's authority. The execution
+    // gate is the independent sender or execution-subject gate. An owner that does not answer
+    // keeps these defaults, the core's own values for a missing check (1026.6): execution
+    // unavailable, capability unavailable, and no target check unless checks_target() is true,
+    // so the core gives unresolved_input; valid_target is consulted only then.
+    [[nodiscard]] virtual core::RuleGate execution(const core::RuleBoundAction &,
+                                                   std::string_view /*snapshot*/) {
+        return core::RuleGate::unavailable;
+    }
+    [[nodiscard]] virtual bool checks_target() const { return false; }
+    [[nodiscard]] virtual bool valid_target(const core::RuleBoundAction &) { return false; }
+    [[nodiscard]] virtual core::RuleCapability capability(const core::RuleBoundAction &) {
+        return core::RuleCapability::unavailable;
+    }
 };
 
 // Milestone owners (#867 groups, MILE-07 reset): groups a source unit staged and
@@ -127,10 +164,21 @@ struct StagedGroup {
 class MilestonePort {
   public:
     virtual ~MilestonePort() = default;
+    // Stages the groups of `source`'s committed pass under its unit's own operation. The host
+    // calls it inside the unit's transaction only after that operation and the `_units` row
+    // exist (1026.12 Q1026-GRP, T1026b1-9); the host reads groups back only through staged().
     [[nodiscard]] virtual std::vector<StagedGroup> stage(const SqliteWorkSession &,
                                                          const chain::EventBinding &source) = 0;
     [[nodiscard]] virtual std::optional<GroupState> state(const SqliteWorkSession &,
                                                           const std::string &occurrence) = 0;
+    // The groups a source unit staged, read from the group owner by that unit's operation, in
+    // queue order (advisor 1026.12, Q1026-GRP). nullopt means the owner cannot answer: the chain
+    // is held, never treated as having no groups. The default answers nullopt (fail closed).
+    [[nodiscard]] virtual std::optional<std::vector<StagedGroup>>
+    staged(const SqliteWorkSession &, const std::string & /*operation_scope*/,
+           const std::string & /*operation_ref*/) {
+        return std::nullopt;
+    }
 };
 
 // ---- Durable read-back (Recovery review projection and tests). ----
@@ -175,6 +223,9 @@ struct EventRow {
 };
 struct ChainRows {
     chain::ChainKey key;
+    // Both come from the roots row and its root capture. A first unit without a roots row has
+    // neither: they are then value-initialized and carry no meaning; read them only when
+    // events is non-empty (R1026b1-6).
     chain::ChainProfile admitted_profile;
     core::RuleGenerationLimits limits;
     std::vector<EventRow> events; // Ordinal order.
@@ -193,16 +244,46 @@ enum class HoldReason {
     restore_marker,
     first_unit,
     no_root_capture,
-    pending_cancellation
+    pending_cancellation,
+    // [75] (1026.13 Q1026-HOLD): a conflict, a repeated writer rollback (I1026-RB) or an
+    // unavailable owner stopped automatic attempts. Resume releases exactly one further attempt.
+    automatic_attempts_stopped,
+    // [76], [81]: the chain cannot be opened from its rows: its history does not read (C5), a
+    // document is over its bound, or the core refuses it (capacity); listed per chain, with
+    // HeldItem::load carrying load()'s answer (T1026b2-F5).
+    history_unavailable,
+    // [78] (1026.14): ActionOwner::undispatched could not answer, so dispatch is held. No chain,
+    // no offers.
+    dispatch_unavailable,
+    // [84] (1026.24, 1026.28): the chain's rows read and nothing stopped, but
+    // MilestonePort::staged() is unavailable (a typed nullopt) and blocks the chain's next work.
+    // Listed only while that is the cause; offers end_chain only (a roots row and raw refs, as
+    // [76]), never Resume.
+    groups_unavailable
 };
 enum class Offer { resume, end_chain, apply_reset_cancellation };
+// [80] (1026.17 Q1026-REL): why a unit's or first unit's automatic attempts stopped.
+enum class StopCause {
+    conflict,           // A core or owner conflict (§5 step 2, C17).
+    writer_rollback,    // The same unit rolled back by the writer twice (I1026-RB).
+    begin_unavailable,  // The core could not begin pending work (R1026b1-1).
+    groups_unavailable, // The group owner could not answer inside a release unit (1026.12).
+};
 struct HeldItem {
-    std::optional<chain::ChainKey> chain; // Absent for a first unit without a roots row.
+    // Absent for a first unit without a roots row, and for dispatch_unavailable ([78]), whose
+    // hold belongs to the owner's recovery read, not to a chain (T1026b2-W2).
+    std::optional<chain::ChainKey> chain;
     std::optional<core::ReceiptId> receipt;
     HoldReason reason;
     std::vector<Offer> offers; // In Offer declaration order.
     std::string attempt_unit;
     std::vector<std::string> pending_events; // Held pending work by ordinal (§6 step 2).
+    // [80]: for automatic_attempts_stopped, the cause of the stop.
+    std::optional<StopCause> cause;
+    // [81] (R1026b2-2): for history_unavailable, what load() answers for the chain
+    // (history_unavailable, resource_limit or capacity_hold; unavailable when its rows do not
+    // read at all, T1026b2-F6); `none` otherwise.
+    ChainRefusal load = ChainRefusal::none;
 };
 enum class NoticeKind { cutoff, held_work_ceiling, closure_ceiling };
 struct Notice {
@@ -215,6 +296,14 @@ struct Audit {
     AuditKind kind;
     std::optional<chain::ChainKey> chain;
     std::string ref;
+    // [77] (1026.13 Q1026-PERM): a decision audit's Decision.principal. Memory-only until #1112
+    // (I1026-AUD): a decision audit derived from rows after a restart has none.
+    std::optional<std::string> principal;
+    // [80] (1026.17 Q1026-REL): for the release of stopped automatic attempts, the stop's cause.
+    std::optional<StopCause> cause;
+    // [84] (1026.24, 1026.25): for an End chain decision, the HoldReason review() listed the chain
+    // under at decision time; nullopt when review() listed no item for it.
+    std::optional<HoldReason> reason;
 };
 
 struct Decision {
@@ -237,11 +326,27 @@ struct Turn {
     bool reconciled = false; // Whether reconcile_unit was called (§5 step 4).
 };
 
+// The rule author's delegated automation authority (spec l.369-371, [69] I1026-AUTH): the facts
+// for one bound action, read on the unit's session. An empty answer, or no port, gives
+// authority_unavailable at that action's position; the host never supplies or widens facts.
+// Production composes no port until the permission-graph adapter (#1113) exists.
+class AuthorityPort {
+  public:
+    virtual ~AuthorityPort() = default;
+    [[nodiscard]] virtual std::optional<core::RuleActionAuthorityFacts>
+    facts(const SqliteWorkSession &, std::string_view author, const core::PermissionRequest &) = 0;
+};
+
 struct HostPorts {
     ArrivalPort &arrivals;
     ActionOwner &actions;
     MilestonePort &milestones;
+    AuthorityPort *authority = nullptr; // Absent: every rule action is authority_unavailable.
 };
+
+namespace testing {
+class ChainStoreAccess;
+}
 
 // Composes the core chain, the vN repository and the ports on one writer. All
 // calls run on the writer's owner thread, one queue turn at a time.
@@ -254,13 +359,17 @@ class RuleChainHost {
 
     // §3.4: the vN step through the shared successor mechanism (C15).
     [[nodiscard]] ChainRefusal advance(SuccessorCatalogPort &);
-    // §6: recognize vN, read markers, select and open runnable chains. Until RULES-008 (#1026)
-    // it performs step 1 only (776.93): unsupported_version unless the head is the current
-    // RULES-007 head, and unavailable while any chain row, restore marker, clearance or pending
-    // intake exists; it only reads.
+    // §6 on one read-only session that is rolled back: step 1 (unsupported_version unless the
+    // head is the current RULES-007 head, [65]), step 2 (an uncleared restore marker holds
+    // generation and dispatch) and step 3 (open the non-terminal chains with runnable work).
+    // Stored chain state is never a cause of `unavailable` ([66]): it means only that startup
+    // did not complete, and no turn may run. start() reads no ArrivalPort. It runs once per host:
+    // after a completed start, it returns `unavailable` and changes nothing; only a restart (a
+    // new host) clears the stopped latch and the holds (R1026b1-8).
     [[nodiscard]] ChainRefusal start();
     // One authoritative queue turn: a pending intake's first unit, a release
-    // unit or an event pass in restart order (§6), or idle.
+    // unit or an event pass in restart order (§6), or idle. Until start() has completed it runs
+    // no turn and returns `stopped` ([66]).
     [[nodiscard]] Turn step();
 
     [[nodiscard]] chain::OwnerSelection select(core::ReceiptId) const;
@@ -268,16 +377,33 @@ class RuleChainHost {
     [[nodiscard]] std::optional<ChainRows> rows(const chain::ChainKey &) const;
     // Preflighted read of one chain into the core (§4 Reads): none when it opens.
     [[nodiscard]] ChainRefusal load(const chain::ChainKey &) const;
+    // The chains open in the core: those the last successful start() opened, plus later first
+    // units. It reads nothing; a chain start() skipped as unreadable is reported by load().
     [[nodiscard]] std::vector<chain::ChainKey> open_chains() const;
-    [[nodiscard]] std::vector<HeldItem> review() const;
-    [[nodiscard]] std::vector<Notice> notices() const;
-    [[nodiscard]] std::vector<Audit> audits() const;
-    // Core view of one chain for duplicate and capacity checks (C38b, C40).
-    [[nodiscard]] chain::BeginDisposition begin_disposition(const chain::ChainKey &,
-                                                            const std::string &event) const;
+    // Recovery review, notices and audits (§4, §6). [73] (1026.10, 1026.13 Q1026-N): each
+    // returns nullopt when its read fails, never a non-authoritative empty list. review() lists
+    // the held work per chain or first unit; a chain whose history does not read is its own
+    // history_unavailable item ([76]), so review() is nullopt only when the listing read fails.
+    [[nodiscard]] std::optional<std::vector<HeldItem>> review() const;
+    [[nodiscard]] std::optional<std::vector<Notice>> notices() const;
+    [[nodiscard]] std::optional<std::vector<Audit>> audits() const;
+    // Core view of one chain for duplicate and capacity checks (C38b, C40), on a scratch core
+    // opened from the chain's rows; the live chain and the store are untouched. Mapping
+    // (R1026b1-4): a chain that does not read is history_unavailable, or capacity_hold when its
+    // scratch open is a capacity hold (as load()); an event not in the history is not_admitted;
+    // a begin_event refusal is returned unchanged. [74] (1026.12 Q1026-BD): an event that could
+    // begin is nullopt.
+    [[nodiscard]] std::optional<chain::BeginDisposition>
+    begin_disposition(const chain::ChainKey &, const std::string &event) const;
 
-    // Permissioned, audited operator decisions (§6, [21], [40], [43], [60]).
-    [[nodiscard]] ChainRefusal resume(const std::string &attempt_unit, const Decision &);
+    // Permissioned, audited operator decisions (§6, [21], [40], [43], [60]). [77] (1026.13
+    // Q1026-PERM), as milestone_group_decisions.hpp:8-9: the authoritative caller checks the
+    // operator's current permission before calling (#294); a Decision confers no authority. The
+    // host stores decision_ref durably and keeps the principal in the decision audit.
+    // [79] (1026.17 Q1026-RES): resume names the held item, as review() lists it: its chain key,
+    // or for a first unit without a roots row its receipt, and its attempt_unit. An item that
+    // does not match a held one is not_offered; it never resolves to another chain.
+    [[nodiscard]] ChainRefusal resume(const HeldItem &, const Decision &);
     [[nodiscard]] ChainRefusal end_chains(std::span<const chain::ChainKey>, const Decision &);
     [[nodiscard]] ChainRefusal apply_reset_cancellation(const chain::ChainKey &,
                                                         const std::string &event, const Decision &);
@@ -294,6 +420,7 @@ class RuleChainHost {
   private:
     struct State;
     std::unique_ptr<State> state_;
+    friend class testing::ChainStoreAccess; // Acceptance-only seam (testing/).
 };
 
 } // namespace subathon::server::rule_chain_state

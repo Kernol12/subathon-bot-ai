@@ -2,6 +2,7 @@
 #include <subathon/server/delivery_jobs.hpp>
 
 #include "sqlite_delivery_event_read.hpp"
+#include "sqlite_guarded_projection.hpp"
 
 #include <QMetaType>
 #include <limits>
@@ -66,8 +67,8 @@ constexpr auto key_match = "operation_scope=? AND operation_ref=? AND job_ref=?"
 // Bound the materialized value in SQLite, before the driver allocates a BLOB.
 // An out-of-contract ref projects as NULL and is rejected by the decoder.
 QString ref_column(const QString &column) {
-    return "CASE WHEN typeof(" + column + ")='blob' AND length(" + column +
-           ") BETWEEN 1 AND 4096 THEN " + column + " END";
+    return "CASE WHEN typeof(" + column + ")='blob' AND length(" + column + ") BETWEEN 1 AND " +
+           QString::number(guarded_sql::reference_bytes) + " THEN " + column + " END";
 }
 
 std::int64_t integer(const QVariant &cell) {
@@ -75,6 +76,13 @@ std::int64_t integer(const QVariant &cell) {
     if (cell.isNull() || (type != QMetaType::LongLong && type != QMetaType::Int))
         corrupt();
     return cell.toLongLong();
+}
+
+// The entry decoder (C1, C4): typeof first, so a withheld cell refuses as main's did.
+std::int64_t integer(const SqlRow &row, guarded_sql::Scalar e) {
+    if (!guarded_sql::stored_type(row, e, "integer"))
+        corrupt();
+    return integer(row[e.value]);
 }
 
 std::string reference(const QVariant &cell) {
@@ -148,21 +156,25 @@ std::optional<bool> v18_application_release(const SqliteWorkSession &session,
                                             const DeliveryJob &job) {
     QList<QVariant> args{blob(job.capture.action_ref), blob(job.capture.action_version_ref)};
     args.append(bindings(job.key));
+    auto p = guarded_sql::Projection::bare({}, 2);
+    const auto released_cell = p.scalar("g.released");
+    const auto member = p.computed(
+        "CASE WHEN typeof(a.action_ordinal)='integer' AND a.action_ordinal>=1 "
+        "AND typeof(a.kind)='integer' AND a.kind=0 AND a.action_ref=? AND a.version_ref=? "
+        "AND (g.operation_scope,g.operation_ref)=(a.operation_scope,a.operation_ref) "
+        "AND NOT EXISTS(SELECT 1 FROM main.subathon_milestone_edit_occurrences e "
+        "WHERE e.occurrence_ref=g.occurrence_ref OR e.queue_order=g.queue_order) "
+        "THEN 1 ELSE 0 END");
     const auto members = session.execute(
-        {"SELECT g.released,CASE WHEN typeof(a.action_ordinal)='integer' AND a.action_ordinal>=1 "
-         "AND typeof(a.kind)='integer' AND a.kind=0 AND a.action_ref=? AND a.version_ref=? "
-         "AND (g.operation_scope,g.operation_ref)=(a.operation_scope,a.operation_ref) "
-         "AND NOT EXISTS(SELECT 1 FROM main.subathon_milestone_edit_occurrences e "
-         "WHERE e.occurrence_ref=g.occurrence_ref OR e.queue_order=g.queue_order) "
-         "THEN 1 ELSE 0 END FROM main.subathon_milestone_actions a "
-         "LEFT JOIN main.subathon_milestone_groups g ON g.occurrence_ref=a.occurrence_ref "
-         "WHERE a.operation_scope=? AND a.operation_ref=? AND a.job_ref=?",
-         args});
+        p.select("FROM main.subathon_milestone_actions a "
+                 "LEFT JOIN main.subathon_milestone_groups g ON g.occurrence_ref=a.occurrence_ref "
+                 "WHERE a.operation_scope=? AND a.operation_ref=? AND a.job_ref=?",
+                 args));
     if (members.empty())
         return {};
-    if (members.size() != 1 || integer(members.front()[1]) != 1)
+    if (members.size() != 1 || integer(members.front()[member.value]) != 1)
         corrupt();
-    const auto released = integer(members.front()[0]);
+    const auto released = integer(members.front(), released_cell);
     if (released != 0 && released != 1)
         corrupt();
     return released == 1;

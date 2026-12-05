@@ -62,8 +62,12 @@ lists below put them.
 - **Revised test baselines** for a genuine test defect, with an independent test
   review and fresh intended red.
 - **Isolation changes** that keep the setup at least as strict.
-- **Fix rounds three to five.** From round three, also check whether the task
-  should be split under that rule.
+- **Fix rounds three to five.**
+- **Small rounds six to ten**, only under the conditions in
+  [the workflow](AGENT_WORKFLOW.md), each recorded in the owner's next digest.
+- From round three on, for every round the advisor approves: also check whether
+  the task should be split under that rule, and require the sweep rule in
+  [the workflow](AGENT_WORKFLOW.md) when a finding repeats an earlier kind.
 - **Order and priority** within the standing limits.
 
 ## Escalated to the owner
@@ -83,7 +87,8 @@ lists below put them.
 8. Anything that touches real providers, live credentials, or real chat or payments.
 9. Changes to the standing rules: slot limits, the owner's times, lifting
    `owner-hold`, dropping scope, or declaring the end phase.
-10. A sixth fix round, or a product failure that persists after the allowed rounds.
+10. A sixth or later fix round that is not a small round, every round after the
+    tenth, or a product failure that persists after the allowed rounds.
 11. A failure that cannot be classified.
 12. No dependency-ready product task left outside `end-phase`.
 13. Every Junie run, as described below.
@@ -139,7 +144,7 @@ point 2 gives the reason.
 
 ## Security-blocked tasks
 
-For a refused review-session build clean, worktree removal or branch deletion
+For any refused build clean, worktree removal or branch deletion
 under "Temporary files" in [the workflow](AGENT_WORKFLOW.md), apply the
 checkpoint's cleanup provision in place of the procedure below. Stop the cleanup
 and escalate the refusal under the digest rules. The task is not parked for it
@@ -153,13 +158,17 @@ session may retry, continue with an excluded action left undone, or must stop.
 When OpenAI's filter refuses a Codex review, apply the trial's item "Claude
 review after a filter-refused Codex review" when its conditions are met: one
 fresh Claude review then takes the place of that Codex review, and the task is
-not parked for it. Otherwise apply "Refused steps".
+not parked for it. When OpenAI's filter refuses a Codex author or helper
+session started under the trial's item "Codex authors and helpers", apply that
+item's takeover when its conditions are met: one fresh Claude session takes the
+same brief, and the task is not parked for it. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider, except a refused cleanup under the cleanup
 provision. For those refusals, the trial supersedes steps 2 to
 4 below. Escalate under the digest rules and assign the refused step to no Claude
 track or Junie run. List every refusal covered by "Plain second attempt" and
 every review replaced under "Claude review after a filter-refused Codex review"
+and every takeover under "Codex authors and helpers"
 in the owner's next digest, including when the task continues without the refused
 action. For restricted material that no
 provider has refused, follow steps 1 and 2, including the evidence limits in

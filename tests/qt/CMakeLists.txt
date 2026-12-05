@@ -34,6 +34,9 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_API_040_STAGE1)
         add_subdirectory(api_040)
     endif()
+    if(SUBATHON_BUILD_API_013_STAGE1)
+        add_subdirectory(api_013)
+    endif()
 
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)
     set_target_properties(server_session_clock_acceptance PROPERTIES AUTOMOC ON)
@@ -340,6 +343,14 @@ if(SUBATHON_BUILD_SQLITE_PERMISSION_GRAPH_TESTS)
         NAME sqlite-permission-graph SOURCES sqlite_permission_graph_tests.cpp
         LIBRARIES subathon_sqlite_permission_graph
         LABELS "sqlite-permission-graph;acceptance;qt;server")
+    option(SUBATHON_BUILD_PERM_1083_STAGE1
+        "Build the #1083 permission-credentials-v1 catalog baseline" OFF)
+    if(SUBATHON_BUILD_PERM_1083_STAGE1)
+        subathon_add_qt_suite(server_sqlite_permission_credentials_acceptance
+            NAME sqlite-permission-credentials SOURCES sqlite_permission_credentials_tests.cpp
+            LIBRARIES subathon_sqlite_permission_graph
+            LABELS "sqlite-permission-credentials;acceptance;qt;server")
+    endif()
 endif()
 
 if(SUBATHON_BUILD_SQLITE_REFERENCE_AUTHORITY_TESTS)
@@ -372,6 +383,13 @@ if(SUBATHON_BUILD_APP_ACCESS_TESTS)
         NAME api-038-disclosure-unknown SOURCES application_access_disclosure_unknown_tests.cpp
         LIBRARIES subathon_reference_intake
         LABELS "api-038;acceptance;qt;server" TIMEOUT 180)
+    # API-039 (#1034) disclosure parity suite: disclosure maps every cause as execution
+    # does (reference-authority-v1 Correction 3). Its own api-039 label keeps the
+    # app-access and api-038 selections and their pinned counts unchanged.
+    subathon_add_qt_suite(server_api_039_disclosure_parity
+        NAME api-039-disclosure-parity SOURCES application_access_disclosure_parity_tests.cpp
+        LIBRARIES subathon_reference_intake
+        LABELS "api-039;acceptance;qt;server" TIMEOUT 900)
 endif()
 
 if(SUBATHON_BUILD_DEV_SERVER_TESTS)
@@ -618,6 +636,15 @@ if(SUBATHON_BUILD_SESSION_016_STAGE1)
     add_subdirectory(session_016)
 endif()
 
+# STORAGE-025 (#750): guarded shared-reader suites (default OFF; the CI qt job sets it).
+option(SUBATHON_BUILD_STORAGE_025_STAGE1 "Build the STORAGE-025 guarded shared-reader suites" OFF)
+if(SUBATHON_BUILD_STORAGE_025_STAGE1)
+    if(NOT TARGET subathon_sqlite_application_holds)
+        message(FATAL_ERROR "STORAGE-025 tests need the Qt SQL storage libraries (for example sqlite-hold-debug)")
+    endif()
+    add_subdirectory(storage_025)
+endif()
+
 if(SUBATHON_BUILD_MILESTONE_006_STAGE1)
     add_subdirectory(milestone_006)
 endif()
@@ -645,9 +672,10 @@ if(SUBATHON_BUILD_API_036_STAGE1)
     add_subdirectory(api_036)
 endif()
 
-# TWITCH-001 (#333) tests stage: fake-port rows over the declarations and a test-only stub
-# (default OFF, not in CI). Configure on a Qt SQL/Test profile such as sqlite-writer-debug.
-option(SUBATHON_BUILD_TWITCH_001_STAGE1 "Build the TWITCH-001 tests (intentional red)" OFF)
+# TWITCH-001 (#333): fake-port and real-SQLite suites (default OFF). The qt CI job sets it ON and
+# runs the suites without the intentional-red label; each implementation PR removes that label
+# from the suites it turns green. Configure on a Qt SQL/Test profile such as sqlite-writer-debug.
+option(SUBATHON_BUILD_TWITCH_001_STAGE1 "Build the TWITCH-001 suites (some still intentional red)" OFF)
 if(SUBATHON_BUILD_TWITCH_001_STAGE1)
     if(NOT TARGET Qt6::Test OR NOT TARGET Qt6::Sql)
         message(FATAL_ERROR "TWITCH-001 tests require Qt Sql and Test (for example sqlite-writer-debug)")
