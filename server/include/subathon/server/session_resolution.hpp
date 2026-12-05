@@ -89,10 +89,14 @@ using AccountSessionResolution = std::variant<ResolvedAccountSession, SessionFai
 [[nodiscard]] PreparedAccountSession prepare_account_session(std::string_view token_hex);
 // Steps 1-4 of the resolver (session-resolution-v1 l.209-226): limits, request bounds,
 // one bounded load, record consistency, then revocation and both epochs, with the
-// resolver's exact failures and order. No clock is read. Declared for the #730 removal
-// owner, which calls it and then applies its own freshness rule (730.37 item 1); the
-// resolver itself is unchanged (730.38). Defined by #730's implementation stage.
-// Exceptions propagate; callers report them unavailable.
+// resolver's exact failures and order. No clock is read. 730.37 item 1 (730.39 R730H-1):
+// #730's implementation stage extracts steps 1-4 from resolve_current_account_session into
+// this helper. The resolver calls it inside its existing catch-all, so its outputs stay
+// byte-identical, shown by the unchanged session-resolution suite (730.38 condition 2).
+// There is no second, divergent copy of these checks. The #730 removal owner calls it and
+// then applies its own freshness rule. Exceptions from the helper propagate: the resolver
+// maps them to unavailable as today; the removal owner lets SqliteWorkFailure propagate
+// (credential_removal.hpp) and reports any other exception unavailable.
 using CurrentSessionCheck = std::variant<CompleteSessionFacts, SessionFailure>;
 [[nodiscard]] CurrentSessionCheck check_current_session(const SessionLookupRequest &,
                                                         CurrentSessionSource &,

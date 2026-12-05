@@ -36,8 +36,10 @@ enum class CredentialRemovalRefusal : std::uint8_t {
     unsupported_version, // Head outside verified_v26 (sql l.117-120).
     invalid_input,       // Bad or foreign scope (logic l.14; sql l.125-129), or a malformed
                          // command reference: domain byte or counter (sql l.130; corr. 05.5).
-    denied,              // No complete current grant (logic l.17-26), or an out-of-domain
-                         // provider/connector slot value in either channel (graph §6; 05.7).
+    denied,              // No complete current grant (logic l.17-26); a provider/connector slot
+                         // value that loads but is out of domain, in either channel, at step 4
+                         // (graph §6; 05.7 as narrowed by 06.1); session revoked, epoch
+                         // mismatch, no current session or expired (06.2).
     renewal_required,    // Owner rule, not the resolver's: age outside [0, 300000) ms, a future
                          // authentication or no trusted clock sample (logic l.28-33; 730.37 item 1).
     stale,               // Selected row changed or missing (logic l.58-60), or the handle no
@@ -49,10 +51,13 @@ enum class CredentialRemovalRefusal : std::uint8_t {
                          // reset target, 05.2). Apply reports stale; readback NoReceipt.
     ineligible,          // Record not eligible for the action (logic l.64-73): unreadable record
                          // for remove (05.1), healthy record for reset (05.2).
-    resource_limit,      // Over-bound or unbounded stored value (logic l.50-55).
+    resource_limit,      // Over-bound or unbounded stored value (logic l.50-55); a session
+                         // resource_limit (06.2); a graph value over the load limits (06.1).
     compatibility,       // Recognizable envelope, unknown version (logic l.74-76).
-    unavailable,         // Key, crypto or issuance (logic l.68-69; sql l.92), or a permission
-                         // trust that is not the enrolled permission-credentials-v1 digest.
+    unavailable,         // Key, crypto or issuance (logic l.68-69; sql l.92); a permission
+                         // trust that is not the enrolled permission-credentials-v1 digest;
+                         // session unavailable or invalid_stored_data (06.2); unstorable or
+                         // invalid stored graph data (06.1).
     invalid_retained_data, // Broken receipt closure (logic l.126; sql l.137, l.147).
     uncertain              // Writer outcome not yet resolved (logic l.98-100, l.141-142).
 };
@@ -83,6 +88,16 @@ inline constexpr std::string_view credential_reset_operation = "credentials.reco
 // through check_current_session (session_resolution.hpp), the resolver's own bounds,
 // consistency, revocation and epoch checks, then samples the clock once and applies its
 // own freshness rule. It never calls the resolver for freshness (730.37 item 1).
+// Step 2 mapping, in the shipped session order (correction 06.2; 730.39, as rates at
+// sqlite_rate_overrides.cpp:239-246): session resource_limit -> resource_limit;
+// unavailable or invalid_stored_data -> unavailable; revoked, epoch mismatch or no current
+// session (every other session failure) -> denied; then one clock sample: now >= expires
+// -> denied (before freshness, session-resolution-v1 step 6); then the owner's freshness
+// rule -> renewal_required. A SqliteWorkFailure from the session source propagates
+// unchanged; any other exception from the helper is reported unavailable.
+// Graph load seam (step 3): the owner opens SqlitePermissionGraphUnit on turn.work for
+// the session's installation_ref (the request's, checked equal by the helper), with the
+// borrowed trust and the owner's graph limits, and calls load().
 struct CredentialRemovalTurn {
     const SqliteWorkSession &work;
     CurrentSessionSource &sessions; // Authoritative session record, e.g. SqliteAccountSessionUnit.
@@ -133,12 +148,24 @@ using CredentialRemovalReadbackResult =
 // Constructor change (730.38 Q3): the former fourth parameter, the injected
 // CredentialRemovalPermissionBinding, is removed; the operations and slots are the
 // compiled constants above, checked through the enrolled trust.
+// The provisioned key is borrowed and must outlive the owner (730.39 R730H-5, choice ii):
+// existing callers hold a live CredentialKey and lend it by const reference, as
+// CredentialRepository does (credential_storage.hpp:93, :100) and SqliteGrantStore
+// (detail/twitch_sqlite_grant_store.hpp:30; twitch_sqlite_grant_store.cpp:108). Temporaries
+// of the key or the trust are refused at compile time.
+// graph_limits are the limits of the step-3 graph load (default PermissionGraphLimits;
+// raised limits let an over-4096-byte slot value load and reach step 4, correction 06.1).
 class CredentialRemovalOwner final {
   public:
     CredentialRemovalOwner(CredentialRemovalRandomness &randomness,
-                           const CredentialProvisionResult &key, const PermissionGraphTrust &trust);
+                           const CredentialProvisionResult &key, const PermissionGraphTrust &trust,
+                           PermissionGraphLimits graph_limits = {});
+    CredentialRemovalOwner(CredentialRemovalRandomness &, CredentialProvisionResult &&,
+                           const PermissionGraphTrust &, PermissionGraphLimits = {}) = delete;
     CredentialRemovalOwner(CredentialRemovalRandomness &, const CredentialProvisionResult &,
-                           PermissionGraphTrust &&) = delete;
+                           PermissionGraphTrust &&, PermissionGraphLimits = {}) = delete;
+    CredentialRemovalOwner(CredentialRemovalRandomness &, CredentialProvisionResult &&,
+                           PermissionGraphTrust &&, PermissionGraphLimits = {}) = delete;
     ~CredentialRemovalOwner();
     CredentialRemovalOwner(const CredentialRemovalOwner &) = delete;
     CredentialRemovalOwner &operator=(const CredentialRemovalOwner &) = delete;
