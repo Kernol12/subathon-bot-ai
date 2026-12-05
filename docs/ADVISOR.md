@@ -68,6 +68,9 @@ lists below put them.
 - From round three on, for every round the advisor approves: also check whether
   the task should be split under that rule, and require the sweep rule in
   [the workflow](AGENT_WORKFLOW.md) when a finding repeats an earlier kind.
+- **Whether a review finding is a missing row or an obligation**, when the author
+  and the reviewer disagree, under "End of a tests stage" in
+  [the workflow](AGENT_WORKFLOW.md).
 - **One raise of a tests stage's line limit**, only under the conditions in
   "Case tables" in [the workflow](AGENT_WORKFLOW.md), recorded in the owner's
   next digest.
@@ -99,6 +102,8 @@ lists below put them.
 15. A sandbox exception outside an existing owner approval.
 16. Any raise of a tests stage's line limit that "Case tables" in
     [the workflow](AGENT_WORKFLOW.md) reserves for the owner.
+17. Dropping an obligation of a tests stage, or carrying it to another task
+    ("End of a tests stage" in [the workflow](AGENT_WORKFLOW.md)).
 
 An escalation states the subject in plain words, the options, the advisor's
 recommendation and the consequences. When the subject is technical, it says what

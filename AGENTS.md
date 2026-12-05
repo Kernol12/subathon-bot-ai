@@ -116,7 +116,10 @@ lines. Edge-case detail belongs in tests.
 A tests stage adds at most 800 lines of tests and fixtures unless the issue names a
 larger number and the reason. Some tests stages start with a case table and take
 their limit from a measured draft; "Case tables" in `docs/AGENT_WORKFLOW.md` says
-which and how.
+which and how. Such a stage ends when its table is complete and every row has a
+test; other "a wrong implementation would pass" findings become obligations that
+the implementation stage settles before it can close ("End of a tests stage" in
+the same document).
 
 ## Boundaries
 

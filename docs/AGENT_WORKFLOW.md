@@ -128,6 +128,48 @@ continues under its recorded limits and review sequence.
   round: fix-round approvals, smaller round caps, the sweep rule, the blocker
   rules and every owner stop still apply.
 
+**End of a tests stage (owner decision, 2026-12-05, "stage end rule yes").** These
+rules apply to a tests stage that requires a case table and starts after this rule
+merged. A stage that started earlier continues under its recorded rules, unless
+the owner closes it under this rule.
+
+- **When the stage ends.** The tests stage is complete when its case table is
+  complete against the contract and every row has a test that asserts the row's
+  result. In this stage the reviewers judge the table and the tests against the
+  contract. They do not hold the stage open for a wrong implementation that
+  they can imagine but that no row of the contract decides.
+- **Missing rows are fixed in the stage.** A finding is a missing row when the
+  contract decides a case and the table lacks its dimension, its row or its
+  correct grouping, or when a row's test does not assert the row's result. Such a
+  finding is judged under the normal blocker rules and fixed in the tests stage,
+  under the fix-round rule. Every other blocker rule also stays: setup failures,
+  weakened assertions and expected values taken from the implementation block
+  as before.
+- **Obligations.** Every other finding of the kind "a wrong implementation would
+  pass these tests" is recorded as an obligation and does not block the tests
+  stage. The reviewer writes it in the review receipt, and the coordinator copies
+  it into the task issue as a numbered obligation with the finding, the wrong
+  behaviour it describes and the place in the contract it relates to. Recording
+  an obligation is not a fix round. When the author and the reviewer disagree
+  whether a finding is a missing row or an obligation, the advisor decides; while
+  it is unclear, it counts as a missing row.
+- **Checked against the real code.** In the implementation stage the author
+  settles every obligation before the first code review. The author makes the
+  described wrong change to the real code and runs the reviewed tests. If a test
+  fails, the obligation is closed with that record. If every test passes, the
+  author adds a test that fails for the wrong change, as its own test-only
+  commit, with its expected value from the contract and never from the
+  implementation; that commit is reviewed like a tests change before any code
+  change that depends on it. If the real code cannot express the wrong
+  behaviour at all, the obligation is closed with that reason. A test added for
+  an obligation is outside the tests stage's line limit; the reviewer names any
+  that could be removed without losing a specified behaviour.
+- **No close with an open obligation.** The code reviewer checks the record of
+  every obligation, and in tier A the closing reviewer does so again. The
+  implementation is not approved, and its PR does not merge, while an obligation
+  is open. Dropping an obligation, or carrying it to another task, needs the
+  owner.
+
 ## Roles
 
 The coordinator selects dependency-ready tasks inside the owner scope, assigns paths,
