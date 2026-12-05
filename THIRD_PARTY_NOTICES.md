@@ -9,6 +9,7 @@ native profile's exact correction patches are tracked. System tools are not redi
 | GoogleTest >=1.17 | Native acceptance tests | System/local source, or opt-in v1.18.0 commit fetch |
 | Drogon / Trantor | HTTP/webhooks/WebSockets | Reviewed corrected native profile and distinct SDK/consumer build; native acceptance and production host remain pending |
 | Boost.Multiprecision | Exact arithmetic | Bounded numeric primitives use installed headers; local1.92.0 and pinned Ubuntu1.83.0 CI tested; Boost Software License1.0; no sources/binaries bundled |
+| libglvnd (libgl-dev, libglx-dev, libopengl-dev, libegl1) | OpenGL/EGL link libraries for Qt Gui in the CI `qt` job | Pinned Ubuntu noble Release-pocket 1.7.0-1build1 CI tested; MIT (Ubuntu copyright file lists per-file exceptions); no sources/binaries bundled |
 | libsodium | Passwords/credentials/backups | Selected; not integrated |
 | QtKeychain | Linux remembered login | Selected; not integrated |
 | SQLite via Qt SQL | Durable state | SQLite ≥3.43.0 (`octet_length`, STORAGE-025); bounded Qt SQL writer/reader tested with disposable files; application schema/recovery remain pending |
