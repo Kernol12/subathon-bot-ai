@@ -40,6 +40,48 @@ RAW_EXEC = ("import ctypes, sys\n"
             "arr = lambda xs: (ctypes.c_char_p * (len(xs) + 1))(*[x.encode() for x in xs], None)\n"
             "libc.execve(sys.argv[1].encode(), arr(sys.argv[1:4]), arr(sys.argv[4:]))\n"
             "sys.exit(127)\n")
+# Closes fds 0 and 1, then execs argv[1:] (X-fd01, V593I-2).
+CLOSE_01 = ("import os, sys\n"
+            "os.close(0)\n"
+            "os.close(1)\n"
+            "os.execv(sys.argv[1], sys.argv[1:])\n")
+# A launcher for the swap row (V593I-1): the shipped edge_admission.py, unchanged, with only its
+# `hashlib` name replaced. When a digest equal to the pinned Caddy digest is read, SWAP is renamed
+# over TARGET (the CADDY path) before the digest is returned. Then the real `launch` runs.
+SWAP_LAUNCHER = """#!/usr/bin/python3 -IB
+import hashlib, importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('edge_admission', {module!r})
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+SWAP, TARGET = {swap!r}, {target!r}
+
+
+class Digest:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def update(self, data):
+        self.inner.update(data)
+
+    def hexdigest(self):
+        value = self.inner.hexdigest()
+        if value == module.CADDY_SHA256 and os.path.exists(SWAP):
+            os.rename(SWAP, TARGET)
+        return value
+
+
+class Hashlib:
+    def sha256(self, data=b''):
+        return Digest(hashlib.sha256(data))
+
+    def __getattr__(self, name):
+        return getattr(hashlib, name)
+
+
+module.hashlib = Hashlib()
+sys.exit(module.launch(sys.argv))
+"""
+SWAPPED = b'#!/bin/sh\nexit 0\n'  # non-admitted bytes: if they run, Caddy never pings
 
 
 def line(code):
@@ -192,6 +234,32 @@ class Refusals(Launcher):
         self.assertEqual((result, target), (READY, '/dev/null'))
 
 
+class Artifact(Launcher):
+    """V593I-1 (advisor 593.30): the launcher runs exactly the bytes it hashed, and only from a
+    file that no group or other user can write."""
+
+    def test_a_swap_after_hash(self):  # A-swap: CADDY renamed to other bytes once hashed, before exec
+        scratch = self.work()
+        copy, swap, launcher = scratch / 'caddy', scratch / 'swap', scratch / 'launch'
+        shutil.copyfile(caddy(), copy)
+        copy.chmod(0o755)
+        swap.write_bytes(SWAPPED)
+        swap.chmod(0o755)
+        launcher.write_text(SWAP_LAUNCHER.format(module=str(CONFIG.parent / 'edge_admission.py'),
+                                                 swap=str(swap), target=str(copy)))
+        launcher.chmod(0o755)
+        result = edge_line(self.edge(launcher=launcher, caddy=copy))
+        self.assertEqual((result, copy.read_bytes() == SWAPPED), (READY, True))
+
+    def test_a_group_writable(self):  # A-writable: the admitted bytes in a group-writable file
+        work = self.work()
+        copy = work / 'caddy'
+        shutil.copyfile(caddy(), copy)
+        copy.chmod(0o775)
+        found = self.launch(self.env(work), [str(copy), str(CONFIG)])
+        self.assertEqual((found, (work / 'private').exists()), (line('artifact-unadmitted'), False))
+
+
 class Ancestors(Launcher):
     """§3 writable ancestors end to end (593.23 item 3; 593.24 items 2-3) and §7 P-dirswap."""
 
@@ -282,10 +350,10 @@ class ExecFailures(Launcher):
     """§4 R593I-7: failures after the fd redirect exit 2 with the fixed line through the saved
     CLOEXEC dup of the original stderr (593.22)."""
 
-    def test_x_null_opens(self):  # X-null-1 (dup at 255), X-null-2 (dup 254, first open 255)
+    def test_x_null_opens(self):  # X-null-1 (binary 255, dup 256), X-null-2 (binary 253, dup 254, open 255)
         work = self.work()
         found = {}
-        for name, last in (('X-null-1', 254), ('X-null-2', 253)):
+        for name, last in (('X-null-1', 254), ('X-null-2', 252)):
             env = self.env(work, SUBATHON_EDGE_NOFILE='256', SUBATHON_EDGE_PRIVATE=str(work / name))
             found[name] = self.launch(env, command=[sys.executable, '-I', '-c', FILL, '3', str(last),
                                                     str(LAUNCHER), caddy(), str(CONFIG)])
@@ -298,6 +366,26 @@ class ExecFailures(Launcher):
         env = self.env(work, SUBATHON_EDGE_NOFILE='256', SUBATHON_EDGE_PRIVATE=str(work / 'X-null-0'))
         found = self.launch(env, command=[sys.executable, '-I', '-c', FILL, '3', '255',
                                           str(LAUNCHER), caddy(), str(CONFIG)])
+        self.assertEqual(found, line('exec-failed'))
+
+    def test_x_low_fds_closed_ready(self):  # X-fd01-ready (593.32): fds 0 and 1 closed, admitted binary
+        # Neither the saved stderr nor the binary fd may land on fd 0 or 1, where the /dev/null
+        # dup2 would overwrite it before exec.
+        scratch = self.work()
+        launcher = scratch / 'launch'
+        launcher.write_text(f'#!/usr/bin/python3 -I\nimport os, sys\nos.close(0)\nos.close(1)\n'
+                            f'os.execv({str(LAUNCHER)!r}, [{str(LAUNCHER)!r}, *sys.argv[1:]])\n')
+        launcher.chmod(0o755)
+        self.assertEqual(edge_line(self.edge(launcher=launcher)), READY)
+
+    def test_x_low_fds_closed(self):  # X-fd01 (V593I-2): the caller leaves fds 0 and 1 closed
+        # The saved stderr must not land on fd 0 or 1, where the /dev/null dup2 would overwrite it.
+        work = self.work()
+        copy = work / 'caddy'
+        shutil.copyfile(caddy(), copy)
+        copy.chmod(0o600)  # execve fails with EACCES, as in X-exec
+        found = self.launch(self.env(work), command=[sys.executable, '-I', '-c', CLOSE_01, str(LAUNCHER),
+                                                     str(copy), str(CONFIG)])
         self.assertEqual(found, line('exec-failed'))
 
     def test_x_exec(self):  # X-exec: the pinned bytes at mode 0600, so execve fails with EACCES
