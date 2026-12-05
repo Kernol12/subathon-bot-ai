@@ -26,18 +26,25 @@ enum class CredentialRemovalAction : std::uint8_t { remove = 0, reset = 1 };
 // 16 process-epoch bytes and an 8-byte big-endian positive counter (sql l.88-92).
 using CredentialRemovalRef = std::array<std::uint8_t, 25>;
 
-// Redacted refusal categories. Each names its contract source; corrections 05 to 09
+// Redacted refusal categories. Each names its contract source; corrections 05 to 10
 // (credential-removal-repin-v26-corrections.md) map the logic contract's unnamed refusals.
 // Check order (corrections 08.2, 09): 1 version gate, then the caller's own command bytes:
 // bounds, then shape, of every scope field and command reference, the action value (0 or 1)
 // and, for apply and readback, action vs confirmation presence (no state read; 09.2);
 // 2 session and freshness; 3 graph and enrolled trust; 4 slot domains; 5 grant. Authority
-// has passed only after step 5. 6 state checks, per operation (09.3, 09.5, 09.6):
+// has passed only after step 5. 6 state checks, per operation (09.3, 09.5, 10.1-10.3):
 //   prepare: scope installation only;
-//   apply: 1 exact receipt replay, 2 foreign installation, 3 conflict, 4 suspended handle
-//     with the exact command -> uncertain, 5 otherwise stale;
-//   readback (retained rows and the suspended state only): 1 exact receipt, 2 foreign
-//     installation, 3 conflict, 4 suspended handle -> uncertain, otherwise NoReceipt.
+//   apply: 1 retained row looked up by the command's own (installation, intent): a
+//     decodable field that differs -> conflict; else a field needed for the comparison
+//     that cannot be decoded -> invalid_retained_data; else exact (action, scope,
+//     principal, selection and confirmation all equal) -> verified closure -> receipt;
+//     2 foreign installation; 3 live or suspended intent, different command -> conflict;
+//     4 suspended handle with the exact command -> uncertain; 5 no live handle, or one not
+//     issued to the current session and authentication -> stale; otherwise (live,
+//     unsuspended, exact, this session and authentication) continue to step 7;
+//   readback (retained rows and the suspended state only): 1 as apply's item 1, 2 foreign
+//     installation, 3 suspended intent, different command -> conflict, 4 suspended handle
+//     -> uncertain, otherwise NoReceipt.
 // 7 selection and classification, including the key state (08.3). Nothing before selection
 // reads a credential row.
 enum class CredentialRemovalRefusal : std::uint8_t {
@@ -58,12 +65,15 @@ enum class CredentialRemovalRefusal : std::uint8_t {
                          // authentication or no trusted clock sample (logic l.28-33; 730.37 item 1).
     stale,               // Apply only. Selected row changed or missing (logic l.58-60), or the
                          // handle no longer denotes a live held selection for this session and
-                         // authentication (logic l.45-47, example l.177; 05.4-05.6; 08.4;
-                         // step 6 item 5, 09.1, 09.5).
+                         // authentication: no live handle for the intent, or one not issued to
+                         // the current session and authentication (logic l.45-47, example l.177;
+                         // 05.4-05.6; 08.4; step 6 item 5, 09.1, 09.5, 10.3).
     conflict,            // Same installation and intent ID, different canonical command, retained
                          // or live, any operation that reads them; before stale. Including a
-                         // wrong confirmation and a broken-closure or suspended intent (logic
-                         // l.134-136, example l.180; 05.3; 09.1 item 3; 09.5; 09.6).
+                         // wrong confirmation and a broken-closure or suspended intent, and a
+                         // retained row with any decodable field that differs, even if another
+                         // field cannot be decoded (logic l.134-136, example l.180; 05.3; 09.1
+                         // item 3; 09.5; 09.6; 10.1; 10.2).
     absent,              // Redacted absence, prepare only and only after authority (logic l.171;
                          // reset target, 05.2). Apply reports stale; readback NoReceipt.
     ineligible,          // Record not eligible for the action (logic l.64-73): unreadable record
@@ -82,8 +92,10 @@ enum class CredentialRemovalRefusal : std::uint8_t {
                          // or invalid stored graph data (06.1); graph load missing, unavailable
                          // or invalid_data (07.1); evaluator facts_unavailable (08.1).
     invalid_retained_data, // Broken receipt closure (logic l.126; sql l.137, l.147): exact
-                           // command only, or undecodable retained row; step 6 item 1 (sql
-                           // l.131; 09.6).
+                           // command only; or, for the command's own (installation, intent)
+                           // row, a field needed for the comparison cannot be decoded and no
+                           // decodable field differs, so equality cannot be determined; step 6
+                           // item 1 (sql l.131-132; 09.6 as narrowed by 10.2).
     uncertain              // Writer outcome not yet resolved (logic l.98-100, l.141-142): step 6
                            // for apply and readback, the exact command's handle suspended
                            // (sql l.98-99; logic l.174; 09.5).
