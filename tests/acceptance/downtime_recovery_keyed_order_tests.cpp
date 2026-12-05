@@ -47,11 +47,17 @@ Ctx context(Policy policy, Choice choice) {
 }
 using Fault = std::function<void(Ctx &)>;
 
-// Replay and wait for every policy; resolve under Review (it needs the hold) for every
-// choice, with access as given.
-void in_every_call(const Fault &fault, Want want, bool replay = true, bool wait = true) {
+// The preview (when asked), replay and wait for every policy; resolve under Review (it
+// needs the hold) for every choice, with access as given.
+void in_every_call(const Fault &fault, Want want, bool replay = true, bool wait = true,
+                   bool preview = false) {
     for (const auto policy : policies) {
         SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        if (auto c = context(policy, Choice::Freeze); preview) {
+            fault(c);
+            expect_refused<RecoveryKeyedPreviewRefusal>(preview_keyed_downtime_recovery(c.input),
+                                                        want);
+        }
         if (replay) {
             auto c = context(policy, Choice::Freeze);
             fault(c);
@@ -153,5 +159,29 @@ TEST(DowntimeRecoveryKeyedOrder, OrderPositionsInEveryCall) {
             c.record.ref.version = 2;
         },
         Want::InputLimit, false);
+}
+
+// R1133I9-8 (1133.43): an empty caller reference (1133.40) is caller InvalidInput: after every
+// caller InputLimit, before the caller UnknownVersion (header l.177-178), in each call taking it.
+TEST(DowntimeRecoveryKeyedOrder, EmptyCallerRefsBetweenInputLimitAndVersion) {
+    struct Ref {
+        Fault empty, over_limit;
+        bool all, wait;
+    };
+    const Fault lineage = [](Ctx &c) { c.input.original.basis.timer_lineage = long_ref; };
+    const Fault version = [](Ctx &c) { c.input.version = 2; };
+    const auto both = [](Fault a, Fault b) -> Fault { return [a, b](Ctx &c) { a(c), b(c); }; };
+    const std::vector<Ref> refs{
+        {[](Ctx &c) { c.input.delivery.delivery_basis_ref.clear(); }, lineage, true, true},
+        {[](Ctx &c) { c.input.delivery.epoch_ref.clear(); }, lineage, true, true},
+        {[](Ctx &c) { c.snapshot.record.record_ref.clear(); },
+         [](Ctx &c) { c.snapshot.review.episode_ref = long_ref; }, false, true},
+        {[](Ctx &c) { c.command.expected_record.record_ref.clear(); },
+         [](Ctx &c) { c.command.command.operation_ref = long_ref; }, false, false}};
+    for (const auto &r : refs) { // PA, PB: before UnknownVersion; PC, PD: after InputLimit.
+        SCOPED_TRACE(testing::Message() << "reference row " << &r - refs.data());
+        in_every_call(both(r.empty, version), Want::InvalidInput, r.all, r.wait, r.all);
+        in_every_call(both(r.empty, r.over_limit), Want::InputLimit, r.all, r.wait, r.all);
+    }
 }
 } // namespace

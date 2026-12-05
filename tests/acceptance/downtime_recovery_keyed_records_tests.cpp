@@ -2225,4 +2225,14 @@ TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
             refuses_on(entry, c, want);
         }
 }
+
+// R1133I9-10 (advisor reading 1133.42): in replay and wait, ReviewAlreadyPending follows the
+// whole stored-record admission block (header l.177-180), so stored InputLimit wins here.
+TEST(DowntimeRecoveryKeyedRecords, I35StoredInputLimitBeforeReviewAlreadyPending) {
+    auto c = context(Policy::CountElapsed);
+    rows(c).selected.resize(16'385, rows(c).selected.at(0));
+    c.input.original.pause.reasons = {PauseReason::RecoveryReview};
+    refuses_replay(c, Want::InputLimit);
+    refuses_wait(c, Want::InputLimit);
+}
 } // namespace

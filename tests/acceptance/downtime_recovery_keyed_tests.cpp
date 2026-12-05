@@ -835,4 +835,15 @@ TEST(DowntimeRecoveryKeyed, I32RetainedFirstBeforeSecondAtEqualNominal) {
                     row("R", key(-1'000, ScheduleFoldRun::Second), -1'000, 1'000)},
                    {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
 }
+
+// R1133I9-9 (PE), l.126-128: equal start -1,000; ref "A" < "B" decides before nominal, so A
+// (nominal -1,000) precedes B (nominal -30,000). Given B first. 3 keys with T's delivered key.
+TEST(DowntimeRecoveryKeyed, I34RetainedRefBeforeNominalAtEqualStart) {
+    auto f = with_t({{"B", key(-30'000), window(-1'000, 1'000), nullopt},
+                     {"A", key(-1'000), window(-1'000, 500), nullopt}},
+                    3);
+    expect_closure(f.input(),
+                   {row("A", key(-1'000), -1'000, 500), row("B", key(-30'000), -1'000, 1'000)},
+                   {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
+}
 } // namespace
