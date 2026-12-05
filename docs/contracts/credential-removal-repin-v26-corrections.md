@@ -1,10 +1,11 @@
-# Provider credential removal storage — corrections 03 to 08 (fixture v26 identity, authority tag 04, refusal categories, slot-domain classes and session mapping, graph failures, check order)
+# Provider credential removal storage — corrections 03 to 09 (fixture v26 identity, authority tag 04, refusal categories, slot-domain classes and session mapping, graph failures, check order, step 6 per operation)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A. This file holds correction 03 to
-the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and corrections 05 to 08, the refusal
+the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and corrections 05 to 09, the refusal
 categories and check order of the [logical contract](credential-removal-logic-v1.md): 05 (refusal categories),
-06 (slot-domain classes and session mapping), 07 (graph failures, in-domain wording, projection limits) and 08 (check
-order, evaluator mapping and key-failure position). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
+06 (slot-domain classes and session mapping), 07 (graph failures, in-domain wording, projection limits), 08 (check
+order, evaluator mapping and key-failure position) and 09 (step 6 per operation, step-1 action checks, unresolved
+and broken intents). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
 its [fixes file](credential-removal-repin-v26-fixes.md) and [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md)
 [65]) stays byte-stable; this sibling changes the readings below. Advisor decision
 [730.17 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7306820964), option (a), following
