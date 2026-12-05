@@ -2206,6 +2206,27 @@ TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
                Want::InputLimit},
               {"stored row ref over the reference limit (output tariff, R1133P-1)", stored,
                [](Ctx &c) { rows(c).selected.at(0).schedule_ref = long_ref; }, Want::InputLimit},
+              // R1133P-3: one byte over the output tariff (l.54-65) in each keyed variant. K03's
+              // Review preview is 75 bytes besides epoch_ref; with a closure of one retained and
+              // one selected row "S", one merged window, one trace entry and one Freeze
+              // transition and slice, 65 + 27 + 27 + 16 + 9 + 10 + 16 = 170.
+              {"unavailability preview one byte over", stored,
+               [](Ctx &c) {
+                   c.record.preview = k03_record_for(Policy::Review)(c.input);
+                   c.record.preview.epoch_ref.assign(recovery_keyed_max_output_bytes - 74, 'e');
+               },
+               Want::InputLimit},
+              {"closure preview one byte over", stored,
+               [](Ctx &c) {
+                   c.record.preview = k03_record_for(Policy::Review)(c.input);
+                   c.record.preview.keyed =
+                       RecoveryKeyedClosure{{s_row}, {s_row}, {window(2'000, 6'000)}};
+                   c.record.preview.count_schedule_trace = {{at(2'000), entered}};
+                   pv(c).freeze.transitions = {finished};
+                   pv(c).freeze.progression = {slice};
+                   c.record.preview.epoch_ref.assign(recovery_keyed_max_output_bytes - 169, 'e');
+               },
+               Want::InputLimit},
               {"record ref version 2", stored, [](Ctx &c) { c.record.ref.version = 2; },
                Want::InvalidInput},
               {"preview version 2", stored, [](Ctx &c) { c.record.preview.version = 2; },
@@ -2226,6 +2247,17 @@ TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
             other(c);
             refuses_on(entry, c, want);
         }
+    // R1133P-2: every stored count and reference limit of record_faults (l.43-51), except the
+    // record_ref limit, which an empty record_ref cannot exceed.
+    for (const auto &[name, fault, want] : record_faults())
+        if (want == Want::InputLimit && name != "record_ref over the reference limit")
+            for (const auto entry : stored) {
+                SCOPED_TRACE(testing::Message() << name << ", entry " << static_cast<int>(entry));
+                auto c = context(Policy::Review);
+                c.record.ref.record_ref.clear();
+                fault(c);
+                refuses_on(entry, c, want);
+            }
 }
 
 // R1133I9-10 (advisor reading 1133.42): in replay and wait, ReviewAlreadyPending follows the
