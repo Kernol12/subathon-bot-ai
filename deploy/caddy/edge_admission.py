@@ -186,7 +186,8 @@ def sha256_file(path):
 
 def _high(fd):
     """`fd` itself when it is 3 or above, else a CLOEXEC duplicate at 3 or above with `fd`
-    closed: fds 0-2 are replaced by /dev/null before exec (V593I-2, 593.32)."""
+    closed, so the binary fd never sits on fds 0-2, the targets of the /dev/null redirect before
+    exec (V593I-2, 593.32)."""
     if fd >= 3:
         return fd
     try:
