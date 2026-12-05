@@ -1019,8 +1019,16 @@ TEST(ExactValuationFraming, BasisTagRefusalsInBothFormats) {
 }
 
 // ---- r9 (553.14): fix-r9 grammar v2 Table D. -1 and -128 (R553T8-4); see fix-r9/README.md.
-constexpr PresentRow present_rows_v2[] = {{-1, vec::bytes("\xff\xff\xff\xff\xff\xff\xff\xff")},
-                                          {-128, vec::bytes("\xff\xff\xff\xff\xff\xff\xff\x80")}};
+// R553T9-2: bit p (p < 63) of Pj is bit j of popcount(p), j = 0..2; rows Pj and ~Pj = -(Pj + 1).
+constexpr PresentRow present_rows_v2[] = {
+    {-1, vec::bytes("\xff\xff\xff\xff\xff\xff\xff\xff")},
+    {-128, vec::bytes("\xff\xff\xff\xff\xff\xff\xff\x80")},
+    {0x6996966996696996, vec::bytes("\x69\x96\x96\x69\x96\x69\x69\x96")},
+    {-0x6996966996696997, vec::bytes("\x96\x69\x69\x96\x69\x96\x96\x69")},
+    {0x0117177e177e7ee8, vec::bytes("\x01\x17\x17\x7e\x17\x7e\x7e\xe8")},
+    {-0x0117177e177e7ee9, vec::bytes("\xfe\xe8\xe8\x81\xe8\x81\x81\x17")},
+    {0x7ee8e880e8808000, vec::bytes("\x7e\xe8\xe8\x80\xe8\x80\x80\x00")},
+    {-0x7ee8e880e8808001, vec::bytes("\x81\x17\x17\x7f\x17\x7f\x7f\xff")}};
 
 TEST(ExactValuationFraming, PresentSmallNegativeTimesInBothFormats) {
     for (const auto &row : present_rows_v2) {
@@ -1078,7 +1086,8 @@ TEST(ExactValuationFraming, TrailingByteAfterTheSnapshotAlternative) {
 
 // R553T8-2: tag 03/ff before a complete manual or snapshot body (EVK1 with S), +/- trailing.
 TEST(ExactValuationFraming, UndefinedBasisTagBeforeACompleteBody) {
-    for (const auto tag : {vec::bytes("\x03"), vec::bytes("\xff")}) {
+    // R553T9-1: identity tag 00 too; the same bodies are then trailing bytes (v3 Tables A-B).
+    for (const auto tag : {vec::bytes("\x00"), vec::bytes("\x03"), vec::bytes("\xff")}) {
         for (const auto trailing : {vec::bytes(""), vec::bytes("\x00")}) {
             SCOPED_TRACE(testing::PrintToString(std::string(tag) + std::string(trailing)));
             const auto manual_tail =
