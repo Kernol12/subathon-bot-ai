@@ -49,7 +49,8 @@ keeps readiness closed (ST l.255).
 ## Start and readiness (G8-a, mechanism C+)
 
 1. `launch` refuses before exec, with one fixed line on its stderr and exit 2, unless:
-   the environment is as above; CADDY hashes to the pinned binary; CONFIG, rendered with
+   the environment is as above; CADDY is an absolute path to a protected file (below) whose
+   bytes hash to the pinned binary; CONFIG, rendered with
    the declared inputs, equals the admitted template rendered the same way, and its
    certificate storage lies inside PRIVATE; PRIVATE and its ancestors are as above.
    Rendering parses strict JSON, replaces each `{env.NAME}` and serializes canonically, so
@@ -57,7 +58,9 @@ keeps readiness closed (ST l.255).
 2. It writes the rendering as `PRIVATE/edge.json` (0400) and the copy's identity and
    sha256 as `PRIVATE/record.json`, sets `RLIMIT_NOFILE` and `RLIMIT_CORE=0`, points
    fds 0–2 at `/dev/null` and execs exactly
-   `CADDY run --config PRIVATE/edge.json --pingback PINGBACK`. Caddy's environment is the
+   `CADDY run --config PRIVATE/edge.json --pingback PINGBACK`. It execs the file through the
+   descriptor it checked and hashed, never the path again, so bytes swapped in at CADDY after
+   the check do not run. Caddy's environment is the
    declared inputs plus `HOME=PRIVATE/home`, `XDG_DATA_HOME=PRIVATE/data`,
    `XDG_CONFIG_HOME=PRIVATE/config`, `TMPDIR=PRIVATE/tmp` and `PATH=/usr/bin:/bin`, whatever
    the caller passed; `LANG` and `LC_*` are not passed. If the redirect or the exec fails,
@@ -80,6 +83,11 @@ keeps readiness closed (ST l.255).
 `artifact-unadmitted`, `config-unparsed`, `config-constant`, `config-duplicate-key`,
 `config-placeholder`, `template-unadmitted`, `config-unadmitted`, `config-storage`,
 `private-ancestor`, `private-not-empty`, `private-unowned`, `exec-failed` or `failed`.
+
+Protected binary (precondition for `artifact-unadmitted`): CADDY must be a regular file, owned
+by root or the edge user, and writable by no group or other user. The launcher checks this on
+the same descriptor it hashes and execs. A copy that fails it is refused with
+`artifact-unadmitted` even when its bytes are the pinned release.
 
 `ready` prints `ready: refused: …` and exits 1. Before the checks it prints one of `usage`,
 `environ-malformed`, `environ-unknown`, `declared-missing`, `declared-malformed` or `failed`.

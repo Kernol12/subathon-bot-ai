@@ -17,6 +17,7 @@ Rendering: the template is parsed as strict JSON (no duplicate keys, no NaN), ev
 serialized canonically. Declared values are validated first, so none adds a placeholder,
 quote or control byte. Output never names a declared value: refusals are fixed codes.
 """
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -183,6 +184,41 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def _high(fd):
+    """`fd` itself when it is 3 or above, else a CLOEXEC duplicate at 3 or above with `fd`
+    closed: fds 0-2 are replaced by /dev/null before exec (V593I-2, 593.32)."""
+    if fd >= 3:
+        return fd
+    try:
+        return fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
+    finally:
+        os.close(fd)
+
+
+def artifact_fd(caddy):
+    """V593I-1 (593.30): the CLOEXEC fd (3 or above) that `launch` execs. The file is opened
+    once, checked on that fd as protected (a regular file, owned by root or the edge uid,
+    writable by no group or other, as in `ancestor_ok`) and hashed from that fd, so the bytes
+    that run are the bytes admitted. O_NONBLOCK keeps a FIFO from blocking the open; it is
+    then refused as not regular."""
+    if not os.path.isabs(caddy):
+        raise Refused('artifact-unadmitted')
+    fd = _high(os.open(caddy, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK))
+    try:
+        st = os.fstat(fd)
+        if not (stat.S_ISREG(st.st_mode) and st.st_uid in (0, os.geteuid()) and st.st_mode & 0o022 == 0):
+            raise Refused('artifact-unadmitted')
+        digest = hashlib.sha256()
+        while block := os.read(fd, 1 << 20):
+            digest.update(block)
+        if digest.hexdigest() != CADDY_SHA256:
+            raise Refused('artifact-unadmitted')
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def private_ok(path):
     """The private dir: a real directory (no link), owned by this user, mode exactly 0700."""
     st = os.lstat(path)
@@ -252,15 +288,15 @@ def launch(argv):
     """`launch CADDY CONFIG`: admit, write the private copy and its record, set the limits,
     then exec Caddy (T592-11: the started PID is Caddy itself). The order is fixed: usage,
     environment, artifact, config, PRIVATE's chain, PRIVATE, copy and record, the saved
-    stderr, limits, then the redirect and exec."""
+    stderr, limits, then the redirect and exec. At exec the launcher holds exactly one fd of
+    its own, the binary's, which execve runs (593.31)."""
     try:
         if len(argv) != 3:
             raise Refused('usage')
         caddy, config = argv[1], argv[2]
         env = environ_of()
         check_environ(env)
-        if not os.path.isabs(caddy) or sha256_file(caddy) != CADDY_SHA256:
-            raise Refused('artifact-unadmitted')
+        binary = artifact_fd(caddy)
         with open(config, 'rb') as source:
             data = render(source.read(), env)
         if data != admitted(env):
@@ -285,10 +321,11 @@ def launch(argv):
                   'mtime_ns': st.st_mtime_ns, 'ctime_ns': st.st_ctime_ns,
                   'sha256': hashlib.sha256(data).hexdigest()}
         _write_new(os.path.join(private, RECORD), json.dumps(record, sort_keys=True).encode())
-        # The original stderr, kept for the exec-failed line after the redirect below. os.dup
-        # returns a non-inheritable (CLOEXEC) fd, so Caddy never holds it (593.22). Taken
-        # before setrlimit, which may leave no free fd below the new limit.
-        saved = os.dup(2)
+        # The original stderr, kept for the exec-failed line after the redirect below: CLOEXEC,
+        # so Caddy never holds it (593.22), and at 3 or above, so the /dev/null dup2 onto 0-2
+        # cannot replace it (V593I-2). Taken before setrlimit, which may leave no free fd below
+        # the new limit.
+        saved = fcntl.fcntl(2, fcntl.F_DUPFD_CLOEXEC, 3)
         nofile = int(env['SUBATHON_EDGE_NOFILE'])
         resource.setrlimit(resource.RLIMIT_NOFILE, (nofile, nofile))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -305,7 +342,7 @@ def launch(argv):
         os.dup2(null_in, 0)
         os.dup2(null_out, 1)
         os.dup2(null_out, 2)
-        os.execve(caddy, argv_for(caddy, env), caddy_environ(env))
+        os.execve(binary, argv_for(caddy, env), caddy_environ(env))  # the admitted fd, not the path
     except OSError:
         return _refuse('launch', 'exec-failed', saved)
 
