@@ -55,6 +55,11 @@ if(TARGET Boost::headers)
     target_link_libraries(subathon_valuation_snapshot_codec PUBLIC subathon_rate_snapshots)
     subathon_target_options(subathon_valuation_snapshot_codec)
 
+    # RATES-009: ERV1 value, factory and legacy adapter (Stage 1 stub until I1).
+    add_library(subathon_exact_valuation STATIC EXCLUDE_FROM_ALL src/exact_valuation.cpp)
+    target_link_libraries(subathon_exact_valuation PUBLIC subathon_valuation_snapshot_codec)
+    subathon_target_options(subathon_exact_valuation)
+
     add_library(subathon_rule_definition STATIC EXCLUDE_FROM_ALL src/rule_definition.cpp)
     target_link_libraries(subathon_rule_definition PUBLIC subathon_rate_snapshots)
     subathon_target_options(subathon_rule_definition)
