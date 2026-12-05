@@ -1777,6 +1777,53 @@ class Api013ResourcesTests final : public QObject {
             g.refused_ends_q(reader, "F's floor holds across the event");
         });
     }
+    // D8 of the round-10 sweep (600.34): several other reads between F's floor and F's next
+    // read. FloorRig readers and orders. F reads 1000 ms+50; then k = 2, 3 or 4 other reads at
+    // +40 (lo) or +100 (hi): by the first k other readers in the order Qt, IO, W, X, Y
+    // (others), or by one other reader k times (repeat); then F reads +49: refused, and Q
+    // ends (C:427-428; 600.26, 600.27 F7: F's floor is its own; C:437-438).
+    // Tags: <F>_<others|repeat><k>_<lo|hi>_<order>.
+    void C25_floor_crowd_data() {
+        QTest::addColumn<int>("first");
+        QTest::addColumn<bool>("repeat");
+        QTest::addColumn<int>("count");
+        QTest::addColumn<bool>("high");
+        QTest::addColumn<int>("order");
+        const char *readers[] = {"qt", "io", "w", "x", "y"};
+        const char *orders[] = {"wxy", "xyw", "ywx"};
+        for (int o = 0; o < 3; ++o)
+            for (int a = 0; a < 5; ++a)
+                for (const bool rep : {false, true})
+                    for (int k = 2; k <= 4; ++k)
+                        for (const bool hi : {false, true}) {
+                            const auto tag = std::string(readers[a]) +
+                                             (rep ? "_repeat" : "_others") + std::to_string(k) +
+                                             (hi ? "_hi_" : "_lo_") + orders[o];
+                            QTest::newRow(tag.c_str()) << a << rep << k << hi << o;
+                        }
+    }
+    void C25_floor_crowd() {
+        QFETCH(int, first);
+        QFETCH(bool, repeat);
+        QFETCH(int, count);
+        QFETCH(bool, high);
+        QFETCH(int, order);
+        scenario([first, repeat, count, high, order] {
+            FloorRig g(order);
+            g.at(50);
+            g.allowed(first, 50, "F reads its floor");
+            g.at(high ? 100 : 40);
+            std::vector<int> others;
+            for (int r = 0; r < 5; ++r)
+                if (r != first)
+                    others.push_back(r);
+            for (int j = 0; j < count; ++j)
+                g.allowed(repeat ? others[0] : others[j], high ? 100 : 40,
+                          "Another reader reads (no order across readers)");
+            g.at(49);
+            g.refused_ends_q(first, "F reads below its own floor after several other reads");
+        });
+    }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
     // runs; the stage settles once with its actual truth and nothing is overwritten.
     void C08_stage_after_cancel() {
