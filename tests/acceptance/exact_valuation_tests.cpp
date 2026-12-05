@@ -1017,4 +1017,101 @@ TEST(ExactValuationFraming, BasisTagRefusalsInBothFormats) {
                      evk1(std::string(vec::evk1_identity_head) + std::string(suffix)));
     }
 }
+
+// ---- r9 (553.14): fix-r9 grammar v2 Table D. -1 and -128 (R553T8-4); see fix-r9/README.md.
+constexpr PresentRow present_rows_v2[] = {{-1, vec::bytes("\xff\xff\xff\xff\xff\xff\xff\xff")},
+                                          {-128, vec::bytes("\xff\xff\xff\xff\xff\xff\xff\x80")}};
+
+TEST(ExactValuationFraming, PresentSmallNegativeTimesInBothFormats) {
+    for (const auto &row : present_rows_v2) {
+        SCOPED_TRACE(row.at);
+        const auto tail = "\x01" + std::string(row.payload);
+        manual_codecs(manual(row.at), std::string(vec::erv1_manual_head) + tail,
+                      std::string(vec::evk1_manual_head) + tail);
+    }
+}
+
+// R553T8-3 (offset-sweep.md): rows A and B move every one of the twelve prefix fields.
+void manual_documents(const Input &in, std::string_view full, std::string_view key) {
+    const auto at = std::get<ManualValuationBasis>(in.basis).recorded_at_utc_ms;
+    const auto value = make_exact_retained_valuation(in);
+    EXPECT_EQ(encode_exact_retained_valuation(value).document, full);
+    const auto decoded = decode_exact_retained_valuation(erv1(std::string(full)));
+    EXPECT_TRUE(decoded == value);
+    EXPECT_EQ(std::get<ManualValuationBasis>(decoded.data().basis).recorded_at_utc_ms, at);
+    const auto retained = subathon::server::encode_retained_exact_valuation(value);
+    EXPECT_EQ(retained.value.format_ref, vec::evk1_format);
+    EXPECT_EQ(retained.value.document, key);
+    EXPECT_FALSE(retained.snapshot);
+    const auto hydrated = subathon::server::decode_retained_exact_valuation(evk1(std::string(key)));
+    EXPECT_TRUE(hydrated == value);
+    EXPECT_EQ(std::get<ManualValuationBasis>(hydrated.data().basis).recorded_at_utc_ms, at);
+}
+
+TEST(ExactValuationFraming, EveryPrefixLengthMovesThePresentFieldInBothFormats) {
+    manual_documents({"rrrrr",
+                      {"1.25000", "UUU"},
+                      "VVVV",
+                      "3",
+                      "16",
+                      ManualValuationBasis{"UUU", "VVVV", "0.1875000", "dddddd", "aaaaaaaa",
+                                           "xxxxxxxxxx", 0x0102030405060708}},
+                     vec::erv1_offset_a, vec::evk1_offset_a);
+    manual_documents({"rrrrrr",
+                      {"1.250000", "UUUU"},
+                      "VVV",
+                      "25",
+                      "3",
+                      ManualValuationBasis{"VVV", "UUUU", "0.12000000", "ddddd", "aaaaaaa",
+                                           "xxxxxxxxxxx", 0x0807060504030201}},
+                     vec::erv1_offset_b, vec::evk1_offset_b);
+}
+
+// R553T8-1, Tables A-B `01` complete + trailing: E1 plus one byte; EVK1 without and with S.
+TEST(ExactValuationFraming, TrailingByteAfterTheSnapshotAlternative) {
+    refuses_erv1(Error::malformed_document,
+                 std::string(vec::erv1_e1_head) + std::string(vec::rsv1_s) + std::string(1, '\0'));
+    const auto key = std::string(vec::evk1_e1) + std::string(1, '\0');
+    refuses_evk1(Error::malformed_document, evk1(key));
+    refuses_evk1(Error::malformed_document, evk1(key, rsv1));
+}
+
+// R553T8-2: tag 03/ff before a complete manual or snapshot body (EVK1 with S), +/- trailing.
+TEST(ExactValuationFraming, UndefinedBasisTagBeforeACompleteBody) {
+    for (const auto tag : {vec::bytes("\x03"), vec::bytes("\xff")}) {
+        for (const auto trailing : {vec::bytes(""), vec::bytes("\x00")}) {
+            SCOPED_TRACE(testing::PrintToString(std::string(tag) + std::string(trailing)));
+            const auto manual_tail =
+                std::string(tag) + std::string(vec::e4_manual_body) + std::string(trailing);
+            refuses_erv1(Error::malformed_document, std::string(vec::erv1_e4_common) + manual_tail);
+            refuses_evk1(Error::malformed_document,
+                         evk1(std::string(vec::evk1_e4_common) + manual_tail));
+            refuses_erv1(Error::malformed_document,
+                         std::string(vec::erv1_e1_common) + std::string(tag) +
+                             std::string(vec::bytes("\x00\x00\x00\x88")) + rsv1 +
+                             std::string(trailing));
+            refuses_evk1(Error::malformed_document,
+                         evk1(std::string(vec::evk1_e1_common) + std::string(tag) +
+                                  std::string(vec::bytes("\x00\x00\x00\x01S")) +
+                                  std::string(trailing),
+                              rsv1));
+        }
+    }
+}
+
+// Table C: presence byte 03 absent, truncated, complete, + trailing; both read positions.
+TEST(ExactValuationFraming, PresenceTagThreeInEveryBodyState) {
+    for (const auto suffix : {vec::bytes("\x03"), vec::bytes("\x03\x01\x02\x03\x04"),
+                              vec::bytes("\x03\x01\x02\x03\x04\x05\x06\x07\x08"),
+                              vec::bytes("\x03\x01\x02\x03\x04\x05\x06\x07\x08\x09")}) {
+        for (const auto &[full, key] :
+             {std::pair{vec::erv1_manual_head, vec::evk1_manual_head},
+              std::pair{vec::erv1_manual_xy_head, vec::evk1_manual_xy_head}}) {
+            SCOPED_TRACE(testing::Message()
+                         << full.size() << " + " << testing::PrintToString(std::string(suffix)));
+            refuses_erv1(Error::malformed_document, std::string(full) + std::string(suffix));
+            refuses_evk1(Error::malformed_document, evk1(std::string(key) + std::string(suffix)));
+        }
+    }
+}
 } // namespace

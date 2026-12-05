@@ -205,6 +205,46 @@ static_assert(std::size(presence_refusals) == 39 && std::size(basis_refusals) ==
 static_assert(erv1_manual_head.size() == 65 && evk1_manual_head.size() == 65);         // r8
 static_assert(erv1_manual_xy_head.size() == 66 && evk1_manual_xy_head.size() == 66);   // r8
 static_assert(erv1_identity_head.size() == 34 && evk1_identity_head.size() == 34);     // r8
+// r9 (553.14) grammar v2 Tables A-B: E4 common r 1 U V 2 1, E4 manual body after tag 02
+// (U V 2 d a x, absent time), E1 common r 1.20 USD EUR 5 6; ASCII bytes written as text.
+#define SUBATHON_R9_E4_COMMON                                                                      \
+    "\x00\x00\x00\x01" "r" "\x00\x00\x00\x01" "1" "\x00\x00\x00\x01" "U" "\x00\x00\x00\x01" "V"     \
+    "\x00\x00\x00\x01" "2" "\x00\x00\x00\x01" "1"
+#define SUBATHON_R9_E1_COMMON                                                                      \
+    "\x00\x00\x00\x01" "r" "\x00\x00\x00\x04" "1.20" "\x00\x00\x00\x03" "USD"                       \
+    "\x00\x00\x00\x03" "EUR" "\x00\x00\x00\x01" "5" "\x00\x00\x00\x01" "6"
+inline constexpr auto erv1_e4_common = bytes("ERV1" SUBATHON_R9_E4_COMMON); // r9
+inline constexpr auto evk1_e4_common = bytes("EVK1" SUBATHON_R9_E4_COMMON); // r9
+inline constexpr auto erv1_e1_common = bytes("ERV1" SUBATHON_R9_E1_COMMON); // r9
+inline constexpr auto evk1_e1_common = bytes("EVK1" SUBATHON_R9_E1_COMMON); // r9
+inline constexpr auto e4_manual_body = bytes(
+    "\x00\x00\x00\x01" "U" "\x00\x00\x00\x01" "V" "\x00\x00\x00\x01" "2" "\x00\x00\x00\x01" "d"
+    "\x00\x00\x00\x01" "a" "\x00\x00\x00\x01" "x" "\x00");
+#undef SUBATHON_R9_E4_COMMON
+#undef SUBATHON_R9_E1_COMMON
+// r9 offset sweep (R553T8-3): A forward, presence at 115; B backward, presence at 117.
+#define SUBATHON_R9_OFFSET_A                                                                       \
+    "\x00\x00\x00\x05" "rrrrr" "\x00\x00\x00\x07" "1.25000" "\x00\x00\x00\x03" "UUU"                \
+    "\x00\x00\x00\x04" "VVVV" "\x00\x00\x00\x01" "3" "\x00\x00\x00\x02" "16" "\x02"                 \
+    "\x00\x00\x00\x03" "UUU" "\x00\x00\x00\x04" "VVVV" "\x00\x00\x00\x09" "0.1875000"               \
+    "\x00\x00\x00\x06" "dddddd" "\x00\x00\x00\x08" "aaaaaaaa" "\x00\x00\x00\x0a" "xxxxxxxxxx"       \
+    "\x01\x01\x02\x03\x04\x05\x06\x07\x08"
+#define SUBATHON_R9_OFFSET_B                                                                       \
+    "\x00\x00\x00\x06" "rrrrrr" "\x00\x00\x00\x08" "1.250000" "\x00\x00\x00\x04" "UUUU"             \
+    "\x00\x00\x00\x03" "VVV" "\x00\x00\x00\x02" "25" "\x00\x00\x00\x01" "3" "\x02"                  \
+    "\x00\x00\x00\x03" "VVV" "\x00\x00\x00\x04" "UUUU" "\x00\x00\x00\x0a" "0.12000000"              \
+    "\x00\x00\x00\x05" "ddddd" "\x00\x00\x00\x07" "aaaaaaa" "\x00\x00\x00\x0b" "xxxxxxxxxxx"        \
+    "\x01\x08\x07\x06\x05\x04\x03\x02\x01"
+inline constexpr auto erv1_offset_a = bytes("ERV1" SUBATHON_R9_OFFSET_A); // r9
+inline constexpr auto evk1_offset_a = bytes("EVK1" SUBATHON_R9_OFFSET_A); // r9
+inline constexpr auto erv1_offset_b = bytes("ERV1" SUBATHON_R9_OFFSET_B); // r9
+inline constexpr auto evk1_offset_b = bytes("EVK1" SUBATHON_R9_OFFSET_B); // r9
+#undef SUBATHON_R9_OFFSET_A
+#undef SUBATHON_R9_OFFSET_B
+static_assert(erv1_e4_common.size() == 34 && evk1_e4_common.size() == 34 && e4_manual_body.size() == 31);
+static_assert(erv1_e1_common.size() == 41 && evk1_e1_common.size() == 41);                  // r9
+static_assert(erv1_offset_a.size() == 124 && evk1_offset_a.size() == 124 &&
+              erv1_offset_b.size() == 126 && evk1_offset_b.size() == 126);                  // r9
 
 // clang-format on
 inline constexpr auto rsv1_s = bytes(rsv1_s_bytes);
