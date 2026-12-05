@@ -455,6 +455,15 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     add_library(subathon_session_clock STATIC src/session_clock.cpp src/session_clock_host.cpp)
     target_link_libraries(subathon_session_clock PUBLIC subathon_api_host)
     subathon_target_options(subathon_session_clock)
+    # API-013 (#600): the host auth continuation; production composition links it with the
+    # SESSION-010 policy. No test seam is compiled here (rebase R4, R600C-3).
+    if(TARGET subathon_session_resolution AND TARGET Sodium::Sodium)
+        add_library(subathon_api_host_auth STATIC src/api_host_auth.cpp)
+        target_link_libraries(subathon_api_host_auth PUBLIC
+            subathon_api_host subathon_session_clock subathon_session_resolution
+            PRIVATE Sodium::Sodium)
+        subathon_target_options(subathon_api_host_auth)
+    endif()
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_sqlite_permission_graph
