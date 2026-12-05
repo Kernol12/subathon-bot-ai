@@ -123,8 +123,11 @@ class Authority(EdgeCase):
         # 593.16: refused means TLS never completes. Once do_handshake returns, the row
         # is 'negotiated' whatever send or the first read then does (reset, SSLError,
         # EOF, timeout or bytes). A TCP connect failure is not a refusal and errors.
+        # R593U6-1: the client accepts any certificate, so only the server (edge) can end
+        # the handshake; a certificate the client would reject still counts as negotiated.
         context = self.edge.context()
-        context.check_hostname = False  # the CA is still verified; only the server decides
+        context.check_hostname = False  # must precede CERT_NONE
+        context.verify_mode = ssl.CERT_NONE
         raw = socket.create_connection((ADDRESS, self.edge.port), timeout=5)
         with context.wrap_socket(raw, server_hostname='other.example', do_handshake_on_connect=False) as peer:
             try:
