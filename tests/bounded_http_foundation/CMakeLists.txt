@@ -151,8 +151,8 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
         endif()
     endif()
 
-    # DEPLOYMENT-007 (#593) I23: opt-in intentional red for the Via widening, kept
-    # apart from session-010-s3 so its required count stays 37.
+    # DEPLOYMENT-007 (#593) I23: the Via widening, required in the native CI job under its
+    # own label, kept apart from session-010-s3 so that count stays 37.
     if(SUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS)
         add_executable(session_010_ingress_via "${PROJECT_SOURCE_DIR}/tests/session_010/ingress_via_tests.cpp")
         target_include_directories(session_010_ingress_via PRIVATE "${sbt_account_private}"
@@ -164,7 +164,7 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
         subathon_target_options(session_010_ingress_via)
         set_target_properties(session_010_ingress_via PROPERTIES BUILD_RPATH "${sbt_drogon_root}/lib")
         subathon_discover_gtests(session_010_ingress_via
-            LABELS "session-010-via;intentional-red;server;loopback" TIMEOUT 40)
+            LABELS "session-010-via;server;loopback" TIMEOUT 40)
     endif()
 
     if(SUBATHON_BUILD_SESSION_HOST_S4_TESTS)

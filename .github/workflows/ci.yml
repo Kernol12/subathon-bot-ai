@@ -1329,6 +1329,7 @@ jobs:
             -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON \
             -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
             -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON \
+            -DSUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
           cmake --build --preset bounded-http-foundation-debug --parallel 2
       - name: Record consumer commands without loading either observer
@@ -1418,6 +1419,17 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 37 || { echo "Expected exactly 37 SESSION-010 S3 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-010 Via widening through the pinned edge (#593 I23)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010-via$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 16 || { echo "Expected exactly 16 SESSION-010 Via tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Show the DEPLOYMENT-007 work root ancestors (#593 CI-b, read-only)
         # The launcher refuses a PRIVATE with an ancestor that someone other than root or the
