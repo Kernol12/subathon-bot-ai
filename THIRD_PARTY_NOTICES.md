@@ -17,6 +17,7 @@ native profile's exact correction patches are tracked. System tools are not redi
 | Vitest/Playwright | Browser tests | Selected; not installed/bundled |
 | Noto Sans | Default fonts | Selected; no font files bundled yet |
 | Caddy | Default deployment HTTPS | 2.10.2 official release binary admitted for the account edge (`deploy/caddy/`, pins below); Apache License 2.0; not bundled |
+| Python 3 >=3.12 | Edge-host runtime of `deploy/caddy/launch` and `ready` | Standard library only; system interpreter, not bundled (owner PP = A) |
 
 GoogleTest optional source pin: 063de7e9578f82b369302001269680b4b1553359 (v1.18.0).
 

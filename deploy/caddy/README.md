@@ -15,6 +15,12 @@ Caddy 2.10.2 release binary (see `THIRD_PARTY_NOTICES.md`) with the JSON profile
 | `ready` | `ready PID`, with Caddy's pingback connection on stdin. Exit 0 is ready, 1 refused. |
 | `edge_admission.py` | Shared logic of both (Python 3 standard library). |
 
+## Host requirement
+
+The edge host needs Python 3.12 or newer (Ubuntu 24.04's `python3`) at `/usr/bin/python3`
+for `launch` and `ready` (owner decision PP = A, advisor 593.20). They use the standard library only, with no
+third-party package, and no syntax or standard-library API newer than 3.12.
+
 ## Declared inputs
 
 The launcher and the gate get the same environment. It may hold only the names below
