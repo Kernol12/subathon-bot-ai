@@ -208,6 +208,39 @@ foreach(api_013_order IN ITEMS wxy xyw ywx)
         endforeach()
     endforeach()
 endforeach()
+# C27 rows (round 11, T600I-43 to -46), as C27_floor_cases_data names them; the cases come from
+# the round-11 case table's rows11.py.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_reader IN ITEMS qt io w)
+        foreach(api_013_run IN ITEMS
+                srd xret_fl_m3 xret_fl_m3_m3 xrd_xret_fl_m3 fl_wret0_wm3_wnew fl_xfac xrd_fl_xfac
+                fl_wfac wrd_fl_wfac xret_fl_srd_m3_xfac xret_fl_xfac_m3_srd fl_oo_wobt fl_wobt_oo
+                fl_xrd_wobt fl_wobt_xrd fl_oo_xobt fl_xobt_oo fl_xrd_xobt fl_xobt_xrd fl_oo_qobt
+                fl_qobt_oo fl_xrd_qobt fl_qobt_xrd fl_oo_iobt fl_iobt_oo fl_xrd_iobt fl_iobt_xrd
+                fl_oo_take fl_take_oo fl_xrd_take fl_take_xrd fl_oo_xret fl_xret_oo fl_xrd_xret
+                fl_oo_work fl_work_oo fl_xrd_work fl_work_xrd fl_oo_qcpy0 fl_qcpy0_oo fl_xrd_qcpy0
+                fl_qcpy0_xrd fl_oo_qend1 fl_qend1_oo fl_xrd_qend1 fl_qobt fl_iobt fl_wobt fl_xobt
+                fl_sobt fl_take fl_itake fl_wtake fl_xtake fl_stake take_fl_qtret take_fl_itret
+                take_fl_wtret take_fl_xtret take_fl_stret fl_take_qtret fl_take_itret fl_take_wtret
+                fl_take_xtret fl_take_stret fl_wret0_wnew fl_work fl_iwork fl_wwork fl_xwork
+                fl_swork fl_qcpy0_cend fl_qcpy1_cend fl_icpy0_cend fl_icpy1_cend fl_wcpy0_cend
+                fl_wcpy1_cend fl_xcpy0_cend fl_xcpy1_cend fl_scpy0_cend fl_scpy1_cend fl_qasg
+                fl_iasg fl_wasg fl_xasg fl_sasg fl_wobt_qend0 fl_wobt_iend0 fl_wobt_wend0
+                fl_wobt_xend0 fl_wobt_send0 fl_qend1 fl_iend1 fl_wend1 fl_xend1 fl_send1 fl_srd_take
+                fl_take_srd fl_srd_wobt fl_wobt_srd fl_srd_qcpy0 fl_qcpy0_srd fl_srd_qend1
+                fl_qend1_srd xret_fl_m3_take xret_fl_take_m3 xret_fl_m3_wobt xret_fl_wobt_m3
+                xret_fl_m3_qcpy0 xret_fl_qcpy0_m3 xret_fl_m3_qend1 fl_xfac_take fl_take_xfac
+                fl_xfac_wobt fl_wobt_xfac fl_xfac_qcpy0 fl_qcpy0_xfac fl_xfac_qend1 fl_qend1_xfac
+            )
+            foreach(api_013_height IN ITEMS hi lo)
+                foreach(api_013_kind IN ITEMS drop kept)
+                    list(APPEND api_013_resources_cases
+                         "C27_floor_cases:${api_013_reader}_${api_013_run}_${api_013_height}_${api_013_kind}_${api_013_order}")
+                endforeach()
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
 foreach(api_013_case IN LISTS api_013_resources_cases)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
