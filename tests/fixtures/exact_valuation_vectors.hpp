@@ -245,6 +245,20 @@ static_assert(erv1_e4_common.size() == 34 && evk1_e4_common.size() == 34 && e4_m
 static_assert(erv1_e1_common.size() == 41 && evk1_e1_common.size() == 41);                  // r9
 static_assert(erv1_offset_a.size() == 124 && evk1_offset_a.size() == 124 &&
               erv1_offset_b.size() == 126 && evk1_offset_b.size() == 126);                  // r9
+// r11 (553.17), fix-r11-table-v3/case-table-v3.md sections 5 and 7: the head before a
+// 256-byte reason (E4 manual with B(reason) declaring 256; the reason bytes follow in the
+// test) and the head of the RSV1 document whose snapshot_ref is SKEY.
+#define SUBATHON_R11_R256                                                                          \
+    "\x00\x00\x00\x01" "r" "\x00\x00\x00\x01" "1" "\x00\x00\x00\x01" "U" "\x00\x00\x00\x01" "V"     \
+    "\x00\x00\x00\x01" "2" "\x00\x00\x00\x01" "1" "\x02"                                           \
+    "\x00\x00\x00\x01" "U" "\x00\x00\x00\x01" "V" "\x00\x00\x00\x01" "2" "\x00\x00\x00\x01" "d"     \
+    "\x00\x00\x00\x01" "a" "\x00\x00\x01\x00"
+inline constexpr auto erv1_r256_head = bytes("ERV1" SUBATHON_R11_R256); // r11
+inline constexpr auto evk1_r256_head = bytes("EVK1" SUBATHON_R11_R256); // r11
+#undef SUBATHON_R11_R256
+inline constexpr auto rsv1_skey_head = bytes("RSV1" "\x00\x00\x00\x04" "SKEY"); // r11
+static_assert(erv1_r256_head.size() == 64 && evk1_r256_head.size() == 64);      // r11
+static_assert(rsv1_skey_head.size() == 12);                                     // r11
 
 // clang-format on
 inline constexpr auto rsv1_s = bytes(rsv1_s_bytes);

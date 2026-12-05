@@ -1018,7 +1018,7 @@ TEST(ExactValuationFraming, BasisTagRefusalsInBothFormats) {
     }
 }
 
-// ---- r9 (553.14): fix-r9 grammar v2 Table D. -1 and -128 (R553T8-4); see fix-r9/README.md.
+// ---- r9 (553.14): fix-r9 grammar v2 Table D. -1, -128 (R553T8-4) and six popcount rows (r10).
 // R553T9-2: bit p (p < 63) of Pj is bit j of popcount(p), j = 0..2; rows Pj and ~Pj = -(Pj + 1).
 constexpr PresentRow present_rows_v2[] = {
     {-1, vec::bytes("\xff\xff\xff\xff\xff\xff\xff\xff")},
@@ -1030,7 +1030,7 @@ constexpr PresentRow present_rows_v2[] = {
     {0x7ee8e880e8808000, vec::bytes("\x7e\xe8\xe8\x80\xe8\x80\x80\x00")},
     {-0x7ee8e880e8808001, vec::bytes("\x81\x17\x17\x7f\x17\x7f\x7f\xff")}};
 
-TEST(ExactValuationFraming, PresentSmallNegativeTimesInBothFormats) {
+TEST(ExactValuationFraming, PresentSmallNegativeAndPopcountTimesInBothFormats) {
     for (const auto &row : present_rows_v2) {
         SCOPED_TRACE(row.at);
         const auto tail = "\x01" + std::string(row.payload);
@@ -1122,5 +1122,460 @@ TEST(ExactValuationFraming, PresenceTagThreeInEveryBodyState) {
             refuses_evk1(Error::malformed_document, evk1(std::string(key) + std::string(suffix)));
         }
     }
+}
+// ---- r11 (553.17, LL = A): fix-r11-table-v3/case-table-v3.md, sections 1-7 ----
+// The decode error, or nullopt on success. The Stage 1 logic_error propagates.
+template <typename Call> std::optional<Error> error_of(Call call) {
+    try {
+        static_cast<void>(call());
+    } catch (const ExactValuationFailure &failure) {
+        return failure.code();
+    }
+    return std::nullopt;
+}
+// Every input must refuse with `expected` under `decode`; reports mismatches once.
+template <typename Decode>
+void sweep_with(Error expected, const std::vector<std::string> &inputs, Decode decode) {
+    std::vector<std::string> wrong;
+    for (const auto &input : inputs)
+        if (error_of([&] { return decode(input); }) != expected)
+            wrong.push_back(testing::PrintToString(input));
+    EXPECT_TRUE(wrong.empty()) << wrong.size() << " of " << inputs.size() << " wrong, first "
+                               << (wrong.empty() ? std::string() : wrong.front());
+}
+// Documents decoded as ERV1, or as EVK1 (`key`) with `snapshot` supplied.
+void sweep(Error expected, const std::vector<std::string> &documents, bool key,
+           const std::optional<std::string> &snapshot = {}) {
+    if (key)
+        sweep_with(expected, documents, [&](const std::string &document) {
+            return subathon::server::decode_retained_exact_valuation(evk1(document, snapshot));
+        });
+    else
+        sweep_with(expected, documents, [](const std::string &document) {
+            return decode_exact_retained_valuation(erv1(document));
+        });
+}
+// One fitting EVK1 key with each RSV1 document supplied (an empty one is still engaged).
+void sweep_supplies(Error expected, const std::string &key,
+                    const std::vector<std::string> &supplies) {
+    sweep_with(expected, supplies, [&](const std::string &supply) {
+        return subathon::server::decode_retained_exact_valuation(evk1(key, supply));
+    });
+}
+// Every proper prefix of each document, and each document + 1 / + 2 zero bytes.
+std::vector<std::string> prefixes_and_tails(const std::vector<std::string> &documents) {
+    std::vector<std::string> out;
+    for (const auto &document : documents) {
+        for (std::size_t n = 0; n < document.size(); ++n)
+            out.push_back(document.substr(0, n));
+        out.push_back(document + std::string(1, '\0'));
+        out.push_back(document + std::string(2, '\0'));
+    }
+    return out;
+}
+// Each document with one magic byte (positions 0-3) replaced by every other value.
+std::vector<std::string> magic_swaps(const std::vector<std::string> &documents) {
+    std::vector<std::string> out;
+    for (const auto &document : documents)
+        for (std::size_t at = 0; at < 4; ++at)
+            for (int value = 0; value < 256; ++value)
+                if (static_cast<char>(value) != document[at]) {
+                    auto swapped = document;
+                    swapped[at] = static_cast<char>(value);
+                    out.push_back(swapped);
+                }
+    return out;
+}
+Input offset_row(bool b) { // offset rows A and B (t:1051) with time absent
+    return b ? Input{"rrrrrr",
+                     {"1.250000", "UUUU"},
+                     "VVV",
+                     "25",
+                     "3",
+                     ManualValuationBasis{"VVV", "UUUU", "0.12000000", "ddddd", "aaaaaaa", "xxxxxxxxxxx", {}}}
+             : Input{
+                   "rrrrr",
+                   {"1.25000", "UUU"},
+                   "VVVV",
+                   "3",
+                   "16",
+                   ManualValuationBasis{"UUU", "VVVV", "0.1875000", "dddddd", "aaaaaaaa", "xxxxxxxxxx", {}}};
+}
+struct Moved { // a manual value and its two documents up to the presence byte
+    Input base;
+    std::string full, key;
+};
+const std::string r256(256, 'x');
+std::vector<Moved> moved_heads() { // presence at 65, 66, 115, 117 and 320 (section 5)
+    return {{manual(), std::string(vec::erv1_manual_head), std::string(vec::evk1_manual_head)},
+            {edit(manual(), [](Input &v) { manual_of(v).reason = "xy"; }),
+             std::string(vec::erv1_manual_xy_head), std::string(vec::evk1_manual_xy_head)},
+            {offset_row(false), std::string(vec::erv1_offset_a).substr(0, 115),
+             std::string(vec::evk1_offset_a).substr(0, 115)},
+            {offset_row(true), std::string(vec::erv1_offset_b).substr(0, 117),
+             std::string(vec::evk1_offset_b).substr(0, 117)},
+            {edit(manual(), [](Input &v) { manual_of(v).reason = r256; }),
+             std::string(vec::erv1_r256_head) + r256, std::string(vec::evk1_r256_head) + r256}};
+}
+// Section 5a: 2 (bit 1 only), 32768 and 65535 (V553T-15) join the r8-r10 rows.
+constexpr PresentRow present_rows_v3[] = {{2, vec::bytes("\x00\x00\x00\x00\x00\x00\x00\x02")},
+                                          {32768, vec::bytes("\x00\x00\x00\x00\x00\x00\x80\x00")},
+                                          {65535, vec::bytes("\x00\x00\x00\x00\x00\x00\xff\xff")}};
+// Section 7: the RSV1 document, ERV1 document and EVK1 key whose snapshot_ref is SKEY.
+const std::string rsv1_skey = std::string(vec::rsv1_skey_head) + rsv1.substr(9); // 139 bytes
+const std::string erv1_skey =
+    std::string(vec::erv1_e1_common) + std::string(vec::bytes("\x01\x00\x00\x00\x8b")) + rsv1_skey;
+const std::string evk1_skey =
+    std::string(vec::evk1_e1_common) + std::string(vec::bytes("\x01\x00\x00\x00\x04")) + "SKEY";
+const std::string evk1_s(vec::evk1_e1); // K_S
+// Section 2b/2c/6b: RSV1 bytes p inside a resized E1 ERV1 frame, E1 common + 01 + B(p).
+std::string rsv1_frame(const std::string &p) {
+    return std::string(vec::erv1_e1_common) + "\x01" + u32(static_cast<std::uint32_t>(p.size())) +
+           p;
+}
+
+TEST(ExactValuationFraming, EveryPresenceOffsetTakesEveryTimeRowInBothFormats) {
+    std::vector<PresentRow> rows(std::begin(present_rows), std::end(present_rows));
+    rows.insert(rows.end(), std::begin(present_rows_v2), std::end(present_rows_v2));
+    rows.insert(rows.end(), std::begin(present_rows_v3), std::end(present_rows_v3));
+    for (const auto &head : moved_heads()) {
+        SCOPED_TRACE(head.full.size());
+        manual_documents(head.base, head.full + std::string(1, '\0'),
+                         head.key + std::string(1, '\0'));
+        for (const auto &row : rows) {
+            SCOPED_TRACE(row.at);
+            const auto tail = "\x01" + std::string(row.payload);
+            manual_documents(
+                edit(head.base, [&](Input &v) { manual_of(v).recorded_at_utc_ms = row.at; }),
+                head.full + tail, head.key + tail);
+        }
+    }
+}
+
+// Section 5b: r8 presence refusals, tags 03..fe + 0..9 bytes, and 00 / 01 + I64 followed by
+// one or two zero bytes (V553T-20), at every offset.
+TEST(ExactValuationFraming, EveryPresenceTagAndLengthAtEveryOffsetInBothFormats) {
+    const std::string fill(vec::bytes("\x01\x02\x03\x04\x05\x06\x07\x08\x09"));
+    for (const auto &head : moved_heads()) {
+        std::vector<std::string> full, key;
+        const auto add = [&](const std::string &suffix) {
+            full.push_back(head.full + suffix);
+            key.push_back(head.key + suffix);
+        };
+        for (const auto suffix : vec::presence_refusals)
+            add(std::string(suffix));
+        for (int tag = 3; tag < 255; ++tag)
+            for (std::size_t n = 0; n <= fill.size(); ++n)
+                add(std::string(1, static_cast<char>(tag)) + fill.substr(0, n));
+        for (const std::size_t zeros : {1U, 2U}) {
+            add(std::string(1 + zeros, '\0'));
+            add("\x01" + fill.substr(0, 8) + std::string(zeros, '\0'));
+        }
+        sweep(Error::malformed_document, full, false);
+        sweep(Error::malformed_document, key, true);
+    }
+}
+
+// Section 1a: tags 00 and 03..ff before every body, and 01/02 before the other alternative
+// (V553T-12, W.fb01fit/W.fb02fit), each + 0, 1 and 2 bytes; EVK1 with and without the
+// matching RSV1 (V553T-25).
+TEST(ExactValuationFraming, EveryBasisTagBeforeEveryBodyInBothFormats) {
+    const std::string manual_body(vec::e4_manual_body);
+    const std::string e4_full(vec::erv1_e4_common), e4_key(vec::evk1_e4_common);
+    const std::string e1_full(vec::erv1_e1_common), e1_key(vec::evk1_e1_common);
+    struct Snapshot { // ERV1 B(RSV1), EVK1 B(snapshot_ref) and the matching RSV1
+        std::string full, key, document;
+    };
+    const Snapshot snapshots[] = {{std::string(vec::bytes("\x00\x00\x00\x88")) + rsv1,
+                                   std::string(vec::bytes("\x00\x00\x00\x01S")), rsv1},
+                                  {std::string(vec::bytes("\x00\x00\x00\x8b")) + rsv1_skey,
+                                   std::string(vec::bytes("\x00\x00\x00\x04SKEY")), rsv1_skey}};
+    std::vector<std::string> full, full_rl, key, key_snapshot[2];
+    for (const auto trailing : {vec::bytes(""), vec::bytes("\x00"), vec::bytes("\x00\x00")}) {
+        const std::string tail(trailing);
+        for (int tag = 0; tag < 256; ++tag) {
+            if (tag == 1 || tag == 2)
+                continue;
+            const std::string t(1, static_cast<char>(tag));
+            if (tag >= 3) {
+                full.push_back(e4_full + t + tail);
+                key.push_back(e4_key + t + tail);
+            }
+            full.push_back(e4_full + t + manual_body + tail);
+            key.push_back(e4_key + t + manual_body + tail);
+            for (int s = 0; s < 2; ++s) {
+                full.push_back(e1_full + t + snapshots[s].full + tail);
+                key_snapshot[s].push_back(e1_key + t + snapshots[s].key + tail);
+            }
+        }
+        full.push_back(e4_full + "\x01" + manual_body + tail);
+        key.push_back(e4_key + "\x01" + manual_body + tail);
+        for (int s = 0; s < 2; ++s) {
+            full_rl.push_back(e1_full + "\x02" + snapshots[s].full +
+                              tail); // 136/139 > 64 at B(from)
+            key_snapshot[s].push_back(e1_key + "\x02" + snapshots[s].key + tail);
+        }
+    }
+    sweep(Error::malformed_document, full, false);
+    sweep(Error::resource_limit, full_rl, false);
+    sweep(Error::malformed_document, key, true);
+    sweep(Error::malformed_document, key, true, rsv1);
+    for (int s = 0; s < 2; ++s) {
+        sweep(Error::malformed_document, key_snapshot[s], true);
+        sweep(Error::malformed_document, key_snapshot[s], true, snapshots[s].document);
+    }
+}
+
+// Section 1b: every tag before every nonempty proper prefix of each body (V553T-17).
+TEST(ExactValuationFraming, EveryBasisTagBeforeEveryBodyPrefixInBothFormats) {
+    const std::string manual_body(vec::e4_manual_body);
+    const std::string e4_full(vec::erv1_e4_common), e4_key(vec::evk1_e4_common);
+    const std::string e1_full(vec::erv1_e1_common), e1_key(vec::evk1_e1_common);
+    const std::string full_bodies[] = {std::string(vec::bytes("\x00\x00\x00\x88")) + rsv1,
+                                       std::string(vec::bytes("\x00\x00\x00\x8b")) + rsv1_skey};
+    const std::string key_s(vec::bytes("\x00\x00\x00\x01S")),
+        key_skey(vec::bytes("\x00\x00\x00\x04SKEY"));
+    std::vector<std::string> full, full_rl, key, key_s_rows, key_skey_rows;
+    for (int tag = 0; tag < 256; ++tag) {
+        const std::string t(1, static_cast<char>(tag));
+        for (std::size_t n = 1; n < manual_body.size(); ++n) {
+            full.push_back(e4_full + t + manual_body.substr(0, n));
+            if (tag != 1 || n != 5)
+                key.push_back(e4_key + t + manual_body.substr(0, n));
+        }
+        for (const auto &body : full_bodies)
+            for (std::size_t n = 1; n < body.size(); ++n) // 02: B(from) declares 136 / 139 > 64
+                (tag == 2 && n >= 4 ? full_rl : full).push_back(e1_full + t + body.substr(0, n));
+        for (std::size_t n = 1; n < key_s.size(); ++n)
+            key_s_rows.push_back(e1_key + t + key_s.substr(0, n));
+        for (std::size_t n = 1; n < key_skey.size(); ++n)
+            key_skey_rows.push_back(e1_key + t + key_skey.substr(0, n));
+    }
+    sweep(Error::malformed_document, full, false);
+    sweep(Error::resource_limit, full_rl, false);
+    sweep(Error::malformed_document, key, true);
+    sweep(Error::malformed_document, key, true, rsv1);
+    sweep(Error::malformed_document, key_s_rows, true);
+    sweep(Error::malformed_document, key_s_rows, true, rsv1);
+    sweep(Error::malformed_document, key_skey_rows, true);
+    sweep(Error::malformed_document, key_skey_rows, true, rsv1_skey);
+    // 01 + B(U) fits as snapshot_ref U under a valid E4 common (SC l.378-380, l.525-526).
+    const auto ref_u = e4_key + "\x01" + manual_body.substr(0, 5);
+    refuses_evk1(Error::missing_target, evk1(ref_u));
+    refuses_evk1(Error::identity_conflict, evk1(ref_u, rsv1));
+    refuses_evk1(Error::identity_conflict, evk1(ref_u, rsv1_skey));
+}
+
+// Section 2a: each length token that A, B and E1 move (V553T-26), at and over its ceiling
+// with no body (SC l.173, l.177, l.233-234, l.515-516). Resolution at 4 is pinned above.
+TEST(ExactValuationBudgets, MovedLengthTokensAtAndOverTheirCeilings) {
+    struct Cut {
+        std::size_t at;
+        std::uint32_t limit;
+    };
+    const Cut a[] = {{13, 512}, {24, 64},  {31, 64},  {39, 2467}, {44, 2467}, {51, 64},
+                     {58, 64},  {66, 512}, {79, 256}, {89, 256},  {101, 4096}};
+    const Cut b[] = {{14, 512}, {26, 64},  {34, 64},  {41, 2467}, {47, 2467}, {53, 64},
+                     {60, 64},  {68, 512}, {82, 256}, {91, 256},  {102, 4096}};
+    const Cut e1_cuts[] = {{17, 64}, {24, 64}, {31, 2467}, {36, 2467}, {42, 0}}; // 0: snapshot
+    const auto check = [](const std::string &document, Cut cut, bool key) {
+        SCOPED_TRACE(testing::Message() << document.substr(0, 4) << " " << cut.at);
+        sweep(Error::malformed_document, {document.substr(0, cut.at) + u32(cut.limit)}, key);
+        sweep(Error::resource_limit, {document.substr(0, cut.at) + u32(cut.limit + 1)}, key);
+    };
+    for (const auto cut : a) {
+        check(std::string(vec::erv1_offset_a), cut, false);
+        check(std::string(vec::evk1_offset_a), cut, true);
+    }
+    for (const auto cut : b) {
+        check(std::string(vec::erv1_offset_b), cut, false);
+        check(std::string(vec::evk1_offset_b), cut, true);
+    }
+    for (const auto cut : e1_cuts) {
+        check(std::string(vec::erv1_e1_head) + rsv1, {cut.at, cut.limit ? cut.limit : 32768U},
+              false);
+        check(evk1_s, {cut.at, cut.limit ? cut.limit : 256U}, true);
+    }
+}
+
+// Section 2c (V553T-24; 553.19 Q2; 553.20 reading, SC l.220-226, l.235, l.267, l.270,
+// l.513-521): an RSV1 count or length with no body, inside both wrappers. It is rl when
+// over its RSV1 ceiling or when the running valuation I (every vector count so far) goes
+// over 4096; otherwise malformed.
+TEST(ExactValuationBudgets, NestedDeclarationsInsideBothWrappers) {
+    struct Row {
+        std::string head;
+        std::uint32_t fits;
+        std::vector<std::uint32_t> refused;
+        bool skey;
+    };
+    struct Cut {
+        std::size_t at; // in rsv1_s; RSV1(SKEY) is 3 bytes longer from offset 9
+        std::uint32_t fits;
+        std::vector<std::uint32_t> refused;
+    };
+    // I before: 0 up to 11, 1 up to 46, 2 up to 76, 3 up to 94, 4 at 98, 6 after 98.
+    const Cut cuts[] = {{4, 256, {257}},
+                        {11, 16, {17}},
+                        {15, 256, {257}},
+                        {20, 256, {257}},
+                        {25, 256, {257}},
+                        {30, 256, {257}},
+                        {35, 256, {257}},
+                        {46, 4095, {4096, 4097}},
+                        {50, 64, {65}},
+                        {57, 64, {65}},
+                        {64, 512, {513}},
+                        {72, 1024, {1025}},
+                        {76, 4094, {4095, 4096, 4097}},
+                        {81, 256, {257}},
+                        {94, 4093, {4094, 32765, 32766}},
+                        {98, 256, {257}},
+                        {102, 64, {65}},
+                        {109, 1234, {1235}},
+                        {114, 1234, {1235}},
+                        {119, 64, {65}},
+                        {126, 1234, {1235}},
+                        {131, 1234, {1235}}};
+    std::vector<Row> rows;
+    for (const auto &cut : cuts) {
+        rows.push_back({rsv1.substr(0, cut.at), cut.fits, cut.refused, false});
+        rows.push_back(
+            {rsv1_skey.substr(0, cut.at + (cut.at >= 9 ? 3 : 0)), cut.fits, cut.refused, true});
+    }
+    // The standalone prefixes of valuation_snapshot_codec_tests.cpp:548, plus the override
+    // decimal (553.19 Q2); I before: 0, 0, 1, 3, 1, 1, 1.
+    const auto base = wire::base_prefix(), source = base + u32(1) + wire::context("o");
+    const auto override = base + u32(0) + u32(1) + field("m") + byte(0);
+    rows.push_back({base + u32(0), 1024, {1025}, false});
+    rows.push_back({base + std::string(8, '\0'), 4096, {4097}, false});
+    rows.push_back({source + std::string(12, '\0'), 4095, {4096, 32767, 32768}, false});
+    rows.push_back(
+        {base + std::string(12, '\0') + u32(2) + u32(1) + wire::member("A"), 255, {256}, false});
+    rows.push_back({base + u32(1) + wire::context("o").substr(0, 27) + byte(1), 512, {513}, false});
+    rows.push_back(
+        {override + wire::quote("A", "B", "1") + field("d") + byte(0), 4096, {4097}, false});
+    rows.push_back({override + field("A") + field("B"), 512, {513}, false});
+    std::vector<std::string> frames[2], supplies[2][2]; // [refused][skey]
+    for (const auto &row : rows) {
+        const auto add = [&](std::uint32_t n, bool refused) {
+            frames[refused].push_back(rsv1_frame(row.head + u32(n)));
+            supplies[refused][row.skey].push_back(row.head + u32(n));
+        };
+        add(row.fits, false);
+        for (const auto n : row.refused)
+            add(n, true);
+    }
+    sweep(Error::malformed_document, frames[0], false);
+    sweep(Error::resource_limit, frames[1], false);
+    for (const bool skey : {false, true}) {
+        sweep_supplies(Error::malformed_document, skey ? evk1_skey : evk1_s, supplies[0][skey]);
+        sweep_supplies(Error::resource_limit, skey ? evk1_skey : evk1_s, supplies[1][skey]);
+    }
+}
+
+// Sections 2b and 6b: every proper prefix of each RSV1 document (an empty one is an engaged
+// supply, V553T-25), the document without its magic, and each wrong magic byte, inside a
+// fitting ERV1 frame and supplied behind its fitting key.
+TEST(ExactValuationFraming, Rsv1PrefixesAndMagicInsideBothWrappers) {
+    for (const auto &[document, key] : {std::pair{rsv1, evk1_s}, std::pair{rsv1_skey, evk1_skey}}) {
+        auto bad = magic_swaps({document});
+        bad.push_back(document.substr(4));
+        for (std::size_t n = 0; n < document.size(); ++n)
+            bad.push_back(document.substr(0, n));
+        std::vector<std::string> frames;
+        for (const auto &p : bad)
+            frames.push_back(rsv1_frame(p));
+        sweep(Error::malformed_document, frames, false);
+        sweep_supplies(Error::malformed_document, key, bad);
+    }
+}
+
+// Section 3: K_S and K_SKEY against matching, absent and other supplies (V553T-19).
+TEST(ExactValuationFraming, SnapshotKeyLookupOrderInBothKeyLengths) {
+    const auto rsv1_t = "RSV1" + field("T") + byte(0) + byte(0) + std::string(16, '\0'); // t:406
+    refuses_evk1(Error::missing_target, evk1(evk1_skey));
+    sweep_supplies(Error::identity_conflict, evk1_s, {rsv1_skey});
+    sweep_supplies(Error::identity_conflict, evk1_skey, {rsv1, rsv1_t});
+    for (const auto &[key, matching] : {std::pair{evk1_s, rsv1}, std::pair{evk1_skey, rsv1_skey}}) {
+        auto malformed = prefixes_and_tails({key});
+        malformed.push_back(key.substr(0, 42) + u32(256)); // snapshot_ref at its ceiling, no body
+        for (const auto &supply :
+             {std::optional<std::string>{}, std::optional<std::string>{matching},
+              std::optional<std::string>{rsv1_t}}) {
+            sweep(Error::malformed_document, malformed, true, supply);
+            sweep(Error::resource_limit, {key.substr(0, 42) + u32(257)}, true, supply);
+        }
+    }
+    const std::vector<std::string> others = {std::string(vec::evk1_identity),
+                                             std::string(vec::evk1_manual)};
+    sweep(Error::malformed_document, prefixes_and_tails(others), true, rsv1);
+}
+
+// Section 7: a four-byte snapshot key in both formats (V553T-16).
+TEST(ExactValuationFraming, FourByteSnapshotKeyInBothFormats) {
+    const auto value =
+        make_exact_retained_valuation(edit(e1(), [](Input &v) { snap(v).snapshot_ref = "SKEY"; }));
+    EXPECT_EQ(encode_exact_retained_valuation(value).document, erv1_skey);
+    EXPECT_TRUE(decode_exact_retained_valuation(erv1(erv1_skey)) == value);
+    const auto retained = subathon::server::encode_retained_exact_valuation(value);
+    EXPECT_EQ(retained.value.document, evk1_skey);
+    ASSERT_TRUE(retained.snapshot);
+    EXPECT_EQ(retained.snapshot->document, rsv1_skey);
+    EXPECT_TRUE(subathon::server::decode_retained_exact_valuation(evk1(evk1_skey, rsv1_skey)) ==
+                value);
+}
+
+// Section 4: every proper prefix and + 1 / + 2 bytes of every valid document (the keys
+// K_S and K_SKEY with each supply are in section 3).
+TEST(ExactValuationFraming, EveryPrefixAndTrailingBytesOfValidDocumentsInBothFormats) {
+    const std::string none(1, '\0');
+    const auto present = "\x01" + std::string(vec::bytes("\x01\x02\x03\x04\x05\x06\x07\x08"));
+    const auto r256_full = std::string(vec::erv1_r256_head) + r256;
+    const auto r256_key = std::string(vec::evk1_r256_head) + r256;
+    const auto xy_full = std::string(vec::erv1_manual_xy_head),
+               xy_key = std::string(vec::evk1_manual_xy_head);
+    const std::vector<std::string> fulls = {std::string(vec::erv1_identity),
+                                            std::string(vec::erv1_manual),
+                                            std::string(vec::erv1_manual_utc0),
+                                            xy_full + none,
+                                            xy_full + present,
+                                            std::string(vec::erv1_offset_a),
+                                            std::string(vec::erv1_offset_b),
+                                            r256_full + none,
+                                            r256_full + present,
+                                            std::string(vec::erv1_e1_head) + rsv1,
+                                            erv1_skey};
+    const std::vector<std::string> keys = {std::string(vec::evk1_identity),
+                                           std::string(vec::evk1_manual),
+                                           std::string(vec::evk1_manual_utc0),
+                                           xy_key + none,
+                                           xy_key + present,
+                                           std::string(vec::evk1_offset_a),
+                                           std::string(vec::evk1_offset_b),
+                                           r256_key + none,
+                                           r256_key + present};
+    sweep(Error::malformed_document, prefixes_and_tails(fulls), false);
+    sweep(Error::malformed_document, prefixes_and_tails(keys), true);
+}
+
+// Section 6a: each magic byte wrong, and the other format's magic, in both formats
+// (V553T-16, V553T-21); the snapshot keys with their matching RSV1.
+TEST(ExactValuationFraming, WrongMagicInEitherFormat) {
+    const auto wrong = [](const std::vector<std::string> &documents, const std::string &other) {
+        auto out = magic_swaps(documents);
+        for (const auto &document : documents)
+            out.push_back(other + document.substr(4));
+        return out;
+    };
+    sweep(Error::malformed_document,
+          wrong({std::string(vec::erv1_identity), std::string(vec::erv1_manual),
+                 std::string(vec::erv1_e1_head) + rsv1, erv1_skey},
+                "EVK1"),
+          false);
+    sweep(Error::malformed_document,
+          wrong({std::string(vec::evk1_identity), std::string(vec::evk1_manual)}, "ERV1"), true);
+    sweep(Error::malformed_document, wrong({evk1_s}, "ERV1"), true, rsv1);
+    sweep(Error::malformed_document, wrong({evk1_skey}, "ERV1"), true, rsv1_skey);
 }
 } // namespace

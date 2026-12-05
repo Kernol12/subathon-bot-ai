@@ -517,6 +517,8 @@ Codec priority is normative and different only in its framing front end:
    absent body bytes, bad tag/magic or trailing bytes → malformed_document.
    Thus an over-limit count followed by truncated body is resource_limit;
    truncation before the count is malformed_document. No allocation in this pass.
+   Running logical valuation B/I totals (§4) are charged when each count or length
+   completes; a total above its ceiling is resource_limit before the body is read.
 4. Complete fitting input follows the DTO semantic stages above. ASCII rational
    contents (`05`,zero,unreduced,etc.) yield invalid_rate for both factory and
    known-format decode; framing alone does not certify the numeric grammar.
