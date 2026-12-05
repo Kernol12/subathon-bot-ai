@@ -127,7 +127,7 @@ struct RecoveryKeyedRow {
 // nominal local start, then First before Second (r3 l.142-143); retained rows use the
 // same order (ASSUMPTION: r3 orders only new rows). Selected rows are new keys
 // whose start lies in (checkpoint, restart], and strictly before the hard end D when
-// the deadline is Reached at restart (r3 l.159); a key starting exactly at D is
+// the deadline is Reached at restart (r3 l.160); a key starting exactly at D is
 // dropped. Merged windows are the timer projection of the retained effective windows
 // and the selected windows, sorted and merged.
 struct RecoveryKeyedClosure {

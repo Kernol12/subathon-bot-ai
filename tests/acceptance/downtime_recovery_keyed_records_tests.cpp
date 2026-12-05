@@ -198,6 +198,8 @@ std::vector<Case> record_faults() {
              rows(c).selected.assign(4'100, wide);
          },
          Want::InputLimit},
+        // R1133I9-4 (1133.41 (2)): an empty stored record_ref is InvalidInput.
+        {"empty record_ref", [](Ctx &c) { c.record.ref.record_ref.clear(); }, Want::InvalidInput},
         {"record ref version 0", [](Ctx &c) { c.record.ref.version = 0; }, Want::UnknownVersion},
         {"record ref version 2", [](Ctx &c) { c.record.ref.version = 2; }, Want::UnknownVersion},
         {"preview version 2", [](Ctx &c) { c.record.preview.version = 2; }, Want::UnknownVersion},
@@ -348,6 +350,8 @@ std::vector<Case> snapshot_faults() {
             // R1133T2b-14 (1133.14): caller RecordRef versions, before access (l.177-179, l.203).
             {"snapshot record version 2", [](Ctx &c) { c.snapshot.record.version = 2; },
              Want::UnknownVersion},
+            {"empty snapshot record ref", [](Ctx &c) { c.snapshot.record.record_ref.clear(); },
+             Want::InvalidInput}, // R1133I9-4 (1133.40)
             {"snapshot without RecoveryReview", [](Ctx &c) { c.snapshot.review.pause = {}; },
              Want::NoReviewPending}};
 }
@@ -358,7 +362,8 @@ std::vector<Case> wait_binding_faults() {
             {"snapshot facts F2", [](Ctx &c) { c.snapshot.review.facts_bundle_ref = "F2"; },
              Want::RecordMismatch}};
 }
-// R1133T2b-13: a Freeze-policy record has no Review hold: StaleReview (legacy l.711).
+// R1133T2b-13: a Freeze-policy record has no Review hold: StaleReview (downtime_recovery.cpp
+// l.688).
 void without_hold(Ctx &c) { c = context(Policy::Freeze, *c.command.command.choice); }
 // Resolve faults (header l.288-295 and the legacy rules it keeps).
 std::vector<Case> resolve_faults() {
@@ -421,6 +426,11 @@ std::vector<Case> resolve_faults() {
              [](Ctx &c) { c.command.expected_record.record_ref = "other"; }, Want::StaleReview},
             {"authorization record other", [](Ctx &c) { c.auth().record.record_ref = "other"; },
              Want::StaleReview},
+            // R1133I9-4 (1133.40): each empty record ref only where it is, never echoed.
+            {"empty command record ref, command only",
+             [](Ctx &c) { c.command.expected_record.record_ref.clear(); }, Want::InvalidInput},
+            {"empty authorization record ref", [](Ctx &c) { c.auth().record.record_ref.clear(); },
+             Want::InvalidInput},
             {"stale revision",
              [](Ctx &c) {
                  c.command.command.expected_revision = "rev-old";
@@ -640,7 +650,8 @@ TEST(DowntimeRecoveryKeyedRecords, V04NoStoredRecordRefusalWithoutAuthority) {
         [](Ctx &c) {
             c.record.preview.keyed =
                 RecoveryKeyedClosure{{}, std::vector<RecoveryKeyedRow>(16'385, s_row), {}};
-        }};
+        },
+        [](Ctx &c) { c.record.ref.record_ref.clear(); }}; // R1133I9-4, 1133.41 (2)
     for (const auto choice : {Choice::Freeze, Choice::CountElapsed})
         for (const auto refusal :
              {RecoveryReviewAccessRefusal::Denied, RecoveryReviewAccessRefusal::Unknown})
@@ -1500,6 +1511,769 @@ TEST(DowntimeRecoveryKeyedRecords, T2dAdmittedValueWithCountAvailable) {
         c.record.preview.admitted_choices = {choice, choice};
         refuses_replay(c, Want::RecordMismatch);
         refuses_wait(c, Want::RecordMismatch);
+    }
+}
+
+// ---- Implementation-review survivors (advisor 1133.26) ----
+
+// V1133I-2 / R1133I-1 (M2c): wait replays first (header l.244), and replay refuses an
+// original already in Review (l.224-225), before the snapshot binding (l.244-246).
+TEST(DowntimeRecoveryKeyedRecords, I1WaitReplaysBeforeSnapshotBinding) {
+    auto c = context(Policy::CountElapsed);
+    c.input.original.pause.reasons = {PauseReason::RecoveryReview};
+    c.snapshot.record.record_ref = "other";
+    refuses_wait(c, Want::ReviewAlreadyPending);
+}
+
+// R1133I-2 (M3b), header l.35-41: a caller RecordRef is charged as its reference plus 4.
+// Wait carries one, snapshot.record "record" (6 + 4). With 2,035 budget rows the original
+// input is 8,388,431 (fixture, input_faults); the keyed fields 4 + 1 + |epoch_ref| + 8 +
+// 9 + 1; the snapshot at the legacy widths (charge(snapshot), downtime_recovery.cpp) 75:
+// refs "episode", "L", "F", "rev" 12, fixed 27 + maximum 1, config 11, pause
+// {RecoveryReview} 5, observation "o-decision" 10 + 9. An epoch_ref of 69 bytes reaches
+// exactly 8,388,608; 70 is one byte over.
+Ctx budget_context(std::size_t epoch) {
+    Fixture f;
+    add_budget_rows(f, 2'035);
+    f.delivery.epoch_ref.assign(epoch, 'e');
+    return context(
+        Policy::CountElapsed, Choice::Freeze, std::move(f), [epoch](const RecoveryKeyedInput &in) {
+            // Retained rows echoed 1:1 in start order (header l.122-131).
+            RecoveryKeyedClosure closure{{}, {s_row}, {}};
+            for (std::int64_t i = 2'035; i >= 1; --i) {
+                closure.retained.push_back(row(std::string(recovery_max_reference_bytes, 'q'),
+                                               key(-i * day), -i * day, -i * day + 1'000));
+                closure.merged.push_back(window(-i * day, -i * day + 1'000));
+            }
+            closure.merged.push_back(window(2'000, 6'000));
+            auto record = k01_record(in);
+            record.epoch_ref.assign(epoch, 'e');
+            record.keyed = std::move(closure);
+            return record;
+        });
+}
+
+TEST(DowntimeRecoveryKeyedRecords, I2RecordRefChargedAsReferencePlusFour) {
+    auto fits = budget_context(69);
+    EXPECT_TRUE(std::holds_alternative<RecoveryReviewWait>(wait_on(fits)));
+    auto over = budget_context(70);
+    refuses_wait(over, Want::InputLimit);
+}
+
+// V1133I-3: the stored unavailable outcome charges the frontier as 1 + 8 (header l.64).
+// The K03 record is 76 bytes (l.54-65): version 4, refs 2, basis 4, policy 1, deadline 1,
+// gap tag 1, schedule tag 2, Freeze 19 + 4, Count tag 1, hold 1 + 19 + 5, keyed tag 1,
+// unavailability 1 + 9, one choice 1. Six Freeze slices (96) and 1,864,116 trace entries
+// (16,777,044) reach exactly 16,777,216; one more Freeze reason (1 byte) is one over.
+TEST(DowntimeRecoveryKeyedRecords, I3StoredUnavailableChargesFrontierPayload) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        auto c = k03();
+        auto &p = c.record.preview;
+        p.preview.freeze.progression.assign(6, slice);
+        p.count_schedule_trace.assign(1'864'116, {at(2'000), entered});
+        if (over)
+            p.preview.freeze.pause.reasons.insert(PauseReason::Manual);
+        const auto want = over ? Want::InputLimit : Want::RecordMismatch;
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+        refuses_resolve(c, want); // R1133I6-2: admitted at keyed l.680 too
+    }
+}
+
+// V1133I-5 / V1133I-6 / V1133I-7: the resolve combined caller-input budget (header
+// l.35-41) at the base 87e7f00b legacy charge(...) widths. With 2,034 budget rows the
+// original is 161 + 2,034 x 4,122 = 8,384,309 (fixture, input_faults); keyed fields 23 +
+// |epoch_ref| (as in I2); snapshot 75 (I2); command 25: refs "op", "episode", "rev", "F"
+// 13, reason 1 + "reviewed" 8, choice 2, correction tag 1; each caller RecordRef |ref| + 4.
+// Every record reference stays bound to record.ref, and the stored preview echoes the
+// epoch_ref (it is outside the input budget), so the only fault is the extra byte.
+Ctx resolve_budget_context(std::size_t epoch, const std::string &ref) {
+    Fixture f;
+    add_budget_rows(f, 2'034);
+    f.delivery.epoch_ref.assign(epoch, 'e');
+    auto c = context(
+        Policy::Review, Choice::Freeze, std::move(f), [epoch](const RecoveryKeyedInput &in) {
+            // Retained rows echoed 1:1 in start order (header l.122-132).
+            RecoveryKeyedClosure closure{{}, {s_row}, {}};
+            for (std::int64_t i = 2'034; i >= 1; --i) {
+                closure.retained.push_back(row(std::string(recovery_max_reference_bytes, 'q'),
+                                               key(-i * day), -i * day, -i * day + 1'000));
+                closure.merged.push_back(window(-i * day, -i * day + 1'000));
+            }
+            closure.merged.push_back(window(2'000, 6'000));
+            auto record = k01_record(in);
+            record.epoch_ref.assign(epoch, 'e');
+            record.keyed = std::move(closure);
+            return record;
+        });
+    c.rebind({ref, recovery_keyed_version_v1});
+    return c;
+}
+
+// Granted access 49 (base charge(access): tag 1, echoed command 25, refs "rev",
+// "o-decision", "actor", "perm" 22, correction_access tag 1) and three 7-byte RecordRefs
+// (33): epoch_ref 4,094 totals exactly 8,388,608 and resolves; 4,095 is 8,388,609.
+TEST(DowntimeRecoveryKeyedRecords, I6ResolveCombinedBudgetWithGrantedAccess) {
+    auto fits = resolve_budget_context(4'094, "record7");
+    EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(fits)));
+    auto over = resolve_budget_context(4'095, "record7");
+    refuses_resolve(over, Want::InputLimit);
+}
+
+// A refused access is charged tag 1 plus the refusal value 1 (base charge(access), the
+// else branch), and carries no authorization RecordRef. Two 40-byte RecordRefs (88) and
+// epoch_ref 4,086 total exactly 8,388,608: the access refusal, since InputLimit comes
+// first only on excess (header l.177-182); 4,087 is 8,388,609, InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I7ResolveCombinedBudgetWithRefusedAccess) {
+    const std::string ref(40, 'r');
+    auto fits = resolve_budget_context(4'086, ref);
+    fits.access = RecoveryReviewAccessRefusal::Denied;
+    refuses_resolve(fits, Want::AccessDenied);
+    auto over = resolve_budget_context(4'087, ref);
+    over.access = RecoveryReviewAccessRefusal::Denied;
+    refuses_resolve(over, Want::InputLimit);
+}
+
+// V1133I-8: a granted correction_access is charged tag 1 plus its optional permission,
+// tag 1 + "perm" 4 (base charge(access) l.168-171): 6 more than I6, so epoch_ref 4,088
+// fits exactly. The command carries no correction, so the legacy correction block is
+// skipped (base l.743) and the exact fit resolves; 4,089 is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I8ResolveCombinedBudgetWithCorrectionAccess) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        auto c = resolve_budget_context(over ? 4'089 : 4'088, "record7");
+        c.auth().authorization.correction_access =
+            TimerEditorialAccess{TimerEditorialAccessState::allowed, "perm"};
+        if (over)
+            refuses_resolve(c, Want::InputLimit);
+        else
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
+    }
+}
+
+// Charge table: the other branches of the snapshot and command charges (base l.141-159).
+// Against I6: maximum_remaining 1 -> 9 (+8); snapshot hard end 1 -> 9 (+8, l.84); three
+// snapshot pendings 1 -> 9 (+24, l.89-91); decision UTC absent 9 -> 1 (-8, l.96); in the
+// command and its echo each, choice absent 2 -> 1 and reason absent 1 + 8 -> 1 (-9), and a
+// correction of 10 with a refund policy or 9 without (l.156-158). So +34 (epoch_ref 4,060)
+// or +32 (4,062). With a hard end and no decision UTC the exact fit is DeadlineUnknown
+// (base l.715-721, before the choice); one more epoch_ref byte is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I9ResolveCombinedBudgetWithOtherBranches) {
+    for (const auto &[correction, epoch] :
+         {std::pair{TimerSignedDelta{-1'000, RefundDeficitPolicy::StopAtZero}, 4'060},
+          std::pair{TimerSignedDelta{1'000, nullopt}, 4'062}})
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << epoch << (over ? ", one byte over" : ""));
+            auto c =
+                resolve_budget_context(static_cast<std::size_t>(epoch + (over ? 1 : 0)), "record7");
+            auto &values = c.snapshot.review.current.values;
+            values.maximum_remaining_ms = 1'000'000;
+            values.config.hard_end_utc_ms = t0 + 1'000'000;
+            c.snapshot.review.pause = {.reasons = {PauseReason::RecoveryReview},
+                                       .stream_offline_pending_ms = 1,
+                                       .client_disconnect_pending_ms = 1,
+                                       .stream_unknown_pending_ms = 1,
+                                       .stream_unknown_notice = true};
+            c.snapshot.review.observed_at.utc.reset();
+            c.command.command.choice.reset();
+            c.command.command.reason.reset();
+            c.command.command.correction = correction;
+            c.echo();
+            refuses_resolve(c, over ? Want::InputLimit : Want::DeadlineUnknown);
+        }
+}
+
+// Tariff table, stored site, unavailable outcome (header l.54-65): the K03 record (76, I3)
+// plus one Freeze transition (+10), three Freeze pendings 1 -> 9 (+24) and no frontier
+// 9 -> 1 (-8) is 102; one Freeze slice (16) and 1,864,122 trace entries (16,777,098) reach
+// exactly 16,777,216. One more Freeze reason (1 byte) is one over: InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I14StoredTariffTransitionPendingsNoFrontier) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        auto c = k03();
+        auto &p = c.record.preview;
+        p.preview.freeze.transitions.push_back(finished);
+        p.preview.freeze.pause.stream_offline_pending_ms = 1;
+        p.preview.freeze.pause.client_disconnect_pending_ms = 1;
+        p.preview.freeze.pause.stream_unknown_pending_ms = 1;
+        std::get<RecoveryKeyedUnavailability>(p.keyed).last_proved_frontier.reset();
+        p.preview.freeze.progression.assign(1, slice);
+        p.count_schedule_trace.assign(1'864'122, {at(2'000), entered});
+        if (over)
+            p.preview.freeze.pause.reasons.insert(PauseReason::Manual);
+        const auto want = over ? Want::InputLimit : Want::RecordMismatch;
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+        refuses_resolve(c, want); // R1133I6-2: admitted at keyed l.680 too
+    }
+}
+
+// Tariff table, stored site, stopped row: the K05R preview is 16,775,520 (R07); one
+// retained row with a stop charges its ref + 26 + 8, so a 1,662-byte ref reaches exactly
+// 16,777,216 and 1,663 is one over: InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I15StoredTariffStoppedRow) {
+    for (const std::size_t length : {1'662U, 1'663U}) {
+        SCOPED_TRACE(length);
+        auto c = context(Policy::Review, Choice::Freeze, k05(4'053), k05r_record);
+        rows(c).retained.push_back(
+            row(std::string(length, 'u'), key(-day), -day, 1'000 - day, at(-day)));
+        const auto want = length == 1'663U ? Want::InputLimit : Want::RecordMismatch;
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+        refuses_resolve(c, want); // R1133I6-2: admitted at keyed l.680 too
+    }
+}
+
+// The given reasons with all three pending values present (the notice is always charged).
+PauseState with_pendings(PauseReasons reasons) { return {std::move(reasons), 1, 1, 1, true}; }
+
+// R1133I4-1 (1133.30), stored site: Freeze, Count and hold each present, each with reason
+// {Schedule}, one transition and one slice, and its pendings all present (A) or absent (B).
+// Proposal: 19 + 1 + notice 1 + 27 (3) + 10 + 16 = 74 (50). The K03 record without its
+// Freeze and hold content is 29 (76 - 23 - 24, I3). Eight more Freeze slices (128) and the
+// trace fill the rest: A 29 + 222 + 128 + 1,864,093 x 9 and B 29 + 150 + 128 + 1,864,101 x 9
+// are 16,777,216. One more Freeze reason is one byte over: InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I18StoredTariffEveryProposalPresent) {
+    for (const bool pending : {true, false})
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << pending << over);
+            auto c = k03();
+            auto &p = c.record.preview;
+            RecoveryTimerProposal proposal{
+                main_at(3'500), {.reasons = {PauseReason::Schedule}}, {finished}, {slice}};
+            if (pending)
+                proposal.pause = with_pendings({PauseReason::Schedule});
+            p.preview.freeze = p.preview.review_hold.emplace(proposal);
+            p.preview.count_elapsed = proposal;
+            p.preview.freeze.progression.assign(9, slice);
+            p.count_schedule_trace.assign(pending ? 1'864'093 : 1'864'101, {at(2'000), entered});
+            if (over)
+                p.preview.freeze.pause.reasons.insert(PauseReason::Manual);
+            const auto want = over ? Want::InputLimit : Want::RecordMismatch;
+            refuses_replay(c, want);
+            refuses_wait(c, want);
+            refuses_resolve(c, want); // R1133I6-2: admitted at keyed l.680 too
+        }
+}
+
+// R1133I4-2, stored rows by kind: the K05R preview (16,775,520, R07) plus an unstopped
+// retained row (ref + 26) and a selected row with a stop (ref + 26 + 8). Two 818-byte refs
+// reach 16,777,216; a 819-byte selected ref is one over: InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I19StoredTariffUnstoppedRetainedStoppedSelected) {
+    for (const std::size_t length : {818U, 819U}) {
+        SCOPED_TRACE(length);
+        auto c = context(Policy::Review, Choice::Freeze, k05(4'053), k05r_record);
+        rows(c).retained.push_back(row(std::string(818, 'v'), key(-day), -day, 1'000 - day));
+        rows(c).selected.push_back(
+            row(std::string(length, 'w'), key(-2 * day), -2 * day, 1'000 - 2 * day, at(-2 * day)));
+        const auto want = length == 819U ? Want::InputLimit : Want::RecordMismatch;
+        refuses_replay(c, want);
+        refuses_wait(c, want);
+        refuses_resolve(c, want); // R1133I6-2: admitted at keyed l.680 too
+    }
+}
+
+// 1133.30: replay, wait and resolve each charge the keyed input (and wait and resolve the
+// snapshot) on their own path, so the branches pinned only in preview (I10, I11, I12) and
+// the snapshot branches pinned only in resolve (I9) get an exact fit per call. Exact fits
+// reach the stored-record comparison (RecordMismatch against the literal K03 record, which
+// needs no legacy preview); one more epoch_ref byte (or one more
+// delivered ID) is InputLimit. Arithmetic: X = I10's branches plus input reason {Manual}
+// (+1), no frontier (-8) and a declared MultiEpoch (+1): input exact at epoch_ref 99 with
+// 2,035 rows; wait adds the snapshot and its RecordRef (85, I2, plus 8 because the snapshot
+// carries X's hard end), resolve adds 179 (I6) plus the same 8: 6 and 4,034 (2,034 rows). Y =
+// I11's input: 218. Z = I12's entry ceiling (16,383 delivered IDs). W = I9's snapshot
+// branches (+32) on F at wait: 154 - 85 - 32 = 37.
+TEST(DowntimeRecoveryKeyedRecords, I20InputAndSnapshotBranchesOnEveryPath) {
+    enum class Call { Replay, Wait, Resolve };
+    static const std::vector<ScheduleZoneTransition> one{{t0 - 5 * day, 0}};
+    const auto x = [](Fixture &f) {
+        f.config.hard_end_utc_ms = t0 + 1'000'000'000;
+        f.pause = with_pendings({PauseReason::Manual});
+        f.zone.transitions = one;
+        f.delivered[0] = {key(2'000 - day)};
+        f.retained[0].stopped_at = at(-day + 500);
+        f.delivery.retained_delivery_keys = f.retained.size() + 1;
+        f.delivery.last_proved_frontier.reset();
+        f.delivery.declared_unavailable = Keyed::MultiEpoch;
+    };
+    const auto y = [](Fixture &f) {
+        f.schedules.clear();
+        f.delivered.clear();
+        f.gap = false;
+    };
+    struct Row {
+        const char *name;
+        std::function<void(Fixture &)> edit;
+        std::int64_t rows;
+        std::size_t epoch;
+        Call call;
+        bool no_zone = false, snapshot = false, delivered = false;
+    };
+    const std::vector<Row> cases{{"X replay", x, 2'035, 99, Call::Replay},
+                                 {"X wait", x, 2'035, 6, Call::Wait},
+                                 {"X resolve", x, 2'034, 4'034, Call::Resolve},
+                                 {"Y replay", y, 2'035, 218, Call::Replay, true},
+                                 {"Y wait", y, 2'035, 133, Call::Wait, true},
+                                 {"Y resolve", y, 2'035, 39, Call::Resolve, true},
+                                 {"Z replay", {}, 0, 1, Call::Replay, false, false, true},
+                                 {"Z wait", {}, 0, 1, Call::Wait, false, false, true},
+                                 {"Z resolve", {}, 0, 1, Call::Resolve, false, false, true},
+                                 {"W wait", {}, 2'035, 37, Call::Wait, false, true}};
+    for (const auto &row : cases)
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << row.name << (over ? ", one over" : ""));
+            Fixture f;
+            add_budget_rows(f, row.rows);
+            if (row.edit)
+                row.edit(f);
+            if (row.delivered) {
+                for (std::int64_t i = 1; i <= 16'383 + (over ? 1 : 0); ++i)
+                    f.delivered[0].push_back(key(2'000 - i * day));
+                f.delivery.retained_delivery_keys = 16'384;
+            }
+            f.delivery.epoch_ref.assign(row.epoch + (over && !row.delivered ? 1 : 0), 'e');
+            auto c = context(Policy::Review, Choice::Freeze, std::move(f),
+                             k03_record_for(Policy::Review));
+            if (row.no_zone)
+                coverage(c.input).zone.reset();
+            if (row.snapshot) {
+                auto &review = c.snapshot.review;
+                review.current.values.maximum_remaining_ms = 1'000'000;
+                review.current.values.config.hard_end_utc_ms = t0 + 1'000'000;
+                review.pause = with_pendings({PauseReason::RecoveryReview});
+                review.observed_at.utc.reset();
+            }
+            const auto want = over ? Want::InputLimit : Want::RecordMismatch;
+            if (row.call == Call::Replay)
+                refuses_replay(c, want);
+            else if (row.call == Call::Wait)
+                refuses_wait(c, want);
+            else
+                refuses_resolve(c, want);
+        }
+}
+
+// ---- Fix round 6 (advisor 1133.33): charged before validation ----
+
+// The four keyed calls, each refusing in its own enum.
+enum class Entry { Preview, Replay, Wait, Resolve };
+struct EntryEpoch {
+    const char *name;
+    Entry entry;
+    std::size_t epoch;
+};
+void refuses_on(Entry entry, Ctx &c, Want w) {
+    if (entry == Entry::Preview)
+        expect_refused<RecoveryKeyedPreviewRefusal>(preview_keyed_downtime_recovery(c.input), w);
+    else if (entry == Entry::Replay)
+        refuses_replay(c, w);
+    else if (entry == Entry::Wait)
+        refuses_wait(c, w);
+    else
+        refuses_resolve(c, w);
+}
+
+// R1133I5-1: every keyed call charges its caller inputs before it validates them (keyed
+// l.549-550, 570-571, 600-603, 645-657), and InputLimit comes before InvalidInput (header
+// l.177-182), so an observation without UTC is still charged: its ref plus tag 1 instead of
+// 9 (legacy charge(observation), downtime_recovery.cpp l.44-46), 8 less. F with 2,035
+// budget rows is 8,388,431 (I2), so 8,388,423; keyed fields 23 + |epoch_ref|. Preview and
+// replay: epoch_ref 162 reaches exactly 8,388,608. Wait adds the snapshot and its RecordRef
+// (85, I2): 77. Resolve, 2,034 rows (8,384,309 - 8, I6), adds snapshot 75, command 25,
+// granted access 49 and three 40-byte RecordRefs (3 x 44): 4,003. The exact fit is charged
+// in full, then legacy validation refuses coverage without both UTCs (l.252): InvalidInput.
+// One more epoch_ref byte is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I21ObservationUtcAbsentChargedOnEveryPath) {
+    static const EntryEpoch cases[]{{"preview", Entry::Preview, 162},
+                                    {"replay", Entry::Replay, 162},
+                                    {"wait", Entry::Wait, 77},
+                                    {"resolve", Entry::Resolve, 4'003}};
+    const std::string ref(40, 'r');
+    for (const bool restart : {false, true})
+        for (const auto &row : cases)
+            for (const bool over : {false, true}) {
+                SCOPED_TRACE(testing::Message() << (restart ? "restart" : "checkpoint") << ", "
+                                                << row.name << (over ? ", one over" : ""));
+                const auto epoch = row.epoch + (over ? 1 : 0);
+                auto c = row.entry == Entry::Resolve ? resolve_budget_context(epoch, ref)
+                                                     : budget_context(epoch);
+                (restart ? c.input.original.restart : c.input.original.checkpoint).utc.reset();
+                refuses_on(row.entry, c, over ? Want::InputLimit : Want::InvalidInput);
+            }
+}
+
+// 1133.33 re-test of survivor proof 3 (schedule facts unavailable): the bound in that proof
+// assumed valid pause reasons, but charging runs before validation, and PauseReasons is a set
+// of a plain enum, so out-of-range reasons are charged 1 each (l.38) before validate_pause
+// refuses them (l.161-166). F with schedule facts unavailable (Coverage): basis 4, fixed 22,
+// config 11, pause N + 4, "o-checkpoint" 12 + 9, "o-restart" 9 + 9, gap "gap" 3 + 16, schedule
+// tag 1 (l.68-71): 100 + N; keyed fields 23 + |epoch_ref|. With N = 8,388,285, preview and
+// replay reach exactly 8,388,608 at epoch_ref 200; wait adds 85 (I2): 115; resolve adds the
+// snapshot 75, command 25, access 49 and three "record" RecordRefs 30 (179, I20): 21. The exact
+// fit is InvalidInput; one more epoch_ref byte is InputLimit.
+TEST(DowntimeRecoveryKeyedRecords, I22ScheduleUnavailableChargedOnEveryPath) {
+    static const EntryEpoch cases[]{{"preview", Entry::Preview, 200},
+                                    {"replay", Entry::Replay, 200},
+                                    {"wait", Entry::Wait, 115},
+                                    {"resolve", Entry::Resolve, 21}};
+    PauseReasons filler;
+    for (int i = 0; i < 8'388'285; ++i)
+        filler.emplace_hint(filler.end(), static_cast<PauseReason>(1'000 + i));
+    ASSERT_EQ(filler.size(), 8'388'285U);
+    for (const auto &row : cases)
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << row.name << (over ? ", one over" : ""));
+            Fixture f;
+            f.legacy_unavailable = RecoveryScheduleUnavailable::Coverage;
+            f.delivery.epoch_ref.assign(row.epoch + (over ? 1 : 0), 'e');
+            auto c = context(Policy::Review, Choice::Freeze, std::move(f),
+                             k03_record_for(Policy::Review));
+            std::swap(c.input.original.pause.reasons, filler); // O(1); restored below
+            refuses_on(row.entry, c, over ? Want::InputLimit : Want::InvalidInput);
+            std::swap(c.input.original.pause.reasons, filler);
+        }
+}
+
+// R1133I5-2: a correction_access whose permission_revision is absent (valid only when its
+// state is denied or unknown, downtime_recovery.cpp l.333-338) is charged tag 1, state 1 and
+// the absent revision's tag 1 (l.118-121): 2 more than I6, so epoch_ref 4,092 fits exactly
+// and resolves (the command carries no correction, so correction access is never read,
+// l.720-722); 4,093 is InputLimit. I8 pins the present revision.
+TEST(DowntimeRecoveryKeyedRecords, I23ResolveCorrectionAccessWithoutPermissionRevision) {
+    for (const auto state : {TimerEditorialAccessState::denied, TimerEditorialAccessState::unknown})
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message()
+                         << static_cast<int>(state) << (over ? ", one over" : ""));
+            auto c = resolve_budget_context(over ? 4'093 : 4'092, "record7");
+            c.auth().authorization.correction_access = TimerEditorialAccess{state, nullopt};
+            if (over)
+                refuses_resolve(c, Want::InputLimit);
+            else
+                EXPECT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(c)));
+        }
+}
+
+// ---- Fix round 7 (owner X2: A, advisor 1133.35): production tariff on every entry ----
+
+// One production tariff row of downtime_recovery_keyed_tests.cpp (arithmetic there): its
+// input, exact-fit epoch_ref, and the oracle's available record parts at that fit.
+struct TariffRow {
+    const char *name;
+    Fixture f;
+    std::size_t epoch;
+    RecoveryKeyedClosure closure;
+    std::vector<RecoveryScheduleTraceEntry> trace;
+    std::vector<Choice> choices;
+    bool hold_at_fit; // the legacy preview holds Review (Review policy only, I17)
+};
+std::vector<TariffRow> production_tariff_rows() {
+    std::vector<TariffRow> rows;
+    // I16: K05 itself (Freeze, gap Unknown): 4,054 rows, no Count, no trace.
+    rows.push_back({"I16", k05(4'053), 1'722, k05_closure(4'054), {}, {Choice::Freeze}, false});
+    // I13: Count with three pendings and a gap, "U" stopped at its start (no merged window).
+    // Count enters S at 1,000 and leaves at 2,000 (the I13 comment).
+    auto i13 = k05(4'053);
+    i13.policy = Policy::CountElapsed;
+    i13.gap = true;
+    i13.pause = {.stream_offline_pending_ms = 1,
+                 .client_disconnect_pending_ms = 1,
+                 .stream_unknown_pending_ms = 1,
+                 .stream_unknown_notice = true};
+    i13.retained = {{"U", key(-day), window(-day, 1'000 - day), at(-day)}};
+    i13.delivery.retained_delivery_keys = 1;
+    auto c13 = k05_closure(4'054);
+    c13.retained = {row("U", key(-day), -day, 1'000 - day, at(-day))};
+    rows.push_back({"I13",
+                    i13,
+                    1'510,
+                    c13,
+                    {{at(1'000), entered}, {at(2'000), left}},
+                    {Choice::Freeze, Choice::CountElapsed},
+                    false});
+    // I17: Review, hard end at restart (the key at D fenced: days 0-4,035 selected), {Manual},
+    // unstopped "U" first in the merged windows; Count's Schedule edges on days 0-4,035.
+    for (const bool pending : {false, true}) {
+        auto f = k05(4'036);
+        f.policy = Policy::Review;
+        f.gap = true;
+        f.config.hard_end_utc_ms = t0 + f.restart;
+        f.pause = {.reasons = {PauseReason::Manual}, .stream_unknown_notice = pending};
+        if (pending)
+            f.pause.stream_offline_pending_ms = f.pause.client_disconnect_pending_ms =
+                f.pause.stream_unknown_pending_ms = 1;
+        f.retained = {{"U", key(-day), window(-day, 1'000 - day), nullopt}};
+        f.delivery.retained_delivery_keys = 1;
+        auto closure = k05_closure(4'036);
+        closure.retained = {row("U", key(-day), -day, 1'000 - day)};
+        closure.merged.insert(closure.merged.begin(), window(-day, 1'000 - day));
+        std::vector<RecoveryScheduleTraceEntry> trace;
+        for (std::int64_t d = 0; d < 4'036; ++d) {
+            trace.push_back({at(d * day + 1'000), entered});
+            trace.push_back({at(d * day + 2'000), left});
+        }
+        rows.push_back({pending ? "I17 pendings" : "I17",
+                        f,
+                        pending ? 3'334U : 3'406U,
+                        closure,
+                        trace,
+                        {Choice::Freeze, Choice::CountElapsed},
+                        true});
+    }
+    return rows;
+}
+
+// R1133I6-1: replay, wait and resolve run the production tariff too (keyed l.508, reached at
+// l.581, l.614 and l.698), so I13, I16 and I17 run through each of them. At the exact fit
+// the record is the oracle's available one: the legacy preview (header l.159-160) with the
+// row's closure, trace and choices. One byte over, production is ReconstructionLimit, so the
+// record is the oracle's unavailable one (header l.159-163): the legacy preview under that
+// schedule fact, frontier 0, no rows or trace, Freeze only; configured Count or Review takes
+// the hold. Either record is the production preview, so admission passes (l.49-52).
+// Expected: replay returns the record's preview; wait equals the legacy wait on the same
+// snapshot (R07); resolve selects the record's Freeze where it holds Review (V02, R07) and is
+// StaleReview where it has no hold (legacy resolution, downtime_recovery.cpp l.688).
+TEST(DowntimeRecoveryKeyedRecords, I24ProductionTariffRowsOnReplayWaitResolve) {
+    for (const auto &t : production_tariff_rows())
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(testing::Message() << t.name << (over ? ", one over" : ", exact fit"));
+            const std::string epoch(t.epoch + (over ? 1 : 0), 'e');
+            auto f = t.f;
+            f.delivery.epoch_ref = epoch;
+            auto c =
+                context(t.f.policy, Choice::Freeze, std::move(f),
+                        [&](const RecoveryKeyedInput &in) -> RecoveryKeyedPreview {
+                            if (!over)
+                                return {recovery_keyed_version_v1,
+                                        "D",
+                                        epoch,
+                                        legacy_of(in.original),
+                                        t.closure,
+                                        t.trace,
+                                        t.choices};
+                            auto original = in.original;
+                            original.schedule = RecoveryScheduleUnavailable::ReconstructionLimit;
+                            return {recovery_keyed_version_v1,
+                                    "D",
+                                    epoch,
+                                    legacy_of(original),
+                                    RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, at(0)},
+                                    {},
+                                    {Choice::Freeze}};
+                        });
+            const bool hold = over ? t.f.policy != Policy::Freeze : t.hold_at_fit;
+            ASSERT_EQ(c.record.preview.preview.review_hold.has_value(), hold);
+            if (over) { // R1133I7-2: the unavailable shape (header l.161-162)
+                EXPECT_FALSE(c.record.preview.preview.count_elapsed);
+                EXPECT_EQ(c.record.preview.preview.schedule_unavailable,
+                          RecoveryScheduleUnavailable::ReconstructionLimit);
+            }
+
+            const auto replayed = replay(c);
+            ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replayed));
+            expect_same(std::get<RecoveryKeyedPreview>(replayed), c.record.preview);
+
+            const auto waited = wait_on(c);
+            const auto legacy = observe_recovery_review_wait(c.snapshot.review);
+            ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(legacy));
+            ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(waited));
+            EXPECT_EQ(std::get<RecoveryReviewWait>(waited).deadline,
+                      std::get<RecoveryReviewWait>(legacy).deadline);
+            expect_proposal(std::get<RecoveryReviewWait>(waited).held,
+                            std::get<RecoveryReviewWait>(legacy).held);
+
+            if (!hold) {
+                refuses_resolve(c, Want::StaleReview);
+                continue;
+            }
+            const auto resolved = resolve(c);
+            ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolved));
+            const auto &resolution = std::get<RecoveryKeyedReviewResolution>(resolved);
+            EXPECT_EQ(resolution.record, c.record.ref);
+            expect_proposal(resolution.resolution.selected_at_restart,
+                            c.record.preview.preview.freeze);
+        }
+}
+
+// R1133I7-1: the #720 delivery ceiling's retained arm (header l.21, l.194-195; keyed l.243).
+// K09's input (no schedule, Review) selects no key, so retained keys alone meet the ceiling:
+// 16,384 is the K09 available record, 16,385 the oracle's unavailable one (legacy preview
+// under ReconstructionLimit, frontier 0, Freeze only, Review hold; l.159-163). No other limit
+// or reason applies. Every entry must agree: preview, replay, legacy wait, resolve to Freeze.
+TEST(DowntimeRecoveryKeyedRecords, I25RetainedKeysAloneMeetDeliveryCeiling) {
+    for (const std::size_t keys : {16'384U, 16'385U}) {
+        SCOPED_TRACE(keys);
+        const bool over = keys == 16'385U;
+        Fixture f;
+        f.schedules.clear();
+        f.delivered.clear();
+        f.timer = main_at(9'000);
+        f.restart = 4'000;
+        f.delivery.retained_delivery_keys = keys;
+        auto c = context(Policy::Review, Choice::Freeze, std::move(f),
+                         [&](const RecoveryKeyedInput &in) -> RecoveryKeyedPreview {
+                             if (!over)
+                                 return k09_record(in);
+                             auto original = in.original;
+                             original.schedule = RecoveryScheduleUnavailable::ReconstructionLimit;
+                             return {recovery_keyed_version_v1,
+                                     "D",
+                                     "E",
+                                     legacy_of(original),
+                                     RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, at(0)},
+                                     {},
+                                     {Choice::Freeze}};
+                         });
+        EXPECT_EQ(c.record.preview.preview.count_elapsed.has_value(), !over);
+        ASSERT_TRUE(c.record.preview.preview.review_hold);
+
+        const auto previewed = preview_keyed_downtime_recovery(c.input);
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(previewed));
+        expect_same(std::get<RecoveryKeyedPreview>(previewed), c.record.preview);
+        const auto replayed = replay(c);
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replayed));
+        expect_same(std::get<RecoveryKeyedPreview>(replayed), c.record.preview);
+
+        const auto waited = wait_on(c);
+        const auto legacy = observe_recovery_review_wait(c.snapshot.review);
+        ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(legacy));
+        ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(waited));
+        EXPECT_EQ(std::get<RecoveryReviewWait>(waited).deadline,
+                  std::get<RecoveryReviewWait>(legacy).deadline);
+        expect_proposal(std::get<RecoveryReviewWait>(waited).held,
+                        std::get<RecoveryReviewWait>(legacy).held);
+
+        const auto resolved = resolve(c);
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolved));
+        const auto &resolution = std::get<RecoveryKeyedReviewResolution>(resolved);
+        EXPECT_EQ(resolution.record, c.record.ref);
+        expect_proposal(resolution.resolution.selected_at_restart, c.record.preview.preview.freeze);
+    }
+}
+
+// C1133-8 (advisor 1133.40): an empty delivery_basis_ref, epoch_ref or keyed record_ref is
+// InvalidInput, as the legacy empty references are (fixture l.362-468). One row per
+// reference per entry that takes it (header l.88-92, l.197-301); each row empties that one
+// input of a baseline shown valid on every entry, then makes one call.
+TEST(DowntimeRecoveryKeyedRecords, I30EmptyKeyedReferencesAreInvalidInput) {
+    enum Call { Preview, Replay, Wait, Resolve }; // not the file-scope Entry (R1133I9-7)
+    const char *const entry_names[] = {"preview", "replay", "wait", "resolve"};
+    const std::vector<std::tuple<const char *, std::vector<Call>, std::function<void(Ctx &)>>>
+        rows{{"delivery_basis_ref", {Preview, Replay, Wait, Resolve},
+              [](Ctx &c) { c.input.delivery.delivery_basis_ref.clear(); }},
+             {"epoch_ref", {Preview, Replay, Wait, Resolve},
+              [](Ctx &c) { c.input.delivery.epoch_ref.clear(); }},
+             {"record.ref", {Replay, Wait, Resolve}, [](Ctx &c) { c.record.ref.record_ref.clear(); }},
+             {"snapshot.record", {Wait, Resolve},
+              [](Ctx &c) { c.snapshot.record.record_ref.clear(); }},
+             {"command.expected_record", {Resolve},
+              [](Ctx &c) { c.command.expected_record.record_ref.clear(); }},
+             {"authorization record", {Resolve}, [](Ctx &c) { c.auth().record.record_ref.clear(); }}};
+    auto base = context(Policy::Review);
+    ASSERT_TRUE(
+        std::holds_alternative<RecoveryKeyedPreview>(preview_keyed_downtime_recovery(base.input)));
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replay(base)));
+    ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(wait_on(base)));
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(base)));
+    for (const auto &[name, entries, fault] : rows)
+        for (const auto entry : entries) {
+            SCOPED_TRACE(testing::Message() << name << " empty, " << entry_names[entry]);
+            auto c = context(Policy::Review);
+            fault(c);
+            if (entry == Preview)
+                expect_refused<RecoveryKeyedPreviewRefusal>(
+                    preview_keyed_downtime_recovery(c.input), Want::InvalidInput);
+            else if (entry == Replay)
+                refuses_replay(c, Want::InvalidInput);
+            else if (entry == Wait)
+                refuses_wait(c, Want::InvalidInput);
+            else
+                refuses_resolve(c, Want::InvalidInput);
+        }
+}
+
+// 1133.41 (2): in the stored record, an empty record_ref is InvalidInput after stored
+// InputLimit and before stored UnknownVersion and the binding checks. Each row pairs it with
+// one other condition, in every entry that has it; alone, each condition refuses with its
+// own value (record_faults, snapshot_faults, resolve_faults). Denied access: V04.
+TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
+    const std::vector<Entry> stored{Entry::Replay, Entry::Wait, Entry::Resolve};
+    const std::vector<
+        std::tuple<const char *, std::vector<Entry>, std::function<void(Ctx &)>, Want>>
+        pairs{{"16,385 selected rows", stored,
+               [](Ctx &c) { rows(c).selected.resize(16'385, rows(c).selected.at(0)); },
+               Want::InputLimit},
+              {"record ref version 2", stored, [](Ctx &c) { c.record.ref.version = 2; },
+               Want::InvalidInput},
+              {"preview version 2", stored, [](Ctx &c) { c.record.preview.version = 2; },
+               Want::InvalidInput},
+              {"snapshot record other",
+               {Entry::Wait, Entry::Resolve},
+               [](Ctx &c) { c.snapshot.record.record_ref = "other"; },
+               Want::InvalidInput},
+              {"command record other",
+               {Entry::Resolve},
+               [](Ctx &c) { c.command.expected_record.record_ref = "other"; },
+               Want::InvalidInput}};
+    for (const auto &[name, entries, other, want] : pairs)
+        for (const auto entry : entries) {
+            SCOPED_TRACE(testing::Message() << name << ", entry " << static_cast<int>(entry));
+            auto c = context(Policy::Review);
+            c.record.ref.record_ref.clear();
+            other(c);
+            refuses_on(entry, c, want);
+        }
+}
+
+// R1133I9-10 (advisor reading 1133.42): in replay and wait, ReviewAlreadyPending follows the
+// whole stored-record admission block (header l.177-180), so stored InputLimit wins here.
+TEST(DowntimeRecoveryKeyedRecords, I35StoredInputLimitBeforeReviewAlreadyPending) {
+    auto c = context(Policy::CountElapsed);
+    rows(c).selected.resize(16'385, rows(c).selected.at(0));
+    c.input.original.pause.reasons = {PauseReason::RecoveryReview};
+    refuses_replay(c, Want::InputLimit);
+    refuses_wait(c, Want::InputLimit);
+}
+
+// R1133I9-13 (PL): each empty caller reference against the combined caller budget over by one
+// byte (header l.35-41), which only the last caller charge exceeds: InputLimit (l.177-178).
+// Contexts of I2 (wait), I6 (granted) and I7 (refused); a padding reference takes the freed bytes.
+TEST(DowntimeRecoveryKeyedRecords, I36EmptyCallerRefsAgainstCombinedBudget) {
+    for (const int call : {0, 1, 2}) // wait, resolve granted, resolve refused
+        for (std::size_t r = 0; r < (call == 0 ? 3U : call == 1 ? 5U : 4U); ++r) {
+            SCOPED_TRACE(testing::Message() << "call " << call << ", reference " << r);
+            auto c = call == 0   ? budget_context(70)
+                     : call == 1 ? resolve_budget_context(4'095, "record7")
+                                 : resolve_budget_context(4'087, std::string(40, 'r'));
+            if (call == 2)
+                c.access = RecoveryReviewAccessRefusal::Denied;
+            std::string *refs[] = {&c.input.delivery.delivery_basis_ref, &c.input.delivery.epoch_ref,
+                                   &c.snapshot.record.record_ref, &c.command.expected_record.record_ref,
+                                   call == 1 ? &c.auth().record.record_ref : nullptr};
+            (r == 0 ? *refs[1] : *refs[0]).append(refs[r]->size(), 'p');
+            refs[r]->clear();
+            if (call == 0)
+                refuses_wait(c, Want::InputLimit);
+            else
+                refuses_resolve(c, Want::InputLimit);
+        }
+}
+
+// R1133I9-14 (PH1, PH2a, PH2b; 1133.42): every stored-block member, not only InputLimit (I35),
+// comes before ReviewAlreadyPending in replay and wait.
+TEST(DowntimeRecoveryKeyedRecords, I37StoredBlockBeforeReviewAlreadyPending) {
+    const std::vector<std::pair<std::function<void(Ctx &)>, Want>> members{
+        {[](Ctx &c) { c.record.ref.record_ref.clear(); }, Want::InvalidInput},
+        {[](Ctx &c) { c.record.ref.version = 2; }, Want::UnknownVersion},
+        {[](Ctx &c) { c.record.preview.version = 2; }, Want::UnknownVersion}};
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        SCOPED_TRACE(i);
+        auto c = context(Policy::CountElapsed);
+        members[i].first(c);
+        c.input.original.pause.reasons = {PauseReason::RecoveryReview};
+        refuses_replay(c, members[i].second);
+        refuses_wait(c, members[i].second);
     }
 }
 } // namespace

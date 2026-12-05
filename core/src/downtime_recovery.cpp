@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <subathon/core/downtime_recovery.hpp>
+#include "downtime_recovery_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 #include <string_view>
 #include <utility>
 
-namespace subathon::core {
+namespace subathon::core::recovery_detail {
 namespace {
 
 using Instant = std::int64_t;
@@ -25,56 +25,6 @@ constexpr auto padding_ms = 2 * day_ms;
 constexpr auto slice_ms = std::chrono::milliseconds{schedule_preview_max_span}.count();
 constexpr auto review = PauseReason::RecoveryReview;
 constexpr auto schedule = PauseReason::Schedule;
-
-struct InputLimit {};
-
-// Charge logical field widths (including presence/variant tags), string payloads
-// and each element of every supplied span, even when arguments share storage.
-class InputBudget {
-  public:
-    void bytes(std::size_t count) {
-        if (count > remaining_) {
-            throw InputLimit{};
-        }
-        remaining_ -= count;
-    }
-
-    template <typename... Strings> void references(const Strings &...values) {
-        (reference(values), ...);
-    }
-
-    void optional_reference(const std::optional<std::string> &value) {
-        bytes(1);
-        if (value) {
-            reference(*value);
-        }
-    }
-
-    void entries(std::size_t count) {
-        if (count > entries_remaining_) {
-            throw InputLimit{};
-        }
-        entries_remaining_ -= count;
-    }
-
-    void rows(std::size_t count, std::size_t width) {
-        if (count > remaining_ / width) {
-            throw InputLimit{};
-        }
-        bytes(count * width);
-    }
-
-  private:
-    void reference(const std::string &value) {
-        if (value.size() > recovery_max_reference_bytes) {
-            throw InputLimit{};
-        }
-        bytes(value.size());
-    }
-
-    std::size_t remaining_ = recovery_max_input_bytes;
-    std::size_t entries_remaining_ = recovery_max_schedule_entries;
-};
 
 template <typename T> std::size_t optional_instant_bytes(const std::optional<T> &instant) {
     return instant ? 9 : 1;
@@ -95,6 +45,8 @@ void charge(InputBudget &budget, const RecoveryUtcObservation &observation) {
     budget.references(observation.observation_ref);
     budget.bytes(optional_instant_bytes(observation.utc));
 }
+
+} // namespace
 
 void charge(InputBudget &budget, const DowntimeRecoveryInput &input) {
     const auto &basis = input.basis;
@@ -158,21 +110,27 @@ void charge(InputBudget &budget, const RecoveryReviewCommand &command) {
     }
 }
 
+void charge(InputBudget &budget, const RecoveryReviewAuthorization &authorization) {
+    charge(budget, authorization.command);
+    budget.references(authorization.revision, authorization.observation_ref,
+                      authorization.actor_ref, authorization.permission_revision);
+    budget.bytes(1);
+    if (authorization.correction_access) {
+        budget.bytes(1);
+        budget.optional_reference(authorization.correction_access->permission_revision);
+    }
+}
+
 void charge(InputBudget &budget, const RecoveryReviewAccess &access) {
     budget.bytes(1);
     if (const auto *authorization = std::get_if<RecoveryReviewAuthorization>(&access)) {
-        charge(budget, authorization->command);
-        budget.references(authorization->revision, authorization->observation_ref,
-                          authorization->actor_ref, authorization->permission_revision);
-        budget.bytes(1);
-        if (authorization->correction_access) {
-            budget.bytes(1);
-            budget.optional_reference(authorization->correction_access->permission_revision);
-        }
+        charge(budget, *authorization);
     } else {
         budget.bytes(1);
     }
 }
+
+namespace {
 
 void require(bool condition) {
     if (!condition) {
@@ -272,10 +230,14 @@ NominalKey nominal_key(const ScheduleOccurrenceId &id) {
     return {id.nominal_local_start, id.run};
 }
 
-Instant effective_end(const RecoveryRetainedPause &row) {
+} // namespace
+
+std::int64_t effective_end(const RecoveryRetainedPause &row) {
     // Validation establishes that an explicit stop is inside the original bounds.
     return row.stopped_at ? row.stopped_at->ms : row.window.end_utc_ms;
 }
+
+namespace {
 
 void validate_schedule(const DowntimeRecoveryInput &input) {
     const auto *coverage = std::get_if<RecoveryScheduleCoverage>(&input.schedule);
@@ -328,6 +290,8 @@ void validate_schedule(const DowntimeRecoveryInput &input) {
             checkpoint_paused == input.pause.reasons.contains(schedule));
 }
 
+} // namespace
+
 void validate(const DowntimeRecoveryInput &input) {
     const auto &basis = input.basis;
     require(!basis.timer_lineage.empty() && !basis.checkpoint_ref.empty() &&
@@ -362,26 +326,33 @@ void validate(const RecoveryReviewCommand &command) {
     }
 }
 
-void validate(const RecoveryReviewAccess &access) {
-    if (const auto *authorization = std::get_if<RecoveryReviewAuthorization>(&access)) {
-        validate(authorization->command);
-        require(!authorization->revision.empty() && !authorization->observation_ref.empty() &&
-                !authorization->actor_ref.empty() && !authorization->permission_revision.empty());
-        if (const auto &editorial = authorization->correction_access) {
-            require(one_of(editorial->state, TimerEditorialAccessState::allowed,
-                           TimerEditorialAccessState::denied, TimerEditorialAccessState::unknown) &&
-                    ((editorial->state == TimerEditorialAccessState::allowed) ==
-                     editorial->permission_revision.has_value()) &&
-                    (!editorial->permission_revision || !editorial->permission_revision->empty()));
-        }
-    } else {
-        const auto *refusal = std::get_if<RecoveryReviewAccessRefusal>(&access);
-        require(refusal && one_of(*refusal, RecoveryReviewAccessRefusal::Denied,
-                                  RecoveryReviewAccessRefusal::Unknown));
+void validate(const RecoveryReviewAuthorization &authorization) {
+    validate(authorization.command);
+    require(!authorization.revision.empty() && !authorization.observation_ref.empty() &&
+            !authorization.actor_ref.empty() && !authorization.permission_revision.empty());
+    if (const auto &editorial = authorization.correction_access) {
+        require(one_of(editorial->state, TimerEditorialAccessState::allowed,
+                       TimerEditorialAccessState::denied, TimerEditorialAccessState::unknown) &&
+                ((editorial->state == TimerEditorialAccessState::allowed) ==
+                 editorial->permission_revision.has_value()) &&
+                (!editorial->permission_revision || !editorial->permission_revision->empty()));
     }
 }
 
-using Windows = std::vector<Window>;
+void validate(RecoveryReviewAccessRefusal refusal) {
+    require(
+        one_of(refusal, RecoveryReviewAccessRefusal::Denied, RecoveryReviewAccessRefusal::Unknown));
+}
+
+void validate(const RecoveryReviewAccess &access) {
+    if (const auto *authorization = std::get_if<RecoveryReviewAuthorization>(&access)) {
+        validate(*authorization);
+    } else {
+        const auto *refusal = std::get_if<RecoveryReviewAccessRefusal>(&access);
+        require(refusal != nullptr);
+        validate(*refusal);
+    }
+}
 
 void merge_windows(Windows &windows) {
     std::ranges::sort(windows, {}, &Window::start_utc_ms);
@@ -397,9 +368,12 @@ void merge_windows(Windows &windows) {
     windows.resize(count);
 }
 
+namespace {
+
 std::optional<ScheduleUnavailable> preview_windows(const RecoveryScheduleCoverage &coverage,
                                                    Instant checkpoint, Instant restart,
-                                                   Windows &windows) {
+                                                   Windows &windows,
+                                                   std::vector<SelectedPause> *selected_out) {
     if (coverage.schedules.empty()) {
         return {};
     }
@@ -436,6 +410,10 @@ std::optional<ScheduleUnavailable> preview_windows(const RecoveryScheduleCoverag
                 }
                 for (const auto &pause : selected) {
                     windows.push_back({pause.start.start_utc_ms, pause.end_utc_ms});
+                    if (selected_out) {
+                        selected_out->push_back(
+                            {&rule.schedule_ref, pause.start.id, windows.back()});
+                    }
                 }
             } catch (const std::invalid_argument &) {
                 // The rule and zone shape were checked above. CORE-004 can
@@ -448,8 +426,10 @@ std::optional<ScheduleUnavailable> preview_windows(const RecoveryScheduleCoverag
     return {};
 }
 
-std::variant<Windows, ScheduleUnavailable>
-reconstruct_schedule(const DowntimeRecoveryInput &input) {
+} // namespace
+
+Reconstruction reconstruct_schedule(const DowntimeRecoveryInput &input,
+                                    std::vector<SelectedPause> *selected) {
     if (const auto *unavailable = std::get_if<ScheduleUnavailable>(&input.schedule)) {
         return *unavailable;
     }
@@ -462,13 +442,15 @@ reconstruct_schedule(const DowntimeRecoveryInput &input) {
             windows.push_back({row.window.start_utc_ms, end});
         }
     }
-    if (const auto unavailable =
-            preview_windows(coverage, input.checkpoint.utc->ms, input.restart.utc->ms, windows)) {
+    if (const auto unavailable = preview_windows(coverage, input.checkpoint.utc->ms,
+                                                 input.restart.utc->ms, windows, selected)) {
         return *unavailable;
     }
     merge_windows(windows);
     return windows;
 }
+
+namespace {
 
 Deadline deadline_status(const TimerConfig &config, const RecoveryUtcObservation &observation) {
     if (!config.hard_end_utc_ms) {
@@ -524,7 +506,8 @@ void advance_interval(RecoveryTimerProposal &proposal, const TimerConfig &config
     }
 }
 
-RecoveryTimerProposal count_elapsed(const DowntimeRecoveryInput &input, const Windows &windows) {
+RecoveryTimerProposal count_elapsed(const DowntimeRecoveryInput &input, const Windows &windows,
+                                    std::vector<RecoveryScheduleTraceEntry> *trace) {
     RecoveryTimerProposal result{input.timer, input.pause, {}};
     if (result.timer.lifecycle != TimerLifecycle::Active) {
         return result;
@@ -548,7 +531,13 @@ RecoveryTimerProposal count_elapsed(const DowntimeRecoveryInput &input, const Wi
         advance_interval(result, input.config, cursor, at);
         cursor = at;
         if (result.timer.lifecycle == TimerLifecycle::Active) {
+            const bool was_paused = result.pause.reasons.contains(schedule);
             result.pause = set_pause_reason(result.pause, schedule, paused);
+            if (trace && was_paused != paused) {
+                trace->push_back({{at},
+                                  paused ? RecoveryScheduleMembership::Entered
+                                         : RecoveryScheduleMembership::Left});
+            }
         }
     };
     for (const auto &[start, end] : windows) {
@@ -571,10 +560,12 @@ RecoveryTimerProposal count_elapsed(const DowntimeRecoveryInput &input, const Wi
     return result;
 }
 
-DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input) {
-    const auto deadline = deadline_status(input.config, input.restart);
-    auto freeze = observe_hard_end(input.timer, input.pause, input.config, input.restart, deadline);
-    const auto reconstructed = reconstruct_schedule(input);
+// The preview after its deadline status and Freeze observation, shared by both
+// make_preview overloads.
+DowntimeRecoveryPreview finish_preview(const DowntimeRecoveryInput &input, Deadline deadline,
+                                       RecoveryTimerProposal freeze,
+                                       const Reconstruction &reconstructed,
+                                       std::vector<RecoveryScheduleTraceEntry> *trace) {
     const auto *gap = std::get_if<RecoveryGapUnavailable>(&input.gap);
     DowntimeRecoveryPreview result{input.basis,
                                    input.policy,
@@ -590,7 +581,7 @@ DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input) {
                 reconcile_scheduled_pause(input.pause, *windows, input.restart.utc->ms);
         }
         if (!gap) {
-            result.count_elapsed = count_elapsed(input, *windows);
+            result.count_elapsed = count_elapsed(input, *windows, trace);
         }
     } else {
         result.schedule_unavailable = std::get<ScheduleUnavailable>(reconstructed);
@@ -602,6 +593,25 @@ DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input) {
     }
     return result;
 }
+
+} // namespace
+
+DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input,
+                                     const Reconstruction &reconstructed,
+                                     std::vector<RecoveryScheduleTraceEntry> *trace) {
+    const auto deadline = deadline_status(input.config, input.restart);
+    auto freeze = observe_hard_end(input.timer, input.pause, input.config, input.restart, deadline);
+    return finish_preview(input, deadline, std::move(freeze), reconstructed, trace);
+}
+
+DowntimeRecoveryPreview make_preview(const DowntimeRecoveryInput &input) {
+    const auto deadline = deadline_status(input.config, input.restart);
+    auto freeze = observe_hard_end(input.timer, input.pause, input.config, input.restart, deadline);
+    const auto reconstructed = reconstruct_schedule(input);
+    return finish_preview(input, deadline, std::move(freeze), reconstructed, nullptr);
+}
+
+namespace {
 
 bool same_correction(const std::optional<TimerSignedDelta> &left,
                      const std::optional<TimerSignedDelta> &right) {
@@ -641,13 +651,111 @@ bool consistent_hold(const TimerState &current, const TimerState &original) {
 
 } // namespace
 
+std::variant<RecoveryReviewWait, RecoveryWaitRefusal>
+observe_validated_wait(const RecoveryReviewSnapshot &snapshot) {
+    if (!snapshot.pause.reasons.contains(review)) {
+        return RecoveryWaitRefusal::NoReviewPending;
+    }
+    const auto &values = snapshot.current.values;
+    const auto deadline = deadline_status(values.config, snapshot.observed_at);
+    return RecoveryReviewWait{observe_hard_end(values.timer, snapshot.pause, values.config,
+                                               snapshot.observed_at, deadline),
+                              deadline};
+}
+
+bool stale_review(const DowntimeRecoveryInput &input, const RecoveryReviewSnapshot &snapshot,
+                  const RecoveryReviewCommand &command,
+                  const RecoveryReviewAuthorization &authorization) {
+    return !bound_to_review(input, snapshot, command, authorization) ||
+           input.pause.reasons.contains(review);
+}
+
+std::vector<RecoveryOfflineChoice> admitted_choices(const DowntimeRecoveryPreview &preview) {
+    if (preview.count_elapsed) {
+        return {RecoveryOfflineChoice::Freeze, RecoveryOfflineChoice::CountElapsed};
+    }
+    return {RecoveryOfflineChoice::Freeze};
+}
+
+std::variant<RecoveryReviewResolution, RecoveryReviewRefusal, RecoveryCorrectionRefusal>
+resolve_with_preview(const DowntimeRecoveryInput &input, const RecoveryReviewSnapshot &snapshot,
+                     const RecoveryReviewCommand &command,
+                     const RecoveryReviewAuthorization &authorization,
+                     DowntimeRecoveryPreview preview,
+                     std::span<const RecoveryOfflineChoice> admitted) {
+    using Refusal = RecoveryReviewRefusal;
+    auto values = snapshot.current.values;
+    if (!preview.review_hold || !consistent_hold(values.timer, preview.review_hold->timer)) {
+        return Refusal::StaleReview;
+    }
+    if (values.timer.lifecycle == TimerLifecycle::Active) {
+        const auto deadline = deadline_status(values.config, snapshot.observed_at);
+        if (deadline == Deadline::Reached) {
+            return Refusal::WaitObservationRequired;
+        }
+        if (deadline == Deadline::Unknown) {
+            return Refusal::DeadlineUnknown;
+        }
+    }
+
+    if (!command.choice || std::ranges::find(admitted, *command.choice) == admitted.end() ||
+        (*command.choice == RecoveryOfflineChoice::CountElapsed && !preview.count_elapsed)) {
+        return Refusal::ChoiceUnavailable;
+    }
+    auto selected = *command.choice == RecoveryOfflineChoice::Freeze
+                        ? std::move(preview.freeze)
+                        : std::move(*preview.count_elapsed);
+    if (values.timer.lifecycle == TimerLifecycle::Active) {
+        // The captured end mode can produce Confirmation under a current
+        // configuration that no longer permits it. Preserve the hold.
+        if (!valid_timer(selected.timer, values.config)) {
+            return Refusal::ChoiceUnavailable;
+        }
+        values.timer = selected.timer;
+    }
+
+    auto pause = set_pause_reason(snapshot.pause, review, false);
+    std::optional<TimerEditorialAdjustment> adjustment;
+    TimerEditorialTransitionBatch transitions;
+    if (command.correction) {
+        if (!snapshot.observed_at.utc || !authorization.correction_access ||
+            values.timer.lifecycle != TimerLifecycle::Active) {
+            return Refusal::CorrectionUnavailable;
+        }
+        const auto utc = snapshot.observed_at.utc->ms;
+        const auto correction = project_timer_editorial_command({
+            {snapshot.current.revision, values},
+            {command.operation_ref, command.expected_revision, authorization.actor_ref,
+             command.reason, *command.correction},
+            *authorization.correction_access,
+            {{0, utc, !pause.reasons.empty()}},
+            utc,
+        });
+        const auto &editorial = correction.data();
+        if (editorial.disposition != TimerEditorialDisposition::accepted) {
+            return RecoveryCorrectionRefusal{editorial.disposition};
+        }
+        values = *editorial.accepted_after;
+        adjustment = editorial.adjustment;
+        transitions = editorial.editorial_transitions;
+    }
+    return RecoveryReviewResolution{
+        command, authorization,    input.basis, snapshot.observed_at, std::move(selected),
+        values,  std::move(pause), adjustment,  transitions};
+}
+
+} // namespace subathon::core::recovery_detail
+
+namespace subathon::core {
+using namespace recovery_detail;
+
 std::variant<DowntimeRecoveryPreview, RecoveryPreviewRefusal>
 preview_downtime_recovery(const DowntimeRecoveryInput &input) {
     try {
         InputBudget budget;
         charge(budget, input);
         validate(input);
-        if (input.pause.reasons.contains(review)) {
+        if (input.pause.reasons.contains(PauseReason::RecoveryReview)) {
             return RecoveryPreviewRefusal::ReviewAlreadyPending;
         }
         return make_preview(input);
@@ -664,14 +772,7 @@ observe_recovery_review_wait(const RecoveryReviewSnapshot &snapshot) {
         InputBudget budget;
         charge(budget, snapshot);
         validate(snapshot);
-        if (!snapshot.pause.reasons.contains(review)) {
-            return RecoveryWaitRefusal::NoReviewPending;
-        }
-        const auto &values = snapshot.current.values;
-        const auto deadline = deadline_status(values.config, snapshot.observed_at);
-        return RecoveryReviewWait{observe_hard_end(values.timer, snapshot.pause, values.config,
-                                                   snapshot.observed_at, deadline),
-                                  deadline};
+        return observe_validated_wait(snapshot);
     } catch (const InputLimit &) {
         return RecoveryWaitRefusal::InputLimit;
     } catch (const std::invalid_argument &) {
@@ -699,72 +800,16 @@ resolve_recovery_review(const DowntimeRecoveryInput &input, const RecoveryReview
                                                                    : Refusal::AccessUnknown;
         }
         const auto &authorization = std::get<RecoveryReviewAuthorization>(access);
-        if (!bound_to_review(input, snapshot, command, authorization) ||
-            input.pause.reasons.contains(review)) {
+        if (stale_review(input, snapshot, command, authorization)) {
             return Refusal::StaleReview;
         }
-        if (!snapshot.pause.reasons.contains(review)) {
+        if (!snapshot.pause.reasons.contains(PauseReason::RecoveryReview)) {
             return Refusal::NoReviewPending;
         }
         auto preview = make_preview(input);
-        auto values = snapshot.current.values;
-        if (!preview.review_hold || !consistent_hold(values.timer, preview.review_hold->timer)) {
-            return Refusal::StaleReview;
-        }
-        if (values.timer.lifecycle == TimerLifecycle::Active) {
-            const auto deadline = deadline_status(values.config, snapshot.observed_at);
-            if (deadline == Deadline::Reached) {
-                return Refusal::WaitObservationRequired;
-            }
-            if (deadline == Deadline::Unknown) {
-                return Refusal::DeadlineUnknown;
-            }
-        }
-
-        if (!command.choice ||
-            (*command.choice == RecoveryOfflineChoice::CountElapsed && !preview.count_elapsed)) {
-            return Refusal::ChoiceUnavailable;
-        }
-        auto selected = *command.choice == RecoveryOfflineChoice::Freeze
-                            ? std::move(preview.freeze)
-                            : std::move(*preview.count_elapsed);
-        if (values.timer.lifecycle == TimerLifecycle::Active) {
-            // The captured end mode can produce Confirmation under a current
-            // configuration that no longer permits it. Preserve the hold.
-            if (!valid_timer(selected.timer, values.config)) {
-                return Refusal::ChoiceUnavailable;
-            }
-            values.timer = selected.timer;
-        }
-
-        auto pause = set_pause_reason(snapshot.pause, review, false);
-        std::optional<TimerEditorialAdjustment> adjustment;
-        TimerEditorialTransitionBatch transitions;
-        if (command.correction) {
-            if (!snapshot.observed_at.utc || !authorization.correction_access ||
-                values.timer.lifecycle != TimerLifecycle::Active) {
-                return Refusal::CorrectionUnavailable;
-            }
-            const auto utc = snapshot.observed_at.utc->ms;
-            const auto correction = project_timer_editorial_command({
-                {snapshot.current.revision, values},
-                {command.operation_ref, command.expected_revision, authorization.actor_ref,
-                 command.reason, *command.correction},
-                *authorization.correction_access,
-                {{0, utc, !pause.reasons.empty()}},
-                utc,
-            });
-            const auto &editorial = correction.data();
-            if (editorial.disposition != TimerEditorialDisposition::accepted) {
-                return RecoveryCorrectionRefusal{editorial.disposition};
-            }
-            values = *editorial.accepted_after;
-            adjustment = editorial.adjustment;
-            transitions = editorial.editorial_transitions;
-        }
-        return RecoveryReviewResolution{
-            command, authorization,    input.basis, snapshot.observed_at, std::move(selected),
-            values,  std::move(pause), adjustment,  transitions};
+        const auto admitted = admitted_choices(preview);
+        return resolve_with_preview(input, snapshot, command, authorization, std::move(preview),
+                                    admitted);
     } catch (const InputLimit &) {
         return Refusal::InputLimit;
     } catch (const std::invalid_argument &) {

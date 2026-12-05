@@ -47,11 +47,17 @@ Ctx context(Policy policy, Choice choice) {
 }
 using Fault = std::function<void(Ctx &)>;
 
-// Replay and wait for every policy; resolve under Review (it needs the hold) for every
-// choice, with access as given.
-void in_every_call(const Fault &fault, Want want, bool replay = true, bool wait = true) {
+// The preview (when asked), replay and wait for every policy; resolve under Review (it
+// needs the hold) for every choice, with access as given.
+void in_every_call(const Fault &fault, Want want, bool replay = true, bool wait = true,
+                   bool preview = false) {
     for (const auto policy : policies) {
         SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        if (auto c = context(policy, Choice::Freeze); preview) {
+            fault(c);
+            expect_refused<RecoveryKeyedPreviewRefusal>(preview_keyed_downtime_recovery(c.input),
+                                                        want);
+        }
         if (replay) {
             auto c = context(policy, Choice::Freeze);
             fault(c);
@@ -73,6 +79,11 @@ void in_every_call(const Fault &fault, Want want, bool replay = true, bool wait 
             resolve_keyed_recovery_review(c.input, c.record, c.snapshot, c.command, c.access),
             want);
     }
+}
+
+// Both faults, in this order.
+Fault both(Fault a, Fault b) {
+    return [a, b](Ctx &c) { a(c), b(c); };
 }
 
 // R1133T2b-15 and V1133T2b-8: every caller-input bound and validation check comes before
@@ -101,7 +112,12 @@ TEST(DowntimeRecoveryKeyedOrder, CallerInputRefusalsPrecedeRefusedAccess) {
         {"empty command operation",
          {[](Ctx &c) { c.command.command.operation_ref.clear(); }, Want::InvalidInput}},
         {"command record version 2 (V1133T2b-8)",
-         {[](Ctx &c) { c.command.expected_record.version = 2; }, Want::UnknownVersion}}};
+         {[](Ctx &c) { c.command.expected_record.version = 2; }, Want::UnknownVersion}},
+        // R1133I9-4 (1133.40): empty caller record refs are InvalidInput before access.
+        {"empty snapshot record ref",
+         {[](Ctx &c) { c.snapshot.record.record_ref.clear(); }, Want::InvalidInput}},
+        {"empty command record ref",
+         {[](Ctx &c) { c.command.expected_record.record_ref.clear(); }, Want::InvalidInput}}};
     cases.insert(cases.end(), refs.begin(), refs.end());
     for (const auto choice : {Choice::Freeze, Choice::CountElapsed})
         for (const auto refusal :
@@ -148,5 +164,44 @@ TEST(DowntimeRecoveryKeyedOrder, OrderPositionsInEveryCall) {
             c.record.ref.version = 2;
         },
         Want::InputLimit, false);
+}
+
+// R1133I9-8 (1133.43): an empty caller reference (1133.40) is caller InvalidInput: after every
+// caller InputLimit, before the caller UnknownVersion (header l.177-178), in each call taking it.
+TEST(DowntimeRecoveryKeyedOrder, EmptyCallerRefsBetweenInputLimitAndVersion) {
+    struct Ref {
+        Fault empty, over_limit;
+        bool all, wait;
+    };
+    const Fault lineage = [](Ctx &c) { c.input.original.basis.timer_lineage = long_ref; };
+    const Fault version = [](Ctx &c) { c.input.version = 2; };
+    const std::vector<Ref> refs{
+        {[](Ctx &c) { c.input.delivery.delivery_basis_ref.clear(); }, lineage, true, true},
+        {[](Ctx &c) { c.input.delivery.epoch_ref.clear(); }, lineage, true, true},
+        {[](Ctx &c) { c.snapshot.record.record_ref.clear(); },
+         [](Ctx &c) { c.snapshot.review.episode_ref = long_ref; }, false, true},
+        {[](Ctx &c) { c.command.expected_record.record_ref.clear(); },
+         [](Ctx &c) { c.command.command.operation_ref = long_ref; }, false, false},
+        // R1133I9-12 (PF): the authorization record ref is a caller RecordRef too (l.41).
+        {[](Ctx &c) { std::get<1>(c.access).record.record_ref.clear(); }, lineage, false, false}};
+    for (const auto &r : refs) { // PA, PB: before UnknownVersion; PC, PD: after InputLimit.
+        SCOPED_TRACE(testing::Message() << "reference row " << &r - refs.data());
+        in_every_call(both(r.empty, version), Want::InvalidInput, r.all, r.wait, r.all);
+        in_every_call(both(r.empty, r.over_limit), Want::InputLimit, r.all, r.wait, r.all);
+    }
+}
+
+// R1133I9-13 (PM1): the same pairs with a caller limit charged after the reference (header
+// l.35-41, l.192), so the empty check cannot sit before or between the caller charges either.
+TEST(DowntimeRecoveryKeyedOrder, EmptyCallerRefsBeforeLaterChargedLimit) {
+    const Fault schedules129 = [](Ctx &c) {
+        for (int i = 0; i < 128; ++i)
+            c.f.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+        c.input = c.f.input();
+    };
+    in_every_call(both(schedules129, [](Ctx &c) { c.input.delivery.delivery_basis_ref.clear(); }),
+                  Want::InputLimit, true, true, true);
+    in_every_call(both(schedules129, [](Ctx &c) { c.input.delivery.epoch_ref.clear(); }),
+                  Want::InputLimit, true, true, true);
 }
 } // namespace

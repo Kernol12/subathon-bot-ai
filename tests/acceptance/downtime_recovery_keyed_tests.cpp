@@ -518,8 +518,6 @@ TEST(DowntimeRecoveryKeyed, K15RetainedTieBreakOrder) {
         }
 }
 
-// r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
-// 2,000. The fence range is not shortened, and Count applies no later Schedule edge (l.161).
 // R1133T2a-17 (in T2c, advisor 1133.15): accept-exactly-at-limit controls for every policy
 // and declaration state: exactly 128 schedules (l.24, l.192); a key both delivered and
 // retained counted once (K13: 2 distinct keys, count 2); a count equal to the distinct keys
@@ -551,6 +549,8 @@ TEST(DowntimeRecoveryKeyed, K12K13K15AcceptExactlyAtLimitsEveryState) {
         }
 }
 
+// r3 l.160 (R1133C-8): Main 1,000 with Immediate end finishes at 1,000, before S starts at
+// 2,000. The fence range is not shortened, and Count applies no later Schedule edge (l.161).
 TEST(DowntimeRecoveryKeyed, K16NaturalFinishDoesNotShortenFence) {
     Fixture f;
     f.timer = main_at(1'000);
@@ -562,5 +562,306 @@ TEST(DowntimeRecoveryKeyed, K16NaturalFinishDoesNotShortenFence) {
     ASSERT_TRUE(p.preview.count_elapsed);
     EXPECT_EQ(p.preview.count_elapsed->timer.lifecycle, TimerLifecycle::Finished);
     EXPECT_TRUE(p.count_schedule_trace.empty());
+}
+
+// R1133I-3 (M5b): the declared reason is validated with a legacy schedule fact too. Only
+// caller-owned reasons may be declared (header l.67-69, l.100-101); validation precedes
+// every refusal but InputLimit (l.177-178). The base (K14) is valid.
+TEST(DowntimeRecoveryKeyed, I4DeclaredCoreReasonRefusedWithLegacyFact) {
+    for (const auto policy : policies) {
+        SCOPED_TRACE(testing::Message() << "policy " << static_cast<int>(policy));
+        Fixture f;
+        f.policy = policy;
+        f.legacy_unavailable = RecoveryScheduleUnavailable::DeliveryContext;
+        ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(
+            preview_keyed_downtime_recovery(f.input())));
+        f.delivery.declared_unavailable = Keyed::Coverage;
+        refuses_preview(f.input(), Want::InvalidInput);
+    }
+}
+
+// Charge table: the original input's branches not in fixture F (base charge l.83-139).
+// F with 2,035 budget rows is 8,388,431 and the keyed fields 23 + |epoch_ref|.
+// I10, against that: input hard end 1 -> 9 (+8, l.84); three input pendings 1 -> 9 (+24,
+// l.89-91); one zone transition (+12, l.127); one delivered ID (+9, l.133); one retained
+// stop 1 -> 9 (+8, l.137). +61, so epoch_ref 93 fits exactly; 94 is InputLimit.
+TEST(DowntimeRecoveryKeyed, I10PreviewBudgetWithPresentInputBranches) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        Fixture f;
+        add_budget_rows(f, 2'035);
+        f.config.hard_end_utc_ms = t0 + 1'000'000'000;
+        f.pause = {.stream_offline_pending_ms = 1,
+                   .client_disconnect_pending_ms = 1,
+                   .stream_unknown_pending_ms = 1,
+                   .stream_unknown_notice = true};
+        static const std::vector<ScheduleZoneTransition> one{{t0 - 5 * day, 0}};
+        f.zone.transitions = one;
+        f.delivered[0] = {key(2'000 - day)};
+        f.retained[0].stopped_at = at(-day + 500);
+        f.delivery.retained_delivery_keys = 2'036;
+        f.delivery.epoch_ref.assign(over ? 94 : 93, 'e');
+        const auto result = preview_keyed_downtime_recovery(f.input());
+        if (over)
+            expect_refused<RecoveryKeyedPreviewRefusal>(result, Want::InputLimit);
+        else
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
+    }
+}
+
+// I11: no schedule (-26, l.131-132), no zone 21 -> 1 (-20, l.124-126), gap unavailable
+// "gap" 3 + 16 -> 1 (-18, l.109-114): 8,388,367, so epoch_ref 218 fits; 219 is over.
+TEST(DowntimeRecoveryKeyed, I11PreviewBudgetWithoutZoneOrGap) {
+    for (const bool over : {false, true}) {
+        SCOPED_TRACE(over ? "one byte over" : "exact fit");
+        Fixture f;
+        f.schedules.clear();
+        f.delivered.clear();
+        f.gap = false;
+        add_budget_rows(f, 2'035);
+        f.delivery.epoch_ref.assign(over ? 219 : 218, 'e');
+        auto input = f.input();
+        coverage(input).zone.reset();
+        const auto result = preview_keyed_downtime_recovery(input);
+        if (over)
+            expect_refused<RecoveryKeyedPreviewRefusal>(result, Want::InputLimit);
+        else
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
+    }
+}
+
+// R1133I3-1: the legacy entry ceiling (recovery_max_schedule_entries 16,384; "covers
+// captured schedules, delivered IDs and retained rows", downtime_recovery.hpp; header
+// l.36-37) is charged at three sites: schedules (base l.121), retained rows (l.122) and
+// each schedule's delivered IDs (l.130). F has 1 schedule and no retained rows, so 16,383
+// delivered IDs reach exactly 16,384 entries and give a preview; 16,384 IDs are 16,385,
+// InputLimit. The retained key count stays 16,384, so only the delivered count changes.
+TEST(DowntimeRecoveryKeyed, I12DeliveredIdsReachEntryCeiling) {
+    for (const std::int64_t count : {16'383, 16'384}) {
+        SCOPED_TRACE(count);
+        Fixture f;
+        for (std::int64_t i = 1; i <= count; ++i)
+            f.delivered[0].push_back(key(2'000 - i * day));
+        f.delivery.retained_delivery_keys = 16'384;
+        const auto result = preview_keyed_downtime_recovery(f.input());
+        if (count == 16'384)
+            expect_refused<RecoveryKeyedPreviewRefusal>(result, Want::InputLimit);
+        else
+            EXPECT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(result));
+    }
+}
+
+// Tariff table, production site (header l.54-65): K05 with a qualified gap, configured
+// Count, three input pendings and one retained stopped row "U" (stop = start, so no
+// merged window). Proposal bytes are the tariff of the legacy preview's own proposals
+// (an available preview equals it, header l.159-160): 19 + 1 per reason + notice 1 + each
+// pending 9 + 10 per transition + 16 per slice. Fixed 36: version 4, "D" 1, basis 4,
+// policy and deadline 2, gap and schedule tags 2, Count, hold and keyed tags 3, trace 2 x 9
+// (Count enters S at 1,000 and leaves at 2,000, then finishes at 7,500 before day 1's
+// window, as in K01), choices 2. Rows: "U" 1 + 34, then 4,054 x (4,096 + 26 + 16). The
+// epoch_ref fills the rest exactly; one byte more is ReconstructionLimit (l.190-193).
+TEST(DowntimeRecoveryKeyed, I13ProductionTariffWithCountPendingsAndStop) {
+    auto f = k05(4'053);
+    f.policy = Policy::CountElapsed;
+    f.gap = true;
+    f.pause = {.stream_offline_pending_ms = 1,
+               .client_disconnect_pending_ms = 1,
+               .stream_unknown_pending_ms = 1,
+               .stream_unknown_notice = true};
+    f.retained = {{"U", key(-day), window(-day, 1'000 - day), at(-day)}};
+    f.delivery.retained_delivery_keys = 1;
+    const auto legacy = legacy_of(f.input().original);
+    ASSERT_TRUE(legacy.count_elapsed);
+    EXPECT_EQ(legacy.count_elapsed->timer.lifecycle, TimerLifecycle::Finished);
+    const auto proposal = [](const RecoveryTimerProposal &p) {
+        return 19 + p.pause.reasons.size() + 1 + 3 * 9 + 10 * p.transitions.size() +
+               16 * p.progression.size();
+    };
+    // R1133I4-4, stated independently: Freeze 19 + {Schedule} 1 + notice 1 + 3 x 9 = 48 (no
+    // transitions or slices); Count 19 + 0 reasons + 1 + 27 + 4 x 10 (two at 4,500, two at
+    // 7,500) + 3 x 16 (0-1,000, 2,000-4,500, 4,500-7,500) = 135; epoch_ref 1,510.
+    EXPECT_EQ(proposal(legacy.freeze), 48U);
+    EXPECT_EQ(proposal(*legacy.count_elapsed), 135U);
+    const auto used = 36 + proposal(legacy.freeze) + proposal(*legacy.count_elapsed) + 35 +
+                      std::size_t{4'054} * 4'138;
+    const auto epoch = recovery_keyed_max_output_bytes - used;
+    ASSERT_GT(epoch, 0U);
+    ASSERT_LT(epoch, recovery_max_reference_bytes);
+    EXPECT_EQ(epoch, 1'510U);
+    f.delivery.epoch_ref.assign(epoch, 'e');
+    EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
+    f.delivery.epoch_ref.assign(epoch + 1, 'e');
+    expect_unavailable(preview_of(f.input()), Keyed::ReconstructionLimit);
+}
+
+// Tariff table, production site: K05 itself (gap Unknown, no pendings) at an exact fit.
+// Oracle K05: fixed 43 with a 1-byte epoch_ref, rows and merged windows 4,054 x 4,138 =
+// 16,775,452; an epoch_ref of 1,722 bytes reaches 16,777,216, and 1,723 is one over.
+TEST(DowntimeRecoveryKeyed, I16ProductionTariffK05ExactFit) {
+    auto f = k05(4'053);
+    f.delivery.epoch_ref.assign(1'722, 'e');
+    EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
+    f.delivery.epoch_ref.assign(1'723, 'e');
+    expect_unavailable(preview_of(f.input()), Keyed::ReconstructionLimit);
+}
+
+// R1133I4-1/-2 (1133.30), production site under Review with the hard end at restart:
+// K05 (4,037 days, policy Review, qualified gap), input pause {Manual} (and, in the second
+// case, three pendings), hard end D = restart, one unstopped retained row "U" whose window
+// ends before the checkpoint. The key at D is fenced (r3 l.160), so 4,036 rows are
+// selected. Freeze: Active and Reached, so HardEndReached and Finished, pause unchanged:
+// 19 + {Manual} 1 + notice 1 + pendings 3 (or 27) + 2 x 10 = 44 (68). Count is paused by
+// Manual: Schedule edges only, Entered and Left on days 0-4,035 (8,072 trace entries), then
+// the hard end at D: 44 (68) with no slice. Hold: Freeze + RecoveryReview = 45 (69). Fixed
+// 18: version 4, "D" 1, basis 4, policy and deadline 2, gap and schedule tags 2, Count,
+// hold and keyed tags 3, choices 2. Rows: "U" 1 + 26, 4,036 x 4,122, merged 4,037 x 16,
+// trace 8,072 x 9. Total 16,773,810 + epoch_ref: 3,406 (3,334) fits; one more byte is over.
+TEST(DowntimeRecoveryKeyed, I17ProductionTariffReviewHoldAtHardEnd) {
+    for (const bool pending : {false, true}) {
+        SCOPED_TRACE(pending ? "pendings" : "no pendings");
+        auto f = k05(4'036);
+        f.policy = Policy::Review;
+        f.gap = true;
+        f.config.hard_end_utc_ms = t0 + f.restart;
+        f.pause = {.reasons = {PauseReason::Manual}, .stream_unknown_notice = pending};
+        if (pending)
+            f.pause.stream_offline_pending_ms = f.pause.client_disconnect_pending_ms =
+                f.pause.stream_unknown_pending_ms = 1;
+        f.retained = {{"U", key(-day), window(-day, 1'000 - day), nullopt}};
+        f.delivery.retained_delivery_keys = 1;
+        const auto legacy = legacy_of(f.input().original);
+        ASSERT_TRUE(legacy.count_elapsed && legacy.review_hold);
+        EXPECT_EQ(legacy.freeze.transitions.size(), 2U);
+        EXPECT_EQ(legacy.count_elapsed->transitions.size(), 2U);
+        EXPECT_EQ(legacy.count_elapsed->pause.reasons, PauseReasons{PauseReason::Manual});
+        EXPECT_TRUE(legacy.count_elapsed->progression.empty());
+        const std::size_t epoch = pending ? 3'334 : 3'406;
+        f.delivery.epoch_ref.assign(epoch, 'e');
+        EXPECT_NE(closure_of(preview_of(f.input())), nullptr);
+        f.delivery.epoch_ref.assign(epoch + 1, 'e');
+        expect_unavailable(preview_of(f.input()), Keyed::ReconstructionLimit);
+    }
+}
+
+// Round 9 (advisor 1133.40, C1133-1..-4): closure content and order. Every keyed entry
+// computes the same preview, so the preview rows pin the content. Checks the whole closure
+// and the legacy preview of the same input (header l.159-160).
+void expect_closure(const RecoveryKeyedInput &input, const std::vector<RecoveryKeyedRow> &retained,
+                    const std::vector<RecoveryKeyedRow> &selected,
+                    const std::vector<ScheduledPauseWindow> &merged) {
+    const auto p = preview_of(input);
+    ASSERT_NE(closure_of(p), nullptr);
+    expect_rows(closure_of(p)->retained, retained);
+    expect_rows(closure_of(p)->selected, selected);
+    expect_merged(closure_of(p)->merged, merged);
+    expect_legacy(p.preview, legacy_of(input.original));
+}
+
+// C1133-1, l.131-132: merged uses the retained effective window. T is stopped at 500, inside
+// (-1,000, 2,000), so it projects (-1,000, 500), apart from S. Count runs Main 3,500 over
+// [500, 2,000) and [6,000, 8,000), then Grace 500 of 3,000 up to the restart at 8,500.
+TEST(DowntimeRecoveryKeyed, I26MergedProjectsStopInsideRetainedWindow) {
+    auto f = with_t({{"T", key(-1'000), window(-1'000, 2'000), at(500)}}, 1);
+    const auto input = f.input();
+    expect_closure(input, {row("T", key(-1'000), -1'000, 2'000, at(500))}, {s_row},
+                   {window(-1'000, 500), window(2'000, 6'000)});
+    const auto p = preview_of(input);
+    ASSERT_TRUE(p.preview.count_elapsed);
+    expect_timer(p.preview.count_elapsed->timer,
+                 {TimerLifecycle::Active, CountdownPhase::Grace, 0, 2'500, false});
+    EXPECT_EQ(p.count_schedule_trace, (std::vector<RecoveryScheduleTraceEntry>{
+                                          {at(500), RecoveryScheduleMembership::Left},
+                                          {at(2'000), RecoveryScheduleMembership::Entered},
+                                          {at(6'000), RecoveryScheduleMembership::Left}}));
+}
+
+// C1133-2, l.113-116, legacy R18's fold: +02:00 until 01:00Z, then +01:00, so local 02:30
+// RunTwice is 00:30Z (First, delivered) and 01:30Z (Second). Restart 91 min selects Second.
+TEST(DowntimeRecoveryKeyed, I27SelectedKeyKeepsSecondFoldRun) {
+    static const std::vector<ScheduleZoneTransition> fold{{t0 + 60 * 60'000, 3'600}};
+    constexpr std::int64_t local = 2 * 3'600'000 + 30 * 60'000;
+    Fixture f;
+    f.schedules.clear();
+    f.delivered.clear();
+    f.add("S", local, 2 * 60'000, {key(local)});
+    f.schedules[0].recurrence.fold_policy = ScheduleFoldPolicy::RunTwice;
+    f.zone.offset_at_start_seconds = 7'200;
+    f.zone.transitions = fold;
+    f.restart = 91 * 60'000;
+    f.delivery.retained_delivery_keys = 1;
+    expect_closure(f.input(), {},
+                   {row("S", key(local, ScheduleFoldRun::Second), 90 * 60'000, 92 * 60'000)},
+                   {window(90 * 60'000, 92 * 60'000)});
+}
+
+// C1133-3, l.126-127: S (configured first) starts at 2,000, U (second) at 1,000: U first.
+// R1133I9-1: "U" sorts after "S" by bytes, so start alone decides.
+TEST(DowntimeRecoveryKeyed, I28SelectedRowsSortedAcrossSchedules) {
+    Fixture f;
+    f.add("U", 1'000, 500);
+    expect_closure(f.input(), {}, {row("U", key(1'000), 1'000, 1'500), s_row},
+                   {window(1'000, 1'500), window(2'000, 6'000)});
+}
+
+// C1133-4, l.126-128: same start and ref (as K15); nominal -30,000 (Second) precedes
+// nominal -1,000 (First), although First precedes Second. 3 keys with T's delivered key.
+TEST(DowntimeRecoveryKeyed, I29NominalStartBeforeRunTieBreak) {
+    auto f = with_t({{"R", key(-1'000), window(-1'000, 500), nullopt},
+                     {"R", key(-30'000, ScheduleFoldRun::Second), window(-1'000, 1'000), nullopt}},
+                    3);
+    expect_closure(f.input(),
+                   {row("R", key(-30'000, ScheduleFoldRun::Second), -1'000, 1'000),
+                    row("R", key(-1'000), -1'000, 500)},
+                   {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
+}
+
+// R1133I9-2, l.126-127: A (configured second) also starts at 2,000, for 1,000 ms. Equal
+// start, so ref bytes decide: A before S. Merged (2,000, 3,000) and (2,000, 6,000) overlap.
+TEST(DowntimeRecoveryKeyed, I31SelectedRefTieBreakAtEqualStart) {
+    Fixture f;
+    f.add("A", 2'000, 1'000);
+    expect_closure(f.input(), {}, {row("A", key(2'000), 2'000, 3'000), s_row},
+                   {window(2'000, 6'000)});
+}
+
+// R1133I9-3, l.126-128: equal start, ref and nominal (-1,000); First before Second. Given
+// Second first. 3 keys with T's delivered key. Merged (-1,000, 500) and (-1,000, 1,000).
+TEST(DowntimeRecoveryKeyed, I32RetainedFirstBeforeSecondAtEqualNominal) {
+    auto f = with_t({{"R", key(-1'000, ScheduleFoldRun::Second), window(-1'000, 1'000), nullopt},
+                     {"R", key(-1'000), window(-1'000, 500), nullopt}},
+                    3);
+    expect_closure(f.input(),
+                   {row("R", key(-1'000), -1'000, 500),
+                    row("R", key(-1'000, ScheduleFoldRun::Second), -1'000, 1'000)},
+                   {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
+}
+
+// R1133I9-9 (PE), l.126-128: equal start -1,000; ref "A" < "B" decides before nominal, so A
+// (nominal -1,000) precedes B (nominal -30,000). Given B first. 3 keys with T's delivered key.
+TEST(DowntimeRecoveryKeyed, I34RetainedRefBeforeNominalAtEqualStart) {
+    auto f = with_t({{"B", key(-30'000), window(-1'000, 1'000), nullopt},
+                     {"A", key(-1'000), window(-1'000, 500), nullopt}},
+                    3);
+    expect_closure(f.input(),
+                   {row("A", key(-1'000), -1'000, 500), row("B", key(-30'000), -1'000, 1'000)},
+                   {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
+}
+
+// R1133I9-15 (PJ), l.126-127: the zone jumps from -12 h to +12 h at t0 + 12 h, skipping local
+// 2026-01-01. T daily 10:00, ShiftForward: nominal Jan 1 10:00 takes the pre-transition offset
+// (22:00Z) and nominal Jan 2 10:00 (+12 h) is also 22:00Z. Same start and ref: nominal decides.
+TEST(DowntimeRecoveryKeyed, I38SelectedNominalTieThroughShiftForwardGap) {
+    static const std::vector<ScheduleZoneTransition> jump{{t0 - 5 * day, -43'200},
+                                                          {t0 + 43'200'000, 43'200}};
+    Fixture f;
+    f.schedules.clear();
+    f.delivered.clear();
+    f.add("T", 36'000'000, 1'000);
+    f.zone.transitions = jump;
+    f.restart = 80'000'000;
+    expect_closure(f.input(), {},
+                   {row("T", key(36'000'000), 79'200'000, 79'201'000),
+                    row("T", key(day + 36'000'000), 79'200'000, 79'201'000)},
+                   {window(79'200'000, 79'201'000)});
 }
 } // namespace

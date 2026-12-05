@@ -590,6 +590,13 @@ inline std::vector<InputCase> input_faults() {
         {"empty timer_lineage",
          [](Fixture &, RecoveryKeyedInput &in) { in.original.basis.timer_lineage.clear(); },
          Want::InvalidInput},
+        // R1133I9-4 (1133.40, C1133-8): empty keyed references are caller InvalidInput.
+        {"empty delivery_basis_ref",
+         [](Fixture &, RecoveryKeyedInput &in) { in.delivery.delivery_basis_ref.clear(); },
+         Want::InvalidInput},
+        {"empty epoch_ref",
+         [](Fixture &, RecoveryKeyedInput &in) { in.delivery.epoch_ref.clear(); },
+         Want::InvalidInput},
         {"retained keys below distinct input keys",
          [](Fixture &f, RecoveryKeyedInput &in) {
              f.delivered[0] = {key(2'000 - day)};

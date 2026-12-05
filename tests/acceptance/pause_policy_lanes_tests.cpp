@@ -508,4 +508,18 @@ TEST(PausePolicyLanesAcceptance, HeaderClientRefusalsHoldForEveryConnectivity) {
                          std::invalid_argument);
         }
 }
+
+// V1133I-1: the combined reducer keeps its base validation order (offline delay, client
+// delay, Unknown timeout). With an Unknown pending under a disabled timeout and a negative
+// client delay, base 87e7f00b reports the client delay (scratch-v1133i1-074bdff8-driver.log,
+// case 1); 4d310a29 reported the timeout instead.
+TEST(PausePolicyLanesAcceptance, I5CombinedKeepsBaseValidationOrder) {
+    const PauseState state{.stream_unknown_pending_ms = 0, .stream_unknown_notice = true};
+    try {
+        (void)observe_pause_signals(state, delays(30'000, -1), {0, StreamStatus::Online, true});
+        ADD_FAILURE() << "no refusal";
+    } catch (const std::invalid_argument &error) {
+        EXPECT_STREQ(error.what(), "Invalid pause delay or expired pending duration");
+    }
+}
 } // namespace
