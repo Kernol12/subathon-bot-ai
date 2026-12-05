@@ -358,8 +358,8 @@ jobs:
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |
           echo "QT_PREFIX=$RUNNER_TEMP/qt-6.12.0" >> "$GITHUB_ENV"
-          sudo apt-get install --yes --no-install-recommends libarchive-tools libglib2.0-0t64 libzstd1 zlib1g libgssapi-krb5-2 libbrotli1 libboost1.83-dev=1.83.0-2.1ubuntu3
-          dpkg-query -W libboost1.83-dev
+          sudo apt-get install --yes --no-install-recommends libarchive-tools libglib2.0-0t64 libzstd1 zlib1g libgssapi-krb5-2 libbrotli1 libboost1.83-dev=1.83.0-2.1ubuntu3 libgl-dev=1.7.0-1build1 libglx-dev=1.7.0-1build1 libopengl-dev=1.7.0-1build1
+          dpkg-query -W libboost1.83-dev libgl-dev libglx-dev libopengl-dev
       - name: Verify the compiler's selected Boost header version
         run: |
           python3 - <<'PYTHON'
