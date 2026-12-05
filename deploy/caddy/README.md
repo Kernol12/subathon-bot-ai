@@ -42,7 +42,7 @@ keeps readiness closed (ST l.255).
 | `SUBATHON_EDGE_CERT`, `SUBATHON_EDGE_KEY` | Absolute paths of the certificate and key (loaded files only, no ACME) |
 | `SUBATHON_EDGE_UPSTREAM` | The application's internal HTTP listener, `IPv4:port` |
 | `SUBATHON_EDGE_PINGBACK` | `127.0.0.1:port` where the consumer listens for Caddy's pingback |
-| `SUBATHON_EDGE_PRIVATE` | Owned private directory; absent or empty, made mode 0700. The path must be canonical (no symlink in it), and every ancestor directory up to `/` must be owned by root or the edge user and writable by no group or other unless sticky (for example `/run` or `/tmp`) |
+| `SUBATHON_EDGE_PRIVATE` | Owned private directory; absent or empty, made mode 0700. The path must be canonical (no symlink in it), and every ancestor directory up to `/` must be owned by root or the edge user and writable by no group or other unless sticky (for example `/run`, or the sticky `/tmp`) |
 | `SUBATHON_EDGE_NOFILE` | `RLIMIT_NOFILE` the launcher applies, at least 256: the inbound connection cap (Caddy 2.10.2 has no stock one) next to the 64 upstream connections |
 | `SUBATHON_EDGE_MEMORY_MAX`, `SUBATHON_EDGE_THREADS_MAX` | Hard memory and CPU/thread caps the deployment owner enforces (cgroup) and declares (593.3). The edge does not infer them. |
 

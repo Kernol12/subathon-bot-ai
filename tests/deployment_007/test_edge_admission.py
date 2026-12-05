@@ -291,6 +291,15 @@ class ExecFailures(Launcher):
                                                     str(LAUNCHER), caddy(), str(CONFIG)])
         self.assertEqual(found, {'X-null-1': line('exec-failed'), 'X-null-2': line('exec-failed')})
 
+    def test_x_null_dup_before_setrlimit(self):  # X-null-0 (R593F1-1): fds 3..255 taken, the dup is 256
+        # The saved dup must come before setrlimit(256): then it takes fd 256 and the first open
+        # fails with EMFILE (exec-failed). Taken after setrlimit, the dup itself fails (`failed`).
+        work = self.work()
+        env = self.env(work, SUBATHON_EDGE_NOFILE='256', SUBATHON_EDGE_PRIVATE=str(work / 'X-null-0'))
+        found = self.launch(env, command=[sys.executable, '-I', '-c', FILL, '3', '255',
+                                          str(LAUNCHER), caddy(), str(CONFIG)])
+        self.assertEqual(found, line('exec-failed'))
+
     def test_x_exec(self):  # X-exec: the pinned bytes at mode 0600, so execve fails with EACCES
         work = self.work()
         copy = work / 'caddy'
@@ -332,6 +341,16 @@ class Environment(Launcher):
                           [v for v in environ.values() if v.startswith('/srv/caller-')],
                           config.startswith(str(edge.private) + '/')),
                          (READY, self.wanted(edge), [], True))
+
+    def test_e_declared_passed(self):  # E-declared (R593F1-2, SC P9): every declared input reaches Caddy
+        edge = self.edge()
+        result = edge_line(edge)
+        environ = self.environ(edge)
+        names = ('SUBATHON_EDGE_BIND', 'SUBATHON_EDGE_PORT', 'SUBATHON_EDGE_AUTHORITY', 'SUBATHON_EDGE_CERT',
+                 'SUBATHON_EDGE_KEY', 'SUBATHON_EDGE_UPSTREAM', 'SUBATHON_EDGE_PINGBACK', 'SUBATHON_EDGE_PRIVATE',
+                 'SUBATHON_EDGE_NOFILE', 'SUBATHON_EDGE_MEMORY_MAX', 'SUBATHON_EDGE_THREADS_MAX')
+        self.assertEqual((result, {name: environ.get(name) for name in names}),
+                         (READY, {name: edge.env[name] for name in names}))
 
     def test_e_absent(self):  # E-absent: the caller passes no ALLOWED name
         edge = self.edge(omit=ALLOWED)
