@@ -114,7 +114,9 @@ schema plus an examples table in the issue or PR; write a contract file only for
 cross-module boundary (wire protocol, database schema, scene format), under 300
 lines. Edge-case detail belongs in tests.
 A tests stage adds at most 800 lines of tests and fixtures unless the issue names a
-larger number and the reason.
+larger number and the reason. Some tests stages start with a case table and take
+their limit from a measured draft; "Case tables" in `docs/AGENT_WORKFLOW.md` says
+which and how.
 
 ## Boundaries
 

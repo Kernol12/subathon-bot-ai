@@ -69,6 +69,65 @@ a larger number and the reason. Write one test per row of the examples table and
 per named edge case. The test reviewer names every test that could be removed
 without losing a specified behaviour.
 
+**Case tables (owner decision, 2026-12-05, "table rule yes").** These rules apply
+to a tests stage that starts after this rule merged. A stage that started earlier
+continues under its recorded limits and review sequence.
+
+- **When a table is needed.** A tests stage requires a case table if the
+  behavior under test includes a specified format, including a text, file, byte
+  or wire format, specifies which refusal takes precedence when more than one
+  applies, or specifies an outcome or transition that depends on the current
+  state and an event.
+- **Table first.** The author writes the table before the tests, from the
+  contract and never from the implementation. The table lists the
+  contract-relevant values or ranges of each dimension, for example tag value,
+  payload length and trailing bytes, or state and event, and covers every
+  applicable combination. Cases are grouped into one row only where the contract
+  treats them alike, and the row says why. Every row gives its expected result,
+  its place in the contract and the test that covers it. A missing or conflicting
+  requirement is not guessed: it goes the usual way, under "Readings of the
+  specification" and "Escalated to the owner" in [the advisor page](ADVISOR.md)
+  and "Contract corrections" in the checkpoint.
+- **Where the table is.** The first review packet includes the case table. A
+  re-check packet includes the changed rows and any table the sweep rule
+  requires. In tier B these packets stay local until the tests review approves
+  and intended red is observed; the tables are posted with the tests review when
+  the draft PR opens. Where a PR already exists, the tables are posted with the
+  review receipt they belong to. Unreviewed test source stays local as before.
+- **Review of the table.** The test reviewer checks the table against the contract
+  for missing dimensions, missing rows and wrong grouping before reading the
+  tests, and then checks that each row's test asserts the row's result, all under
+  the normal blocker rules. A stage that requires a table and has none is sent
+  back before review. The review order of the sweep rule still applies.
+- **All kinds in the first Codex review.** The brief of the first Codex review of
+  a tests stage asks for every kind of gap in one pass, and for the kind of each
+  finding. That is the verification in tier A, and the independent review in
+  tier B when it is assigned to Codex. The recorded review sequence and the
+  blocker rules are unchanged, and a blocker found later is reported as usual.
+- **Size from a draft.** For a stage that requires a case table, the author
+  drafts the tests and fixtures from the table and counts the lines the stage
+  adds. The coordinator uses that count to set the initial stage limit and
+  records it in the task issue before the first review. The default ceiling
+  stays 800 lines; if the stage needs more, the issue names the larger limit and
+  the reason, as above. The review packet records the draft count and the initial
+  stage limit.
+- **One raise by the advisor.** The advisor may raise the stage limit once per
+  tests stage, only when the round's changes consist of adding tests and every
+  finding it addresses repeats an earlier kind under the sweep rule. A round that
+  rewrites existing tests or addresses any new kind needs the owner's approval
+  for the raise. The new total is at most 130% of the stage limit in force when
+  the first review began, rounded down to whole lines. For a stage without a case
+  table that limit is 800 lines, unless the issue already named a larger number
+  and the reason. The stage limit counts here, whatever smaller cap a fix round
+  has. If the new stage limit exceeds 800 lines, record the new total and the
+  reason in the issue before the round proceeds. Only the
+  owner may raise a limit the owner set, and only the owner approves a raise
+  outside these conditions. The advisor records the stage, the initial and the
+  new limit, the round and the earlier findings on the task issue and in the
+  owner's next digest. The raise applies to that stage only. It approves no fix
+  round: fix-round approvals, smaller round caps, the sweep rule, the blocker
+  rules and every owner stop still apply.
+
 ## Roles
 
 The coordinator selects dependency-ready tasks inside the owner scope, assigns paths,
@@ -125,7 +184,10 @@ The coordinator states the tier in the PR description when the task is claimed.
   row for every place where that kind can occur, including affected paths
   outside the edited lines. Each row names the place, the fix or why the place
   was already correct, and the test or code that shows it. The author fixes all
-  of them in the same round, and the re-check packet links the table. The
+  of them in the same round, and the re-check packet links the table. When a
+  tier B tests stage has no PR yet, the sweep table is included in the local
+  re-check packet instead and posted with the tests review when the draft PR
+  opens. The
   reviewer checks the match with the earlier finding and the table for missing
   rows before anything else. A later finding of that kind in a place the table
   missed is recorded as a sweep miss in the review receipt and is judged under
@@ -160,7 +222,10 @@ plausibly have caught; the owner then keeps, widens or narrows tier A.
 Give the reviewer one packet per stage: task and brief, exact commit, owned paths,
 the contract sections and acceptance criteria that apply, checks actually run and open
 findings. Link the relevant sections instead of sending the whole contract closure.
-For a re-check, send only the changed commit, the findings and their resolutions.
+For a re-check, send the changed commit, the findings and their resolutions, and
+any changed case-table rows. Link the required sweep table when a PR exists. For a
+tier B tests re-check before the PR opens, include the sweep table in the local
+packet.
 
 For each SQLite catalog step, list every existing reader and its version and
 migration marker checks in the first catalog review packet. Include one upgrade

@@ -68,6 +68,9 @@ lists below put them.
 - From round three on, for every round the advisor approves: also check whether
   the task should be split under that rule, and require the sweep rule in
   [the workflow](AGENT_WORKFLOW.md) when a finding repeats an earlier kind.
+- **One raise of a tests stage's line limit**, only under the conditions in
+  "Case tables" in [the workflow](AGENT_WORKFLOW.md), recorded in the owner's
+  next digest.
 - **Order and priority** within the standing limits.
 
 ## Escalated to the owner
@@ -94,6 +97,8 @@ lists below put them.
 13. Every Junie run, as described below.
 14. An authorized step that the Claude track also declines.
 15. A sandbox exception outside an existing owner approval.
+16. Any raise of a tests stage's line limit that "Case tables" in
+    [the workflow](AGENT_WORKFLOW.md) reserves for the owner.
 
 An escalation states the subject in plain words, the options, the advisor's
 recommendation and the consequences. When the subject is technical, it says what

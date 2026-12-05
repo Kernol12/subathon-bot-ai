@@ -121,6 +121,10 @@ were caused by the procedure.
    one test per row of the examples table and per named edge case, reuse shared
    helpers and generate large fixtures in code. The test reviewer also names every
    test that could be removed without losing a specified behaviour.
+   Since 2026-12-05 (owner decision, "table rule yes") "Case tables" in
+   [the workflow](../AGENT_WORKFLOW.md) adds case tables, a limit taken from a
+   measured draft and one conditional raise by the advisor; that item holds the
+   conditions.
 5. **Unchanged:** test-first order, specification-derived expected values,
    independent reviews and the three tiers, no weakening of tests, the library-list
    gate of ADR-0013 in the `core` and `qt` jobs with its ten-task trial, and the
