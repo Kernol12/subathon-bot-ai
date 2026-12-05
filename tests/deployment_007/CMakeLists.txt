@@ -5,10 +5,13 @@ set(SUBATHON_SESSION010_CADDY "" CACHE FILEPATH "Pinned Caddy 2.10.2 binary")
 if(NOT SUBATHON_SESSION010_CADDY)
     message(FATAL_ERROR "SUBATHON_BUILD_DEPLOYMENT_007_TESTS needs SUBATHON_SESSION010_CADDY")
 endif()
-set(sbt_d007_tmp "${CMAKE_CURRENT_BINARY_DIR}/tmp")
+# Work root. CI may set a fresh 0700 dir under the root-owned sticky /tmp when the runner's
+# build-tree ancestors fail the launcher's ancestor rule (#593 case table v3, T593F2-1 (c)).
+set(SUBATHON_D007_TMPDIR "${CMAKE_CURRENT_BINARY_DIR}/tmp" CACHE PATH "deployment-007 work root")
+set(sbt_d007_tmp "${SUBATHON_D007_TMPDIR}")
 file(MAKE_DIRECTORY "${sbt_d007_tmp}")
 foreach(sbt_d007_module IN ITEMS test_edge_forwarding test_edge_refusals test_edge_limits
-        test_edge_logs test_edge_reload test_edge_ready)
+        test_edge_logs test_edge_reload test_edge_ready test_edge_gate test_edge_admission test_edge_profile)
     add_test(NAME "deployment-007.${sbt_d007_module}"
         COMMAND "${Python3_EXECUTABLE}" -m unittest -v ${sbt_d007_module}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
