@@ -6,7 +6,7 @@ import socket
 import ssl
 import unittest
 
-from edge_harness import (ADDRESS, BEARER, TARGET, Z, EdgeCase, complete, cors, echoes, expected,
+from edge_harness import (ADDRESS, BEARER, HOST, TARGET, Z, EdgeCase, complete, cors, echoes, expected,
                           read_response, request)
 
 AUTH = b'Authorization: ' + BEARER
@@ -139,11 +139,20 @@ class Framing(EdgeCase):
         self.assertEqual((success, len(self.edge.observer.dispatches())), (False, 0))
 
     def test_f12_h2_only_alpn(self):  # ST l.250 h1 only, refuse other ALPN; AI l.412
-        try:
-            with self.edge.connect(alpn=('h2',)) as peer:
+        # 593.18 sweep (R593U6-4), as u6: the client accepts any certificate, so only the
+        # edge ends the handshake (a protocol-breaking edge still never completes TLS).
+        # Once do_handshake returns, the outcome is the ALPN the edge chose (None: none).
+        context = self.edge.context(alpn=('h2',))
+        context.check_hostname = False  # must precede CERT_NONE
+        context.verify_mode = ssl.CERT_NONE
+        raw = socket.create_connection((ADDRESS, self.edge.port), timeout=5)
+        with context.wrap_socket(raw, server_hostname=HOST, do_handshake_on_connect=False) as peer:
+            try:
+                peer.do_handshake()
+            except (ssl.SSLError, ConnectionError):  # alert, reset or EOF during the handshake
+                outcome = 'handshake-refused'
+            else:
                 outcome = peer.selected_alpn_protocol()
-        except (ssl.SSLError, ConnectionError):
-            outcome = 'handshake-refused'
         self.assertEqual((outcome, len(self.edge.observer.dispatches())), ('handshake-refused', 0))
 
     def test_f13_plaintext_on_tls_port(self):  # ST l.235 no plaintext forwarding or redirect
