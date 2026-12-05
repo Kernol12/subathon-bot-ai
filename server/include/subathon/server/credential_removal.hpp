@@ -155,6 +155,9 @@ using CredentialRemovalReadbackResult =
 // of the key or the trust are refused at compile time.
 // graph_limits are the limits of the step-3 graph load (default PermissionGraphLimits;
 // raised limits let an over-4096-byte slot value load and reach step 4, correction 06.1).
+// Production uses the default PermissionGraphLimits. The parameter exists only for that
+// limit seam (730.41), following SqlitePermissionGraphUnit's trailing PermissionGraphLimits
+// with its deleted temporary-trust overload (sqlite_permission_graph.hpp:118-121).
 class CredentialRemovalOwner final {
   public:
     CredentialRemovalOwner(CredentialRemovalRandomness &randomness,
