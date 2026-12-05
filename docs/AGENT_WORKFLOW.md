@@ -69,6 +69,46 @@ a larger number and the reason. Write one test per row of the examples table and
 per named edge case. The test reviewer names every test that could be removed
 without losing a specified behaviour.
 
+**Case tables (owner decision, 2026-12-05, "table rule yes").** These rules apply
+to a tests stage that starts after this date; a running stage follows them from its
+next fix round.
+
+- **Table first.** A tests stage needs a case table when it covers a byte or wire
+  format, the order in which checks or refusals apply, or behaviour that depends on
+  a state and an event. The author writes the table before the tests, from the
+  contract and never from the implementation. The table names each dimension, for
+  example tag value, payload length and trailing bytes, or state and event. It has
+  one row for every combination of the dimensions; combinations that the contract
+  treats alike may share one row that says so. Each row gives the expected result,
+  the place in the contract it comes from, and the test that covers it or the
+  reason it needs no test. A combination the contract does not decide is not
+  guessed: it goes to the advisor as a reading.
+- **Where the table is.** The table is part of the review packet and is posted in
+  the PR with the tests review. A later change to it is posted the same way.
+- **Review of the table.** The test reviewer checks the table against the contract
+  for missing dimensions and missing rows before reading the tests, and then
+  checks that each row's test asserts the row's result. A stage that needs a table
+  and has none is sent back before review.
+- **All kinds in the first review.** The first review of a tests stage, and the
+  first Codex verification in tier A, is asked to name in one pass every kind of
+  wrong implementation the tests would not catch, and not only the first one
+  found. Each finding names its kind. A reviewer still reports a blocker it finds
+  later.
+- **Size from a draft.** The author measures the stage's line count on a draft
+  written from the table and records it in the review packet before the first
+  review. If the draft needs more than the 800 lines above, the issue names the
+  larger number and the reason before the review starts. A line cap that the
+  advisor sets for a fix round also comes from a measured draft and not from an
+  estimate.
+- **One raise by the advisor.** The advisor may raise the line limit of a tests
+  stage once, by at most 30% of the limit that applied when the stage's first
+  review began, when the round changes only tests and every finding it addresses
+  repeats a kind already found in the task. The advisor records the raise in the
+  owner's next digest. Every other raise needs the owner: a second raise in the
+  same stage, a larger raise, a round with a finding of a new kind, and a raise of
+  a number the owner set. A raise approves no fix round: the fix-round rule under
+  "Review tiers" still decides who approves the round.
+
 ## Roles
 
 The coordinator selects dependency-ready tasks inside the owner scope, assigns paths,
