@@ -176,7 +176,8 @@ apply to that stage.
     every PR. A reviewed test detects the behaviour only if it passes on the
     unmodified candidate and fails on the changed copy at the assertion for that
     behaviour.
-  - A failure elsewhere, a red baseline or a setup failure settles nothing.
+  - A setup failure or a failure at an unrelated assertion supplies no evidence
+    of detection.
   - If the design rules the behaviour out, the record cites the specific code
     invariant and explains why it holds.
   - An inconclusive check leaves the obligation open.
@@ -192,29 +193,31 @@ apply to that stage.
   independent verification and a fresh closing review; tier B uses one
   independent reviewer, who also re-checks fixes. The source stays local until it
   is approved. Each local review receipt is kept with its exact commit, verdict
-  and findings. Once the approved commit is on the implementation PR, which in
-  tier B is the task's one PR, its receipt is published under the standing rules.
-  Rejected local receipts stay in the review packet, and the coordinator names
-  them on the PR as local review history, with the reviewed commit and the packet
-  digest. If the unmodified candidate is wrong, the record
+  and findings. Once the approved test-only commit is on the implementation PR,
+  which in tier B is the task's one PR, publish each review receipt for that
+  exact commit under the standing rules, one comment per review. Keep receipts
+  for commits outside the PR in the local packet and reference them on the PR by
+  reviewed commit and packet digest. If the unmodified candidate is wrong, the record
   shows the reviewed test failing there for the intended reason before the code
   is fixed. If the candidate is correct, the record shows the reviewed test
   passing there and failing for the intended reason on the deliberately wrong
   copy. Frozen paths stay intact: if a frozen or proof-bound path would have to
   change, its existing owner, baseline-review and proof-binding rules apply
-  first. Obligation tests stay focused, and the test-only receipt names each
-  test that could be removed without losing a specified behaviour.
+  first. Obligation tests stay focused, and each test-only review receipt names
+  each test that could be removed without losing a specified behaviour.
 - **Record and close.** The implementation handoff carries each obligation ID and
   its review receipt from the task issue, and the first implementation review
-  packet includes each disposition or open finding. For each ID the record names
-  the candidate commit, the test and the command, the results on the unmodified
-  and on the deliberately wrong candidate with the assertion concerned, or the
-  code reference and reasoning that show the behaviour is impossible, and links
-  the approved test-only commit where there is one. Each obligation's final
+  packet includes each disposition or open finding. For each ID, record the test, command and
+  assertion. If the candidate already violated the contract, record the
+  defective and fixed commits and the result on each. If the candidate was
+  correct, record its commit and the results on the clean candidate and the
+  deliberate local variant. If a code invariant rules out the violation, record
+  the code reference and reasoning. Link the approved test-only commit where
+  there is one. Each obligation's final
   disposition and evidence are kept in the implementation PR's review record. In
   tier A the coordinator writes the existing implementation proof after the
   final closing approval, against the final reviewed candidate; the test-only
-  review remains a linked receipt. The implementation reviewer checks that
+  review receipts remain linked receipts. The implementation reviewer checks that
   required CI on the final head selects the added tests, or that the existing
   ADR-0014 local-only exception is recorded for a test that cannot run on a
   hosted runner. An entry closes when the
