@@ -247,7 +247,7 @@ class Predicate(unittest.TestCase):
     per leaf with constructed stat values (no file system); U4 is the end-to-end limit."""
 
     def test_pu_rows(self):
-        rule = shipped().ancestor_ok
+        rule = getattr(shipped(), 'ancestor_ok', None)  # T593F3-2: no rule fails at the assertion
         d, own_uid, own_gid = stat.S_IFDIR, os.geteuid(), os.getegid()
         rows = {'PU-root': ((0, 0, d | 0o755, 1000), True), 'PU-euid': ((1000, 1000, d | 0o700, 1000), True),
                 'PU-0755': ((1000, 1000, d | 0o755, 1000), True), 'PU-01777': ((0, 0, d | 0o1777, 1000), True),
@@ -258,11 +258,24 @@ class Predicate(unittest.TestCase):
                 'PU-reg': ((1000, 1000, stat.S_IFREG | 0o755, 1000), False),
                 'PU-gid-egid': ((own_uid, own_gid, d | 0o770, own_uid), False),  # T593F2-7: the real egid
                 'PU-gid-root': ((1000, 0, d | 0o770, 1000), False)}
-        self.assertEqual({name: rule(*args) for name, (args, _) in rows.items()},
+        self.assertEqual({name: rule(*args) if rule else None for name, (args, _) in rows.items()},
                          {name: ok for name, (_, ok) in rows.items()})
 
     def test_ci_a_work_root_precheck_is_live(self):  # T593F2-1 (a): the pre-check uses the shipped rule
         self.assertEqual((hasattr(shipped(), 'ancestor_ok'), chain_refusal()), (True, None))
+
+    def test_ci_a_refused_root_is_reported(self):  # T593F3-1: the pre-check refuses a refused root
+        root = Path(os.path.realpath(tempfile.mkdtemp(prefix='ci-a-')))  # fresh, under the work root
+        self.addCleanup(os.rmdir, root)
+        root.chmod(0o777)  # other write without sticky: refused for any owner (593.23 item 3)
+        harness = Path(__file__).resolve().parent
+        code = f'import sys; sys.path.insert(0, {str(harness)!r}); import edge_harness'
+        done = subprocess.run([sys.executable, '-I', '-B', '-c', code], capture_output=True, timeout=30,
+                              env={'PATH': '/usr/bin:/bin', 'TMPDIR': str(root)})
+        lines = done.stderr.decode().splitlines()
+        self.assertEqual((chain_refusal(root), done.returncode, lines[-1:]), (root, 1, [
+            f'RuntimeError: deployment-007 work root refused by the launcher ancestor rule at {root}; '
+            'configure SUBATHON_D007_TMPDIR (case table v3, T593F2-1 (c))']))
 
 
 class ExecFailures(Launcher):
