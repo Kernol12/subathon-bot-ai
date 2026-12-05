@@ -42,6 +42,9 @@ were caused by the procedure.
      reads it and still rejects compile failures, setup failures and skips as red.
    - *The credited pass* is the required CI job on the reviewed PR head. The PR names
      the head commit and the tested merge commit and links the run.
+   - Since 2026-12-05, implementation-stage obligation checks under "End of a
+     tests stage" in [the workflow](../AGENT_WORKFLOW.md) are local diagnostic
+     runs. They earn no intended-red and no passing CI credit.
 
    A suite that no CI job runs joins a CI job in its implementation PR. Adding a
    suite to its existing CI job, together with its entry in `tools/binary_closures/`,

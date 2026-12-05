@@ -128,6 +128,115 @@ continues under its recorded limits and review sequence.
   round: fix-round approvals, smaller round caps, the sweep rule, the blocker
   rules and every owner stop still apply.
 
+**End of a tests stage (owner decision, 2026-12-05, "stage end rule yes").** This
+rule applies to tests stages that require a case table under "Case tables". The
+owner may authorize applying it to an earlier stage; all conditions below then
+apply to that stage.
+
+- **Coverage.** The coverage requirement of the tests stage is met when the case
+  table is complete against the contract and every row has a test that
+  demonstrates the row's expected result. The stage closes as before: after the
+  tests review of the task's tier approves and intended red is observed on the
+  reviewed baseline. Publication rules and owner stops are unchanged.
+- **What blocks the tests stage.** A finding blocks the tests stage if it
+  identifies a distinction the contract requires that is missing from the table,
+  an incorrect expected result or grouping, or a test whose setup, inputs or
+  assertions fail to demonstrate its row's expected result. The finding cites the
+  requirement and names the distinction or the gap in the test. It is fixed in
+  the tests stage under the fix-round rule. The separate blockers for setup,
+  baseline integrity, weakened assertions and expected values taken from the
+  implementation stay as they are. A missing or conflicting requirement is
+  resolved through the existing contract decision rules.
+- **Obligations.** If the row already demonstrates the required distinction, and
+  the finding names a specific contract violation that the suite could still
+  miss, the reviewer records an obligation instead of a blocker. The coordinator
+  copies it into the task issue under its finding ID, with its kind, any
+  sweep-miss record, the review receipt, the violation it describes and the place
+  in the contract. Recording an obligation changes no file and is not a fix round.
+- **Disputed classification.** A disputed classification is recorded with the
+  contract citation, the affected row or test and the reviewer's reason. A
+  disputed reading of the contract goes under "Readings of the specification" in
+  [the advisor page](ADVISOR.md), and an unresolved question under the existing
+  escalation rules. The dispute is resolved before the stage is approved. A
+  classification decision grants no fix-round approval and does not replace the
+  independent review.
+- **Checked against the real code.** Implementation starts after the tests
+  review and the intended-red record, as before. The implementation author checks
+  each obligation on the actual candidate:
+  - First the author checks whether the unmodified candidate already violates
+    the contract in the way the obligation describes. If it does, the author
+    runs the applicable reviewed test on that candidate: a failure at the
+    assertion for the violation establishes that the test detects it. If no
+    reviewed test detects it, a test is added as described below and its failure
+    at that assertion is recorded before the code is fixed. The record names the
+    defective and the fixed commit and the test result on each.
+  - If the unmodified candidate is correct, the author makes the described
+    behaviour occur in an uncommitted local copy of the candidate in the author's
+    assigned worktree. The deliberate wrong change stays out of every commit and
+    every PR. A reviewed test detects the behaviour only if it passes on the
+    unmodified candidate and fails on the changed copy at the assertion for that
+    behaviour.
+  - A setup failure or a failure at an unrelated assertion supplies no evidence
+    of detection.
+  - If the design rules the behaviour out, the record cites the specific code
+    invariant and explains why it holds.
+  - An inconclusive check leaves the obligation open.
+
+  These runs are local diagnostic runs. They earn no intended-red credit and no
+  passing credit. The checkpoint's limits on assignments, refusals and local test
+  runs apply to them.
+- **A test that has to be added.** If no reviewed test detects the behaviour, the
+  author writes a test for it with its expected result from the contract, never
+  from the implementation, as a test-only commit in new test source. The exact
+  local commit is reviewed under the task's recorded tier and provider rules
+  before the behaviour it covers is changed: tier A uses the initial review, the
+  independent verification and a fresh closing review; tier B uses one
+  independent reviewer, who also re-checks fixes. The source stays local until it
+  is approved. Each local review receipt is kept with its exact commit, verdict
+  and findings. Once the approved test-only commit is on the implementation PR,
+  which in tier B is the task's one PR, publish each review receipt for that
+  exact commit under the standing rules, one comment per review. Keep receipts
+  for commits outside the PR in the local packet and reference them on the PR by
+  reviewed commit and packet digest. If the unmodified candidate is wrong, the record
+  shows the reviewed test failing there for the intended reason before the code
+  is fixed. If the candidate is correct, the record shows the reviewed test
+  passing there and failing for the intended reason on the deliberately wrong
+  copy. Frozen paths stay intact: if a frozen or proof-bound path would have to
+  change, its existing owner, baseline-review and proof-binding rules apply
+  first. Obligation tests stay focused, and each test-only review receipt names
+  each test that could be removed without losing a specified behaviour.
+- **Record and close.** The implementation handoff carries each obligation ID and
+  its review receipt from the task issue, and the first implementation review
+  packet includes each disposition or open finding. For each ID, record the test, command and
+  assertion. If the candidate already violated the contract, record the
+  defective and fixed commits and the result on each. If the candidate was
+  correct, record its commit and the results on the clean candidate and the
+  deliberate local variant. If a code invariant rules out the violation, record
+  the code reference and reasoning. Link the approved test-only commit where
+  there is one. Each obligation's final
+  disposition and evidence are kept in the implementation PR's review record. In
+  tier A the coordinator writes the existing implementation proof after the
+  final closing approval, against the final reviewed candidate; the test-only
+  review receipts remain linked receipts. The implementation reviewer checks that
+  required CI on the final head selects the added tests, or that the existing
+  ADR-0014 local-only exception is recorded for a test that cannot run on a
+  hosted runner. An entry closes when the
+  independent implementation reviewer accepts the evidence; in tier A the closing
+  reviewer confirms it on the final reviewed candidate. Before code approval the
+  frozen baseline and the added tests run on the clean candidate, and a
+  disposition affected by a later change is checked again. An open entry blocks
+  approval and merge. Required CI on the latest head stays the only credited
+  pass. A proposal to drop an obligation or to transfer it to another task
+  changes owner-approved scope and goes to the owner.
+- **Sweep and rounds.** A carried obligation keeps its original finding ID, its
+  kind and any sweep-miss record. The sweep rule and the class audit apply in the
+  stage that makes the fix. When an obligation is addressed in an existing
+  implementation fix round, the test-only review, the code fix and their
+  re-checks belong to that same round, and the approval and small-round rules
+  apply to the full round. A separate test-only commit or review packet does not
+  restart its count. The checkpoint's revision rule applies to a genuinely new
+  review, and its owner stop to new defects found after a fix round.
+
 ## Roles
 
 The coordinator selects dependency-ready tasks inside the owner scope, assigns paths,

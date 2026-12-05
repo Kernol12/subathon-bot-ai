@@ -322,7 +322,8 @@ larger number and the reason. Write one test per row of the examples table and p
 named edge case, reuse shared helpers and generate large fixtures in code
 ([ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md)). For case tables,
 limits taken from a draft and their review, follow "Case tables" in
-[the agent workflow](AGENT_WORKFLOW.md).
+[the agent workflow](AGENT_WORKFLOW.md), and for review findings that become
+obligations of the implementation stage, "End of a tests stage" there.
 
 Prefer small named behavior scenarios, synthetic/redacted fixtures, fake adapters and
 controllable clocks. Keep one primary home for shared mechanics. Avoid duplicate writer
