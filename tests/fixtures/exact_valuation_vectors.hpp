@@ -66,6 +66,7 @@ inline constexpr char erv1_manual_2p32p1_bytes[] = SUBATHON_E4_BODY "\x01\x00\x0
 inline constexpr auto erv1_manual_2p53p1 = bytes(SUBATHON_E4_BODY "\x01\x00\x20\x00\x00\x00\x00\x00\x01"); // V553T-4
 inline constexpr auto erv1_manual_i64min = bytes(SUBATHON_E4_BODY "\x01\x80\x00\x00\x00\x00\x00\x00\x00"); // V553T-4
 inline constexpr auto erv1_manual_i64max = bytes(SUBATHON_E4_BODY "\x01\x7f\xff\xff\xff\xff\xff\xff\xff"); // V553T-4
+inline constexpr auto erv1_manual_b1to8 = bytes(SUBATHON_E4_BODY "\x01\x01\x02\x03\x04\x05\x06\x07\x08"); // V553T-5
 #undef SUBATHON_E4_BODY
 // E4 as EVK1 (SC l.356-358: same common fields and manual alternative), written out
 // by hand again: magic, r 1 U V 2 1, tag 02, U V 2, decision d BEFORE actor a, x.
@@ -81,6 +82,7 @@ inline constexpr char evk1_manual_2p32p1_bytes[] = SUBATHON_E4_KEY "\x01\x00\x00
 inline constexpr auto evk1_manual_2p53p1 = bytes(SUBATHON_E4_KEY "\x01\x00\x20\x00\x00\x00\x00\x00\x01"); // V553T-4
 inline constexpr auto evk1_manual_i64min = bytes(SUBATHON_E4_KEY "\x01\x80\x00\x00\x00\x00\x00\x00\x00"); // V553T-4
 inline constexpr auto evk1_manual_i64max = bytes(SUBATHON_E4_KEY "\x01\x7f\xff\xff\xff\xff\xff\xff\xff"); // V553T-4
+inline constexpr auto evk1_manual_b1to8 = bytes(SUBATHON_E4_KEY "\x01\x01\x02\x03\x04\x05\x06\x07\x08"); // V553T-5
 #undef SUBATHON_E4_KEY
 
 // clang-format on
@@ -102,6 +104,7 @@ static_assert(erv1_manual_2p32p1.size() == 74 && evk1_manual_2p32p1.size() == 74
 static_assert(erv1_manual_2p53p1.size() == 74 && evk1_manual_2p53p1.size() == 74); // V553T-4
 static_assert(erv1_manual_i64min.size() == 74 && evk1_manual_i64min.size() == 74); // V553T-4
 static_assert(erv1_manual_i64max.size() == 74 && evk1_manual_i64max.size() == 74); // V553T-4
+static_assert(erv1_manual_b1to8.size() == 74 && evk1_manual_b1to8.size() == 74);   // V553T-5
 static_assert(evk1_manual.size() == 66 && evk1_manual_utc0.size() == 74);
 static_assert(erv1_format.size() == 36 && evk1_format.size() == 40 && rsv1_format.size() == 39);
 static_assert(rsv1_s.size() == 136 && erv1_e1_head.size() + 136 == 182 && evk1_e1.size() == 47);

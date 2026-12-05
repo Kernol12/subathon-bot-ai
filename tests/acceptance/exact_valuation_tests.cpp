@@ -34,6 +34,7 @@ namespace wire = subathon::test::valuation_snapshot;
 using wire::byte;
 using wire::field;
 using wire::u32;
+constexpr std::int64_t distinct_utc = 0x0102030405060708; // V553T-5: I64 bytes 01 02 .. 08
 
 // ---- Inputs -----------------------------------------------------------------
 EffectiveRateSnapshotInput snapshot_s() { // E1: EUR->USD 1.20, EUR 1/1, USD 6/5.
@@ -201,6 +202,7 @@ TEST(ExactValuation, E4ManualIsSixtySixBytesAndKnownUtcZeroAddsEight) {
           std::pair{std::optional<std::int64_t>{9007199254740993},
                     vec::erv1_manual_2p53p1},                                             // V553T-4
           std::pair{std::optional<std::int64_t>{I64::min()}, vec::erv1_manual_i64min},    // V553T-4
+          std::pair{std::optional<std::int64_t>{distinct_utc}, vec::erv1_manual_b1to8},   // V553T-5
           std::pair{std::optional<std::int64_t>{I64::max()}, vec::erv1_manual_i64max}}) { // V553T-4
         SCOPED_TRACE(literal.size());
         const auto value = make_exact_retained_valuation(manual(at));
@@ -220,6 +222,7 @@ TEST(ExactValuation, E4ManualKeyIsTheSameFieldsUnderEvk1) { // T553A-6
           std::pair{std::optional<std::int64_t>{9007199254740993},
                     vec::evk1_manual_2p53p1},                                             // V553T-4
           std::pair{std::optional<std::int64_t>{I64::min()}, vec::evk1_manual_i64min},    // V553T-4
+          std::pair{std::optional<std::int64_t>{distinct_utc}, vec::evk1_manual_b1to8},   // V553T-5
           std::pair{std::optional<std::int64_t>{I64::max()}, vec::evk1_manual_i64max}}) { // V553T-4
         SCOPED_TRACE(literal.size());
         const auto value = make_exact_retained_valuation(manual(at));
