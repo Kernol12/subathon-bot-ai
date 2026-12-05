@@ -26,7 +26,7 @@ enum class CredentialRemovalAction : std::uint8_t { remove = 0, reset = 1 };
 // 16 process-epoch bytes and an 8-byte big-endian positive counter (sql l.88-92).
 using CredentialRemovalRef = std::array<std::uint8_t, 25>;
 
-// Redacted refusal categories. Each names its contract source; corrections 05 to 10
+// Redacted refusal categories. Each names its contract source; corrections 05 to 11
 // (credential-removal-repin-v26-corrections.md) map the logic contract's unnamed refusals.
 // Check order (corrections 08.2, 09): 1 version gate, then the caller's own command bytes:
 // bounds, then shape, of every scope field and command reference, the action value (0 or 1)
@@ -37,7 +37,8 @@ using CredentialRemovalRef = std::array<std::uint8_t, 25>;
 //   apply: 1 retained row looked up by the command's own (installation, intent): a
 //     decodable field that differs -> conflict; else a field needed for the comparison
 //     that cannot be decoded -> invalid_retained_data; else exact (action, scope,
-//     principal, selection and confirmation all equal) -> verified closure -> receipt;
+//     principal, selection and confirmation all equal) -> closure verified -> receipt,
+//     or a failed closure -> invalid_retained_data (logic l.181);
 //     2 foreign installation; 3 live or suspended intent, different command -> conflict;
 //     4 suspended handle with the exact command -> uncertain; 5 no live handle, or one not
 //     issued to the current session and authentication -> stale; otherwise (live,
@@ -46,7 +47,9 @@ using CredentialRemovalRef = std::array<std::uint8_t, 25>;
 //     installation, 3 suspended intent, different command -> conflict, 4 suspended handle
 //     -> uncertain, otherwise NoReceipt.
 // 7 selection and classification, including the key state (08.3). Nothing before selection
-// reads a credential row.
+// reads a credential row. A suspended handle is never met by a production turn: after an
+// uncertain outcome the owner is discarded with the failed writer (correction 11), and
+// 09.5's uncertain is observable only through the synthetic finish() seam.
 enum class CredentialRemovalRefusal : std::uint8_t {
     not_implemented,     // Test-first stub sentinel only; never a contract result.
     unsupported_version, // Head outside verified_v26 (sql l.117-120).
@@ -187,8 +190,13 @@ using CredentialRemovalReadbackResult =
     std::variant<CredentialRemovalReceipt, CredentialRemovalNoReceipt, CredentialRemovalRefusal>;
 
 // The serialized owner. It holds the process epoch, the counter and the live handle map
-// (sql l.88-104); destroying it is process loss. Every call re-resolves the principal,
-// the grant and freshness inside the given turn. SqliteWorkFailure propagates unchanged.
+// (sql l.88-104); destroying it is process loss. Composition invariant (correction 11;
+// owner HH = A, 730.50; api-host-lifecycle-boundary-v1 l.128-129, l.235, l.263): after an
+// uncertain outcome this owner is discarded with the failed writer; a new owner and writer
+// exist only after a process restart or a validated recovery. The writer alone does not
+// enforce it (sqlite_writer.cpp l.1358-1363); PR3b tests the refusal. Every call
+// re-resolves the principal, the grant and freshness inside the given turn.
+// SqliteWorkFailure propagates unchanged.
 // The trust is borrowed for the owner's lifetime. Each call compares the SHA-256 of its
 // canonical encoding and the stored graph's catalog against the enrolled
 // permission-credentials-v1 entry, as rates do; any mismatch refuses unavailable.
@@ -245,6 +253,8 @@ class CredentialRemovalOwner final {
     [[nodiscard]] CredentialRemovalApplyResult apply(const CredentialRemovalTurn &turn,
                                                      const CredentialRemovalCommand &command);
     // Consumes, keeps or suspends the live handle from the writer completion (sql l.98-100).
+    // A synthetic uncertain completion here is the owner-level test seam for suspended
+    // handles (V730P3A-18); it is neither a writer fail-close test nor a recovery test.
     [[nodiscard]] CredentialRemovalCompletion finish(const CredentialRemovalRef &intent,
                                                      const SqliteWorkResult &completion);
     // Fresh authorized readback of the retained intent; never acts (logic l.99-100, l.127-129).
