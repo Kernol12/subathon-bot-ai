@@ -1825,4 +1825,107 @@ TEST(ExactValuationGates, StagePairsInsideBothWrappers) {
     refuses_evk1(Error::resource_limit, evk1(evk1_s, padded(rsv1, 32769), unknown)); // R1
     refuses_evk1(Error::resource_limit, with_format(evk1(padded(evk1_s, 65537), rsv1), unknown));
 }
+
+// fix-r13-draft/common-vs-identity-r13.md (R553T12-1; SC l.173-177, l.505, l.523, l.526-528,
+// 553.23 Z2-Z4): every common-semantics fault comes before missing_target, the supply scan,
+// T != S and an unexpected supply.
+TEST(ExactValuationGates, CommonSemanticsBeforeEvk1PresenceAndIdentity) {
+    const auto over_bits = power_of_two_8192(0), money257 = "1" + std::string(256, '0');
+    const auto truncated = rsv1.substr(0, rsv1.size() - 1); // the supply scan: malformed
+    const auto rsv1_t = "RSV1" + field("T") + rsv1.substr(9);
+    using Fields = std::array<std::string, 6>; // resolution, money, currency, comparison, N, D
+    const auto cells = [&](Error expected, const Fields &s, const Fields &i) {
+        const auto key = [](const Fields &c, const std::string &basis) {
+            return erv1_doc(c[0], c[1], c[2], c[3], c[4], c[5], basis, "EVK1");
+        };
+        const auto k_s = key(s, byte(1) + field("S"));
+        refuses_evk1(expected, evk1(k_s));                   // not missing_target
+        refuses_evk1(expected, evk1(k_s, truncated));        // before the supply scan
+        refuses_evk1(expected, evk1(k_s, rsv1_t));           // not identity_conflict
+        refuses_evk1(expected, evk1(key(i, byte(0)), rsv1)); // not identity_conflict
+    };
+    const struct {
+        Error expected;
+        std::size_t field;
+        std::string value;
+    } faults[] = {
+        {Error::invalid_reference, 0, ""},     {Error::invalid_money, 1, "x"},
+        {Error::resource_limit, 1, money257},  {Error::invalid_money, 2, ""},
+        {Error::invalid_money, 3, ""},         {Error::invalid_rate, 4, "05"},
+        {Error::resource_limit, 4, over_bits}, {Error::invalid_rate, 5, "05"},
+        {Error::resource_limit, 5, over_bits},
+    };
+    for (const auto &[expected, field, value] : faults) {
+        SCOPED_TRACE(testing::Message() << "field " << field << ' ' << value.substr(0, 4));
+        Fields s{"r", "1.20", "USD", "EUR", "5", "6"}, i{"r", "1", "U", "U", "1", "1"};
+        s[field] = i[field] = value;
+        cells(expected, s, i);
+    }
+    SCOPED_TRACE("gcd1");
+    cells(Error::invalid_rate, {"r", "1.20", "USD", "EUR", "10", "12"},
+          {"r", "1", "U", "U", "2", "2"});
+}
+
+// fix-r13-draft/cr9-r13.md (CR-9, 553.30, application of 553.25; SC l.358, l.378-380,
+// l.526-528): an empty snapshot_ref is outer basis shape, so it comes after missing_target,
+// the supply scan and identity_conflict.
+TEST(ExactValuationGates, EmptySnapshotRefAfterEvk1PresenceAndIdentity) {
+    const auto key = erv1_doc("r", "1.20", "USD", "EUR", "5", "6", byte(1) + field(""), "EVK1");
+    refuses_evk1(Error::missing_target, evk1(key));
+    refuses_evk1(Error::malformed_document, evk1(key, rsv1.substr(0, rsv1.size() - 1)));
+    refuses_evk1(Error::identity_conflict, evk1(key, rsv1)); // supply identity S, key ""
+}
+
+// fix-r13-draft/declaration-order-r13.md (R553T12-2; SC l.173-177, l.504-507, l.523, l.526):
+// the common fields in declaration order, one row per code pair, in the factory and both
+// wrappers. "G" is gcd1, which needs both components. (d): also a decode row before round 13.
+TEST(ExactValuationGates, CommonFieldsInDeclarationOrder) {
+    const auto over = power_of_two_8192(0), m257 = "1" + std::string(256, '0');
+    const struct {
+        Error expected;
+        std::array<std::string_view, 6> c; // resolution, money, currency, comparison, N, D
+    } rows[] = {
+        {Error::invalid_reference, {"", m257, "U", "U", "1", "1"}}, // reference, money bound (d)
+        {Error::invalid_reference, {"", "1", "U", "", "1", "1"}},   // reference, comparison (d)
+        {Error::invalid_reference, {"", "1", "U", "U", over, "1"}}, // reference, N bits (d)
+        {Error::invalid_money, {"r", "x", "U", "U", over, "1"}},    // money, N bits (d)
+        {Error::resource_limit, {"r", m257, "U", "U", "05", "1"}},  // money bound, N grammar (d)
+        {Error::invalid_money, {"r", "1", "", "U", "05", "1"}},     // currency, N grammar (d)
+        {Error::invalid_money, {"r", "1", "U", "", "05", "1"}},     // comparison, N grammar (d)
+        {Error::invalid_reference, {"", "1", "", "U", "1", "1"}},   // reference, currency
+        {Error::invalid_reference, {"", "1", "U", "U", "1", over}}, // reference, D bits
+        {Error::resource_limit, {"r", m257, "", "U", "1", "1"}},    // money bound, currency
+        {Error::resource_limit, {"r", m257, "U", "", "1", "1"}},    // money bound, comparison
+        {Error::invalid_money, {"r", "x", "U", "U", "1", "05"}},    // money, D grammar
+        {Error::invalid_money, {"r", "x", "U", "U", "1", over}},    // money, D bits
+        {Error::resource_limit, {"r", m257, "U", "U", "1", "05"}},  // money bound, D grammar
+        {Error::invalid_money, {"r", "x", "U", "U", "2", "2"}},     // money, G
+        {Error::resource_limit, {"r", m257, "U", "U", "2", "2"}},   // money bound, G
+        {Error::invalid_money, {"r", "1", "", "U", over, "1"}},     // currency, N bits
+        {Error::invalid_money, {"r", "1", "", "U", "1", "05"}},     // currency, D grammar
+        {Error::invalid_money, {"r", "1", "", "U", "1", over}},     // currency, D bits
+        {Error::invalid_money, {"r", "1", "", "U", "2", "2"}},      // currency, G
+        {Error::invalid_money, {"r", "1", "U", "", over, "1"}},     // comparison, N bits
+        {Error::invalid_money, {"r", "1", "U", "", "1", "05"}},     // comparison, D grammar
+        {Error::invalid_money, {"r", "1", "U", "", "1", over}},     // comparison, D bits
+        {Error::invalid_money, {"r", "1", "U", "", "2", "2"}},      // comparison, G
+        {Error::invalid_rate, {"r", "1", "U", "U", "05", over}},    // N grammar, D bits (G9)
+        {Error::resource_limit, {"r", "1", "U", "U", over, "05"}},  // N bits, D grammar (G10)
+        {Error::resource_limit, {"r", "1", "U", "U", over, "2"}},   // N bits, G (E14 in EVK1)
+        {Error::resource_limit, {"r", "1", "U", "U", "2", over}},   // D bits, G (E14 in EVK1)
+    };
+    for (const auto &[expected, c] : rows) {
+        SCOPED_TRACE(testing::Message()
+                     << c[0] << '|' << c[1].substr(0, 4) << '|' << c[2] << '|' << c[3] << '|'
+                     << c[4].substr(0, 4) << '|' << c[5].substr(0, 4));
+        refuses_make(expected, {std::string(c[0]),
+                                {std::string(c[1]), std::string(c[2])},
+                                std::string(c[3]),
+                                std::string(c[4]),
+                                std::string(c[5]),
+                                IdentityValuationBasis{}});
+        refuses_erv1(expected, erv1_doc(c[0], c[1], c[2], c[3], c[4], c[5], byte(0)));
+        refuses_evk1(expected, evk1(erv1_doc(c[0], c[1], c[2], c[3], c[4], c[5], byte(0), "EVK1")));
+    }
+}
 } // namespace
