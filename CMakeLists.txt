@@ -145,6 +145,11 @@ if(BUILD_TESTING AND SUBATHON_BUILD_SESSION_HOST_S4_TESTS)
     find_package(Qt6 6.12 REQUIRED COMPONENTS Core)
 endif()
 add_subdirectory(server EXCLUDE_FROM_ALL)
+# DESKTOP-001A: the desktop client and its Qt Quick shell build only for their own suite.
+if(BUILD_TESTING AND SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Qml Quick QuickTest Test LinguistTools)
+    add_subdirectory(desktop EXCLUDE_FROM_ALL)
+endif()
 add_executable(subathon_scaffold_info scaffold/main.cpp)
 subathon_target_options(subathon_scaffold_info)
 if(BUILD_TESTING)
@@ -213,7 +218,8 @@ if(BUILD_TESTING AND (SUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE
         OR SUBATHON_BUILD_MILESTONE_TIMELINE_TESTS OR SUBATHON_BUILD_CONNECTOR_LIFECYCLE_TESTS
         OR SUBATHON_BUILD_API_031_TESTS OR SUBATHON_BUILD_API_029_TESTS
         OR SUBATHON_BUILD_API_030_TESTS OR SUBATHON_BUILD_API_030_STAGE1
-        OR SUBATHON_BUILD_API_034_TESTS OR SUBATHON_BUILD_API_006_TESTS))
+        OR SUBATHON_BUILD_API_034_TESTS OR SUBATHON_BUILD_API_006_TESTS
+        OR SUBATHON_BUILD_DESKTOP_CLIENT_TESTS))
     add_subdirectory(tests/qt)
 endif()
 add_custom_target(check-project

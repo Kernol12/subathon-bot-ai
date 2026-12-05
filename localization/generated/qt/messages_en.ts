@@ -2,6 +2,21 @@
 <TS version="2.1" language="en" sourcelanguage="en">
   <context>
     <name></name>
+    <message id="appearance.dark">
+      <source>Dark</source>
+      <extracomment>Appearance choice: always use the dark theme.</extracomment>
+      <translation>Dark</translation>
+    </message>
+    <message id="appearance.light">
+      <source>Light</source>
+      <extracomment>Appearance choice: always use the light theme.</extracomment>
+      <translation>Light</translation>
+    </message>
+    <message id="appearance.system">
+      <source>System</source>
+      <extracomment>Appearance choice: follow the operating system&apos;s light or dark setting.</extracomment>
+      <translation>System</translation>
+    </message>
     <message id="common.action.cancel">
       <source>Cancel</source>
       <extracomment>Cancel the current dialog or edit without saving it.</extracomment>
@@ -17,15 +32,35 @@
       <extracomment>Save the user&apos;s current changes.</extracomment>
       <translation>Save</translation>
     </message>
+    <message id="connection.guidance.upgrade">
+      <source>Use a client and server release that support each other.</source>
+      <extracomment>Guidance shown with an incompatible server: the client and server releases do not support each other.</extracomment>
+      <translation>Use a client and server release that support each other.</translation>
+    </message>
     <message id="connection.status.connected">
       <source>Connected</source>
       <extracomment>Status label for an established connection.</extracomment>
       <translation>Connected</translation>
     </message>
+    <message id="connection.status.connecting">
+      <source>Connecting</source>
+      <extracomment>Status label while the first connection to the server is being established.</extracomment>
+      <translation>Connecting</translation>
+    </message>
     <message id="connection.status.disconnected">
       <source>Disconnected</source>
       <extracomment>Status label for a connection that is not established.</extracomment>
       <translation>Disconnected</translation>
+    </message>
+    <message id="connection.status.incompatible">
+      <source>Incompatible server</source>
+      <extracomment>Status label when the server speaks no protocol this client supports.</extracomment>
+      <translation>Incompatible server</translation>
+    </message>
+    <message id="connection.status.reconnecting">
+      <source>Reconnecting</source>
+      <extracomment>Status label while a lost connection is being re-established.</extracomment>
+      <translation>Reconnecting</translation>
     </message>
     <message id="scene.modifier.active.false">
       <source>Modifier inactive</source>

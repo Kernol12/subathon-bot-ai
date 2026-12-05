@@ -44,7 +44,9 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   step afterwards rehashes that candidate4 SDK against its seal to prove the host
   build only read it.
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
-  and libsodium archives by SHA-256, Boost 1.83 headers by package version. Qt 6.12
+  and libsodium archives by SHA-256, Boost 1.83 headers by package version, and the
+  `qt` job's libglvnd packages (libgl-dev, libglx-dev, libopengl-dev, libegl1) by
+  package version 1.7.0-1build1 from the noble Release pocket. Qt 6.12
   is required; Ubuntu's older system Qt is not substituted. SQLite comes with that Qt
   archive's SQL plugin; the writer requires SQLite 3.43.0 or later (STORAGE-025), and
   the `storage-025-large-value` check prints the version CI observes.
