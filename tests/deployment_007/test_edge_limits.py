@@ -120,16 +120,24 @@ class Authority(EdgeCase):
         self.assertEqual((status, [d.get(b'host') for d in dispatches]), (200, [[b'TIMER.EXAMPLE:443']]))
 
     def test_u6_sni_mismatch(self):  # AI l.260; G7 per 592.3 point 4: refused handshake only
+        # 593.16: refused means TLS never completes. Once do_handshake returns, the row
+        # is 'negotiated' whatever send or the first read then does (reset, SSLError,
+        # EOF, timeout or bytes). A TCP connect failure is not a refusal and errors.
         context = self.edge.context()
         context.check_hostname = False  # the CA is still verified; only the server decides
-        try:
-            raw = socket.create_connection((ADDRESS, self.edge.port), timeout=5)
-            with context.wrap_socket(raw, server_hostname='other.example') as peer:
-                peer.sendall(request(AUTH))
-                peer.recv(1)
+        raw = socket.create_connection((ADDRESS, self.edge.port), timeout=5)
+        with context.wrap_socket(raw, server_hostname='other.example', do_handshake_on_connect=False) as peer:
+            try:
+                peer.do_handshake()
+            except (ssl.SSLError, ConnectionError):  # alert, reset or EOF during the handshake
+                outcome = 'handshake-refused'
+            else:
                 outcome = 'negotiated'
-        except (ssl.SSLError, ConnectionError):
-            outcome = 'handshake-refused'
+                try:
+                    peer.sendall(request(AUTH))  # lets a forwarding edge reach the observer
+                    peer.recv(1)
+                except OSError:  # SSLError, ConnectionError and TimeoutError alike
+                    pass
         time.sleep(0.3)
         self.assertEqual((outcome, self.edge.observer.connections), ('handshake-refused', 0))
 
