@@ -273,3 +273,7 @@ census, the budget arithmetic and the scratch probe.
 - Correction 07 (graph-failure table, in-domain wording of 06.1, projection limits; Codex V730P3A-2/-3/-6 under
   [730.42](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429943542)) in
   [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 08 (check order with caller-input validation first, evaluator mapping, key-failure position; C730P3A-1
+  and C730P3A-5 under [730.43](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430418585) and
+  [730.44](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430448417)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).

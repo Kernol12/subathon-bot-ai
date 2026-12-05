@@ -1,8 +1,10 @@
-# Provider credential removal storage — corrections 03 (fixture v26 identity), 04 (authority tag 04) and 05 (refusal categories)
+# Provider credential removal storage — corrections 03 to 08 (fixture v26 identity, authority tag 04, refusal categories, slot-domain classes and session mapping, graph failures, check order)
 
 SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A. This file holds correction 03 to
-the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and correction 05, the refusal
-categories of the [logical contract](credential-removal-logic-v1.md). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
+the v26 re-pin, correction 04 to the [SQL contract](credential-removal-sql-v1.md) and corrections 05 to 08, the refusal
+categories and check order of the [logical contract](credential-removal-logic-v1.md): 05 (refusal categories),
+06 (slot-domain classes and session mapping), 07 (graph failures, in-domain wording, projection limits) and 08 (check
+order, evaluator mapping and key-failure position). The merged packet at `4f7f3485` ([credential-removal-repin-v26.md](credential-removal-repin-v26.md),
 its [fixes file](credential-removal-repin-v26-fixes.md) and [rule-chain-state-v1-corrections.md](rule-chain-state-v1-corrections.md)
 [65]) stays byte-stable; this sibling changes the readings below. Advisor decision
 [730.17 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7306820964), option (a), following
@@ -271,3 +273,118 @@ reading of its closing sentence. The logical contract stays byte-identical.
 
 Unchanged: corrections 05 and 06 as written apart from the 07.2 reading, the logical contract, the DDL, v26 and its
 values, corrections 03 and 04.
+
+## Correction 08 (check order, evaluator mapping, key-failure position)
+
+[#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), advisor decisions
+[730.43](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430418585) and
+[730.44](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430448417) on the closing review of
+`6ebf81dc` (C730P3A-1, C730P3A-5). Pure input validation now runs first. Corrections 05, 06 and 07 keep their text;
+08 supersedes the readings it quotes below. The logical contract stays byte-identical.
+
+- **08.1 — step-5 evaluator mapping.** New text: a failure of the effective-permission evaluator at step (5) maps
+  exactly as the shipped rates precedent `rate_result` does (`server/src/sqlite_rate_overrides.cpp:1289–1300`):
+
+  ```cpp
+      } catch (const core::EffectivePermissionFailure &failure) {
+          using Error = core::EffectivePermissionError;
+          switch (failure.code()) {
+          case Error::input_limit:
+          case Error::result_limit:
+          case Error::allocation_failure:
+              return Refusal::resource_limit;
+          case Error::facts_unavailable:
+              return Refusal::unavailable;
+          default:
+              return Refusal::denied;
+          }
+      } catch (const std::bad_alloc &) {
+  ```
+
+  So `input_limit`, `result_limit`, `allocation_failure` and `std::bad_alloc` → `resource_limit`;
+  `facts_unavailable` → `unavailable`; every other `EffectivePermissionError` → `denied`.
+
+  The rates consumer's other post-load authority checks keep their rates categories (`sqlite_rate_overrides.cpp`):
+
+  | Line | Check | Category |
+  | --- | --- | --- |
+  | 253–256 | session installation, actor and graph installation agree | `denied` |
+  | 257–259 | graph revision positive; USE and GRANT facts complete | `unavailable` |
+  | 265–268 | management bindings equal the reference trust's | `unavailable` |
+  | 279–282 | enrolled revision and trust SHA-256 | `unavailable` |
+  | 285–287 | enrolled operation shape | `unavailable` |
+  | 292–294 | trust encoding or projection failure: `resource_limit` → `resource_limit`, otherwise `unavailable` | as stated |
+  | 296–297 | slot-domain validation of USE and GRANT (here 06.1 and 07.2) | `denied` |
+  | 298–299 | `internal::validate_permission_graph` of USE and GRANT, classified by `rate_result` (l.1289–1300) | as 08.1 |
+  | 304–306 | current account rows belong to the installation, no duplicate | `unavailable` |
+  | 310 | the principal's application access is enabled | `denied` |
+  | 312–314 | each channel's accounts equal the roster | `unavailable` |
+  | 319 | the principal has a USE account row | `denied` |
+  | 335–337 | the evaluator permits, with a witness row | `denied` |
+  | 339–343 | the witness is a grant from a role or individual source | `denied` |
+
+- **08.2 — caller input at step 1.** Old (05, "Check order"):
+
+  > The owner checks (1) the version gate (SQL contract "Writer closure", first sentence),
+  > (2) principal, session and its own freshness rule, (3) the permission graph and its enrolled trust, (4) the
+  > credential slot domains of both channels, (5) the action's grant. Authority has passed only after (5). Then
+  > (6) receipt lookup, scope installation, command reference shape and the live handle, and (7) selection and
+  > classification.
+
+  Old (05.8):
+
+  > `invalid_input` covers a
+  > bad or foreign scope and a malformed command reference (05.5).
+
+  New order:
+
+  1. the version gate, then every check that reads only the caller's own command bytes: first the bounds of every
+     scope field (#270's input bounds), then the shape of every scope field and of every command reference
+     (domain byte 01 intent, 02 selection, 03 confirmation; counter in 1 to 2^63−1; SQL contract l.88–92,
+     l.130–131). Over a bound → `resource_limit`; empty, or malformed within its bounds → `invalid_input`
+     (`server-credential-storage-v1.md` l.159–170: bounds before shape, "Empty ref or value, or an unknown provider
+     or subject tag" → `invalid_input`, "A ref … exceeds its input bound" → `resource_limit`);
+  2. principal, session and the owner's freshness rule (06.2);
+  3. the permission graph and its enrolled trust (06.1, 07.1, 07.3);
+  4. the credential slot domains of both channels (06.1, 07.2);
+  5. the action's grant (08.1). Authority has passed only after (5);
+  6. the state checks: exact receipt replay first, then the scope installation against the local singleton
+     (foreign → `invalid_input`; it needs state, SQL contract l.125–129), then no live handle → `stale` (05.4),
+     then a live intent whose binding differs → `conflict` (05.3);
+  7. selection and classification, including the key state (08.3).
+
+  Steps (1)–(5) read no credential, intent or audit row, and step (1) reads no session or storage state at all; it
+  discloses only facts about the caller's own input. "Denial precedes selection" (logic l.33) holds: selection is
+  step (7). The evaluator at step (5) never sees an out-of-bound or malformed scope, so 05.8's `invalid_input` stays
+  true for shape. Example (C730P3A-1): a 4097-byte `connector_ref`, with a fresh session and an Any-allow grant,
+  refuses `resource_limit` at step (1); an empty one refuses `invalid_input` at step (1).
+
+  **05.5 narrowed.** Old (05.5, new reading):
+
+  > an exact receipt replay is matched before all of the following (logic l.131–134).
+
+  New reading: an exact receipt replay is matched before every state check (step 6). The command-reference shape
+  check runs earlier, at step (1). No replay is lost: a retained intent, selection or confirmation ref always
+  satisfies the DDL CHECKs (SQL contract l.52–54, l.59–61, l.62–65: domain byte and counter 1 to 2^63−1), so a
+  reference the step-1 shape check refuses can never match a retained receipt.
+
+- **08.3 — key-failure position.** New text: a failed key provision or load (the borrowed
+  `CredentialProvisionResult` holds a `CredentialError`) is reported after authority, at selection, step (7),
+  never before step (5). Logic l.33: "Denial precedes selection and discloses no presence, record health or key
+  facts"; logic l.68–69: "A key provisioning or loading failure prevents repository selection". Category:
+  `unavailable`, the one the header already names ("Key, crypto or issuance (logic l.68-69; sql l.92)",
+  `credential_removal.hpp`). A denied grant with an errored key therefore refuses `denied`, and stale
+  authentication with an errored key refuses `renewal_required`.
+
+- **08.4 — citation only (05.4).** Old (05.4, new reading):
+
+  > (logic l.44–47 and the l.177 example)
+
+  New:
+
+  > (logic l.45–47 and the l.177 example)
+
+  The handle-validity sentence starts at logic l.45 ("stays valid only within its issuing session …"); 730.44.
+
+The file title and opening paragraph now list corrections 03 to 08 (prose only). Unchanged: the text of corrections
+03 to 07, the logical contract, the DDL, v26 and its values.
