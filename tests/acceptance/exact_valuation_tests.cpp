@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <source_location>
 #include <stdexcept>
@@ -25,6 +26,7 @@ using namespace subathon::core;
 using Error = ExactValuationError;
 using Input = ExactRetainedValuationInput;
 using Int = boost::multiprecision::cpp_int;
+using I64 = std::numeric_limits<std::int64_t>; // V553T-4
 using subathon::server::RetainedExactValuationDocument;
 namespace rule_simulator = subathon::server::rule_simulator;
 namespace vec = subathon::test::exact_valuation;
@@ -194,8 +196,12 @@ TEST(ExactValuation, E4ManualIsSixtySixBytesAndKnownUtcZeroAddsEight) {
     for (const auto &[at, literal] :
          {std::pair{std::optional<std::int64_t>{}, vec::erv1_manual},
           std::pair{std::optional<std::int64_t>{0}, vec::erv1_manual_utc0},
-          std::pair{std::optional<std::int64_t>{-258}, vec::erv1_manual_m258},            // V553T-2
-          std::pair{std::optional<std::int64_t>{4294967297}, vec::erv1_manual_2p32p1}}) { // V553T-3
+          std::pair{std::optional<std::int64_t>{-258}, vec::erv1_manual_m258},         // V553T-2
+          std::pair{std::optional<std::int64_t>{4294967297}, vec::erv1_manual_2p32p1}, // V553T-3
+          std::pair{std::optional<std::int64_t>{9007199254740993},
+                    vec::erv1_manual_2p53p1},                                             // V553T-4
+          std::pair{std::optional<std::int64_t>{I64::min()}, vec::erv1_manual_i64min},    // V553T-4
+          std::pair{std::optional<std::int64_t>{I64::max()}, vec::erv1_manual_i64max}}) { // V553T-4
         SCOPED_TRACE(literal.size());
         const auto value = make_exact_retained_valuation(manual(at));
         EXPECT_EQ(encode_exact_retained_valuation(value).document, literal);
@@ -209,8 +215,12 @@ TEST(ExactValuation, E4ManualKeyIsTheSameFieldsUnderEvk1) { // T553A-6
     for (const auto &[at, literal] :
          {std::pair{std::optional<std::int64_t>{}, vec::evk1_manual},
           std::pair{std::optional<std::int64_t>{0}, vec::evk1_manual_utc0},
-          std::pair{std::optional<std::int64_t>{-258}, vec::evk1_manual_m258},            // V553T-2
-          std::pair{std::optional<std::int64_t>{4294967297}, vec::evk1_manual_2p32p1}}) { // V553T-3
+          std::pair{std::optional<std::int64_t>{-258}, vec::evk1_manual_m258},         // V553T-2
+          std::pair{std::optional<std::int64_t>{4294967297}, vec::evk1_manual_2p32p1}, // V553T-3
+          std::pair{std::optional<std::int64_t>{9007199254740993},
+                    vec::evk1_manual_2p53p1},                                             // V553T-4
+          std::pair{std::optional<std::int64_t>{I64::min()}, vec::evk1_manual_i64min},    // V553T-4
+          std::pair{std::optional<std::int64_t>{I64::max()}, vec::evk1_manual_i64max}}) { // V553T-4
         SCOPED_TRACE(literal.size());
         const auto value = make_exact_retained_valuation(manual(at));
         const auto retained = subathon::server::encode_retained_exact_valuation(value);
