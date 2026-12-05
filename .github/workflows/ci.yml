@@ -471,6 +471,7 @@ jobs:
           -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001_STAGE1=ON
           -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
+          -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
@@ -842,6 +843,8 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-account-sessions$' --no-tests=error --verbose
       - name: Run reviewed permission-graph acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-permission-graph$' --no-tests=error --verbose
+      - name: Run reviewed permission-credentials catalog acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-permission-credentials$' --no-tests=error
       - name: Run reviewed reference-authority acceptance
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^sqlite-reference-authority$'

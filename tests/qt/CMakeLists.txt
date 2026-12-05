@@ -349,7 +349,7 @@ if(SUBATHON_BUILD_SQLITE_PERMISSION_GRAPH_TESTS)
         subathon_add_qt_suite(server_sqlite_permission_credentials_acceptance
             NAME sqlite-permission-credentials SOURCES sqlite_permission_credentials_tests.cpp
             LIBRARIES subathon_sqlite_permission_graph
-            LABELS "sqlite-permission-credentials;acceptance;qt;server;intentional-red")
+            LABELS "sqlite-permission-credentials;acceptance;qt;server")
     endif()
 endif()
 
