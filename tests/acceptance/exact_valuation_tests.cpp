@@ -925,4 +925,96 @@ TEST(ExactValuation, E20LegacyAdapterInterpretsOnlyPositiveDecimalsAndMutatesNot
     const Int power = boost::multiprecision::pow(Int{10}, 255);
     EXPECT_EQ(interpret_legacy_effective_rate(legacy), Exact{power});
 }
+
+// ---- r8 (553.13): O(I64) and basis-tag framing, fix-r8/grammar-tables.md ----------
+// Manual value through both codecs, encode and decode asserted separately as in E4.
+void manual_codecs(const Input &in, const std::string &full, const std::string &key) {
+    const auto &entered = std::get<ManualValuationBasis>(in.basis);
+    const auto value = make_exact_retained_valuation(in);
+    EXPECT_EQ(encode_exact_retained_valuation(value).document, full);
+    const auto decoded = decode_exact_retained_valuation(erv1(full));
+    EXPECT_TRUE(decoded == value);
+    EXPECT_EQ(std::get<ManualValuationBasis>(decoded.data().basis).reason, entered.reason);
+    EXPECT_EQ(std::get<ManualValuationBasis>(decoded.data().basis).recorded_at_utc_ms,
+              entered.recorded_at_utc_ms);
+    const auto retained = subathon::server::encode_retained_exact_valuation(value);
+    EXPECT_EQ(retained.value.format_ref, vec::evk1_format);
+    EXPECT_EQ(retained.value.document, key);
+    EXPECT_FALSE(retained.snapshot);
+    const auto hydrated = subathon::server::decode_retained_exact_valuation(evk1(key));
+    EXPECT_TRUE(hydrated == value);
+    const auto &basis = std::get<ManualValuationBasis>(hydrated.data().basis);
+    EXPECT_EQ(basis.decision_ref, "d");
+    EXPECT_EQ(basis.actor_ref, "a");
+    EXPECT_EQ(basis.reason, entered.reason);
+    EXPECT_EQ(basis.recorded_at_utc_ms, entered.recorded_at_utc_ms);
+}
+
+// Accept cells 01+8 (Tables 1-2). Pk sets bit p iff bit k of p is 0; ~Pk is its
+// complement. Each of the 64 bit positions gets its own 12-row signature and every
+// two positions differ both ways (V553T-6). Then 2^31, 127 and 128 (V553T-7).
+// Values and big-endian I64 bytes (SC l.303-304) are hand-derived in fix-r8/README.md.
+struct PresentRow {
+    std::int64_t at;
+    std::string_view payload;
+};
+constexpr PresentRow present_rows[] = {
+    {6148914691236517205, vec::bytes("\x55\x55\x55\x55\x55\x55\x55\x55")},  // P0
+    {-6148914691236517206, vec::bytes("\xaa\xaa\xaa\xaa\xaa\xaa\xaa\xaa")}, // ~P0
+    {3689348814741910323, vec::bytes("\x33\x33\x33\x33\x33\x33\x33\x33")},  // P1
+    {-3689348814741910324, vec::bytes("\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc")}, // ~P1
+    {1085102592571150095, vec::bytes("\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f")},  // P2
+    {-1085102592571150096, vec::bytes("\xf0\xf0\xf0\xf0\xf0\xf0\xf0\xf0")}, // ~P2
+    {71777214294589695, vec::bytes("\x00\xff\x00\xff\x00\xff\x00\xff")},    // P3
+    {-71777214294589696, vec::bytes("\xff\x00\xff\x00\xff\x00\xff\x00")},   // ~P3
+    {281470681808895, vec::bytes("\x00\x00\xff\xff\x00\x00\xff\xff")},      // P4
+    {-281470681808896, vec::bytes("\xff\xff\x00\x00\xff\xff\x00\x00")},     // ~P4
+    {4294967295, vec::bytes("\x00\x00\x00\x00\xff\xff\xff\xff")},           // P5
+    {-4294967296, vec::bytes("\xff\xff\xff\xff\x00\x00\x00\x00")},          // ~P5
+    {2147483648, vec::bytes("\x00\x00\x00\x00\x80\x00\x00\x00")},           // 2^31
+    {127, vec::bytes("\x00\x00\x00\x00\x00\x00\x00\x7f")},                  // 127
+    {128, vec::bytes("\x00\x00\x00\x00\x00\x00\x00\x80")}};                 // 128
+
+TEST(ExactValuationFraming, PresentI64BitSignaturesAndWidthsInBothFormats) {
+    for (const auto &row : present_rows) {
+        SCOPED_TRACE(row.at);
+        const auto tail = "\x01" + std::string(row.payload);
+        manual_codecs(manual(row.at), std::string(vec::erv1_manual_head) + tail,
+                      std::string(vec::evk1_manual_head) + tail);
+    }
+}
+
+// V553T-8: reason "xy" moves the present field one byte (presence 66, payload 67-74).
+TEST(ExactValuationFraming, LongReasonMovesThePresentFieldInBothFormats) {
+    const auto tail = std::string(vec::bytes("\x01\x01\x02\x03\x04\x05\x06\x07\x08"));
+    manual_codecs(edit(manual(distinct_utc), [](Input &v) { manual_of(v).reason = "xy"; }),
+                  std::string(vec::erv1_manual_xy_head) + tail,
+                  std::string(vec::evk1_manual_xy_head) + tail);
+}
+
+// Refuse cells of Tables 1-2 at both read positions (V553T-8 to -11).
+TEST(ExactValuationFraming, ManualPresenceRefusalsAtBothReadPositions) {
+    const std::pair<std::string_view, std::string_view> heads[] = {
+        {vec::erv1_manual_head, vec::evk1_manual_head},
+        {vec::erv1_manual_xy_head, vec::evk1_manual_xy_head}};
+    for (const auto &[full, key] : heads) {
+        for (const auto suffix : vec::presence_refusals) {
+            SCOPED_TRACE(testing::Message()
+                         << full.size() << " + " << testing::PrintToString(std::string(suffix)));
+            refuses_erv1(Error::malformed_document, std::string(full) + std::string(suffix));
+            refuses_evk1(Error::malformed_document, evk1(std::string(key) + std::string(suffix)));
+        }
+    }
+}
+
+// Refuse cells of Tables 3-4 on the identity fields.
+TEST(ExactValuationFraming, BasisTagRefusalsInBothFormats) {
+    for (const auto suffix : vec::basis_refusals) {
+        SCOPED_TRACE(testing::PrintToString(std::string(suffix)));
+        refuses_erv1(Error::malformed_document,
+                     std::string(vec::erv1_identity_head) + std::string(suffix));
+        refuses_evk1(Error::malformed_document,
+                     evk1(std::string(vec::evk1_identity_head) + std::string(suffix)));
+    }
+}
 } // namespace

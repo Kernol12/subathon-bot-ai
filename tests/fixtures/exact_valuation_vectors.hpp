@@ -67,6 +67,8 @@ inline constexpr auto erv1_manual_2p53p1 = bytes(SUBATHON_E4_BODY "\x01\x00\x20\
 inline constexpr auto erv1_manual_i64min = bytes(SUBATHON_E4_BODY "\x01\x80\x00\x00\x00\x00\x00\x00\x00"); // V553T-4
 inline constexpr auto erv1_manual_i64max = bytes(SUBATHON_E4_BODY "\x01\x7f\xff\xff\xff\xff\xff\xff\xff"); // V553T-4
 inline constexpr auto erv1_manual_b1to8 = bytes(SUBATHON_E4_BODY "\x01\x01\x02\x03\x04\x05\x06\x07\x08"); // V553T-5
+// r8 (553.13): the 65 bytes before O(I64); presence byte at offset 65 (fix-r8 grammar Table 1).
+inline constexpr auto erv1_manual_head = bytes(SUBATHON_E4_BODY); // r8
 #undef SUBATHON_E4_BODY
 // E4 as EVK1 (SC l.356-358: same common fields and manual alternative), written out
 // by hand again: magic, r 1 U V 2 1, tag 02, U V 2, decision d BEFORE actor a, x.
@@ -83,7 +85,126 @@ inline constexpr auto evk1_manual_2p53p1 = bytes(SUBATHON_E4_KEY "\x01\x00\x20\x
 inline constexpr auto evk1_manual_i64min = bytes(SUBATHON_E4_KEY "\x01\x80\x00\x00\x00\x00\x00\x00\x00"); // V553T-4
 inline constexpr auto evk1_manual_i64max = bytes(SUBATHON_E4_KEY "\x01\x7f\xff\xff\xff\xff\xff\xff\xff"); // V553T-4
 inline constexpr auto evk1_manual_b1to8 = bytes(SUBATHON_E4_KEY "\x01\x01\x02\x03\x04\x05\x06\x07\x08"); // V553T-5
+inline constexpr auto evk1_manual_head = bytes(SUBATHON_E4_KEY); // r8: grammar Table 2
 #undef SUBATHON_E4_KEY
+// r8 (553.13, V553T-8): E4 with reason "xy" (B = 00 00 00 02 78 79), written out by hand;
+// the presence byte moves to offset 66 and the I64 payload to 67-74.
+inline constexpr auto erv1_manual_xy_head = bytes(
+    "\x45\x52\x56\x31" "\x00\x00\x00\x01\x72" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x55"
+    "\x00\x00\x00\x01\x56" "\x00\x00\x00\x01\x32" "\x00\x00\x00\x01\x31" "\x02"
+    "\x00\x00\x00\x01\x55" "\x00\x00\x00\x01\x56" "\x00\x00\x00\x01\x32"
+    "\x00\x00\x00\x01\x64" "\x00\x00\x00\x01\x61" "\x00\x00\x00\x02\x78\x79");
+inline constexpr auto evk1_manual_xy_head = bytes(
+    "\x45\x56\x4b\x31" "\x00\x00\x00\x01\x72" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x55"
+    "\x00\x00\x00\x01\x56" "\x00\x00\x00\x01\x32" "\x00\x00\x00\x01\x31" "\x02"
+    "\x00\x00\x00\x01\x55" "\x00\x00\x00\x01\x56" "\x00\x00\x00\x01\x32"
+    "\x00\x00\x00\x01\x64" "\x00\x00\x00\x01\x61" "\x00\x00\x00\x02\x78\x79");
+// r8: E3 identity fields r 1 U U 1 1 before the basis tag (offset 34; grammar Tables 3-4).
+inline constexpr auto erv1_identity_head = bytes(
+    "\x45\x52\x56\x31" "\x00\x00\x00\x01\x72" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x55"
+    "\x00\x00\x00\x01\x55" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x31");
+inline constexpr auto evk1_identity_head = bytes(
+    "\x45\x56\x4b\x31" "\x00\x00\x00\x01\x72" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x55"
+    "\x00\x00\x00\x01\x55" "\x00\x00\x00\x01\x31" "\x00\x00\x00\x01\x31");
+// r8 grammar Tables 1-2, every refuse cell: the bytes after B(reason), payload fill
+// 01 02 .. 09. Each is malformed_document (SC l.305-307, l.384-386, l.513-519).
+inline constexpr std::string_view presence_refusals[] = {
+    bytes(""),                                         // missing presence byte (V553T-9)
+    bytes("\x00\x01"),                                 // 00 + 1..9: trailing (V553T-11)
+    bytes("\x00\x01\x02"),
+    bytes("\x00\x01\x02\x03"),
+    bytes("\x00\x01\x02\x03\x04"),
+    bytes("\x00\x01\x02\x03\x04\x05"),
+    bytes("\x00\x01\x02\x03\x04\x05\x06"),
+    bytes("\x00\x01\x02\x03\x04\x05\x06\x07"),
+    bytes("\x00\x01\x02\x03\x04\x05\x06\x07\x08"),
+    bytes("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09"),
+    bytes("\x01"),                                     // 01 + 0..7: short I64 (V553T-9, -7)
+    bytes("\x01\x01"),
+    bytes("\x01\x01\x02"),
+    bytes("\x01\x01\x02\x03"),
+    bytes("\x01\x01\x02\x03\x04"),
+    bytes("\x01\x01\x02\x03\x04\x05"),
+    bytes("\x01\x01\x02\x03\x04\x05\x06"),
+    bytes("\x01\x01\x02\x03\x04\x05\x06\x07"),
+    bytes("\x01\x01\x02\x03\x04\x05\x06\x07\x08\x09"), // 01 + 9: trailing (V553T-11)
+    bytes("\x02"),                                     // 02 + 0..9: undefined tag (V553T-10)
+    bytes("\x02\x01"),
+    bytes("\x02\x01\x02"),
+    bytes("\x02\x01\x02\x03"),
+    bytes("\x02\x01\x02\x03\x04"),
+    bytes("\x02\x01\x02\x03\x04\x05"),
+    bytes("\x02\x01\x02\x03\x04\x05\x06"),
+    bytes("\x02\x01\x02\x03\x04\x05\x06\x07"),
+    bytes("\x02\x01\x02\x03\x04\x05\x06\x07\x08"),
+    bytes("\x02\x01\x02\x03\x04\x05\x06\x07\x08\x09"),
+    bytes("\xff"),                                     // ff + 0..9: undefined tag (V553T-10)
+    bytes("\xff\x01"),
+    bytes("\xff\x01\x02"),
+    bytes("\xff\x01\x02\x03"),
+    bytes("\xff\x01\x02\x03\x04"),
+    bytes("\xff\x01\x02\x03\x04\x05"),
+    bytes("\xff\x01\x02\x03\x04\x05\x06"),
+    bytes("\xff\x01\x02\x03\x04\x05\x06\x07"),
+    bytes("\xff\x01\x02\x03\x04\x05\x06\x07\x08"),
+    bytes("\xff\x01\x02\x03\x04\x05\x06\x07\x08\x09")};
+// r8 grammar Tables 3-4, every refuse cell: the bytes after B(effective_denominator),
+// fill 00 00 00 09 01 02 03 04 05 (a declared 9-byte body never fits). All malformed.
+inline constexpr std::string_view basis_refusals[] = {
+    bytes(""),                                         // missing basis tag
+    bytes("\x00\x00"),                                 // 00 + 1..9: trailing
+    bytes("\x00\x00\x00"),
+    bytes("\x00\x00\x00\x00"),
+    bytes("\x00\x00\x00\x00\x09"),
+    bytes("\x00\x00\x00\x00\x09\x01"),
+    bytes("\x00\x00\x00\x00\x09\x01\x02"),
+    bytes("\x00\x00\x00\x00\x09\x01\x02\x03"),
+    bytes("\x00\x00\x00\x00\x09\x01\x02\x03\x04"),
+    bytes("\x00\x00\x00\x00\x09\x01\x02\x03\x04\x05"),
+    bytes("\x01"),                                     // 01 + 0..9: short length or body
+    bytes("\x01\x00"),
+    bytes("\x01\x00\x00"),
+    bytes("\x01\x00\x00\x00"),
+    bytes("\x01\x00\x00\x00\x09"),
+    bytes("\x01\x00\x00\x00\x09\x01"),
+    bytes("\x01\x00\x00\x00\x09\x01\x02"),
+    bytes("\x01\x00\x00\x00\x09\x01\x02\x03"),
+    bytes("\x01\x00\x00\x00\x09\x01\x02\x03\x04"),
+    bytes("\x01\x00\x00\x00\x09\x01\x02\x03\x04\x05"),
+    bytes("\x02"),                                     // 02 + 0..9: short entered_from
+    bytes("\x02\x00"),
+    bytes("\x02\x00\x00"),
+    bytes("\x02\x00\x00\x00"),
+    bytes("\x02\x00\x00\x00\x09"),
+    bytes("\x02\x00\x00\x00\x09\x01"),
+    bytes("\x02\x00\x00\x00\x09\x01\x02"),
+    bytes("\x02\x00\x00\x00\x09\x01\x02\x03"),
+    bytes("\x02\x00\x00\x00\x09\x01\x02\x03\x04"),
+    bytes("\x02\x00\x00\x00\x09\x01\x02\x03\x04\x05"),
+    bytes("\x03"),                                     // 03 + 0..9: unknown basis
+    bytes("\x03\x00"),
+    bytes("\x03\x00\x00"),
+    bytes("\x03\x00\x00\x00"),
+    bytes("\x03\x00\x00\x00\x09"),
+    bytes("\x03\x00\x00\x00\x09\x01"),
+    bytes("\x03\x00\x00\x00\x09\x01\x02"),
+    bytes("\x03\x00\x00\x00\x09\x01\x02\x03"),
+    bytes("\x03\x00\x00\x00\x09\x01\x02\x03\x04"),
+    bytes("\x03\x00\x00\x00\x09\x01\x02\x03\x04\x05"),
+    bytes("\xff"),                                     // ff + 0..9: unknown basis
+    bytes("\xff\x00"),
+    bytes("\xff\x00\x00"),
+    bytes("\xff\x00\x00\x00"),
+    bytes("\xff\x00\x00\x00\x09"),
+    bytes("\xff\x00\x00\x00\x09\x01"),
+    bytes("\xff\x00\x00\x00\x09\x01\x02"),
+    bytes("\xff\x00\x00\x00\x09\x01\x02\x03"),
+    bytes("\xff\x00\x00\x00\x09\x01\x02\x03\x04"),
+    bytes("\xff\x00\x00\x00\x09\x01\x02\x03\x04\x05")};
+static_assert(std::size(presence_refusals) == 39 && std::size(basis_refusals) == 50); // r8
+static_assert(erv1_manual_head.size() == 65 && evk1_manual_head.size() == 65);         // r8
+static_assert(erv1_manual_xy_head.size() == 66 && evk1_manual_xy_head.size() == 66);   // r8
+static_assert(erv1_identity_head.size() == 34 && evk1_identity_head.size() == 34);     // r8
 
 // clang-format on
 inline constexpr auto rsv1_s = bytes(rsv1_s_bytes);
