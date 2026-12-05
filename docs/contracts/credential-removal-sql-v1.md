@@ -267,3 +267,6 @@ census, the budget arithmetic and the scratch probe.
 - Correction 05 (refusal categories of the logical contract; 730.37 item 4, 1083.3 and
   [730.38](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429267689)) in
   [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 06 (slot-domain classes and session mapping; R730H-2 and R730H-4 under
+  [730.39](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429622638)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).

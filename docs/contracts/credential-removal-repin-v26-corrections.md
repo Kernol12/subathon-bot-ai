@@ -188,3 +188,46 @@ unknown time → renewal_required (logic l.31–32; resolver unchanged, #1082).
   whose canonical command differs (05.3). No other category changes.
 
 Unchanged: the logical contract, the DDL, v26 and its values, corrections 03 and 04.
+
+## Correction 06 (slot-domain classes and session mapping)
+
+[#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), advisor decision
+[730.39](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429622638) on the narrow header review of
+`417d5e3e` (findings R730H-2 and R730H-4). Correction 05 stays as written; 06 narrows 05.7 and adds the session
+mapping. The logical contract stays byte-identical.
+
+- **06.1 — slot-domain classes (narrows 05.7).** Old (05.7, new reading):
+
+  > the category is `denied`, as rates refuses the same class (`sqlite_rate_overrides.cpp:201`,
+  > `:205`, `:210`). The check is step (4): after session, freshness and trust, before grant evaluation and
+  > selection. The answer is the same whether a grant elsewhere would allow or deny.
+
+  Narrowed reading: a value the graph load or its codec refuses keeps the loader's category at step (3).
+  Only a value that loads and is out of domain reaches step (4) and refuses `denied`.
+
+  | Input class | Step | Category |
+  | --- | --- | --- |
+  | A `provider` or `connector` value over the owner's load `reference_bytes` (4096 under default `PermissionGraphLimits`, `sqlite_permission_graph.hpp:48`), refused by the codec (`permission_graph_codec.hpp:128–130`) | (3) | `resource_limit`, as rates maps it (`sqlite_rate_overrides.cpp:292–294`) |
+  | Unstorable or invalid stored data, e.g. a 0-byte `provider` or `connector` (refused at write, `sqlite_permission_graph.cpp:149–153`; injected rows load as invalid data, `:221–223`) | (3) | `unavailable` |
+  | A value that loads but is out of domain: `provider` `00`, `08`, or two bytes up to the load limit; a `connector` over 4096 bytes when the owner loads under raised limits | (4) | `denied` |
+  | `provider` one byte `01`–`07`, `connector` 1–4096 bytes, or Any | — | in domain; grant evaluation follows |
+
+  Connector length at the edges: 1 and 4096 bytes are in domain under both default and raised limits. 0 bytes
+  refuses `unavailable` under both. 4097 bytes refuses `resource_limit` under default limits and `denied` at
+  step (4) under raised limits. Every class refuses before authority, in either channel and for either effect,
+  and none depends on credential presence, record health or key facts.
+
+- **06.2 — session mapping (step 2).** New text, in the shipped session order (`session-resolution-v1.md`
+  l.209–236) and then the owner's own freshness rule:
+
+  1. session `resource_limit` → `resource_limit`;
+  2. session `unavailable` or `invalid_stored_data` → `unavailable`;
+  3. revoked, epoch mismatch or no current session (the remaining session failures) → `denied`;
+  4. expired (now ≥ expires, checked before freshness as in step 6, l.232–235) → `denied`;
+  5. then the owner's freshness rule (730.37 item 1; 730.38 Q2: age outside [0, 300000) ms, unknown time or a
+     future authentication) → `renewal_required`.
+
+  Items 1–3 copy rates (`sqlite_rate_overrides.cpp:239–246`).
+
+Unchanged: correction 05 apart from the 05.7 narrowing above, the logical contract, the DDL, v26 and its values,
+corrections 03 and 04.
