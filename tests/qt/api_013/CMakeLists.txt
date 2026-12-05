@@ -194,6 +194,20 @@ foreach(api_013_order IN ITEMS wxy xyw ywx)
         endforeach()
     endforeach()
 endforeach()
+# C26 rows (600.36), as C26_floor_event_runs_data names them: runs of 2-4 events.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_reader IN ITEMS qt io w)
+        foreach(api_013_run IN ITEMS wobtain_wobtain take_take xreturn_yreturn take_xreturn
+                wobtain_take_xreturn take_take_take qtobtain_ioobtain_take_work_end
+                xobtain_xreturn_take_wobtain wobtain_wobtain_wobtain_wobtain copy_copy
+                stray_stray stray_stray_stray stray_take_stray)
+            foreach(api_013_kind IN ITEMS drop kept)
+                list(APPEND api_013_resources_cases
+                     "C26_floor_event_runs:${api_013_reader}_${api_013_run}_${api_013_kind}_${api_013_order}")
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
 foreach(api_013_case IN LISTS api_013_resources_cases)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES

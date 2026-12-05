@@ -5,6 +5,7 @@
 #include "fixture.hpp"
 
 #include <condition_variable>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <mutex>
@@ -129,6 +130,13 @@ struct FloorRig {
                 "Q ends with elapsed_unavailable");
     }
 };
+// C26 (600.36): event names (C24's, plus yreturn) and the runs of 2-4 events between a floor
+// and its next read: repeated and mixed borrow events (0-7), stray reads (8) and copies (9).
+const char *const floor_event_names[] = {"wobtain", "xobtain", "qtobtain", "ioobtain", "take",
+                                         "xreturn", "yreturn", "work_end", "stray",    "copy"};
+const std::vector<int> floor_event_runs[] = {
+    {0, 0},       {4, 4},       {5, 6}, {4, 5}, {0, 4, 5}, {4, 4, 4}, {2, 3, 4, 7},
+    {1, 5, 4, 0}, {0, 0, 0, 0}, {9, 9}, {8, 8}, {8, 8, 8}, {8, 4, 8}};
 } // namespace
 
 class Api013ResourcesTests final : public QObject {
@@ -1822,6 +1830,94 @@ class Api013ResourcesTests final : public QObject {
                           "Another reader reads (no order across readers)");
             g.at(49);
             g.refused_ends_q(first, "F reads below its own floor after several other reads");
+        });
+    }
+    // K3/K4 of the round-10 count check (600.36; C:427-428; 600.26, 600.27 F7; C:437-438):
+    // several events between F's floor and its next read. FloorRig readers and orders. F (Qt,
+    // IO or W) reads 1000 ms+100; at +200 a run of 2-4 events happens, mixed or repeated; F
+    // reads again through the same facade: +99 (drop) is refused and Q ends; +150 (kept) is
+    // allowed, Q live. Events as in C24, plus yreturn (Y returns its borrow); stray reads are
+    // refused and sample nothing. Tags: <F>_<run>_<drop|kept>_<order>, the run's events
+    // joined by "_".
+    void C26_floor_event_runs_data() {
+        QTest::addColumn<int>("reader");
+        QTest::addColumn<int>("run");
+        QTest::addColumn<bool>("drop");
+        QTest::addColumn<int>("order");
+        const char *readers[] = {"qt", "io", "w"};
+        const char *orders[] = {"wxy", "xyw", "ywx"};
+        for (int o = 0; o < 3; ++o)
+            for (int a = 0; a < 3; ++a)
+                for (int run = 0; run < int(std::size(floor_event_runs)); ++run)
+                    for (const bool d : {true, false}) {
+                        std::string tag = readers[a];
+                        for (const int e : floor_event_runs[run])
+                            tag += std::string("_") + floor_event_names[e];
+                        tag += std::string(d ? "_drop_" : "_kept_") + orders[o];
+                        QTest::newRow(tag.c_str()) << a << run << d << o;
+                    }
+    }
+    void C26_floor_event_runs() {
+        QFETCH(int, reader);
+        QFETCH(int, run);
+        QFETCH(bool, drop);
+        QFETCH(int, order);
+        scenario([reader, run, drop, order] {
+            FloorRig g(order);
+            g.at(100);
+            g.allowed(reader, 100, "F reads its floor");
+            g.at(200);
+            std::deque<std::optional<auth::AuthElapsed>> facades;
+            std::deque<auth::AuthJob> extra;
+            for (const int e : floor_event_runs[run]) {
+                auto &h = facades.emplace_back();
+                switch (e) {
+                case 0:
+                    g.lanes[0].run([&] { obtain(*g.b[0], h); });
+                    break;
+                case 1:
+                    g.lanes[1].run([&] { obtain(*g.b[1], h); });
+                    break;
+                case 2:
+                    obtain(*g.b[1], h);
+                    break;
+                case 3:
+                    g.r.transport->on_io([&] { obtain(*g.b[1], h); });
+                    break;
+                case 4:
+                    extra.push_back(ok(g.q.job(), "A further borrow"));
+                    break;
+                case 5:
+                    g.lanes[1].run([&] { g.b[1].reset(); });
+                    break;
+                case 6:
+                    g.lanes[2].run([&] { g.b[2].reset(); });
+                    break;
+                case 7:
+                    g.q.end_password_work();
+                    break;
+                case 8: {
+                    const auto sampled = g.r.elapsed->reads.load();
+                    std::optional<auth::AuthResult<std::uint64_t>> stray;
+                    std::thread([&] { stray = g.f[0]->read(); }).join();
+                    refused(*stray, AuthFailure::elapsed_unavailable,
+                            "A stray thread is no reader");
+                    require(g.r.elapsed->reads.load() == sampled, "The stray read sampled nothing");
+                    break;
+                }
+                default:
+                    h = *g.f[0];
+                }
+                require(e > 3 || h.has_value(), "The event's facade is obtained");
+            }
+            require(q_live(g.q), "The events revoke nothing");
+            if (!drop) {
+                g.at(150);
+                g.allowed(reader, 150, "F reads above its floor after the events");
+                return require(q_live(g.q), "Nothing revoked; Q stays live");
+            }
+            g.at(99);
+            g.refused_ends_q(reader, "F's floor holds across several events");
         });
     }
     // HC23 reachable part (C:399-403, C:613; 600.13 Q5): Q is cancelled while its stage
