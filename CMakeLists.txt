@@ -36,7 +36,7 @@ option(SUBATHON_BUILD_SESSION_POLICY_S2_TESTS "Build the opt-in SESSION-010 S2 p
 option(SUBATHON_BUILD_SESSION_INGRESS_S3_TESTS "Build the opt-in SESSION-010 S3 ingress binding intentional-red tests (requires account-capture suite)" OFF)
 option(SUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS "Build the opt-in DEPLOYMENT-007 I23 Via intentional-red tests (requires account-capture suite)" OFF)
 option(SUBATHON_BUILD_SESSION_HOST_S4_TESTS "Build the opt-in SESSION-010 S4 host composition tests (requires account-capture suite)" OFF)
-option(SUBATHON_BUILD_DEPLOYMENT_007_TESTS "Register the DEPLOYMENTTEST-007 bundled Caddy edge tests (intentional red; needs SUBATHON_SESSION010_CADDY)" OFF)
+option(SUBATHON_BUILD_DEPLOYMENT_007_TESTS "Register the DEPLOYMENTTEST-007 bundled Caddy edge tests (needs SUBATHON_SESSION010_CADDY)" OFF)
 option(SUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE "Build the ACCT-007 Qt acceptance suite explicitly" OFF)
 option(SUBATHON_BUILD_MODIFIER_005_STAGE1 "Build the reviewed MODIFIER-005 acceptance suite" OFF)
 option(SUBATHON_BUILD_MODIFIER_CLOCK_BASELINE "Build the modifier-clock acceptance suite explicitly" OFF)
