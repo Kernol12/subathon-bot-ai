@@ -794,11 +794,12 @@ TEST(DowntimeRecoveryKeyed, I27SelectedKeyKeepsSecondFoldRun) {
                    {window(90 * 60'000, 92 * 60'000)});
 }
 
-// C1133-3, l.126-127: S (configured first) starts at 2,000, A (second) at 1,000: A first.
+// C1133-3, l.126-127: S (configured first) starts at 2,000, U (second) at 1,000: U first.
+// R1133I9-1: "U" sorts after "S" by bytes, so start alone decides.
 TEST(DowntimeRecoveryKeyed, I28SelectedRowsSortedAcrossSchedules) {
     Fixture f;
-    f.add("A", 1'000, 500);
-    expect_closure(f.input(), {}, {row("A", key(1'000), 1'000, 1'500), s_row},
+    f.add("U", 1'000, 500);
+    expect_closure(f.input(), {}, {row("U", key(1'000), 1'000, 1'500), s_row},
                    {window(1'000, 1'500), window(2'000, 6'000)});
 }
 
@@ -811,6 +812,27 @@ TEST(DowntimeRecoveryKeyed, I29NominalStartBeforeRunTieBreak) {
     expect_closure(f.input(),
                    {row("R", key(-30'000, ScheduleFoldRun::Second), -1'000, 1'000),
                     row("R", key(-1'000), -1'000, 500)},
+                   {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
+}
+
+// R1133I9-2, l.126-127: A (configured second) also starts at 2,000, for 1,000 ms. Equal
+// start, so ref bytes decide: A before S. Merged (2,000, 3,000) and (2,000, 6,000) overlap.
+TEST(DowntimeRecoveryKeyed, I31SelectedRefTieBreakAtEqualStart) {
+    Fixture f;
+    f.add("A", 2'000, 1'000);
+    expect_closure(f.input(), {}, {row("A", key(2'000), 2'000, 3'000), s_row},
+                   {window(2'000, 6'000)});
+}
+
+// R1133I9-3, l.126-128: equal start, ref and nominal (-1,000); First before Second. Given
+// Second first. 3 keys with T's delivered key. Merged (-1,000, 500) and (-1,000, 1,000).
+TEST(DowntimeRecoveryKeyed, I32RetainedFirstBeforeSecondAtEqualNominal) {
+    auto f = with_t({{"R", key(-1'000, ScheduleFoldRun::Second), window(-1'000, 1'000), nullopt},
+                     {"R", key(-1'000), window(-1'000, 500), nullopt}},
+                    3);
+    expect_closure(f.input(),
+                   {row("R", key(-1'000), -1'000, 500),
+                    row("R", key(-1'000, ScheduleFoldRun::Second), -1'000, 1'000)},
                    {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
 }
 } // namespace

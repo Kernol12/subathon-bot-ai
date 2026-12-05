@@ -198,6 +198,8 @@ std::vector<Case> record_faults() {
              rows(c).selected.assign(4'100, wide);
          },
          Want::InputLimit},
+        // R1133I9-4 (1133.41 (2)): an empty stored record_ref is InvalidInput.
+        {"empty record_ref", [](Ctx &c) { c.record.ref.record_ref.clear(); }, Want::InvalidInput},
         {"record ref version 0", [](Ctx &c) { c.record.ref.version = 0; }, Want::UnknownVersion},
         {"record ref version 2", [](Ctx &c) { c.record.ref.version = 2; }, Want::UnknownVersion},
         {"preview version 2", [](Ctx &c) { c.record.preview.version = 2; }, Want::UnknownVersion},
@@ -348,6 +350,8 @@ std::vector<Case> snapshot_faults() {
             // R1133T2b-14 (1133.14): caller RecordRef versions, before access (l.177-179, l.203).
             {"snapshot record version 2", [](Ctx &c) { c.snapshot.record.version = 2; },
              Want::UnknownVersion},
+            {"empty snapshot record ref", [](Ctx &c) { c.snapshot.record.record_ref.clear(); },
+             Want::InvalidInput}, // R1133I9-4 (1133.40)
             {"snapshot without RecoveryReview", [](Ctx &c) { c.snapshot.review.pause = {}; },
              Want::NoReviewPending}};
 }
@@ -422,6 +426,11 @@ std::vector<Case> resolve_faults() {
              [](Ctx &c) { c.command.expected_record.record_ref = "other"; }, Want::StaleReview},
             {"authorization record other", [](Ctx &c) { c.auth().record.record_ref = "other"; },
              Want::StaleReview},
+            // R1133I9-4 (1133.40): each empty record ref only where it is, never echoed.
+            {"empty command record ref, command only",
+             [](Ctx &c) { c.command.expected_record.record_ref.clear(); }, Want::InvalidInput},
+            {"empty authorization record ref", [](Ctx &c) { c.auth().record.record_ref.clear(); },
+             Want::InvalidInput},
             {"stale revision",
              [](Ctx &c) {
                  c.command.command.expected_revision = "rev-old";
@@ -641,7 +650,8 @@ TEST(DowntimeRecoveryKeyedRecords, V04NoStoredRecordRefusalWithoutAuthority) {
         [](Ctx &c) {
             c.record.preview.keyed =
                 RecoveryKeyedClosure{{}, std::vector<RecoveryKeyedRow>(16'385, s_row), {}};
-        }};
+        },
+        [](Ctx &c) { c.record.ref.record_ref.clear(); }}; // R1133I9-4, 1133.41 (2)
     for (const auto choice : {Choice::Freeze, Choice::CountElapsed})
         for (const auto refusal :
              {RecoveryReviewAccessRefusal::Denied, RecoveryReviewAccessRefusal::Unknown})
@@ -2147,9 +2157,9 @@ TEST(DowntimeRecoveryKeyedRecords, I25RetainedKeysAloneMeetDeliveryCeiling) {
 // reference per entry that takes it (header l.88-92, l.197-301); each row empties that one
 // input of a baseline shown valid on every entry, then makes one call.
 TEST(DowntimeRecoveryKeyedRecords, I30EmptyKeyedReferencesAreInvalidInput) {
-    enum Entry { Preview, Replay, Wait, Resolve };
+    enum Call { Preview, Replay, Wait, Resolve }; // not the file-scope Entry (R1133I9-7)
     const char *const entry_names[] = {"preview", "replay", "wait", "resolve"};
-    const std::vector<std::tuple<const char *, std::vector<Entry>, std::function<void(Ctx &)>>>
+    const std::vector<std::tuple<const char *, std::vector<Call>, std::function<void(Ctx &)>>>
         rows{{"delivery_basis_ref", {Preview, Replay, Wait, Resolve},
               [](Ctx &c) { c.input.delivery.delivery_basis_ref.clear(); }},
              {"epoch_ref", {Preview, Replay, Wait, Resolve},
@@ -2180,6 +2190,39 @@ TEST(DowntimeRecoveryKeyedRecords, I30EmptyKeyedReferencesAreInvalidInput) {
                 refuses_wait(c, Want::InvalidInput);
             else
                 refuses_resolve(c, Want::InvalidInput);
+        }
+}
+
+// 1133.41 (2): in the stored record, an empty record_ref is InvalidInput after stored
+// InputLimit and before stored UnknownVersion and the binding checks. Each row pairs it with
+// one other condition, in every entry that has it; alone, each condition refuses with its
+// own value (record_faults, snapshot_faults, resolve_faults). Denied access: V04.
+TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
+    const std::vector<Entry> stored{Entry::Replay, Entry::Wait, Entry::Resolve};
+    const std::vector<
+        std::tuple<const char *, std::vector<Entry>, std::function<void(Ctx &)>, Want>>
+        pairs{{"16,385 selected rows", stored,
+               [](Ctx &c) { rows(c).selected.resize(16'385, rows(c).selected.at(0)); },
+               Want::InputLimit},
+              {"record ref version 2", stored, [](Ctx &c) { c.record.ref.version = 2; },
+               Want::InvalidInput},
+              {"preview version 2", stored, [](Ctx &c) { c.record.preview.version = 2; },
+               Want::InvalidInput},
+              {"snapshot record other",
+               {Entry::Wait, Entry::Resolve},
+               [](Ctx &c) { c.snapshot.record.record_ref = "other"; },
+               Want::InvalidInput},
+              {"command record other",
+               {Entry::Resolve},
+               [](Ctx &c) { c.command.expected_record.record_ref = "other"; },
+               Want::InvalidInput}};
+    for (const auto &[name, entries, other, want] : pairs)
+        for (const auto entry : entries) {
+            SCOPED_TRACE(testing::Message() << name << ", entry " << static_cast<int>(entry));
+            auto c = context(Policy::Review);
+            c.record.ref.record_ref.clear();
+            other(c);
+            refuses_on(entry, c, want);
         }
 }
 } // namespace

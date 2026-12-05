@@ -101,7 +101,12 @@ TEST(DowntimeRecoveryKeyedOrder, CallerInputRefusalsPrecedeRefusedAccess) {
         {"empty command operation",
          {[](Ctx &c) { c.command.command.operation_ref.clear(); }, Want::InvalidInput}},
         {"command record version 2 (V1133T2b-8)",
-         {[](Ctx &c) { c.command.expected_record.version = 2; }, Want::UnknownVersion}}};
+         {[](Ctx &c) { c.command.expected_record.version = 2; }, Want::UnknownVersion}},
+        // R1133I9-4 (1133.40): empty caller record refs are InvalidInput before access.
+        {"empty snapshot record ref",
+         {[](Ctx &c) { c.snapshot.record.record_ref.clear(); }, Want::InvalidInput}},
+        {"empty command record ref",
+         {[](Ctx &c) { c.command.expected_record.record_ref.clear(); }, Want::InvalidInput}}};
     cases.insert(cases.end(), refs.begin(), refs.end());
     for (const auto choice : {Choice::Freeze, Choice::CountElapsed})
         for (const auto refusal :
