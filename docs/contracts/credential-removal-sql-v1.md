@@ -277,3 +277,8 @@ census, the budget arithmetic and the scratch probe.
   and C730P3A-5 under [730.43](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430418585) and
   [730.44](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430448417)) in
   [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 09 (step 6 per operation, step-1 action and confirmation-presence checks, unresolved and broken
+  intents, rates citation range; R730H3R-1 to R730H3R-4 under
+  [730.45](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430699774) and the step matrix under
+  [730.46](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430766310)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).

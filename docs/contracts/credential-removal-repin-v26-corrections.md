@@ -388,3 +388,123 @@ values, corrections 03 and 04.
 
 The file title and opening paragraph now list corrections 03 to 08 (prose only). Unchanged: the text of corrections
 03 to 07, the logical contract, the DDL, v26 and its values.
+
+## Correction 09 (step 6 per operation, step-1 action checks, unresolved and broken intents)
+
+[#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), advisor decisions
+[730.45](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430699774) on the fix-round-3 re-check of
+`10c56966` (findings R730H3R-1 to R730H3R-4) and
+[730.46](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430766310) on the author's step-matrix
+questions. The text of corrections 05 to 08 stays as written; 09 supersedes 08.2 item (6) and 08.1's citation range
+by quotation. The logical contract stays byte-identical.
+
+- **09.1 — step 6 for apply.** Old (08.2, item 6):
+
+  > 6. the state checks: exact receipt replay first, then the scope installation against the local singleton
+  >    (foreign → `invalid_input`; it needs state, SQL contract l.125–129), then no live handle → `stale` (05.4),
+  >    then a live intent whose binding differs → `conflict` (05.3);
+
+  Old (730.44, the order it gave for step 6):
+
+  > Step 6 keeps 05.5's order among state checks: exact receipt replay first, then no live handle → stale, then
+  > binding mismatch → conflict.
+
+  That order is not 05.5's: 05.5 lists `conflict` before `stale`. New step 6 for apply, in this order:
+
+  1. Exact receipt replay: the same principal, intent, kind and selection binding returns the retained outcome
+     (logic l.131–134; SQL contract l.101).
+  2. Scope installation against the local singleton; foreign → `invalid_input` (SQL contract l.125–129). A foreign
+     scope is not "the same installation", so it cannot collide.
+  3. Intent collision → `conflict`: a retained (committed) or live intent with the same installation and intent ID
+     whose canonical command differs in any of action, scope, principal, selection or confirmation (logic
+     l.134–135, example l.180; SQL contract l.122–123; 05.3; 05.8). A wrong confirmation is this case (05.3) and
+     has no separate later slot.
+  4. Otherwise → `stale` (05.4): no live handle for this intent, or a live handle that the current session and
+     authentication did not issue, with the command otherwise equal to it. A session or authentication difference
+     alone is not a canonical-command difference.
+
+  Examples:
+  - Intent I is committed as a remove. An authorized apply of I as a reset, or with another selection or
+    confirmation, refuses `conflict`.
+  - Another principal presents I, retained or live: `conflict` (logic l.135).
+  - Principal P presents P's own live I from a new session with the exact command: `stale`.
+  - I is unknown and has no row: `stale`.
+
+- **09.2 — step-1 additions (08.2 item 1, after the reference shape).**
+  - Prepare, apply and readback: an `action` value other than 0 (remove) or 1 (reset) → `invalid_input` (SQL
+    contract l.57, `action IN (0,1)`; `server-credential-storage-v1.md` l.169, "an unknown … tag" →
+    `invalid_input`).
+  - Apply and readback: the action and the confirmation's presence must agree, remove without one and reset with
+    one; a mismatch → `invalid_input` (SQL contract l.66–67).
+  - Both read only the caller's own bytes. Matching a confirmation against the bound selection needs held state
+    and stays at step 6 under 09.1 item 3.
+
+- **09.3 — step 6 per operation.**
+  - Prepare: the installation check only (05.2).
+  - Apply: 09.1.
+  - Readback reads retained rows only; the live map is never consulted (logic l.99–100; SQL contract l.101). Order:
+    exact receipt → that receipt; foreign installation → `invalid_input`; a retained intent with the same
+    installation and intent ID whose canonical command differs → `conflict` (logic l.134–135); otherwise →
+    `NoReceipt` (05.2, 05.6; `CredentialRemovalNoReceipt`). Readback never returns `stale`.
+
+- **09.4 — citation range (supersedes 08.1's citation).** The `rate_result` block ends at l.1302, the
+  `std::bad_alloc` return. Old (08.1, text):
+
+  > (`server/src/sqlite_rate_overrides.cpp:1289–1300`)
+
+  New:
+
+  > (`server/src/sqlite_rate_overrides.cpp:1289–1302`)
+
+  Old (08.1, table row 298–299):
+
+  > classified by `rate_result` (l.1289–1300)
+
+  New:
+
+  > classified by `rate_result` (l.1289–1302)
+
+  The same fix applies to the header comment (`credential_removal.hpp`, "sqlite_rate_overrides.cpp:1289-1300" →
+  "1289-1302"). Only the citation changes; the mapping of 08.1 is unchanged.
+
+- **09.5 — unresolved writer outcome (730.46 Q1).** Old (09.1, item 4):
+
+  > 4. Otherwise → `stale` (05.4): no live handle for this intent, or a live handle that the current session and
+  >    authentication did not issue, with the command otherwise equal to it.
+
+  Old (09.3, readback order):
+
+  > exact receipt → that receipt; foreign installation → `invalid_input`; a retained intent with the same
+  > installation and intent ID whose canonical command differs → `conflict` (logic l.134–135); otherwise →
+  > `NoReceipt`
+
+  "Unresolved" means the intent's live handle is suspended after an uncertain completion
+  (`CredentialRemovalCompletion::uncertain`) and stays suspended until the writer resolves it (SQL contract
+  l.98–99). How resolution works belongs to the implementation. New:
+  - Apply: 1 exact receipt replay → 2 foreign installation → `invalid_input` → 3 `conflict` (09.1 item 3, which
+    covers a suspended intent as a live one) → 4 the intent's handle is suspended and the command is exact →
+    `uncertain` → 5 otherwise → `stale` (09.1's item 4 text). Apply never admits fresh work on a suspended handle
+    (logic l.174, "no automatic destructive retry"). The canonical command includes the principal, so only the
+    issuing principal learns of the uncertainty, whichever session it uses.
+  - Readback: exact receipt → foreign installation → `invalid_input` → a retained or suspended intent with the same
+    installation and intent ID whose canonical command differs → `conflict` → the exact command's handle is
+    suspended → `uncertain` → otherwise `NoReceipt`. Readback reads the suspended state of the intent and nothing
+    else from the live map; this amends 09.3's "the live map is never consulted". It never returns `stale`.
+  - `conflict` precedes `uncertain` in both: a differing command or principal does not learn that another
+    command's outcome is pending (logic l.135–136; SQL contract l.138).
+  - An exact, closure-verified retained receipt is returned before resolution, at item 1. Logic l.174 ties "once
+    the writer resolves the work" only to proving that no receipt exists; a found, verified retained row is the
+    resolved outcome.
+
+- **09.6 — broken closure and undecodable retained rows (730.46 Q2).**
+  - Exact command whose retained intent lacks compatible audit closure → `invalid_retained_data` at item 1, no
+    replay or repair (logic l.126, l.141–142, example l.181; SQL contract l.136–138, case l.164).
+  - Differing command against such an intent → `conflict` at item 3. The closure check guards returning a retained
+    result (SQL contract l.136–138), which a differing command never reaches; answering `invalid_retained_data`
+    would disclose another receipt's health (logic l.135–136; SQL contract l.138).
+  - A retained row for (installation, intent) that cannot be decoded far enough to compare the canonical command →
+    `invalid_retained_data` at item 1 (SQL contract l.131: "Unknown retained tag or inconsistent relation fails
+    closed"). Neither exact nor different can be established, so no comparison takes place.
+  - Each refuses with zero writes and no repair.
+
+Unchanged: the text of corrections 03 to 08, the logical contract, the DDL, v26 and its values.
