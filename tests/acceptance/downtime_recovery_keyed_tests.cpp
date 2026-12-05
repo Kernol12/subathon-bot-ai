@@ -846,4 +846,22 @@ TEST(DowntimeRecoveryKeyed, I34RetainedRefBeforeNominalAtEqualStart) {
                    {row("A", key(-1'000), -1'000, 500), row("B", key(-30'000), -1'000, 1'000)},
                    {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
 }
+
+// R1133I9-15 (PJ), l.126-127: the zone jumps from -12 h to +12 h at t0 + 12 h, skipping local
+// 2026-01-01. T daily 10:00, ShiftForward: nominal Jan 1 10:00 takes the pre-transition offset
+// (22:00Z) and nominal Jan 2 10:00 (+12 h) is also 22:00Z. Same start and ref: nominal decides.
+TEST(DowntimeRecoveryKeyed, I38SelectedNominalTieThroughShiftForwardGap) {
+    static const std::vector<ScheduleZoneTransition> jump{{t0 - 5 * day, -43'200},
+                                                          {t0 + 43'200'000, 43'200}};
+    Fixture f;
+    f.schedules.clear();
+    f.delivered.clear();
+    f.add("T", 36'000'000, 1'000);
+    f.zone.transitions = jump;
+    f.restart = 80'000'000;
+    expect_closure(f.input(), {},
+                   {row("T", key(36'000'000), 79'200'000, 79'201'000),
+                    row("T", key(day + 36'000'000), 79'200'000, 79'201'000)},
+                   {window(79'200'000, 79'201'000)});
+}
 } // namespace

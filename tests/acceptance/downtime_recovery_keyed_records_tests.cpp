@@ -2235,4 +2235,45 @@ TEST(DowntimeRecoveryKeyedRecords, I35StoredInputLimitBeforeReviewAlreadyPending
     refuses_replay(c, Want::InputLimit);
     refuses_wait(c, Want::InputLimit);
 }
+
+// R1133I9-13 (PL): each empty caller reference against the combined caller budget over by one
+// byte (header l.35-41), which only the last caller charge exceeds: InputLimit (l.177-178).
+// Contexts of I2 (wait), I6 (granted) and I7 (refused); a padding reference takes the freed bytes.
+TEST(DowntimeRecoveryKeyedRecords, I36EmptyCallerRefsAgainstCombinedBudget) {
+    for (const int call : {0, 1, 2}) // wait, resolve granted, resolve refused
+        for (std::size_t r = 0; r < (call == 0 ? 3U : call == 1 ? 5U : 4U); ++r) {
+            SCOPED_TRACE(testing::Message() << "call " << call << ", reference " << r);
+            auto c = call == 0   ? budget_context(70)
+                     : call == 1 ? resolve_budget_context(4'095, "record7")
+                                 : resolve_budget_context(4'087, std::string(40, 'r'));
+            if (call == 2)
+                c.access = RecoveryReviewAccessRefusal::Denied;
+            std::string *refs[] = {&c.input.delivery.delivery_basis_ref, &c.input.delivery.epoch_ref,
+                                   &c.snapshot.record.record_ref, &c.command.expected_record.record_ref,
+                                   call == 1 ? &c.auth().record.record_ref : nullptr};
+            (r == 0 ? *refs[1] : *refs[0]).append(refs[r]->size(), 'p');
+            refs[r]->clear();
+            if (call == 0)
+                refuses_wait(c, Want::InputLimit);
+            else
+                refuses_resolve(c, Want::InputLimit);
+        }
+}
+
+// R1133I9-14 (PH1, PH2a, PH2b; 1133.42): every stored-block member, not only InputLimit (I35),
+// comes before ReviewAlreadyPending in replay and wait.
+TEST(DowntimeRecoveryKeyedRecords, I37StoredBlockBeforeReviewAlreadyPending) {
+    const std::vector<std::pair<std::function<void(Ctx &)>, Want>> members{
+        {[](Ctx &c) { c.record.ref.record_ref.clear(); }, Want::InvalidInput},
+        {[](Ctx &c) { c.record.ref.version = 2; }, Want::UnknownVersion},
+        {[](Ctx &c) { c.record.preview.version = 2; }, Want::UnknownVersion}};
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        SCOPED_TRACE(i);
+        auto c = context(Policy::CountElapsed);
+        members[i].first(c);
+        c.input.original.pause.reasons = {PauseReason::RecoveryReview};
+        refuses_replay(c, members[i].second);
+        refuses_wait(c, members[i].second);
+    }
+}
 } // namespace

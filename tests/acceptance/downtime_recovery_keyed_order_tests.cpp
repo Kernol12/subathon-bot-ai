@@ -81,6 +81,11 @@ void in_every_call(const Fault &fault, Want want, bool replay = true, bool wait 
     }
 }
 
+// Both faults, in this order.
+Fault both(Fault a, Fault b) {
+    return [a, b](Ctx &c) { a(c), b(c); };
+}
+
 // R1133T2b-15 and V1133T2b-8: every caller-input bound and validation check comes before
 // the access refusal (header l.177-178), so Denied and Unknown callers get the caller-input
 // refusal. Stored-record checks stay behind access (l.289-290) and are not asserted here.
@@ -170,18 +175,33 @@ TEST(DowntimeRecoveryKeyedOrder, EmptyCallerRefsBetweenInputLimitAndVersion) {
     };
     const Fault lineage = [](Ctx &c) { c.input.original.basis.timer_lineage = long_ref; };
     const Fault version = [](Ctx &c) { c.input.version = 2; };
-    const auto both = [](Fault a, Fault b) -> Fault { return [a, b](Ctx &c) { a(c), b(c); }; };
     const std::vector<Ref> refs{
         {[](Ctx &c) { c.input.delivery.delivery_basis_ref.clear(); }, lineage, true, true},
         {[](Ctx &c) { c.input.delivery.epoch_ref.clear(); }, lineage, true, true},
         {[](Ctx &c) { c.snapshot.record.record_ref.clear(); },
          [](Ctx &c) { c.snapshot.review.episode_ref = long_ref; }, false, true},
         {[](Ctx &c) { c.command.expected_record.record_ref.clear(); },
-         [](Ctx &c) { c.command.command.operation_ref = long_ref; }, false, false}};
+         [](Ctx &c) { c.command.command.operation_ref = long_ref; }, false, false},
+        // R1133I9-12 (PF): the authorization record ref is a caller RecordRef too (l.41).
+        {[](Ctx &c) { std::get<1>(c.access).record.record_ref.clear(); }, lineage, false, false}};
     for (const auto &r : refs) { // PA, PB: before UnknownVersion; PC, PD: after InputLimit.
         SCOPED_TRACE(testing::Message() << "reference row " << &r - refs.data());
         in_every_call(both(r.empty, version), Want::InvalidInput, r.all, r.wait, r.all);
         in_every_call(both(r.empty, r.over_limit), Want::InputLimit, r.all, r.wait, r.all);
     }
+}
+
+// R1133I9-13 (PM1): the same pairs with a caller limit charged after the reference (header
+// l.35-41, l.192), so the empty check cannot sit before or between the caller charges either.
+TEST(DowntimeRecoveryKeyedOrder, EmptyCallerRefsBeforeLaterChargedLimit) {
+    const Fault schedules129 = [](Ctx &c) {
+        for (int i = 0; i < 128; ++i)
+            c.f.add("S" + std::to_string(1'000 + i), 43'200'000, 1'000);
+        c.input = c.f.input();
+    };
+    in_every_call(both(schedules129, [](Ctx &c) { c.input.delivery.delivery_basis_ref.clear(); }),
+                  Want::InputLimit, true, true, true);
+    in_every_call(both(schedules129, [](Ctx &c) { c.input.delivery.epoch_ref.clear(); }),
+                  Want::InputLimit, true, true, true);
 }
 } // namespace
