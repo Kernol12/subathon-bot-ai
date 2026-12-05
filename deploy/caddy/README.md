@@ -57,7 +57,9 @@ keeps readiness closed (ST l.255).
    no placeholder reaches Caddy.
 2. It writes the rendering as `PRIVATE/edge.json` (0400) and the copy's identity and
    sha256 as `PRIVATE/record.json`, sets `RLIMIT_NOFILE` and `RLIMIT_CORE=0`, points
-   fds 0–2 at `/dev/null` and execs exactly
+   fds 0–2 at `/dev/null` when they are open at launch (fds the caller left closed stay
+   closed, and the pinned Caddy reopens them itself; this limit is tracked in #1176) and
+   execs exactly
    `CADDY run --config PRIVATE/edge.json --pingback PINGBACK`. It execs the file through the
    descriptor it checked and hashed, never the path again, so bytes swapped in at CADDY after
    the check do not run. Caddy's environment is the

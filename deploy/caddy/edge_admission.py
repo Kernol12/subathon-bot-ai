@@ -288,8 +288,9 @@ def launch(argv):
     """`launch CADDY CONFIG`: admit, write the private copy and its record, set the limits,
     then exec Caddy (T592-11: the started PID is Caddy itself). The order is fixed: usage,
     environment, artifact, config, PRIVATE's chain, PRIVATE, copy and record, the saved
-    stderr, limits, then the redirect and exec. At exec the launcher holds exactly one fd of
-    its own, the binary's, which execve runs (593.31)."""
+    stderr, limits, then the redirect and exec. Admission keeps one fd open until exec, the
+    binary's, which execve runs (593.31); the saved stderr and the /dev/null fds are
+    close-on-exec."""
     try:
         if len(argv) != 3:
             raise Refused('usage')
