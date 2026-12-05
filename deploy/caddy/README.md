@@ -21,6 +21,12 @@ The edge host needs Python 3.12 or newer (Ubuntu 24.04's `python3`) at `/usr/bin
 for `launch` and `ready` (owner decision PP = A, advisor 593.20). They use the standard library only, with no
 third-party package, and no syntax or standard-library API newer than 3.12.
 
+## Edge user (owner RR = B, C593-1)
+
+Caddy, `launch` and `ready` run under their own dedicated system user, with no login, used by no
+other program. That edge uid is trusted: the readiness gate holds against every other user, not
+against root or the edge uid itself.
+
 ## Declared inputs
 
 The launcher and the gate get the same environment. It may hold only the names below
@@ -36,21 +42,26 @@ keeps readiness closed (ST l.255).
 | `SUBATHON_EDGE_CERT`, `SUBATHON_EDGE_KEY` | Absolute paths of the certificate and key (loaded files only, no ACME) |
 | `SUBATHON_EDGE_UPSTREAM` | The application's internal HTTP listener, `IPv4:port` |
 | `SUBATHON_EDGE_PINGBACK` | `127.0.0.1:port` where the consumer listens for Caddy's pingback |
-| `SUBATHON_EDGE_PRIVATE` | Owned private directory; absent or empty, made mode 0700 |
-| `SUBATHON_EDGE_NOFILE` | `RLIMIT_NOFILE` the launcher applies: the inbound connection cap (Caddy 2.10.2 has no stock one) |
+| `SUBATHON_EDGE_PRIVATE` | Owned private directory; absent or empty, made mode 0700. The path must be canonical (no symlink in it), and every ancestor directory up to `/` must be owned by root or the edge user and writable by no group or other unless sticky (for example `/run` or `/tmp`) |
+| `SUBATHON_EDGE_NOFILE` | `RLIMIT_NOFILE` the launcher applies, at least 256: the inbound connection cap (Caddy 2.10.2 has no stock one) next to the 64 upstream connections |
 | `SUBATHON_EDGE_MEMORY_MAX`, `SUBATHON_EDGE_THREADS_MAX` | Hard memory and CPU/thread caps the deployment owner enforces (cgroup) and declares (593.3). The edge does not infer them. |
 
 ## Start and readiness (G8-a, mechanism C+)
 
 1. `launch` refuses before exec, with one fixed line on its stderr and exit 2, unless:
    the environment is as above; CADDY hashes to the pinned binary; CONFIG, rendered with
-   the declared inputs, equals the admitted template rendered the same way. Rendering
-   parses strict JSON, replaces each `{env.NAME}` and serializes canonically, so no
-   placeholder reaches Caddy.
+   the declared inputs, equals the admitted template rendered the same way, and its
+   certificate storage lies inside PRIVATE; PRIVATE and its ancestors are as above.
+   Rendering parses strict JSON, replaces each `{env.NAME}` and serializes canonically, so
+   no placeholder reaches Caddy.
 2. It writes the rendering as `PRIVATE/edge.json` (0400) and the copy's identity and
    sha256 as `PRIVATE/record.json`, sets `RLIMIT_NOFILE` and `RLIMIT_CORE=0`, points
    fds 0–2 at `/dev/null` and execs exactly
-   `CADDY run --config PRIVATE/edge.json --pingback PINGBACK`.
+   `CADDY run --config PRIVATE/edge.json --pingback PINGBACK`. Caddy's environment is the
+   declared inputs plus `HOME=PRIVATE/home`, `XDG_DATA_HOME=PRIVATE/data`,
+   `XDG_CONFIG_HOME=PRIVATE/config`, `TMPDIR=PRIVATE/tmp` and `PATH=/usr/bin:/bin`, whatever
+   the caller passed; `LANG` and `LC_*` are not passed. If the redirect or the exec fails,
+   the launcher still prints `launch: refused: exec-failed` on its original stderr.
 3. Caddy pings after loading the copy and opening its listener, and keeps that
    connection open. The listener can serve before the ping, so the consumer holds
    readiness until `ready PID` exits 0.
@@ -58,9 +69,22 @@ keeps readiness closed (ST l.255).
    `/proc/PID/exe` is the pinned binary (SC 2); the cmdline is exactly the argv above
    (SC 3); the private dir is 0700 and the copy is the same 0400 inode with the recorded
    size, mtime, ctime and sha256 (SC 4); the copy equals the admitted template rendered
-   now (SC 5); `/proc/PID/environ` is the gate's own environment (SC 6); the open-files
+   now (SC 5); `/proc/PID/environ` is the Caddy environment the launcher derives from the gate's own (SC 6); the open-files
    and core limits and the null stdout/stderr hold; and the loaded copy carries every Q5
    fact and the closed admin and logging profile.
+
+### Fixed lines
+
+`launch` prints exactly one `launch: refused: CODE` line and exits 2. CODE is one of `usage`,
+`environ-malformed`, `environ-unknown`, `declared-missing`, `declared-malformed`,
+`artifact-unadmitted`, `config-unparsed`, `config-constant`, `config-duplicate-key`,
+`config-placeholder`, `template-unadmitted`, `config-unadmitted`, `config-storage`,
+`private-ancestor`, `private-not-empty`, `private-unowned`, `exec-failed` or `failed`.
+
+`ready` prints `ready: refused: …` and exits 1. Before the checks it prints one of `usage`,
+`environ-malformed`, `environ-unknown`, `declared-missing`, `declared-malformed` or `failed`.
+Otherwise it prints the failed check names, comma-joined in this order: `K1`, `A1`, `K2`, `K3`, `K5`, `K6`,
+`V1`, `L1`, `L2`, `L3`, `K4`, `C10`, `C9`, `C8`, `C6`, `C7`, `servers`, `C1-C5`, `C11`, `h1`.
 
 No reload path is open: the admin API is disabled and nothing persists, there is no
 remote admin, config loader, `--watch` or `--resume`, and signals do not reload.
