@@ -2204,6 +2204,8 @@ TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
         pairs{{"16,385 selected rows", stored,
                [](Ctx &c) { rows(c).selected.resize(16'385, rows(c).selected.at(0)); },
                Want::InputLimit},
+              {"stored row ref over the reference limit (output tariff, R1133P-1)", stored,
+               [](Ctx &c) { rows(c).selected.at(0).schedule_ref = long_ref; }, Want::InputLimit},
               {"record ref version 2", stored, [](Ctx &c) { c.record.ref.version = 2; },
                Want::InvalidInput},
               {"preview version 2", stored, [](Ctx &c) { c.record.preview.version = 2; },
