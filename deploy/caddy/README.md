@@ -1,0 +1,78 @@
+# Bundled Caddy account edge (DEPLOYMENT-007)
+
+The admitted public HTTPS edge for account and reference requests: the pinned official
+Caddy 2.10.2 release binary (see `THIRD_PARTY_NOTICES.md`) with the JSON profile
+`caddy.json`, started by `launch` and declared ready only by `ready`. Contracts:
+`docs/contracts/session-transport-v1.md` R2 §1.1–§1.3 (ST) and
+`docs/contracts/account-ingress-v1.md` r2 (AI). Tests: `tests/deployment_007/`.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `caddy.json` | Admitted template. Ordered refusal routes (ST §1.2), then one forwarding route for the configured authority, then a catch-all refusal. H1 only, finite budgets, all logging discarded, admin API closed. Its sha256 is pinned in `edge_admission.py`; any change is a new admission. |
+| `launch` | `launch CADDY CONFIG`. Admits CONFIG by content, writes the private copy, sets the limits and execs Caddy. |
+| `ready` | `ready PID`, with Caddy's pingback connection on stdin. Exit 0 is ready, 1 refused. |
+| `edge_admission.py` | Shared logic of both (Python 3 standard library). |
+
+## Declared inputs
+
+The launcher and the gate get the same environment. It may hold only the names below
+plus `PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TMPDIR`, `HOME`, `XDG_DATA_HOME` and
+`XDG_CONFIG_HOME`; any other name (for example `GODEBUG`, `GOMAXPROCS` or a proxy
+variable) refuses. Every declared input is required and validated; absent or malformed
+keeps readiness closed (ST l.255).
+
+| Variable | Value |
+| --- | --- |
+| `SUBATHON_EDGE_BIND`, `SUBATHON_EDGE_PORT` | Public listen address (IPv4 literal) and port |
+| `SUBATHON_EDGE_AUTHORITY` | Canonical public host, lowercase ASCII DNS name; the effective port is 443 |
+| `SUBATHON_EDGE_CERT`, `SUBATHON_EDGE_KEY` | Absolute paths of the certificate and key (loaded files only, no ACME) |
+| `SUBATHON_EDGE_UPSTREAM` | The application's internal HTTP listener, `IPv4:port` |
+| `SUBATHON_EDGE_PINGBACK` | `127.0.0.1:port` where the consumer listens for Caddy's pingback |
+| `SUBATHON_EDGE_PRIVATE` | Owned private directory; absent or empty, made mode 0700 |
+| `SUBATHON_EDGE_NOFILE` | `RLIMIT_NOFILE` the launcher applies: the inbound connection cap (Caddy 2.10.2 has no stock one) |
+| `SUBATHON_EDGE_MEMORY_MAX`, `SUBATHON_EDGE_THREADS_MAX` | Hard memory and CPU/thread caps the deployment owner enforces (cgroup) and declares (593.3). The edge does not infer them. |
+
+## Start and readiness (G8-a, mechanism C+)
+
+1. `launch` refuses before exec, with one fixed line on its stderr and exit 2, unless:
+   the environment is as above; CADDY hashes to the pinned binary; CONFIG, rendered with
+   the declared inputs, equals the admitted template rendered the same way. Rendering
+   parses strict JSON, replaces each `{env.NAME}` and serializes canonically, so no
+   placeholder reaches Caddy.
+2. It writes the rendering as `PRIVATE/edge.json` (0400) and the copy's identity and
+   sha256 as `PRIVATE/record.json`, sets `RLIMIT_NOFILE` and `RLIMIT_CORE=0`, points
+   fds 0–2 at `/dev/null` and execs exactly
+   `CADDY run --config PRIVATE/edge.json --pingback PINGBACK`.
+3. Caddy pings after loading the copy and opening its listener, and keeps that
+   connection open. The listener can serve before the ping, so the consumer holds
+   readiness until `ready PID` exits 0.
+4. `ready` checks that: the pingback's other end is an established socket of PID (SC 1);
+   `/proc/PID/exe` is the pinned binary (SC 2); the cmdline is exactly the argv above
+   (SC 3); the private dir is 0700 and the copy is the same 0400 inode with the recorded
+   size, mtime, ctime and sha256 (SC 4); the copy equals the admitted template rendered
+   now (SC 5); `/proc/PID/environ` is the gate's own environment (SC 6); the open-files
+   and core limits and the null stdout/stderr hold; and the loaded copy carries every Q5
+   fact and the closed admin and logging profile.
+
+No reload path is open: the admin API is disabled and nothing persists, there is no
+remote admin, config loader, `--watch` or `--resume`, and signals do not reload.
+A configuration change is a stop, a fresh private dir and a new launch.
+
+## Two internal upstreams (CC71487-A4)
+
+The application runs two internal listeners under one public origin
+(`docs/contracts/api-host-listeners-v1.md` l.41–46, l.397–398): ordinary HTTP and the
+native WebSocket listener. This profile forwards only to the HTTP listener
+(`SUBATHON_EDGE_UPSTREAM`). It refuses every `Upgrade`, so the WebSocket listener is not
+reachable through it; its edge profile is separately owned (ST l.236–237) and is not
+admitted here.
+
+## Cleanup before restart
+
+The supervisor removes `SUBATHON_EDGE_PRIVATE` after Caddy stops and before the next
+launch; the launcher refuses a non-empty one. The application's scratch child likewise
+needs a dedicated owned parent (or a `PrivateTmp`) that the supervisor clears before a
+restart: a child left in the default temp directory after a terminal failure is not
+bounded across restarts (`api-host-listeners-v1.md` l.216–225).

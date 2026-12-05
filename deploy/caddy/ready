@@ -1,9 +1,15 @@
-#!/bin/sh
-# stub: DEPLOYMENT-007 replaces
-#
-# DEPLOYMENT-007 (#593) tests-stage stub readiness gate, NOT an admitted gate.
-# Usage: ready PID, with Caddy's accepted --pingback connection on stdin and the
-# launcher's declared SUBATHON_EDGE_* inputs in the environment. Exit 0 means ready.
-# The gate must not wait for EOF on stdin: Caddy keeps the connection open.
-# This stub never declares readiness.
-exit 1
+#!/usr/bin/python3 -IB
+# SPDX-License-Identifier: GPL-3.0-or-later
+# DEPLOYMENT-007 (#593) readiness gate of the bundled Caddy account edge (G8-a).
+# Usage: ready PID, with Caddy's accepted --pingback connection on stdin and the same
+# declared SUBATHON_EDGE_* environment the launcher got. Exit 0 means ready, 1 refused
+# (the failed checks on stderr, as fixed names). It never reads stdin: Caddy keeps the
+# connection open. Logic: edge_admission.py.
+import importlib.util
+import os
+
+_spec = importlib.util.spec_from_file_location(
+    'edge_admission', os.path.join(os.path.dirname(os.path.realpath(__file__)), 'edge_admission.py'))
+_admission = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_admission)
+_admission.main('ready')
