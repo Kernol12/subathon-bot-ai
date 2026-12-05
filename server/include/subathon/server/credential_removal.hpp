@@ -26,20 +26,28 @@ enum class CredentialRemovalAction : std::uint8_t { remove = 0, reset = 1 };
 // 16 process-epoch bytes and an 8-byte big-endian positive counter (sql l.88-92).
 using CredentialRemovalRef = std::array<std::uint8_t, 25>;
 
-// Redacted refusal categories. Each names its contract source; corrections 05 to 08
+// Redacted refusal categories. Each names its contract source; corrections 05 to 09
 // (credential-removal-repin-v26-corrections.md) map the logic contract's unnamed refusals.
-// Check order (correction 08.2): 1 version gate, then the caller's own command bytes:
-// bounds, then shape, of every scope field and command reference (no state read);
+// Check order (corrections 08.2, 09): 1 version gate, then the caller's own command bytes:
+// bounds, then shape, of every scope field and command reference, the action value (0 or 1)
+// and, for apply and readback, action vs confirmation presence (no state read; 09.2);
 // 2 session and freshness; 3 graph and enrolled trust; 4 slot domains; 5 grant. Authority
-// has passed only after step 5. 6 state checks: exact receipt replay, scope installation,
-// no live handle, live binding; 7 selection and classification, including the key state
-// (08.3). Nothing before selection reads a credential row.
+// has passed only after step 5. 6 state checks, per operation (09.3, 09.5, 09.6):
+//   prepare: scope installation only;
+//   apply: 1 exact receipt replay, 2 foreign installation, 3 conflict, 4 suspended handle
+//     with the exact command -> uncertain, 5 otherwise stale;
+//   readback (retained rows and the suspended state only): 1 exact receipt, 2 foreign
+//     installation, 3 conflict, 4 suspended handle -> uncertain, otherwise NoReceipt.
+// 7 selection and classification, including the key state (08.3). Nothing before selection
+// reads a credential row.
 enum class CredentialRemovalRefusal : std::uint8_t {
     not_implemented,     // Test-first stub sentinel only; never a contract result.
     unsupported_version, // Head outside verified_v26 (sql l.117-120).
     invalid_input,       // Step 1: an empty or malformed scope field or command reference
                          // (logic l.14; storage-v1 l.159-170; domain byte or counter, sql
-                         // l.88-92, l.130-131; 08.2).
+                         // l.88-92, l.130-131; 08.2); an action other than 0 or 1 (sql l.57)
+                         // or, for apply and readback, an action that disagrees with the
+                         // confirmation's presence (sql l.66-67) (09.2).
                          // Step 6: a foreign scope installation (sql l.125-129).
     denied,              // No complete current grant (logic l.17-26), or any other evaluator
                          // error at step 5 (08.1); a provider/connector slot value that loads
@@ -48,11 +56,14 @@ enum class CredentialRemovalRefusal : std::uint8_t {
                          // session or expired (06.2).
     renewal_required,    // Owner rule, not the resolver's: age outside [0, 300000) ms, a future
                          // authentication or no trusted clock sample (logic l.28-33; 730.37 item 1).
-    stale,               // Selected row changed or missing (logic l.58-60), or the handle no
-                         // longer denotes a live held selection for this session and
-                         // authentication (logic l.45-47, example l.177; 05.4-05.6; 08.4).
-    conflict,            // Same intent ID, different canonical command, including a wrong
-                         // confirmation (logic l.134-136, example l.180; 05.3).
+    stale,               // Apply only. Selected row changed or missing (logic l.58-60), or the
+                         // handle no longer denotes a live held selection for this session and
+                         // authentication (logic l.45-47, example l.177; 05.4-05.6; 08.4;
+                         // step 6 item 5, 09.1, 09.5).
+    conflict,            // Same installation and intent ID, different canonical command, retained
+                         // or live, any operation that reads them; before stale. Including a
+                         // wrong confirmation and a broken-closure or suspended intent (logic
+                         // l.134-136, example l.180; 05.3; 09.1 item 3; 09.5; 09.6).
     absent,              // Redacted absence, prepare only and only after authority (logic l.171;
                          // reset target, 05.2). Apply reports stale; readback NoReceipt.
     ineligible,          // Record not eligible for the action (logic l.64-73): unreadable record
@@ -70,8 +81,12 @@ enum class CredentialRemovalRefusal : std::uint8_t {
                          // digest; session unavailable or invalid_stored_data (06.2); unstorable
                          // or invalid stored graph data (06.1); graph load missing, unavailable
                          // or invalid_data (07.1); evaluator facts_unavailable (08.1).
-    invalid_retained_data, // Broken receipt closure (logic l.126; sql l.137, l.147).
-    uncertain              // Writer outcome not yet resolved (logic l.98-100, l.141-142).
+    invalid_retained_data, // Broken receipt closure (logic l.126; sql l.137, l.147): exact
+                           // command only, or undecodable retained row; step 6 item 1 (sql
+                           // l.131; 09.6).
+    uncertain              // Writer outcome not yet resolved (logic l.98-100, l.141-142): step 6
+                           // for apply and readback, the exact command's handle suspended
+                           // (sql l.98-99; logic l.174; 09.5).
 };
 
 // Injected process randomness (sql l.88: libsodium randombytes). The owner draws one
@@ -114,7 +129,7 @@ inline constexpr std::string_view credential_reset_operation = "credentials.reco
 // 730.42; as rates at sqlite_rate_overrides.cpp:247-248): PermissionGraphFailure
 // resource_limit -> resource_limit; missing, unavailable and invalid_data -> unavailable.
 // Step-5 evaluator mapping, exactly as rates' rate_result (correction 08.1;
-// sqlite_rate_overrides.cpp:1289-1300): EffectivePermissionError input_limit, result_limit,
+// sqlite_rate_overrides.cpp:1289-1302): EffectivePermissionError input_limit, result_limit,
 // allocation_failure and std::bad_alloc -> resource_limit; facts_unavailable -> unavailable;
 // every other EffectivePermissionError -> denied. The evaluator never sees an out-of-bound
 // or malformed scope: those refuse at step 1 (08.2).
