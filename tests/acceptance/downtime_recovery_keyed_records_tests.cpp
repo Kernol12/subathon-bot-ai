@@ -2141,4 +2141,45 @@ TEST(DowntimeRecoveryKeyedRecords, I25RetainedKeysAloneMeetDeliveryCeiling) {
         expect_proposal(resolution.resolution.selected_at_restart, c.record.preview.preview.freeze);
     }
 }
+
+// C1133-8 (advisor 1133.40): an empty delivery_basis_ref, epoch_ref or keyed record_ref is
+// InvalidInput, as the legacy empty references are (fixture l.362-468). One row per
+// reference per entry that takes it (header l.88-92, l.197-301); each row empties that one
+// input of a baseline shown valid on every entry, then makes one call.
+TEST(DowntimeRecoveryKeyedRecords, I30EmptyKeyedReferencesAreInvalidInput) {
+    enum Entry { Preview, Replay, Wait, Resolve };
+    const char *const entry_names[] = {"preview", "replay", "wait", "resolve"};
+    const std::vector<std::tuple<const char *, std::vector<Entry>, std::function<void(Ctx &)>>>
+        rows{{"delivery_basis_ref", {Preview, Replay, Wait, Resolve},
+              [](Ctx &c) { c.input.delivery.delivery_basis_ref.clear(); }},
+             {"epoch_ref", {Preview, Replay, Wait, Resolve},
+              [](Ctx &c) { c.input.delivery.epoch_ref.clear(); }},
+             {"record.ref", {Replay, Wait, Resolve}, [](Ctx &c) { c.record.ref.record_ref.clear(); }},
+             {"snapshot.record", {Wait, Resolve},
+              [](Ctx &c) { c.snapshot.record.record_ref.clear(); }},
+             {"command.expected_record", {Resolve},
+              [](Ctx &c) { c.command.expected_record.record_ref.clear(); }},
+             {"authorization record", {Resolve}, [](Ctx &c) { c.auth().record.record_ref.clear(); }}};
+    auto base = context(Policy::Review);
+    ASSERT_TRUE(
+        std::holds_alternative<RecoveryKeyedPreview>(preview_keyed_downtime_recovery(base.input)));
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedPreview>(replay(base)));
+    ASSERT_TRUE(std::holds_alternative<RecoveryReviewWait>(wait_on(base)));
+    ASSERT_TRUE(std::holds_alternative<RecoveryKeyedReviewResolution>(resolve(base)));
+    for (const auto &[name, entries, fault] : rows)
+        for (const auto entry : entries) {
+            SCOPED_TRACE(testing::Message() << name << " empty, " << entry_names[entry]);
+            auto c = context(Policy::Review);
+            fault(c);
+            if (entry == Preview)
+                expect_refused<RecoveryKeyedPreviewRefusal>(
+                    preview_keyed_downtime_recovery(c.input), Want::InvalidInput);
+            else if (entry == Replay)
+                refuses_replay(c, Want::InvalidInput);
+            else if (entry == Wait)
+                refuses_wait(c, Want::InvalidInput);
+            else
+                refuses_resolve(c, Want::InvalidInput);
+        }
+}
 } // namespace
