@@ -57,7 +57,8 @@ enum class CredentialRemovalRefusal : std::uint8_t {
     unavailable,         // Key, crypto or issuance (logic l.68-69; sql l.92); a permission
                          // trust that is not the enrolled permission-credentials-v1 digest;
                          // session unavailable or invalid_stored_data (06.2); unstorable or
-                         // invalid stored graph data (06.1).
+                         // invalid stored graph data (06.1); graph load missing, unavailable
+                         // or invalid_data (07.1).
     invalid_retained_data, // Broken receipt closure (logic l.126; sql l.137, l.147).
     uncertain              // Writer outcome not yet resolved (logic l.98-100, l.141-142).
 };
@@ -98,6 +99,9 @@ inline constexpr std::string_view credential_reset_operation = "credentials.reco
 // Graph load seam (step 3): the owner opens SqlitePermissionGraphUnit on turn.work for
 // the session's installation_ref (the request's, checked equal by the helper), with the
 // borrowed trust and the owner's graph limits, and calls load().
+// Graph-failure mapping at step 3, before authority, disclosing nothing (correction 07.1;
+// 730.42; as rates at sqlite_rate_overrides.cpp:247-248): PermissionGraphFailure
+// resource_limit -> resource_limit; missing, unavailable and invalid_data -> unavailable.
 struct CredentialRemovalTurn {
     const SqliteWorkSession &work;
     CurrentSessionSource &sessions; // Authoritative session record, e.g. SqliteAccountSessionUnit.
@@ -151,23 +155,39 @@ using CredentialRemovalReadbackResult =
 // The provisioned key is borrowed and must outlive the owner (730.39 R730H-5, choice ii):
 // existing callers hold a live CredentialKey and lend it by const reference, as
 // CredentialRepository does (credential_storage.hpp:93, :100) and SqliteGrantStore
-// (detail/twitch_sqlite_grant_store.hpp:30; twitch_sqlite_grant_store.cpp:108). Temporaries
-// of the key or the trust are refused at compile time.
+// (detail/twitch_sqlite_grant_store.hpp:30; twitch_sqlite_grant_store.cpp:108). Every
+// rvalue of the key or the trust, const or not, alone or together, is refused at compile
+// time: the eight deleted overloads below cover each rvalue combination (Codex V730P3A-1).
 // graph_limits are the limits of the step-3 graph load (default PermissionGraphLimits;
 // raised limits let an over-4096-byte slot value load and reach step 4, correction 06.1).
 // Production uses the default PermissionGraphLimits. The parameter exists only for that
 // limit seam (730.41), following SqlitePermissionGraphUnit's trailing PermissionGraphLimits
 // with its deleted temporary-trust overload (sqlite_permission_graph.hpp:118-121).
+// The supplied limits apply to every step-3 graph load and projection; no step-3
+// projection uses default bounds (Codex V730P3A-3).
 class CredentialRemovalOwner final {
   public:
     CredentialRemovalOwner(CredentialRemovalRandomness &randomness,
                            const CredentialProvisionResult &key, const PermissionGraphTrust &trust,
                            PermissionGraphLimits graph_limits = {});
+    // Key rvalue with a borrowed trust.
     CredentialRemovalOwner(CredentialRemovalRandomness &, CredentialProvisionResult &&,
                            const PermissionGraphTrust &, PermissionGraphLimits = {}) = delete;
+    CredentialRemovalOwner(CredentialRemovalRandomness &, const CredentialProvisionResult &&,
+                           const PermissionGraphTrust &, PermissionGraphLimits = {}) = delete;
+    // Trust rvalue with a borrowed key.
     CredentialRemovalOwner(CredentialRemovalRandomness &, const CredentialProvisionResult &,
                            PermissionGraphTrust &&, PermissionGraphLimits = {}) = delete;
+    CredentialRemovalOwner(CredentialRemovalRandomness &, const CredentialProvisionResult &,
+                           const PermissionGraphTrust &&, PermissionGraphLimits = {}) = delete;
+    // Both rvalues, const and non-const in every mix.
     CredentialRemovalOwner(CredentialRemovalRandomness &, CredentialProvisionResult &&,
+                           PermissionGraphTrust &&, PermissionGraphLimits = {}) = delete;
+    CredentialRemovalOwner(CredentialRemovalRandomness &, const CredentialProvisionResult &&,
+                           const PermissionGraphTrust &&, PermissionGraphLimits = {}) = delete;
+    CredentialRemovalOwner(CredentialRemovalRandomness &, CredentialProvisionResult &&,
+                           const PermissionGraphTrust &&, PermissionGraphLimits = {}) = delete;
+    CredentialRemovalOwner(CredentialRemovalRandomness &, const CredentialProvisionResult &&,
                            PermissionGraphTrust &&, PermissionGraphLimits = {}) = delete;
     ~CredentialRemovalOwner();
     CredentialRemovalOwner(const CredentialRemovalOwner &) = delete;
