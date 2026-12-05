@@ -128,47 +128,91 @@ continues under its recorded limits and review sequence.
   round: fix-round approvals, smaller round caps, the sweep rule, the blocker
   rules and every owner stop still apply.
 
-**End of a tests stage (owner decision, 2026-12-05, "stage end rule yes").** These
-rules apply to a tests stage that requires a case table and starts after this rule
-merged. A stage that started earlier continues under its recorded rules, unless
-the owner closes it under this rule.
+**End of a tests stage (owner decision, 2026-12-05, "stage end rule yes").** This
+rule applies to tests stages that require a case table under "Case tables". The
+owner may authorize applying it to an earlier stage; all conditions below then
+apply to that stage.
 
-- **When the stage ends.** The tests stage is complete when its case table is
-  complete against the contract and every row has a test that asserts the row's
-  result. In this stage the reviewers judge the table and the tests against the
-  contract. They do not hold the stage open for a wrong implementation that
-  they can imagine but that no row of the contract decides.
-- **Missing rows are fixed in the stage.** A finding is a missing row when the
-  contract decides a case and the table lacks its dimension, its row or its
-  correct grouping, or when a row's test does not assert the row's result. Such a
-  finding is judged under the normal blocker rules and fixed in the tests stage,
-  under the fix-round rule. Every other blocker rule also stays: setup failures,
-  weakened assertions and expected values taken from the implementation block
-  as before.
-- **Obligations.** Every other finding of the kind "a wrong implementation would
-  pass these tests" is recorded as an obligation and does not block the tests
-  stage. The reviewer writes it in the review receipt, and the coordinator copies
-  it into the task issue as a numbered obligation with the finding, the wrong
-  behaviour it describes and the place in the contract it relates to. Recording
-  an obligation is not a fix round. When the author and the reviewer disagree
-  whether a finding is a missing row or an obligation, the advisor decides; while
-  it is unclear, it counts as a missing row.
-- **Checked against the real code.** In the implementation stage the author
-  settles every obligation before the first code review. The author makes the
-  described wrong change to the real code and runs the reviewed tests. If a test
-  fails, the obligation is closed with that record. If every test passes, the
-  author adds a test that fails for the wrong change, as its own test-only
-  commit, with its expected value from the contract and never from the
-  implementation; that commit is reviewed like a tests change before any code
-  change that depends on it. If the real code cannot express the wrong
-  behaviour at all, the obligation is closed with that reason. A test added for
-  an obligation is outside the tests stage's line limit; the reviewer names any
-  that could be removed without losing a specified behaviour.
-- **No close with an open obligation.** The code reviewer checks the record of
-  every obligation, and in tier A the closing reviewer does so again. The
-  implementation is not approved, and its PR does not merge, while an obligation
-  is open. Dropping an obligation, or carrying it to another task, needs the
-  owner.
+- **Coverage.** The coverage requirement of the tests stage is met when the case
+  table is complete against the contract and every row has a test that
+  demonstrates the row's expected result. The stage closes as before: after the
+  tests review of the task's tier approves and intended red is observed on the
+  reviewed baseline. Publication rules and owner stops are unchanged.
+- **What blocks the tests stage.** A finding blocks the tests stage if it
+  identifies a distinction the contract requires that is missing from the table,
+  an incorrect expected result or grouping, or a test whose setup, inputs or
+  assertions fail to demonstrate its row's expected result. The finding cites the
+  requirement and names the distinction or the gap in the test. It is fixed in
+  the tests stage under the fix-round rule. The separate blockers for setup,
+  baseline integrity, weakened assertions and expected values taken from the
+  implementation stay as they are. A missing or conflicting requirement is
+  resolved through the existing contract decision rules.
+- **Obligations.** If the row already demonstrates the required distinction, and
+  the finding names a specific contract violation that the suite could still
+  miss, the reviewer records an obligation instead of a blocker. The coordinator
+  copies it into the task issue under its finding ID, with its kind, any
+  sweep-miss record, the review receipt, the violation it describes and the place
+  in the contract. Recording an obligation changes no file and is not a fix round.
+- **Disputed classification.** A disputed classification is recorded with the
+  contract citation, the affected row or test and the reviewer's reason. A
+  disputed reading of the contract goes under "Readings of the specification" in
+  [the advisor page](ADVISOR.md), and an unresolved question under the existing
+  escalation rules. The dispute is resolved before the stage is approved. A
+  classification decision grants no fix-round approval and does not replace the
+  independent review.
+- **Checked against the real code.** Implementation starts after the tests
+  review and the intended-red record, as before. The implementation author checks
+  each obligation on the actual candidate:
+  - First the author checks whether the unmodified candidate already violates
+    the contract in the way the obligation describes.
+  - Otherwise the author makes the described behaviour occur in an uncommitted
+    local copy of the candidate in the author's assigned worktree. The deliberate
+    wrong change stays out of every commit and every PR.
+  - A reviewed test detects the behaviour only if it passes on the unmodified
+    candidate and fails on the changed copy at the assertion for that behaviour.
+    A failure elsewhere, a red baseline or a setup failure settles nothing.
+  - If the design rules the behaviour out, the record cites the specific code
+    invariant and explains why it holds.
+  - An inconclusive check leaves the obligation open.
+
+  These runs are local diagnostic runs. They earn no intended-red credit and no
+  passing credit. The checkpoint's limits on assignments, refusals and local test
+  runs apply to them.
+- **A test that has to be added.** If no reviewed test detects the behaviour, the
+  author writes a test for it with its expected result from the contract, never
+  from the implementation, as a test-only commit in new test source. The exact
+  local commit is reviewed under the task's recorded tier and provider rules
+  before the behaviour it covers is changed: tier A uses the initial review, the
+  independent verification and a fresh closing review; tier B uses one
+  independent reviewer, who also re-checks fixes. The source stays local until it
+  is approved; the receipts are then posted on the implementation PR, which in
+  tier B is the task's one PR. If the unmodified candidate is wrong, the record
+  shows the reviewed test failing there for the intended reason before the code
+  is fixed. If the candidate is correct, the record shows the reviewed test
+  passing there and failing for the intended reason on the deliberately wrong
+  copy. Frozen paths stay intact: if a frozen or proof-bound path would have to
+  change, its existing owner, baseline-review and proof-binding rules apply
+  first. Obligation tests stay focused, and the test-only receipt names each
+  test that could be removed without losing a specified behaviour.
+- **Record and close.** The implementation handoff carries each obligation ID and
+  its review receipt from the task issue, and the first implementation review
+  packet includes each disposition or open finding. For each ID the record names
+  the candidate commit, the test and the command, the results on the unmodified
+  and on the deliberately wrong candidate with the assertion concerned, or the
+  code reference and reasoning that show the behaviour is impossible, and links
+  the approved test-only commit where there is one. An entry closes when the
+  independent implementation reviewer accepts the evidence; in tier A the closing
+  reviewer confirms it on the final reviewed candidate. Before code approval the
+  frozen baseline and the added tests run on the clean candidate, and a
+  disposition affected by a later change is checked again. An open entry blocks
+  approval and merge. Required CI on the latest head stays the only credited
+  pass. A proposal to drop an obligation or to transfer it to another task
+  changes owner-approved scope and goes to the owner.
+- **Sweep and rounds.** A carried obligation keeps its original finding ID, its
+  kind and any sweep-miss record. The sweep rule and the class audit apply in the
+  stage that makes the fix. A fix and its re-check inside an implementation
+  review keep that review's round count, and a separate test-only commit starts
+  no new count. The existing round approvals and owner stops apply.
 
 ## Roles
 
