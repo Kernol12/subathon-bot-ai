@@ -2211,18 +2211,31 @@ TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
               // one selected row "S", one merged window, one trace entry and one Freeze
               // transition and slice, 65 + 27 + 27 + 16 + 9 + 10 + 16 = 170. R1133P-4: each
               // proposal part charges for each caller (l.124-139): Freeze reason 1, Count 50,
-              // hold transition and slice 26, so 247.
+              // hold transition and slice 26, so 247. R1133P-5 (each argument kind, l.128-185):
+              // gap present +1, schedule absent -1, nine pendings +72, a stopped row beside each
+              // running row +70, so 389; frontier absent, no hold, an empty Count: 66.
               {"unavailability preview one byte over", stored,
                [](Ctx &c) {
                    c.record.preview = k03_record_for(Policy::Review)(c.input);
                    c.record.preview.epoch_ref.assign(recovery_keyed_max_output_bytes - 74, 'e');
                },
                Want::InputLimit},
-              {"closure preview one byte over", stored,
+              {"unavailability preview, frontier absent, one byte over", stored,
                [](Ctx &c) {
                    c.record.preview = k03_record_for(Policy::Review)(c.input);
                    c.record.preview.keyed =
-                       RecoveryKeyedClosure{{s_row}, {s_row}, {window(2'000, 6'000)}};
+                       RecoveryKeyedUnavailability{Keyed::ReconstructionLimit, nullopt};
+                   pv(c).count_elapsed = RecoveryTimerProposal{main_at(3'500), {}, {}, {}};
+                   pv(c).review_hold = nullopt;
+                   c.record.preview.epoch_ref.assign(recovery_keyed_max_output_bytes - 65, 'e');
+               },
+               Want::InputLimit},
+              {"closure preview one byte over", stored,
+               [](Ctx &c) {
+                   c.record.preview = k03_record_for(Policy::Review)(c.input);
+                   const auto stopped = row("S", key(2'000), 2'000, 6'000, at(5'000));
+                   c.record.preview.keyed = RecoveryKeyedClosure{
+                       {stopped, s_row}, {stopped, s_row}, {window(2'000, 6'000)}};
                    c.record.preview.count_schedule_trace = {{at(2'000), entered}};
                    pv(c).freeze.transitions = {finished};
                    pv(c).freeze.progression = {slice};
@@ -2234,7 +2247,12 @@ TEST(DowntimeRecoveryKeyedRecords, I33EmptyStoredRecordRefOrderPairs) {
                                              {slice}};
                    pv(c).review_hold->transitions = {finished};
                    pv(c).review_hold->progression = {slice};
-                   c.record.preview.epoch_ref.assign(recovery_keyed_max_output_bytes - 246, 'e');
+                   pv(c).gap_unavailable = RecoveryGapUnavailable::Unknown;
+                   pv(c).schedule_unavailable = nullopt;
+                   for (auto *p : {&pv(c).freeze, &*pv(c).count_elapsed, &*pv(c).review_hold})
+                       p->pause.stream_offline_pending_ms = p->pause.client_disconnect_pending_ms =
+                           p->pause.stream_unknown_pending_ms = 5;
+                   c.record.preview.epoch_ref.assign(recovery_keyed_max_output_bytes - 388, 'e');
                },
                Want::InputLimit},
               {"record ref version 2", stored, [](Ctx &c) { c.record.ref.version = 2; },
