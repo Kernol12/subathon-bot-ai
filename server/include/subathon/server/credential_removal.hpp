@@ -26,39 +26,50 @@ enum class CredentialRemovalAction : std::uint8_t { remove = 0, reset = 1 };
 // 16 process-epoch bytes and an 8-byte big-endian positive counter (sql l.88-92).
 using CredentialRemovalRef = std::array<std::uint8_t, 25>;
 
-// Redacted refusal categories. Each names its contract source; correction 05
-// (credential-removal-repin-v26-corrections.md) maps the logic contract's unnamed refusals.
-// Check order: version gate; session and freshness; graph and enrolled trust; slot domains;
-// grant. Authority has passed only after the grant. Then receipt, scope, command references
-// and live handle; then selection. Nothing before selection reads a credential row.
+// Redacted refusal categories. Each names its contract source; corrections 05 to 08
+// (credential-removal-repin-v26-corrections.md) map the logic contract's unnamed refusals.
+// Check order (correction 08.2): 1 version gate, then the caller's own command bytes:
+// bounds, then shape, of every scope field and command reference (no state read);
+// 2 session and freshness; 3 graph and enrolled trust; 4 slot domains; 5 grant. Authority
+// has passed only after step 5. 6 state checks: exact receipt replay, scope installation,
+// no live handle, live binding; 7 selection and classification, including the key state
+// (08.3). Nothing before selection reads a credential row.
 enum class CredentialRemovalRefusal : std::uint8_t {
     not_implemented,     // Test-first stub sentinel only; never a contract result.
     unsupported_version, // Head outside verified_v26 (sql l.117-120).
-    invalid_input,       // Bad or foreign scope (logic l.14; sql l.125-129), or a malformed
-                         // command reference: domain byte or counter (sql l.130; corr. 05.5).
-    denied,              // No complete current grant (logic l.17-26); a provider/connector slot
-                         // value that loads but is out of domain, in either channel, at step 4
-                         // (graph §6; 05.7 as narrowed by 06.1); session revoked, epoch
-                         // mismatch, no current session or expired (06.2).
+    invalid_input,       // Step 1: an empty or malformed scope field or command reference
+                         // (logic l.14; storage-v1 l.159-170; domain byte or counter, sql
+                         // l.88-92, l.130-131; 08.2).
+                         // Step 6: a foreign scope installation (sql l.125-129).
+    denied,              // No complete current grant (logic l.17-26), or any other evaluator
+                         // error at step 5 (08.1); a provider/connector slot value that loads
+                         // but is out of domain, in either channel, at step 4 (graph §6; 05.7
+                         // as narrowed by 06.1); session revoked, epoch mismatch, no current
+                         // session or expired (06.2).
     renewal_required,    // Owner rule, not the resolver's: age outside [0, 300000) ms, a future
                          // authentication or no trusted clock sample (logic l.28-33; 730.37 item 1).
     stale,               // Selected row changed or missing (logic l.58-60), or the handle no
                          // longer denotes a live held selection for this session and
-                         // authentication (logic l.44-47, example l.177; 05.4-05.6).
+                         // authentication (logic l.45-47, example l.177; 05.4-05.6; 08.4).
     conflict,            // Same intent ID, different canonical command, including a wrong
                          // confirmation (logic l.134-136, example l.180; 05.3).
     absent,              // Redacted absence, prepare only and only after authority (logic l.171;
                          // reset target, 05.2). Apply reports stale; readback NoReceipt.
     ineligible,          // Record not eligible for the action (logic l.64-73): unreadable record
                          // for remove (05.1), healthy record for reset (05.2).
-    resource_limit,      // Over-bound or unbounded stored value (logic l.50-55); a session
-                         // resource_limit (06.2); a graph value over the load limits (06.1).
+    resource_limit,      // Every resource source: a caller scope field over its bound at step 1
+                         // (storage-v1 l.159-170; 08.2); a session resource_limit at step 2
+                         // (06.2); a graph value over the load limits or a graph load
+                         // resource_limit at step 3 (06.1, 07.1); evaluator input_limit,
+                         // result_limit, allocation_failure or bad_alloc at step 5 (08.1); an
+                         // over-bound or unbounded stored value at step 7 (logic l.50-55).
     compatibility,       // Recognizable envelope, unknown version (logic l.74-76).
-    unavailable,         // Key, crypto or issuance (logic l.68-69; sql l.92); a permission
-                         // trust that is not the enrolled permission-credentials-v1 digest;
-                         // session unavailable or invalid_stored_data (06.2); unstorable or
-                         // invalid stored graph data (06.1); graph load missing, unavailable
-                         // or invalid_data (07.1).
+    unavailable,         // Key, crypto or issuance (logic l.68-69; sql l.92); a key failure is
+                         // reported only at step 7, after authority (logic l.33; 08.3); a
+                         // permission trust that is not the enrolled permission-credentials-v1
+                         // digest; session unavailable or invalid_stored_data (06.2); unstorable
+                         // or invalid stored graph data (06.1); graph load missing, unavailable
+                         // or invalid_data (07.1); evaluator facts_unavailable (08.1).
     invalid_retained_data, // Broken receipt closure (logic l.126; sql l.137, l.147).
     uncertain              // Writer outcome not yet resolved (logic l.98-100, l.141-142).
 };
@@ -102,6 +113,11 @@ inline constexpr std::string_view credential_reset_operation = "credentials.reco
 // Graph-failure mapping at step 3, before authority, disclosing nothing (correction 07.1;
 // 730.42; as rates at sqlite_rate_overrides.cpp:247-248): PermissionGraphFailure
 // resource_limit -> resource_limit; missing, unavailable and invalid_data -> unavailable.
+// Step-5 evaluator mapping, exactly as rates' rate_result (correction 08.1;
+// sqlite_rate_overrides.cpp:1289-1300): EffectivePermissionError input_limit, result_limit,
+// allocation_failure and std::bad_alloc -> resource_limit; facts_unavailable -> unavailable;
+// every other EffectivePermissionError -> denied. The evaluator never sees an out-of-bound
+// or malformed scope: those refuse at step 1 (08.2).
 struct CredentialRemovalTurn {
     const SqliteWorkSession &work;
     CurrentSessionSource &sessions; // Authoritative session record, e.g. SqliteAccountSessionUnit.
