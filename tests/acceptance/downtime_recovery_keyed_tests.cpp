@@ -742,4 +742,75 @@ TEST(DowntimeRecoveryKeyed, I17ProductionTariffReviewHoldAtHardEnd) {
         expect_unavailable(preview_of(f.input()), Keyed::ReconstructionLimit);
     }
 }
+
+// Round 9 (advisor 1133.40, C1133-1..-4): closure content and order. Every keyed entry
+// computes the same preview, so the preview rows pin the content. Checks the whole closure
+// and the legacy preview of the same input (header l.159-160).
+void expect_closure(const RecoveryKeyedInput &input, const std::vector<RecoveryKeyedRow> &retained,
+                    const std::vector<RecoveryKeyedRow> &selected,
+                    const std::vector<ScheduledPauseWindow> &merged) {
+    const auto p = preview_of(input);
+    ASSERT_NE(closure_of(p), nullptr);
+    expect_rows(closure_of(p)->retained, retained);
+    expect_rows(closure_of(p)->selected, selected);
+    expect_merged(closure_of(p)->merged, merged);
+    expect_legacy(p.preview, legacy_of(input.original));
+}
+
+// C1133-1, l.131-132: merged uses the retained effective window. T is stopped at 500, inside
+// (-1,000, 2,000), so it projects (-1,000, 500), apart from S. Count runs Main 3,500 over
+// [500, 2,000) and [6,000, 8,000), then Grace 500 of 3,000 up to the restart at 8,500.
+TEST(DowntimeRecoveryKeyed, I26MergedProjectsStopInsideRetainedWindow) {
+    auto f = with_t({{"T", key(-1'000), window(-1'000, 2'000), at(500)}}, 1);
+    const auto input = f.input();
+    expect_closure(input, {row("T", key(-1'000), -1'000, 2'000, at(500))}, {s_row},
+                   {window(-1'000, 500), window(2'000, 6'000)});
+    const auto p = preview_of(input);
+    ASSERT_TRUE(p.preview.count_elapsed);
+    expect_timer(p.preview.count_elapsed->timer,
+                 {TimerLifecycle::Active, CountdownPhase::Grace, 0, 2'500, false});
+    EXPECT_EQ(p.count_schedule_trace, (std::vector<RecoveryScheduleTraceEntry>{
+                                          {at(500), RecoveryScheduleMembership::Left},
+                                          {at(2'000), RecoveryScheduleMembership::Entered},
+                                          {at(6'000), RecoveryScheduleMembership::Left}}));
+}
+
+// C1133-2, l.113-116, legacy R18's fold: +02:00 until 01:00Z, then +01:00, so local 02:30
+// RunTwice is 00:30Z (First, delivered) and 01:30Z (Second). Restart 91 min selects Second.
+TEST(DowntimeRecoveryKeyed, I27SelectedKeyKeepsSecondFoldRun) {
+    static const std::vector<ScheduleZoneTransition> fold{{t0 + 60 * 60'000, 3'600}};
+    constexpr std::int64_t local = 2 * 3'600'000 + 30 * 60'000;
+    Fixture f;
+    f.schedules.clear();
+    f.delivered.clear();
+    f.add("S", local, 2 * 60'000, {key(local)});
+    f.schedules[0].recurrence.fold_policy = ScheduleFoldPolicy::RunTwice;
+    f.zone.offset_at_start_seconds = 7'200;
+    f.zone.transitions = fold;
+    f.restart = 91 * 60'000;
+    f.delivery.retained_delivery_keys = 1;
+    expect_closure(f.input(), {},
+                   {row("S", key(local, ScheduleFoldRun::Second), 90 * 60'000, 92 * 60'000)},
+                   {window(90 * 60'000, 92 * 60'000)});
+}
+
+// C1133-3, l.126-127: S (configured first) starts at 2,000, A (second) at 1,000: A first.
+TEST(DowntimeRecoveryKeyed, I28SelectedRowsSortedAcrossSchedules) {
+    Fixture f;
+    f.add("A", 1'000, 500);
+    expect_closure(f.input(), {}, {row("A", key(1'000), 1'000, 1'500), s_row},
+                   {window(1'000, 1'500), window(2'000, 6'000)});
+}
+
+// C1133-4, l.126-128: same start and ref (as K15); nominal -30,000 (Second) precedes
+// nominal -1,000 (First), although First precedes Second. 3 keys with T's delivered key.
+TEST(DowntimeRecoveryKeyed, I29NominalStartBeforeRunTieBreak) {
+    auto f = with_t({{"R", key(-1'000), window(-1'000, 500), nullopt},
+                     {"R", key(-30'000, ScheduleFoldRun::Second), window(-1'000, 1'000), nullopt}},
+                    3);
+    expect_closure(f.input(),
+                   {row("R", key(-30'000, ScheduleFoldRun::Second), -1'000, 1'000),
+                    row("R", key(-1'000), -1'000, 500)},
+                   {s_row}, {window(-1'000, 1'000), window(2'000, 6'000)});
+}
 } // namespace
