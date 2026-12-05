@@ -73,9 +73,9 @@ without losing a specified behaviour.
 to a tests stage that starts after this rule merged. A stage that started earlier
 continues under its recorded limits and review sequence.
 
-- **When a table is needed.** A tests stage requires a case table if any of its
-  acceptance criteria covers a specified format, including a text, file, byte or
-  wire format, specifies which refusal takes precedence when more than one
+- **When a table is needed.** A tests stage requires a case table if the
+  behavior under test includes a specified format, including a text, file, byte
+  or wire format, specifies which refusal takes precedence when more than one
   applies, or specifies an outcome or transition that depends on the current
   state and an event.
 - **Table first.** The author writes the table before the tests, from the
@@ -119,8 +119,8 @@ continues under its recorded limits and review sequence.
   the first review began, rounded down to whole lines. For a stage without a case
   table that limit is 800 lines, unless the issue already named a larger number
   and the reason. The stage limit counts here, whatever smaller cap a fix round
-  has. If the raise takes the stage above 800 lines, the new total and the reason
-  are recorded in the issue before the round proceeds. Only the
+  has. If the new stage limit exceeds 800 lines, record the new total and the
+  reason in the issue before the round proceeds. Only the
   owner may raise a limit the owner set, and only the owner approves a raise
   outside these conditions. The advisor records the stage, the initial and the
   new limit, the round and the earlier findings on the task issue and in the
@@ -222,8 +222,10 @@ plausibly have caught; the owner then keeps, widens or narrows tier A.
 Give the reviewer one packet per stage: task and brief, exact commit, owned paths,
 the contract sections and acceptance criteria that apply, checks actually run and open
 findings. Link the relevant sections instead of sending the whole contract closure.
-For a re-check, send the changed commit, the findings and their resolutions, plus
-the changed case-table rows and any sweep table that the rules above require.
+For a re-check, send the changed commit, the findings and their resolutions, and
+any changed case-table rows. Link the required sweep table when a PR exists. For a
+tier B tests re-check before the PR opens, include the sweep table in the local
+packet.
 
 For each SQLite catalog step, list every existing reader and its version and
 migration marker checks in the first catalog review packet. Include one upgrade
