@@ -1,0 +1,9 @@
+#!/bin/sh
+# stub: DEPLOYMENT-007 replaces
+#
+# DEPLOYMENT-007 (#593) tests-stage stub readiness gate, NOT an admitted gate.
+# Usage: ready PID, with Caddy's accepted --pingback connection on stdin and the
+# launcher's declared SUBATHON_EDGE_* inputs in the environment. Exit 0 means ready.
+# The gate must not wait for EOF on stdin: Caddy keeps the connection open.
+# This stub never declares readiness.
+exit 1
