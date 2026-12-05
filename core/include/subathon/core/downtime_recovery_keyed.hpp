@@ -176,10 +176,14 @@ struct RecoveryKeyedPreview {
 
 // Refusal order in every keyed call: InputLimit, InvalidInput, UnknownVersion for the
 // caller inputs other than the stored record; then (resolve only) the access refusal;
-// then the stored record: InputLimit (v1 limits above), UnknownVersion (record ref or
-// preview version), then the binding and replay checks in the legacy order. Bounds and
-// legacy-input validation do not depend on the version, and nothing derived from the
-// stored record is returned to a denied or unknown caller; every order fails closed.
+// then the stored record. An empty delivery_basis_ref, epoch_ref or caller record_ref
+// (snapshot, command, authorization) is caller InvalidInput. The stored-record block
+// order is InputLimit (v1 limits above), InvalidInput (empty stored record_ref),
+// UnknownVersion (record ref or preview version), then ReviewAlreadyPending (replay,
+// wait), then the binding and replay checks in the legacy order; after caller inputs
+// and, in resolve, after access refusal. Bounds and legacy-input validation do not
+// depend on the version, and nothing derived from the stored record is returned to a
+// denied or unknown caller; every order fails closed.
 enum class RecoveryKeyedPreviewRefusal {
     InputLimit,
     InvalidInput,

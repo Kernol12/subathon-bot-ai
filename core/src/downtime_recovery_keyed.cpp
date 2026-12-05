@@ -69,11 +69,13 @@ std::size_t distinct_input_keys(const DowntimeRecoveryInput &input) {
     return keys.size();
 }
 
-// Legacy validation of the original input, then the keyed facts: only the caller-owned
-// reasons may be declared, and the retained key count covers every key in the input. Runs
-// in full before any branch on the schedule fact or a missing UTC (R1133T2a-13).
+// Legacy validation of the original input, then the keyed facts: both delivery refs are
+// non-empty (1133.40), only the caller-owned reasons may be declared, and the retained key
+// count covers every key in the input. Runs in full before any branch on the schedule fact
+// or a missing UTC (R1133T2a-13).
 void validate_keyed_input(const RecoveryKeyedInput &input) {
     validate(input.original);
+    require(!input.delivery.delivery_basis_ref.empty() && !input.delivery.epoch_ref.empty());
     if (const auto declared = input.delivery.declared_unavailable) {
         require(*declared == Keyed::MultiEpoch || *declared == Keyed::Source ||
                 *declared == Keyed::DeliveryCoverage || *declared == Keyed::UnresolvedFrontier);
@@ -359,7 +361,7 @@ RecoveryKeyedPreview compute_preview(const RecoveryKeyedInput &input) {
 
 // ---- Stored record ----
 
-enum class StoredRefusal { InputLimit, UnknownVersion };
+enum class StoredRefusal { InputLimit, InvalidInput, UnknownVersion };
 
 std::size_t transition_count(const std::optional<RecoveryTimerProposal> &proposal) {
     return proposal ? proposal->transitions.size() : 0;
@@ -367,7 +369,8 @@ std::size_t transition_count(const std::optional<RecoveryTimerProposal> &proposa
 
 // Admits a stored record against the fixed v1 limits before any element is compared or
 // copied: the counts, then the wrapper, then the preview alone at the output tariff, then
-// the two versions (header: stored record admission and refusal order).
+// an empty record_ref, then the two versions (header: stored record admission and refusal
+// order; 1133.41).
 std::optional<StoredRefusal> admit(const RecoveryKeyedRecord &record) {
     const auto &stored = record.preview;
     const auto &legacy = stored.preview;
@@ -404,15 +407,26 @@ std::optional<StoredRefusal> admit(const RecoveryKeyedRecord &record) {
     } catch (const OutputLimit &) {
         return StoredRefusal::InputLimit;
     }
+    if (record.ref.record_ref.empty()) {
+        return StoredRefusal::InvalidInput;
+    }
     if (!known(record.ref.version) || !known(stored.version)) {
         return StoredRefusal::UnknownVersion;
     }
     return std::nullopt;
 }
 
-// A stored-record refusal in the call's own enum (every keyed enum has both names).
+// A stored-record refusal in the call's own enum (every keyed enum has all three names).
 template <typename Refusal> Refusal stored_refusal(StoredRefusal refusal) {
-    return refusal == StoredRefusal::InputLimit ? Refusal::InputLimit : Refusal::UnknownVersion;
+    switch (refusal) {
+    case StoredRefusal::InputLimit:
+        return Refusal::InputLimit;
+    case StoredRefusal::InvalidInput:
+        return Refusal::InvalidInput;
+    case StoredRefusal::UnknownVersion:
+        break;
+    }
+    return Refusal::UnknownVersion;
 }
 
 // ---- Whole-record equality (header: "every ordered field and explicit tag") ----
@@ -602,6 +616,7 @@ observe_keyed_recovery_review_wait(const RecoveryKeyedInput &input,
         charge_record_ref(budget, snapshot.record);
         validate_keyed_input(input);
         validate(snapshot.review);
+        require(!snapshot.record.record_ref.empty());
         if (!known(input.version) || !known(snapshot.record.version)) {
             return Refusal::UnknownVersion;
         }
@@ -664,6 +679,9 @@ resolve_keyed_recovery_review(const RecoveryKeyedInput &input, const RecoveryKey
             require(refusal != nullptr);
             validate(*refusal);
         }
+        require(!snapshot.record.record_ref.empty() &&
+                !command.expected_record.record_ref.empty() &&
+                (!authorization || !authorization->record.record_ref.empty()));
         if (!known(input.version) || !known(snapshot.record.version) ||
             !known(command.expected_record.version) ||
             (authorization && !known(authorization->record.version))) {
