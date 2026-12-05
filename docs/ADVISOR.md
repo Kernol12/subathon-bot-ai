@@ -97,8 +97,8 @@ lists below put them.
 13. Every Junie run, as described below.
 14. An authorized step that the Claude track also declines.
 15. A sandbox exception outside an existing owner approval.
-16. A raise of a tests stage's line limit beyond the one raise that "Case tables"
-    in [the workflow](AGENT_WORKFLOW.md) allows the advisor.
+16. Any raise of a tests stage's line limit that "Case tables" in
+    [the workflow](AGENT_WORKFLOW.md) reserves for the owner.
 
 An escalation states the subject in plain words, the options, the advisor's
 recommendation and the consequences. When the subject is technical, it says what
