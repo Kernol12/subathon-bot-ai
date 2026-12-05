@@ -1420,7 +1420,7 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 37 || { echo "Expected exactly 37 SESSION-010 S3 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
-      - name: Run required-success SESSION-010 Via widening through the pinned edge (#593 I23)
+      - name: Run required-success SESSION-010 Via ingress check on the loopback fixture (#593 I23)
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_ctest() {
