@@ -3,7 +3,7 @@
 // Sources: exact-valuation-storage-v1 (SC) §2 l.145-169, §4 l.220-224 (logical B), §7
 // l.495, §8 l.670-671; rate-snapshots-api-v1 l.304-312 (metric table); advisor 553.5, 553.8
 // (bool = 1, uint32 = 4). Byte sizes: field walks in build/evidence/553/t1b/pin-r1/README.md
-// (T1-T7) and build/evidence/553/t1b/fix-r1/README.md (T8, T9).
+// (T1-T7), build/evidence/553/t1b/fix-r1/README.md (T8, T9) and fix-r2/README.md (T10).
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -315,6 +315,37 @@ TEST(ExactPlanBounds, CaptureSourceSelectionBytesOverLimitRefused) {
     m.out = modifiers(1);
     const auto input = capture(true, 0, std::string(selections_over, 'c'));
     refuses([&] { return capture_application_plan("p", input, r, m); }, r, m, false);
+}
+
+// History mass (R553B1-1), hand field walk in fix-r2 README T10: revision 1 stores three
+// Exact 1/3 requests, one rule and one modifier (134 B); the revise adds capture(true) and
+// decision(R) (80 + |R|). Plan 215 + |R|; the sources return nothing, so overage is input-only.
+constexpr std::size_t history_mass_at = 1048361;   // T10: 215 + |R| = mib
+constexpr std::size_t history_mass_over = 1048362; // T10: 215 + |R| = mib + 1
+ApplicationPlan history_with_mass() {
+    return {"p", {{1, std::nullopt, with_thirds("c"), rules(1), modifiers(1), std::nullopt}}};
+}
+TEST(ExactPlanBounds, ReviseHistoryMassBytesAtLimitAreAccepted) {
+    Rules r;
+    Modifiers m;
+    const auto plan = revise_application_plan(history_with_mass(), 1, capture(true),
+                                              decision(std::string(history_mass_at, 'x')), r, m);
+    ASSERT_EQ(plan.revisions.size(), 2U);
+    EXPECT_EQ(plan.revisions[0].captured.requested_effects,
+              std::vector<RequestedEffect>(3, third()));
+    EXPECT_EQ(plan.revisions[0].rules, rules(1));
+    EXPECT_EQ(plan.revisions[0].modifiers, modifiers(1));
+    ASSERT_TRUE(plan.revisions[1].override_decision.has_value());
+    EXPECT_EQ(plan.revisions[1].override_decision->reason.size(), history_mass_at);
+}
+TEST(ExactPlanBounds, ReviseHistoryMassBytesOverLimitRefusedBeforeSources) {
+    Rules r;
+    Modifiers m;
+    const auto original = history_with_mass();
+    const auto replacement = capture(true);
+    const auto audit = decision(std::string(history_mass_over, 'x'));
+    refuses([&] { return revise_application_plan(original, 1, replacement, audit, r, m); }, r, m,
+            true);
 }
 
 // ---- Legacy-only calls are not newly limited (SC l.166-167) -----------------------
