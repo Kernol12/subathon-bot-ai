@@ -74,7 +74,7 @@ separately from In progress. Park a task when it waits on an escalated owner
 answer, and start another only within both limits. When the Parked limit is
 reached, a task that would park for any reason stays In progress instead, with the
 reason recorded on its issue, and keeps its slot; for a task in the fourth slot,
-"Fourth slot" in the checkpoint says when it may stay. Wait for the owner only when no
+"Leaving the slot" in "Fourth slot" of the checkpoint decides instead. Wait for the owner only when no
 In progress task can continue and no eligible Ready task can start. Blocked tasks name the
 prerequisite issue and use neither limit. Update the board at every start, park,
 block and merge. Process or tooling work needs an owner decision per task.

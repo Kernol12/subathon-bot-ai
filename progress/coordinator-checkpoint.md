@@ -118,8 +118,10 @@ or the local test-binary admission, the current rules in [AGENTS.md](../AGENTS.m
   slot limits. Keep concurrent tasks out of each other's owned files. The
   coordinator owns shared CMake, CI, acceptance map and checkpoint.
 - Serialize local test execution. Builds and
-  reviews may overlap. At a provider limit, pause and retry the same provider
-  on the next active turn.
+  reviews may overlap. At a provider usage limit, pause and follow "Provider
+  usage limits" in [docs/ADVISOR.md](../docs/ADVISOR.md). While "Codex authors
+  and helpers" below is in force, "Reviews come first" there governs the
+  hourly Codex attempts across all tasks.
 - Main CI stops new work on a build or test failure. A failure in
   **Prepare authenticated Ubuntu package acquisition** before build or test
   does not stop new work. The authorized [main rerun](https://github.com/Kernol12/subathon-bot-ai/pull/714#issuecomment-6993941079)
@@ -263,8 +265,10 @@ and providers — default restored" and "Codex model") wherever they differ from
   before.
 - **A Codex review at a usage limit.** The review waits and other authorized work
   continues. "Provider usage limits" in [docs/ADVISOR.md](../docs/ADVISOR.md)
-  applies unchanged; for Codex allocations under "Codex authors and helpers",
-  "Reviews come first" there sets the order of the hourly attempts. The Codex gate stays pending, and this paragraph gives no
+  applies unchanged. While "Codex authors and helpers" below is in force,
+  "Reviews come first" there governs the hourly Codex attempts across all
+  tasks: ready Codex reviews go first on their existing allocations, including
+  reviews of tasks in ordinary slots. The Codex gate stays pending, and this paragraph gives no
   permission to replace it with a Claude review. If the owner decides otherwise
   for one tier A review, its proof links that decision in `owner_authorization`;
   that `tools/workflow.py` accepts such a link grants nothing by itself.
@@ -515,54 +519,82 @@ and providers — default restored" and "Codex model") wherever they differ from
       and "Reviews come first" above are unchanged. The MVP rule, the desktop
       priority and the normal order in [AGENTS.md](../AGENTS.md) decide the
       pick among the Ready tasks eligible for the fourth slot.
-    - **Holding it.** The task holds the fourth slot while that stage has
-      running work or a recorded pending gate: a review, CI, the merge, or a
-      resume at a Codex usage limit on the existing allocation.
-    - **When the stage closes.** The coordinator checks eligibility again when
-      the current stage closes under [the workflow](../docs/AGENT_WORKFLOW.md),
-      also when a tier B tests stage closes before implementation in the same
-      PR. When the issue is complete, the slot is released. Otherwise the task
-      keeps the fourth slot only if its next stage qualifies and starts in that
-      turn with a recorded Codex author assignment, as "Reviews come first"
-      allows. If not, the task releases the fourth slot. It takes an ordinary
-      slot if one is available under the standing limits. If none is, the issue
-      returns to Ready for its next stage, with the reason and the receipts of
-      the completed stage recorded on it, and the normal pick order applies.
-    - **When the stage stops qualifying or needs a Claude author.** This covers
-      a reassessment under "Which stages qualify" and the takeover under
-      "Claude takeover after a filter-refused Codex author or helper". The
-      coordinator stops the stage's work, preserves the existing evidence and
-      releases the fourth slot before any Claude author starts. If an ordinary
-      slot is available under the standing limits, the task moves into it and
-      the authorized Claude session starts there. If none is, the issue returns
-      to Ready with the unfinished stage, the preserved work and the next
-      authorized step recorded on it, and resumes that same stage when it is
-      picked under the normal order and can take an ordinary slot. The stage
-      keeps its recorded review sequence and its review receipts. The existing
-      refusal and escalation rules apply to any stop that is still open.
-    - **Parking.** Parking releases the fourth slot. At the Parked limit, a
-      task stays In progress in the fourth slot only while its current stage
-      remains eligible. A task that resumes from Parked must meet the
-      conditions of the slot it takes. When a task that waits on an escalation
-      has lost its eligibility and neither a Parked place nor an ordinary slot
-      is available, it releases the fourth slot and returns to Ready with
-      `owner-hold`, and with `security-blocked` where that label applies; the
-      escalation and the stop stay in force (owner decision, 2026-12-06).
-    - **End.** When the owner ends this item or the Claude trial, the fourth
-      slot is released at that moment. A stage started there continues only in
-      an ordinary slot. If capacity alone prevents that, the issue returns to
-      Ready for the same unfinished stage, with its work, recorded review
-      sequence and receipts preserved. Existing refusal stops and the standing
-      escalation and Parked rules stay in force.
+    - **Holding it.** The advisor's turn check verifies that the stage is still
+      eligible and that one of these accounts for the slot, recorded on the
+      issue: running stage work; a required pending workflow gate such as
+      intended red, a review, a fix-round approval, CI or the merge; a Codex
+      usage pause on the existing allocation; or a hold that the Parked limit
+      permits, as "Leaving the slot" says. The standing escalation rules apply
+      to an owner question, and local tests stay serialized. When none of these
+      accounts for the slot, the task releases it.
+    - **When the slot is released.** The task releases the fourth slot:
+      - when the issue is complete;
+      - when the current stage closes under
+        [the workflow](../docs/AGENT_WORKFLOW.md), also when a tier B tests
+        stage closes before implementation in the same PR, unless the next
+        stage qualifies and starts in that turn with a recorded Codex author
+        assignment, as "Reviews come first" allows;
+      - when the stage stops qualifying under "Which stages qualify". The
+        coordinator checks eligibility again after any recorded refusal, before
+        an otherwise authorized replacement starts;
+      - before any Claude session writes any part of the stage, including a
+        fix, a takeover under "Claude takeover after a filter-refused Codex
+        author or helper" and a shared-file edit written by the coordinator.
+        Integrating an existing edit, reviewing and read-only help follow
+        their existing role rules and do not by themselves release the slot;
+      - when the task parks;
+      - when the owner ends this item or the Claude trial, at that moment.
+    - **Leaving the slot.** On every release the coordinator stops the stage's
+      work in the fourth slot, preserves the existing evidence, and applies
+      the standing stop, Blocked and Parked rules before choosing where the
+      task goes:
+      - A task that must park takes a Parked place if one is free. At the
+        Parked limit, a task whose stage is still eligible may stay In
+        progress in the fourth slot while this item is in force, with the
+        reason recorded. At the Parked limit, a task whose stage is no longer
+        eligible takes an ordinary slot that the standing limits allow and
+        is held there In progress with the reason recorded.
+      - One exception (owner decision "SL: A", 2026-12-06): when the task can
+        no longer use the fourth slot, awaits the owner's answer to an
+        escalated question, all eight Parked places are occupied and all
+        three ordinary slots are occupied, it moves to Ready with
+        `owner-hold`, and keeps `security-blocked` where that label applies.
+        The question and the stop stay in force. The owner's answer to that
+        question lifts the hold; nobody else removes the label.
+      - In any other case where the standing rules give the task no place on
+        the board, the work stays stopped and the coordinator obtains the
+        owner's disposition through the advisor.
+      - A task with no stop and no open question takes an ordinary slot that
+        the standing limits allow. If none is available, the issue returns to
+        Ready and is picked under the normal order.
+      The coordinator records on the issue whether the task resumes the
+      unfinished stage or starts the next one, and the stage keeps its work,
+      its recorded review sequence and its review receipts. A replacement
+      session starts only when the existing rules authorize that session and
+      that step; this paragraph gives no authority to assign a replacement or
+      to resume a refused step.
+    - **Record.** At every release the coordinator updates the board and
+      records on the issue that the task no longer holds the fourth slot, with
+      the time, the reason and where the task went. Before a Parked task
+      resumes in the fourth slot, the coordinator verifies that its stage is
+      still eligible and records the new slot assignment.
+    - **End.** When the owner ends this item or the Claude trial, "Leaving the
+      slot" applies at that moment, and a stage started in the fourth slot
+      continues only in an ordinary slot. The rule in "Ending the trial" that
+      the owner's disposition is recorded before a task with an open refusal
+      returns to Ready still applies, except for the move under "SL: A" with
+      `owner-hold`; the question, the stop, the labels and the evidence are
+      carried forward until the owner decides.
   - **Report and end.** The advisor lists in every digest, by kind, the stages
     started with a Codex author, each filter refusal and takeover, and the fix
-    rounds of each such stage. The advisor also lists each use of the fourth slot by
-    issue and stage, with the Ready and start times, whether all three ordinary
-    slots were held at the start, the release time when known, and any delay
-    when the stage had to move to an ordinary slot. Three working days after the merge of #1166 the
+    rounds of each such stage. In each digest and in that report the advisor
+    also gives each use of the fourth slot by issue and stage, with the Ready
+    and start times, and states whether the slot let the stage start before it
+    could have taken an ordinary slot under the standing limits. Those results
+    stand beside the #1178 baseline of 4 hours 28 minutes in Ready, with the
+    release times and any delay on a move to an ordinary slot when known. Three working days after the merge of #1166 the
     advisor puts the count to the owner with the options to keep, widen or end
-    this item. That report gives the fourth-slot results beside the #1178
-    baseline and asks the owner to judge the slot with this item. The report does not end it; only the owner does. When the owner
+    this item, and asks the owner to judge the fourth slot with it. The report does not end it; only the owner does. When the owner
     ends this item, or the Claude trial as "Ending the trial" below says, the
     coordinator starts no new assignment under this item. Completed work and
     receipts stay valid, and each started stage keeps its recorded review
@@ -577,7 +609,9 @@ and providers — default restored" and "Codex model") wherever they differ from
     pointer to "Fourth slot": in the slot rule and the Parked rule of
     [AGENTS.md](../AGENTS.md), in "Task sequence" of the workflow, and in the
     turn check, "Day and night", "Security-blocked tasks" and "Provider usage
-    limits" of docs/ADVISOR.md.
+    limits" of docs/ADVISOR.md. It also removes the sentences that point to
+    "Reviews come first" in "A Codex review at a usage limit" and in "Parallel
+    work" above and in "Provider usage limits" of docs/ADVISOR.md.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.

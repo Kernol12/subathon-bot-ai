@@ -33,8 +33,9 @@ reason.
 4. Check that every In progress task has running work. The one exception is a task
    held In progress because the Parked limit is reached, with the reason recorded
    on its issue ([AGENTS.md](../AGENTS.md)). For a task in the trial's fourth
-   slot, check that its current stage is still eligible and that running work or
-   a pending gate named in "Fourth slot" of the checkpoint accounts for the slot.
+   slot, apply "Holding it" in "Fourth slot" of the checkpoint instead: verify
+   that its current stage is still eligible and that the issue records what
+   accounts for the slot.
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
@@ -146,8 +147,8 @@ point 2 gives the reason.
   [AGENTS.md](../AGENTS.md), including the MVP rule, at any hour.
 - A task that waits on an escalation parks, and the next one starts within those
   limits. When the Parked limit is reached, a task that would park stays In
-  progress instead, as [AGENTS.md](../AGENTS.md) says; "Fourth slot" in the
-  checkpoint limits this for a task in the fourth slot.
+  progress instead, as [AGENTS.md](../AGENTS.md) says; for a task in the fourth
+  slot, "Leaving the slot" in "Fourth slot" of the checkpoint decides.
 - Open escalations reach the owner through the digests, as described under
   "Decision log" above.
 - A task with malformed-input tests or HTTP, SDK or ELF material is selected at any
@@ -186,13 +187,13 @@ in the owner's next digest, including when the task continues without the refuse
 action. For restricted material that no
 provider has refused, follow steps 1 and 2, including the evidence limits in
 step 2. If the advisor determines that the step cannot proceed within the Claude
-track's safeguards, keep the task parked under step 1 and escalate it as a gap
+track's safeguards, keep the stop in force, apply the board disposition under step 1 and escalate it as a gap
 under item 1 of "Escalated to the owner".
 
 1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
    an otherwise authorized step, or the next step requires restricted material,
    the coordinator parks the task (or holds it In progress when the Parked limit is
-   reached, as [AGENTS.md](../AGENTS.md) and, for the fourth slot, the checkpoint say) and records the exact step in a numbered
+   reached, as [AGENTS.md](../AGENTS.md) says; for a task in the fourth slot, "Leaving the slot" in the checkpoint decides) and records the exact step in a numbered
    question for the advisor. Use `security-blocked` for a safeguard refusal.
    Preserve the evidence. The coordinator makes no retry or rewording and sends
    no execution request to another provider.
@@ -221,9 +222,10 @@ under item 1 of "Escalated to the owner".
 When a provider reports a usage limit, the advisor tells the owner once, in the
 next digest or at once when all work is stopped, and attempts a short resume every
 hour. Resume on the existing allocation
-with the same provider. For Codex allocations under the trial's item "Codex
-authors and helpers", "Reviews come first" in the checkpoint sets the order of
-the hourly attempts.
+with the same provider. While the trial's item "Codex authors and helpers" is
+in force, "Reviews come first" in the checkpoint governs the hourly Codex
+attempts across all tasks: ready Codex reviews go first on their existing
+allocations, including reviews of tasks in ordinary slots.
 
 ## Review
 
