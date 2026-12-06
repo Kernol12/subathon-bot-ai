@@ -491,9 +491,45 @@ and providers — default restored" and "Codex model") wherever they differ from
     does not block this. Meanwhile a stage that has not started may be assigned
     to a Claude author, recorded before it starts; a stage already started with
     a Codex author waits and is not moved.
+  - **Fourth slot (owner decision, 2026-12-06).** The owner approved "a fourth
+    slot that only a Codex-authored stage may use, as part of the trial", with
+    the words "codex slot yes", after the first stage under this item had waited
+    4 hours 28 minutes for a free slot (#1178, Ready 00:04, started 04:32 on
+    2026-12-06). It applies from the merge of the pull request that added this
+    paragraph. While this item is in force, the coordinator may keep one task In
+    progress beside the three that [AGENTS.md](../AGENTS.md) allows, under
+    these conditions:
+    - The task's current stage qualifies under "Which stages qualify" and was
+      started with a Codex author under this item, with the assignment
+      recorded on the issue before the start. The assignment also records that
+      the task holds the fourth slot.
+    - The fourth slot holds one task at a time. A stage that qualifies may
+      also use one of the three ordinary slots; a stage with a Claude author
+      never uses the fourth slot.
+    - Every other limit is unchanged and counts all four tasks: different
+      modules, at most one migration at a time, the Parked limit, serialized
+      local test execution, and "Reviews come first" below. The task is picked
+      by the normal order in [AGENTS.md](../AGENTS.md) among the eligible Ready
+      tasks whose next stage qualifies.
+    - The task holds the fourth slot through the stage's reviews, CI and merge,
+      and through a wait at a Codex usage limit. When the stage has merged, the
+      task keeps the fourth slot only if its next stage also qualifies and
+      starts with a Codex author. Otherwise it moves to an ordinary slot when
+      one is free, and until then it returns to Ready with the reason recorded
+      on its issue.
+    - When the stage goes to a Claude author, by a takeover or a reassignment
+      under this item, the task moves to an ordinary slot if one is free. If
+      none is free, it keeps the fourth slot until that stage has merged, and
+      the coordinator starts no other task in the fourth slot meanwhile. The
+      coordinator records this on the issue and the advisor lists it in the
+      owner's next digest.
+    - The fourth slot ends with this item. After the end the coordinator starts
+      no task in it; a stage already started there may finish.
   - **Report and end.** The advisor lists in every digest, by kind, the stages
     started with a Codex author, each filter refusal and takeover, and the fix
-    rounds of each such stage. Three working days after the merge of #1166 the
+    rounds of each such stage. The advisor also lists each task that held the
+    fourth slot, how long it waited in Ready before its start, and each case
+    where a stage with a Claude author kept the fourth slot. Three working days after the merge of #1166 the
     advisor puts the count to the owner with the options to keep, widen or end
     this item. The report does not end it; only the owner does. When the owner
     ends this item, or the Claude trial as "Ending the trial" below says, the
@@ -506,7 +542,8 @@ and providers — default restored" and "Codex model") wherever they differ from
     refused step resumes only after the owner's disposition. Removing this item also removes its pointers in
     "Roles" and "Refused steps" above, in "Roles" of
     [the workflow](../docs/AGENT_WORKFLOW.md), in "Security-blocked tasks" in
-    [docs/ADVISOR.md](../docs/ADVISOR.md) and in point 2 of ADR-0014.
+    [docs/ADVISOR.md](../docs/ADVISOR.md) and in point 2 of ADR-0014, and the sentence
+    on the fourth slot in the slot rule of [AGENTS.md](../AGENTS.md).
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.

@@ -67,7 +67,9 @@ interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
 Keep at most three In progress in different modules, including work waiting for CI
-or merge, and at most one migration at a time. Keep at most eight Parked, counted
+or merge, and at most one migration at a time. While the trial item "Codex authors and
+helpers" in `progress/coordinator-checkpoint.md` is in force, its paragraph "Fourth
+slot" allows one more In progress task under the conditions stated there. Keep at most eight Parked, counted
 separately from In progress. Park a task when it waits on an escalated owner
 answer, and start another only within both limits. When the Parked limit is
 reached, a task that would park for any reason stays In progress instead, with the
