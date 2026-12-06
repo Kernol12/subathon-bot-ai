@@ -103,6 +103,8 @@ class Api013SettlementTests final : public QObject {
                 r.publish_g2();
                 refused(q.try_stage(StageKind::initial_read, payload("a")),
                         AuthFailure::unavailable, "No post on a superseded pin");
+                // C600B-1: C:215 closes Q but does not order the close against the return.
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
             }
             require_ended(q, AuthFailure::unavailable, "Q ends unavailable after g2");
             require(r.consumer->bodies == 0 && r.directory->calls == 0, "No lookup or body");
@@ -282,7 +284,13 @@ class Api013SettlementTests final : public QObject {
                 return require(r.consumer->bodies == 0 && r.consumer->settled.empty(),
                                "No body, unit or writer result after a refused entry");
             }
-            r.wait([&] { return r.consumer->settled.size() == 1; }, "Accepted wrapper settles");
+            // T600-B8/V600B-3: settle and Q's close are both required; their order is open.
+            r.wait(
+                [&] {
+                    return r.consumer->settled.size() == 1 &&
+                           q.status().state == auth::RequestState::ended;
+                },
+                "Accepted wrapper settles and Q ends");
             const auto &s = r.consumer->settled[0];
             require(s.transaction == TransactionOutcome::not_started &&
                         s.error == WorkError::missing_transaction,
@@ -511,11 +519,16 @@ class Api013SettlementTests final : public QObject {
             read_then(r);
             std::optional<auth::AuthResult<std::uint64_t>> later;
             std::optional<Snapshot> before, after;
+            // C600R7-1 (RC20 l.54 "calls no directory port"): the first body's lookup is
+            // counted already; the refusal adds none, around the call or after the drain.
+            std::optional<unsigned> calls_before, calls_after;
             r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
                 if (later)
                     return;
                 before = snapshot(r);
+                calls_before = r.directory->calls;
                 later = c.try_stage(k, payload("x"));
+                calls_after = r.directory->calls;
                 after = snapshot(r);
             };
             (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Registered first stage");
@@ -523,10 +536,12 @@ class Api013SettlementTests final : public QObject {
             refused(*later, AuthFailure::unavailable,
                     "Foreign kind from the completion refuses unavailable");
             require(unchanged(*before, *after), "Refusal reserves, copies and posts nothing");
+            require(*calls_after == *calls_before, "The refusal calls no directory port");
             QTest::qWait(200); // bounded drain: a posted foreign stage would run here
             require(r.consumer->bodies == 1 && r.consumer->settled.size() == 1 &&
                         r.consumer->completions == 1,
                     "Only the first stage ran; no foreign body or settle");
+            require(r.directory->calls == *calls_before, "No directory lookup after the refusal");
             require(q.status().state == auth::RequestState::live && !q.status().cause,
                     "Q stays live with no cause");
         });

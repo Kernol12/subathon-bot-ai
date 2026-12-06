@@ -358,6 +358,7 @@ int child(int argc, char **argv, const QJsonObject &config) {
     options.store_path = store.path.toStdString();
     options.writer_limits = account_sessions_fixture::limits();
     options.limits.associations = 2;
+    options.auth.requests = std::min(options.auth.requests, options.limits.associations); // R6
     options.limits.per_peer = 2;
     options.installation = config.value("installation").toString("I").toStdString();
     const auto response_cap = config.value("response_cap").toInt();

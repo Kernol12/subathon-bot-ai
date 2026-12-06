@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# API-013 (#600) tests stage T1a, opt-in (SUBATHON_BUILD_API_013_STAGE1, default OFF), not
-# in CI until the implementation PR enrols it. stub.cpp: inert definitions of the proposed
-# auth surface for this target only. Ingress::mark_ordered is #1020's production one (A03).
+# API-013 (#600) acceptance, opt-in (SUBATHON_BUILD_API_013_STAGE1, default OFF), run by the
+# native job against the production auth host. stub.cpp: the testing::AuthAccess seam
+# definitions for these targets only (Q600-I1); the auth surface is subathon_api_host_auth.
 # One process per row: the native profile installs once per process (as api-host).
 add_executable(server_api_013_continuation continuation_tests.cpp stub.cpp)
 set_target_properties(server_api_013_continuation PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_continuation PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(server_api_013_continuation PRIVATE
-    subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
+    subathon_api_host_auth Qt6::Test subathon_test_fixtures)
 subathon_target_options(server_api_013_continuation)
 foreach(api_013_case IN ITEMS
         A01_no_producer A02_no_budget:unregistered A02_no_budget:unknown
@@ -23,10 +23,13 @@ foreach(api_013_case IN ITEMS
         A13_permit_exclusion:live A13_permit_exclusion:cancelled
         A14_entry_versus_running:6001 A14_entry_versus_running:11000
         A15_missing_then_change A16_missing_stage_gate:refusal A16_missing_stage_gate:success
-        A17_stale_unchanged:refusal A17_stale_unchanged:success)
+        A17_stale_unchanged:refusal A17_stale_unchanged:success A18_ordered_race
+        A19_refusal_leaves_peer_markable:no_producer A19_refusal_leaves_peer_markable:busy
+        A20_reply_reservation:slots A20_reply_reservation:capacity A20_reply_reservation:excess
+        A21_control_charge)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_continuation "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
-        LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
 # T1b: policy, cancellation, stop, settlement and finish (its own tests stage).
@@ -35,7 +38,7 @@ set_target_properties(server_api_013_settlement PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_settlement PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(server_api_013_settlement PRIVATE
-    subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
+    subathon_api_host_auth Qt6::Test subathon_test_fixtures)
 subathon_target_options(server_api_013_settlement)
 foreach(api_013_case IN ITEMS
         B01_handoff_deadline:12999 B01_handoff_deadline:13000 B02_policy_changed:before_post
@@ -61,7 +64,7 @@ foreach(api_013_case IN ITEMS
         B18_registered_phase)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_settlement "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
-        LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()
 # T1c: secrets, elapsed time, limits and copies (its own tests stage, advisor 600.13).
@@ -70,7 +73,7 @@ set_target_properties(server_api_013_resources PROPERTIES AUTOMOC ON)
 target_include_directories(server_api_013_resources PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(server_api_013_resources PRIVATE
-    subathon_api_host subathon_session_resolution Qt6::Test subathon_test_fixtures)
+    subathon_api_host_auth Qt6::Test subathon_test_fixtures)
 subathon_target_options(server_api_013_resources)
 foreach(api_013_case IN ITEMS
         C01_writer_admission_refused:queue_full C01_writer_admission_refused:not_open
@@ -78,10 +81,76 @@ foreach(api_013_case IN ITEMS
         C02_password_size:1025 C03_job_wipe:nul C03_job_wipe:empty C03_job_wipe:cancelled
         C04_elapsed_rest:overflow C04_elapsed_rest:queued C04_elapsed_rest:cross_thread
         C05_scope_misuse:retained_clock C05_scope_misuse:foreign_thread
-        C05_scope_misuse:elapsed_revoked C05_scope_misuse:reentrant C06_cumulative_copies C07_invalid_options:zero
-        C07_invalid_options:inequality C08_stage_after_cancel)
+        C05_scope_misuse:elapsed_revoked C05_scope_misuse:reentrant C06_cumulative_copies
+        C07_invalid_options:zero
+        C07_invalid_options:inequality C08_stage_after_cancel C09_control_profile:over
+        C09_control_profile:exact C09_control_profile:sum C10_worker_elapsed:holder
+        C10_worker_elapsed:foreign C10_worker_elapsed:revoked C10_worker_elapsed:concurrent
+        C11_reader_lifetime:returned_same C11_reader_lifetime:holder_exited
+        C11_reader_lifetime:second_worker C11_reader_lifetime:second_qt
+        C11_reader_lifetime:work_ended C11_reader_lifetime:cancelled
+        C11_reader_lifetime:host_revoked C11_reader_lifetime:peer_closed
+        C11_reader_lifetime:second_io C11_reader_lifetime:job_freed
+        C11_reader_lifetime:second_facade_worker C12_other_borrow:returned_same_qt
+        C12_other_borrow:returned_same_worker C12_other_borrow:holder_exited_qt
+        C12_other_borrow:holder_exited_worker C12_other_borrow:second_facades_qt
+        C12_other_borrow:second_facades_worker C13_same_worker_borrow:returned_a
+        C13_same_worker_borrow:later_borrow C14_work_ended_other_borrow:other_qt
+        C14_work_ended_other_borrow:other_worker C15_revoked_pending:worker_regression
+        C15_revoked_pending:io_regression C15_revoked_pending:source_failed
+        C16_floor_pairs:w_x C16_floor_pairs:io_w C16_floor_pairs:qt_w C16_floor_pairs:w_io
+        C16_floor_pairs:w_qt C16_floor_pairs:io_qt C17_floor_scope:w_two_borrows
+        C17_floor_scope:other_job C18_moved_borrow)
+    list(APPEND api_013_resources_cases "${api_013_case}")
+endforeach()
+foreach(api_013_case IN ITEMS host_gone job_freed own_returned foreign cancelled revoked_pending
+        host_destroyed_live)
+    list(APPEND api_013_resources_cases "C19_before_forwarding:${api_013_case}")
+endforeach()
+foreach(api_013_case IN ITEMS
+        io_ret_pal_wend_fail o_copy_fail o_mv_copy o_mv_copy_fail o_mv_fail o_mvo_copy
+        o_mvo_copy_fail o_mvo_fail o_ob_copy o_ob_copy_fail o_ob_fail o_pal_copy o_pal_copy_fail
+        o_pal_mv o_pal_mv_copy o_pal_mv_copy_fail o_pal_mv_fail o_pal_ob o_pal_ob_copy
+        o_pal_ob_copy_fail o_pal_ob_fail o_pbl_copy o_pbl_copy_fail o_pbl_fail o_pbl_mv
+        o_pbl_mv_copy o_pbl_mv_copy_fail o_pbl_mv_fail o_pbl_mvo o_pbl_mvo_copy
+        o_pbl_mvo_copy_fail o_pbl_mvo_fail o_ret_newo_fail qt_ret_fail x_mv_fail x_mvo_fail x_ob
+        x_ob_fail x_pal_fail x_par x_par_fail x_pbl x_pbl_fail x_pbl_ob x_pbl_ob_fail x_pbr
+        x_pbr_fail)
+    list(APPEND api_013_resources_cases "C21_reader_cells:${api_013_case}")
+endforeach()
+# C20 rows, as C20_floor_order_data names them: every ordered pair of different readers, and
+# each reader with itself through each path, under each obtaining order.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_first IN ITEMS qt io w x y)
+        foreach(api_013_second IN ITEMS qt io w x y)
+            if(NOT api_013_first STREQUAL api_013_second)
+                set(api_013_paths "")
+            elseif(api_013_first MATCHES "^(qt|io)$")
+                set(api_013_paths same_ facade_)
+            else()
+                set(api_013_paths same_ copy_ facade_ borrow_)
+            endif()
+            foreach(api_013_path IN ITEMS ${api_013_paths} "")
+                if(api_013_path STREQUAL "" AND api_013_first STREQUAL api_013_second)
+                    continue()
+                endif()
+                list(APPEND api_013_resources_cases
+                     "C20_floor_order:${api_013_first}_${api_013_second}_${api_013_path}${api_013_order}")
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
+# C22 rows (T600I-37), as C22_floor_read_order_data names them: three reads, under each
+# obtaining order.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_reads IN ITEMS w_qt_x w_io_x w_x_y w_x_x w_x_y_dn w_x_w_dn w_qt_w_dn
+            qt_x_qt_dn qt_io_qt_dn io_x_io_dn w_io_w_dn io_qt_io_dn)
+        list(APPEND api_013_resources_cases "C22_floor_read_order:${api_013_reads}_${api_013_order}")
+    endforeach()
+endforeach()
+foreach(api_013_case IN LISTS api_013_resources_cases)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
-        LABELS "api-013;acceptance;qt;server;intentional-red" TIMEOUT 180
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()

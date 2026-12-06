@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "api_host_auth_peer.hpp"
 #include "api_host_internal.hpp"
 #include "api_host_ordered.hpp"
 #include "session_clock_host_internal.hpp"
@@ -86,6 +87,13 @@ struct Record {
     bool wake = false, wake_counted = false;
     std::atomic<bool> abandoned{false};
     End end = End::idle;
+    // API-013 (rebase R1): an auth stage record. It holds no association of its own (its
+    // original request does), its reply deadline is capped by the original's lease (RC14),
+    // `auth_reserve` is its reply copy reservation in the response pool (C:77) and
+    // `auth_fault` its admission fault slot (test-only seam; production leaves it empty).
+    std::shared_ptr<detail::AuthStage> auth;
+    U64 reply_cap = max, auth_reserve = 0;
+    std::optional<StorageError> *auth_fault = nullptr;
     CommandView view() const {
         return {
             route, {correlation.data(), correlation_size}, {input.get(), std::size_t(input_size)}};
@@ -101,7 +109,7 @@ struct Response {
     bool consumed = false;
     U64 owners = 1;
 };
-struct Engine : std::enable_shared_from_this<Engine> {
+struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
     QObject context;
     const std::thread::id owner = std::this_thread::get_id();
     Options options;
@@ -149,8 +157,85 @@ struct Engine : std::enable_shared_from_this<Engine> {
     // Armed or pending wakes plus stamped wake commands not yet entered: while nonzero the
     // owner's 10 ms tick runs the deadline check (§1.20).
     std::atomic<U64> wake_work{0};
+    // API-013: the bound auth host's sweep (Qt owner only); empty without an auth host.
+    std::shared_ptr<detail::AuthTurn> auth_turn;
     Engine(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d)
         : options(std::move(o)), transport(std::move(t)), dispatcher(std::move(d)) {}
+    // ---- detail::AuthEngine (API-013). See api_host_internal.hpp. ----
+    std::mutex &host_mutex() noexcept override { return mutex; }
+    std::thread::id owner_thread() const noexcept override { return owner; }
+    const Options &host_options() const noexcept override { return options; }
+    std::shared_ptr<const native_ws::ElapsedSource> elapsed_locked() noexcept override {
+        return elapsed;
+    }
+    bool host_stopping() const noexcept override { return stopping(); }
+    bool storage_active_locked() const noexcept override { return snapshot.storage_active; }
+    void host_wake() noexcept override { wake(); }
+    static std::shared_ptr<Peer> auth_peer_of(const detail::PeerRef &p) noexcept {
+        return std::static_pointer_cast<Peer>(p);
+    }
+    bool peer_live(const detail::PeerRef &p) const noexcept override {
+        const auto peer = auth_peer_of(p);
+        return peer && peer->live.load();
+    }
+    std::optional<std::thread::id> peer_owner(const detail::PeerRef &p) const noexcept override {
+        const auto peer = auth_peer_of(p);
+        if (!peer)
+            return std::nullopt;
+        return peer->owner;
+    }
+    // C:78: auth control bytes join the host's control charge (in addition to its own).
+    void charge_control_locked(U64 bytes) noexcept override { snapshot.control_charge += bytes; }
+    void release_control_locked(U64 bytes) noexcept override { snapshot.control_charge -= bytes; }
+    void release_association_locked(const detail::PeerRef &p) noexcept override {
+        if (const auto peer = auth_peer_of(p)) {
+            --snapshot.associations;
+            snapshot.association_charge -= 512;
+            --peer->associations;
+        }
+    }
+    bool post_stage_locked(const detail::PeerRef &p, std::shared_ptr<detail::AuthStage> stage,
+                           U64 entry, U64 reply_cap, std::span<const std::byte> payload,
+                           U64 reply_reserve,
+                           std::optional<StorageError> *fault) noexcept override {
+        const auto peer = auth_peer_of(p);
+        const auto &l = options.limits;
+        const auto slot = std::find(records.begin(), records.end(), nullptr);
+        if (!peer || !peer->live.load() || slot == records.end() ||
+            payload.size() > l.input_capacity - snapshot.input.capacity ||
+            snapshot.input.copies >= l.input_slots ||
+            reply_reserve > l.response_capacity - snapshot.response.capacity ||
+            snapshot.response.copies >= l.response_slots)
+            return false;
+        std::shared_ptr<Record> r;
+        try {
+            r = std::make_shared<Record>();
+            r->input = std::make_unique<std::byte[]>(payload.size());
+        } catch (...) {
+            return false;
+        }
+        std::copy(payload.begin(), payload.end(), r->input.get());
+        r->id = ++next_id;
+        r->deadline = entry;
+        r->peer = peer;
+        r->route = RouteId::installation; // entry applies the installation readiness gate
+        charge(snapshot.input, payload.size());
+        r->input_charge = r->input_size = payload.size();
+        charge(snapshot.response, reply_reserve);
+        r->auth_reserve = reply_reserve;
+        r->reply_cap = reply_cap;
+        r->auth_fault = fault;
+        r->auth = std::move(stage);
+        *slot = std::move(r);
+        return true;
+    }
+    std::shared_ptr<session_clock::detail::BindingState> clock_binding() noexcept override {
+        return clock_state;
+    }
+    void bind_auth_turn(std::shared_ptr<detail::AuthTurn> t) noexcept override {
+        auth_turn = std::move(t);
+    }
+    void consume_host_stop() override { consume_stop(); }
     // A FIFO reply entry owns its record, whose Peer owns the FIFO: drop entries a host
     // destroyed before its owner cleanup still holds, so that cycle cannot leak.
     ~Engine() {
@@ -340,6 +425,10 @@ struct Engine : std::enable_shared_from_this<Engine> {
         p.metadata -= 128;
     }
     void release_input_locked(const std::shared_ptr<Record> &r) {
+        if (r->auth_reserve) { // an auth stage's reply copy reservation ends with its input
+            release(snapshot.response, r->auth_reserve);
+            r->auth_reserve = 0;
+        }
         if (!r->input_charged)
             return;
         release(snapshot.input, r->input_charge);
@@ -352,6 +441,11 @@ struct Engine : std::enable_shared_from_this<Engine> {
         if (it == records.end())
             return;
         release_input_locked(r);
+        if (r->auth) { // an auth stage: its original request holds the association (R1)
+            it->reset();
+            r->auth->released_locked();
+            return;
+        }
         --snapshot.associations;
         snapshot.association_charge -= 512;
         --r->peer->associations;
@@ -457,13 +551,28 @@ struct Engine : std::enable_shared_from_this<Engine> {
         return Admitted{};
     }
     // RC10/RC15 auth admission latch (detail::latch_auth_submission), Qt owner: one section.
-    detail::AuthSubmission latch_auth(const std::shared_ptr<Peer> &peer) {
+    // With API-013's step, the rest of try_begin_auth's gates, the association charge and
+    // its reservation join this section; a refusing step leaves the latch clear.
+    detail::AuthSubmission latch_auth(const std::shared_ptr<Peer> &peer,
+                                      detail::AuthAdmissionStep *step) {
         std::lock_guard lock(mutex);
         if (peer->ordered)
             return detail::AuthSubmission::ordered_peer;
         if (!peer->live.load())
             return detail::AuthSubmission::disconnected;
+        if (step) {
+            const auto &l = options.limits;
+            const bool room =
+                snapshot.associations < l.associations && peer->associations < l.per_peer;
+            if (!step->check(stopping(), snapshot.storage_active, room))
+                return detail::AuthSubmission::refused;
+            ++snapshot.associations;
+            snapshot.association_charge += 512;
+            ++peer->associations;
+        }
         peer->submitted = true;
+        if (step)
+            step->commit();
         return detail::AuthSubmission::admitted;
     }
     // ConnectionRef::push on Qt (§1.4, §1.5, §1.12). Every check and every charge happen in
@@ -949,6 +1058,8 @@ struct Engine : std::enable_shared_from_this<Engine> {
     }
     void turn() {
         consume_stop();
+        if (const auto t = auth_turn) // API-013: end, release and drain auth requests
+            t->turn();
         service_wakes();
         // Announce retained admissions on Qt outside the lock, before entry.
         // Slot traversal is not a FIFO-order promise; dispatch selects by id.
@@ -1045,6 +1156,8 @@ struct Engine : std::enable_shared_from_this<Engine> {
                 std::lock_guard lock(mutex);
                 release_record_locked(r);
             }
+            if (r->auth) // no unit, body, settle or completion (R1 Refused admission)
+                r->auth->denied(*denied);
             wake();
             return;
         }
@@ -1116,10 +1229,18 @@ struct Engine : std::enable_shared_from_this<Engine> {
             if (!r->peer->live.load())
                 return Failure::disconnected;
             const auto size = reply.bytes.capacity();
+            // An auth stage's reply draws on its own reply reservation (C:211, R600I-1): the
+            // reservation's bytes and slot count as free for this reply and are released in
+            // this same section when the reply is charged. A refusal leaves it in place.
+            const U64 reserved = r->auth_reserve, reserved_slot = reserved ? 1 : 0;
             if (reply.bytes.size() > options.limits.response_bytes ||
-                size > options.limits.response_capacity - snapshot.response.capacity ||
-                snapshot.response.copies >= options.limits.response_slots)
+                size > options.limits.response_capacity - snapshot.response.capacity + reserved ||
+                snapshot.response.copies - reserved_slot >= options.limits.response_slots)
                 return Failure::resource_limit;
+            if (reserved) {
+                release(snapshot.response, reserved);
+                r->auth_reserve = 0;
+            }
             charge(snapshot.response, size);
             r->reply_charge = size;
             r->reply_charged = true;
@@ -1128,6 +1249,15 @@ struct Engine : std::enable_shared_from_this<Engine> {
         r->terminal = true;
         r->end = End::finished;
         return {};
+    }
+    // The writer's admission of one unit, or an auth stage's one-shot admission fault
+    // (test-only seam, advisor 600.13 Q1) in its place; every refusal then takes the same
+    // path in forward.
+    StorageError enqueue_unit(SqliteWriter::Work body, SqliteWriter::WorkCompletion done,
+                              const std::shared_ptr<Record> &r) {
+        if (r->auth_fault && *r->auth_fault)
+            return *std::exchange(*r->auth_fault, std::nullopt);
+        return writer->enqueue_work(std::move(body), std::move(done));
     }
     ForwardResult forward(const std::shared_ptr<Record> &r, SqliteWriter::Work body,
                           SqliteWriter::WorkCompletion done) {
@@ -1152,7 +1282,7 @@ struct Engine : std::enable_shared_from_this<Engine> {
             return Failure::invalid_completion;
         r->operation = true;
         const U64 unit = ++r->unit;
-        const auto error = writer->enqueue_work(
+        const auto error = enqueue_unit(
             [this, r, unit, body = std::move(body)](auto c) {
                 r->body = true;
                 event(K::unit_entered, r->id, unit);
@@ -1205,7 +1335,8 @@ struct Engine : std::enable_shared_from_this<Engine> {
                 consume_stop();
                 after_callback(r);
                 cleanup();
-            });
+            },
+            r);
         r->operation = false;
         if (error == StorageError::none) {
             ++r->pending;
@@ -1388,14 +1519,15 @@ struct Host::Impl {
         return ConnectionRef(std::make_shared<ConnectionRef::Impl>(
             ConnectionRef::Impl{engine, std::move(peer), engine->owner}));
     }
-    static detail::AuthSubmission latch_auth(Host &h, const PeerLease &p) noexcept {
+    static detail::AuthSubmission latch_auth(Host &h, const PeerLease &p,
+                                             detail::AuthAdmissionStep *step) noexcept {
         auto &e = *h.impl_->engine;
         if (e.owner != std::this_thread::get_id())
             return detail::AuthSubmission::wrong_thread; // before any host state
         const auto peer = Ingress::Impl::peer_of(e, p);
         if (!peer)
             return detail::AuthSubmission::disconnected;
-        return e.latch_auth(peer);
+        return e.latch_auth(peer, step);
     }
     Impl(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d)
         : engine(std::make_shared<Engine>(std::move(o), std::move(t), std::move(d))),
@@ -1406,6 +1538,8 @@ struct Host::Impl {
             h->engine = engine;
             h->record = r;
             h->owner = engine->owner;
+            if (r->auth) // API-013 stage: the auth host forwards its one unit (R1)
+                return r->auth->enter(CommandHandle(std::move(h)));
             engine->dispatcher->execute(CommandHandle(std::move(h)), r->view());
         };
         engine->wake_command = [this](std::shared_ptr<Record> r) {
@@ -1426,7 +1560,13 @@ struct Host::Impl {
                 return;
             }
             auto now = e.sample();
-            auto until = now ? Engine::deadline(*now, e.options.limits.handoff_ms) : std::nullopt;
+            // An auth reply uses the shorter of the host and auth handoff limits (C:83, R6).
+            const auto handoff =
+                r->auth ? std::min(e.options.limits.handoff_ms, e.options.auth.handoff_ms)
+                        : e.options.limits.handoff_ms;
+            auto until = now ? Engine::deadline(*now, handoff) : std::nullopt;
+            if (until) // an auth reply never outlives its original's lease (C:458, RC14)
+                until = std::min(*until, r->reply_cap);
             if (!until) {
                 e.revoke_peer(r->peer);
                 e.event(K::operation_refused, r->id, 0, Failure::elapsed_unavailable);
@@ -1481,6 +1621,22 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
             l.response_bytes <= l.response_capacity &&
             e.options.writer_limits.pending_batches > 0 &&
             U64(e.options.writer_limits.pending_batches) >= l.associations;
+    // API-013 rebase R6 (C:137-138): no zero auth value, auth requests within associations,
+    // and auth wrappers (one per request, at most one per stage record) plus the ordinary
+    // wrappers of the remaining associations within the writer's pending batches (C:74).
+    const auto &al = e.options.auth;
+    for (auto n : {al.requests, al.stage_records, al.stage_attempts, al.stage_bytes,
+                   al.stage_copy_bytes, al.control_bytes, al.control_total, al.password_bytes,
+                   al.pipeline_ms, al.lease_ms, al.margin_ms, al.entry_ms, al.handoff_ms})
+        valid = valid && n && n <= U64(PTRDIFF_MAX) / 2048;
+    // The wrapper inequality is R6's wording; given requests <= associations it is already
+    // implied by the check above (pending_batches >= associations), so it never refuses alone.
+    valid = valid && al.requests <= l.associations &&
+            std::min(al.requests, al.stage_records) + (l.associations - al.requests) <=
+                U64(e.options.writer_limits.pending_batches);
+    // C:78, R:268, C:137-138: (requests + stage_records) x control_bytes <= control_total,
+    // compared by division so nothing can overflow (each value is nonzero and capped above).
+    valid = valid && al.requests + al.stage_records <= al.control_total / al.control_bytes;
     if (!valid)
         return Failure::invalid_options;
     if (!impl_->timer.arm())
@@ -1802,7 +1958,8 @@ void Ingress::disconnected(const PeerLease &p) noexcept {
         }
         for (auto &slot : e.records) {
             auto r = slot;
-            if (r && r->peer == peer && !r->entered)
+            // An auth stage stays for its own entry refusal on Qt, which tells its request.
+            if (r && r->peer == peer && !r->entered && !r->auth)
                 e.release_record_locked(r);
         }
         for (auto &slot : e.peers)
@@ -2206,12 +2363,39 @@ Result<Connected> testing::HostAccess::refuse_next_diagnostic_reserve(Host &h) {
 }
 // Host's friend; Host::Impl reaches both the Engine and the lease (Host is Ingress's
 // friend, Ingress is PeerLease's).
-detail::AuthSubmission detail::AuthLatchAccess::latch(Host &h, const PeerLease &p) noexcept {
-    return Host::Impl::latch_auth(h, p);
+detail::AuthSubmission detail::AuthLatchAccess::latch(Host &h, const PeerLease &p,
+                                                      AuthAdmissionStep *step) noexcept {
+    return Host::Impl::latch_auth(h, p, step);
 }
-detail::AuthSubmission detail::latch_auth_submission(Host &h, const PeerLease &p) noexcept {
-    return AuthLatchAccess::latch(h, p);
+std::shared_ptr<detail::AuthEngine> detail::AuthLatchAccess::engine(Host &h) noexcept {
+    return h.impl_->engine;
 }
+detail::AuthSubmission detail::latch_auth_submission(Host &h, const PeerLease &p,
+                                                     AuthAdmissionStep *step) noexcept {
+    return AuthLatchAccess::latch(h, p, step);
+}
+// API-013 rebase R5 (IO owner of the peer only): an inert token naming one live peer.
+Result<AuthPeer> Ingress::auth_peer(const PeerLease &p) {
+    auto &e = *impl_->engine;
+    if (!p.impl_ || p.impl_->peer->owner != std::this_thread::get_id())
+        return Failure::wrong_thread;
+    if (p.impl_->engine.lock().get() != &e)
+        return Failure::disconnected; // names no peer of this host
+    if (e.stopping())
+        return Failure::stopping;
+    if (!p.impl_->peer->live.load())
+        return Failure::disconnected;
+    try {
+        return AuthPeer(std::make_unique<AuthPeer::Impl>(
+            AuthPeer::Impl{PeerLease(std::make_unique<PeerLease::Impl>(*p.impl_)), p.impl_->peer}));
+    } catch (...) {
+        return Failure::resource_limit;
+    }
+}
+AuthPeer::AuthPeer(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+AuthPeer::AuthPeer(AuthPeer &&) noexcept = default;
+AuthPeer &AuthPeer::operator=(AuthPeer &&) noexcept = default;
+AuthPeer::~AuthPeer() = default;
 testing::AuthLatch testing::HostAccess::admit_auth_submission(Host &h, const PeerLease &p) {
     switch (detail::latch_auth_submission(h, p)) {
     case detail::AuthSubmission::admitted:
@@ -2220,6 +2404,7 @@ testing::AuthLatch testing::HostAccess::admit_auth_submission(Host &h, const Pee
         return AuthLatch::ordered_peer;
     case detail::AuthSubmission::disconnected:
     case detail::AuthSubmission::wrong_thread: // off the Qt owner: nothing read or changed
+    case detail::AuthSubmission::refused:      // only with an API-013 step, never here
         break;
     }
     return AuthLatch::disconnected;

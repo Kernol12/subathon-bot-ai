@@ -19,6 +19,7 @@ std::function<void(host::Options &)> lease_profile(std::uint64_t capacity = 12,
         o.limits.response_slots = slot_count;
         o.limits.associations = associations;
         o.limits.per_peer = per_peer;
+        o.auth.requests = std::min(o.auth.requests, o.limits.associations); // R6, 600.18
     };
 }
 // Literal response tuple (capacity, copies, metadata) from the contract ledger.
@@ -262,6 +263,7 @@ class ApiHostTests final : public QObject {
             Rig r("current", [&](auto &o) {
                 o.limits.associations = cap;
                 o.limits.per_peer = std::min(cap, 8);
+                o.auth.requests = std::min(o.auth.requests, o.limits.associations); // R6, 600.18
             });
             r.start();
             std::vector<host::PeerLease> peers;
@@ -305,6 +307,7 @@ class ApiHostTests final : public QObject {
             Rig r("current", [&](auto &o) {
                 o.limits.per_peer = cap;
                 o.limits.associations = cap + 2;
+                o.auth.requests = std::min(o.auth.requests, o.limits.associations); // R6, 600.18
             });
             r.start();
             auto p = r.peer();
@@ -1843,6 +1846,7 @@ class ApiHostTests final : public QObject {
             Rig r("current", [](auto &o) {
                 o.limits.associations = o.limits.per_peer = 1;
                 o.writer_limits.pending_batches = 1;
+                o.auth.requests = std::min(o.auth.requests, o.limits.associations); // R6, 600.18
             });
             r.start();
             auto p = r.peer();
