@@ -181,8 +181,9 @@ none of them states it; `sqlite_writer.cpp:1490–1493` closes without `stopping
 > writer object does not start shutting down: its own later `open()` returns
 > `restart_required`, and its other calls keep today's results. A `retire` that follows
 > any other outcome does not latch, for example a confirmed commit, a confirmed rollback
-> whose restoration fails (`refuse()`, `sqlite_v23_rebuild.cpp` l.374–376), or an
-> unclassified exception after a proved rollback (l.319–325).
+> whose restoration fails (`roll_back()`, `sqlite_v23_rebuild.cpp` l.379–385), a refusal
+> before BEGIN whose restoration fails (`refuse()`, l.374–376), or an unclassified
+> exception after a proved rollback (l.319–325).
 
 The issue's Acceptance ("after an uncertain outcome in the process … refused") governs (1170.1 item 2).
 Not setting `stopping_` keeps the retired owner's `enqueue` at `not_open`, as storage_021
@@ -209,6 +210,6 @@ Old (l.145, the first sentence after the label "**Lease gap [02.9].**"):
 
 New:
 
-> `close()` releases the in-process writer lease unless the writer is latched (sqlite-writer-v1 correction 2); a latched writer's close keeps it until process restart.
+> `close()` releases the in-process writer lease unless the writer is latched (sqlite-writer-v1 correction 2), and the reopen takes it again (`:958`); a latched writer's close keeps it until process restart.
 
 The rest of l.145 and the catalog file are unchanged (advisor 1170.4 item 2).
