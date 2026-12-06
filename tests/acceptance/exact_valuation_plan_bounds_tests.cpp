@@ -307,6 +307,8 @@ TEST(ExactPlanBounds, CaptureSourceSelectionBytesAtLimitAreAccepted) {
     ASSERT_EQ(plan.revisions.size(), 1U);
     EXPECT_EQ(plan.revisions[0].rules, rules(1));
     EXPECT_EQ(plan.revisions[0].modifiers, modifiers(1));
+    EXPECT_EQ(r.calls, 1);
+    EXPECT_EQ(m.calls, 1);
 }
 TEST(ExactPlanBounds, CaptureSourceSelectionBytesOverLimitRefused) {
     Rules r;
