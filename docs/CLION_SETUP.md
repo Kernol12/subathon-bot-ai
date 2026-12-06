@@ -105,18 +105,18 @@ For the network Host target `subathon_api_host_drogon`, set
 IDE, compiler and dependency versions should be recorded by BOOT-002 and pinned for
 release only after the first relevant builds. No host-specific .idea files are bundled.
 
-After opening the package, read docs/PROGRESS.md and open GitHub Issues/Projects for
+After opening the package, read the README and open GitHub Issues/Projects for
 task status. If CMake is temporarily unavailable,
 `python3 tools/verify_scaffold.py` performs a limited direct GCC/Clang smoke check; this
 does not replace BOOT-002 or a real GoogleTest acceptance run.
 
 
-## Optional Drogon/Qt feasibility experiment
+## Local Drogon build
 
-SPIKE-001 uses an explicit [local dependency setup](../tools/setup_drogon.py) and
-standalone experiment CMake, separate from the root scaffold and product acceptance.
-Follow [the reproduction commands](../experiments/spike-001/README.md).
-No system package installation or automatic configure-time download is required on
-the validated host. Use a personal CMake user preset or CMAKE_PREFIX_PATH for a local
-prefix; the normal project profiles remain unchanged. Passing the bounded Linux
-loopback cases does not validate the production server or Windows/Ubuntu deployment.
+[The local dependency setup](../tools/setup_drogon.py) builds the pinned Drogon
+libraries in an ignored local folder. No system package installation or automatic
+configure-time download is required on the validated host. Use a personal CMake user
+preset or CMAKE_PREFIX_PATH for a local prefix; the normal project profiles remain
+unchanged. The SPIKE-001 feasibility experiment that first used this setup was removed
+from the tree in December 2026; it is in
+[the Git history](https://github.com/Kernol12/subathon-bot-ai/tree/312d48705cc07b8455e72f680d977bc9b8c5bc57/experiments/spike-001).

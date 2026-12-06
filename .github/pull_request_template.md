@@ -16,8 +16,6 @@ Remaining gates (live, provider or platform; the missing CI run of a local-run-o
 ## Review
 
 Reviews are PR comments in the format of `docs/templates/REVIEW.md`.
-Tier A only: `progress/proofs/TASK-ID.json` is added in one commit after the closing
-approval, immediately before merge.
 
 A draft PR still runs CI. A recorded review is not an authenticated identity, and an
 open PR is not a merged change.

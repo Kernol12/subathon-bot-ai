@@ -39,7 +39,7 @@ class RepositoryChecks(unittest.TestCase):
                             'Specification version: 0.45 trailing prose\n'):
             with self.subTest(declaration=declaration), tempfile.TemporaryDirectory() as directory:
                 f=PublicationFixture(Path(directory)/'candidate')
-                status=f.root/'docs/STATUS.md'
+                status=f.root/'README.md'
                 original=status.read_text()
                 lines=[line for line in original.splitlines() if not line.startswith('Specification version:')]
                 status.write_text('\n'.join(lines)+'\nSpecification version: 0.45\n')
@@ -92,7 +92,7 @@ class RepositoryChecks(unittest.TestCase):
                     'map':b'Acceptance map must track every current decision exactly once',
                     'test-path':b'Missing acceptance-map test artifact:',
                     'evidence-link':b'Missing acceptance-map evidence:',
-                    'evidence-layout':b'docs/evidence must contain only README.md',
+                    'evidence-layout':b'Unexpected file under docs/evidence',
                     'preset':b'Preset references an unknown configuration',
                     'markdown':b'Broken Markdown link'}
                 self.assertIn(diagnostics[mutation],result.stderr)

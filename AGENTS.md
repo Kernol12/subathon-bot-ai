@@ -146,8 +146,8 @@ PR. Split a prerequisite into its own task only under the rule in
 separate worktrees for concurrent writers and a fresh implementation session per task.
 Run relevant checks and record actual results in the PR. Merge only after current CI,
 the tier's reviews and repository merge requirements pass. Never bypass branch
-protection. Review receipts are PR comments; only tier A tasks get a proof record,
-written in one commit before merge. See `docs/AGENT_WORKFLOW.md` for the full sequence.
+protection. Review receipts are PR comments; no proof record is written. See
+`docs/AGENT_WORKFLOW.md` for the full sequence.
 
 **Draft PRs and receipts need no separate owner confirmation (owner decision,
 2026-11-27).** I, the owner, authorize a session that the coordinator's thread or the
@@ -273,8 +273,7 @@ Distinguish planned, authored, reviewed, observed red, implemented, simulated an
 live/platform-verified. Never claim unrun checks or invent verification percentages.
 For completed tasks, keep completion notes concise (normally 500 characters or fewer).
 Historical receipts are available
-under git tag `evidence-archive-2026-11`; `docs/evidence/README.md`
-is the readable record.
+under git tag `evidence-archive-2026-11`.
 Use synthetic/redacted fixtures, fake adapters and disposable state by default. Keep
 credentials and supporter data out of source, fixtures, reports and HTML; live provider
 checks are separate and must not trigger chat or contribution side effects.
