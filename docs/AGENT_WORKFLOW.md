@@ -254,11 +254,11 @@ implementation and gaps.
   owner.
 - **Merge conflicts (owner decision of 6 December 2026).** The coordinator
   resolves merge conflicts. A conflict in a CI file or a frozen test goes to the
-  owner. One case in a CI file stays with the coordinator (owner decision "AG: A"
-  of the same day, keeping the exception of 2026-11-27): when the two sides have
-  each added entries to the same list, such as a suite list, the resolution keeps
-  every added entry of both sides verbatim and adds no other edit, and the
-  coordinator shows the combined diff so that a reviewer can verify it.
+  owner. Under the owner's 6 December decision "AG: A", the coordinator resolves a
+  CI conflict only when it consists solely of two tasks each adding one line to
+  the same list. Keep both added lines verbatim, carry through all
+  non-conflicting changes from both sides, and make no other edit. Show the
+  combined diff to the reviewer. Send every other CI conflict to the owner.
 - An author never approves their own work. A reviewer who writes a fix cannot approve
   that fix.
 - Claude sessions author and Codex sessions review. This began as the Claude
@@ -494,7 +494,11 @@ cleanup.
   that stays with the build tool's own clean command, for example
   `ninja -C <exact build tree> -t clean`, one tree per command. Before a build
   clean, preview its exact targets and verify each is a regenerable build product
-  inside that tree and that configuration and records will survive. Never delete
+  inside that tree and that configuration and records will survive. Leave build
+  output untouched for security-blocked tasks and tasks on the advisor's Claude
+  track. Also leave it untouched if a session, pending stage, or open or parked
+  PR needs it, or if the checkpoint, advisor page, or an open escalation requires
+  it to be kept. Never delete
   a folder or files in it with `rm` or a similar command.
 - **What stays.** Keep folders with nested worktrees and any folder needed by a
   session, pending stage, or open or parked PR. If any check is impossible, keep
