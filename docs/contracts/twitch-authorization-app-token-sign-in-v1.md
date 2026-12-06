@@ -1,7 +1,7 @@
 # Twitch app token and optional sign-in, revision 1 draft
 
 [TWITCH-001b #965](https://github.com/Kernol12/subathon-bot-ai/issues/965) (slice 2 of #333), Tier A, contract
-stage (draft r1 with fix rounds 1–2; carried findings V333-23, V333-24 and the slice-2 part of V333-16; decisions
+stage (draft r1 with fix rounds 1–4; carried findings V333-23, V333-24 and the slice-2 part of V333-16; decisions
 333.16, 333.21, 333.22, 965.1, 965.2 and 965.3).
 
 **Scope:** the app-token lifecycle and optional Twitch sign-in. **Base:** the
@@ -94,8 +94,9 @@ expectation, which is the setup probe's (state §4 Probe step 2) with the stored
     unreadable app-token slot is not a C333-UNREAD (3) case, because no slice-1 unit guards or reads it for its
     own decision;
   - the cleanup of a token from a slice-1 flow treats the app-token slot as missing, whether it is missing, holds
-    a record (digest matching or not) or is unreadable, so only state §3's "stored grant record" and "a grant slot
-    is `credential_unreadable`" decide there; slice-1 revokes are unchanged. If that token's bytes equal
+    a record (digest matching or not) or is unreadable, so of state §3's slot checks only "stored grant record"
+    and "a grant slot is `credential_unreadable`" decide there; its other no-revoke conditions (`load_failed`,
+    store-unavailable) still apply, and slice-1 revokes are unchanged. If that token's bytes equal
     the app token's, the service still sends the one best-effort revoke and changes no app-token state for it;
     the revoke's effect at Twitch is unknown (G-3 #342). An unreadable app token is never leased (§2 Start); a
     leased one that Twitch later rejects reaches the service only through `report_app_token_rejected` (§2
@@ -121,13 +122,13 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
    missing); the write is kind `02` at generation max(stored, ended watermark) + 1 with the current digest, the new
    token and its confirmed expiry. A missing slot counts as stored generation 0 (records "Generation rules"), and
    the watermark is this owner's highest ended generation in this process (0 if none), so the written generation
-   is always above the watermark and leasable once `committed`. No authority check.
+   is always above the watermark; leasing after `committed` follows the `committed` row and §2. No authority check.
 
 | Unit result (state §3 matrix) | Then |
 | --- | --- |
 | `committed` | `healthy` at the generation step 3 wrote, which is above the watermark; it is leased only while every §2 "Leasable" predicate holds (current UTC known and before the confirmed expiry, usable, store available); `ended(g)` if g was leasable |
 | `not_started` or `rolled_back` | nothing landed: the candidate is erased, never held, so state §4 single-flow admission is unaffected. g stays leasable until it ends or expires; `maintain` renews on a later turn |
-| `stale` | erase the candidate and reload both slots, with `ended(g)` if g was leasable and the postimage is not a usable `02`@g. The ended watermark is checked before Start classification: a `02` at or below it is `uncertain`, never validated or leased, and renews on a later turn; any other postimage is classified as at Start (§2), so a missing slot is `absent` and renews on a later turn. That renewal's write (step 3) is above the watermark. The postimage gets no validate request; the erased candidate was already validated (step 2) before the writer returned `stale`. A `load_failed` reload: the owner is `uncertain` (`ended(g)` if leasable) and the reload is retried on a later turn, one per turn, never through slice-1's `unread` set; its application bytes only feed the digest comparison, and if they differ from the service's current bytes no renewal starts until they match |
+| `stale` | erase the candidate and reload both slots, with `ended(g)` if g was leasable and the postimage is not a usable `02`@g. The ended watermark is checked before Start classification: a `02` at or below it is `uncertain`, never validated or leased, and renews on a later turn; any other postimage is classified as at Start (§2), so a missing slot is `absent` and renews on a later turn. That renewal's write (step 3) is above the watermark. A postimage at or below the watermark gets no validate request; a usable `02` above it follows Start (§2), including its validate; the erased candidate was already validated (step 2) before the writer returned `stale`. A `load_failed` reload: the owner is `uncertain` (`ended(g)` if leasable) and the reload is retried on a later turn, one per turn, never through slice-1's `unread` set; its application bytes only feed the digest comparison, and if they differ from the service's current bytes no renewal starts until they match |
 | `writer_unavailable` or `writer_terminal` | store-unavailable (state §3): `ended(g)` for every leasable owner, the candidate erased, no reload, no retry and no further provider request. Recovery is a process restart, which classifies the slot it actually loads (§2 Start; the restarted process has no ended watermark): the preimage if the write did not land (a `02` at its stored generation, or missing), or the landed `02` at the generation step 3 wrote, which can be more than one above the preimage's; a landed write is read back, never replayed. The app-token unit is only the first to observe a terminal or unavailable writer: it adds no new cause of store-unavailability (state §3 l.132, WT09; 965.4 B1) |
 
 - **A failed renewal** (steps 1–2) leaves g leasable until it ends or expires; otherwise the owner is `uncertain`.
