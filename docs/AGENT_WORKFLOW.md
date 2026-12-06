@@ -64,7 +64,7 @@ task uses one PR for both stages:
    implementation commits enrol them in their CI job, so that no required check
    runs them red. Only the final head, with every required check passing, merges.
 
-For a task in the trial's fourth slot, apply "Fourth slot" in the checkpoint when
+For a task in the trial's fourth slot, apply "Fourth slot" in [the coordination page](COORDINATION.md) when
 the tests stage closes, before starting implementation.
 
 The tests stage adds at most 800 lines of tests and fixtures unless the issue names
@@ -89,8 +89,8 @@ continues under its recorded limits and review sequence.
   treats them alike, and the row says why. Every row gives its expected result,
   its place in the contract and the test that covers it. A missing or conflicting
   requirement is not guessed: it goes the usual way, under "Readings of the
-  specification" and "Escalated to the owner" in [the advisor page](ADVISOR.md)
-  and "Contract corrections" in the checkpoint.
+  specification", "Escalated to the owner" and "Contract corrections" in
+  [the coordination page](COORDINATION.md).
 - **Where the table is.** The first review packet includes the case table. A
   re-check packet includes the changed rows and any table the sweep rule
   requires. In tier B these packets stay local until the tests review approves
@@ -159,7 +159,7 @@ apply to that stage.
 - **Disputed classification.** A disputed classification is recorded with the
   contract citation, the affected row or test and the reviewer's reason. A
   disputed reading of the contract goes under "Readings of the specification" in
-  [the advisor page](ADVISOR.md), and an unresolved question under the existing
+  [the coordination page](COORDINATION.md), and an unresolved question under the existing
   escalation rules. The dispute is resolved before the stage is approved. A
   classification decision grants no fix-round approval and does not replace the
   independent review.
@@ -186,7 +186,7 @@ apply to that stage.
   - An inconclusive check leaves the obligation open.
 
   These runs are local diagnostic runs. They earn no intended-red credit and no
-  passing credit. The checkpoint's limits on assignments, refusals and local test
+  passing credit. The coordination page's limits on assignments, refusals and local test
   runs apply to them.
 - **A test that has to be added.** If no reviewed test detects the behaviour, the
   author writes a test for it with its expected result from the contract, never
@@ -235,7 +235,7 @@ apply to that stage.
   implementation fix round, the test-only review, the code fix and their
   re-checks belong to that same round, and the approval and small-round rules
   apply to the full round. A separate test-only commit or review packet does not
-  restart its count. The checkpoint's revision rule applies to a genuinely new
+  restart its count. The coordination page's revision rule applies to a genuinely new
   review. New defects found after a fix round follow "Fix rounds" below.
 
 ## Roles
@@ -264,7 +264,7 @@ implementation and gaps.
 - Claude sessions author and Codex sessions review. This began as the Claude
   trial and is the normal rule since the owner's decision of 6 December 2026. Its
   details are in "Roles and providers — Claude default" in
-  [the checkpoint](../progress/coordinator-checkpoint.md), with the exception in
+  [the coordination page](COORDINATION.md), with the exception in
   its item "Codex authors and helpers". The coordinator chooses the model for each
   review within these rules and records the actual provider/model in the review
   comment.
@@ -294,7 +294,7 @@ the PR description when the PR opens.
   not replace that review.
 - **Fix rounds.** The author may make the first two fix rounds of a review
   without a round approval. Rounds three to five need the
-  [advisor's](ADVISOR.md) approval. From the sixth round on, the advisor may
+  [advisor's](COORDINATION.md#advisor) approval. From the sixth round on, the advisor may
   approve a small round as defined below, up to and including the tenth; every
   other round from the sixth on, and every round after the tenth, needs the
   owner. A re-check of a fix belongs to the same review and keeps its round
@@ -412,8 +412,8 @@ rather than in prose. The specification stays the single statement of what to bu
    discussions are resolved and GitHub permits the protected merge. Recheck after new
    commits. Never bypass branch protection or hide a failure.
 4. After merging, read back the merge commit. When the merge finishes the task's
-   last stage, close the issue with the PR link; the merge of an earlier stage
-   leaves the issue open. Do not open a follow-up PR only to record the merge.
+   last stage, complete final cleanup under "Temporary files", then close the
+   issue with the PR link. An earlier-stage merge leaves the issue open. Do not open a follow-up PR only to record the merge.
 
 Keep commits focused and do not overwrite another writer's work. Park a blocked
 branch until its prerequisites merge, then integrate `main` once before resuming.
@@ -456,7 +456,7 @@ cleanup.
   Save and verify required records before any cleanup command. Use a fresh
   private evidence directory: `build/evidence/TASK-ID/<worktree directory name>/`
   in the primary checkout, which is ignored and never committed. Keep every record
-  required by the workflow, checkpoint, advisor page or an open escalation. When
+  required by the workflow, checkpoint, coordination page or an open escalation. When
   a handoff, receipt or review names a directory, preserve its records with their
   relative paths. Save a manifest of original paths, SHA-256 hashes and
   executable bits, then verify that the saved regular files match it exactly.
@@ -497,14 +497,14 @@ cleanup.
   inside that tree and that configuration and records will survive. Leave build
   output untouched for security-blocked tasks and tasks on the advisor's Claude
   track. Also leave it untouched if a session, pending stage, or open or parked
-  PR needs it, or if the checkpoint, advisor page, or an open escalation requires
+  PR needs it, or if the checkpoint, coordination page, or an open escalation requires
   it to be kept. Never delete
   a folder or files in it with `rm` or a similar command.
 - **What stays.** Keep folders with nested worktrees and any folder needed by a
   session, pending stage, or open or parked PR. If any check is impossible, keep
   the folder and record why. A folder also stays when its task is
   security-blocked or is handled on the advisor's Claude track, when the
-  checkpoint, the advisor page or an open escalation requires it, when saving
+  checkpoint, the coordination page or an open escalation requires it, when saving
   failed, or when it holds write-protected content. The folder list gives the
   reason. The coordinator's own worktree, the primary checkout and the cache
   folder are never removed.
@@ -534,7 +534,7 @@ cleanup.
   command fails, leave it in place and report the reason.
 - **Refusal.** Every cleanup command runs through the normal permission check. A
   refused one follows the cleanup provision in "Refused steps" in
-  [the checkpoint](../progress/coordinator-checkpoint.md) and is excluded from
+  [the coordination page](COORDINATION.md) and is excluded from
   "Plain second attempt".
 - **Checked.** Every advisor turn, check actual folder paths against the issue
   lists for every finished task and for newly finished sessions. Every digest
@@ -562,8 +562,9 @@ needs the ruleset's required checks updated in the same change.
   live/platform-verified. Never claim an unrun check.
 - Put commands, results, proof level and open gates in the PR. Add no receipt files
   under `docs/evidence`.
-- The [checkpoint](../progress/coordinator-checkpoint.md) holds the owner scope, live
-  assignments, blockers and the next action. It is not a ledger.
+- The [checkpoint](../progress/coordinator-checkpoint.md) holds current state: the
+  thread list, the desktop target, the cache folder and open notes. It is not a
+  ledger and holds no rules.
 - Use fake connectors, synthetic fixtures and disposable databases. Automated tests
   must not trigger real chat or payment effects; live checks are separate.
 - Keep raw evidence in ignored private storage. Inspect every outgoing commit, not
