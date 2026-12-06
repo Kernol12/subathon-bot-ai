@@ -180,7 +180,11 @@ if(SUBATHON_BUILD_FINISHED_TIMER_TESTS)
 endif()
 
 if(SUBATHON_BUILD_DOWNTIME_RECOVERY_TESTS)
-    add_executable(core_downtime_recovery_acceptance acceptance/downtime_recovery_tests.cpp)
+    add_executable(core_downtime_recovery_acceptance acceptance/downtime_recovery_tests.cpp
+        acceptance/downtime_recovery_keyed_tests.cpp
+        acceptance/downtime_recovery_keyed_records_tests.cpp
+        acceptance/downtime_recovery_keyed_order_tests.cpp
+        acceptance/downtime_recovery_keyed_fields_tests.cpp)
     target_link_libraries(core_downtime_recovery_acceptance PRIVATE
         subathon_downtime_recovery GTest::gtest_main)
     subathon_target_options(core_downtime_recovery_acceptance)
@@ -344,7 +348,8 @@ if(SUBATHON_BUILD_ACCT_012_STAGE1 AND TARGET subathon_rule_simulator)
 endif()
 
 if(SUBATHON_BUILD_PAUSE_POLICY_TESTS)
-    add_executable(core_pause_policy_acceptance acceptance/pause_policy_tests.cpp)
+    add_executable(core_pause_policy_acceptance acceptance/pause_policy_tests.cpp
+        acceptance/pause_policy_lanes_tests.cpp)
     target_link_libraries(core_pause_policy_acceptance PRIVATE subathon_pause_policy GTest::gtest_main)
     subathon_target_options(core_pause_policy_acceptance)
     subathon_discover_gtests(core_pause_policy_acceptance

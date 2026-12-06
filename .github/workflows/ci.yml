@@ -288,8 +288,8 @@ jobs:
               raise SystemExit(f"Expected 35 schedule command cases, got {found['schedule-command']}")
           if found["announcement-management"] != 18:
               raise SystemExit(f"Expected 18 announcement management cases, got {found['announcement-management']}")
-          if found["downtime-recovery"] != 49:
-              raise SystemExit(f"Expected 49 downtime recovery cases, got {found['downtime-recovery']}")
+          if found["downtime-recovery"] != 152:
+              raise SystemExit(f"Expected 152 downtime recovery cases, got {found['downtime-recovery']}")
           if found["finished-timer"] != 22:
               raise SystemExit(f"Expected 22 finished timer cases, got {found['finished-timer']}")
           if found["valuation-snapshot-codec"] != 25:
