@@ -21,11 +21,13 @@ that commit and at C0 `8561d59a` where they differ.
 - **The merged component** (#905, `AnnouncementManagement` in
   `server/src/event_announcement_producer.hpp:164`) stays the checked in-memory
   transition. Its `applied` certifies the serialized producer effect and gives no
-  durable credit (trace l.220). Its legacy void entry points stay unchanged.
+  durable credit (trace l.220). Its legacy void entry points stay unchanged. Its
+  one addition is the S5 preview (advisor 832.37 Q3, 832.38).
 - **Retained arrivals** and public presentation restart stay with their existing
-  owners (trace l.209–210). After process loss they supply the arrivals that
-  `Producer::restart` takes (`event_announcement_producer.hpp:92` at `3887b432`,
-  `:108` at C0). This contract adds no second copy of the queue.
+  owners (trace l.209–210). Recovery takes the arrivals for `Producer::restart`
+  (`event_announcement_producer.hpp:92` at `3887b432`, `:108` at C0) through a
+  port, a fake in tests; their production supplier is an unowned dependency,
+  #1194 (advisor 832.37 Q2). This contract adds no second copy of the queue.
 - The milestone interruption journal is a precedent, not storage for these
   commands (trace l.168–172). Its form is followed where 832.2 points to it.
 
@@ -65,8 +67,9 @@ path, `sqlite_milestone_interruption.cpp:1073`, `:1135`, `:1270` at C0). So an o
 
 ## S3 · Order of a durable command
 
-One serialized owner turn evaluates these steps in order. The first step that
-decides ends the command.
+Steps 1–7 run in order inside the one writer work body (S5), so no other owner
+work runs between check and commit (writer-transactions-v1 l.34, l.68–74). The
+first deciding step ends the command; step 8 runs on the completion's owner turn.
 
 1. **Owner and turn.** The trusted current installation owner and an admitted
    owner turn exist. Otherwise Unavailable (trace l.160; closing C6-N3).
@@ -78,18 +81,22 @@ decides ends the command.
    (`event_announcement_producer.cpp:350–362` at C0; C6-N2).
 3. **Shape.** A malformed command gives InvalidInput (refused), after authority
    (trace l.277–279).
-4. **Journal lookup** by installation and operation ID (trace l.175–183):
+4. **Fence.** An unresolved S6 fence or the S7 unrecovered state gives
+   Unavailable, before the journal lookup (trace l.271, l.290).
+5. **Journal lookup** by installation and operation ID (trace l.175–183), in the
+   sibling `journal()` order (`sqlite_milestone_interruption.cpp` at C0):
    - read cannot be completed: Unavailable. It cannot establish an unused ID;
-   - used and exact: replay the retained result (S4);
-   - used and changed: Conflict, before any owner effect (trace l.216);
-   - used, but its L2, L3 or retained result cannot be proved: Unavailable, and no
-     second effect (trace l.181–183, l.218);
-   - unused in a complete journal: continue as a fresh command (trace l.217).
-5. **Fresh checks** as in the trace, l.290–292: owner-observation reference
-   (Stale), exact head or Hold and next head (Stale), Cancel start facts
+   - no L1 row in a complete journal: unused, run fresh (l.735–738; trace l.217);
+   - used: S2's retained-disclosure check, else Denied with no detail (l.739–740);
+   - used, L2, L3 or result unproved: Unavailable, no second effect (l.741–756;
+     trace l.181–183, l.218);
+   - used and changed: Conflict, before any owner effect (l.757–760; trace l.216);
+   - used and exact: replay the retained result (S4; l.763–773).
+6. **Fresh checks** by the S5 preview (trace l.290–292): owner-observation
+   reference (Stale), exact head or Hold and next head (Stale), Cancel start facts
    (Unavailable), eligibility (Stale), Hold reference issuance (Unavailable).
-6. **One writer unit** (S5) stages L1, L2, L3 and the L4 change, then commits.
-7. **Publish** only from the unit's terminal outcome (S5, S6).
+7. **One writer unit** (S5) stages L1, L2, L3 and the L4 change, then commits.
+8. **Publish** only from the unit's terminal outcome (S5, S6).
 
 ## S4 · Replay
 
@@ -97,7 +104,7 @@ An exact used ID returns the retained result bytes. It does not re-derive state,
 call the producer, or write L2 or L3 again (trace l.126, l.177–179). It still
 requires step 2 in the current turn (trace l.251–253) and S2's retained
 disclosure check. If that check fails, the result is Denied with no detail. A
-replay also needs a complete journal read (step 4).
+replay also needs a complete journal read (step 5).
 
 ## S5 · One writer unit and known rollback
 
@@ -107,16 +114,36 @@ replay also needs a complete journal read (step 4).
 - Commit success is the writer's confirmed `committed` outcome. Neither checked
   admission nor the legacy `ManagementCommit::committed` flag supplies it (trace
   l.71–73, l.222–227).
-- **Known rollback** (`rolled_back`, `not_started`, or a known-uncommitted error
-  in the writer's outcome matrix) leaves no L1, L2, L3 or L4 change. The
-  producer's queue and Hold stay as they were before the command, so no
-  uncredited effect remains in memory. The command is not applied, reports
-  Unavailable, and its ID stays unused (trace l.128, l.187).
+- **Preview** (advisor 832.37 Q3, 832.38). Step 6 calls a new const
+  `AnnouncementManagement::preview_cancel` or `preview_resume`, private to
+  `server/src`. It runs the checked call's checks with no mutation (authority
+  refresh on a local copy) and returns `{ CheckedManagementOutcome outcome;
+  std::optional<std::string> hold_after; }`: for cancel with hold, the existing
+  Hold or else the reference `issue_reference` would issue, without incrementing;
+  absent for `continue_queue`, for resume, and whenever `outcome` is not
+  `applied`. If issuance would fail, `outcome` is `unavailable`, as in the checked
+  call (producer `.cpp` at C0: `:112–120`, `:255–268`, `:365–396`, `:390–391`;
+  checked calls mutate as they decide, `:241–281`, `:365–398`; legacy calls
+  apply only when `committed`, `:42–45`, `.hpp:67–80`).
+- **Owner fence.** From the preview until the completion is applied, the owner
+  makes no other mutation of that producer (admit, advance, restart, resolve or
+  other command); arrivals are buffered in order and admitted after, so the
+  producer waits one durable unit. The unit records the previewed outcome; only
+  `applied` stages L1–L3 and the L4 change, with L2 and L4 from `hold_after`.
+- **On completion**, on the owner turn, `committed` runs the checked call. Its
+  outcome and resulting Hold must equal the preview, or the reply is Unavailable
+  and the producer fails closed. A known rollback (`rolled_back`, `not_started`,
+  or a known-uncommitted error in the writer's outcome matrix) makes no producer
+  call: no L1–L4 change, queue and Hold as before, not applied, Unavailable, ID
+  unused (trace l.128, l.187). `outcome_unknown` is the S6 fence.
+- **`committed` with `work_exception` or a protocol error** is applied: L1–L4
+  are durable, the ID is used, and the checked call runs as for `committed`. The
+  reply is Unavailable, with no success payload and no "not applied" claim. Only
+  an exact retry's replay (S3 step 5, then S4) publishes the retained result
+  (writer-transactions-v1 l.125, l.155–159, l.177–178; as RP07, R08, AS11 of
+  reference-application-adapters-v1, sqlite-rate-overrides-v1, sqlite-account-sessions-v1).
 - If the audit (L3) or any other part cannot be staged, the unit rolls back. It
   never commits the effect without its audit (trace l.219).
-- How the owner keeps the producer from running ahead of the commit (for example,
-  applying the checked transition only after a confirmed commit, in the same
-  owner turn) is an implementation choice. The observable rule is the one above.
 - After a confirmed commit, the producer state equals the committed L2 and L4.
   An applied Continue then advances in the same turn when qualified (trace
   l.80–81). A Resume clears the Hold even without elapsed and starts nothing
@@ -125,13 +152,14 @@ replay also needs a complete journal read (step 4).
 ## S6 · Unknown acknowledgement and exact readback
 
 - If the unit's outcome is `outcome_unknown`, the effect may already be
-  committed (trace l.129). The owner publishes no success and no failure for the
-  command. It treats management as Unavailable and blocks progression and
-  management mutation for that installation until readback decides (trace
-  l.187–188, l.272–273).
-- The writer fail-closes on `outcome_unknown` (writer-transactions-v1,
-  "Completion outcome matrix"). Readback therefore runs only on a writer that the
-  storage recovery owner has admitted again. Until then the fence stays.
+  committed (trace l.129). The command replies Unavailable, with no success
+  payload and no "not applied" claim. The owner treats management as Unavailable
+  and blocks progression and management mutation for that installation until
+  readback decides (trace l.187–188, l.272–273).
+- The writer's fail-close is terminal (writer-transactions-v1 l.179, l.186–187);
+  whether a new writer may resume is left to later contracts (l.192–195), an
+  unowned dependency. So the fence stays until a process restart, the only way S6
+  leads into S7; an exact retry then resolves through S3 step 5 after S7 recovery.
 - **Exact readback** is keyed by installation and operation ID and returns one
   of:
   - **applied**: L1 with its L2, L3 and retained result, proved as one unit. The
@@ -141,38 +169,39 @@ replay also needs a complete journal read (step 4).
     unit. The original command is not applied; the ID is unused and an exact
     retry runs as a fresh command (S3);
   - **unavailable**: anything else, including a partial unit. The fence stays and
-    nothing is published.
-- An exact retry that arrives while the fence stands is Unavailable after step 2.
+    nothing is published. An exact retry meanwhile is Unavailable at S3 step 4.
 
 ## S7 · Process loss and fresh initialization
 
 - In-place restart keeps the live owner and its Hold (trace l.132–145). It is not
   process loss and needs no readback.
 - After process loss, a fresh owner restores an installation only from an exact
-  committed read of its L4 and L5 together with the retained arrivals from their
-  owner (S0). A head removed by a committed L2 is never restored.
+  committed read of its L4, L5 and committed L2 removed-head identities, with the
+  S0 port's arrivals. Recovery drops every arrival a committed L2 removed, so a
+  cancelled head is never restored (advisor 832.37 Q1 A).
 - **Authenticated recovery** means that exact committed read, completed on an
-  admitted writer or reader for that installation. Without it, an authorized
-  management read reports Unavailable. It claims neither a Hold nor an empty
-  queue, and progression and management mutation stay blocked (trace
-  l.270–273, l.282; advisor 832.7 B1).
-- **Known fresh initialization** needs L5 and no L4 Hold. Management then starts
-  empty with no Hold, and no speculative recovery Hold is created (trace
-  l.273–274, l.283). The absence of records is not proof of fresh initialization.
+  admitted writer or reader for that installation, plus the supplied arrivals.
+  Without it, an authorized management read reports Unavailable. It claims
+  neither a Hold nor an empty queue, and progression and management mutation
+  stay blocked (trace l.270–273, l.282; advisor 832.7 B1). This holds in
+  production until #1194; the physical binding of L1–L5 does not wait for it.
+- **Known fresh initialization** is only a first start or a new installation,
+  proved by L5 (trace l.273–274, l.283): empty, no Hold, no speculative recovery
+  Hold. After a later process loss, L5 proves only that the history is complete
+  from a known empty start: no L4 Hold means no Hold, and the queue comes from the
+  filtered arrivals. Neither "L5 and no L4 Hold" nor missing records is a fresh start.
 - Recovered state adopts the exact stored Hold reference. Requests that echo a
   pre-loss owner-observation reference are Stale when #294 issues a different
   reference to the new owner (trace l.286–289).
 
 ## S8 · Fresh authentication (closing finding C6-N5)
 
-Cancel and Resume are audited (L3; spec l.349) and need no fresh authentication.
+Cancel and Resume are audited (L3; spec l.349) and need no fresh authentication. Audited as a sensitive operation (spec l.349) does not by itself require fresh authentication; freshness (l.353, l.685) applies to the account changes of l.347 and AUTH-05, as in http-api-timer-commands-v1 l.32–34.
 
-- Spec l.347 names the changes that require fresh authentication: ownership,
-  login-method and recovery-setting changes. Decision AUTH-05 (spec l.883) records
-  fresh authentication "for sensitive account changes". Spec l.353 and l.685
-  define what counts as fresh. Cancel and Resume are none of these changes.
+- Spec l.347 names ownership, login-method and recovery-setting changes; AUTH-05
+  (spec l.883) says "sensitive account changes". Cancel and Resume are none.
 - The milestone sibling's Stop and Resume admission has no freshness gate
-  (`sqlite_milestone_interruption.cpp:1180–1188` at `3887b432`, `:1302–1311` at
+  (`sqlite_milestone_interruption.cpp:1180–1189` at `3887b432`, `:1302–1311` at
   C0). The merged timer-commands contract reads the specification the same way
   (http-api-timer-commands-v1.md:32–34).
 - The trace's "sensitive-operation audit record" (l.186) names the audit, not a
@@ -183,14 +212,14 @@ Cancel and Resume are audited (L3; spec l.349) and need no fresh authentication.
 
 | Trace row | Clause | Example |
 | --- | --- | --- |
-| l.126 exact replay after applied command | S3 step 4, S4 | E01 |
+| l.126 exact replay after applied command | S3 step 5, S4 | E01 |
 | l.127 exact Resume with no elapsed sample | S5 last item | E08 |
 | l.128 known rollback | S5 | E05 |
 | l.129 unknown commit acknowledgement | S6 | E06 |
 | l.215 replay after lost acknowledgement and confirmed readback | S6 applied, S4 | E07 |
-| l.216 same ID with changed after-cancel choice | S2, S3 step 4 | E02 |
-| l.217 authenticated unused ID, complete journal | S3 step 4 | E03 |
-| l.218 used ID with missing retained result | S3 step 4 | E04 |
+| l.216 same ID with changed after-cancel choice | S2, S3 step 5 | E02 |
+| l.217 authenticated unused ID, complete journal | S3 step 5 | E03 |
+| l.218 used ID with missing retained result | S3 step 5 | E04 |
 | l.219 audit cannot be staged | S5 | E09 |
 | l.220 component-only typed result | S0 | E14 |
 
@@ -198,30 +227,33 @@ Cancel and Resume are audited (L3; spec l.349) and need no fresh authentication.
 
 "Both grants" means command grant and `management.read`, current in the turn.
 "Basis" means the exact head, Hold and owner-observation reference checks of S3
-step 5. Head H1, Hold reference K1, operation IDs O1, O2.
+step 6. Heads H1, H2, Hold reference K1, operation IDs O1, O2. The table has 23 rows.
 
 | ID | Inputs | Outcome | Storage effect | Audit | Cite |
 | --- | --- | --- | --- | --- | --- |
 | E01 | O1 Cancel H1 hold applied and committed. Exact retry of O1, both grants | Retained result replayed; no producer call | None | None added | S4; trace l.126 |
-| E02 | O1 committed as Cancel H1 hold. Retry O1 as Cancel H1 continue_queue | Conflict before owner effect | None | None | S2, S3.4; l.216 |
-| E03 | O2 unused, journal read complete, both grants, basis holds | Applied | L1, L2 (H1 removed, new Hold), L4 | One L3 | S3, S5; l.217 |
-| E04 | O1 has L1 but its retained result cannot be proved | Unavailable | None; no second effect | None | S3.4; l.218 |
-| E05 | E03 inputs, unit rolls back with a known outcome | Unavailable; not applied | None; queue and Hold as before | None | S5; l.128 |
-| E06 | E03 inputs, unit ends `outcome_unknown` | No success published; management Unavailable; progression blocked | Unknown until readback | Unknown until readback | S6; l.129 |
-| E07 | E06, then readback applied; exact retry of O2 | Retained result replayed | Adopt L2/L4; nothing new | None added | S6, S4; l.215 |
-| E07b | E06, then readback absent after resolution; exact retry of O2 | Runs fresh; Applied if basis holds | As E03 | One L3 | S6 |
-| E07c | E06, readback unavailable | Fence stays; retry Unavailable | None | None | S6 |
+| E02 | O1 committed as Cancel H1 hold. Retry O1 as Cancel H1 continue_queue | Conflict before owner effect | None | None | S2, S3.5; l.216 |
+| E03 | O2 unused, journal read complete, both grants, basis holds, no Hold | Applied; producer Hold equals the preview's `hold_after` | L1, L2 (H1 removed, new Hold `hold_after`), L4 | One L3 | S3, S5; l.217 |
+| E04 | O1 has L1 but its retained result cannot be proved | Unavailable | None; no second effect | None | S3.5; l.218 |
+| E05 | E03 inputs, unit rolls back with a known outcome | Unavailable; not applied; no producer call | None; queue and Hold as before | None | S5; l.128 |
+| E05b | E03 inputs, unit `committed` with `work_exception` | Unavailable; no success payload, no "not applied" claim; producer applied; O2 used | L1, L2, L4 | One L3 | S5 |
+| E06 | E03 inputs, unit ends `outcome_unknown` | Command replies Unavailable, no success or "not applied" claim; management Unavailable; progression blocked | Unknown until readback | Unknown until readback | S6; l.129 |
+| E07 | E06, process restart, S7 recovery complete, journal has O2 applied; exact retry of O2 | Retained result replayed | Adopt L2/L4; nothing new | None added | S6, S7, S4; l.215 |
+| E07b | E06, process restart, S7 recovery complete, journal has no O2; exact retry of O2 | Runs fresh; Applied if basis holds | As E03 | One L3 | S6, S7 |
+| E07c | E06, no restart, or recovery read unavailable; exact retry of O2 | Unavailable at S3 step 4; nothing published | None | None | S6 |
 | E08 | Resume K1 with empty queue expected, both grants, no elapsed sample | Applied; no start until a qualified turn | L1, L2 (K1 cleared), L4 no Hold | One L3 | S5; l.127 |
 | E09 | E03 inputs, L3 cannot be staged | Unavailable; no credited effect | Rollback; none | None | S5; l.219 |
 | E10 | Command grant allowed, `management.read` denied, O1 used | Denied before lookup; no retained detail | None | None | S3.2; l.259 |
-| E11 | Both grants, retained custody not qualified by current disclosure | Denied with no detail | None | None | S2, S4 |
-| E12 | Process loss; no authenticated read of L4/L5 | Authorized read Unavailable; Cancel/Resume Unavailable | None | None | S7; l.282 |
-| E13 | Process loss; L5 present, no Hold | Empty, no Hold; no recovery Hold | None | None | S7; l.283 |
-| E13b | Process loss; L4 holds K1, retained arrivals read | Hold K1 restored; removed heads stay removed | None | None | S7 |
+| E11 | Both grants, O1 used, exact or changed intent, retained custody not qualified by current disclosure | Denied with no detail; no replay, no Conflict, no integrity Unavailable | None | None | S2, S3.5, S4 |
+| E12 | Process loss; no authenticated read of L2/L4/L5, or no arrivals supplied | Authorized read Unavailable; Cancel/Resume Unavailable at S3 step 4, after authority and shape | None | None | S7; l.282 |
+| E13 | First start or new installation, proved by L5 | No Hold, empty queue; no recovery Hold | None | None | S7; l.283 |
+| E13b | Process loss; L5, L4 holds K1, L2 removed H1; port supplies H1, H2 | Hold K1; queue H2; H1 stays removed | None | None | S7 |
+| E13c | Process loss; L5, no L4 Hold, no L2; port supplies H2 | No Hold; queue H2; not a fresh start | None | None | S7 |
 | E14 | Component `applied`, no writer unit | No durable replay credit; O-ID stays unused | None | None | S0; l.220 |
-| E15 | Journal read for O2 cannot complete | Unavailable; not treated as unused | None | None | S3.4; l.183 |
+| E15 | Journal read for O2 cannot complete | Unavailable; not treated as unused | None | None | S3.5; l.183 |
 | E16 | Both grants, malformed choice | InvalidInput (refused) | None | None | S3.3; l.277–279 |
 | E17 | Cancel by an actor with a valid but older session, both grants | Not refused for freshness; normal S3 | As S3 | As S3 | S8 |
+| E18 | E03 inputs; on `committed`, the checked call's outcome or Hold differs from the preview | Unavailable; producer fails closed | L1, L2, L4 | One L3 | S5 |
 
 ## S10 · What C2 and the migration must provide
 
@@ -235,9 +267,9 @@ This contract does not decide any of these:
 3. A readback by installation and operation ID that proves L1, L2, L3 and the
    result as one unit and returns applied, absent or unavailable (S6).
 4. A proof that the journal read is complete, so that "unused" is authoritative
-   (S3 step 4).
-5. The exact committed read of L4 and L5 for process-loss recovery (S7), and
-   where L5 is written for a new installation or first start.
+   (S3 step 5).
+5. The exact committed read of L4, L5 and the L2 removed-head identities (S7),
+   and where L5 is written for a new installation or first start.
 6. Foreign-key binding to the installation, immutability of L1–L3 after commit,
    and corruption handling (fail closed).
 7. Retention or pruning of L1–L3, if any.
@@ -255,7 +287,7 @@ not claim that no schema change is needed.
 | Cite | At 3887b432 | At C0 | Drift |
 | --- | --- | --- | --- |
 | Sibling `access()` (trace l.250 "708–712") | 708–712 | 789–793 | Moved; same text |
-| Sibling `admission()` (trace l.250 "1178–1186") | 1180–1188 | 1302–1311 | Moved; trace range starts two lines early at 3887b432; same text |
+| Sibling `admission()` (trace l.250 "1178–1186") | 1180–1189 | 1302–1311 | Moved; trace range starts two lines early (l.1178 blank, l.1179 `namespace {`); same text |
 | `OwnerTurn`, `ManagementCommit` (`event_announcement_producer.hpp`) | 58, 67 | 58, 67 | None |
 | `CheckedManagementOutcome`, `AnnouncementManagement` | absent | 80, 164 | Added by #905 |
 | `CancelStuckEventAnnouncement`, `ResumeEventAnnouncementQueue` (`event_announcement.hpp`) | 80, 87 | 80, 87 | None |
