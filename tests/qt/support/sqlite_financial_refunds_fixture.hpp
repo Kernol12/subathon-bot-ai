@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "restart_store_copy.hpp"
 #include "sqlite_test_support.hpp"
 #include <QTemporaryDir>
 #include <algorithm>
@@ -476,6 +477,15 @@ class File final {
                 "Reopened database keeps the selected financial catalog");
     }
 
+    // A restart after an uncertain outcome: reopen_closed() on a complete copy
+    // (restart_store_copy.hpp).
+    void restart_closed(StorageLimits storage_limits = limits()) {
+        observer.reset();
+        writer.reset();
+        path = restart_store::copy(path);
+        reopen_closed(storage_limits);
+    }
+
     template <class Body> void write(Body body) {
         normal(work([&](auto context) -> QVariant {
             const auto s = context.begin();
@@ -779,7 +789,7 @@ class File final {
     }
 
     QTemporaryDir dir;
-    const QString path{dir.filePath("refund.sqlite")};
+    QString path{dir.filePath("refund.sqlite")};
     std::unique_ptr<SqliteWriter> writer;
     std::unique_ptr<SqliteReader> observer;
     FinancialPaymentKey payment{};

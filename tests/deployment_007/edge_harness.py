@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""DEPLOYMENTTEST-007 (#592) edge harness: the pinned Caddy with deploy/caddy/Caddyfile
+"""DEPLOYMENTTEST-007 (#592) edge harness: the pinned Caddy with deploy/caddy/caddy.json
 in front of a test-only observing backend, driven by raw TLS octets.
 
 Each test class gets one disposable working directory (PKI, Caddy profile, child
@@ -9,6 +9,7 @@ and what it dispatches. All data is synthetic; nothing here prints request bytes
 """
 import base64
 import hashlib
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -24,8 +25,13 @@ import unittest
 from urllib.parse import unquote_to_bytes
 
 CADDY_SHA256 = '4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6'  # 2.10.2
-CONFIG = Path(__file__).resolve().parents[2] / 'deploy' / 'caddy' / 'Caddyfile'
+CONFIG = Path(__file__).resolve().parents[2] / 'deploy' / 'caddy' / 'caddy.json'  # 593.2 Q2
 LAUNCHER = CONFIG.parent / 'launch'  # `launch CADDY CONFIG`; the deployment entry point
+GATE = CONFIG.parent / 'ready'  # `ready PID`, the pingback connection on stdin; exit 0 = ready
+# Deployment-owner declared limit inputs (593.2 Q5): RLIMIT_NOFILE the launcher sets before
+# exec, and the hard memory and thread caps. Synthetic test values; absent means closed.
+DECLARED = {'SUBATHON_EDGE_NOFILE': '4096', 'SUBATHON_EDGE_MEMORY_MAX': '1073741824',
+            'SUBATHON_EDGE_THREADS_MAX': '4'}
 ADDRESS = '127.0.0.1'
 HOST = 'timer.example'
 TARGET = b'/api/reference/v1/timer'
@@ -37,6 +43,33 @@ META = {b'x-forwarded-for': [b'127.0.0.1'], b'x-forwarded-proto': [b'https'],
         b'x-forwarded-host': [HOST.encode()], b'via': [b'1.1 Caddy']}
 HEAD_LIMIT = 1 << 17
 BODY_LIMIT = 1 << 16
+
+
+def chain_refusal(root=None):
+    """T593F2-1 (a) (case table v3, advisor 593.25): the first canonical ancestor of the work
+    root (the temp dir itself included; each work dir below it is a fresh 0700 dir of this uid)
+    that the shipped `ancestor_ok` refuses, or None. None too while the shipped module has no
+    `ancestor_ok`: without that rule the launcher refuses no ancestor."""
+    spec = importlib.util.spec_from_file_location('edge_admission_chain', CONFIG.parent / 'edge_admission.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    rule = getattr(module, 'ancestor_ok', None)
+    if rule is None:
+        return None
+    path = Path(os.path.realpath(root or tempfile.gettempdir()))
+    for directory in (path, *path.parents):
+        st = os.lstat(directory)
+        if not rule(st.st_uid, st.st_gid, st.st_mode, os.geteuid()):
+            return directory
+    return None
+
+
+# Checked once per test module, before the first Edge: a refused work root fails each module's
+# import with this one named message instead of a RuntimeError per launch (T593F2-1 (a)).
+_REFUSED_ROOT = chain_refusal()
+if _REFUSED_ROOT is not None:
+    raise RuntimeError(f'deployment-007 work root refused by the launcher ancestor rule at {_REFUSED_ROOT}; '
+                       'configure SUBATHON_D007_TMPDIR (case table v3, T593F2-1 (c))')
 
 
 def request(*fields, method=b'GET', target=TARGET, version=b'HTTP/1.1', body=b'', eol=b'\r\n'):
@@ -268,20 +301,30 @@ class Edge:
 
     `config`, `upstream` and `port` override the repository config, the observer peer
     and the listen port. With `require_ready=False` a launch that never accepts
-    connections sets `ready = False` instead of raising (S6, R2)."""
+    connections sets `ready = False` instead of raising (S6, R2). `direct=True` starts
+    Caddy itself, bypassing the launcher (S1-live positive control, ruling 593.2 Q4).
+    `ready` is the listener only; readiness proper is `gate()` (593.2 Q1). `omit` drops
+    declared inputs from the launcher's environment (Q5 unknown facts). `caddy` passes
+    another copy of the pinned binary (hash-checked here) in place of the configured one.
+    Fix round 1 (case table v3): `launcher` runs another launcher (S-pin), `extra` adds or
+    replaces environment entries before `omit`, `private` places SUBATHON_EDGE_PRIVATE
+    elsewhere, `stdin` replaces the launcher's /dev/null stdin."""
 
-    def __init__(self, config=CONFIG, upstream=None, port=None, require_ready=True):
-        caddy = os.environ.get('SUBATHON_SESSION010_CADDY', '')
+    def __init__(self, config=CONFIG, upstream=None, port=None, require_ready=True, direct=False,
+                 omit=(), caddy=None, launcher=LAUNCHER, extra=None, private=None, stdin=subprocess.DEVNULL):
+        self.binary = caddy = str(caddy or os.environ.get('SUBATHON_SESSION010_CADDY', ''))
         if not caddy:
             raise RuntimeError('SUBATHON_SESSION010_CADDY is not set')  # never a skip
         with open(caddy, 'rb') as binary:
             if hashlib.sha256(binary.read()).hexdigest() != CADDY_SHA256:
                 raise RuntimeError('Caddy binary is not the pinned 2.10.2 release')
-        self.work = Path(tempfile.mkdtemp(prefix='deployment007-'))
+        self.work = Path(os.path.realpath(tempfile.mkdtemp(prefix='deployment007-')))  # canonical (593.24 item 2)
         self.work.chmod(0o700)
-        self.caddy = None
+        self.caddy = self.ping = None
         self.responses = []
         self.observer = Observer()
+        self.pingback = socket.create_server((ADDRESS, 0))  # the consumer holds readiness
+        self.private = Path(private) if private else self.work / 'private'  # created by the launcher, 0700
         try:
             self._pki()
             self.port = port or self._free_port()
@@ -293,10 +336,15 @@ class Edge:
                    'SUBATHON_EDGE_AUTHORITY': HOST,
                    'SUBATHON_EDGE_CERT': str(self.work / 'leaf.crt.pem'),
                    'SUBATHON_EDGE_KEY': str(self.work / 'leaf.key.pem'),
-                   'SUBATHON_EDGE_UPSTREAM': upstream}
+                   'SUBATHON_EDGE_UPSTREAM': upstream,
+                   'SUBATHON_EDGE_PINGBACK': f'{ADDRESS}:{self.pingback.getsockname()[1]}',
+                   'SUBATHON_EDGE_PRIVATE': str(self.private), **DECLARED}
+            env.update(extra or {})
+            self.env = env = {k: v for k, v in env.items() if k not in omit}
             self.stderr = open(self.work / 'caddy.stderr', 'wb')
-            self.caddy = subprocess.Popen([str(LAUNCHER), caddy, str(config)], env=env,
-                                          cwd=self.work, stdin=subprocess.DEVNULL,
+            command = [caddy, 'run', '--config', str(config)] if direct else [str(launcher), caddy, str(config)]
+            self.caddy = subprocess.Popen(command, env=env,
+                                          cwd=self.work, stdin=stdin,
                                           stdout=self.stderr, stderr=self.stderr)
             self.ready = self._await_listener()
             if require_ready and not self.ready:
@@ -335,6 +383,17 @@ class Edge:
             except OSError:
                 time.sleep(0.05)
         return False
+
+    def gate(self, seconds=5):
+        """Readiness verdict (593.2 Q1): Caddy's pingback connection, handed to `ready PID`;
+        True, False (gate exit > 0) or None (no verdict), as `verdict()` gives it (V593T-11)."""
+        if self.ping is None:
+            self.ping = accept_ping(self.pingback, self.caddy, seconds)
+        return verdict(self.caddy.pid, self.ping, self.env)
+
+    def copy(self):
+        """The private config copy Caddy was started with, only if inside the private dir."""
+        return copy_of(self.caddy.pid, self.private)
 
     def context(self, alpn=('http/1.1',)):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -386,8 +445,53 @@ class Edge:
                 self.caddy.wait(timeout=5)
         if getattr(self, 'stderr', None) is not None:
             self.stderr.close()
+        for owned in (self.ping, getattr(self, 'pingback', None)):
+            if owned is not None:
+                owned.close()
         self.observer.close()
         shutil.rmtree(self.work, ignore_errors=True)
+
+
+def accept_ping(listener, process, seconds=5):
+    """The next pingback connection, or None once `process` exits or the deadline passes."""
+    listener.settimeout(0.1)
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            return listener.accept()[0]
+        except socket.timeout:
+            if process.poll() is not None:
+                return None
+    return None
+
+
+def verdict(pid, connection, env):
+    """True only when the gate exits 0 for `pid` with `connection` (None: /dev/null) on stdin;
+    False only on a normal exit with status > 0; None when it gave no verdict: no exit in time
+    (T593D-21 sweep) or death by a signal, returncode < 0 (V593T-11). None is never a refusal."""
+    stdin = connection if connection is not None else subprocess.DEVNULL
+    try:
+        code = subprocess.run([str(GATE), str(pid)], stdin=stdin, env=env, timeout=10,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    except subprocess.TimeoutExpired:
+        return None
+    return True if code == 0 else False if code > 0 else None
+
+
+def argv(pid):
+    try:
+        return (Path('/proc') / str(pid) / 'cmdline').read_bytes().decode().split('\0')[:-1]
+    except OSError:
+        return []
+
+
+def copy_of(pid, private):
+    """`--config` of `pid` when it is a file directly inside `private`; never another path."""
+    args = argv(pid)
+    if '--config' not in args[:-1]:
+        return None
+    path = Path(args[args.index('--config') + 1])
+    return path if path.parent == private and path.is_file() else None
 
 
 def tcp_sockets(pid, state):
@@ -397,8 +501,8 @@ def tcp_sockets(pid, state):
     for fd in (base / 'fd').iterdir():
         try:
             target = os.readlink(fd)
-        except OSError:
-            continue
+        except FileNotFoundError:  # closed since listed (the listing's own fd too): not held
+            continue  # any other error, an unreadable fd included, raises (V593T-3)
         if target.startswith('socket:['):
             inodes.add(target[8:-1])
     found = []

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "../support/restart_store_copy.hpp"
 #include "catalog_oracle.hpp"
 #include "structural_fixture.hpp"
 
@@ -18,7 +19,10 @@ namespace storage_003_fixture {
 class DisposableFile final {
   public:
     DisposableFile() { require(directory_.isValid(), "Fixture owns a disposable directory"); }
-    QString path() const { return directory_.filePath("store.sqlite"); }
+    QString path() const { return path_; }
+    // A restart after an uncertain outcome moves to a complete copy of the stopped
+    // store (restart_store_copy.hpp); later handles open the copy.
+    void restart() { path_ = restart_store::copy(path_); }
 
     void create_blank() const {
         QFile file(path());
@@ -42,6 +46,7 @@ class DisposableFile final {
 
   private:
     QTemporaryDir directory_;
+    QString path_{directory_.filePath("store.sqlite")};
 };
 
 inline constexpr auto select_state =

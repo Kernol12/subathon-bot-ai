@@ -930,6 +930,7 @@ class SqliteMilestoneTargetEditsTests final : public QObject {
                     "Lost COMMIT acknowledgement publishes neither success nor refusal");
             f.db.observer.reset();
             f.db.writer.reset();
+            f.db.path = restart_store::copy(f.db.path);
             f.db.open();
             f.db.write([&](const auto &s) {
                 const auto recovered = read_milestone_target_edit(s, f.authority, actor, intent);

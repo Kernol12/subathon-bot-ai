@@ -3,6 +3,7 @@
 
 #include "../../support/credential_native_controls.hpp"
 #include "../support/credential_key_fixture.hpp"
+#include "../support/restart_store_copy.hpp"
 #include "../support/sqlite_credential_catalog_fixture.hpp"
 #include "boundary.hpp"
 
@@ -98,14 +99,18 @@ class Database final {
         reopen();
     }
 
-    void reopen() {
+    void reopen(bool restart = false) {
         auto stopped = std::make_shared<bool>(false);
         require(writer->shutdown([stopped] { *stopped = true; }) == StorageError::none &&
                     QTest::qWaitFor([stopped] { return *stopped; }, 10000),
                 "Writer shutdown acknowledges before healthy reopen");
         writer.reset();
+        if (restart)
+            path_ = restart_store::copy(path_);
         open({});
     }
+    // A restart after an uncertain outcome: reopen on a complete copy (restart_store_copy.hpp).
+    void restart() { reopen(true); }
 
     SqliteWorkResult work(SqliteWriter::Work body) {
         return milestone_group_restart_fixture::work(*writer, std::move(body));
@@ -156,13 +161,14 @@ class Database final {
     void lose_commit_ack() { lose_ack(test::WorkControlFault::lose_next_commit_ack); }
 
   private:
-    QString path() const { return dir.filePath("rates-012.sqlite"); }
+    QString path() const { return path_; }
     void open(StorageLimits limits) {
         writer = std::make_unique<SqliteWriter>();
         require(writer->open(path(), limits) == StorageError::none, "Disposable writer opens");
     }
 
     QTemporaryDir dir;
+    QString path_{dir.filePath("rates-012.sqlite")};
     std::unique_ptr<SqliteWriter> writer;
 };
 

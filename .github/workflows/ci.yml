@@ -290,8 +290,8 @@ jobs:
               raise SystemExit(f"Expected 35 schedule command cases, got {found['schedule-command']}")
           if found["announcement-management"] != 18:
               raise SystemExit(f"Expected 18 announcement management cases, got {found['announcement-management']}")
-          if found["downtime-recovery"] != 49:
-              raise SystemExit(f"Expected 49 downtime recovery cases, got {found['downtime-recovery']}")
+          if found["downtime-recovery"] != 152:
+              raise SystemExit(f"Expected 152 downtime recovery cases, got {found['downtime-recovery']}")
           if found["finished-timer"] != 22:
               raise SystemExit(f"Expected 22 finished timer cases, got {found['finished-timer']}")
           if found["valuation-snapshot-codec"] != 25:
@@ -363,8 +363,8 @@ jobs:
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |
           echo "QT_PREFIX=$RUNNER_TEMP/qt-6.12.0" >> "$GITHUB_ENV"
-          sudo apt-get install --yes --no-install-recommends libarchive-tools libglib2.0-0t64 libzstd1 zlib1g libgssapi-krb5-2 libbrotli1 libboost1.83-dev=1.83.0-2.1ubuntu3
-          dpkg-query -W libboost1.83-dev
+          sudo apt-get install --yes --no-install-recommends libarchive-tools libglib2.0-0t64 libzstd1 zlib1g libgssapi-krb5-2 libbrotli1 libboost1.83-dev=1.83.0-2.1ubuntu3 libgl-dev=1.7.0-1build1 libglx-dev=1.7.0-1build1 libopengl-dev=1.7.0-1build1 libegl1=1.7.0-1build1
+          dpkg-query -W libboost1.83-dev libgl-dev libglx-dev libopengl-dev libegl1
       - name: Verify the compiler's selected Boost header version
         run: |
           python3 - <<'PYTHON'
@@ -453,7 +453,7 @@ jobs:
       - name: Configure reviewed SQL suites
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
-          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006;app-access"
+          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006;app-access;desktop-client"
           -DSUBATHON_BUILD_REFERENCE_INTAKE_BASELINE=ON
           -DSUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE=ON
           -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON
@@ -476,6 +476,7 @@ jobs:
           -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001_STAGE1=ON
           -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
+          -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
@@ -839,6 +840,10 @@ jobs:
           PYTHON
       - name: Run reviewed connector lifecycle acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^connector-lifecycle$' --no-tests=error
+      - name: Run reviewed desktop client acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-client$' --no-tests=error
+      - name: Run reviewed desktop timer acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-timer$' --no-tests=error
       - name: Run reviewed initial-capture codec acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^reference-capture-values$' --no-tests=error
       - name: Run reviewed initial-capture SQL acceptance
@@ -847,6 +852,8 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-account-sessions$' --no-tests=error --verbose
       - name: Run reviewed permission-graph acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-permission-graph$' --no-tests=error --verbose
+      - name: Run reviewed permission-credentials catalog acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-permission-credentials$' --no-tests=error
       - name: Run reviewed reference-authority acceptance
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^sqlite-reference-authority$'
@@ -1248,54 +1255,11 @@ jobs:
           persist-credentials: false
       - name: Prepare authenticated Ubuntu package acquisition
         run: python3 tools/prepare_ubuntu_apt.py
-      - name: Download and verify exact Ubuntu SDK inputs before installation
-        run: |
-          python3 - <<'PYTHON'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          import tempfile
-          manifest = json.loads(Path("tools/native_websocket_ubuntu.json").read_text())
-          if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != "amd64":
-              raise SystemExit("The admitted baseline packages require Ubuntu amd64")
-          expected = {p["name"]: p for p in manifest["packages"]}
-          directory = Path(tempfile.mkdtemp(prefix="native-ws-packages-", dir=os.environ["RUNNER_TEMP"]))
-          subprocess.run(["apt-get", "download", *[f'{p["name"]}={p["version"]}' for p in expected.values()]],
-                         cwd=directory, check=True)
-          archives = []
-          seen = set()
-          for path in sorted(directory.glob("*.deb")):
-              fields = subprocess.check_output(["dpkg-deb", "--show", "--showformat=${Package}\n${Version}\n${Architecture}",
-                                                str(path)], text=True).splitlines()
-              if len(fields) != 3 or fields[0] not in expected or fields[0] in seen:
-                  raise SystemExit("Unexpected or duplicate SDK package")
-              item = expected[fields[0]]
-              if fields[1:] != [item["version"], item["architecture"]]:
-                  raise SystemExit("Unexpected SDK package version/architecture")
-              data = path.read_bytes()
-              if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
-                  raise SystemExit("SDK archive hash/size mismatch")
-              seen.add(fields[0])
-              archives.append(str(path))
-              print(fields, item["sha256"])
-          if seen != set(expected):
-              raise SystemExit("The complete pinned SDK package set was not downloaded")
-          # Direct installation cannot resolve/download any unreviewed extra archive.
-          # A missing host dependency is a setup failure; never force or repair it here.
-          subprocess.run(["sudo", "dpkg", "--install", *archives], check=True)
-          for item in expected.values():
-              installed = subprocess.check_output(
-                  ["dpkg-query", "--show", "--showformat=${Status}\n${Version}\n${Architecture}",
-                   item["name"]], text=True).splitlines()
-              if installed != ["install ok installed", item["version"], item["architecture"]]:
-                  raise SystemExit("Installed SDK package state/version/architecture mismatch")
-              notice = Path(item["copyright_path"])
-              if hashlib.sha256(notice.read_bytes()).hexdigest() != item["copyright_sha256"]:
-                  raise SystemExit("Installed package copyright differs from admitted bytes")
-              print(item["copyright_path"], item["copyright_sha256"])
-          PYTHON
+      - name: Acquire the exact Ubuntu SDK inputs from the fixed snapshot
+        # One private signed apt update and one download, no retry (ci-setup-gates-v1 §7).
+        run: python3 tools/ubuntu_pins.py acquire
+      - name: Verify exact Ubuntu SDK inputs before installation, then install them
+        run: python3 tools/ubuntu_pins.py admit
       - name: Record the selected host toolchain and runtime package identities
         run: |
           uname -srmo
@@ -1371,7 +1335,9 @@ jobs:
             -DSUBATHON_ACCEPTANCE_SUITES="bounded-http-foundation;account-capture" \
             -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON \
             -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
-            -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON
+            -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON \
+            -DSUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS=ON \
+            -DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
           cmake --build --preset bounded-http-foundation-debug --parallel 2
       - name: Record consumer commands without loading either observer
         run: ninja -C build/bounded-http-foundation-debug -t commands native_websocket_probe bounded_http_probe
@@ -1460,6 +1426,38 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 37 || { echo "Expected exactly 37 SESSION-010 S3 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-010 Via ingress check on the loopback fixture (#593 I23)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010-via$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 16 || { echo "Expected exactly 16 SESSION-010 Via tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Show the DEPLOYMENT-007 work root ancestors (#593 CI-b, read-only)
+        # The launcher refuses a PRIVATE with an ancestor that someone other than root or the
+        # edge uid can write. This prints mode, owner, group and path of every ancestor of the
+        # suite's work root, so a refusal of the runner's own layout is visible here.
+        run: |
+          dir="$(realpath build/bounded-http-foundation-debug/tests/deployment_007/tmp)"
+          while :; do
+            stat -c '%A %a %U %u %G %g %n' "$dir"
+            test "$dir" = / && break
+            dir="$(dirname "$dir")"
+          done
+      - name: Run required-success DEPLOYMENT-007 bundled Caddy edge tests (#593)
+        run: |
+          ctest_command="$(command -v ctest)"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^deployment-007$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 9 || { echo "Expected exactly 9 DEPLOYMENT-007 test modules, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run existing infrastructure and tooling
         run: ctest --test-dir build/bounded-http-foundation-debug -L '^scaffold$' --no-tests=error --verbose

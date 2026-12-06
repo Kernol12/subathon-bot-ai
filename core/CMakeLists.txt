@@ -117,7 +117,8 @@ target_include_directories(subathon_timer_editorial_commands PUBLIC "${CMAKE_CUR
 target_link_libraries(subathon_timer_editorial_commands PUBLIC subathon_timer_lifecycle subathon_time_debt)
 subathon_target_options(subathon_timer_editorial_commands)
 
-add_library(subathon_downtime_recovery STATIC EXCLUDE_FROM_ALL src/downtime_recovery.cpp)
+add_library(subathon_downtime_recovery STATIC EXCLUDE_FROM_ALL src/downtime_recovery.cpp
+    src/downtime_recovery_keyed.cpp)
 target_link_libraries(subathon_downtime_recovery PUBLIC
     subathon_recurring_schedule subathon_timer_editorial_commands)
 subathon_target_options(subathon_downtime_recovery)

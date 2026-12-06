@@ -603,7 +603,7 @@ class ModifierCaptureTests final : public QObject {
             require(out.first.transaction == TransactionOutcome::outcome_unknown &&
                         out.first.error == WorkError::uncertain_outcome && !out.first.value,
                     "Unknown acknowledgement publishes no successful override");
-            x.c.db.reopen();
+            x.c.db.restart();
             const auto persistent = x.c.read(
                 [](const auto &s) { return SqliteApplicationPlanStore(s).find("plan-A"); });
             require(persistent && persistent->revisions.size() == 2 &&
@@ -1133,7 +1133,7 @@ class ModifierCaptureTests final : public QObject {
                 !tentative && uncertain.first.transaction == TransactionOutcome::outcome_unknown &&
                     uncertain.first.error == WorkError::uncertain_outcome && !uncertain.first.value,
                 "Adopted work cannot publish success without commit acknowledgement");
-            c.db.reopen();
+            c.db.restart();
             const auto known = c.receipt(unresolved_c.identity);
             require(known && known->id.value == 1 &&
                         known->original_arrival == unresolved_c.arrival &&

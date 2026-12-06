@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../storage_026/catalog_fixture.hpp"
+#include "../support/restart_store_copy.hpp"
 #include "oracle.hpp"
 
 #include <subathon/server/sqlite_permission_graph.hpp>
@@ -524,13 +525,17 @@ class Store {
 
     SqliteWriter &writer() { return *writer_; }
 
-    void reopen(StorageLimits limits = work_limits) {
+    // `restart` reopens on a complete copy, as after an uncertain outcome
+    // (restart_store_copy.hpp).
+    void reopen(StorageLimits limits = work_limits, bool restart = false) {
         auto closed = std::make_shared<bool>(false);
         require(writer().shutdown([closed] { *closed = true; }) == StorageError::none &&
                     QTest::qWaitFor([closed] { return *closed; }, 10000),
                 "Single old writer finishes shutdown before reopen");
         require(reader.close() == StorageError::none, "Read observer closes before reopen");
         writer_.reset();
+        if (restart)
+            path_ = restart_store::copy(path_);
         open(limits);
         inspect_catalog();
     }
@@ -591,9 +596,10 @@ class Store {
 
   private:
     QTemporaryDir directory;
+    QString path_{directory.filePath("startup.sqlite")};
     SqliteReader reader;
     std::unique_ptr<SqliteWriter> writer_;
-    QString path() const { return directory.filePath("startup.sqlite"); }
+    QString path() const { return path_; }
 
     void open(StorageLimits limits = work_limits) {
         writer_ = std::make_unique<SqliteWriter>();
@@ -784,8 +790,8 @@ class Fixture {
         });
     }
 
-    void reopen() {
-        store.reopen();
+    void reopen(bool restart = false) {
+        store.reopen(work_limits, restart);
         registry.clear_invocations();
     }
 

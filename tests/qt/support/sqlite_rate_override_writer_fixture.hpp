@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "restart_store_copy.hpp"
 #include "sqlite_original_claim_fixture.hpp"
 #include "sqlite_rate_override_catalog_fixture.hpp"
 
 namespace rate_fixture {
 class RateFile final {
     QTemporaryDir dir_;
+    QString path_{dir_.filePath("rates.sqlite")};
 
   public:
     RateFile() {
@@ -21,8 +23,12 @@ class RateFile final {
         reopen();
     }
 
-    void reopen(StorageLimits limits = {}) {
+    // `restart` reopens on a complete copy, as after an uncertain outcome
+    // (restart_store_copy.hpp).
+    void reopen(StorageLimits limits = {}, bool restart = false) {
         stop();
+        if (restart)
+            path_ = restart_store::copy(path_);
         open(limits);
     }
 
@@ -59,7 +65,7 @@ class RateFile final {
     std::unique_ptr<SqliteWriter> writer;
 
   private:
-    QString path() const { return dir_.filePath("rates.sqlite"); }
+    QString path() const { return path_; }
     void stop() {
         const auto stopped = std::make_shared<bool>(false);
         require(writer->shutdown([stopped] { *stopped = true; }) == StorageError::none &&

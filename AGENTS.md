@@ -58,21 +58,30 @@ chat and StreamElements integrations, the browser overlay for OBS, the desktop
 management application on Linux, English, and Frankfurter as the rate provider. The
 release scope is unchanged: everything else in the specification follows after the
 MVP and is not dropped. The rule applies to every pick of Ready work.
+Until the MVP runs, among eligible Ready `mvp` tasks pick first a task that the
+desktop target named in `progress/coordinator-checkpoint.md` depends on, directly
+or through other tasks, because that chain sets the date of the MVP (owner
+decision, 2026-12-03). If no such task is eligible, the normal pick order applies.
+The slot and module limits below apply to every pick under this priority, and a
+task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
 Keep at most three In progress in different modules, including work waiting for CI
-or merge, and at most one migration at a time. Keep at most eight Parked, counted
+or merge, and at most one migration at a time. While the trial item "Codex authors and
+helpers" in `progress/coordinator-checkpoint.md` is in force, its paragraph "Fourth
+slot" allows one more In progress task under the conditions stated there. Keep at most eight Parked, counted
 separately from In progress. Park a task when it waits on an escalated owner
 answer, and start another only within both limits. When the Parked limit is
 reached, a task that would park for any reason stays In progress instead, with the
-reason recorded on its issue, and keeps its slot. Wait for the owner only when no
+reason recorded on its issue, and keeps its slot; for a task in the fourth slot,
+"Leaving the slot" in "Fourth slot" of the checkpoint decides instead. Wait for the owner only when no
 In progress task can continue and no eligible Ready task can start. Blocked tasks name the
 prerequisite issue and use neither limit. Update the board at every start, park,
 block and merge. Process or tooling work needs an owner decision per task.
 
 After parking a task, start the next eligible Ready task in the same turn when
 the active limits allow it. A Parked task without an open question resumes when
-a slot is available or returns to Ready. Starting the next test stage does not
+a slot that its stage may use is available or returns to Ready. Starting the next test stage does not
 require separate authorization.
 
 Epics track child work and do not use task slots. Keep an epic Planned until
@@ -96,15 +105,23 @@ test review and fresh intended red.
 Review depth follows the three tiers in `docs/AGENT_WORKFLOW.md`: the full
 Claude → Codex → Claude cycle for accounting, authentication, migrations and
 concurrency; one independent review for other code, tests and contracts; CI only for
-documentation that changes no requirement, test, build or evidence claim. An author never approves their own work. At most two fix rounds per
-review; rounds three to five need the advisor's approval and a sixth needs the owner.
+documentation that changes no requirement, test, build or evidence claim. An author never approves their own work. The author makes the
+first two fix rounds of a review without a round approval; rounds three to five need
+the advisor's approval; from the sixth on a round needs the owner, except for a small
+round up to the tenth as defined in `docs/AGENT_WORKFLOW.md`. When a finding repeats
+a kind of defect already found in the same task, the fix covers every place of that
+kind (the sweep rule in the same document).
 
 The issue body is the task brief. The default contract is the public header or
 schema plus an examples table in the issue or PR; write a contract file only for a
 cross-module boundary (wire protocol, database schema, scene format), under 300
 lines. Edge-case detail belongs in tests.
 A tests stage adds at most 800 lines of tests and fixtures unless the issue names a
-larger number and the reason.
+larger number and the reason. Some tests stages start with a case table and take
+their limit from a measured draft; "Case tables" in `docs/AGENT_WORKFLOW.md` says
+which and how. "End of a tests stage" in the same document says which review
+findings block such a stage and which become obligations that the implementation
+stage must settle before it can be approved or merged.
 
 ## Boundaries
 

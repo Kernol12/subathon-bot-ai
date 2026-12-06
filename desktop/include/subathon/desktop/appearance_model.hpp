@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QObject>
+
+namespace subathon::desktop {
+
+// The user's Light/Dark/System choice (default System) and the effective dark flag the shell
+// binds to. System follows the injected system appearance; every change applies immediately
+// (specification §12). Persisting the choice is outside DESKTOP-001A.
+class AppearanceModel : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(Appearance appearance READ appearance WRITE setAppearance NOTIFY appearanceChanged)
+    Q_PROPERTY(bool dark READ dark NOTIFY darkChanged)
+
+  public:
+    enum class Appearance { System, Light, Dark };
+    Q_ENUM(Appearance)
+
+    // `systemDark` is the current system appearance; the platform adapter reports later
+    // changes through setSystemDark().
+    explicit AppearanceModel(bool systemDark, QObject *parent = nullptr);
+
+    Appearance appearance() const;
+    void setAppearance(Appearance appearance);
+    bool dark() const;
+
+    Q_INVOKABLE void setSystemDark(bool systemDark);
+
+  signals:
+    void appearanceChanged();
+    void darkChanged();
+
+  private:
+    // Applies a change and emits darkChanged only when the effective dark flag changed.
+    void update(Appearance appearance, bool systemDark);
+
+    Appearance appearance_ = Appearance::System;
+    bool systemDark_ = false;
+};
+
+} // namespace subathon::desktop

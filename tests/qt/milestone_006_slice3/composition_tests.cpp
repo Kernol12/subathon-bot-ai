@@ -186,7 +186,7 @@ class Milestone006CompositionTests final : public QObject {
                 return;
             }
 
-            reopen_financial(f.file);
+            reopen_financial(f.file, finance::limits(), true);
             const auto acknowledge = [&](Sample now, StopCompletionSource source) {
                 owner.presentation->observed_ms = now.count();
                 const auto completion = complete(*f.file.writer, [&](const auto &s) {

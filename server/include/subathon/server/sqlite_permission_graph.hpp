@@ -71,6 +71,10 @@ struct PermissionGraphTrust {
 // require a new catalog revision; unsupported operations stay unsupported. This is
 // not a claim that the full product operation inventory has been implemented.
 [[nodiscard]] PermissionGraphTrust reference_permission_graph_trust();
+// Revision permission-credentials-v1 (contract §6, #1083): the ten reference definitions
+// and three bindings unchanged, then credentials.remove.v1 and credentials.recovery-reset.v1,
+// both ordinary over resource slots provider,connector with no quantities or helper target.
+[[nodiscard]] PermissionGraphTrust credential_permission_graph_trust();
 struct StoredPermissionGraph {
     std::string installation;
     std::uint64_t revision = 0; // Monotonic, nonzero; never caller-selected, never wraps.

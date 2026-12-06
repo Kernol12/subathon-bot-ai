@@ -125,6 +125,16 @@ PermissionGraphTrust reference_permission_graph_trust() {
     return t;
 }
 
+// Contract §6: the reference trust unchanged (ten definitions, three bindings), then the
+// two ordinary credential operations over the provider tag and the exact connector ref.
+PermissionGraphTrust credential_permission_graph_trust() {
+    auto t = reference_permission_graph_trust();
+    t.catalog.revision = "permission-credentials-v1";
+    for (const char *op : {"credentials.remove.v1", "credentials.recovery-reset.v1"})
+        t.catalog.operations.push_back(
+            {op, PermissionOperationClass::ordinary, {"provider", "connector"}, {}, std::nullopt});
+    return t;
+}
 
 class SqlitePermissionGraphUnit::Impl {
   public:

@@ -691,6 +691,7 @@ void lost_acknowledgement(Fixture &f, bool commit) {
             "A lost acknowledgement is uncertain, without a report or value");
     require_retired(f.writer);
     shutdown_writer(f.writer);
+    f.file.restart();
     SqliteWriter reopened;
     f.open(reopened);
     require_restored_owner(reopened, f.settings);

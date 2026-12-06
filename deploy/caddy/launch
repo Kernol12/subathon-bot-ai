@@ -1,7 +1,15 @@
-#!/bin/sh
-# stub: DEPLOYMENT-007 replaces
-#
-# DEPLOYMENTTEST-007 (#592) tests-stage stub launcher, NOT an admitted launcher.
-# Usage: launch CADDY CONFIG. Starts the given Caddy binary with the given config and
-# nothing else: no readiness check, no config audit, no output handling.
-exec "$1" run --config "$2"
+#!/usr/bin/python3 -IB
+# SPDX-License-Identifier: GPL-3.0-or-later
+# DEPLOYMENT-007 (#593) launcher of the bundled Caddy account edge.
+# Usage: launch CADDY CONFIG, with the declared SUBATHON_EDGE_* inputs (README.md) as the
+# environment. Admits CONFIG by content against the pinned template, writes the 0400 copy
+# into SUBATHON_EDGE_PRIVATE and execs CADDY (no wrapper process). A refusal exits 2 before
+# exec with one fixed line on stderr. Logic: edge_admission.py.
+import importlib.util
+import os
+
+_spec = importlib.util.spec_from_file_location(
+    'edge_admission', os.path.join(os.path.dirname(os.path.realpath(__file__)), 'edge_admission.py'))
+_admission = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_admission)
+_admission.main('launch')

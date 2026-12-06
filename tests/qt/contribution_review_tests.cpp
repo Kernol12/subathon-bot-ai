@@ -888,7 +888,10 @@ class ContributionReviewTests final : public QObject {
                 batch.head(100, 0, 104);
                 batch.claims(2);
             }
-            batch.db.reopen();
+            if (fault == 2)
+                batch.db.reopen();
+            else
+                batch.db.restart();
             auto recovered = batch.service();
             batch.trace = {};
             const auto retry = Case::execute(recovered, command, "refreshed");

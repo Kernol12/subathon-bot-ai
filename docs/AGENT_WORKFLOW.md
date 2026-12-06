@@ -64,10 +64,181 @@ task uses one PR for both stages:
    implementation commits enrol them in their CI job, so that no required check
    runs them red. Only the final head, with every required check passing, merges.
 
+For a task in the trial's fourth slot, apply "Fourth slot" in the checkpoint when
+the tests stage closes, before starting implementation.
+
 The tests stage adds at most 800 lines of tests and fixtures unless the issue names
 a larger number and the reason. Write one test per row of the examples table and
 per named edge case. The test reviewer names every test that could be removed
 without losing a specified behaviour.
+
+**Case tables (owner decision, 2026-12-05, "table rule yes").** These rules apply
+to a tests stage that starts after this rule merged. A stage that started earlier
+continues under its recorded limits and review sequence.
+
+- **When a table is needed.** A tests stage requires a case table if the
+  behavior under test includes a specified format, including a text, file, byte
+  or wire format, specifies which refusal takes precedence when more than one
+  applies, or specifies an outcome or transition that depends on the current
+  state and an event.
+- **Table first.** The author writes the table before the tests, from the
+  contract and never from the implementation. The table lists the
+  contract-relevant values or ranges of each dimension, for example tag value,
+  payload length and trailing bytes, or state and event, and covers every
+  applicable combination. Cases are grouped into one row only where the contract
+  treats them alike, and the row says why. Every row gives its expected result,
+  its place in the contract and the test that covers it. A missing or conflicting
+  requirement is not guessed: it goes the usual way, under "Readings of the
+  specification" and "Escalated to the owner" in [the advisor page](ADVISOR.md)
+  and "Contract corrections" in the checkpoint.
+- **Where the table is.** The first review packet includes the case table. A
+  re-check packet includes the changed rows and any table the sweep rule
+  requires. In tier B these packets stay local until the tests review approves
+  and intended red is observed; the tables are posted with the tests review when
+  the draft PR opens. Where a PR already exists, the tables are posted with the
+  review receipt they belong to. Unreviewed test source stays local as before.
+- **Review of the table.** The test reviewer checks the table against the contract
+  for missing dimensions, missing rows and wrong grouping before reading the
+  tests, and then checks that each row's test asserts the row's result, all under
+  the normal blocker rules. A stage that requires a table and has none is sent
+  back before review. The review order of the sweep rule still applies.
+- **All kinds in the first Codex review.** The brief of the first Codex review of
+  a tests stage asks for every kind of gap in one pass, and for the kind of each
+  finding. That is the verification in tier A, and the independent review in
+  tier B when it is assigned to Codex. The recorded review sequence and the
+  blocker rules are unchanged, and a blocker found later is reported as usual.
+- **Size from a draft.** For a stage that requires a case table, the author
+  drafts the tests and fixtures from the table and counts the lines the stage
+  adds. The coordinator uses that count to set the initial stage limit and
+  records it in the task issue before the first review. The default ceiling
+  stays 800 lines; if the stage needs more, the issue names the larger limit and
+  the reason, as above. The review packet records the draft count and the initial
+  stage limit.
+- **One raise by the advisor.** The advisor may raise the stage limit once per
+  tests stage, only when the round's changes consist of adding tests and every
+  finding it addresses repeats an earlier kind under the sweep rule. A round that
+  rewrites existing tests or addresses any new kind needs the owner's approval
+  for the raise. The new total is at most 130% of the stage limit in force when
+  the first review began, rounded down to whole lines. For a stage without a case
+  table that limit is 800 lines, unless the issue already named a larger number
+  and the reason. The stage limit counts here, whatever smaller cap a fix round
+  has. If the new stage limit exceeds 800 lines, record the new total and the
+  reason in the issue before the round proceeds. Only the
+  owner may raise a limit the owner set, and only the owner approves a raise
+  outside these conditions. The advisor records the stage, the initial and the
+  new limit, the round and the earlier findings on the task issue and in the
+  owner's next digest. The raise applies to that stage only. It approves no fix
+  round: fix-round approvals, smaller round caps, the sweep rule, the blocker
+  rules and every owner stop still apply.
+
+**End of a tests stage (owner decision, 2026-12-05, "stage end rule yes").** This
+rule applies to tests stages that require a case table under "Case tables". The
+owner may authorize applying it to an earlier stage; all conditions below then
+apply to that stage.
+
+- **Coverage.** The coverage requirement of the tests stage is met when the case
+  table is complete against the contract and every row has a test that
+  demonstrates the row's expected result. The stage closes as before: after the
+  tests review of the task's tier approves and intended red is observed on the
+  reviewed baseline. Publication rules and owner stops are unchanged.
+- **What blocks the tests stage.** A finding blocks the tests stage if it
+  identifies a distinction the contract requires that is missing from the table,
+  an incorrect expected result or grouping, or a test whose setup, inputs or
+  assertions fail to demonstrate its row's expected result. The finding cites the
+  requirement and names the distinction or the gap in the test. It is fixed in
+  the tests stage under the fix-round rule. The separate blockers for setup,
+  baseline integrity, weakened assertions and expected values taken from the
+  implementation stay as they are. A missing or conflicting requirement is
+  resolved through the existing contract decision rules.
+- **Obligations.** If the row already demonstrates the required distinction, and
+  the finding names a specific contract violation that the suite could still
+  miss, the reviewer records an obligation instead of a blocker. The coordinator
+  copies it into the task issue under its finding ID, with its kind, any
+  sweep-miss record, the review receipt, the violation it describes and the place
+  in the contract. Recording an obligation changes no file and is not a fix round.
+- **Disputed classification.** A disputed classification is recorded with the
+  contract citation, the affected row or test and the reviewer's reason. A
+  disputed reading of the contract goes under "Readings of the specification" in
+  [the advisor page](ADVISOR.md), and an unresolved question under the existing
+  escalation rules. The dispute is resolved before the stage is approved. A
+  classification decision grants no fix-round approval and does not replace the
+  independent review.
+- **Checked against the real code.** Implementation starts after the tests
+  review and the intended-red record, as before. The implementation author checks
+  each obligation on the actual candidate:
+  - First the author checks whether the unmodified candidate already violates
+    the contract in the way the obligation describes. If it does, the author
+    runs the applicable reviewed test on that candidate: a failure at the
+    assertion for the violation establishes that the test detects it. If no
+    reviewed test detects it, a test is added as described below and its failure
+    at that assertion is recorded before the code is fixed. The record names the
+    defective and the fixed commit and the test result on each.
+  - If the unmodified candidate is correct, the author makes the described
+    behaviour occur in an uncommitted local copy of the candidate in the author's
+    assigned worktree. The deliberate wrong change stays out of every commit and
+    every PR. A reviewed test detects the behaviour only if it passes on the
+    unmodified candidate and fails on the changed copy at the assertion for that
+    behaviour.
+  - A setup failure or a failure at an unrelated assertion supplies no evidence
+    of detection.
+  - If the design rules the behaviour out, the record cites the specific code
+    invariant and explains why it holds.
+  - An inconclusive check leaves the obligation open.
+
+  These runs are local diagnostic runs. They earn no intended-red credit and no
+  passing credit. The checkpoint's limits on assignments, refusals and local test
+  runs apply to them.
+- **A test that has to be added.** If no reviewed test detects the behaviour, the
+  author writes a test for it with its expected result from the contract, never
+  from the implementation, as a test-only commit in new test source. The exact
+  local commit is reviewed under the task's recorded tier and provider rules
+  before the behaviour it covers is changed: tier A uses the initial review, the
+  independent verification and a fresh closing review; tier B uses one
+  independent reviewer, who also re-checks fixes. The source stays local until it
+  is approved. Each local review receipt is kept with its exact commit, verdict
+  and findings. Once the approved test-only commit is on the implementation PR,
+  which in tier B is the task's one PR, publish each review receipt for that
+  exact commit under the standing rules, one comment per review. Keep receipts
+  for commits outside the PR in the local packet and reference them on the PR by
+  reviewed commit and packet digest. If the unmodified candidate is wrong, the record
+  shows the reviewed test failing there for the intended reason before the code
+  is fixed. If the candidate is correct, the record shows the reviewed test
+  passing there and failing for the intended reason on the deliberately wrong
+  copy. Frozen paths stay intact: if a frozen or proof-bound path would have to
+  change, its existing owner, baseline-review and proof-binding rules apply
+  first. Obligation tests stay focused, and each test-only review receipt names
+  each test that could be removed without losing a specified behaviour.
+- **Record and close.** The implementation handoff carries each obligation ID and
+  its review receipt from the task issue, and the first implementation review
+  packet includes each disposition or open finding. For each ID, record the test, command and
+  assertion. If the candidate already violated the contract, record the
+  defective and fixed commits and the result on each. If the candidate was
+  correct, record its commit and the results on the clean candidate and the
+  deliberate local variant. If a code invariant rules out the violation, record
+  the code reference and reasoning. Link the approved test-only commit where
+  there is one. Each obligation's final
+  disposition and evidence are kept in the implementation PR's review record. In
+  tier A the coordinator writes the existing implementation proof after the
+  final closing approval, against the final reviewed candidate; the test-only
+  review receipts remain linked receipts. The implementation reviewer checks that
+  required CI on the final head selects the added tests, or that the existing
+  ADR-0014 local-only exception is recorded for a test that cannot run on a
+  hosted runner. An entry closes when the
+  independent implementation reviewer accepts the evidence; in tier A the closing
+  reviewer confirms it on the final reviewed candidate. Before code approval the
+  frozen baseline and the added tests run on the clean candidate, and a
+  disposition affected by a later change is checked again. An open entry blocks
+  approval and merge. Required CI on the latest head stays the only credited
+  pass. A proposal to drop an obligation or to transfer it to another task
+  changes owner-approved scope and goes to the owner.
+- **Sweep and rounds.** A carried obligation keeps its original finding ID, its
+  kind and any sweep-miss record. The sweep rule and the class audit apply in the
+  stage that makes the fix. When an obligation is addressed in an existing
+  implementation fix round, the test-only review, the code fix and their
+  re-checks belong to that same round, and the approval and small-round rules
+  apply to the full round. A separate test-only commit or review packet does not
+  restart its count. The checkpoint's revision rule applies to a genuinely new
+  review, and its owner stop to new defects found after a fix round.
 
 ## Roles
 
@@ -87,7 +258,8 @@ implementation and gaps.
 - The default split is Codex authors and Claude reviewers. While the Claude trial
   under "Roles and providers" in
   [the checkpoint](../progress/coordinator-checkpoint.md) stands, Claude authors and
-  Codex reviews as that paragraph says. The coordinator chooses the model for each
+  Codex reviews as that paragraph says, with the exception in its item "Codex
+  authors and helpers". The coordinator chooses the model for each
   review within these rules and records the actual provider/model in the review
   comment.
 - Use a fresh implementation session per task and separate worktrees for concurrent
@@ -110,8 +282,44 @@ The coordinator states the tier in the PR description when the task is claimed.
 - Each stage (tests, implementation) gets its own review at the task's tier. Complete
   the tests review before observing intended red. The pre-review run above does
   not replace that review.
-- At most two fix rounds per review. Rounds three to five need the
-  [advisor's](ADVISOR.md) approval; a sixth needs the owner.
+- **Fix rounds.** The author may make the first two fix rounds of a review
+  without a round approval. Rounds three to five need the
+  [advisor's](ADVISOR.md) approval. From the sixth round on, the advisor may
+  approve a small round as defined below, up to and including the tenth; every
+  other round from the sixth on, and every round after the tenth, needs the
+  owner. A re-check of a fix belongs to the same review and keeps its round
+  count: sending a fix commit for re-check starts no new count.
+- **Sweep rule.** A finding repeats a kind when the same specific rule is broken
+  in the same way as in an earlier finding of the same task; a shared symptom is
+  not enough. For such a finding the author does not fix only the reported
+  place. The author links the earlier finding and puts a table in the PR with one
+  row for every place where that kind can occur, including affected paths
+  outside the edited lines. Each row names the place, the fix or why the place
+  was already correct, and the test or code that shows it. The author fixes all
+  of them in the same round, and the re-check packet links the table. When a
+  tier B tests stage has no PR yet, the sweep table is included in the local
+  re-check packet instead and posted with the tests review when the draft PR
+  opens. The
+  reviewer checks the match with the earlier finding and the table for missing
+  rows before anything else. A later finding of that kind in a place the table
+  missed is recorded as a sweep miss in the review receipt and is judged under
+  the normal blocker rules: a blocking miss stays open, and a further fix follows
+  the fix-round rule above.
+- **Small rounds.** For rounds six to ten the advisor may approve a round
+  without the owner only when all of these hold:
+  - every finding the round addresses repeats a kind already found in the task;
+  - the patch changes only tests, or only the order of the same checks; a
+    reorder keeps each check itself intact and keeps the side effects the
+    contract requires of it;
+  - the patch changes no stored data, wire format, money, score or time;
+  - no test loses coverage or becomes easier to pass wrongly, also not through
+    a changed fixture or test selection;
+  - the defect writes or credits nothing wrong, and the test evidence meets the
+    normal credit rules;
+  - the sweep rule is applied to every repeated kind on the proposed revision.
+
+  Every other escalation rule and every review gate still applies. The advisor
+  records each such approval in the owner's next digest.
 - A material change after approval needs a re-review of the changed part. In tier A
   that means Codex verification plus a new closing review, not a new initial review.
 - In tier A, if the initial review finds no blockers, still obtain the Codex
@@ -126,7 +334,10 @@ plausibly have caught; the owner then keeps, widens or narrows tier A.
 Give the reviewer one packet per stage: task and brief, exact commit, owned paths,
 the contract sections and acceptance criteria that apply, checks actually run and open
 findings. Link the relevant sections instead of sending the whole contract closure.
-For a re-check, send only the changed commit, the findings and their resolutions.
+For a re-check, send the changed commit, the findings and their resolutions, and
+any changed case-table rows. Link the required sweep table when a PR exists. For a
+tier B tests re-check before the PR opens, include the sweep table in the local
+packet.
 
 For each SQLite catalog step, list every existing reader and its version and
 migration marker checks in the first catalog review packet. Include one upgrade

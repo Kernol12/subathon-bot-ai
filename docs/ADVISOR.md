@@ -32,7 +32,10 @@ reason.
 3. Decide each question or escalate it.
 4. Check that every In progress task has running work. The one exception is a task
    held In progress because the Parked limit is reached, with the reason recorded
-   on its issue ([AGENTS.md](../AGENTS.md)).
+   on its issue ([AGENTS.md](../AGENTS.md)). For a task in the trial's fourth
+   slot, apply "Holding it" in "Fourth slot" of the checkpoint instead: verify
+   that its current stage is still eligible and that the issue records what
+   accounts for the slot.
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
@@ -62,8 +65,15 @@ lists below put them.
 - **Revised test baselines** for a genuine test defect, with an independent test
   review and fresh intended red.
 - **Isolation changes** that keep the setup at least as strict.
-- **Fix rounds three to five.** From round three, also check whether the task
-  should be split under that rule.
+- **Fix rounds three to five.**
+- **Small rounds six to ten**, only under the conditions in
+  [the workflow](AGENT_WORKFLOW.md), each recorded in the owner's next digest.
+- From round three on, for every round the advisor approves: also check whether
+  the task should be split under that rule, and require the sweep rule in
+  [the workflow](AGENT_WORKFLOW.md) when a finding repeats an earlier kind.
+- **One raise of a tests stage's line limit**, only under the conditions in
+  "Case tables" in [the workflow](AGENT_WORKFLOW.md), recorded in the owner's
+  next digest.
 - **Order and priority** within the standing limits.
 
 ## Escalated to the owner
@@ -83,12 +93,19 @@ lists below put them.
 8. Anything that touches real providers, live credentials, or real chat or payments.
 9. Changes to the standing rules: slot limits, the owner's times, lifting
    `owner-hold`, dropping scope, or declaring the end phase.
-10. A sixth fix round, or a product failure that persists after the allowed rounds.
+10. A sixth or later fix round that is not a small round, every round after the
+    tenth, or a product failure that persists after the allowed rounds.
 11. A failure that cannot be classified.
 12. No dependency-ready product task left outside `end-phase`.
 13. Every Junie run, as described below.
 14. An authorized step that the Claude track also declines.
 15. A sandbox exception outside an existing owner approval.
+16. Any raise of a tests stage's line limit that "Case tables" in
+    [the workflow](AGENT_WORKFLOW.md) reserves for the owner.
+17. A proposal to drop an obligation of a tests stage or to transfer it to another
+    task, which changes owner-approved scope ("End of a tests stage" in
+    [the workflow](AGENT_WORKFLOW.md)), and applying that rule to an earlier
+    stage.
 
 An escalation states the subject in plain words, the options, the advisor's
 recommendation and the consequences. When the subject is technical, it says what
@@ -117,7 +134,7 @@ Night queue is retired. Labels:
 
 After parking a task, start the next eligible Ready task in the same turn when
 the active limits allow it. A Parked task without an open question resumes when
-a slot is available or returns to Ready. Starting the next test stage does not
+a slot that its stage may use is available or returns to Ready. Starting the next test stage does not
 require separate authorization.
 
 ## Day and night
@@ -130,7 +147,8 @@ point 2 gives the reason.
   [AGENTS.md](../AGENTS.md), including the MVP rule, at any hour.
 - A task that waits on an escalation parks, and the next one starts within those
   limits. When the Parked limit is reached, a task that would park stays In
-  progress instead, as [AGENTS.md](../AGENTS.md) says.
+  progress instead, as [AGENTS.md](../AGENTS.md) says; for a task in the fourth
+  slot, "Leaving the slot" in "Fourth slot" of the checkpoint decides.
 - Open escalations reach the owner through the digests, as described under
   "Decision log" above.
 - A task with malformed-input tests or HTTP, SDK or ELF material is selected at any
@@ -153,24 +171,29 @@ session may retry, continue with an excluded action left undone, or must stop.
 When OpenAI's filter refuses a Codex review, apply the trial's item "Claude
 review after a filter-refused Codex review" when its conditions are met: one
 fresh Claude review then takes the place of that Codex review, and the task is
-not parked for it. Otherwise apply "Refused steps".
+not parked for it. When OpenAI's filter refuses a Codex author or helper
+session started under the trial's item "Codex authors and helpers", apply that
+item's takeover when its conditions are met: one fresh Claude session takes the
+same brief, and the task is not parked for it; for a task in the fourth slot,
+"Fourth slot" there applies before that session starts. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider, except a refused cleanup under the cleanup
 provision. For those refusals, the trial supersedes steps 2 to
 4 below. Escalate under the digest rules and assign the refused step to no Claude
 track or Junie run. List every refusal covered by "Plain second attempt" and
 every review replaced under "Claude review after a filter-refused Codex review"
+and every takeover under "Codex authors and helpers"
 in the owner's next digest, including when the task continues without the refused
 action. For restricted material that no
 provider has refused, follow steps 1 and 2, including the evidence limits in
 step 2. If the advisor determines that the step cannot proceed within the Claude
-track's safeguards, keep the task parked under step 1 and escalate it as a gap
+track's safeguards, keep the stop in force, apply the board disposition under step 1 and escalate it as a gap
 under item 1 of "Escalated to the owner".
 
 1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
    an otherwise authorized step, or the next step requires restricted material,
    the coordinator parks the task (or holds it In progress when the Parked limit is
-   reached, as [AGENTS.md](../AGENTS.md) says) and records the exact step in a numbered
+   reached, as [AGENTS.md](../AGENTS.md) says; for a task in the fourth slot, "Leaving the slot" in the checkpoint decides) and records the exact step in a numbered
    question for the advisor. Use `security-blocked` for a safeguard refusal.
    Preserve the evidence. The coordinator makes no retry or rewording and sends
    no execution request to another provider.
@@ -199,7 +222,10 @@ under item 1 of "Escalated to the owner".
 When a provider reports a usage limit, the advisor tells the owner once, in the
 next digest or at once when all work is stopped, and attempts a short resume every
 hour. Resume on the existing allocation
-with the same provider.
+with the same provider. While the trial's item "Codex authors and helpers" is
+in force, "Reviews come first" in the checkpoint governs the hourly Codex
+attempts across all tasks: ready Codex reviews go first on their existing
+allocations, including reviews of tasks in ordinary slots.
 
 ## Review
 

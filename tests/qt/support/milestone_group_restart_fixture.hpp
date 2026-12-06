@@ -2,6 +2,7 @@
 #pragma once
 
 #include "application_service_fixture.hpp"
+#include "restart_store_copy.hpp"
 #include "sqlite_permission_graph_fixture.hpp"
 
 #include <QTemporaryDir>
@@ -296,12 +297,16 @@ class File {
         });
     }
 
-    void reopen() {
+    void reopen(bool restart = false) {
         writer.reset();
+        if (restart)
+            path = restart_store::copy(path);
         writer = std::make_unique<SqliteWriter>();
         require(writer->open(path, app::limits()) == StorageError::none,
                 "Fresh writer opens the same disposable SQLite file");
     }
+    // A restart after an uncertain outcome: reopen on a complete copy (restart_store_copy.hpp).
+    void restart() { reopen(true); }
 
     void seed_origin(const SqliteWorkSession &s) const { stage_origin(s, bundle); }
 
@@ -343,7 +348,7 @@ class File {
     QTemporaryDir dir_;
 
   public:
-    const QString path{dir_.filePath("milestones.sqlite")};
+    QString path{dir_.filePath("milestones.sqlite")};
     std::unique_ptr<SqliteWriter> writer;
 };
 
