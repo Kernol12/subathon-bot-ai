@@ -1,7 +1,7 @@
 # Twitch app token and optional sign-in, revision 1 draft
 
 [TWITCH-001b #965](https://github.com/Kernol12/subathon-bot-ai/issues/965) (slice 2 of #333), Tier A, contract
-stage (draft r1 with fix round 1; carried findings V333-23, V333-24 and the slice-2 part of V333-16; decisions
+stage (draft r1 with fix rounds 1–2; carried findings V333-23, V333-24 and the slice-2 part of V333-16; decisions
 333.16, 333.21, 333.22, 965.1, 965.2 and 965.3).
 
 **Scope:** the app-token lifecycle and optional Twitch sign-in. **Base:** the
@@ -68,8 +68,8 @@ expectation, which is the setup probe's (state §4 Probe step 2) with the stored
   - it is never validated, leased or revoked, and never enters the token-cleanup queue: state §3 "Token cleanup"
     covers tokens obtained but not installed, and §3 here never revokes an app token;
   - no unit erases it. Its bytes stay at rest until the next committed renewal unit, which guards the slot at
-    those exact bytes and replaces them at generation + 1 (records "Generation rules"); without a consumer they
-    stay until #730 reset;
+    those exact bytes and replaces them at the next generation (§3 step 3; records "Generation rules"); without
+    a consumer they stay until #730 reset;
   - whether Twitch still accepts it until its expiry is unknown (G-3 #342).
 - **Validation** runs hourly for a leasable app token (D3) and at once on `report_app_token_rejected(g)` for its
   current g (a stale g is ignored):
@@ -82,7 +82,10 @@ expectation, which is the setup probe's (state §4 Probe step 2) with the stored
 | `unavailable` | `unverified`; leasable until the confirmed expiry | `ended(g)`, `uncertain`, renew |
 
 - A confirmed expiry within 300000 ms starts a renewal (margin). While it runs, g stays leasable until it ends or
-  expires.
+  expires, so a lease of g taken before it keeps `app_token_current(g)` true until then. An `acquire_app_token`
+  that arrives while it runs waits (state §2 Waiting) and receives g + 1 if the unit commits, otherwise g if g is
+  still leasable, otherwise `grant_unavailable`. A `committed` unit ends g (§3 table), so no acquisition answered
+  after the commit receives g.
 - **Slice-1 isolation (965.2 C4, 965.3 obligation 1).** The app-token slot joins exactly two existing loads: the
   `start()` load of state §5 (and its `maintain` retry after `load_failed`) and the token-cleanup load of state §3.
   No other slice-1 load or unit reads or guards it, and no load is added. In those two loads its value (missing, a
@@ -90,9 +93,13 @@ expectation, which is the setup probe's (state §4 Probe step 2) with the stored
   - the application and grant classifications, `loaded`/`unread` state and state §4 admission ignore it; an
     unreadable app-token slot is not a C333-UNREAD (3) case, because no slice-1 unit guards or reads it for its
     own decision;
-  - the cleanup of a token from a slice-1 flow treats an unreadable app-token slot as missing, so state §3's "a
-    slot is `credential_unreadable`" means a grant slot there; slice-1 revokes are unchanged. If that token's
-    bytes equal the unreadable app token's, the revoke can only end the app token (a consumer 401, then renewal);
+  - the cleanup of a token from a slice-1 flow treats the app-token slot as missing, whether it is missing, holds
+    a record (digest matching or not) or is unreadable, so state §3's "stored record" and "a slot is
+    `credential_unreadable`" mean the grant slots there; slice-1 revokes are unchanged. If that token's bytes equal
+    the app token's, the service still sends the one best-effort revoke and changes no app-token state for it;
+    the revoke's effect at Twitch is unknown (G-3 #342). An unreadable app token is never leased (§2 Start); a
+    leased one that Twitch later rejects reaches the service only through `report_app_token_rejected` (§2
+    Validation);
   - for a sign-in token (§4) an unreadable app-token slot blocks the revoke, as state §3 reads;
   - an SQL-level read failure of the app-token row fails the whole shared load (§5 "Persistently unreadable
     app-token row", 965.4 A1).
@@ -111,17 +118,20 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
    `access_token` String of 1–4096 bytes; other fields ignored). Anything else fails the renewal.
 2. **Validate** the new token (§1). Anything but `valid` fails the renewal.
 3. **Stage** one service unit: guards are the application slot and the app-token slot at their exact bytes (or
-   missing); the write is kind `02` at stored generation + 1 with the current digest, the new token and its
-   confirmed expiry. No authority check.
+   missing); the write is kind `02` at generation max(stored, ended watermark) + 1 with the current digest, the new
+   token and its confirmed expiry. A missing slot counts as stored generation 0 (records "Generation rules"), and
+   the watermark is this owner's highest ended generation in this process (0 if none), so the written generation
+   is always above the watermark and leasable once `committed`. No authority check.
 
 | Unit result (state §3 matrix) | Then |
 | --- | --- |
-| `committed` | `healthy` g + 1; `ended(g)` if g was leasable |
+| `committed` | `healthy` at the written generation (g + 1 when the slot held g); `ended(g)` if g was leasable |
 | `not_started` or `rolled_back` | nothing landed: the candidate is erased, never held, so state §4 single-flow admission is unaffected. g stays leasable until it ends or expires; `maintain` renews on a later turn |
-| `stale` | erase the candidate, reload both slots and classify as at Start (§2); a `02` at or below the ended watermark renews on a later turn. A `load_failed` reload: the owner is `uncertain` (`ended(g)` if leasable) and the reload is retried on a later turn, one per turn, never through slice-1's `unread` set; its application bytes only feed the digest comparison, and if they differ from the service's current bytes no renewal starts until they match |
+| `stale` | erase the candidate, reload both slots and classify as at Start (§2), with `ended(g)` if g was leasable and the postimage is not a usable `02`@g; a missing slot or a `02` at or below the ended watermark is never leased and renews on a later turn, whose write (step 3) is above the watermark. A `load_failed` reload: the owner is `uncertain` (`ended(g)` if leasable) and the reload is retried on a later turn, one per turn, never through slice-1's `unread` set; its application bytes only feed the digest comparison, and if they differ from the service's current bytes no renewal starts until they match |
 | `writer_unavailable` or `writer_terminal` | store-unavailable (state §3): `ended(g)` for every leasable owner, the candidate erased, no reload, no retry and no further provider request. Recovery is a process restart, which loads `02`@g or the landed `02`@g + 1 and classifies it (§2 Start); a landed write is read back, never replayed. The app-token unit is only the first to observe a terminal or unavailable writer: it adds no new cause of store-unavailability (state §3 l.132, WT09; 965.4 B1) |
 
 - **A failed renewal** (steps 1–2) leaves g leasable until it ends or expires; otherwise the owner is `uncertain`.
+  `maintain` retries it on a later turn, at most one attempt per turn.
 - **g during a renewal.** Whether issuing a new app token leaves earlier ones valid is undocumented (unknown,
   G-3). g stays leasable on the confirmed expiry alone; a consumer's 401 reaches `report_app_token_rejected`.
 - **No revoke.** An app token is never revoked by this service: a dropped, superseded or mismatched app token is
@@ -183,13 +193,22 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
 - G-3 #342, unknown until the live check: empty `scope` acceptance; app-token `scopes` contents; token
   uniqueness; whether issuing a new app token leaves earlier ones valid; the validity of a dropped, unrevoked app
   token. There is no production path to `available` sign-in until G-3 passes and a later reviewed change sets it.
-- **Dropped app tokens (965.3 N2).** Each `not_started` or `rolled_back` renewal attempt, and each failed step 2
-  or `stale` after step 1 issued a token, drops one obtained app token without a revoke. The limit on outstanding
+- **Dropped app tokens (965.3 N2).** Every renewal attempt that does not commit a token Twitch issued drops that
+  token without a revoke. The cases include, and are not limited to: a `not_started` or `rolled_back` unit; a
+  failed step 2; `stale`; `writer_unavailable` or `writer_terminal` after step 1; and a step-1 200 whose
+  `access_token` fails admission (whether Twitch issued a usable token then is unknown). The limit on outstanding
   app tokens at Twitch is unknown (G-3 #342).
 - **Persistently unreadable app-token row (965.4 A1).** If the app-token row is persistently unreadable at the SQL
   level, the `start()` load keeps failing for slice 1 as well (every role `uncertain`, retried). A decode failure
   is different: §2 "Slice-1 isolation" treats it as missing for slice-1 decisions. Recovery is the #730 reset, the
   same as for a persistently unreadable grant row today.
+- **Credential round trip.** If the stored pair changes A → B → A and no renewal commits in between (for example
+  without a consumer, or while every renewal attempt fails), the stored `02` issued under A matches the current
+  digest again. A later classification (a `start()` after a restart, or a `stale` reload) can then validate it
+  and, if Twitch answers `valid`, lease it; within one process a generation that was leasable stays at or below
+  the ended watermark and is not leased again. Whether Twitch still accepts it is unknown (G-3 #342). This holds
+  because an app token carries no authority beyond the client ID and secret it was issued under, which the
+  digest binds.
 - G-4 #963: no audit fact is defined for sign-in or the app token (no management unit, §§3–4); audit is not yet
   durable.
 
@@ -209,9 +228,9 @@ V1, V1′ (`sec-2`), V2 and V14 are the records vectors. "C" means a consumer is
 | A7 | No consumer; V1 stored, app-token slot missing; `start()`, then 4 `maintain` turns, then `acquire_app_token` | zero client-credentials and validate requests, zero stage calls, `grant_unavailable` | 965.3 N1, obligation 2 |
 | A8 | As A7, then the consumer registers, then one `maintain` | load count unchanged by registration; that turn: client credentials, validate, one unit (guards V1, app-token missing; writes digest D1) `committed`, `healthy` g 1 | §2 Start, §3 |
 | A9 | C; `start()` loads V2 beside V1′ | `absent`, zero validate requests for `app-1`; next turn one renewal guarded at V2 writes V14 | 965.2 C2 |
-| A10 | C; confirmed expiry within 300000 ms; renewal `committed` | leases during it get g; then `ended(g)`, `healthy` g + 1 | §2 |
+| A10 | C; lease of g; confirmed expiry within 300000 ms; an `acquire_app_token` queued during the renewal; renewal `committed` | `app_token_current(g)` true until the commit; then `ended(g)`, `healthy` g + 1; the queued acquisition receives g + 1 | §2 margin; state §2 Waiting |
 | A11 | C; renewal unit `rolled_back`; separately `not_started`; `submit_application` in that turn; two more `maintain` turns | candidate erased, zero revokes; `app_token_current(g)` true; submit admitted; exactly one client-credentials request per turn | 965.3 N2; C965-1 |
-| A12 | C; renewal unit `stale` (postimage missing); separately the reload is `load_failed` | the next renewal starts on a later turn, never the same; separately `uncertain`, reload retried next turn, slice-1 admission unaffected | C965-1, C965-6 |
+| A12 | C; g 3 leasable; renewal unit `stale`, postimage `02`@2 with the current digest; separately the reload is `load_failed` | `ended(3)`, `uncertain`, zero validate requests, `acquire_app_token` `grant_unavailable`; the next renewal starts on a later turn, never the same, guarded at that `02`@2, writes generation 4; `committed`: `healthy` 4, `acquire_app_token` returns generation 4 and `app_token_current(4)` true. Separately `uncertain`, reload retried next turn, slice-1 admission unaffected | C965-1, C965-6; V965C-1 |
 | A13 | C; renewal unit `writer_terminal`; separately `writer_unavailable`; restart with disk `02`@g, separately `02`@g + 1 | store-unavailable, zero further loads, stages or requests; at restart the loaded record is validated before any lease, zero client-credentials first | V333-16 |
 | A14 | C; client credentials 401; separately `not_sent`; separately a 4097-byte `access_token`; separately validate `cid-B` | no write; g leasable until its expiry; retried on a later turn | §3 |
 | A15 | C; V2 stored and leasable under V1; `submit_application(S1, cid-A, sec-2)` `committed`; separately `rolled_back` | the unit guards exactly application and both grants; after the commit `ended(1)`, `absent`; next turn a renewal with `sec-2` guarded at V1′ and V2 writes V14; a restart before it: no usable token. Separately nothing written, g 1 leasable, no `ended` | 965.2 C2 (A9 under B) |
@@ -230,3 +249,5 @@ V1, V1′ (`sec-2`), V2 and V14 are the records vectors. "C" means a consumer is
 | A28 | Sign-in exchange 200 with only an ID token; separately with `access_token` and `refresh_token` | `provider_unclassified`; separately identity returned, the refresh token never stored or sent | 333.14 |
 | A29 | Sign-in callback while a grant unit is held; separately while store-unavailable | proceeds; separately `store_failed` before the state lookup | C8 |
 | A30 | A sign-in state passed to the one-argument `complete_callback` | `unknown_state`, nothing consumed, zero I/O | §4 entry points |
+| A31 | C; g 1 leasable; renewal unit `stale`, postimage missing | `ended(1)`, `absent`, `acquire_app_token` `grant_unavailable`; zero further client-credentials requests that turn; the next turn's renewal, guarded at missing, writes generation 2; `committed`: `healthy` 2, `acquire_app_token` returns generation 2 and `app_token_current(2)` true | V965C-1 |
+| A32 | A token from a slice-1 flow queued for token cleanup, clean grant slots without its bytes; its bytes equal the stored `app-1` (V2 under V1); separately under V1′ (mismatched digest); separately the app-token slot unreadable | in each case exactly one revoke, carrying those bytes, as with the slot missing; app-token state and leases unchanged by the revoke; its effect at Twitch unknown (G-3) | 965.2 C4; V965C-4 |

@@ -84,7 +84,8 @@ All maxima are below #270's 65536-byte value bound.
 ## Generation rules
 
 - A missing record (#270 `CredentialMissing`) counts as generation 0. These rules apply to kind `02` as well:
-  every committed app-token write increments.
+  every committed app-token write increments. A kind `02` write is at max(stored, the owner's ended watermark in
+  this process) + 1.
 - Every committed grant write sets generation to stored + 1, except a write that only changes the state between
   `02` and `04` with unchanged tokens (marker set or clear). Those keep the generation.
 - So disconnect, reauthorization-required, application-changed, refresh-result and relink writes all increment.
