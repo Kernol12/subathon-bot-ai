@@ -1843,6 +1843,8 @@ TEST(ExactValuationGates, CommonSemanticsBeforeEvk1PresenceAndIdentity) {
         refuses_evk1(expected, evk1(k_s, truncated));        // before the supply scan
         refuses_evk1(expected, evk1(k_s, rsv1_t));           // not identity_conflict
         refuses_evk1(expected, evk1(key(i, byte(0)), rsv1)); // not identity_conflict
+        // manual key with supply S: the common code, not identity_conflict (l.379-380)
+        refuses_evk1(expected, evk1(key(i, manual_basis), rsv1));
     };
     const struct {
         Error expected;
