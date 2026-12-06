@@ -31,6 +31,13 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 120)
     set_tests_properties(desktop-client.models.suite desktop-client.quick.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    subathon_add_qt_suite(desktop_timer_tests
+        NAME desktop-timer.models SOURCES desktop_timer_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-timer;acceptance;qt;desktop")
+    target_compile_definitions(desktop_timer_tests PRIVATE
+        SUBATHON_DESKTOP_TIMER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/timer")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
