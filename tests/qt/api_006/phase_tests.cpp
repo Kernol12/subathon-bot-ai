@@ -94,7 +94,7 @@ class Api006PhaseTests final : public QObject {
                 pair.receipt(f, pair.first, pair.first_ms, 1);
             }
             if (interruption == 2 || interruption == 3)
-                f.store.db.reopen(work_profile);
+                f.store.db.reopen(work_profile, interruption == 3);
             if (interruption == 3)
                 resume_check(f, pair.first.key, 1, {});
 
@@ -138,7 +138,7 @@ class Api006PhaseTests final : public QObject {
                     const auto stopped = f.phase(pair.first.key, P::evidence);
                     require(!stopped.result, "Unknown evidence COMMIT returns no typed evidence");
                     f.stopped(stopped.work);
-                    f.store.db.reopen(work_profile);
+                    f.store.db.restart(work_profile);
                     assert_original(f, pair, false);
                     resume_check(f, pair.first.key, 1, core::ContributionId{0});
                 } else {

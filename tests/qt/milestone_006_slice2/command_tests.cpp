@@ -475,7 +475,7 @@ class Milestone006CommandTests final : public QObject {
             require(staged && turn.entered && !turn.published && !turn.work.value &&
                         turn.work.transaction == outcome && turn.work.error == error,
                     "Provisional Stop reaches the real writer fault, with no owner publication");
-            f.db.reopen(profile());
+            f.db.reopen(profile(), fault == 1);
             if (fault == 0) {
                 require(journal(f.db).empty() && causes(f.db).empty() &&
                             cancellations(f.db, command.operation).empty(),

@@ -749,7 +749,7 @@ class RateOverrideRemovalTests final : public QObject {
                         "Uncertain outcome closes new writer admission");
             expect_transition(file, before, contract, start);
             const auto committed = rate_image(file);
-            file.reopen();
+            file.reopen({}, lose_ack);
             expect_recovered(file, expected);
             expect_snapshot(head(file), contract.after);
             require(rate_image(file) == committed,

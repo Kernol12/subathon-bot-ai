@@ -5,6 +5,7 @@
 // AuthorityPort is a fake (PR #960 G-1). The test thread owns the writer; adapter calls run on
 // a worker thread (the authorization thread). Synthetic values only.
 #include "../support/credential_key_fixture.hpp"
+#include "../support/restart_store_copy.hpp"
 #include "vectors.hpp"
 #include <QFile>
 #include <QThread>
@@ -142,6 +143,13 @@ class Store final {
         writer_open = writer->open(path, limits) == srv::StorageError::none;
         require(writer_open, "Writer opens the migrated copy");
         make_adapter();
+    }
+    // A restart after an uncertain outcome: reopen on a complete copy (restart_store_copy.hpp).
+    void restart() {
+        adapter.reset();
+        writer.reset();
+        path = restart_store::copy(path);
+        reopen();
     }
     template <class Body> srv::SqliteWorkResult unit(Body body) {
         return qt_test_support::run_work(

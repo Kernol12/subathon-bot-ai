@@ -926,7 +926,7 @@ class Storage026TransitionTests final : public QObject {
                                 f.db.writer().enqueue_work([](auto) { return QVariant{}; },
                                                            [](auto) {}) == StorageError::shutting_down,
                             "Uncertain final COMMIT yields no reply or suffix on old writer");
-                    f.db.reopen();
+                    f.db.restart();
                 } else {
                     finance::normal(work);
                 }

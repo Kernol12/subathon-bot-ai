@@ -1724,7 +1724,7 @@ class SqliteLiveFinancialRefundsTests final : public QObject {
                     f.file.writer->enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) !=
                         StorageError::none,
                 "Lost physical acknowledgement makes writer outcome unknown and closes admission");
-            f.file.reopen_closed();
+            f.file.restart_closed();
             break;
         case 2:
             require(result.transaction == TransactionOutcome::committed &&

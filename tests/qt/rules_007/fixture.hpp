@@ -5,6 +5,7 @@
 // entry. Restart closes the host and the writer and reopens both on the same file.
 #include "../storage_021/fake_ops02_update_hold.hpp"
 #include "../storage_021/owner_checks.hpp"
+#include "../support/restart_store_copy.hpp"
 #include "fakes.hpp"
 
 #include <QFile>
@@ -236,7 +237,7 @@ class Scenario {
             },
             10000));
     }
-    QString path() const { return dir_.filePath("store.sqlite"); }
+    QString path() const { return path_; }
     chain::ChainKey key(const std::string &root) const { return {"I", root}; }
 
     // §3.4 then §6: every example starts at vN.
@@ -253,6 +254,14 @@ class Scenario {
         open();
         make();
         return host->start();
+    }
+    // A restart after an uncertain outcome: restart() on a complete copy of the stopped
+    // store (restart_store_copy.hpp).
+    ChainRefusal crash_restart(std::optional<ChainStoreLimits> l = {}) {
+        host.reset();
+        writer.reset();
+        path_ = restart_store::copy(path_);
+        return restart(l);
     }
     // Close, then copy the store file (OPS-02 backup and restore, C20).
     void copy_store(const QString &from, const QString &to) {
@@ -386,6 +395,7 @@ class Scenario {
 
   private:
     QTemporaryDir dir_;
+    QString path_{dir_.filePath("store.sqlite")};
     void open() {
         writer = std::make_unique<SqliteWriter>();
         reopen();

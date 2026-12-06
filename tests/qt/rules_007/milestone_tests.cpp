@@ -44,7 +44,7 @@ class RulesChainState : public QObject {
         s.group("O2-R", GroupState::released);
         CHAIN_OK(s.crash_next_unit());
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
-        CHAIN_OK(s.restart());
+        CHAIN_OK(s.crash_restart());
         QVERIFY(s.run().empty());
         QVERIFY(!disposition(s.rows("R"), "O2-R"));
         const auto held = s.review();

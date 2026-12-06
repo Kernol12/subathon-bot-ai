@@ -421,6 +421,7 @@ class Storage003W2W4Tests final : public QObject {
             expect_failure(*lost.attempt, Transaction::outcome_unknown,
                            WorkError::uncertain_outcome);
             Observer(file).expect(Cut::applied);
+            file.restart();
             const auto [exact, trace] = retry(file, command);
             require(trace == history_path, "The retry discloses history without fresh facts");
             expect_response(*exact, D::existing_operation);
@@ -438,6 +439,7 @@ class Storage003W2W4Tests final : public QObject {
             expect_failure(*lost.attempt, Transaction::outcome_unknown,
                            WorkError::uncertain_outcome);
             expect_receipt(lost, ClockFixtureArm::omit_slot_follow, false);
+            file.restart();
             {
                 SqliteWriter writer;
                 require(writer.open(file.path(), unit_writer_limits) == StorageError::none,
