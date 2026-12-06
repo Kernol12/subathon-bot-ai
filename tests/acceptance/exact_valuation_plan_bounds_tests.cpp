@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RATES-009 T1b (#553): exact-containing capture/revise bounds and mixed history.
-// Sources: exact-valuation-storage-v1 (SC) §2 l.145-169, §4 l.219-224 (logical B), §7
-// l.495, §8 l.668; rate-snapshots-api-v1 l.304-312 (metric table); advisor 553.5, 553.8
-// (bool = 1, uint32 = 4). Byte sizes: field walks in build/evidence/553/t1b/pin-r1/README.md.
+// Sources: exact-valuation-storage-v1 (SC) §2 l.145-169, §4 l.220-224 (logical B), §7
+// l.495, §8 l.670-671; rate-snapshots-api-v1 l.304-312 (metric table); advisor 553.5, 553.8
+// (bool = 1, uint32 = 4). Byte sizes: field walks in build/evidence/553/t1b/pin-r1/README.md
+// (T1-T7) and build/evidence/553/t1b/fix-r1/README.md (T8, T9).
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -75,7 +76,7 @@ ContributionState contribution() {
     state.conditions.valuation = {true, ReceiptMoney{"1", "U"}, std::string("r"), false};
     return state;
 }
-// Identity exact value (SC l.655-657 shape): B = r1 + money 2 + U1 + N1 + D1 + tag1 = 7.
+// Identity exact value (SC l.657-659 shape): B = r1 + money 2 + U1 + N1 + D1 + tag1 = 7.
 ExactRetainedValuation identity_exact() {
     return make_exact_retained_valuation({"r", {"1", "U"}, "U", "1", "1", IdentityValuationBasis{}});
 }
@@ -139,7 +140,7 @@ void refuses(Call call, const Rules &r, const Modifiers &m, bool before_sources,
     }
 }
 
-// ---- 1024 revisions (SC l.166) --------------------------------------------------
+// ---- 1024 revisions (SC l.164) --------------------------------------------------
 // Exact only in revision 1 and legacy replacement: the result is exact-containing
 // through its history alone. 1025 revisions stay far below 4096 elements and 1 MiB.
 TEST(ExactPlanBounds, RevisionsAtLimitAreAccepted) {
@@ -161,7 +162,7 @@ TEST(ExactPlanBounds, RevisionsOverLimitRefusedBeforeSources) {
             r, m, true);
 }
 
-// ---- 4096 total rule/modifier/request elements (SC l.166) ------------------------
+// ---- 4096 total rule/modifier/request elements (SC l.164) ------------------------
 TEST(ExactPlanBounds, CaptureElementsAtLimitAreAccepted) {
     Rules r;
     Modifiers m;
@@ -207,7 +208,7 @@ TEST(ExactPlanBounds, ReviseElementsOverLimitRefusedBeforeSources) {
             m, true);
 }
 
-// ---- Whole returned plan <= 1 MiB logical bytes (SC l.167, §4 metric) -------------
+// ---- Whole returned plan <= 1 MiB logical bytes (SC l.165, §4 metric) -------------
 // Exact pins under 553.8: at-limit plans are exactly mib bytes, over plans mib + 1.
 // Hand field walks: pin-r1 README T4 (capture), T5 (revise), T6 (source rule), T7 (legacy).
 constexpr std::size_t mib = 1048576;
@@ -263,7 +264,60 @@ TEST(ExactPlanBounds, ReviseBytesOverLimitRefusedBeforeSources) {
             true);
 }
 
-// ---- Legacy-only calls are not newly limited (SC l.168-169) -----------------------
+// Pinned shares (T553B-1), hand field walks in fix-r1 README T8 and T9: three requested
+// effects with a fractional Exact 1/3 (54 B), and one source rule plus one source modifier
+// (11 B). Each pair is exactly mib at the limit and mib + 1 over it.
+constexpr std::size_t requests_at = 1048453;     // T8: 123 + |C| = mib
+constexpr std::size_t requests_over = 1048454;   // T8: 123 + |C| = mib + 1
+constexpr std::size_t selections_at = 1048496;   // T9: 80 + |C| = mib
+constexpr std::size_t selections_over = 1048497; // T9: 80 + |C| = mib + 1
+// 18 B: refs a/v/r/t 4, unit 1, bool 1, Exact "1" + "3" 2, int64 8, x/b 2 (T8).
+RequestedEffect third() {
+    return {"a", "v", "r", "t", RequestedUnit::milliseconds, true, Exact(1, 3), 0, "x", "b"};
+}
+PlanCapture with_thirds(std::string connection) {
+    auto value = capture(true, 0, std::move(connection));
+    value.requested_effects.assign(3, third());
+    return value;
+}
+TEST(ExactPlanBounds, CaptureRequestBytesAtLimitAreAccepted) {
+    Rules r;
+    Modifiers m;
+    const auto plan =
+        capture_application_plan("p", with_thirds(std::string(requests_at, 'c')), r, m);
+    ASSERT_EQ(plan.revisions.size(), 1U);
+    EXPECT_EQ(plan.revisions[0].captured.requested_effects,
+              std::vector<RequestedEffect>(3, third()));
+    EXPECT_EQ(plan.revisions[0].captured.event.arrival.connection_ref.size(), requests_at);
+}
+TEST(ExactPlanBounds, CaptureRequestBytesOverLimitRefusedBeforeSources) {
+    Rules r;
+    Modifiers m;
+    const auto input = with_thirds(std::string(requests_over, 'c'));
+    refuses([&] { return capture_application_plan("p", input, r, m); }, r, m, true);
+}
+// Without the rule and the modifier the plan is mib - 10 (over) or mib - 11 (at).
+TEST(ExactPlanBounds, CaptureSourceSelectionBytesAtLimitAreAccepted) {
+    Rules r;
+    Modifiers m;
+    r.out = rules(1);
+    m.out = modifiers(1);
+    const auto plan =
+        capture_application_plan("p", capture(true, 0, std::string(selections_at, 'c')), r, m);
+    ASSERT_EQ(plan.revisions.size(), 1U);
+    EXPECT_EQ(plan.revisions[0].rules, rules(1));
+    EXPECT_EQ(plan.revisions[0].modifiers, modifiers(1));
+}
+TEST(ExactPlanBounds, CaptureSourceSelectionBytesOverLimitRefused) {
+    Rules r;
+    Modifiers m;
+    r.out = rules(1);
+    m.out = modifiers(1);
+    const auto input = capture(true, 0, std::string(selections_over, 'c'));
+    refuses([&] { return capture_application_plan("p", input, r, m); }, r, m, false);
+}
+
+// ---- Legacy-only calls are not newly limited (SC l.166-167) -----------------------
 // Expected pass on the stub: the same over-limit shapes with every valuation legacy.
 TEST(ExactPlanBounds, LegacyOnlyShapesOverEveryBoundAreAccepted) {
     Rules r;
@@ -296,7 +350,7 @@ TEST(ExactPlanBounds, ExactAlternativeIsAbsentByDefault) {
     EXPECT_EQ(legacy.historical, std::optional<HistoricalValuation>{legacy_value()});
 }
 
-// ---- Mixed legacy and exact history (SC §8 l.668) -------------------------------
+// ---- Mixed legacy and exact history (SC §8 l.670-671) -------------------------------
 // Expected plans are literal aggregates; operator== compares every revision field.
 TEST(ExactPlanHistory, CaptureRetainsExactValuationAndSourceSelections) {
     Rules r;
