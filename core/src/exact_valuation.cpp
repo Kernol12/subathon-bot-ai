@@ -965,7 +965,7 @@ ExactRetainedValuation decode_exact_retained_valuation(const ExactValuationDocum
 }
 
 std::pair<ExactValuationDocument, std::optional<ExactValuationDocument>>
-detail::ExactValuationKeyCodec::encode(const ExactRetainedValuation &value) {
+exact_valuation_detail::ExactValuationKeyCodec::encode(const ExactRetainedValuation &value) {
     try {
         const auto &d = value.data();
         auto snapshot = snapshot_document(d);
@@ -980,8 +980,8 @@ detail::ExactValuationKeyCodec::encode(const ExactRetainedValuation &value) {
 }
 
 ExactRetainedValuation
-detail::ExactValuationKeyCodec::decode(const ExactValuationDocument &key,
-                                       const ExactValuationDocument *snapshot) {
+exact_valuation_detail::ExactValuationKeyCodec::decode(const ExactValuationDocument &key,
+                                                       const ExactValuationDocument *snapshot) {
     try {
         // R553T14-2 / V553T-28 (CR-5, CR-6): step 1 of both envelopes, then step 2 of
         // both, before any key-dependent check and for every basis tag.
