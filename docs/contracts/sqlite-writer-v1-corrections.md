@@ -7,7 +7,9 @@ Corrects [`sqlite-writer-v1.md`](sqlite-writer-v1.md), [`writer-transactions-v1.
 A correction governs the sentences it quotes; all other frozen text stays binding.
 Only `sqlite-writer-v1.md` carries a pointer to this file; the other two corrected
 contracts are above the 300-line guide and carry none (advisor 1170.3 Q-B).
-Base main `d90e3b21`; line numbers refer to it. Owner decision MM = A2 (5 Dec 2026);
+Base main `d90e3b21`; line numbers refer to it. Quoted catalog text in corrections 9 and 10
+keeps the source references of the #941 text the catalog reuses at `d0757603` (catalog l.3);
+those are not `d90e3b21` lines. Owner decision MM = A2 (5 Dec 2026);
 advisor 1170.1 items 1–6 and 1170.3.
 
 **Restart only, stated openly.** HH allowed a new writer "after a restart or a validated recovery".
@@ -49,7 +51,8 @@ New:
 > relative/absolute paths and symbolic-link aliases; a second returns
 > `writer_already_open` until the owner releases the lease by a normal close, a
 > completed shutdown or destruction. A normal close is any close that ends without one of
-> the latching outcomes below: an explicit `close()`, the stop-and-close after a committed
+> the latching outcomes below: the writer's internal close (`SqliteWriter::Impl::close()`,
+> `sqlite_writer.cpp` l.1358), the stop-and-close after a committed
 > error (`sqlite_writer.cpp` l.1452–1453, l.1463–1464), and a v23 `retire` after a known
 > outcome (correction 8).
 > **Latch.** A writer whose work ends in one of these outcomes never releases its path
@@ -58,11 +61,12 @@ New:
 > (writer-transactions-v1 l.179, l.186–187; correction 6);
 > (b) an old batch whose known rollback cannot be established (l.105–108; correction 3);
 > (c) a v23 rebuild that reports `outcome_unknown` / `uncertain_outcome` (correction 8).
-> From then on every `open()` of that canonical path returns `restart_required`. A writer
+> From then on an `open()` of that canonical path that reaches the lease check returns
+> `restart_required`. A writer
 > object that has started shutting down, which includes the object that fail-closed under
 > (a) or (b), keeps returning `shutting_down` (l.126–127). The v23 rebuild's own writer
-> object under (c) does not start shutting down, so its own later `open()` also returns
-> `restart_required`. `wrong_thread` (l.13–14), `invalid_options`, the SQLite floor's
+> object under (c) does not start shutting down, so its own later `open()` that reaches the
+> lease check also returns `restart_required`. `wrong_thread` (l.13–14), `invalid_options`, the SQLite floor's
 > `open_failed` (l.19–24) and an already open object's `writer_already_open` (l.26) keep
 > their places before any lease check. A path that does not
 > resolve to a canonical file, for example because its parent directory was removed, is
@@ -125,7 +129,8 @@ Old:
 New:
 
 > A new writer object can acquire the released
-> path lease. A latched lease (correction 2) is never released, so its `open()` returns `restart_required`.
+> path lease. A latched lease (correction 2) is never released, so an `open()` of its path
+> that reaches the lease check returns `restart_required`.
 
 ## Correction 6 — the uncertain outcome latches (writer-transactions-v1 l.186–187)
 
@@ -140,8 +145,9 @@ New:
 > session capabilities and prevents this writer object reopening automatically. It also
 > latches the writer's canonical path lease for the rest of the process (sqlite-writer-v1
 > correction 2). In that process a new writer object on the same canonical file, and so a
-> new API Host whose store path is that file, is refused: the writer `open()` returns
-> `restart_required` and the Host `start()` fails `unavailable`. Only a process restart
+> new API Host whose store path is that file, is refused: the writer `open()` that reaches the
+> lease check returns `restart_required`, and a Host `start()` that reaches its writer open
+> fails `unavailable`; earlier `start()` results are unchanged. Only a process restart
 > clears the latch. No in-process recovery exists, validated or not. This is narrower than
 > HH's "after a restart or a validated recovery" (owner decision MM = A2, 5 Dec 2026).
 > A different canonical file is unaffected.
@@ -178,8 +184,8 @@ none of them states it; `sqlite_writer.cpp:1490–1493` closes without `stopping
 > A v23 rebuild whose result reports `outcome_unknown` / `uncertain_outcome` latches its
 > writer's path lease (correction 2 (c)) when the writer retires its connection. The
 > rebuild is refused no differently from today; only the lease outlives the close. The
-> writer object does not start shutting down: its own later `open()` returns
-> `restart_required`, and its other calls keep today's results. A `retire` that follows
+> writer object does not start shutting down: its own later `open()` that reaches the lease
+> check returns `restart_required`, and its other calls keep today's results. A `retire` that follows
 > any other outcome does not latch, for example a confirmed commit, a confirmed rollback
 > whose restoration fails (`roll_back()`, `sqlite_v23_rebuild.cpp` l.379–385), a refusal
 > before BEGIN whose restoration fails (`refuse()`, l.374–376), or an unclassified
