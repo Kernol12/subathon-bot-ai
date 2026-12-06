@@ -36,6 +36,9 @@ reason.
    slot, apply "Holding it" in "Fourth slot" of the checkpoint instead: verify
    that its current stage is still eligible and that the issue records what
    accounts for the slot.
+5. Check the cleanup. Every advisor turn, check actual folder paths against the
+   issue lists for every finished task and for newly finished sessions
+   ("Temporary files" in [the workflow](AGENT_WORKFLOW.md)).
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
@@ -46,8 +49,9 @@ unchecked.
 
 Routine run mechanics belong to the coordinator
 ([ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md)): paths,
-environment, ref refreshes, rebuilds, merge-conflict resolutions and scripts that
-stay in a task's ignored build folder. A choice is routine when it changes no
+environment, ref refreshes, rebuilds, merge-conflict resolutions (except the two
+kinds that "Roles" in [the workflow](AGENT_WORKFLOW.md) gives to the owner) and
+scripts that stay in a task's ignored build folder. A choice is routine when it changes no
 test's isolation, needs no sandbox exception and weakens no check or assertion. The
 coordinator decides these without asking; send such a question back with that
 answer. Isolation changes and sandbox exceptions are not routine and stay where the
@@ -63,7 +67,8 @@ lists below put them.
   contract, and splitting extra work into a new Planned issue under the split rule
   in [the workflow](AGENT_WORKFLOW.md).
 - **Revised test baselines** for a genuine test defect, with an independent test
-  review and fresh intended red.
+  review and fresh intended red, provided the correction does not make a test
+  easier to pass.
 - **Isolation changes** that keep the setup at least as strict.
 - **Fix rounds three to five.**
 - **Small rounds six to ten**, only under the conditions in
@@ -89,14 +94,18 @@ lists below put them.
 5. Streamer-visible behavior without an applicable specification or sibling rule.
 6. A change in the meaning of money, score or time: rounding, reversals, caps and
    deduplication.
-7. Weakening a test so that failing code passes.
+7. Any change that makes a test easier to pass, including a correction for a
+   genuine test defect.
 8. Anything that touches real providers, live credentials, or real chat or payments.
 9. Changes to the standing rules: slot limits, the owner's times, lifting
    `owner-hold`, dropping scope, or declaring the end phase.
-10. A sixth or later fix round that is not a small round, every round after the
-    tenth, or a product failure that persists after the allowed rounds.
+10. A sixth or later round that addresses a new defect found after a fix round on
+    the same revision, any other sixth or later round that is outside the
+    small-round exception, every round after the tenth, or a product failure that
+    persists after the allowed rounds.
 11. A failure that cannot be classified.
-12. No dependency-ready product task left outside `end-phase`.
+12. Tell the owner in the next digest when no Ready product task remains outside
+    `end-phase`. Apply "Board" when picking work.
 13. Every Junie run, as described below.
 14. An authorized step that the Claude track also declines.
 15. A sandbox exception outside an existing owner approval.
@@ -118,6 +127,8 @@ the owner is deciding and that no technical judgment is needed.
 - Add one line per decision to `build/advisor/decisions-YYYY-MM-DD.md`.
 - Send the owner two digests a day, in the morning and in the evening, each with
   the decisions taken and every open escalation with options and a recommendation.
+  Every digest gives free space, the count of all registered task folders still
+  on disk and each kept path with its reason.
   Between digests, contact the owner only when all work is stopped or a step would
   touch real providers, credentials, chat or payments.
 
@@ -129,7 +140,7 @@ Night queue is retired. Labels:
 | Label | Meaning | Selection |
 | --- | --- | --- |
 | `owner-hold` | A real owner decision is missing | Never picked |
-| `end-phase` | Valid work deliberately left for late in the release | Picked only when no other Ready product task remains, or once the owner declares the end phase |
+| `end-phase` | Valid work deliberately left for late in the release | Follow the `end-phase` selection rule in [AGENTS.md](../AGENTS.md). |
 | `security-blocked` | A provider safeguard stopped the work | Handled as described below |
 
 After parking a task, start the next eligible Ready task in the same turn when
@@ -157,28 +168,27 @@ point 2 gives the reason.
 
 ## Security-blocked tasks
 
-For any refused build clean, worktree removal or branch deletion
-under "Temporary files" in [the workflow](AGENT_WORKFLOW.md), apply the
-checkpoint's cleanup provision in place of the procedure below. Stop the cleanup
-and escalate the refusal under the digest rules. The task is not parked for it
-and may continue if it is otherwise authorized to proceed.
+For any refused cleanup command under "Temporary files" in
+[the workflow](AGENT_WORKFLOW.md), stop that cleanup, leave its target in place,
+record the exact refusal, preserve the evidence and escalate in the next digest.
+No session retries or takes over the command. Continue otherwise authorized work
+without parking the task for this refusal.
 
-While the Claude trial under "Roles and providers" in
-[the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused
-steps" rule governs a refused step. When a Claude runner refuses a command,
-apply the trial's "Plain second attempt" item first to determine whether the
+Apply "Refused steps" under "Roles and providers — Claude default" in
+[the checkpoint](../progress/coordinator-checkpoint.md). When a Claude runner refuses a command,
+apply the checkpoint's "Plain second attempt" item first to determine whether the
 session may retry, continue with an excluded action left undone, or must stop.
-When OpenAI's filter refuses a Codex review, apply the trial's item "Claude
+When OpenAI's filter refuses a Codex review, apply the checkpoint's item "Claude
 review after a filter-refused Codex review" when its conditions are met: one
 fresh Claude review then takes the place of that Codex review, and the task is
 not parked for it. When OpenAI's filter refuses a Codex author or helper
-session started under the trial's item "Codex authors and helpers", apply that
+session started under the checkpoint's item "Codex authors and helpers", apply that
 item's takeover when its conditions are met: one fresh Claude session takes the
 same brief, and the task is not parked for it; for a task in the fourth slot,
 "Fourth slot" there applies before that session starts. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider, except a refused cleanup under the cleanup
-provision. For those refusals, the trial supersedes steps 2 to
+provision. For those refusals, "Refused steps" supersedes steps 2 to
 4 below. Escalate under the digest rules and assign the refused step to no Claude
 track or Junie run. List every refusal covered by "Plain second attempt" and
 every review replaced under "Claude review after a filter-refused Codex review"
@@ -226,8 +236,3 @@ with the same provider. While the trial's item "Codex authors and helpers" is
 in force, "Reviews come first" in the checkpoint governs the hourly Codex
 attempts across all tasks: ready Codex reviews go first on their existing
 allocations, including reviews of tasks in ordinary slots.
-
-## Review
-
-After two days, report escalations per day, answer wait times, merges and any
-decision the owner would have made differently. Tighten this page where needed.

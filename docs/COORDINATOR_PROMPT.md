@@ -9,8 +9,9 @@ merge rules. This page adds only what is specific to coordinating.
 - Read the latest owner instruction and the
   [checkpoint](../progress/coordinator-checkpoint.md) first. An explicit stop or a
   one-task request takes precedence over the standing loop.
-- The checkpoint preserves scope; it cannot expand authorization. Dependency
-  readiness alone never authorizes a task.
+- The checkpoint preserves scope and holds standing owner rules. A note of current
+  state in it never expands authorization. Dependency readiness alone never
+  authorizes a task.
 - Verify the actual checkout, branch, worktrees, claims and PR state before acting.
   Never infer a live session or a pending merge from an old assignment.
 
@@ -25,9 +26,10 @@ merge rules. This page adds only what is specific to coordinating.
    handoff before the first review. Give each reviewer one packet per stage.
    Copy obligations into the task issue and carry them into the implementation
    handoff ("End of a tests stage" in `docs/AGENT_WORKFLOW.md`).
-4. Merge within owner scope after latest-head CI and the tier's reviews pass, read
-   back the merge and close the issue. Then delete the task's temporary directory,
-   worktrees and branches.
+4. Merge within owner scope after latest-head CI and the tier's reviews pass and
+   read back the merge. In the turn a session finishes, clean up as "Temporary
+   files" in the workflow says. Run final cleanup before closing the issue as Done
+   or freeing its slot; close the issue when the task's last stage is merged.
 5. Update the checkpoint when scope, assignments or blockers change. Continue with the
    next authorized task or stop at the owner's boundary.
 
@@ -49,17 +51,20 @@ checks are not completion: name the remaining work or the concrete blocker.
   current thread with `gh pr create --head <branch>`, then call
   `link_pull_request`. A runner that requires a branch-bound PR tool needs a
   thread on the target branch.
-- Keep builds and results in durable directories, outside `/tmp`.
+- Builds and scratch files go in the session's worktree under
+  `build/TASK-ID/<session>/`, never in `/tmp` ("Temporary files" in the workflow).
 - Decide routine run mechanics yourself: paths, environment, ref refreshes,
-  rebuilds and merge-conflict resolutions. A choice is routine when it changes no
+  rebuilds and merge-conflict resolutions, except the two kinds of conflict that
+  "Roles" in the workflow gives to the owner. A choice is routine when it changes no
   test's isolation, needs no sandbox exception and weakens no check or assertion.
   Isolation changes go to the advisor and sandbox exceptions to the owner. Note a
   choice in the PR when a reader needs it.
 - Test runs follow [ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md):
   required CI for a credited pass, one plain local run for intended red. Set no
-  merge hold and create no pin for a test run. Add a suite to its existing CI job
-  in the implementation PR without asking.
-- Keep security-flagged material out of a Codex coordinator's context. When the
+  merge hold and create no pin for a test run. The coordinator writes the shared CI edit
+  that adds a suite to its existing job in the implementation PR. Routine suite
+  enrolment needs no separate owner decision.
+- When the
   next step requires restricted material, or a provider's safeguard, approval
   review or permission check refuses a step, follow "Security-blocked tasks" in
   [the advisor page](ADVISOR.md).
