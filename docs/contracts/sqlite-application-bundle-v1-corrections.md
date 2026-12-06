@@ -88,7 +88,12 @@ them.
   The intake's `ReferenceInitialCompletion::work.error` therefore changes from today's
   `sql_failure` (the trigger's framework failure, which takes precedence under
   writer-transactions-v1 l.149–152) to `work_exception` (`finish` l.959–962; writer-transactions-v1
-  l.152 and the l.174 matrix row); the transaction is rolled back in both cases.
+  l.152 and the l.174 matrix row); both errors, and the `rolled_back` outcome, hold when the
+  rollback is confirmed (writer-transactions-v1 l.174 "rolled_back if confirmed"; `finish`
+  l.956–958 for the thrown entry, `fail` l.1020–1024 for today's trigger). If the rollback is not
+  acknowledged, the unit ends `outcome_unknown` with `uncertain_outcome` instead, in either case
+  (`rollback_active` l.1048–1062, `make_unknown` l.1036–1047; writer-transactions-v1 l.150 and
+  l.179).
 - **Where `SqliteWorkFailure(invalid_statement)` is raised and passed on after this correction.**
   The entry throws `SqliteWorkFailure(WorkError::invalid_statement)` directly, before any SQL;
   `Access::guarded` (`sqlite_application_bundle_access_p.hpp` l.146–152) rethrows it unchanged to
@@ -108,8 +113,9 @@ head 0 with no refusal for:
 - fewer than 22 history rows (l.645–646);
 - an inspected head below 22 (l.695–696).
 
-These are the admitted older catalogs. Ordinary work runs on them (`enqueue_work` refuses only on a
-recognition refusal, l.1237), so the entry is reached there and the l.239 behaviour applies
+These are the admitted older catalogs. Ordinary work runs on them (its catalog-recognition check,
+`enqueue_work` l.1237, refuses only when recognition gave a refusal; the other admission gates,
+l.1229–1241, are unchanged), so the entry is reached there and the l.239 behaviour applies
 unchanged. A recognition failure also gives head 0, but with a refusal (l.697–699, l.1203); ordinary
 work is then refused before any body runs (l.1237), so the entry is not reached.
 
@@ -124,7 +130,7 @@ unit. "Rows" means rows this call writes in any table.
 | (ii) | verified v22, occupied head (equal or different snapshot) | `retain_initial_state(s)` | throws `SqliteWorkFailure`, `error()` = `invalid_statement`; never already_present/conflict | none | r5; 1005.1 (ii) |
 | (iii) | verified head 23 | `retain_initial_state(s)` | throws `SqliteWorkFailure`, `error()` = `invalid_statement` | none | advisor reading 1005.1 beyond r5 |
 | (iv) | verified head 25, and every other head where `governing` holds | `retain_initial_state(s)` | throws `SqliteWorkFailure`, `error()` = `invalid_statement` | none | advisor reading 1005.1 beyond r5 |
-| (v) | older catalog with recognized head 0 (list above), empty / equal / different | `retain_initial_state(s)` | inserted / already_present / conflict, as l.239. This holds when bundle step 5 (`atomic-application-bundles-v1`, `server/src/sqlite_application_bundle_values.hpp` l.729–733) is present and the retained configuration exists; otherwise the existing failure applies unchanged (for a missing retained configuration, `invalid_stored_data` at `Access::config`, `sqlite_application_bundle_access.cpp` l.402/l.408) | snapshot, balances and head on inserted; none otherwise | r5 "unchanged"; l.239 |
+| (v) | older catalog with recognized head 0 (list above), empty / equal / different | `retain_initial_state(s)` | inserted / already_present / conflict, as l.239. This holds when bundle step 5 (`atomic-application-bundles-v1`, `server/src/sqlite_application_bundle_values.hpp` l.729–733) is present; otherwise the existing failure applies unchanged. On an empty head, inserted requires the candidate's retained configuration (`Access::config`, l.402/l.408, else `invalid_stored_data`). On an occupied head, already_present/conflict require a readable, valid stored snapshot (`Access::state` l.488–520, which checks the stored snapshot's own configuration); the candidate's configuration is not read there. | snapshot, head and one balance row per supplied balance on inserted (none for an empty list); none otherwise | r5 "unchanged"; l.239 |
 
 Input that fails `validate_initial` keeps its existing failure in every cell, ahead of the head
 check.
