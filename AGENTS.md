@@ -62,23 +62,26 @@ Until the MVP runs, among eligible Ready `mvp` tasks pick first a task that the
 desktop target named in `progress/coordinator-checkpoint.md` depends on, directly
 or through other tasks, because that chain sets the date of the MVP (owner
 decision, 2026-12-03). If no such task is eligible, the normal pick order applies.
-The slot and module limits are unchanged, and a task already In progress is not
-interrupted for this.
+The slot and module limits below apply to every pick under this priority, and a
+task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
 Keep at most three In progress in different modules, including work waiting for CI
-or merge, and at most one migration at a time. Keep at most eight Parked, counted
+or merge, and at most one migration at a time. While the trial item "Codex authors and
+helpers" in `progress/coordinator-checkpoint.md` is in force, its paragraph "Fourth
+slot" allows one more In progress task under the conditions stated there. Keep at most eight Parked, counted
 separately from In progress. Park a task when it waits on an escalated owner
 answer, and start another only within both limits. When the Parked limit is
 reached, a task that would park for any reason stays In progress instead, with the
-reason recorded on its issue, and keeps its slot. Wait for the owner only when no
+reason recorded on its issue, and keeps its slot; for a task in the fourth slot,
+"Leaving the slot" in "Fourth slot" of the checkpoint decides instead. Wait for the owner only when no
 In progress task can continue and no eligible Ready task can start. Blocked tasks name the
 prerequisite issue and use neither limit. Update the board at every start, park,
 block and merge. Process or tooling work needs an owner decision per task.
 
 After parking a task, start the next eligible Ready task in the same turn when
 the active limits allow it. A Parked task without an open question resumes when
-a slot is available or returns to Ready. Starting the next test stage does not
+a slot that its stage may use is available or returns to Ready. Starting the next test stage does not
 require separate authorization.
 
 Epics track child work and do not use task slots. Keep an epic Planned until
