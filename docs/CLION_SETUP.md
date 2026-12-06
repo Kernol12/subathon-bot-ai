@@ -120,3 +120,26 @@ No system package installation or automatic configure-time download is required 
 the validated host. Use a personal CMake user preset or CMAKE_PREFIX_PATH for a local
 prefix; the normal project profiles remain unchanged. Passing the bounded Linux
 loopback cases does not validate the production server or Windows/Ubuntu deployment.
+
+## Faster local builds
+
+Local builds use two installed tools automatically
+([cmake/LocalBuildSpeed.cmake](../cmake/LocalBuildSpeed.cmake)); hosted CI sets
+`CI=true` and is unchanged.
+
+- **ccache** keeps compiled files in a shared cache, so a second work folder at
+  the same commit does not compile everything again. The source folder is the
+  cache's base directory, which lets different work folders share entries.
+- **lld** links the programs.
+
+Where the cache lives and how large it may grow is ccache's own setting
+(`~/.config/ccache/ccache.conf`: `cache_dir` and `max_size`). To use another place
+for one shell, set `SUBATHON_CACHE_DIR`; the cache is then
+`$SUBATHON_CACHE_DIR/ccache`. Switch both tools off for one build folder with
+`-DSUBATHON_LOCAL_BUILD_SPEED=OFF`.
+
+Measured on 6 December 2026 for the full `sqlite-reference-capture-debug` build
+with the CI suite selection (32 cores): 120 s without the tools; 113 s for the
+first build with them; 83 s in a fresh work folder at the same commit, with 71 %
+of the files taken from the cache. Test files that embed their own folder path are
+compiled again in every folder; they are the remaining time.
