@@ -99,6 +99,10 @@ lists below put them.
 15. A sandbox exception outside an existing owner approval.
 16. Any raise of a tests stage's line limit that "Case tables" in
     [the workflow](AGENT_WORKFLOW.md) reserves for the owner.
+17. A proposal to drop an obligation of a tests stage or to transfer it to another
+    task, which changes owner-approved scope ("End of a tests stage" in
+    [the workflow](AGENT_WORKFLOW.md)), and applying that rule to an earlier
+    stage.
 
 An escalation states the subject in plain words, the options, the advisor's
 recommendation and the consequences. When the subject is technical, it says what
