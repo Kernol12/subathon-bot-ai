@@ -50,7 +50,8 @@ New:
 > may own a canonical file path in this application process, including equivalent
 > relative/absolute paths and symbolic-link aliases; a second returns
 > `writer_already_open` until the owner releases the lease by a normal close, a
-> completed shutdown or destruction. A normal close is any close that ends without one of
+> completed shutdown or destruction. Once the lease latches it is never released, and a
+> second gets the **Latch** result below. A normal close is any close that ends without one of
 > the latching outcomes below: the writer's internal close (`SqliteWriter::Impl::close()`,
 > `sqlite_writer.cpp` l.1358), the stop-and-close after a committed
 > error (`sqlite_writer.cpp` l.1452–1453, l.1463–1464), and a v23 `retire` after a known
