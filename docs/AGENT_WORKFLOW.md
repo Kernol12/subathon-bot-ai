@@ -281,8 +281,8 @@ the PR description when the PR opens.
 
 | Tier | Applies to | Review |
 | --- | --- | --- |
-| A — full cycle | Exact accounting, rounding and reversal; authentication, sessions, credentials and permissions; SQL migrations and the single writer; thread ownership, host lifecycle and shutdown; contracts that define any of these | Claude initial review → the author's fixes with a separate Codex verification → fresh Claude closing review |
-| B — single review | All other product code, tests, contracts, build and CI changes | One independent review; the same reviewer re-checks the fixes |
+| A — full cycle | Accounting (including exact accounting, rounding and reversal), authentication, sessions, credentials, permissions, migrations (including SQL migrations), the single writer, concurrency (including thread ownership, host lifecycle and shutdown), and contracts that define any of these. | Claude initial review → the author's fixes with a separate Codex verification → fresh Claude closing review |
+| B — single review | All other code, tests, contracts, build and CI changes. | One independent review; the same reviewer re-checks the fixes |
 | C — checks only | Documentation, briefs, checkpoint and comments that change no requirement, test, build, evidence claim or instruction for agents | Required CI |
 
 - When the tier is unclear, use the higher one. Any reviewer may escalate a change.
