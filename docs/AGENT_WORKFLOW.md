@@ -386,8 +386,8 @@ rather than in prose. The specification stays the single statement of what to bu
   300 lines; split it or move detail into tests if it grows.
 - Existing contracts stay as they are. Trim one when a task next revises it, and
   prefer the header and tests over the prose once the code exists.
-- Inside one module, write no contract file: the header and the task's case table
-  are the contract.
+- Inside one module, write no new prose contract. The header is the contract,
+  together with the case table where "Case tables" calls for one.
 - Write no new `-corrections` file. A correction goes into the contract it corrects.
   A task that next revises a contract with corrections files folds them into that
   contract and removes them.

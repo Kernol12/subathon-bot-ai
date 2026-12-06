@@ -92,7 +92,7 @@ class RepositoryChecks(unittest.TestCase):
                     'map':b'Acceptance map must track every current decision exactly once',
                     'test-path':b'Missing acceptance-map test artifact:',
                     'evidence-link':b'Missing acceptance-map evidence:',
-                    'evidence-layout':b'docs/evidence must contain only README.md',
+                    'evidence-layout':b'Unexpected file under docs/evidence',
                     'preset':b'Preset references an unknown configuration',
                     'markdown':b'Broken Markdown link'}
                 self.assertIn(diagnostics[mutation],result.stderr)
