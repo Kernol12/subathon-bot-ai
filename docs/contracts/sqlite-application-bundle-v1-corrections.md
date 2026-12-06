@@ -85,7 +85,11 @@ them.
   in place of today's head-insert trigger failure mapped to `SqliteBundleStorageFailure(sql_failure)`
   (`Access::execute` l.230, `map_work_failure`); both are body exceptions for the intake, which
   retains no refusal diagnostic for them (`reference_intake.hpp` l.132–139).
-- **Where `SqliteWorkFailure(invalid_statement)` is raised and passed on.**
+  The intake's `ReferenceInitialCompletion::work.error` therefore changes from today's
+  `sql_failure` (the trigger's framework failure, which takes precedence under
+  writer-transactions-v1 l.149–152) to `work_exception` (`finish` l.959–962; writer-transactions-v1
+  l.152 and the l.174 matrix row); the transaction is rolled back in both cases.
+- **Where `SqliteWorkFailure(invalid_statement)` is raised and passed on after this correction.**
   The entry throws `SqliteWorkFailure(WorkError::invalid_statement)` directly, before any SQL;
   `Access::guarded` (`sqlite_application_bundle_access_p.hpp` l.146–152) rethrows it unchanged to
   the caller. Stated limit (advisor 1005.3): the writer records the unit's own error only through
