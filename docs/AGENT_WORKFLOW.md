@@ -338,8 +338,6 @@ the PR description when the PR opens.
 - In tier A, if the initial review finds no blockers, still obtain the Codex
   verification before closing. Do not invent changes to exercise the cycle.
 
-Apply tiers B and C as defined above.
-
 ## Review handoffs and receipts
 
 Give the reviewer one packet per stage: task and brief, exact commit, owned paths,

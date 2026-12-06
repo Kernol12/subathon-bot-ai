@@ -108,30 +108,12 @@ intended red. The advisor may approve the correction if it does not make any tes
 easier to pass. Any change that makes a test easier to pass requires the owner's
 decision.
 
-Review depth follows the three tiers in `docs/AGENT_WORKFLOW.md`: the full
-Claude → Codex → Claude cycle for accounting, authentication, migrations and
-concurrency; one independent review for other code, tests and contracts; CI only for
-documentation that changes no requirement, test, build or evidence claim; a change
-to the rules for agents is not such documentation. An author never approves their own work. The author makes the
-first two fix rounds of a review without a round approval; rounds three to five need
-the advisor's approval; from the sixth on a round needs the owner, except for a small
-round up to the tenth as defined in `docs/AGENT_WORKFLOW.md`. New defects found
-after a fix round on the same revision use the next round. The first two rounds
-need no round approval, rounds three to five need the advisor, and a round
-addressing any such new defect from round six onward needs the owner. When a finding repeats
-a kind of defect already found in the same task, the fix covers every place of that
-kind (the sweep rule in the same document).
+Review tiers, fix rounds and the sweep rule are in "Review tiers" in
+`docs/AGENT_WORKFLOW.md`. An author never approves their own work.
 
-The issue body is the task brief. The default contract is the public header or
-schema plus an examples table in the issue or PR; write a contract file only for a
-cross-module boundary (wire protocol, database schema, scene format), under 300
-lines. Edge-case detail belongs in tests.
-A tests stage adds at most 800 lines of tests and fixtures unless the issue names a
-larger number and the reason. Some tests stages start with a case table and take
-their limit from a measured draft; "Case tables" in `docs/AGENT_WORKFLOW.md` says
-which and how. "End of a tests stage" in the same document says which review
-findings block such a stage and which become obligations that the implementation
-stage must settle before it can be approved or merged.
+The issue body is the task brief. The form of a contract is in "Contracts" in the
+same document, and the size limit of a tests stage, "Case tables" and "End of a
+tests stage" are in its "Task sequence".
 
 ## Boundaries
 
