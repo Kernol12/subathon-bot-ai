@@ -21,12 +21,12 @@ Sessions check the sender of a publication request against this list
 ([AGENTS.md](../AGENTS.md), "Work protocol"). Update it when either thread is
 replaced.
 
-- Coordinator: none.
-- Advisor: none.
+- Coordinator: `89e19235-adf5-4aed-b6d0-875a60ad19fc`
+  ("Subathon Bot Coordinator 2026-12-06").
+- Advisor: `b65a0541-55f4-4c3e-8aaa-6943c8f1f548`
+  ("Coordinator Auto-Advisor 2026-12-06").
 
-The owner stopped the former threads on 6 December 2026 and starts new ones. Until
-a pull request names the new threads here, no thread is the coordinator or the
-advisor for any rule that refers to this list. The former threads are no longer
+The owner created both threads on 6 December 2026. The former threads are no longer
 listed and stay stopped: coordinator
 `mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0`
 ("Subathon Bot Coordinator 2026-11-29 (Claude)") and advisor
