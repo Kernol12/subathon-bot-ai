@@ -91,7 +91,8 @@ and leaves the ID as it was.
 5. **Journal lookup** by installation and operation ID (trace l.175–183), in the
    sibling `journal()` order (`sqlite_milestone_interruption.cpp` at C0):
    - read cannot be completed: Unavailable. It cannot establish an unused ID;
-   - no L1 row in a complete journal: unused, run fresh (l.735–738; trace l.217);
+   - no L1 row in a complete journal and no L2 or L3 names the ID: unused, run
+     fresh (l.735–738; trace l.217);
    - used: S2's retained-disclosure check, else Denied with no detail (l.739–740);
    - used, intent or result-size bounds unproved: Unavailable (l.741–756);
    - used and changed: Conflict, before any owner effect (l.757–760; trace l.216);
@@ -221,6 +222,13 @@ replay also needs a complete journal read (step 5).
   Unavailable, no Hold claimed, progression blocked (E20). There is no full L3 or
   result scan: an L1 whose L3 or result cannot be proved is Unavailable for that ID
   only, at the S3 step 5 exact bullet, as in E04.
+  Startup also proves that every L1 of that installation has its L2 (S1 'a used
+  ID always has its L2 and L3'), and that L4 equals the Hold result of the
+  installation's last committed L2 (no Hold when there is none). A missing L2 or a
+  disagreeing L4 makes recovery unauthenticated, as above. At S3 step 5, a missing
+  L1 means unused only when no L2 or L3 names that ID; otherwise that ID alone is
+  Unavailable (a partial unit). C2 chooses the proofs (enforced integrity or a
+  check); there is still no L3 or result scan at startup.
 - **Known fresh initialization** is only a first start or a new installation,
   proved by L5 (trace l.273–274, l.283): empty, no Hold, no speculative recovery
   Hold. After a later process loss, L5 proves only that the history is complete
@@ -265,8 +273,9 @@ This contract does not decide any of these:
 4. A proof that the journal read is complete, so that "unused" is authoritative
    (S3 step 5).
 5. The exact committed read of L4, L5 and the L2 removed-head identities (S7),
-   with each L2's binding to its L1, and where L5 is written for a new
-   installation or first start.
+   with each L2's binding to its L1; each L1's L2 present, L4 agreeing with the
+   last L2 (ordering of L2 included), and per-ID proof that no L2 or L3 exists
+   without its L1; and where L5 is written for a new installation or first start.
 6. Foreign-key binding to the installation, immutability of L1–L3 after commit,
    and corruption handling (fail closed).
 7. Retention or pruning of L1–L3, if any.
