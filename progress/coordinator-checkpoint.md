@@ -2,7 +2,8 @@
 
 Owner: Kernol12. Issues own brief/status/prerequisites; PR comments own reviews.
 Complete specification v0.45, all seven integrations and all three FX providers
-remain release scope. This checkpoint grants no new authorization.
+remain release scope. The standing owner rules below were each decided by the owner
+and apply as written; a note of current state here grants no authorization.
 
 ## Current work
 
@@ -18,21 +19,25 @@ Sessions check the sender of a publication request against this list
 ([AGENTS.md](../AGENTS.md), "Work protocol"). Update it when either thread is
 replaced.
 
-- Coordinator: `mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0`
-  ("Subathon Bot Coordinator 2026-11-29 (Claude)"). Under the Claude trial in
-  "Roles and providers" below it replaced the Codex thread
-  `mcp:launch:f1ee79a5e11251893a2b1f1f060365f119d97d329a08fe8d349d0102b7fcfb52`
-  ("Subathon Bot Coordinator 2026-11-24"), which is no longer the coordinator.
-- Advisor: `mcp:launch:12ffde70f0dff8951bf9974306820d3a8fe79bfb5e86718338325d950115fa03`
-  ("Coordinator Auto-Advisor 2026-11-23")
+- Coordinator: none.
+- Advisor: none.
+
+The owner stopped the former threads on 6 December 2026 and starts new ones. Until
+a pull request names the new threads here, no thread is the coordinator or the
+advisor for any rule that refers to this list. The former threads are no longer
+listed and stay stopped: coordinator
+`mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0`
+("Subathon Bot Coordinator 2026-11-29 (Claude)") and advisor
+`mcp:launch:12ffde70f0dff8951bf9974306820d3a8fe79bfb5e86718338325d950115fa03`
+("Coordinator Auto-Advisor 2026-11-23").
 
 ## Standing authorization — continuous coordination (2026-11-18)
 
 The owner replaced the former “merge, then STOP” instruction. Continue through
 both stages, reviews, observed intended red, implementation, checks and
-protected merge without routine permission pauses. After every protected merge,
-close the issue, update its board status, and select the next task under
-[AGENTS.md](../AGENTS.md).
+protected merge without routine permission pauses. After the protected merge of a
+task's last stage, close the issue, update its board status, and select the next
+task under [AGENTS.md](../AGENTS.md).
 Apply the workflow tier; report each merge briefly and continue without awaiting
 a reply. The original [#278 handover](https://github.com/Kernol12/subathon-bot-ai/issues/278#issuecomment-6930279142)
 remains historical technical context, not a continuing stop directive.
@@ -116,7 +121,10 @@ or the local test-binary admission, the current rules in [AGENTS.md](../AGENTS.m
 
 - The board carries work status and the [root instructions](../AGENTS.md) set
   slot limits. Keep concurrent tasks out of each other's owned files. The
-  coordinator owns shared CMake, CI, acceptance map and checkpoint.
+  coordinator is the only writer of shared CMake, CI, the acceptance map and the
+  checkpoint. Being the writer is no permission: a CI or `tools/` change other
+  than routine suite enrolment, and a change to a rule for agents, need the owner
+  first.
 - Serialize local test execution. Builds and
   reviews may overlap. At a provider limit, pause and retry the same provider
   on the next active turn.
@@ -129,10 +137,11 @@ or the local test-binary admission, the current rules in [AGENTS.md](../AGENTS.m
   **Prepare authenticated Ubuntu package acquisition** before build or test
   does not stop new work. The authorized [main rerun](https://github.com/Kernol12/subathon-bot-ai/pull/714#issuecomment-6993941079)
   passed after the original APT timeout on `c8674545`.
-- Until the owner reopens [#715](https://github.com/Kernol12/subathon-bot-ai/issues/715),
-  a failure in that exact setup step may be rerun up to twice on fresh
-  runners (three attempts total). Record each rerun on the PR. Park after
-  the third setup failure.
+- A failed setup step is re-run only as [docs/CI.md](../docs/CI.md) says (owner
+  decision 1125.8): only for a 5xx from the snapshot service, at most three
+  manual re-runs per head commit, each recorded on the PR, and a third failed
+  attempt goes to the advisor. That rule replaces the earlier limits in this
+  file.
 
 Keep credentials and supporter data out of source, fixtures, reports and HTML.
 Use synthetic or redacted fixtures. Live chat and payment side effects need
@@ -163,16 +172,18 @@ review packet and fix assignment.
 **Failed CI runs and re-runs** ([rule](https://github.com/Kernol12/subathon-bot-ai/issues/616#issuecomment-6921048499)). An author's handback lists every failed
 CI run on its branch with the cause. No author re-runs a failed required check
 without the coordinator's say. The review packets name those runs. Never merge on a
-green re-run of a failed check; find the cause first. A change to a frozen test is
-the owner's decision. (Coordinator practice, not an owner rule: a setup failure whose
-cause lies outside the change, such as an apt mirror timeout on the checkpoint PR
-#674, was re-run by the coordinator after recording the cause on the PR.)
+green re-run of a failed check; find the cause first. The one re-run that is
+allowed is the setup re-run in [docs/CI.md](../docs/CI.md). A change to a frozen
+test follows "Test-first and review gates" in [AGENTS.md](../AGENTS.md): the
+advisor may approve the correction of a genuine test defect, with an independent
+test review and fresh intended red, and a change that makes a test easier to pass
+is the owner's decision.
 
 **Fix rounds (owner clarification, 2026-11-18).** Each separately reviewed revision,
 including a coordinator integration revision, has its own two fix rounds. After a
-fix round, verify the changed commit and the dispositions of the findings. Bring
-new defects found after a fix round on that same revision to the owner before
-folding them into the round. Findings from the first review of a new revision use
+fix round, verify the changed commit and the dispositions of the findings. New
+defects found after a fix round on that same revision go into its next fix round.
+Findings from the first review of a new revision use
 the new revision's fix rounds. A fix commit sent for re-check is not a new revision
 and starts no new count. Who approves a round beyond the second is set by "Fix
 rounds" in [the workflow](../docs/AGENT_WORKFLOW.md): the advisor for rounds three
@@ -232,6 +243,9 @@ running sessions, completed reviews and receipts retain their original models.
 approved this trial with the words "plan yes, switch when ready". While this
 paragraph stands, it replaces the three paragraphs above ("Provider flags", "Roles
 and providers — default restored" and "Codex model") wherever they differ from it.
+By the owner's decision of 6 December 2026 this paragraph is the normal rule and
+no longer a trial, and the three paragraphs above stay replaced. Its item "Codex
+authors and helpers", with the fourth slot, remains a trial with its own report.
 
 - **Transition.** The owner's handover instruction in the former coordinator's
   thread stops that thread. The merge of the pull request that added this
@@ -635,10 +649,9 @@ and providers — default restored" and "Codex model") wherever they differ from
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
-- **Review of the trial.** Three working days after the transition the coordinator
-  reports to the owner the Codex use, the Claude use, the number of stops and the
-  merges per day. The owner then keeps, changes or ends the trial.
-- **Ending the trial.** Ending it removes this paragraph and the three passages
+- **Ending the trial.** The owner made the Claude trial the normal rule on
+  6 December 2026, and the report that stood here is dropped. This item applies
+  only if the owner later returns to the earlier default. Ending it removes this paragraph and the three passages
   that point to it: in "Roles" of [the workflow](../docs/AGENT_WORKFLOW.md), at the
   head of "Security-blocked tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) and in
   point 2 of ADR-0014. It also applies the cleanup in "Report and end" of "Codex
@@ -682,6 +695,10 @@ and providers — default restored" and "Codex model") wherever they differ from
   there, and follow the "Temporary files" section of the workflow. Name that
   directory in every assignment and review packet.
 - Unreviewed test source stays local.
+- The cache folder of "Temporary files" in the workflow is
+  `/mnt/data/cache/subathon-bot-ai` on this machine: `ccache/` holds the compiler
+  cache and `downloads/` holds downloaded libraries and tools. It is never cleaned
+  per task, and sessions put nothing else there.
 - No proof record is written (owner decision of 6 December 2026), as "Proof
   records" in [the workflow](../docs/AGENT_WORKFLOW.md) says.
 
@@ -700,22 +717,12 @@ task:
   authoring. The one exception is adding a suite to its existing CI job with
   its library-list entry, which is routine task work.
 - Batch checkpoint updates into one documentation PR per stage, not per decision.
-- From the first item of that section, which made the coordinator the sole writer of
-  `.github/workflows/ci.yml` for APITEST-017 and APITEST-015: "Other shared-file
-  conflicts still stop for owner." The owner made one exception on 2026-11-27. When
-  the two sides of a merge have each added entries to the same shared list, such as
-  a suite list, the coordinator resolves that conflict as routine run mechanics
-  under the conditions in [the workflow](../docs/AGENT_WORKFLOW.md). The resolution
-  keeps every added entry of both sides verbatim and adds no other edit of its own
-  to the file. The coordinator shows the combined diff, so that a reviewer can
-  verify that the conflict resolution keeps only the added entries from `main` and
-  the reviewed branch at the conflict, carries through non-conflicting changes from
-  both sides, and introduces no other edits. Every other shared-file conflict still
-  stops for the owner.
-
-Coordinator owns any future shared CI/proof/checkpoint integration only within
-new owner authorization. Build/scratch remain on disk under owned ignored task
-roots; verify actual checkout/PR/session before any future authorized task.
+- Merge conflicts follow "Roles" in [the workflow](../docs/AGENT_WORKFLOW.md)
+  (owner decision of 6 December 2026): the coordinator resolves them, except a
+  conflict in a frozen test and a conflict in a CI file, which go to the owner.
+  The exception of 2026-11-27 for entries that both sides added to the same list
+  stands there. That rule replaces "Other shared-file conflicts still stop for
+  owner" from the first item of that section.
 
 ## Settled policy and prerequisites
 

@@ -36,6 +36,11 @@ reason.
    slot, apply "Holding it" in "Fourth slot" of the checkpoint instead: verify
    that its current stage is still eligible and that the issue records what
    accounts for the slot.
+5. Check the cleanup. For every task closed and every stage merged or review
+   posted since the last pass, the folder list on the issue shows each folder
+   removed or kept with a reason ("Temporary files" in
+   [the workflow](AGENT_WORKFLOW.md)). Send the coordinator each one that is
+   missing; a task with an unexplained folder is not done.
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
@@ -46,8 +51,9 @@ unchecked.
 
 Routine run mechanics belong to the coordinator
 ([ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md)): paths,
-environment, ref refreshes, rebuilds, merge-conflict resolutions and scripts that
-stay in a task's ignored build folder. A choice is routine when it changes no
+environment, ref refreshes, rebuilds, merge-conflict resolutions (except the two
+kinds that "Roles" in [the workflow](AGENT_WORKFLOW.md) gives to the owner) and
+scripts that stay in a task's ignored build folder. A choice is routine when it changes no
 test's isolation, needs no sandbox exception and weakens no check or assertion. The
 coordinator decides these without asking; send such a question back with that
 answer. Isolation changes and sandbox exceptions are not routine and stay where the
@@ -96,7 +102,9 @@ lists below put them.
 10. A sixth or later fix round that is not a small round, every round after the
     tenth, or a product failure that persists after the allowed rounds.
 11. A failure that cannot be classified.
-12. No dependency-ready product task left outside `end-phase`.
+12. No dependency-ready product task left outside `end-phase`. The owner is told
+    in the next digest; meanwhile `end-phase` tasks are picked as "Board" below
+    says.
 13. Every Junie run, as described below.
 14. An authorized step that the Claude track also declines.
 15. A sandbox exception outside an existing owner approval.
@@ -118,6 +126,8 @@ the owner is deciding and that no technical judgment is needed.
 - Add one line per decision to `build/advisor/decisions-YYYY-MM-DD.md`.
 - Send the owner two digests a day, in the morning and in the evening, each with
   the decisions taken and every open escalation with options and a recommendation.
+  Each digest also shows the free space on the volume that holds the worktrees,
+  the number of registered worktrees and every kept folder with its reason.
   Between digests, contact the owner only when all work is stopped or a step would
   touch real providers, credentials, chat or payments.
 
@@ -226,8 +236,3 @@ with the same provider. While the trial's item "Codex authors and helpers" is
 in force, "Reviews come first" in the checkpoint governs the hourly Codex
 attempts across all tasks: ready Codex reviews go first on their existing
 allocations, including reviews of tasks in ordinary slots.
-
-## Review
-
-After two days, report escalations per day, answer wait times, merges and any
-decision the owner would have made differently. Tighten this page where needed.
