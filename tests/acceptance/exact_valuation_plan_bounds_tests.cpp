@@ -448,7 +448,8 @@ const char *name(Mass place) {
 ApplicationPlan slots(std::size_t count, std::size_t exact_at, bool sources) {
     ApplicationPlan value{"p", {}};
     for (std::uint64_t i = 0; i <= count; ++i) {
-        auto captured = capture(i == exact_at, 1);
+        auto captured = capture(i == exact_at);
+        captured.requested_effects.assign(1, third());
         captured.contribution_state.conditions.evidence_admission.policy_ref = "q";
         const bool empty = i == count && !sources;
         value.revisions.push_back({i + 1, i == 0 ? std::nullopt : std::optional<std::uint64_t>{i},
@@ -565,7 +566,7 @@ TEST(ExactPlanMatrix, CaptureElementsByPlace) {
             elements_cell(0, 0, place, 0, total);
 }
 TEST(ExactPlanMatrix, ReviseElementsByPlace) {
-    for (const std::size_t count : {1U, 3U})
+    for (const std::size_t count : {1U, 2U, 3U})
         for (std::size_t exact_at = 0; exact_at <= count; ++exact_at)
             for (std::size_t at = 0; at <= count; ++at)
                 for (const auto place : {Mass::request, Mass::rule, Mass::modifier})
@@ -580,7 +581,7 @@ TEST(ExactPlanMatrix, CaptureBytesByPlace) {
 }
 // A legacy slot carries the snapshot place; the first slot has no decision.
 TEST(ExactPlanMatrix, ReviseBytesByPlace) {
-    for (const std::size_t count : {1U, 3U})
+    for (const std::size_t count : {1U, 2U, 3U})
         for (std::size_t exact_at = 0; exact_at <= count; ++exact_at)
             for (const std::size_t total : {mib, mib + 1}) {
                 bytes_cell(count, exact_at, Mass::plan_ref, 0, total);
