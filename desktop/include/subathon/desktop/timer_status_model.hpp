@@ -101,6 +101,11 @@ class TimerStatusModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    Clock clock_;
+    TimerDuration sampledAt_{0};
+    TimerStatusView view_;
 };
 
 } // namespace subathon::desktop

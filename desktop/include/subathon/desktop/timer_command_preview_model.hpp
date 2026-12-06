@@ -142,6 +142,16 @@ class TimerCommandPreviewModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    struct ShownPreview {
+        TimerCommandRequest request;
+        TimerCommandPreview reply;
+    };
+
+    TimerCommandSource &source_;
+    std::optional<ShownPreview> shown_;
+    std::optional<TimerCommandResult> result_;
 };
 
 } // namespace subathon::desktop
