@@ -252,9 +252,9 @@ and providers — default restored" and "Codex model") wherever they differ from
 - **Independence.** Each new review assignment and each investigation goes to a
   fresh session that is neither the coordinator thread nor a session that authored
   or fixed the work under review. In tier B the same reviewer session re-checks
-  the fixes. In tier A the closing review goes to a separate fresh session. The
-  pull request lists as authors every session that wrote any part of the
-  stage, including the coordinator thread when it wrote part of it.
+  the fixes. In tier A the closing review goes to a separate fresh session. In
+  tier A, the pull request lists as authors every session that wrote any part of
+  the stage, including the coordinator thread when it wrote part of it.
 - **Models.** Starting with the owner's decision of 2026-11-30 ("Sol for all
   reviews", after the review-cost test of five review pairs), every new Codex
   review assignment uses `gpt-6.2-sol`, as "Codex model" above says. This covers
@@ -409,8 +409,8 @@ and providers — default restored" and "Codex model") wherever they differ from
     starts); a stage
     that no longer qualifies goes to a fresh Claude author as an ordinary
     reassignment. Both assignments are recorded in the handoff, and every
-    session that wrote any part of the stage is listed as an author in the pull
-    request.
+    session that wrote any part of the stage is listed as an author, in tier A
+    also in the pull request.
   - **Reviews.** The assignment records the review sequence for the stage's
     tier. A takeover or reassignment keeps that sequence. When the tier is
     raised under "Review tiers" in [the workflow](../docs/AGENT_WORKFLOW.md),
@@ -471,8 +471,8 @@ and providers — default restored" and "Codex model") wherever they differ from
       what it judges correct; whatever it commits is its own work and is
       reviewed like any other part of the stage. For a helper, the fresh
       Claude session does the same helper work and is recorded as a helper.
-    - Every session that wrote part of the stage is listed as an author in the
-      pull request.
+    - Every session that wrote part of the stage is listed as an author, and
+      in tier A also in the pull request.
     - The task is not parked as security-blocked because of the refused Codex
       session. If Claude's safeguard refuses the content of the takeover,
       "Refused steps" applies and the step goes to the owner. "Plain second

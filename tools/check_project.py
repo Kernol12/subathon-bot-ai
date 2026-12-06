@@ -40,7 +40,7 @@ def check_repository(root: Path) -> dict:
     # Historical receipts live at the archive tag; keep the current record readable.
     evidence = root / "docs/evidence"
     if {path.relative_to(evidence).as_posix() for path in evidence.rglob("*") if path.is_file()} - {"README.md"}:
-        raise ValueError("docs/evidence must contain only README.md; keep detailed receipts in the PR")
+        raise ValueError("Unexpected file under docs/evidence; keep detailed receipts in the PR")
     presets = json.loads((root / "CMakePresets.json").read_text(encoding="utf-8"))
     if presets["version"] != 6:
         raise ValueError("Review the documented CMake/preset minimum before changing preset schema")
