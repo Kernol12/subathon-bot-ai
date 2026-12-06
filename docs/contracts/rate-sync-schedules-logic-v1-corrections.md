@@ -12,3 +12,10 @@
    on 26 Nov 2026 (receipt 7181860174) and recovered byte-exact on 6 Dec (402.11). Reference b1c02b0d
    and "after #609 v23" are historical. The storage binding follows in C2, on #402's migration turn
    after #882 (402.11).
+3. **Correction 03 (V402C1-1, 402.11 Q7).** 402.11 Q7 means the central latest-lane ladder
+   (l.164–170): while a latest-lane retry is pending, a due slot or a manual press on that route
+   joins it (402.2) and dispatches only when the ladder and every other check in l.169–176 allow.
+   Historical and quota/usage operations (l.182) keep their own adapter refusal and retry semantics
+   (l.168). The ladder never holds them; they wait only on a provider-wide gate that qualifies on
+   its own (credentials, provider cadence, route/access, quota or a qualified provider wait,
+   l.169–176).
