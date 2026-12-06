@@ -50,11 +50,10 @@ prefer work that unblocks other tasks. Take an `end-phase` task only when no tas
 outside `end-phase` is eligible under the standing selection rules, or once the
 owner declares the end phase. Selection and
 limits are the same by day and at night. Decide routine run mechanics yourself; send other questions to the advisor under
-[docs/ADVISOR.md](docs/ADVISOR.md), which decides them or escalates them to the owner.
-Keep permanent rules here, in the workflow and in the coordinator and advisor
-pages, task status and prerequisites on GitHub and review receipts in the PR. The
-checkpoint also holds standing owner rules; they apply as written until they are
-moved.
+[docs/COORDINATION.md](docs/COORDINATION.md), which decides them or escalates them to the owner.
+Keep permanent rules here, in the workflow and in
+[docs/COORDINATION.md](docs/COORDINATION.md), task status and prerequisites on
+GitHub and review receipts in the PR. The checkpoint holds current state only.
 
 **First milestone: the MVP (owner decision, 2026-11-25).** Until the MVP runs, take
 only Ready tasks labelled `mvp`. The MVP is the server on Linux, the Twitch API and
@@ -65,20 +64,21 @@ MVP and is not dropped. The rule applies to every pick of Ready work.
 Until the MVP runs, among eligible Ready `mvp` tasks pick first a task that the
 desktop target named in `progress/coordinator-checkpoint.md` depends on, directly
 or through other tasks, because that chain sets the date of the MVP (owner
-decision, 2026-12-03). If no such task is eligible, the normal pick order applies.
+decision, 2026-12-03). Only the owner changes the desktop target named in the
+checkpoint. If no such task is eligible, the normal pick order applies.
 The slot and module limits below apply to every pick under this priority, and a
 task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
 Keep at most three In progress in different modules, including work waiting for CI
 or merge, and at most one migration at a time. While the trial item "Codex authors and
-helpers" in `progress/coordinator-checkpoint.md` is in force, its paragraph "Fourth
+helpers" in `docs/COORDINATION.md` is in force, its paragraph "Fourth
 slot" allows one more In progress task under the conditions stated there. Keep at most eight Parked, counted
 separately from In progress. Park a task when it waits on an escalated owner
 answer, and start another only within both limits. When the Parked limit is
 reached, a task that would park for any reason stays In progress instead, with the
 reason recorded on its issue, and keeps its slot; for a task in the fourth slot,
-"Leaving the slot" in "Fourth slot" of the checkpoint decides instead. Wait for the owner only when no
+"Leaving the slot" in "Fourth slot" of that page decides instead. Wait for the owner only when no
 In progress task can continue and no eligible Ready task can start. Blocked tasks name the
 prerequisite issue and use neither limit. Update the board at every start, park,
 block and merge. Process or tooling work needs an owner decision per task.
