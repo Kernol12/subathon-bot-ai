@@ -48,7 +48,10 @@ New:
 > may own a canonical file path in this application process, including equivalent
 > relative/absolute paths and symbolic-link aliases; a second returns
 > `writer_already_open` until the owner releases the lease by a normal close, a
-> completed shutdown or destruction.
+> completed shutdown or destruction. A normal close is any close that ends without one of
+> the latching outcomes below: an explicit `close()`, the stop-and-close after a committed
+> error (`sqlite_writer.cpp` l.1452–1453, l.1463–1464), and a v23 `retire` after a known
+> outcome (correction 8).
 > **Latch.** A writer whose work ends in one of these outcomes never releases its path
 > lease in this process, not by its shutdown, its destruction or any later call:
 > (a) an uncertain work outcome, `outcome_unknown` / `uncertain_outcome`
@@ -59,8 +62,9 @@ New:
 > object that has started shutting down, which includes the object that fail-closed under
 > (a) or (b), keeps returning `shutting_down` (l.126–127). The v23 rebuild's own writer
 > object under (c) does not start shutting down, so its own later `open()` also returns
-> `restart_required`. `wrong_thread` (l.13–14), `invalid_options` and the SQLite floor's
-> `open_failed` (l.19–24) keep their places before any lease check. A path that does not
+> `restart_required`. `wrong_thread` (l.13–14), `invalid_options`, the SQLite floor's
+> `open_failed` (l.19–24) and an already open object's `writer_already_open` (l.26) keep
+> their places before any lease check. A path that does not
 > resolve to a canonical file, for example because its parent directory was removed, is
 > `open_failed` (l.20) before the lease check, and the latch stays unchanged. Only a
 > process restart clears the latch; there is no in-process recovery path. A different
@@ -75,7 +79,7 @@ same gap, and nothing changes (advisor 1170.3 Q-D, Q-F).
 
 Not covered: an unacknowledged or throwing BEGIN. It cannot occur on main (`sqlite_writer.cpp`
 `work_control` l.1407–1425 acknowledges every BEGIN), so it sets no latch here. If it becomes
-reachable, it falls under (a) as "a control call that throws" (1170.1 item 4).
+reachable, it needs its own numbered correction (1170.1 item 4).
 
 ## Correction 3 — old batch: failed rollback latches (sqlite-writer-v1 l.105–108)
 
@@ -175,8 +179,10 @@ none of them states it; `sqlite_writer.cpp:1490–1493` closes without `stopping
 > writer's path lease (correction 2 (c)) when the writer retires its connection. The
 > rebuild is refused no differently from today; only the lease outlives the close. The
 > writer object does not start shutting down: its own later `open()` returns
-> `restart_required`, and its other calls keep today's results. A `retire` that follows a
-> known outcome (a confirmed commit or rollback whose restoration fails) does not latch.
+> `restart_required`, and its other calls keep today's results. A `retire` that follows
+> any other outcome does not latch, for example a confirmed commit, a confirmed rollback
+> whose restoration fails (`refuse()`, `sqlite_v23_rebuild.cpp` l.374–376), or an
+> unclassified exception after a proved rollback (l.319–325).
 
 The issue's Acceptance ("after an uncertain outcome in the process … refused") governs (1170.1 item 2).
 Not setting `stopping_` keeps the retired owner's `enqueue` at `not_open`, as storage_021
@@ -194,3 +200,15 @@ New:
 
 E19 (l.196) is unchanged: the same object's later `open()` still gets `shutting_down`. E39 (l.216)
 is unchanged: a committed outcome does not latch, and a new `SqliteWriter` opens at head 25.
+
+## Correction 10 — successor catalog l.145 (wording)
+
+Old (l.145, the first sentence after the label "**Lease gap [02.9].**"):
+
+> `close()` releases the in-process writer lease (`:1127`, registry `:43–69`), and the reopen takes it again (`:958`).
+
+New:
+
+> `close()` releases the in-process writer lease unless the writer is latched (sqlite-writer-v1 correction 2); a latched writer's close keeps it until process restart.
+
+The rest of l.145 and the catalog file are unchanged (advisor 1170.4 item 2).
