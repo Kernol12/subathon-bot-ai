@@ -432,4 +432,165 @@ TEST(ExactPlanHistory, ExactCaptureRevisedToLegacyKeepsExactRevision) {
     EXPECT_TRUE(plan.revisions[0].captured.valuation.exact.has_value());
     EXPECT_FALSE(plan.revisions[1].captured.valuation.exact.has_value());
 }
+
+// ---- By-kind matrix (fix-r3 matrix-r3.md; hand walks in fix-r3 README M1, M2) ------
+// Slots 0..count-1 are the history (first, middle, last), slot `count` is the new revision:
+// the capture input or replacement, the decision and the source output. Every slot holds
+// one request, one rule, one modifier and a one-byte policy ref, every later slot a
+// decision; only slot `exact_at` is exact. The new slot's selections are empty unless the
+// mass sits in them, so an input-only overage must be refused before the sources run.
+enum class Mass { plan_ref, connection, policy, request, snapshot, rule, modifier, reason };
+const char *name(Mass place) {
+    constexpr const char *names[] = {"plan_ref", "connection", "policy",   "request",
+                                     "snapshot", "rule",       "modifier", "reason"};
+    return names[static_cast<int>(place)];
+}
+ApplicationPlan slots(std::size_t count, std::size_t exact_at, bool sources) {
+    ApplicationPlan value{"p", {}};
+    for (std::uint64_t i = 0; i <= count; ++i) {
+        auto captured = capture(i == exact_at, 1);
+        captured.contribution_state.conditions.evidence_admission.policy_ref = "q";
+        const bool empty = i == count && !sources;
+        value.revisions.push_back({i + 1, i == 0 ? std::nullopt : std::optional<std::uint64_t>{i},
+                                   std::move(captured),
+                                   empty ? std::vector<RuleSelection>{} : rules(1),
+                                   empty ? std::vector<ModifierSelection>{} : modifiers(1),
+                                   i == 0 ? std::nullopt : std::optional{decision()}});
+    }
+    return value;
+}
+// Capture (count 0) or revise; the new slot's selections become the sources' output.
+ApplicationPlan run(const ApplicationPlan &all, Rules &r, Modifiers &m) {
+    const auto &fresh = all.revisions.back();
+    r.out = fresh.rules;
+    m.out = fresh.modifiers;
+    if (all.revisions.size() == 1)
+        return capture_application_plan(all.plan_ref, fresh.captured, r, m);
+    ApplicationPlan original{all.plan_ref, {all.revisions.begin(), all.revisions.end() - 1}};
+    return revise_application_plan(original, original.revisions.back().revision, fresh.captured,
+                                   *fresh.override_decision, r, m);
+}
+bool from_sources(Mass place, std::size_t at, std::size_t count) {
+    return (place == Mass::rule || place == Mass::modifier) && at == count;
+}
+// At limit: accepted and returned whole (== all slots); over: refused, before the sources
+// unless the mass is their output.
+void cell(ApplicationPlan all, bool at_limit, bool before_sources) {
+    Rules r;
+    Modifiers m;
+    if (at_limit) {
+        ApplicationPlan plan;
+        ASSERT_NO_THROW(plan = run(all, r, m));
+        EXPECT_TRUE(plan == all);
+        EXPECT_EQ(r.calls, 1);
+        EXPECT_EQ(m.calls, 1);
+    } else {
+        refuses([&] { return run(all, r, m); }, r, m, before_sources);
+    }
+}
+// Bytes: background 100 + 110 * count (M1), less the new slot's 11 B of selections when
+// they are empty. The one-byte value at `place` (k copies for the shared event) becomes
+// n bytes so that the plan is exactly `total`; a connection remainder extends plan_ref.
+void bytes_cell(std::size_t count, std::size_t exact_at, Mass place, std::size_t at,
+                std::size_t total) {
+    SCOPED_TRACE(testing::Message() << "count " << count << ", exact slot " << exact_at << ", "
+                                    << name(place) << " in slot " << at << ", total " << total);
+    const bool sources = from_sources(place, at, count);
+    const std::size_t base = 100 + 110 * count - (sources ? 0 : 11);
+    const std::size_t k = place == Mass::connection ? count + 1 : 1;
+    const std::size_t n = total - base + k;
+    auto all = slots(count, exact_at, sources);
+    auto &slot = all.revisions[at];
+    switch (place) {
+    case Mass::plan_ref:
+        all.plan_ref.assign(n, 'p');
+        break;
+    case Mass::connection:
+        for (auto &revision : all.revisions)
+            revision.captured.event.arrival.connection_ref.assign(n / k, 'c');
+        all.plan_ref.append(n % k, 'p');
+        break;
+    case Mass::policy:
+        slot.captured.contribution_state.conditions.evidence_admission.policy_ref.assign(n, 'q');
+        break;
+    case Mass::request:
+        slot.captured.requested_effects[0].calculation_explanation.assign(n, 'x');
+        break;
+    case Mass::snapshot:
+        slot.captured.valuation.historical->snapshot_ref.assign(n, 's');
+        break;
+    case Mass::rule:
+        slot.rules[0].explanation.assign(n, 'x');
+        break;
+    case Mass::modifier:
+        slot.modifiers[0].target_ref.assign(n, 't');
+        break;
+    case Mass::reason:
+        slot.override_decision->reason.assign(n, 'x');
+        break;
+    }
+    cell(std::move(all), total == mib, !sources);
+}
+// Elements: background 3 per history slot and 1 request in the new slot, plus its rule and
+// modifier when they are the mass (M2). The one-element vector at `place` grows to n.
+void elements_cell(std::size_t count, std::size_t exact_at, Mass place, std::size_t at,
+                   std::size_t total) {
+    SCOPED_TRACE(testing::Message() << "count " << count << ", exact slot " << exact_at << ", "
+                                    << name(place) << " in slot " << at << ", total " << total);
+    const bool sources = from_sources(place, at, count);
+    const std::size_t n = total - (3 * count + 1 + (sources ? 2 : 0)) + 1;
+    auto all = slots(count, exact_at, sources);
+    auto &slot = all.revisions[at];
+    if (place == Mass::request)
+        slot.captured.requested_effects.assign(n, request());
+    else if (place == Mass::rule)
+        slot.rules = rules(n);
+    else
+        slot.modifiers = modifiers(n);
+    cell(std::move(all), total == 4096, !sources);
+}
+
+// Revisions: 1023 or 1024 history revisions plus the new one, exact in one slot only.
+TEST(ExactPlanMatrix, RevisionsWhereverExactSits) {
+    for (const std::size_t count : {1023U, 1024U})
+        for (const std::size_t exact_at : {std::size_t{0}, count / 2, count - 1, count}) {
+            SCOPED_TRACE(testing::Message()
+                         << count << " history revisions, exact slot " << exact_at);
+            cell(slots(count, exact_at, false), count == 1023, true);
+        }
+}
+TEST(ExactPlanMatrix, CaptureElementsByPlace) {
+    for (const auto place : {Mass::request, Mass::rule, Mass::modifier})
+        for (const std::size_t total : {4096U, 4097U})
+            elements_cell(0, 0, place, 0, total);
+}
+TEST(ExactPlanMatrix, ReviseElementsByPlace) {
+    for (const std::size_t count : {1U, 3U})
+        for (std::size_t exact_at = 0; exact_at <= count; ++exact_at)
+            for (std::size_t at = 0; at <= count; ++at)
+                for (const auto place : {Mass::request, Mass::rule, Mass::modifier})
+                    for (const std::size_t total : {4096U, 4097U})
+                        elements_cell(count, exact_at, place, at, total);
+}
+TEST(ExactPlanMatrix, CaptureBytesByPlace) {
+    for (const auto place : {Mass::plan_ref, Mass::connection, Mass::policy, Mass::request,
+                             Mass::rule, Mass::modifier})
+        for (const std::size_t total : {mib, mib + 1})
+            bytes_cell(0, 0, place, 0, total);
+}
+// A legacy slot carries the snapshot place; the first slot has no decision.
+TEST(ExactPlanMatrix, ReviseBytesByPlace) {
+    for (const std::size_t count : {1U, 3U})
+        for (std::size_t exact_at = 0; exact_at <= count; ++exact_at)
+            for (const std::size_t total : {mib, mib + 1}) {
+                bytes_cell(count, exact_at, Mass::plan_ref, 0, total);
+                bytes_cell(count, exact_at, Mass::connection, 0, total);
+                for (std::size_t at = 0; at <= count; ++at)
+                    for (const auto place : {Mass::policy, Mass::request, Mass::snapshot,
+                                             Mass::rule, Mass::modifier, Mass::reason})
+                        if ((place != Mass::snapshot || at != exact_at) &&
+                            (place != Mass::reason || at != 0))
+                            bytes_cell(count, exact_at, place, at, total);
+            }
+}
 } // namespace
