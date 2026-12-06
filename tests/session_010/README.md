@@ -92,9 +92,10 @@ off digestZ under that `g1`. The driver still matches the reported peer to Caddy
 upstream socket in `/proc`.
 
 `SUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS` (default OFF) adds `session_010_ingress_via`
-under `session-010-via;intentional-red` for DEPLOYMENT-007 (#593) I23: every Via is
-counted and the last one must be `1.1 Caddy` (ruling 593.2 Q3). It stays out of
-`session-010-s3`, whose required count is 37, until #593 widens the check.
+under `session-010-via` for DEPLOYMENT-007 (#593) I23: every Via is counted and the
+last one must be `1.1 Caddy` (ruling 593.2 Q3). The native CI job enables it and
+requires all 16 tests under `session-010-via`, a separate step from `session-010-s3`,
+whose required count stays 37 (ruling 593.36).
 
 ## S4 Host composition (#894)
 

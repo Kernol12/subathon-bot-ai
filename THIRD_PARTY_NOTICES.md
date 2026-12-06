@@ -16,9 +16,19 @@ native profile's exact correction patches are tracked. System tools are not redi
 | React/TypeScript/Vite | Browser management/viewer | Selected; manifests await frontend foundation task |
 | Vitest/Playwright | Browser tests | Selected; not installed/bundled |
 | Noto Sans | Default fonts | Selected; no font files bundled yet |
-| Caddy | Default deployment HTTPS | Selected; no deployment configuration yet |
+| Caddy | Default deployment HTTPS | 2.10.2 official release binary admitted for the account edge (`deploy/caddy/`, pins below); Apache License 2.0; not bundled |
+| Python 3 >=3.12 | Edge-host runtime of `deploy/caddy/launch` and `ready` | Standard library only; system interpreter, not bundled (owner PP = A) |
 
 GoogleTest optional source pin: 063de7e9578f82b369302001269680b4b1553359 (v1.18.0).
+
+Caddy account-edge admission (DEPLOYMENT-007): the official release asset
+https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz,
+sha256 `5c218bc34c9197369263da7e9317a83acdbd80ef45d94dca5eff76e727c67cdd` (its sha512
+matches upstream `caddy_2.10.2_checksums.txt`). The `caddy` binary inside has sha256
+`4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6`; its build info is
+`go1.25.0`, `vcs.revision=551f793700fe1550845c824470b623fd1aa03d36`, `vcs.modified=false`.
+The archive's `LICENSE` is the Apache License 2.0. Stock modules only. Any other version,
+build, module or configuration needs a new admission.
 Source: https://github.com/google/googletest/releases/tag/v1.18.0
 A release license/source manifest is still required; this table is an initial inventory.
 

@@ -1328,7 +1328,9 @@ jobs:
             -DSUBATHON_ACCEPTANCE_SUITES="bounded-http-foundation;account-capture" \
             -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON \
             -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
-            -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON
+            -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON \
+            -DSUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS=ON \
+            -DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
           cmake --build --preset bounded-http-foundation-debug --parallel 2
       - name: Record consumer commands without loading either observer
         run: ninja -C build/bounded-http-foundation-debug -t commands native_websocket_probe bounded_http_probe
@@ -1417,6 +1419,38 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 37 || { echo "Expected exactly 37 SESSION-010 S3 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-010 Via ingress check on the loopback fixture (#593 I23)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010-via$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 16 || { echo "Expected exactly 16 SESSION-010 Via tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Show the DEPLOYMENT-007 work root ancestors (#593 CI-b, read-only)
+        # The launcher refuses a PRIVATE with an ancestor that someone other than root or the
+        # edge uid can write. This prints mode, owner, group and path of every ancestor of the
+        # suite's work root, so a refusal of the runner's own layout is visible here.
+        run: |
+          dir="$(realpath build/bounded-http-foundation-debug/tests/deployment_007/tmp)"
+          while :; do
+            stat -c '%A %a %U %u %G %g %n' "$dir"
+            test "$dir" = / && break
+            dir="$(dirname "$dir")"
+          done
+      - name: Run required-success DEPLOYMENT-007 bundled Caddy edge tests (#593)
+        run: |
+          ctest_command="$(command -v ctest)"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^deployment-007$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 9 || { echo "Expected exactly 9 DEPLOYMENT-007 test modules, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run existing infrastructure and tooling
         run: ctest --test-dir build/bounded-http-foundation-debug -L '^scaffold$' --no-tests=error --verbose

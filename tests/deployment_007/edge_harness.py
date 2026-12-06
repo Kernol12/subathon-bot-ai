@@ -9,6 +9,7 @@ and what it dispatches. All data is synthetic; nothing here prints request bytes
 """
 import base64
 import hashlib
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -42,6 +43,33 @@ META = {b'x-forwarded-for': [b'127.0.0.1'], b'x-forwarded-proto': [b'https'],
         b'x-forwarded-host': [HOST.encode()], b'via': [b'1.1 Caddy']}
 HEAD_LIMIT = 1 << 17
 BODY_LIMIT = 1 << 16
+
+
+def chain_refusal(root=None):
+    """T593F2-1 (a) (case table v3, advisor 593.25): the first canonical ancestor of the work
+    root (the temp dir itself included; each work dir below it is a fresh 0700 dir of this uid)
+    that the shipped `ancestor_ok` refuses, or None. None too while the shipped module has no
+    `ancestor_ok`: without that rule the launcher refuses no ancestor."""
+    spec = importlib.util.spec_from_file_location('edge_admission_chain', CONFIG.parent / 'edge_admission.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    rule = getattr(module, 'ancestor_ok', None)
+    if rule is None:
+        return None
+    path = Path(os.path.realpath(root or tempfile.gettempdir()))
+    for directory in (path, *path.parents):
+        st = os.lstat(directory)
+        if not rule(st.st_uid, st.st_gid, st.st_mode, os.geteuid()):
+            return directory
+    return None
+
+
+# Checked once per test module, before the first Edge: a refused work root fails each module's
+# import with this one named message instead of a RuntimeError per launch (T593F2-1 (a)).
+_REFUSED_ROOT = chain_refusal()
+if _REFUSED_ROOT is not None:
+    raise RuntimeError(f'deployment-007 work root refused by the launcher ancestor rule at {_REFUSED_ROOT}; '
+                       'configure SUBATHON_D007_TMPDIR (case table v3, T593F2-1 (c))')
 
 
 def request(*fields, method=b'GET', target=TARGET, version=b'HTTP/1.1', body=b'', eol=b'\r\n'):
@@ -277,23 +305,26 @@ class Edge:
     Caddy itself, bypassing the launcher (S1-live positive control, ruling 593.2 Q4).
     `ready` is the listener only; readiness proper is `gate()` (593.2 Q1). `omit` drops
     declared inputs from the launcher's environment (Q5 unknown facts). `caddy` passes
-    another copy of the pinned binary (hash-checked here) in place of the configured one."""
+    another copy of the pinned binary (hash-checked here) in place of the configured one.
+    Fix round 1 (case table v3): `launcher` runs another launcher (S-pin), `extra` adds or
+    replaces environment entries before `omit`, `private` places SUBATHON_EDGE_PRIVATE
+    elsewhere, `stdin` replaces the launcher's /dev/null stdin."""
 
     def __init__(self, config=CONFIG, upstream=None, port=None, require_ready=True, direct=False,
-                 omit=(), caddy=None):
+                 omit=(), caddy=None, launcher=LAUNCHER, extra=None, private=None, stdin=subprocess.DEVNULL):
         self.binary = caddy = str(caddy or os.environ.get('SUBATHON_SESSION010_CADDY', ''))
         if not caddy:
             raise RuntimeError('SUBATHON_SESSION010_CADDY is not set')  # never a skip
         with open(caddy, 'rb') as binary:
             if hashlib.sha256(binary.read()).hexdigest() != CADDY_SHA256:
                 raise RuntimeError('Caddy binary is not the pinned 2.10.2 release')
-        self.work = Path(tempfile.mkdtemp(prefix='deployment007-'))
+        self.work = Path(os.path.realpath(tempfile.mkdtemp(prefix='deployment007-')))  # canonical (593.24 item 2)
         self.work.chmod(0o700)
         self.caddy = self.ping = None
         self.responses = []
         self.observer = Observer()
         self.pingback = socket.create_server((ADDRESS, 0))  # the consumer holds readiness
-        self.private = self.work / 'private'  # created by the launcher, 0700
+        self.private = Path(private) if private else self.work / 'private'  # created by the launcher, 0700
         try:
             self._pki()
             self.port = port or self._free_port()
@@ -308,11 +339,12 @@ class Edge:
                    'SUBATHON_EDGE_UPSTREAM': upstream,
                    'SUBATHON_EDGE_PINGBACK': f'{ADDRESS}:{self.pingback.getsockname()[1]}',
                    'SUBATHON_EDGE_PRIVATE': str(self.private), **DECLARED}
+            env.update(extra or {})
             self.env = env = {k: v for k, v in env.items() if k not in omit}
             self.stderr = open(self.work / 'caddy.stderr', 'wb')
-            command = [caddy, 'run', '--config', str(config)] if direct else [str(LAUNCHER), caddy, str(config)]
+            command = [caddy, 'run', '--config', str(config)] if direct else [str(launcher), caddy, str(config)]
             self.caddy = subprocess.Popen(command, env=env,
-                                          cwd=self.work, stdin=subprocess.DEVNULL,
+                                          cwd=self.work, stdin=stdin,
                                           stdout=self.stderr, stderr=self.stderr)
             self.ready = self._await_listener()
             if require_ready and not self.ready:
