@@ -118,10 +118,13 @@ or the local test-binary admission, the current rules in [AGENTS.md](../AGENTS.m
   slot limits. Keep concurrent tasks out of each other's owned files. The
   coordinator owns shared CMake, CI, acceptance map and checkpoint.
 - Serialize local test execution. Builds and
-  reviews may overlap. At a provider usage limit, pause and follow "Provider
-  usage limits" in [docs/ADVISOR.md](../docs/ADVISOR.md). While "Codex authors
-  and helpers" below is in force, "Reviews come first" there governs the
-  hourly Codex attempts across all tasks.
+  reviews may overlap. At a provider limit, pause and retry the same provider
+  on the next active turn.
+  Follow "Provider usage limits" in
+  [docs/ADVISOR.md](../docs/ADVISOR.md) for the advisor's hourly resume
+  attempts. While "Codex authors and helpers" below is in force, apply "Reviews
+  come first" there to Codex retries across all tasks, including ready reviews
+  in ordinary slots on their existing allocations.
 - Main CI stops new work on a build or test failure. A failure in
   **Prepare authenticated Ubuntu package acquisition** before build or test
   does not stop new work. The authorized [main rerun](https://github.com/Kernol12/subathon-bot-ai/pull/714#issuecomment-6993941079)
@@ -509,8 +512,8 @@ and providers — default restored" and "Codex model") wherever they differ from
     [AGENTS.md](../AGENTS.md) allows, under these conditions:
     - **Who may use it.** The task's current stage qualifies under "Which
       stages qualify" and was started with a Codex author under this item, with
-      the assignment recorded on the issue before the start. The assignment
-      also records that the task holds the fourth slot. A stage with a Claude
+      the assignment recorded on the issue before the start; "Record" below
+      says what is recorded for the slot. A stage with a Claude
       author never uses the fourth slot.
     - **Counting.** Each In progress task counts in exactly one slot. At most
       three tasks hold ordinary slots and at most one holds the fourth slot.
@@ -547,37 +550,51 @@ and providers — default restored" and "Codex model") wherever they differ from
     - **Leaving the slot.** On every release the coordinator stops the stage's
       work in the fourth slot, preserves the existing evidence, and applies
       the standing stop, Blocked and Parked rules before choosing where the
-      task goes:
-      - A task that must park takes a Parked place if one is free. At the
-        Parked limit, a task whose stage is still eligible may stay In
-        progress in the fourth slot while this item is in force, with the
-        reason recorded. At the Parked limit, a task whose stage is no longer
-        eligible takes an ordinary slot that the standing limits allow and
-        is held there In progress with the reason recorded.
-      - One exception (owner decision "SL: A", 2026-12-06): when the task can
-        no longer use the fourth slot, awaits the owner's answer to an
-        escalated question, all eight Parked places are occupied and all
-        three ordinary slots are occupied, it moves to Ready with
-        `owner-hold`, and keeps `security-blocked` where that label applies.
-        The question and the stop stay in force. The owner's answer to that
-        question lifts the hold; nobody else removes the label.
-      - In any other case where the standing rules give the task no place on
-        the board, the work stays stopped and the coordinator obtains the
-        owner's disposition through the advisor.
-      - A task with no stop and no open question takes an ordinary slot that
-        the standing limits allow. If none is available, the issue returns to
-        Ready and is picked under the normal order.
+      task goes. Apply the following in order and stop at the first that
+      applies; every applicable stop is carried forward in each of them:
+      1. A completed task goes to Done under the standing close rule.
+      2. A task that the standing prerequisite rule places in Blocked goes
+         there, with the prerequisite issue recorded.
+      3. A task that must park takes a free Parked place.
+      4. If Parked is full, a task that must park may keep the fourth slot
+         only while every condition in "Holding it" is met and no release
+         trigger above applies.
+      5. If release is required, a task that must park is held In progress in
+         an ordinary slot that the standing limits allow, if one is available,
+         with the reason recorded.
+      6. Otherwise "SL: A" applies (owner decision, 2026-12-06), and only when
+         all of this holds: the task can no longer use the fourth slot, it
+         awaits the owner's answer to an escalated question, all eight Parked
+         places are occupied and all three ordinary slots are occupied. The
+         task moves to Ready with `owner-hold`, and keeps `security-blocked`
+         where that label applies. The question and the stop stay in force.
+         The owner's answer to that question lifts the hold; nobody else
+         removes the label.
+      7. For any remaining task with a stop or an open question, no standing
+         place is lawful and "SL: A" does not apply. The coordinator releases
+         the fourth-slot assignment and keeps the work stopped. It records the
+         release, why each destination is unavailable, and that the displayed
+         board status is awaiting disposition. That status is no authority to
+         run the task or to start another task against the unreconciled
+         capacity. The coordinator escalates through the advisor under the
+         existing digest rules, records the lawful destination when it becomes
+         available or when the owner decides, and updates the board then.
+      8. An unfinished task with no stop and no open question takes an
+         ordinary slot if the standing rules allow it to be held there.
+         Otherwise it returns to Ready and is picked under the normal order.
+
       The coordinator records on the issue whether the task resumes the
       unfinished stage or starts the next one, and the stage keeps its work,
       its recorded review sequence and its review receipts. A replacement
       session starts only when the existing rules authorize that session and
       that step; this paragraph gives no authority to assign a replacement or
       to resume a refused step.
-    - **Record.** At every release the coordinator updates the board and
-      records on the issue that the task no longer holds the fourth slot, with
-      the time, the reason and where the task went. Before a Parked task
-      resumes in the fourth slot, the coordinator verifies that its stage is
-      still eligible and records the new slot assignment.
+    - **Record.** Before every acquisition or re-acquisition of the fourth
+      slot, the coordinator verifies the current stage's eligibility and
+      records the issue, stage, slot, time and reason on the issue and on the
+      board. This includes entry from Ready or from Parked and a same-turn
+      handoff to a new stage. On every release it records the time, the reason
+      and the destination, or that the disposition is pending, in both records.
     - **End.** When the owner ends this item or the Claude trial, "Leaving the
       slot" applies at that moment, and a stage started in the fourth slot
       continues only in an ordinary slot. The rule in "Ending the trial" that
@@ -611,7 +628,8 @@ and providers — default restored" and "Codex model") wherever they differ from
     turn check, "Day and night", "Security-blocked tasks" and "Provider usage
     limits" of docs/ADVISOR.md. It also removes the sentences that point to
     "Reviews come first" in "A Codex review at a usage limit" and in "Parallel
-    work" above and in "Provider usage limits" of docs/ADVISOR.md.
+    work" above and in "Provider usage limits" of docs/ADVISOR.md; the standing
+    sentences beside them stay as they are.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
