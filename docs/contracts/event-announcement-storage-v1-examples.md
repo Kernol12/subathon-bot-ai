@@ -6,7 +6,7 @@ Examples of [event-announcement-storage-v1.md](event-announcement-storage-v1.md)
 
 "Both grants" means command grant and `management.read`, current in the turn.
 "Basis" means the exact head, Hold and owner-observation reference checks of S3
-step 6. Heads H1, H2, Hold reference K1, operation IDs O1, O2, O3. The table has 29 rows.
+step 6. Heads H1, H2, Hold reference K1, operation IDs O1, O2, O3. The table has 31 rows.
 
 Unless a row states otherwise: a well-formed command; an admitted owner with current authority; the owner unfenced and recovered; the journal lookup completes; retained disclosure is granted; size metadata is valid; fresh checks pass; and the checked completion equals the preview.
 
@@ -41,3 +41,5 @@ Unless a row states otherwise: a well-formed command; an admitted owner with cur
 | E20b | Process loss; L5, L4 and arrivals readable; an L1 for O2 without its L2 | As E20 | None | None | S1, S7; l.270–273 |
 | E20c | Process loss; L5, L2 and arrivals readable, every L1 with its L2; L4 holds K1 but the last committed L2 cleared K1 | As E20 | None | None | S7; l.270–273 |
 | E20d | Journal has an L3 for O3 and no L1 (no L2 for O3); exact retry of O3, both grants | Unavailable for O3 only (a partial unit), at S3 step 5; no producer call; recovery and progression unaffected | None; nothing written | None | S3.5, S7; l.181–183 |
+| E20e | Process loss; L5, L4 and arrivals readable; an L2 for O2 bound to its L1, whose removed head differs from O2's expected head | As E20 | None | None | S2, S7; l.270–273 |
+| E20f | Process loss; L5, L4 and arrivals readable; a cancel L1 for O2 with `continue_queue` whose L2 records a new Hold | As E20 | None | None | S7; l.270–273 |

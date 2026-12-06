@@ -195,9 +195,9 @@ replay also needs a complete journal read (step 5).
   - **applied**: L1 with its L2, L3 and retained result, proved as one unit; S7
     adopted L2 and L4, and only an exact retry's replay (S4) publishes the result. No
     second effect or audit is written (trace l.215);
-  - **absent**: no L1 entry, authoritative only after the writer resolved the
-    unit. The original command is not applied; the ID is unused and an exact
-    retry runs as a fresh command (S3);
+  - **absent**: no L1 entry and no L2 or L3 names the ID, authoritative only after
+    the writer resolved the unit. The original command is not applied; the ID is
+    unused and an exact retry runs as a fresh command (S3);
   - **unavailable**: anything else; nothing is published. Before the restart the fence
     stays, and an exact retry meanwhile is Unavailable at S3 step 4. After a restart,
     a partial unit is integrity loss, so that ID is Unavailable at S3 step 5; recovery
@@ -229,6 +229,13 @@ replay also needs a complete journal read (step 5).
   L1 means unused only when no L2 or L3 names that ID; otherwise that ID alone is
   Unavailable (a partial unit). C2 chooses the proofs (enforced integrity or a
   check); there is still no L3 or result scan at startup.
+  Startup uses a record only when it agrees with the records it is bound to. Each
+  L2 matches its L1's command kind and exact intent (S2). A cancel L2 removes the
+  L1's exact expected head, and its Hold result is one the L1's after-cancel choice
+  allows: `continue_queue` clears the Hold; `hold` keeps the existing Hold or
+  issues a new one (`event_announcement_producer.cpp:255–268` at C0). A resume L2
+  clears the L1's exact expected Hold reference. Any disagreement makes recovery
+  unauthenticated, as above; C2 chooses the proof.
 - **Known fresh initialization** is only a first start or a new installation,
   proved by L5 (trace l.273–274, l.283): empty, no Hold, no speculative recovery
   Hold. After a later process loss, L5 proves only that the history is complete
@@ -273,9 +280,10 @@ This contract does not decide any of these:
 4. A proof that the journal read is complete, so that "unused" is authoritative
    (S3 step 5).
 5. The exact committed read of L4, L5 and the L2 removed-head identities (S7),
-   with each L2's binding to its L1; each L1's L2 present, L4 agreeing with the
-   last L2 (ordering of L2 included), and per-ID proof that no L2 or L3 exists
-   without its L1; and where L5 is written for a new installation or first start.
+   with each L2's binding to its L1; each L2 agreeing with its L1's kind and
+   intent; each L1's L2 present, L4 agreeing with the last L2 (ordering of L2
+   included), and per-ID proof that no L2 or L3 exists without its L1; and where
+   L5 is written for a new installation or first start.
 6. Foreign-key binding to the installation, immutability of L1–L3 after commit,
    and corruption handling (fail closed).
 7. Retention or pruning of L1–L3, if any.
