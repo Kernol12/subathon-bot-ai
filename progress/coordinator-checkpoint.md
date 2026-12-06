@@ -80,18 +80,17 @@ order in [AGENTS.md](../AGENTS.md) is
 the desktop shell without login,
 [#1154](https://github.com/Kernol12/subathon-bot-ai/issues/1154), is one of its
 prerequisites; finishing #1154 does not end the priority for the other tasks that
-#412 depends on. Only the owner changes the target.
+#412 depends on.
 
 ## Cache folder
 
 The cache folder of "Temporary files" in the workflow is
 `/mnt/data/cache/subathon-bot-ai` on this machine: `ccache/` holds the compiler
-cache and `downloads/` holds downloaded libraries and tools. It is never cleaned
-per task, and sessions put nothing else there.
+cache and `downloads/` holds downloaded libraries and tools.
 
 ## Running trials
 
 "Codex authors and helpers" with its fourth slot, in
 [the coordination page](../docs/COORDINATION.md): the advisor's report with the
-options to keep, widen or end it was due three working days after the merge of
+options to keep, widen or end it is due three working days after the merge of
 #1166, on 9 December 2026. Only the owner ends it.

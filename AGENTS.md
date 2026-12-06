@@ -64,7 +64,8 @@ MVP and is not dropped. The rule applies to every pick of Ready work.
 Until the MVP runs, among eligible Ready `mvp` tasks pick first a task that the
 desktop target named in `progress/coordinator-checkpoint.md` depends on, directly
 or through other tasks, because that chain sets the date of the MVP (owner
-decision, 2026-12-03). If no such task is eligible, the normal pick order applies.
+decision, 2026-12-03). Only the owner changes the desktop target named in the
+checkpoint. If no such task is eligible, the normal pick order applies.
 The slot and module limits below apply to every pick under this priority, and a
 task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.

@@ -65,8 +65,8 @@ were caused by the procedure.
    identity checks that a CI job performs itself, such as the `native` job's SDK
    gate, are unchanged.
 
-   This replaces ADR-0013 point 4 and the standing test-binary admission in the
-   checkpoint. Every other ground for escalating to the owner in
+   This replaced ADR-0013 point 4 and the test-binary admission rule then recorded
+   in the checkpoint. Every other ground for escalating to the owner in
    [the coordination page](../COORDINATION.md) is unchanged, including real providers, live
    credentials and real chat or payments.
 2. **The coordinator decides routine run mechanics.** Paths, environment, ref

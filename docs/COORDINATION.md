@@ -81,7 +81,7 @@ checks are not completion: name the remaining work or the concrete blocker.
 ### Starting prompt
 
 ```text
-Read AGENTS.md and docs/COORDINATOR_PROMPT.md. Verify the current owner scope,
+Read AGENTS.md and the Coordinator part of docs/COORDINATION.md. Verify the current owner scope,
 checkpoint, checkout and live PR state. Claim and execute authorized dependency-ready
 tasks with fresh implementation sessions, the review tier each task requires and
 protected PR gates. Stop at the owner's boundary. Start now.
@@ -90,7 +90,8 @@ protected PR gates. Stop at the owner's boundary. Start now.
 ### Continuation prompt
 
 ```text
-Resume the authorized work under AGENTS.md and docs/COORDINATOR_PROMPT.md. Verify
+Resume the authorized work under AGENTS.md and the Coordinator part of
+docs/COORDINATION.md. Verify
 the actual checkout, PR, check and review state against the checkpoint. Keep valid
 work and approvals, finish pending stages and publish focused PRs. Explicit owner
 stops take precedence. Resume now.
@@ -100,14 +101,15 @@ stops take precedence. Resume now.
 
 The advisor is a Claude thread that answers the coordinator's questions on the
 owner's behalf. The owner delegated this authority on 2026-11-23. The advisor
-decides what this page allows and escalates the rest to the owner. The
+decides what the Advisor part allows and escalates the rest to the owner. The
 coordinator works under [AGENTS.md](../AGENTS.md) and
 [the coordinator part](#coordinator), as before.
 
 ### Advisor authority
 
 - Advisor messages begin "Advisor decision (Claude Opus 5.5, under the owner's
-  standing rules)". The coordinator treats them as owner decisions within this page.
+  standing rules)". The coordinator treats them as owner decisions within
+  the authority granted in the Advisor part.
 - For an escalated item, the coordinator accepts only the owner's own words, or
   the advisor quoting the owner's explicit answer.
 - An owner answer applies to the same kind of step later in the same task,
@@ -778,8 +780,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
     slot that only a Codex-authored stage may use, as part of the trial, to be
     judged with it on Wednesday", with the words "codex slot yes", after the
     first stage under this item had waited 4 hours 28 minutes for a free slot
-    (#1178, Ready 00:04, started 04:32 on 2026-12-06). It applies from the
-    merge of the pull request that added this paragraph. While this item is in
+    (#1178, Ready 00:04, started 04:32 on 2026-12-06). The fourth slot
+    applies from the merge of #1192. While this item is in
     force, the coordinator may keep one task In progress beside the three that
     [AGENTS.md](../AGENTS.md) allows, under these conditions:
     - **Who may use it.** The task's current stage qualifies under "Which
@@ -902,9 +904,9 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
     pointer to "Fourth slot": in the slot rule and the Parked rule of
     [AGENTS.md](../AGENTS.md), in "Task sequence" of the workflow, and in the
     turn check, "Day and night", "Security-blocked tasks" and "Provider usage
-    limits" of docs/ADVISOR.md. It also removes the sentences that point to
+    limits" in the Advisor part. It also removes the sentences that point to
     "Reviews come first" in "A Codex review at a usage limit" and in "Parallel
-    work" above and in "Provider usage limits" of docs/ADVISOR.md.
+    work" above and in "Provider usage limits" in the Advisor part.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
@@ -932,8 +934,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   with "If a safeguard also refuses the Claude session, stop without retrying,
   rewording or switching sessions or providers. Preserve the evidence, park or
   hold the task under Step 1, and escalate directly to the owner under Step 3 of
-  'Security-blocked tasks'." Put this pointer immediately before Step 1 in the
-  advisor page: "When OpenAI's content filter refuses a Codex review, apply the
+  'Security-blocked tasks'." Put this pointer immediately before Step 1 under
+  "Security-blocked tasks" in the Advisor part: "When OpenAI's content filter refuses a Codex review, apply the
   standing rule 'Claude review after a filter-refused Codex review' under
   'Standing owner rules' if its conditions are met. Otherwise apply the standing
   owner rules and any stop carried forward from the trial. Follow the numbered steps
