@@ -393,7 +393,7 @@ class PlanBytes {
 
 // Revision, element and byte totals of one exact-containing result. Every part is
 // counted from the borrowed inputs before any capture or history copy and before
-// the sources run (SC §2 l.162-165, §8 l.670-671); each source's output is added as
+// the sources run (SC §2 l.162-165, §8 l.672-673); each source's output is added as
 // it returns, so excess it establishes is refused at once (553.45 point 4).
 class PlanBounds {
   public:

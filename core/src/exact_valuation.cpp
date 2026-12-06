@@ -38,7 +38,7 @@ constexpr std::size_t component_bits = 8192;
 constexpr std::size_t valuation_bytes = 65536;
 constexpr std::size_t valuation_items = 4096;
 constexpr std::size_t potential_bytes = detail::stored_potential_digits;
-// The snapshot bridge profile (SC l.226-229). This is a separate object with equal
+// The snapshot bridge profile (SC l.228-231). This is a separate object with equal
 // values: rate_snapshot.cpp selects its canonical-order stored mode only for its own
 // private profile, so DTO input here is validated (and ordered) like any caller's.
 constexpr RateSnapshotLimits bridge = detail::stored_snapshot_limits;
@@ -51,7 +51,7 @@ static_assert(reference_bytes + maximum_decimal_bytes + 2 * currency_bytes + 2 *
                   std::max(bridge.owned_bytes, 2 * currency_bytes + maximum_decimal_bytes +
                                                    2 * reference_bytes + reason_bytes + 8) <=
               valuation_bytes);
-// EVK1 combined codec input/output (SC l.383): key + supply are each bounded below.
+// EVK1 combined codec input/output (SC l.381): key + supply are each bounded below.
 static_assert(document_bytes + snapshot_document_bytes <= 131072 && valuation_items <= 8192);
 
 bool charge(std::size_t &used, std::uint64_t added, std::size_t ceiling) {
@@ -61,7 +61,7 @@ bool charge(std::size_t &used, std::uint64_t added, std::size_t ceiling) {
     return true;
 }
 
-// Running logical valuation totals in the rate API metric (SC l.219-224): string
+// Running logical valuation totals in the rate API metric (SC l.220-226): string
 // bytes, 8 per I64, 1 per enum tag; I counts vector lengths. The codec charges them
 // as each length or count completes (SC l.520-521).
 struct Totals {
@@ -126,7 +126,7 @@ class Scan {
         return f;
     }
 
-    // RSV1 (SC l.313-330); returns snapshot_ref. Ceilings as RateSnapshotLimits above.
+    // RSV1 (SC l.315-332); returns snapshot_ref. Ceilings as RateSnapshotLimits above.
     std::string_view snapshot() {
         expect("RSV1");
         const auto ref = nested_field(bridge.reference_bytes);
