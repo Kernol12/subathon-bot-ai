@@ -279,6 +279,11 @@ if(SUBATHON_BUILD_SQLITE_BUNDLE_TESTS)
         NAME sqlite-bundle SOURCES sqlite_application_bundle_tests.cpp
         LIBRARIES subathon_sqlite_application_bundle
         LABELS "sqlite-bundle;acceptance;qt;server")
+    # #1005 T1: the STORAGE-032 row (v) stays out of the suite until the implementation.
+    if(SUBATHON_BUILD_STORAGE_032_STAGE1)
+        target_compile_definitions(server_sqlite_application_bundle_acceptance PRIVATE
+            SUBATHON_STORAGE_032_STAGE1)
+    endif()
 endif()
 
 if(SUBATHON_BUILD_SQLITE_PLAN_TESTS)

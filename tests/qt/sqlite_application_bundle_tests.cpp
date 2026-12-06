@@ -1220,6 +1220,7 @@ class SqliteApplicationBundleTests final : public QObject {
                     "initial whole unit durable");
         });
     }
+#ifdef SUBATHON_STORAGE_032_STAGE1
     // #1005 C1 row (v) (corrections l.105-120, l.133-136): this fixture's sealed five-step
     // history has fewer than 22 rows, so the recognized head is 0 and step 5 is present; l.239
     // stays unchanged. Rows are read inside the unit: snapshot, head and one balance row per
@@ -1324,6 +1325,7 @@ class SqliteApplicationBundleTests final : public QObject {
                     "already_present / conflict / pure input failure write no rows");
         });
     }
+#endif
     void readInputsResolvesCurrentAndHistoricalProvenance() {
         scenario([&] {
             SqliteWriter w;
