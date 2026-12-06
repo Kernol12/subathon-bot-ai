@@ -378,6 +378,18 @@ class DesktopTimerTests : public QObject {
                                {}});
         previewRow("recovery-count-capped",
                    ReviewTimerRecovery{TimerRecoveryChoice::CountElapsed, 3000ms});
+        previewRow("editorial-time-unreported-cap", EditTimer{3500ms, {}, {}, {}});
+        previewRow("editorial-reduce-fresh-observation",
+                   EditTimer{{}, {}, 5000ms, TimerCapChoice::Reduce});
+        previewRow("reopen-server-deadline", ReopenTimer{5000ms,
+                                                         TimerGraceChoice::Retain,
+                                                         100ms,
+                                                         {groupA(TimerPendingChoice::KeepDeferred)},
+                                                         {}});
+        previewRow("recovery-count-unreported-debt",
+                   ReviewTimerRecovery{TimerRecoveryChoice::CountElapsed, 3000ms});
+        previewRow("recovery-freeze-unreported-debt",
+                   ReviewTimerRecovery{TimerRecoveryChoice::Freeze, 3000ms});
     }
 
     void previews() {

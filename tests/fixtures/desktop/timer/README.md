@@ -113,6 +113,22 @@ The returned result is feedback, with no client-side clock or accounting effect.
 | editorial-reduce-after-countdown | Cap 5000, Reduce after a warning at Main 8000 | By the server's fresh observation Main is already 4000. The cap becomes 5000 and Main stays 4000. A cap reduction cannot increase Main | §4:159,190 |
 | reopen-deadline-blocked | Main 5000, Retain, correction +100, Keep deferred, retain deadline | Finished with Main 0, Grace 1750 and debt 1200 preserved. At the server's observation the deadline has passed, so reopening and its accompanying correction have no proposed effect | §4:170,177–178 |
 | recovery-count-capped | Count elapsed, correction +3000 | 3000 gap, 1500 under scheduled pause, so Count elapsed yields 6500 and Freeze yields 8000. The server limits the correction to 2000 at cap 8500, with Scheduled still held | §4:158–160,198–200 |
+| editorial-time-unreported-cap | Signed time +3500 | Current Main 8000. The server applies only 2000, so proposed Main is 10000 | §4:158–159,190 |
+| editorial-reduce-fresh-observation | Cap 5000, Reduce | Displayed current Main 8000. At the server's fresh observation Main is already 4000, so the proposed cap is 5000 and Main stays 4000 | §4:159,190 |
+| reopen-server-deadline | Main 5000, Retain, correction +100, Keep deferred, retain deadline | Finished, Main 0, Grace 1750 and debt 1200 all preserved. The passed deadline prevents reopening and its accompanying correction | §4:170,177–178,190 |
+| recovery-count-unreported-debt | Count elapsed, correction +3000 | Gap 3000 with 1500 under Scheduled, giving alternatives 6500/8000. The server repays 1200 of debt first, so Main becomes 8300 with Scheduled held | §4:190,198–200,209 |
+| recovery-freeze-unreported-debt | Freeze, correction +3000 | Same server alternatives and debt repayment. Main becomes 9800 with Scheduled held | §4:190,198–200,209 |
+
+The last five rows use server-only facts for the particular preview. Each
+reply exposes a snapshot (§4:190), with the following inputs to the server's
+decision absent from the command and the snapshot received by the client.
+
+| Row | Server-only fact and why the client lacks it |
+| --- | --- |
+| editorial-time-unreported-cap | The configured cap is 10000 (§4:158–159). The request edits time only and neither returned snapshot supplies the cap. |
+| editorial-reduce-fresh-observation | The server observed Main at 4000 before evaluating Reduce (§4:159,190). The client has the earlier Main 8000 snapshot and no timing evidence for that fresh observation. |
+| reopen-server-deadline | The server has an enabled deadline at or before its authoritative observation (§4:170,177,190). The request retains the deadline and neither returned snapshot gives its value or the observation instant. |
+| recovery-count-unreported-debt, recovery-freeze-unreported-debt | The server has 1200 outstanding debt from reversal, repaid before adding time (§4:198–200,209). The request supplies only the choice and correction. The reply gives the alternatives before correction and no debt balance. |
 
 Reopening previews also show the existing review hold and performed group.
 The refund-stop example observes Immediate mode, so reaching zero finishes

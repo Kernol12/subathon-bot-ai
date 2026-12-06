@@ -37,6 +37,30 @@
     "proposed": {"main": 8500, "cap": 8500, "holds": ["Scheduled"]},
     "recovery": [3000, 6500, 8000]
   },
+  "editorial-time-unreported-cap": {
+    "current": {"main": 8000},
+    "proposed": {"main": 10000}
+  },
+  "editorial-reduce-fresh-observation": {
+    "current": {"lifecycle": "Active", "main": 8000, "cap": 10000},
+    "proposed": {"lifecycle": "Active", "main": 4000, "cap": 5000}
+  },
+  "reopen-server-deadline": {
+    "current": {"lifecycle": "Finished", "main": 0, "grace": 1750},
+    "proposed": {"lifecycle": "Finished", "main": 0, "grace": 1750},
+    "currentDebt": 1200, "proposedDebt": 1200,
+    "groups": [["group-a", "Pending"], ["group-review", "Held"], ["group-done", "Performed"]]
+  },
+  "recovery-count-unreported-debt": {
+    "current": {"main": 8000, "holds": ["Scheduled", "Recovery"]},
+    "proposed": {"main": 8300, "holds": ["Scheduled"]},
+    "recovery": [3000, 6500, 8000]
+  },
+  "recovery-freeze-unreported-debt": {
+    "current": {"main": 8000, "holds": ["Scheduled", "Recovery"]},
+    "proposed": {"main": 9800, "holds": ["Scheduled"]},
+    "recovery": [3000, 6500, 8000]
+  },
   "current": {"outcome": "Current", "detail": "Current fixture revision"},
   "stale": {"outcome": "Stale", "detail": "Fixture changed"},
   "rejected": {"outcome": "Rejected", "code": 403, "detail": "Fixture rejected"}
