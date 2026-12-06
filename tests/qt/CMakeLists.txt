@@ -35,7 +35,7 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     subathon_add_qt_suite(desktop_timer_tests
         NAME desktop-timer.models SOURCES desktop_timer_tests.cpp
         LIBRARIES subathon_desktop_client
-        LABELS "desktop-timer;acceptance;qt;desktop;intentional-red")
+        LABELS "desktop-timer;acceptance;qt;desktop")
     target_compile_definitions(desktop_timer_tests PRIVATE
         SUBATHON_DESKTOP_TIMER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/timer")
 endif()
