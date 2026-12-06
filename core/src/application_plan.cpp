@@ -14,6 +14,21 @@ void validate_decision(const PlanOverrideDecision &decision) {
     }
 }
 
+// Exact capture consistency (exact-valuation-storage-v1 §2 l.151-155): the event's
+// money and the captured monetary ContributionValuation both match the exact value
+// byte for byte. Only the captured projection is checked, not a current resolution.
+void validate_exact_capture(const PlanCapture &capture) {
+    const auto &exact = capture.valuation.exact->data();
+    const auto &money = capture.event.facts.money;
+    const auto &projection = capture.contribution_state.conditions.valuation;
+    if (!money || *money != exact.original_money || !projection.monetary ||
+        projection.missing_rate || projection.original_money != exact.original_money ||
+        projection.resolution_ref != exact.resolution_ref) {
+        throw std::invalid_argument(
+            "Exact valuation must match the event money and the captured contribution valuation");
+    }
+}
+
 void validate_capture(const PlanCapture &capture) {
     const auto &event = capture.event;
     if (event.event_ref.empty() || event.root_event_ref.empty() || event.receipt_id.value == 0) {
@@ -22,15 +37,23 @@ void validate_capture(const PlanCapture &capture) {
     const auto &valuation = capture.valuation;
     switch (valuation.state) {
     case PlanValuationState::resolved:
-        if (!valuation.historical || !event.facts.money ||
-            valuation.historical->original_money != *event.facts.money) {
+        // Exactly one of legacy historical or exact (SC §2 l.147-148).
+        if (valuation.historical.has_value() == valuation.exact.has_value()) {
+            throw std::invalid_argument(
+                "Resolved valuation requires exactly one of historical or exact");
+        }
+        if (valuation.exact) {
+            validate_exact_capture(capture);
+        } else if (!event.facts.money ||
+                   valuation.historical->original_money != *event.facts.money) {
+            // Legacy captures keep their existing structural check (SC §2 l.155-157).
             throw std::invalid_argument(
                 "Resolved valuation must retain the event's original money");
         }
         break;
     case PlanValuationState::not_applicable:
     case PlanValuationState::missing_historical:
-        if (valuation.historical) {
+        if (valuation.historical || valuation.exact) {
             throw std::invalid_argument(
                 "Unresolved or inapplicable valuation cannot carry a quote");
         }
