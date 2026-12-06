@@ -1,7 +1,8 @@
 # Agent workflow
 
 GitHub Issues own task status, assignment and prerequisites. Pull requests own review
-receipts. `progress/proofs` holds proof records for tier A tasks only. History before
+receipts. `progress/proofs` holds the proof records written until December 2026; no
+new record is written. History before
 the MIGRATE-004 cutover is kept as recorded and is not re-verified.
 
 This file is the single source for the task sequence and the review rules. Other
@@ -46,10 +47,9 @@ observed intended red → implementation → independent code review → relevan
   the reviewed tests pass, its review approves and the PR is merged.
 
 One feature is one GitHub issue with two stages, tests and implementation. The
-issue body is the brief and defines scope and acceptance. Every new task ID gets
-a short tracked pointer file under `docs/tasks` with one line each for `Task ID`,
-`Work type` and `Issue`. Use the full GitHub issue URL for `Issue` and include
-the pointer in a complete reviewed stage for publication.
+issue body is the brief and defines scope and acceptance. No task file is kept in
+the repository: the `docs/tasks` folder was removed in December 2026 and a new task
+gets no pointer file.
 
 An imported issue may name a separate `…TEST-nnn` baseline task. Read that as
 the tests stage of the same issue. A tier A task uses one PR per stage. A tier B
@@ -217,10 +217,8 @@ apply to that stage.
   deliberate local variant. If a code invariant rules out the violation, record
   the code reference and reasoning. Link the approved test-only commit where
   there is one. Each obligation's final
-  disposition and evidence are kept in the implementation PR's review record. In
-  tier A the coordinator writes the existing implementation proof after the
-  final closing approval, against the final reviewed candidate; the test-only
-  review receipts remain linked receipts. The implementation reviewer checks that
+  disposition and evidence are kept in the implementation PR's review record. The
+  test-only review receipts remain linked receipts. The implementation reviewer checks that
   required CI on the final head selects the added tests, or that the existing
   ADR-0014 local-only exception is recorded for a test that cannot run on a
   hosted runner. An entry closes when the
@@ -351,30 +349,16 @@ blockers marked. Lead with the verdict. Never delete a rejected review.
 The reviewer verifies the commit and worktree before reviewing and may read
 surrounding code beyond the diff.
 
-## Proof records (tier A only)
+## Proof records (stopped)
 
-The PR comments are the review record. For a tier A task the coordinator also writes
-`progress/proofs/TASK-ID.json`, in one commit after the final closing approval and
-immediately before merge. That commit adds the record and its entry in
-`progress/proof-policy.json`.
+The PR comments are the review record. No new proof record is written, in any tier
+(owner decision of 6 December 2026). A fact that a rule placed in a tier A proof is
+recorded in the pull request instead: the authors of a stage, a replacement review
+with its re-checks, and the link to an owner decision.
 
-- Do not enroll a pending record first and do not commit after each review.
-- Record only what happened: actual identities, commits, verdicts and comment URLs.
-  Omit unknown times rather than estimating them.
-- Check the record before merge:
-
-```sh
-python3 tools/proofs.py validate
-python3 tools/check_publication.py --base origin/main --head HEAD \
-  --task TASK-ID --stage implementation --schema-python .venv/bin/python --complete
-```
-
-Repeat `--stage` for every required stage. The schema interpreter comes from the
-[isolated schema setup](schema-validation.md). The checker verifies recorded bindings
-and outgoing paths; it does not authenticate reviews or grant merge authority.
-
-Tier B and C tasks need no proof record. The 120 tasks finished before the cutover
-keep their frozen historical records and exemptions.
+The records under `progress/proofs`, `progress/proof-policy.json` and their tools stay
+as history. Do not edit or remove them. `python3 tools/proofs.py validate` still
+checks them.
 
 ## Contracts
 
@@ -387,6 +371,11 @@ rather than in prose. The specification stays the single statement of what to bu
   300 lines; split it or move detail into tests if it grows.
 - Existing contracts stay as they are. Trim one when a task next revises it, and
   prefer the header and tests over the prose once the code exists.
+- Inside one module, write no contract file: the header and the task's case table
+  are the contract.
+- Write no new `-corrections` file. A correction goes into the contract it corrects.
+  A task that next revises a contract with corrections files folds them into that
+  contract and removes them.
 - Record each dependency capability a task relies on and whether it is contracted,
   observed or unknown. Unknown provider behavior is never a supported capability.
 - A prerequisite found during a task becomes its own issue only when it can merge on

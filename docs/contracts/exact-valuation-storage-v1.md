@@ -1,6 +1,6 @@
 # Exact retained valuation API and storage — revision 1
 
-Task: [RATECONTRACT-002](../tasks/EPIC-017/RATECONTRACT-002.md).
+Task: [RATECONTRACT-002](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-017/RATECONTRACT-002.md).
 Authority: specification v0.45 §§3.5, 9, NUM-04, FX-03/06, and the reviewed
 [logical bridge](exact-retained-valuations-v1.md). This refines that bridge; its
 19 examples and owned/opaque provenance classification remain requirements.
@@ -36,7 +36,7 @@ This is additive versioned representation, not permission to edit migration4.
 must freeze the narrow controlled parent-table rebuild mechanism, exact final DDL,
 full catalog projection/framing and version/ID allocation, writer admission,
 foreign-key checking, backup/update authority and failure/cleanup sequence.
-[STORAGETEST-021](../tasks/EPIC-009/STORAGETEST-021.md) and
+[STORAGETEST-021](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-009/STORAGETEST-021.md) and
 [STORAGE-021](https://github.com/Kernol12/subathon-bot-ai/issues/609) must separately review, observe
 real behavioral red and implement that prerequisite before RATESTEST-009 uses it.
 STORAGE-021 owns and ships BOTH the controlled mechanism and the concrete new

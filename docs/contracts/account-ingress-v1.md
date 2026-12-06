@@ -56,7 +56,7 @@ The installed binary was NOT invoked or authenticated by this document.
 
 Execution now requires the separately reviewed/admitted additive candidate4
 successor from [APICONTRACT-005](https://github.com/Kernol12/subathon-bot-ai/blob/f674131464b5907be0ec390b40bd1d1436e36c7e/docs/tasks/EPIC-008/APICONTRACT-005.md) →
-[APITEST-016 / API-016](../tasks/EPIC-008/API-016.md), preserving the historical
+[APITEST-016 / API-016](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-008/API-016.md), preserving the historical
 API-012 artifact/patch/pins and all44 methods unchanged. The table above remains
 pristine-source history, NOT the future execution selection. Generic per-listener
 pre-map sizing/request admission, fixed receive/suspension, output reservation
@@ -215,8 +215,8 @@ owners/limits. No global zeroization or exact native heap/CPU promise follows.
 Use accepted transportR2 §§1.1–1.3 in full: candidate Caddy2.10.2 commit
 `551f793700fe1550845c824470b623fd1aa03d36`/Go1.25.0 commit
 `6e676ab2b809d46623acb5988248d95d1eb7939c`. These are inspected candidate source
-identities, not approved dependency binaries/configuration. [Bundled007](../tasks/EPIC-024/DEPLOYMENT-007.md)
-and [alternative008](../tasks/EPIC-024/DEPLOYMENT-008.md) own actual artifact/config/
+identities, not approved dependency binaries/configuration. [Bundled007](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-024/DEPLOYMENT-007.md)
+and [alternative008](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-024/DEPLOYMENT-008.md) own actual artifact/config/
 platform admission and their own reviewed tests/red. Default Caddy AND an existing
 proxy alternative remain release requirements; direct TLS does not replace either.
 

@@ -2,7 +2,7 @@
 
 CONTRACT-005 first document stage, from main `dd6a141` and claim `c1e9859`.
 Authority: specification v0.45 §§2/3.5/10, API-01/02/03 and NUM-04;
-[CONTRACT-005](../tasks/CONTRACT-005.md),
+[CONTRACT-005](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/CONTRACT-005.md),
 [ADR-0004](../decisions/0004-wire-contract-prerequisites.md),
 [record boundaries](event-state-boundaries-v1.md) and
 [exact decimals](exact-decimal-v1.md). Proposed common definition identity:

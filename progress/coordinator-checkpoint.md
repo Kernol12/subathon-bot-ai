@@ -10,7 +10,7 @@ Use the [Subathon bot ai development board](https://github.com/users/Kernol12/pr
 for the queue, status and owner holds. [AGENTS.md](../AGENTS.md) defines task
 selection and slot limits. Issue comments retain task-specific
 decisions and review chronology. History that left this file on 2026-11-27 is in the
-[checkpoint archive](coordinator-checkpoint-archive.md).
+[checkpoint archive](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/progress/coordinator-checkpoint-archive.md).
 
 ## Current coordinator and advisor threads
 
@@ -29,7 +29,7 @@ replaced.
 ## Standing authorization — continuous coordination (2026-11-18)
 
 The owner replaced the former “merge, then STOP” instruction. Continue through
-both stages, reviews, observed intended red, implementation, checks, proof and
+both stages, reviews, observed intended red, implementation, checks and
 protected merge without routine permission pauses. After every protected merge,
 close the issue, update its board status, and select the next task under
 [AGENTS.md](../AGENTS.md).
@@ -75,7 +75,7 @@ SQLite WAL under an inherited cap. The original
 
 ## Open tasks with entries in the archive
 
-The [checkpoint archive](coordinator-checkpoint-archive.md) holds the handover of
+The [checkpoint archive](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/progress/coordinator-checkpoint-archive.md) holds the handover of
 2026-11-21, the ADR-0012 decision for APITEST-015, the bounded authorizations of
 2026-11-17 and the API-011 capability map. Its text is unchanged and keeps its
 recorded meaning. Before starting or resuming one of these open tasks, read its entry
@@ -683,15 +683,14 @@ and providers — default restored" and "Codex model") wherever they differ from
   there, and follow the "Temporary files" section of the workflow. Name that
   directory in every assignment and review packet.
 - Unreviewed test source stays local.
-- Tier A proof record: `progress/proofs/TASK-ID.json` (and its policy entry if the task
-  is not enrolled yet), in one commit after the final closing approval, immediately
-  before merge. `tools/check_publication.py` requires `origin/main` as an ancestor of
-  the head, so merge `main` into the branch before the proof commit.
+- No proof record is written (owner decision of 6 December 2026). Where a paragraph
+  above names the tier A proof, the same facts go in the pull request instead, as
+  "Proof records" in [the workflow](../docs/AGENT_WORKFLOW.md) says.
 
 ## Rules kept from the bounded authorizations (2026-11-17)
 
 The task-specific authorizations of that date are in the
-[checkpoint archive](coordinator-checkpoint-archive.md). These parts apply to every
+[checkpoint archive](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/progress/coordinator-checkpoint-archive.md). These parts apply to every
 task:
 
 - Since ADR-0014 a run script for one task needs no approval when it

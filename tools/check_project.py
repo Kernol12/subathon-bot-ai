@@ -18,10 +18,10 @@ def check_repository(root: Path) -> dict:
     """Check repository artifacts independently of tracker state and rendered HTML."""
     spec = (root / "docs/specification.md").read_text(encoding="utf-8")
     version = re.search(r"^Version: (\S+)", spec, re.M).group(1)
-    declarations = [line for line in (root / "docs/STATUS.md").read_text(encoding="utf-8").splitlines()
+    declarations = [line for line in (root / "README.md").read_text(encoding="utf-8").splitlines()
                     if line.startswith("Specification version:")]
     if declarations != [f"Specification version: {version}"]:
-        raise ValueError("STATUS must declare exactly the current Specification version")
+        raise ValueError("README must declare exactly the current Specification version")
     ids = re.findall(r"^\| ([A-Z][A-Z0-9-]*-\d+) \|", spec, re.M)
     if len(ids) != len(set(ids)):
         raise ValueError("Duplicate specification decision IDs")

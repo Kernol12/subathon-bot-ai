@@ -146,8 +146,8 @@ PR. Split a prerequisite into its own task only under the rule in
 separate worktrees for concurrent writers and a fresh implementation session per task.
 Run relevant checks and record actual results in the PR. Merge only after current CI,
 the tier's reviews and repository merge requirements pass. Never bypass branch
-protection. Review receipts are PR comments; only tier A tasks get a proof record,
-written in one commit before merge. See `docs/AGENT_WORKFLOW.md` for the full sequence.
+protection. Review receipts are PR comments; no proof record is written. See
+`docs/AGENT_WORKFLOW.md` for the full sequence.
 
 **Draft PRs and receipts need no separate owner confirmation (owner decision,
 2026-11-27).** I, the owner, authorize a session that the coordinator's thread or the

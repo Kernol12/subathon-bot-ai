@@ -39,7 +39,7 @@ class RepositoryChecks(unittest.TestCase):
                             'Specification version: 0.45 trailing prose\n'):
             with self.subTest(declaration=declaration), tempfile.TemporaryDirectory() as directory:
                 f=PublicationFixture(Path(directory)/'candidate')
-                status=f.root/'docs/STATUS.md'
+                status=f.root/'README.md'
                 original=status.read_text()
                 lines=[line for line in original.splitlines() if not line.startswith('Specification version:')]
                 status.write_text('\n'.join(lines)+'\nSpecification version: 0.45\n')

@@ -19,13 +19,12 @@ class ProjectArtifactTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         for name, content in {
-            "docs/STATUS.md": "Specification version: 0.45\n",
             "docs/specification.md": "Version: 0.45\n| TEST-01 | Test |\n",
             "docs/evidence/README.md": "Readable evidence summary.\n",
             "tests/acceptance/example.cpp": "// Local authored test artifact.\n",
             "tests/acceptance/time_credit_tests.cpp": "// No compiled tests in this fixture.\n",
             "CMakePresets.json": '{"version":6,"configurePresets":[],"buildPresets":[],"testPresets":[]}',
-            "README.md": "Project.\n",
+            "README.md": "Project.\nSpecification version: 0.45\n",
         }.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
