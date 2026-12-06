@@ -42,6 +42,9 @@ were caused by the procedure.
      reads it and still rejects compile failures, setup failures and skips as red.
    - *The credited pass* is the required CI job on the reviewed PR head. The PR names
      the head commit and the tested merge commit and links the run.
+   - Since 2026-12-05, implementation-stage obligation checks under "End of a
+     tests stage" in [the workflow](../AGENT_WORKFLOW.md) are local diagnostic
+     runs. They earn no intended-red and no passing CI credit.
 
    A suite that no CI job runs joins a CI job in its implementation PR. Adding a
    suite to its existing CI job, together with its entry in `tools/binary_closures/`,
@@ -94,7 +97,8 @@ were caused by the procedure.
    are no longer needed. The advisor runs every 30 minutes at any hour and starts a
    Claude track for a security-blocked task itself. (While the Claude trial of
    29 November 2026 under "Roles and providers" in the checkpoint stands, a step
-   that a provider refused gets no such track.) What depends on the owner being
+   that a provider refused gets no such track; "Refused steps" there and the
+   exceptions it lists govern such a step.) What depends on the owner being
    present is unchanged: the two digests, and the owner's own word for live steps and
    for a password prompt.
    Until the evening of 30 November 2026 the owner allowed five In progress and
@@ -120,6 +124,10 @@ were caused by the procedure.
    one test per row of the examples table and per named edge case, reuse shared
    helpers and generate large fixtures in code. The test reviewer also names every
    test that could be removed without losing a specified behaviour.
+   Since 2026-12-05 (owner decision, "table rule yes") "Case tables" in
+   [the workflow](../AGENT_WORKFLOW.md) adds case tables, a limit taken from a
+   measured draft and one conditional raise by the advisor; that item holds the
+   conditions.
 5. **Unchanged:** test-first order, specification-derived expected values,
    independent reviews and the three tiers, no weakening of tests, the library-list
    gate of ADR-0013 in the `core` and `qt` jobs with its ten-task trial, and the

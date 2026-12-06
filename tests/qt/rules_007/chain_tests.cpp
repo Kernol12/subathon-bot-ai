@@ -18,7 +18,7 @@ struct ChainCases {
         CHAIN_OK(s.vn());
         s.arrive("R", g10());
         s.run();
-        const auto audits = s.host->audits().size();
+        const auto audits = s.audits().size();
         CHAIN_OK(s.restart());
         const auto r = s.rows("R");
         QCOMPARE(r.events.size(), std::size_t{3});
@@ -33,8 +33,8 @@ struct ChainCases {
                 chain::BeginDisposition::duplicate_event);
         QVERIFY(s.run().empty());
         QCOMPARE(s.rows("R").events.size(), std::size_t{3});
-        QCOMPARE(s.host->audits().size(), audits);
-        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
+        QCOMPARE(s.audits().size(), audits);
+        QCOMPARE(count(s.notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
                  std::size_t{1});
     }
     void c2PendingChildResumesWithoutRepeatingRoot() {
@@ -62,9 +62,9 @@ struct ChainCases {
         QCOMPARE(s.credit(s.event("R", 1)), 5);
         QCOMPARE(r.events.size(), std::size_t{3});
         QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::count);
-        QCOMPARE(count(s.host->audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
+        QCOMPARE(count(s.audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
                  std::size_t{1});
-        QCOMPARE(count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
+        QCOMPARE(count(s.notices(), [](auto &n) { return n.kind == NoticeKind::cutoff; }),
                  std::size_t{1});
     }
     void c4LostAckAbsentHoldsThenResumeOrEnd() {
@@ -82,16 +82,16 @@ struct ChainCases {
             CHAIN_OK(s.restart());
             QVERIFY(s.host->begin_disposition(s.key("R"), e1) ==
                     chain::BeginDisposition::in_flight_hold);
-            const auto held = s.host->review();
+            const auto held = s.review();
             QCOMPARE(held.size(), std::size_t{1});
             QVERIFY(held.at(0).reason == HoldReason::open_attempt &&
                     held.at(0).offers == (std::vector{Offer::resume, Offer::end_chain}));
             if (resume) {
-                CHAIN_OK(s.host->resume(held.at(0).attempt_unit, operator_decision));
+                CHAIN_OK(s.host->resume(held.at(0), operator_decision));
                 s.run();
                 QCOMPARE(s.credit(e1), 5);
                 QVERIFY(decided(s.rows("R"), held.at(0).attempt_unit, ClosureKind::resumed));
-                QVERIFY(has(s.host->audits(), AuditKind::decision));
+                QVERIFY(has(s.audits(), AuditKind::decision));
             } else {
                 const std::vector keys{s.key("R")};
                 CHAIN_OK(s.host->end_chains(keys, operator_decision));
@@ -100,7 +100,7 @@ struct ChainCases {
                 QVERIFY(r.terminal && decided(r, held.at(0).attempt_unit, ClosureKind::abandoned));
                 QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::operator_end &&
                         r.ends.at(0).decision == operator_decision.decision_ref);
-                QVERIFY(has(s.host->audits(), AuditKind::decision));
+                QVERIFY(has(s.audits(), AuditKind::decision));
             }
             QCOMPARE(s.credit("R"), 9);
         }
@@ -157,7 +157,7 @@ struct ChainCases {
         QCOMPARE(count(s.rows("RK").closures,
                        [](auto &c) { return c.kind == ClosureKind::rolled_back; }),
                  std::size_t{3});
-        QVERIFY(!has(s.host->audits(), AuditKind::conflict)); // no reconcile_unit after RolledBack
+        QVERIFY(!has(s.audits(), AuditKind::conflict)); // no reconcile_unit after RolledBack
         s.run();
         QCOMPARE(s.credit("RK"), 5000);
         QCOMPARE(s.credit(s.event("RK", 1)), 7000);
@@ -187,9 +187,9 @@ struct ChainCases {
         QCOMPARE(r.events.size(), std::size_t{4});
         QVERIFY(r.cutoff && r.cutoff->reason == chain::CutoffReason::depth &&
                 r.cutoff->last.ordinal == 3);
-        QCOMPARE(count(s.host->audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
+        QCOMPARE(count(s.audits(), [](auto &a) { return a.kind == AuditKind::cutoff; }),
                  std::size_t{1});
-        const auto notices = s.host->notices();
+        const auto notices = s.notices();
         QCOMPARE(notices.size(), std::size_t{1});
         QVERIFY(notices.at(0).chain == s.key("R") && notices.at(0).ordinal == 3);
     }
@@ -295,7 +295,7 @@ struct ChainCases {
         QVERIFY(s.step().outcome == TurnOutcome::conflict);
         auto r = s.rows("R");
         QVERIFY(r.closures.size() == 1 && r.closures.at(0).kind == ClosureKind::rolled_back);
-        QVERIFY(has(s.host->audits(), AuditKind::conflict));
+        QVERIFY(has(s.audits(), AuditKind::conflict));
         QVERIFY(s.run().empty()); // automatic attempts stop for the chain
         CHAIN_OK(s.restart());
         s.run();
@@ -322,9 +322,8 @@ struct ChainCases {
         QVERIFY(s.host->rows(s.key("R")));
         QCOMPARE(s.host->rows(s.key("R"))->closures.size(), std::size_t{2});
         // §4: crossing the closure ceiling gives one notice and refuses nothing.
-        QCOMPARE(
-            count(s.host->notices(), [](auto &n) { return n.kind == NoticeKind::closure_ceiling; }),
-            std::size_t{1});
+        QCOMPARE(count(s.notices(), [](auto &n) { return n.kind == NoticeKind::closure_ceiling; }),
+                 std::size_t{1});
     }
     void c20UpdateRollbackLosesChainRowsOnly() {
         Scenario s;
@@ -363,7 +362,7 @@ struct ChainCases {
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
         QVERIFY(s.run().empty());
-        const auto held = s.host->review();
+        const auto held = s.review();
         QVERIFY(held.size() == 1 && held.at(0).receipt == k &&
                 held.at(0).reason == HoldReason::first_unit);
         QVERIFY(held.at(0).offers == std::vector{Offer::resume});
@@ -384,8 +383,18 @@ struct ChainCases {
         QCOMPARE(s.credit("RK"), 60000);
         QVERIFY(s.rows("RK").events.size() == 3 && s.rows("RK").units.size() == 1);
         QCOMPARE(s.rows("R").units.size(), std::size_t{1});
+        // Q1026-C25 (1026.15, ADR-0012 revised baseline): R's E1 runs exactly once, after the
+        // clearance; its pass units are counted by anchor, not R's unit total (E1's own child
+        // also passes, §6 step 3).
+        const auto r_e1 = s.event("R", 1);
+        const auto passes_of_e1 = [&] {
+            return count(s.rows("R").units, [&](const UnitRow &u) {
+                return u.purpose == UnitPurpose::event_pass && u.anchor == r_e1;
+            });
+        };
+        QCOMPARE(passes_of_e1(), std::size_t{0}); // no unit before the clearance
         QVERIFY(s.actions.dispatched.empty());
-        const auto held = s.host->review();
+        const auto held = s.review();
         const auto rk = std::ranges::find_if(held, [&](auto &h) { return h.chain == s.key("RK"); });
         QVERIFY(rk != held.end() && rk->reason == HoldReason::restore_marker);
         QVERIFY((rk->pending_events == std::vector{s.event("RK", 1), s.event("RK", 2)}));
@@ -397,7 +406,21 @@ struct ChainCases {
                 order.push_back(turn.anchor);
         QVERIFY(order.size() >= 2 && order.at(0) == s.event("RK", 1) &&
                 order.at(1) == s.event("RK", 2));
-        QCOMPARE(s.rows("R").units.size(), std::size_t{2});
+        QCOMPARE(passes_of_e1(), std::size_t{1}); // was: R's units.size() == 2 (1026.15)
+        // 1026.16: no rollback is injected here, so no C7 retry can add an attempt. E1 ran once:
+        // exactly one attempt anchored on it, with no closure (the pass-unit index guards the pass
+        // count; these lines guard against a second run).
+        const auto after = s.rows("R");
+        std::vector<std::string> e1_attempts;
+        for (const auto &a : after.attempts)
+            if (a.anchor == r_e1)
+                e1_attempts.push_back(a.unit);
+        QCOMPARE(e1_attempts.size(), std::size_t{1});
+        QCOMPARE(count(after.closures,
+                       [&](const ClosureRow &c) {
+                           return std::ranges::find(e1_attempts, c.unit) != e1_attempts.end();
+                       }),
+                 std::size_t{0});
         QCOMPARE(s.credit(s.event("RK", 1)), 7000);
         QCOMPARE(s.credit(s.event("RK", 2)), 7000);
         QCOMPARE(s.actions.dispatched.size(), std::size_t{1});
@@ -408,7 +431,7 @@ struct ChainCases {
         const auto k = s.arrive("R", milestones(), false);
         CHAIN_OK(s.vn());
         QVERIFY(s.run().empty());
-        const auto held = s.host->review();
+        const auto held = s.review();
         QVERIFY(held.size() == 1 && held.at(0).receipt == k &&
                 held.at(0).reason == HoldReason::no_root_capture);
         QVERIFY(!s.host->rows(s.key("R")) || s.host->rows(s.key("R"))->units.empty());
@@ -421,11 +444,12 @@ struct ChainCases {
         CHAIN_OK(s.crash_next_unit());
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         CHAIN_OK(s.restart());
-        QVERIFY(!s.host->review().empty());
-        const auto attempt = s.host->review().at(0).attempt_unit;
-        CHAIN_OK(s.host->resume(attempt, operator_decision));
+        QVERIFY(!s.review().empty());
+        const auto item = s.review().at(0); // [79]: resume names the held item
+        const auto attempt = item.attempt_unit;
+        CHAIN_OK(s.host->resume(item, operator_decision));
         s.run();
-        const auto again = s.host->resume(attempt, operator_decision); // the duplicate guard
+        const auto again = s.host->resume(item, operator_decision); // the duplicate guard
         QVERIFY(again != ChainRefusal::none && again != ChainRefusal::not_implemented);
         s.run();
         const auto r = s.rows("R");
@@ -452,7 +476,7 @@ struct ChainCases {
                     r.ends.at(0).decision == "decision-1");
             QCOMPARE(s.credit(root), 5000);
         }
-        QVERIFY(has(s.host->audits(), AuditKind::decision));
+        QVERIFY(has(s.audits(), AuditKind::decision));
     }
     void c36BoundedInternalReceiptIdentity();
     void c63OperationScopeAndKeysFollowTheContract();
@@ -480,6 +504,37 @@ struct ChainCases {
     void c1026sUnknownPassFormatIsUnreadable();
     void c1026tChainUnreadableMidSessionIsNotRun();
     void c1026uReleaseOwnerUnavailableInUnitHolds();
+    void c1026vCouldBeginIsNullopt();
+    void c1026wReadersSayUnavailable();
+    void c1026xUnreadableChainIsListedPerChain();
+    void c1026yResumeReleasesOneAttemptAfterRollbacks();
+    void c1026ybConflictHoldIsListedAndReleasedOnce();
+    void c1026zDecisionsNotOfferedWriteNothing();
+    void c1026zbWithheldJobSurvivesRestart();
+    void c1026zcQueuedJobDispatchesOnceAfterRestart();
+    void c1026zdSendingJobIsNotDispatchedAgain();
+    void c1026zeUnavailableDispatchReadIsHeldAndListed();
+    void c1026zfUnavailableReadHoldsNewJobsInOrder();
+    void c1026zgCapacityHeldChainIsListedAsLoadReportsIt();
+    void c1026zgbOversizedChainIsListedAsLoadReportsIt();
+    void c1026zlResumeNamesTheChainKeyedItem();
+    void c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd();
+    void c1026znStoppedHoldWithUnreadableHistoryIsNotReleased();
+    void c1026zoStoppedHoldAfterCapacityRestartIsNotReleased();
+    void c1026zpEndChainsReadFailureIsUnavailable();
+    void c1026zqTypedGroupUnavailableChainIsListed();
+    void c1026zrRepeatedEndKeyIsNotOffered();
+    void c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer();
+    void c1026ztPendingEventChainHeldByGroupOwnerIsListed();
+    void c1026zuCapacityHeldChainIsNotAGroupHold();
+    void c1026zvMarkerHoldPrecedesGroupOwnerRead();
+    void c1026zwStopHoldPrecedesGroupOwnerTerminalityRead();
+    void c1026zxStoppedChainResumesWithoutGroupOwnerRead();
+    void c1026zyStopPrecedesRestoreMarker();
+    void c1026zhResumeNamesTheHeldItem();
+    void c1026ziUnavailableHoldIsReleasedWithItsCause();
+    void c1026zjBusyDecisionIsRetriedWithoutStopping();
+    void c1026zkClosedWriterDecisionStops();
 };
 } // namespace
 
@@ -541,7 +596,7 @@ void ChainCases::c36BoundedInternalReceiptIdentity() {
                                   rule("A", Kind::named_event, "a", {spawn("a2", "a2")}),
                                   rule("B", Kind::named_event, "b", {spawn("b2", "b2")})}));
     s.run();
-    const auto notices = s.host->notices();
+    const auto notices = s.notices();
     QCOMPARE(count(notices, [&](auto &n) { return n.chain == s.key(cut); }), std::size_t{1});
     QVERIFY(std::ranges::any_of(notices, [&](auto &n) {
         return n.chain == s.key(cut) && n.kind == NoticeKind::cutoff && n.ordinal == 3;
@@ -808,6 +863,93 @@ class RulesChainRecovery : public QObject, GuardedCases {
     void c776a1PortThatEndsStartupSessionIsUnavailable() {
         guard(&ChainCases::c776a1PortThatEndsStartupSessionIsUnavailable);
     }
+    void c1026vCouldBeginIsNullopt() { guard(&ChainCases::c1026vCouldBeginIsNullopt); }
+    void c1026wReadersSayUnavailable() { guard(&ChainCases::c1026wReadersSayUnavailable); }
+    void c1026xUnreadableChainIsListedPerChain() {
+        guard(&ChainCases::c1026xUnreadableChainIsListedPerChain);
+    }
+    void c1026yResumeReleasesOneAttemptAfterRollbacks() {
+        guard(&ChainCases::c1026yResumeReleasesOneAttemptAfterRollbacks);
+    }
+    void c1026ybConflictHoldIsListedAndReleasedOnce() {
+        guard(&ChainCases::c1026ybConflictHoldIsListedAndReleasedOnce);
+    }
+    void c1026zDecisionsNotOfferedWriteNothing() {
+        guard(&ChainCases::c1026zDecisionsNotOfferedWriteNothing);
+    }
+    void c1026zbWithheldJobSurvivesRestart() {
+        guard(&ChainCases::c1026zbWithheldJobSurvivesRestart);
+    }
+    void c1026zcQueuedJobDispatchesOnceAfterRestart() {
+        guard(&ChainCases::c1026zcQueuedJobDispatchesOnceAfterRestart);
+    }
+    void c1026zdSendingJobIsNotDispatchedAgain() {
+        guard(&ChainCases::c1026zdSendingJobIsNotDispatchedAgain);
+    }
+    void c1026zeUnavailableDispatchReadIsHeldAndListed() {
+        guard(&ChainCases::c1026zeUnavailableDispatchReadIsHeldAndListed);
+    }
+    void c1026zfUnavailableReadHoldsNewJobsInOrder() {
+        guard(&ChainCases::c1026zfUnavailableReadHoldsNewJobsInOrder);
+    }
+    void c1026zgCapacityHeldChainIsListedAsLoadReportsIt() {
+        guard(&ChainCases::c1026zgCapacityHeldChainIsListedAsLoadReportsIt);
+    }
+    void c1026zgbOversizedChainIsListedAsLoadReportsIt() {
+        guard(&ChainCases::c1026zgbOversizedChainIsListedAsLoadReportsIt);
+    }
+    void c1026zlResumeNamesTheChainKeyedItem() {
+        guard(&ChainCases::c1026zlResumeNamesTheChainKeyedItem);
+    }
+    void c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd() {
+        guard(&ChainCases::c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd);
+    }
+    void c1026znStoppedHoldWithUnreadableHistoryIsNotReleased() {
+        guard(&ChainCases::c1026znStoppedHoldWithUnreadableHistoryIsNotReleased);
+    }
+    void c1026zoStoppedHoldAfterCapacityRestartIsNotReleased() {
+        guard(&ChainCases::c1026zoStoppedHoldAfterCapacityRestartIsNotReleased);
+    }
+    void c1026zpEndChainsReadFailureIsUnavailable() {
+        guard(&ChainCases::c1026zpEndChainsReadFailureIsUnavailable);
+    }
+    void c1026zqTypedGroupUnavailableChainIsListed() {
+        guard(&ChainCases::c1026zqTypedGroupUnavailableChainIsListed);
+    }
+    void c1026zrRepeatedEndKeyIsNotOffered() {
+        guard(&ChainCases::c1026zrRepeatedEndKeyIsNotOffered);
+    }
+    void c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer() {
+        guard(&ChainCases::c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer);
+    }
+    void c1026ztPendingEventChainHeldByGroupOwnerIsListed() {
+        guard(&ChainCases::c1026ztPendingEventChainHeldByGroupOwnerIsListed);
+    }
+    void c1026zuCapacityHeldChainIsNotAGroupHold() {
+        guard(&ChainCases::c1026zuCapacityHeldChainIsNotAGroupHold);
+    }
+    void c1026zvMarkerHoldPrecedesGroupOwnerRead() {
+        guard(&ChainCases::c1026zvMarkerHoldPrecedesGroupOwnerRead);
+    }
+    void c1026zwStopHoldPrecedesGroupOwnerTerminalityRead() {
+        guard(&ChainCases::c1026zwStopHoldPrecedesGroupOwnerTerminalityRead);
+    }
+    void c1026zxStoppedChainResumesWithoutGroupOwnerRead() {
+        guard(&ChainCases::c1026zxStoppedChainResumesWithoutGroupOwnerRead);
+    }
+    void c1026zyStopPrecedesRestoreMarker() {
+        guard(&ChainCases::c1026zyStopPrecedesRestoreMarker);
+    }
+    void c1026zhResumeNamesTheHeldItem() { guard(&ChainCases::c1026zhResumeNamesTheHeldItem); }
+    void c1026ziUnavailableHoldIsReleasedWithItsCause() {
+        guard(&ChainCases::c1026ziUnavailableHoldIsReleasedWithItsCause);
+    }
+    void c1026zjBusyDecisionIsRetriedWithoutStopping() {
+        guard(&ChainCases::c1026zjBusyDecisionIsRetriedWithoutStopping);
+    }
+    void c1026zkClosedWriterDecisionStops() {
+        guard(&ChainCases::c1026zkClosedWriterDecisionStops);
+    }
 };
 } // namespace
 
@@ -879,7 +1021,7 @@ void ChainCases::a776StartRecoversTerminalChainAndClearedMarker() {
     QCOMPARE(before.at(13), qint64(1)); // the clearance
     CHAIN_OK(s.restart());
     QVERIFY(s.host->open_chains().empty()); // terminal: not opened (§6 step 3)
-    QVERIFY(s.host->review().empty());      // cleared marker: nothing held (step 2)
+    QVERIFY(s.review().empty());            // cleared marker: nothing held (step 2)
     QVERIFY(s.run().empty());               // no runnable work
     s.host.reset();
     QVERIFY(counts() == before);
@@ -1128,7 +1270,7 @@ void ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart() {
     QVERIFY(held.closures.size() == 2 && std::ranges::all_of(held.closures, [](auto &c) {
                 return c.kind == ClosureKind::rolled_back && !c.decision;
             }));
-    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(!has(s.audits(), AuditKind::conflict));
     QCOMPARE(s.credit(e1), 0);
     CHAIN_OK(s.restart());
     const auto resumed = s.run();
@@ -1374,7 +1516,7 @@ void ChainCases::c1026nOwnBytesCapacityHoldAtBeginIsHeld() {
     QVERIFY(s.step().outcome == TurnOutcome::held);
     const auto r = s.rows("R");
     QVERIFY(r.closures.empty() && count(r.attempts, [&](auto &a) { return a.anchor == e1; }) == 0);
-    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(!has(s.audits(), AuditKind::conflict));
     CHAIN_OK(s.restart(defaults));
     const auto pass = s.step();
     QVERIFY(pass.outcome == TurnOutcome::committed && pass.anchor == e1);
@@ -1472,7 +1614,7 @@ void ChainCases::c1026rForeignThrowBeforeCommitIsConflict() {
     const auto r = s.rows("R");
     QVERIFY(r.units.size() == 1 && r.closures.size() == 1 &&
             r.closures.at(0).kind == ClosureKind::rolled_back && !r.closures.at(0).decision);
-    QVERIFY(has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(has(s.audits(), AuditKind::conflict));
     QVERIFY(s.run().empty());
     QCOMPARE(s.credit(e1), 0);
 }
@@ -1538,13 +1680,955 @@ void ChainCases::c1026uReleaseOwnerUnavailableInUnitHolds() {
     QVERIFY(r.units.size() == 1 && r.occurrences.empty() && !r.terminal);
     QVERIFY(r.closures.size() == 1 && r.closures.at(0).kind == ClosureKind::rolled_back &&
             !r.closures.at(0).decision);
-    QVERIFY(!has(s.host->audits(), AuditKind::conflict));
+    QVERIFY(!has(s.audits(), AuditKind::conflict));
     QVERIFY(s.run().empty());
     s.milestones.staged_unavailable_in_unit = false;
     CHAIN_OK(s.restart());
     s.run();
     QVERIFY(disposition(s.rows("R"), "O1-R") == OccurrenceDisposition::admitted);
     QCOMPARE(s.credit(s.event("R", 1)), 1000);
+}
+} // namespace
+
+// RULES-008 sub-PR b2 (advisor 1026.13): Recovery review, operator decisions and the readers.
+// These rows run in server_rules_007_recovery.
+namespace {
+// The review item for `root`'s chain, if any.
+const HeldItem *held_chain(const std::vector<HeldItem> &held, const chain::ChainKey &key) {
+    const auto found =
+        std::ranges::find_if(held, [&](const HeldItem &h) { return h.chain == key; });
+    return found == held.end() ? nullptr : &*found;
+}
+std::size_t attempts_on(const ChainRows &r, const std::string &anchor) {
+    return count(r.attempts, [&](auto &a) { return a.anchor == anchor; });
+}
+bool decision_audit(const std::vector<Audit> &audits, const Decision &d) {
+    return std::ranges::any_of(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.ref == d.decision_ref &&
+               a.principal == d.principal;
+    });
+}
+
+// [74] (1026.12 Q1026-BD): an event that could begin is nullopt, never not_admitted. An event not
+// in the history stays not_admitted, and E1 after its pass is duplicate_event (C1).
+void ChainCases::c1026vCouldBeginIsNullopt() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    QVERIFY(!s.host->begin_disposition(s.key("R"), e1).has_value());
+    QVERIFY(s.host->begin_disposition(s.key("R"), "no-such-event") ==
+            chain::BeginDisposition::not_admitted);
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // E1's pass
+    QVERIFY(s.host->begin_disposition(s.key("R"), e1) == chain::BeginDisposition::duplicate_event);
+}
+// [73] (1026.10 point 5, 1026.13 Q1026-N): a reader whose read has no known end is unavailable
+// (nullopt), never an empty list. The read-only rollback's acknowledgement is lost through the
+// writer's own seam, as in c1026q: review(), then notices(), then audits(), each on its own store.
+void ChainCases::c1026wReadersSayUnavailable() {
+    for (int reader = 0; reader < 3; ++reader) {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 5)})}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        QVERIFY(faults::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                    *s.writer, faults::WorkControlFault::lose_next_rollback_ack) ==
+                StorageError::none);
+        if (reader == 0)
+            QVERIFY(!s.host->review().has_value());
+        else if (reader == 1)
+            QVERIFY(!s.host->notices().has_value());
+        else
+            QVERIFY(!s.host->audits().has_value());
+    }
+}
+// [76] (1026.13 Q1026-VIS, 1026.11 T1026b1-2): a chain whose history stops reading is listed in
+// review() as its own history_unavailable item, mid-session and after a restart. It has a roots
+// row, so end_chain is offered. Other held work stays visible: after the restart, R2's crashed
+// first unit is listed too (C24).
+void ChainCases::c1026xUnreadableChainIsListedPerChain() {
+    for (const bool restart : {false, true}) {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto e1 = s.event("R", 1);
+        std::optional<core::ReceiptId> k2;
+        if (restart)
+            k2 = s.arrive("R2", milestones());
+        CHAIN_OK(s.corrupt("R", e1, Corruption::missing_capture));
+        if (restart) {
+            CHAIN_OK(s.crash_next_unit()); // R is skipped (V1026b1-5 b); R2's first unit crashes
+            QVERIFY(s.step().outcome == TurnOutcome::stopped);
+            CHAIN_OK(s.restart());
+        }
+        const auto held = s.review();
+        const auto *r = held_chain(held, s.key("R"));
+        QVERIFY(r && r->reason == HoldReason::history_unavailable &&
+                r->offers == std::vector{Offer::end_chain});
+        if (restart)
+            QVERIFY(std::ranges::any_of(held, [&](const HeldItem &h) {
+                return h.receipt == k2 && h.reason == HoldReason::first_unit;
+            }));
+    }
+}
+// [75] (1026.13 Q1026-HOLD, 1026.8 (3b)/(3c), §4 l.172-173): E1's unit rolled back twice is held
+// (I1026-RB). review() lists it as automatic_attempts_stopped with offers resume and end_chain
+// (R1 has a roots row). Another chain still commits. Resume releases exactly one further
+// attempt, a new attempt row; when that one rolls back the unit is held again. A second resume
+// lets the pass commit. No closure carries a decision; each decision audit keeps its ref and
+// principal ([77]).
+void ChainCases::c1026yResumeReleasesOneAttemptAfterRollbacks() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R1", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                         rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R1's first unit admits E1
+    const auto e1 = s.event("R1", 1);
+    for (int i = 0; i < 2; ++i) {
+        CHAIN_OK(s.fail_next_unit());
+        QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+    }
+    auto held = s.review();
+    const auto *item = held_chain(held, s.key("R1"));
+    QVERIFY(item && item->reason == HoldReason::automatic_attempts_stopped &&
+            item->offers == (std::vector{Offer::resume, Offer::end_chain}));
+    QVERIFY(item->cause == StopCause::writer_rollback); // [80]
+    QVERIFY(s.run().empty());
+    s.arrive("R2", configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r2", 1)})}));
+    const auto other = s.run();
+    QVERIFY(other.size() == 1 && other.at(0).outcome == TurnOutcome::committed &&
+            other.at(0).chain == s.key("R2"));
+    CHAIN_OK(s.host->resume(*item, operator_decision));
+    CHAIN_OK(s.fail_next_unit());
+    const auto once = s.run();
+    QVERIFY(once.size() == 1 && once.at(0).outcome == TurnOutcome::rolled_back &&
+            once.at(0).anchor == e1);
+    QCOMPARE(attempts_on(s.rows("R1"), e1), std::size_t{3});
+    held = s.review();
+    item = held_chain(held, s.key("R1"));
+    QVERIFY(item && item->reason == HoldReason::automatic_attempts_stopped);
+    const Decision second{"decision-2", "operator-2"};
+    CHAIN_OK(s.host->resume(*item, second));
+    const auto passed = s.run();
+    QVERIFY(passed.size() == 1 && passed.at(0).outcome == TurnOutcome::committed &&
+            passed.at(0).anchor == e1);
+    const auto r = s.rows("R1");
+    QCOMPARE(attempts_on(r, e1), std::size_t{4});
+    QVERIFY(r.closures.size() == 3 && std::ranges::all_of(r.closures, [](auto &c) {
+                return c.kind == ClosureKind::rolled_back && !c.decision;
+            }));
+    QCOMPARE(s.credit(e1), 5);
+    const auto audits = s.audits();
+    QVERIFY(decision_audit(audits, operator_decision) && decision_audit(audits, second));
+}
+// [75]: a conflict (C17) also stops automatic attempts until a restart or an operator action
+// (§4 l.172-173). review() lists it with offers resume and end_chain; one resume lets E1's pass
+// run once more, and it commits (+7000).
+void ChainCases::c1026ybConflictHoldIsListedAndReleasedOnce() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    s.actions.bad_observation = true; // once
+    QVERIFY(s.step().outcome == TurnOutcome::conflict);
+    const auto held = s.review();
+    const auto *item = held_chain(held, s.key("R"));
+    QVERIFY(item && item->reason == HoldReason::automatic_attempts_stopped &&
+            item->offers == (std::vector{Offer::resume, Offer::end_chain}));
+    QVERIFY(item->cause == StopCause::conflict); // [80]
+    CHAIN_OK(s.host->resume(*item, operator_decision));
+    const auto turns = s.run();
+    QVERIFY(!turns.empty() && turns.at(0).outcome == TurnOutcome::committed &&
+            turns.at(0).anchor == e1);
+    QCOMPARE(s.credit(e1), 7000);
+}
+// Decisions that are not offered write nothing (§6, C24): End chain on a first unit without a
+// roots row is not_offered, and its attempt stays open with no closure and no `_ends` row. A
+// clearance for an unknown marker, or for a marker already cleared, is not_offered; one
+// clearance row remains.
+void ChainCases::c1026zDecisionsNotOfferedWriteNothing() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    const std::vector keys{s.key("R")};
+    QVERIFY(s.host->end_chains(keys, operator_decision) == ChainRefusal::not_offered);
+    const auto r = s.host->rows(s.key("R"));
+    QVERIFY(r && r->attempts.size() == 1 && r->closures.empty() && r->ends.empty());
+    QVERIFY(s.host->clear_marker("no-such-marker", operator_decision) == ChainRefusal::not_offered);
+    CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
+    CHAIN_OK(s.host->clear_marker("marker-1", operator_decision));
+    QVERIFY(s.host->clear_marker("marker-1", operator_decision) == ChainRefusal::not_offered);
+    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_clearances"), qint64(1));
+}
+// Q1026-WD (1026.13; §6 step 2, C19, C25): a job committed under an uncleared restore marker is
+// withheld, also across a restart, and dispatches exactly once after the clearance, never
+// before it; a later restart does not dispatch it again. RK's first unit (its own credit)
+// queues chat job RK/hello (FakeActions names jobs event/action).
+void ChainCases::c1026zbWithheldJobSurvivesRestart() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
+    s.arrive("RK", milestones({add("r", 60000), chat("hello")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QVERIFY(s.actions.dispatched.empty());
+    CHAIN_OK(s.restart());
+    QVERIFY(s.run().empty());
+    QVERIFY(s.actions.dispatched.empty());
+    CHAIN_OK(s.host->clear_marker("marker-1", operator_decision));
+    s.run();
+    QVERIFY(s.actions.dispatched == std::vector<std::string>{"RK/hello"});
+    CHAIN_OK(s.restart());
+    s.run();
+    QCOMPARE(s.actions.dispatched.size(), std::size_t{1});
+    QCOMPARE(s.credit("RK"), 60000);
+}
+} // namespace
+
+// [78] (1026.14 Q1026-WD; specification l.144: persisted queued state, no blind replay). Jobs
+// still queued after a restart are dispatched exactly once; claimed (sending) jobs never again.
+namespace {
+// RK's first unit commits (+60000) and its dispatch fails as the row scripts; the failure reaches
+// step()'s caller (I1026-EXC) and the host stops until a restart.
+bool commit_then_fail_dispatch(Scenario &s) {
+    try {
+        (void)s.step();
+    } catch (const std::runtime_error &) {
+        return true;
+    }
+    return false;
+}
+// (b) No marker: the crash falls between the unit's COMMIT and its dispatch, so RK/hello is still
+// queued. After the restart it is dispatched once, and a later restart does not repeat it.
+void ChainCases::c1026zcQueuedJobDispatchesOnceAfterRestart() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("RK", milestones({add("r", 60000), chat("hello")}));
+    s.actions.throw_on_dispatch = true; // before the claim
+    QVERIFY(commit_then_fail_dispatch(s));
+    QVERIFY(s.actions.dispatched.empty() && s.actions.claimed.empty());
+    s.actions.throw_on_dispatch = false;
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(s.actions.dispatched == std::vector<std::string>{"RK/hello"});
+    CHAIN_OK(s.restart());
+    s.run();
+    QCOMPARE(s.actions.dispatched.size(), std::size_t{1});
+    QCOMPARE(s.credit("RK"), 60000);
+}
+// (c) RK queues RK/one then RK/two. RK/one's claim commits and its start fails, so it is sending;
+// RK/two is never reached and stays queued. After the restart only RK/two is dispatched, once;
+// RK/one stays on the delivery owner's recover() path.
+void ChainCases::c1026zdSendingJobIsNotDispatchedAgain() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("RK", milestones({add("r", 60000), chat("one"), chat("two")}));
+    s.actions.claim_then_throw = true;
+    QVERIFY(commit_then_fail_dispatch(s));
+    QVERIFY(s.actions.dispatched.empty() && s.actions.claimed == std::set<std::string>{"RK/one"});
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(s.actions.dispatched == std::vector<std::string>{"RK/two"});
+    QVERIFY((s.actions.claimed == std::set<std::string>{"RK/one", "RK/two"}));
+}
+// (d) The owner cannot answer its recovery read: nothing is dispatched, and review() lists the held
+// dispatch (dispatch_unavailable, no chain, no offers). When the owner answers again, after a
+// restart, RK/hello is dispatched once.
+void ChainCases::c1026zeUnavailableDispatchReadIsHeldAndListed() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("RK", milestones({add("r", 60000), chat("hello")}));
+    s.actions.throw_on_dispatch = true;
+    QVERIFY(commit_then_fail_dispatch(s));
+    s.actions.throw_on_dispatch = false;
+    s.actions.undispatched_unavailable = true;
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(s.actions.dispatched.empty());
+    const auto held = s.review();
+    QVERIFY(std::ranges::any_of(held, [](const HeldItem &h) {
+        return h.reason == HoldReason::dispatch_unavailable && !h.chain && h.offers.empty();
+    }));
+    s.actions.undispatched_unavailable = false;
+    CHAIN_OK(s.restart());
+    s.run();
+    QVERIFY(s.actions.dispatched == std::vector<std::string>{"RK/hello"});
+}
+// R1026b2-3 (1026.14 condition 2, [78]: nullopt holds dispatch; queued jobs go out once each, in
+// committed order). RK/hello is left queued by a failed dispatch; after the restart the owner
+// cannot answer its recovery read. RQ's first unit then commits and queues RQ/later: it is held
+// too, not dispatched ahead of RK/hello. Once the owner answers, both go out once, RK/hello first.
+void ChainCases::c1026zfUnavailableReadHoldsNewJobsInOrder() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("RK", milestones({add("r", 60000), chat("hello")}));
+    s.actions.throw_on_dispatch = true;
+    QVERIFY(commit_then_fail_dispatch(s));
+    s.actions.throw_on_dispatch = false;
+    s.actions.undispatched_unavailable = true;
+    CHAIN_OK(s.restart());
+    s.arrive("RQ", milestones({add("q", 1000), chat("later")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // RQ's first unit
+    QVERIFY(s.run().empty());
+    QVERIFY(s.actions.dispatched.empty());
+    s.actions.undispatched_unavailable = false;
+    s.run();
+    QVERIFY((s.actions.dispatched == std::vector<std::string>{"RK/hello", "RQ/later"}));
+    QCOMPARE(s.credit("RQ"), 1000);
+}
+} // namespace
+
+// Initial-review fix round 1 (review of 22f0a37f, session 26d1223e; advisor 1026.17).
+namespace {
+// R1026b2-2 ([81], 1026.11 T1026b1-2): review() lists a chain the host does not open at startup,
+// as load() reports it: one over the owned-bytes budget (capacity_hold, c1026zg), and one whose
+// configuration document is over its bound (resource_limit, c1026zgb; T1026b2-F4: two rows, so
+// each records its own red). Each is a history_unavailable item carrying load()'s answer, with
+// end_chain (it has a roots row, [76]).
+void unopened_chain_is_listed(const bool capacity) {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    if (capacity) {
+        auto tight = s.limits;
+        tight.profile.owned_bytes = 1;
+        CHAIN_OK(s.restart(tight));
+    } else {
+        CHAIN_OK(s.corrupt("R", "R", Corruption::oversized_configuration));
+        CHAIN_OK(s.restart());
+    }
+    const auto expected = capacity ? ChainRefusal::capacity_hold : ChainRefusal::resource_limit;
+    QVERIFY(s.host->load(s.key("R")) == expected);
+    const auto held = s.review();
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r && r->reason == HoldReason::history_unavailable && r->load == expected &&
+            r->offers == std::vector{Offer::end_chain});
+}
+void ChainCases::c1026zgCapacityHeldChainIsListedAsLoadReportsIt() {
+    unopened_chain_is_listed(true);
+}
+void ChainCases::c1026zgbOversizedChainIsListedAsLoadReportsIt() {
+    unopened_chain_is_listed(false);
+}
+// [79] (1026.17 Q1026-RES; T1026b2-F1): the chain-keyed half. Chains A and B each crash in E1's
+// pass, so both hold an open attempt U2 (refs are per chain, §3). Resuming A's item resumes only
+// A (+7000 on A's E1); B stays listed with resume and end_chain. A copy of B's item carrying A's
+// key is not_offered, since A is no longer held: it never resolves to B. Then B's own item
+// resumes B.
+void ChainCases::c1026zlResumeNamesTheChainKeyedItem() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("A", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto a1 = s.event("A", 1);
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    s.arrive("B", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto b1 = s.event("B", 1);
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    auto held = s.review();
+    const auto *a = held_chain(held, s.key("A"));
+    const auto *b = held_chain(held, s.key("B"));
+    QVERIFY(a && b && a->reason == HoldReason::open_attempt &&
+            b->reason == HoldReason::open_attempt && a->attempt_unit == b->attempt_unit);
+    CHAIN_OK(s.host->resume(*a, operator_decision));
+    s.run();
+    QCOMPARE(s.credit(a1), 7000);
+    QCOMPARE(s.credit(b1), 0);
+    held = s.review();
+    b = held_chain(held, s.key("B"));
+    QVERIFY(b && b->reason == HoldReason::open_attempt &&
+            b->offers == (std::vector{Offer::resume, Offer::end_chain}) &&
+            !held_chain(held, s.key("A")));
+    auto foreign = *b;
+    foreign.chain = s.key("A");
+    QVERIFY(s.host->resume(foreign, operator_decision) == ChainRefusal::not_offered);
+    CHAIN_OK(s.host->resume(*b, Decision{"decision-2", "operator"}));
+    s.run();
+    QCOMPARE(s.credit(b1), 7000);
+    QCOMPARE(s.credit(a1), 7000);
+}
+// V1026b2-1 (Codex fix round 1; §6 offers, [79], [81]): resume acts only where review() offers
+// Resume now. R's E1 pass crashes, leaving an open attempt, and after a restart review() offers
+// resume and end_chain for it. After a restart with an owned-bytes budget the core cannot meet,
+// R's history no longer opens (load() capacity_hold), so review() lists it as history_unavailable
+// with end_chain only. Resume with the item read earlier is not_offered and writes nothing: E1's
+// attempt stays open with no closure, and nothing is credited.
+void ChainCases::c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto e1 = s.event("R", 1);
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    const auto before = s.review();
+    const auto *open = held_chain(before, s.key("R"));
+    QVERIFY(open && open->reason == HoldReason::open_attempt &&
+            open->offers == (std::vector{Offer::resume, Offer::end_chain}));
+    const auto earlier = *open;
+    auto tight = s.limits;
+    tight.profile.owned_bytes = 1;
+    CHAIN_OK(s.restart(tight));
+    QVERIFY(s.host->load(s.key("R")) == ChainRefusal::capacity_hold);
+    const auto now = s.review();
+    const auto *listed = held_chain(now, s.key("R"));
+    QVERIFY(listed && listed->reason == HoldReason::history_unavailable &&
+            listed->offers == std::vector{Offer::end_chain});
+    QVERIFY(s.host->resume(earlier, operator_decision) == ChainRefusal::not_offered);
+    const auto r = s.rows("R");
+    QCOMPARE(attempts_on(r, e1), std::size_t{1});
+    QVERIFY(r.closures.empty());
+    QCOMPARE(s.credit(e1), 0);
+    QCOMPARE(s.credit("R"), 5000);
+}
+// V1026b2-4 (Codex fix round 2; [83], [80], [81]): a stopped hold is released only where review()
+// offers Resume now. Both rows start from E1's unit rolled back twice (I1026-RB), which review()
+// lists as automatic_attempts_stopped with resume; the row keeps that item. Then the chain stops
+// offering Resume, and the earlier item is not_offered with nothing changed: no release (the
+// next turns run nothing), no decision audit, and no new attempt or closure.
+namespace {
+struct StoppedHold {
+    std::string e1;
+    HeldItem item;
+};
+StoppedHold stopped_hold(Scenario &s) {
+    s.arrive("R1", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                         rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    require(s.step().outcome == TurnOutcome::committed, "R1's first unit admits E1");
+    const auto e1 = s.event("R1", 1);
+    for (int i = 0; i < 2; ++i) {
+        require(s.fail_next_unit() == ChainRefusal::none, "Arm the unit failure");
+        require(s.step().outcome == TurnOutcome::rolled_back, "E1's pass rolls back");
+    }
+    const auto held = s.review();
+    const auto *item = held_chain(held, s.key("R1"));
+    require(item && item->reason == HoldReason::automatic_attempts_stopped &&
+                item->offers == (std::vector{Offer::resume, Offer::end_chain}),
+            "E1's unit is a stopped hold offering resume");
+    return {e1, *item};
+}
+std::size_t decision_audits(Scenario &s) {
+    return count(s.audits(), [](const Audit &a) { return a.kind == AuditKind::decision; });
+}
+qint64 rows_of(Scenario &s, const char *table) {
+    return s.scalar(QString("SELECT count(*) FROM subathon_rule_chain_%1 WHERE "
+                            "installation_ref=? AND root_ref=?")
+                        .arg(table),
+                    {QByteArray("I"), QByteArray("R1")});
+}
+} // namespace
+// Its history stops reading mid-session (E1's capture no longer decodes), so review() lists R1 as
+// history_unavailable with end_chain only.
+void ChainCases::c1026znStoppedHoldWithUnreadableHistoryIsNotReleased() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto hold = stopped_hold(s);
+    CHAIN_OK(s.corrupt("R1", hold.e1, Corruption::missing_capture));
+    const auto now = s.review();
+    const auto *listed = held_chain(now, s.key("R1"));
+    QVERIFY(listed && listed->reason == HoldReason::history_unavailable &&
+            listed->offers == std::vector{Offer::end_chain});
+    const auto audits = decision_audits(s);
+    const auto attempts = rows_of(s, "attempts");
+    const auto closures = rows_of(s, "closures");
+    QVERIFY(s.host->resume(hold.item, operator_decision) == ChainRefusal::not_offered);
+    QVERIFY(s.run().empty());
+    QCOMPARE(decision_audits(s), audits);
+    QCOMPARE(rows_of(s, "attempts"), attempts);
+    QCOMPARE(rows_of(s, "closures"), closures);
+    QCOMPARE(s.credit(hold.e1), 0);
+}
+// After a restart with an owned-bytes budget R1 cannot meet, R1 does not open (load()
+// capacity_hold) and review() lists it as history_unavailable with end_chain only. A stopped hold
+// is the host's own state, so the restart has also cleared it; the earlier item names nothing held.
+void ChainCases::c1026zoStoppedHoldAfterCapacityRestartIsNotReleased() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto hold = stopped_hold(s);
+    auto tight = s.limits;
+    tight.profile.owned_bytes = 1;
+    CHAIN_OK(s.restart(tight));
+    QVERIFY(s.host->load(s.key("R1")) == ChainRefusal::capacity_hold);
+    const auto now = s.review();
+    const auto *listed = held_chain(now, s.key("R1"));
+    QVERIFY(listed && listed->reason == HoldReason::history_unavailable &&
+            listed->offers == std::vector{Offer::end_chain});
+    const auto attempts = rows_of(s, "attempts");
+    const auto closures = rows_of(s, "closures");
+    QVERIFY(s.host->resume(hold.item, operator_decision) == ChainRefusal::not_offered);
+    QVERIFY(s.run().empty());
+    QCOMPARE(decision_audits(s), std::size_t{0});
+    QCOMPARE(rows_of(s, "attempts"), attempts);
+    QCOMPARE(rows_of(s, "closures"), closures);
+    QCOMPARE(s.credit(hold.e1), 0);
+}
+// V1026b2-6 (Codex fix round 3; 1026.19, 1026.21): End chain reads while deciding, before it
+// writes: the chain's rows and, for terminality (§6 step 3), the group owner's staged groups. R1 is
+// held on a Review group (as C31). When that read fails with a SQL error (a SqliteWorkFailure), the
+// decision answers unavailable, not conflict, and writes nothing: no `_ends` row, no closure, no
+// decision audit. The host keeps running, and the same decision then commits once.
+void ChainCases::c1026zpEndChainsReadFailureIsUnavailable() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R1", milestones());
+    stage(s, "R1", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R1", GroupState::review);
+    const std::vector keys{s.key("R1")};
+    s.milestones.fail_staged_sql = true; // the next staged() read, inside end_chains
+    QVERIFY(s.host->end_chains(keys, operator_decision) == ChainRefusal::unavailable);
+    const auto r = s.rows("R1");
+    QVERIFY(r.ends.empty() && r.closures.empty() && !r.terminal);
+    QCOMPARE(decision_audits(s), std::size_t{0});
+    QVERIFY(s.step().outcome == TurnOutcome::idle);
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto ended = s.rows("R1");
+    QVERIFY(ended.terminal && ended.ends.size() == 1 &&
+            ended.ends.at(0).decision == operator_decision.decision_ref);
+    QCOMPARE(s.credit("R1"), 5000);
+}
+// V1026b2-7 (Codex fix round 4; 1026.22, 1026.23, [76]): a typed unavailable answer from a port
+// stays a per-item hold, never a missing chain. R's pass is done and its group O1-R is staged and
+// awaiting release; R has no open attempt, no stopped hold and no marker. When the group owner
+// cannot answer staged() (a typed nullopt), R is neither terminal nor runnable, so review() still
+// lists it, under its own reason groups_unavailable with end_chain only ([84], 1026.24); R2's
+// crashed first unit stays listed too (C24). Ending R then records that reason in its decision
+// audit.
+void ChainCases::c1026zqTypedGroupUnavailableChainIsListed() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto k2 = s.arrive("R2", milestones());
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    s.milestones.staged_unavailable = true;
+    const auto held = s.review();
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r != nullptr);
+    QVERIFY(r->reason == HoldReason::groups_unavailable &&
+            r->offers == std::vector{Offer::end_chain}); // [84]
+    QVERIFY(std::ranges::any_of(held, [&](const HeldItem &h) {
+        return h.receipt == k2 && h.reason == HoldReason::first_unit;
+    }));
+    // [84] (1026.24): ending R through its listed item records the reason in the decision audit.
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    QVERIFY(std::ranges::any_of(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref &&
+               a.reason == HoldReason::groups_unavailable;
+    }));
+}
+// V1026b2-8 (Codex fix round 4; §6 End chain, [40], 1026.23): a batch that names one chain twice is
+// not offered as a whole: after the first R the chain is terminal, so the second R is not endable.
+// The answer is not_offered and nothing is written: no `_ends` row, no closure, no decision audit.
+// The same chain named once is then ended, and its decision audit's reason is nullopt, since
+// review() listed no item for R ([84], 1026.25).
+void ChainCases::c1026zrRepeatedEndKeyIsNotOffered() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::review);
+    const std::vector twice{s.key("R"), s.key("R")};
+    QVERIFY(s.host->end_chains(twice, operator_decision) == ChainRefusal::not_offered);
+    const auto r = s.rows("R");
+    QVERIFY(r.ends.empty() && r.closures.empty() && !r.terminal);
+    QCOMPARE(decision_audits(s), std::size_t{0});
+    // T1026b2-F28: a chain held on a Review group is not a review() item ([84], 1026.25).
+    QCOMPARE(count(s.review(), [&](const HeldItem &h) { return h.chain == s.key("R"); }),
+             std::size_t{0});
+    const std::vector once{s.key("R")};
+    CHAIN_OK(s.host->end_chains(once, operator_decision));
+    QVERIFY(s.rows("R").terminal && s.rows("R").ends.size() == 1);
+    // [84] (1026.25): review() listed no item for R (it waits on a Review group), so the decision
+    // audit's reason is nullopt.
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QVERIFY(ended->reason == std::optional<HoldReason>{});
+}
+// T1026b2-F20 ([84], 1026.24: listed only while staged() is the cause): R's pass is done and its
+// group O1-R is staged and awaiting release; no attempt, stop or marker. While the group owner
+// answers, R is an ordinary non-terminal chain waiting for its group, not a held item, so
+// review() leaves it out. While the owner cannot answer, R is listed exactly once, as
+// groups_unavailable. When the owner answers again, R is left out again.
+void ChainCases::c1026zsGroupHoldIsListedOnlyWhileTheOwnerCannotAnswer() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto listed = [&] {
+        return count(s.review(), [&](const HeldItem &h) { return h.chain == s.key("R"); });
+    };
+    QCOMPARE(listed(), std::size_t{0}); // the owner answers: R just waits for O1-R
+    s.milestones.staged_unavailable = true;
+    QCOMPARE(listed(), std::size_t{1});
+    const auto held = s.review();
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r && r->reason == HoldReason::groups_unavailable);
+    s.milestones.staged_unavailable = false;
+    QCOMPARE(listed(), std::size_t{0});
+}
+// V1026b2-11 (Codex fix round 5), revised baseline under ADR-0012 by advisor 1026.28 (§6 restart
+// order, [84], 1026.24): groups are released before pending event passes, so while staged()
+// answers nullopt the group owner blocks R's next work, though R's pending event already makes it
+// non-terminal. R's first unit committed and staged O1-R, and E1 (its child) has no pass yet; R
+// has no open attempt, stop or marker. The next turn runs nothing, review() lists R as
+// groups_unavailable with end_chain only (the cause of the hold), and ending R records that
+// reason in its decision audit.
+void ChainCases::c1026ztPendingEventChainHeldByGroupOwnerIsListed() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit admits E1
+    s.milestones.staged_unavailable = true;
+    QVERIFY(s.step().outcome == TurnOutcome::idle); // E1's pass waits on the group owner
+    const auto held = s.review();
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r != nullptr);
+    QVERIFY(r->reason == HoldReason::groups_unavailable &&
+            r->offers == std::vector{Offer::end_chain});
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::groups_unavailable});
+}
+// V1026b2-14 (round 6, the owner's; §4 held chains, C18, [84], 1026.25, 1026.28, 1026.29): a
+// capacity hold is the scheduler's own reason, checked before the group owner, and it is not a
+// review() item (capacity holds retry automatically, as for first units). As c1026n, R runs under
+// the tightest owned-bytes budget at which it opens: E1's pass cannot begin, so the turn is held
+// for capacity. Then the group owner stops answering staged(). review() lists no item for R (in
+// particular no groups_unavailable), and ending R records the audit reason nullopt.
+void ChainCases::c1026zuCapacityHeldChainIsNotAGroupHold() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto defaults = s.limits; // restart(l) overwrites s.limits
+    std::size_t refused = 1, opens = defaults.profile.owned_bytes;
+    while (opens - refused > 1) {
+        const auto mid = refused + (opens - refused) / 2;
+        auto probe = defaults;
+        probe.profile.owned_bytes = mid;
+        CHAIN_OK(s.restart(probe));
+        (s.host->load(s.key("R")) == ChainRefusal::none ? opens : refused) = mid;
+    }
+    auto tight = defaults;
+    tight.profile.owned_bytes = opens;
+    CHAIN_OK(s.restart(tight));
+    const auto held = s.step();
+    QVERIFY(held.outcome == TurnOutcome::held && held.chain == s.key("R")); // the capacity hold
+    s.milestones.staged_unavailable = true;
+    QCOMPARE(count(s.review(), [&](const HeldItem &h) { return h.chain == s.key("R"); }),
+             std::size_t{0});
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{});
+}
+// V1026b2-15 (round 7, the owner's; §4 held chains, §6 step 2, [84], 1026.30, 1026.31): the hold
+// precedence is stop, then marker, then capacity, then group, so a marker-held chain is
+// classified without reading the group owner. R's first unit committed, staged O1-R and admitted
+// E1; then the restore owner records a marker, so E1 waits for the clearance. The next staged()
+// read would fail with a SQL error. review() still answers and lists R as restore_marker with E1
+// pending, ending R commits and records that reason in its decision audit, and staged() was not
+// read (the one-shot failure is still armed).
+void ChainCases::c1026zvMarkerHoldPrecedesGroupOwnerRead() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones({add("r", 5000), spawn("to-a", "a")}));
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit admits E1
+    CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
+    s.milestones.fail_staged_sql = true; // the next staged() read fails with a SQL error
+    const auto listing = s.host->review();
+    QVERIFY(listing.has_value());
+    const auto *r = held_chain(*listing, s.key("R"));
+    QVERIFY(r != nullptr);
+    QVERIFY(r->reason == HoldReason::restore_marker);
+    QVERIFY(r->pending_events == std::vector{s.event("R", 1)});
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::restore_marker});
+    QVERIFY(s.milestones.fail_staged_sql); // staged() was not read
+}
+// V1026b2-17 (round 8, the owner's; §4 held chains, §6 step 3, [80], [84], 1026.30, 1026.33): the
+// stop is classified before any port read, also on a chain whose events all passed. R's first
+// unit committed and staged O1-R; O1-R is released, and its release unit rolls back twice
+// (I1026-RB), so R's automatic attempts stop with the cause writer_rollback. Every event of R has
+// its pass and no attempt is open, so only the group owner could still decide terminality, and
+// the next staged() read would fail with a SQL error. review() still answers and lists R as
+// automatic_attempts_stopped, ending R commits and records that reason in its decision audit,
+// and staged() was not read (the one-shot failure is still armed).
+namespace {
+// R stopped on its group release, with every event passed (c1026zw, c1026zx).
+void stop_on_release(Scenario &s) {
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    require(s.step().outcome == TurnOutcome::committed, "R's first unit stages O1-R");
+    s.group("O1-R", GroupState::released);
+    for (int i = 0; i < 2; ++i) {
+        require(s.fail_next_unit() == ChainRefusal::none, "Arm the unit failure");
+        const auto turn = s.step();
+        require(turn.outcome == TurnOutcome::rolled_back &&
+                    turn.purpose == UnitPurpose::released_occurrences,
+                "O1-R's release unit rolls back");
+    }
+}
+} // namespace
+void ChainCases::c1026zwStopHoldPrecedesGroupOwnerTerminalityRead() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    stop_on_release(s);
+    s.milestones.fail_staged_sql = true; // the next staged() read fails with a SQL error
+    const auto listing = s.host->review();
+    QVERIFY(listing.has_value());
+    const auto *r = held_chain(*listing, s.key("R"));
+    QVERIFY(r != nullptr);
+    QVERIFY(r->reason == HoldReason::automatic_attempts_stopped);
+    QVERIFY(r->cause == StopCause::writer_rollback);
+    QVERIFY(r->pending_events.empty());
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::automatic_attempts_stopped});
+    QVERIFY(s.milestones.fail_staged_sql); // staged() was not read
+}
+// V1026b2-17, Resume (round 8 precedence audit; [80], [83], 1026.33): Resume classifies the item
+// as review() lists it now, so the same stop is released without reading the group owner. As
+// c1026zw, R is stopped on its group release with every event passed; its item is taken from
+// review() before the failure is armed. Resuming it commits, the decision audit keeps the cause
+// writer_rollback, and staged() was not read. With the owner answering again, exactly one further
+// automatic attempt runs: O1-R's release commits and writes O1-R's occurrence row. The release
+// admits O1-R's event, so R is terminal only after the remaining turns run its pass.
+void ChainCases::c1026zxStoppedChainResumesWithoutGroupOwnerRead() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    stop_on_release(s);
+    const auto held = s.review();
+    const auto *item = held_chain(held, s.key("R"));
+    QVERIFY(item && item->reason == HoldReason::automatic_attempts_stopped);
+    s.milestones.fail_staged_sql = true; // the next staged() read fails with a SQL error
+    CHAIN_OK(s.host->resume(*item, operator_decision));
+    const auto audits = s.audits();
+    QVERIFY(std::ranges::any_of(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref && a.cause == StopCause::writer_rollback;
+    }));
+    QVERIFY(s.milestones.fail_staged_sql); // staged() was not read
+    s.milestones.fail_staged_sql = false;
+    const auto release = s.step();
+    QVERIFY(release.outcome == TurnOutcome::committed &&
+            release.purpose == UnitPurpose::released_occurrences);
+    const auto released = s.rows("R");
+    QVERIFY(released.occurrences.size() == 1 &&
+            released.occurrences.at(0).occurrence.occurrence == "O1-R");
+    s.run();
+    QVERIFY(s.rows("R").terminal);
+}
+// Green guard (advisor 1026.34; T1026b2-r8-1, T1026b2-r7-2): the stop precedes the restore marker
+// (1026.30, 1026.31; item_of's precedence, rule_chain_host.cpp l.1854-1855). As c1026y, E1's pass
+// rolls back twice (I1026-RB), so R's automatic attempts stop with the cause writer_rollback and
+// E1 stays pending; then the restore owner records a marker, an uncleared marker with pending
+// events. review() lists R once, as automatic_attempts_stopped with cause writer_rollback and
+// pending {E1}, and ending R records that reason in its decision audit.
+void ChainCases::c1026zyStopPrecedesRestoreMarker() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-one", "one")}),
+                                        rule("T", Kind::named_event, "one", {add("t", 5)})}));
+    QVERIFY(s.step().outcome == TurnOutcome::committed); // R's first unit admits E1
+    for (int i = 0; i < 2; ++i) {
+        CHAIN_OK(s.fail_next_unit());
+        QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+    }
+    CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
+    const auto held = s.review();
+    QCOMPARE(count(held, [&](const HeldItem &h) { return h.chain == s.key("R"); }), std::size_t{1});
+    const auto *r = held_chain(held, s.key("R"));
+    QVERIFY(r && r->reason == HoldReason::automatic_attempts_stopped);
+    QVERIFY(r->cause == StopCause::writer_rollback);
+    QVERIFY(r->pending_events == std::vector{s.event("R", 1)});
+    const std::vector keys{s.key("R")};
+    CHAIN_OK(s.host->end_chains(keys, operator_decision));
+    const auto audits = s.audits();
+    const auto ended = std::ranges::find_if(audits, [&](const Audit &a) {
+        return a.kind == AuditKind::decision && a.chain == s.key("R") &&
+               a.ref == operator_decision.decision_ref;
+    });
+    QVERIFY(ended != audits.end());
+    QCOMPARE(ended->reason, std::optional<HoldReason>{HoldReason::automatic_attempts_stopped});
+}
+// [79] (1026.17 Q1026-RES): two first units R and S each crash with their first attempt open,
+// both named U1 (attempt refs are per chain, §3). Resuming R's item resumes only R; S stays listed
+// with resume only (C24). An item naming R's receipt once R is resumed is not_offered, never S.
+// Then S's own item resumes S.
+void ChainCases::c1026zhResumeNamesTheHeldItem() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    const auto kr = s.arrive("R", milestones());
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    const auto ks = s.arrive("S", milestones());
+    CHAIN_OK(s.crash_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    const auto first_unit = [](const std::vector<HeldItem> &held,
+                               core::ReceiptId k) -> std::optional<HeldItem> {
+        for (const auto &h : held)
+            if (h.receipt == k && h.reason == HoldReason::first_unit)
+                return h;
+        return std::nullopt;
+    };
+    auto held = s.review();
+    const auto r = first_unit(held, kr);
+    auto si = first_unit(held, ks);
+    QVERIFY(r && si && r->attempt_unit == si->attempt_unit);
+    CHAIN_OK(s.host->resume(*r, operator_decision));
+    s.run();
+    QCOMPARE(s.credit("R"), 5000);
+    QCOMPARE(s.credit("S"), 0);
+    held = s.review();
+    si = first_unit(held, ks);
+    QVERIFY(si && si->offers == std::vector{Offer::resume} && !first_unit(held, kr));
+    auto foreign = *si;
+    foreign.receipt = kr;
+    QVERIFY(s.host->resume(foreign, operator_decision) == ChainRefusal::not_offered);
+    CHAIN_OK(s.host->resume(*si, Decision{"decision-2", "operator"}));
+    s.run();
+    QCOMPARE(s.credit("S"), 5000);
+    QCOMPARE(s.credit("R"), 5000);
+}
+// [80] (1026.17 Q1026-REL): an unavailable hold, the group owner unable to answer inside the
+// release unit (T1026b1-14), is listed with its cause. A resume releases one attempt, which is
+// held again while the owner still cannot answer; once it can, a second resume lets the release
+// run (O1-R admitted, +1000). Each release's audit keeps its cause, ref and principal.
+void ChainCases::c1026ziUnavailableHoldIsReleasedWithItsCause() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", milestones());
+    stage(s, "R", {"M1"});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    s.group("O1-R", GroupState::released);
+    s.milestones.staged_unavailable_in_unit = true;
+    QVERIFY(s.step().outcome == TurnOutcome::held);
+    auto held = s.review();
+    auto item = held_chain(held, s.key("R"));
+    QVERIFY(item && item->reason == HoldReason::automatic_attempts_stopped &&
+            item->cause == StopCause::groups_unavailable);
+    CHAIN_OK(s.host->resume(*item, operator_decision));
+    const auto again = s.run();
+    QVERIFY(again.size() == 1 && again.at(0).outcome == TurnOutcome::held &&
+            again.at(0).purpose == UnitPurpose::released_occurrences);
+    held = s.review();
+    item = held_chain(held, s.key("R"));
+    QVERIFY(item && item->cause == StopCause::groups_unavailable);
+    s.milestones.staged_unavailable_in_unit = false;
+    const Decision second{"decision-2", "operator-2"};
+    CHAIN_OK(s.host->resume(*item, second));
+    s.run();
+    QVERIFY(disposition(s.rows("R"), "O1-R") == OccurrenceDisposition::admitted);
+    QCOMPARE(s.credit(s.event("R", 1)), 1000);
+    const auto audits = s.audits();
+    for (const auto *d : {&operator_decision, &second})
+        QVERIFY(std::ranges::any_of(audits, [&](const Audit &a) {
+            return a.kind == AuditKind::decision && a.ref == d->decision_ref &&
+                   a.principal == d->principal && a.cause == StopCause::groups_unavailable;
+        }));
+}
+// [82] (1026.17 Q1026-NS; writer-transactions-v1: BEGIN is busy -> not_started, Healthy, no
+// replay): a clearance whose BEGIN is busy, because another connection holds the write lock,
+// writes nothing and answers unavailable without stopping the host. Tried again after the lock
+// is released, it commits once.
+void ChainCases::c1026zjBusyDecisionIsRetriedWithoutStopping() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
+    {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", "rules007_busy");
+        db.setDatabaseName(s.path());
+        require(db.open(), "Open a second connection on the store");
+        QSqlQuery lock(db);
+        require(lock.exec("BEGIN IMMEDIATE"), "Hold the write lock");
+        QVERIFY(s.host->clear_marker("marker-1", operator_decision) == ChainRefusal::unavailable);
+        require(lock.exec("ROLLBACK"), "Release the write lock");
+    }
+    QSqlDatabase::removeDatabase("rules007_busy");
+    QVERIFY(s.step().outcome == TurnOutcome::idle);
+    CHAIN_OK(s.host->clear_marker("marker-1", operator_decision));
+    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_clearances"), qint64(1));
+}
+// [82] (writer-transactions-v1: an item queued behind fail-closed work -> not_started,
+// writer_unavailable, Terminal). A guard row, green before the fix (T1026b2-F2): after an unknown
+// outcome closes the writer, a clearance never starts and answers unavailable, not conflict.
+// Turns stop because the writer is terminal (step()'s own read fails), so the row does not
+// observe the host's latch; after a restart the clearance commits once.
+void ChainCases::c1026zkClosedWriterDecisionStops() {
+    Scenario s;
+    CHAIN_OK(s.vn());
+    CHAIN_OK(FakeRestoreOwner::write_marker(*s.host, "marker-1"));
+    QVERIFY(faults::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                *s.writer, faults::WorkControlFault::lose_next_commit_ack) == StorageError::none);
+    const auto unknown = qt_test_support::run_work(
+        *s.writer,
+        [](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            (void)session.execute({"SELECT 1", {}});
+            session.commit();
+            return QVariant(1);
+        },
+        10000);
+    QVERIFY(unknown.transaction == TransactionOutcome::outcome_unknown);
+    QVERIFY(s.host->clear_marker("marker-1", operator_decision) == ChainRefusal::unavailable);
+    QVERIFY(s.step().outcome == TurnOutcome::stopped);
+    CHAIN_OK(s.restart());
+    CHAIN_OK(s.host->clear_marker("marker-1", operator_decision));
+    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_clearances"), qint64(1));
 }
 } // namespace
 

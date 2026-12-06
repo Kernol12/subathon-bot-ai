@@ -1,0 +1,802 @@
+{
+  "version": 1,
+  "task_id": "RULES-008",
+  "issue": {
+    "repository": "Kernol12/subathon-bot-ai",
+    "number": 1026
+  },
+  "kind": "implementation",
+  "brief": "docs/tasks/RULES-008.md",
+  "evidence": [
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1110",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1027",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1112",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1121",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1110#issuecomment-7342553730",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1110#issuecomment-7342554059",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1110#issuecomment-7342609367",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1110#issuecomment-7342730620",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349499926",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349501530",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349503195",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349505036",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349506697",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349508595",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349510492",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349512197",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349514003",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349515622",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349517279",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349518909",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349520552",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349522374",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349523972",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349525609",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349527263",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349528749",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349530499",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349532104",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349533776",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381525657",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381526216",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381526710",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381527174",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381527674",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381528261",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381528764",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381529180",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381529635",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381530116",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381530547",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381531008",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381531510",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381531923",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381532444",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381533028",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381533439",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381533844",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381534250",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381534664",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381535261",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381535731",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381536192",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381536588",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381537099",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381537542",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381538038",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381538611",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381539143",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381539679",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381540150",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7383861566",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7383862022",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7342734789",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7349498236",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7381525191",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7383861152",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7350854531",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7351069976",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7351102643",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7351758103",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7351889528",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7352453501",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7353524183",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7353775651",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7353934288",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7354026771",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7354553330",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7354670428",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7354731811",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7355180997",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7355626649",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7355702616",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7355998603",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7358136102",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7358649996",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7358700750",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7361490125",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7374930995",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7374983493",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7380306389",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7381060857",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7381731420",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7383979178",
+    "https://github.com/Kernol12/subathon-bot-ai/issues/1026#issuecomment-7384499106",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7384499511",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7384499936",
+    "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7384500440"
+  ],
+  "limitations": [
+    "Scope: RULES-008 (#1026) part b, the rule-chain host's durable chain state, recovery, review and End/Resume decisions, in two sub-PRs: b1 (PR #1119, merged as 5c5fc76f) and b2 (draft PR #1150, head M 6a369f39, the sync merge of b2 e603bb97 and main 9a49002e). b1 wrote no proof record (its body says one record, at b2). Production dispatch of queued jobs waits for #1121 (RULES-008c); the milestones executable belongs to RULES-009 (#1027). Synthetic disposable stores only.",
+    "Tests stage bound at M under advisor 1026.39 (issue 1026 comment 7383979178; precedents 1139.3, STORAGE-021, STORAGE-043, API-040): PR #1110's packet cd7b537c cannot be bound, because all three of its files (tests/qt/rules_007/chain_tests.cpp, docs/contracts/rule-chain-state-v1.md and its corrections file) differ at M and tools/check_publication.py l.429-432 requires byte identity. The tests packet binds the eight test paths changed in b1 and b2; the contract files and docs/tasks/RULES-008.md are bound in the implementation packet only. Its initial review is b1's first Claude test review (f80e609c, session 15e6a6de, approved, T1026FIX-1 and T1026FIX-2), then every b1 and b2 Codex verification at its real revision, the round-9 pair Codex 01a23c43 and Claude closing 634b3c48 at e603bb97 (which reviewed the c1026zy guard and the weakening diff against 0d8a2857: tests +37/-0), and the M pair Codex 01a23c94 and Claude closing 815e4016 at M, which also completes the implementation stage. git diff e603bb97..6a369f39 -- tests/qt/rules_007 is empty (1026.39). b1's closing dd9e9695 at 816545f1 is recorded in the implementation stage only.",
+    "History only, not bound (1026.39): the #1110 tests-stage chain at cd7b537c (merged as ccf5513b): Claude initial 1d196f8d-f543-452f-ad3e-bc432b6237ef approved (R1026T-1..4, none blocking; PR #1110 comment 7342553730), Codex 01a2364e-1506-7903-9fe6-b16f84dfb621 approved (V1110-1, V1110-2; comment 7342609367) and Claude closing e47d3918-7f01-496b-96e4-be304ac3a438 approved (C1026T-1..3; comment 7342730620). Its intended red at cd7b537c (record comment 7342554059, red-record-cd7b537c.md SHA-256 a23503e0b138a407f00dbced34f4fc845dffdccc8269317ae37eaa8a7a26a94b; run-cd7b537c.log fc85b979c3de38700567f64823e3f4de5ff52d4e74244223ac84c08df97cceee): server_rules_007_chain 2 passed, 27 failed, 0 skipped, no abort, each row at its own assertion; server_rules_007_upgrade 40/0. Stage line: issue 1026 comment 7342734789.",
+    "The closing review 815e4016 (C1026b2S-3 plan) proposed binding the tests stage at cd7b537c without a byte check; that proposal is superseded by 1026.39, after the proof author found all three #1110 paths changed at M.",
+    "Claude reviews that the grammar cannot place (one initial per stage; a Claude verification needs owner_authorization), cited at their real revisions with verdict, finding IDs and PR comment. Sessions are as each receipt states them; 'not stated' means the receipt names none (the relay comment may name one). b1 test reviews (PR #1119): b56a5635 not stated (relay names ac20a37e), approved with condition, T1026B1-1..5, comment 7349503195; c9027591 session 939a5170, changes requested, T1026AUTH-1..4 (1 and 2 blocking), 7349506697; b12bacd7 session c6a2b32b, approved, T1026AUTH2-1..3, 7349508595; 3b256f85 (rows c1026d-g) not stated (relay names 65dba2eb), approved, T1026b1-1..4, 7349514003; faf5f272 not stated (relay names c93ec30e), changes requested, T1026b1-5..11 (5, 6, 7 blocking), 7349518909; 6c7932d3 not stated (relay names 2b4bae11), approved, T1026b1-12, T1026b1-13, 7349520552; f8767c80 session 4e16b864, approved, T1026b1-14..17, 7349528749. b1 implementation re-check 74973518 (session c2cd342b, with the test review of 74973518): (A) approved, (B) changes requested, R1026b1-11..14 (R1026b1-12 blocking), 7349525609. b2 (PR #1150): initial 22f0a37f not stated (file id 26d1223e), changes requested, R1026b2-1..8 (1, 2, 3 blocking), 7381527674; initial re-check 118b0a65 not stated (file id 8b42a86a), approved, R1026b2-R1..R5, 7381529180; test reviews 6961ceb5 session 289012ae, changes requested, T1026b2-1..6 (1 blocking), 7381525657; a425f49d not stated, approved, T1026b2-W1..W3, 7381526216; cc0225a6 session 64849bb9 (revised baseline c25, 1026.15), approved, T1026b2-C1, 7381526710; 4d7d259a session e8b0e56c (revised baseline c25, 1026.16), approved, T1026b2-C2, 7381527174; 4f15972e not stated, changes requested, T1026b2-F1..F8 (F1 blocking), 7381528261; b584d0f6 not stated, approved, F9, F10, 7381528764; 8f9312e5 not stated, approved, F11..F13, 7381530116; f5d274fe session c5482b60, approved, F14..F16, 7381531008; 55c948c4 session 647bfcae, approved, F17, F18, 7381531923; caf1206f not stated, approved, F19..F21, 7381533028; 75e28483 session 1df4bfe9, approved, F24..F27, 7381533439; 1da080ff session 8b553171, approved, F28, 7381533844; F28 guard 6207df8f reviewed in Codex 01a23824's test-review section, approved, 7381534250; 631206eb not stated, approved, F29, F30, 7381534664; 5ad1e70a session 8ef686ab (revised baseline c1026zt, 1026.28), approved, F31..F33, 7381535261; 131e4744 session 7b56f750, approved, F34, 7381536192; b9f2b88e session 8affa803, approved, T1026b2-r7-1, r7-2, 7381537099; 0d8a2857 session b0b4768a, approved, T1026b2-r8-1..3, 7381538038; round-9 initial c7251690-7940-4991-ab77-6275dffc882d at e603bb97, approved, R1026b2r9-1, R1026b2r9-2, with the c1026zy test review (point 4), 7381539143.",
+    "Revised baselines (ADR-0012), each test-only with its own test review: c25 at cc0225a6 (1026.15) and 4d7d259a (1026.16), fresh red at 5c5fc76f (stub stop at :378), green 20/0 (receipts test-review-cc0225a6-64849bb9.md 0719a3ace30766ad5c2910979fd5c2b1bcd2d9344d4a183084b25694771f7326, comment 7381526710; test-review-4d7d259a-e8b0e56c.md cdff3245a545c2e85b73c88bcc1f142a4fb76c2484e7aa77d43668ad668e41d4, comment 7381527174); c1026zt at 5ad1e70a (1026.28: listed as groups_unavailable, the staged()-never-called assertion dropped), red 35/1 at chain_tests.cpp(2291) with production from 82c90e04 (test-review-5ad1e70a-8ef686ab.md 25e3d649d13d1756d6e7ecb08aba460ef8f7661d42df1a464f2ac521121b4cd0, comment 7381535261). The other b2 test-only reds are recorded in their test-review receipts and in PR #1150's red table; round 8 in red-r8-recovery-4dd7a09b.log (6812ee722abccb4bfcb3af17f25ae9c46084d1316460c29fe5263ccf69315f55) and red-r8-recovery-fe23ab33.log (a54d0ed7fae889a531dbe5500b6633c93541215ac74e38290078fab164badf5a). b1's reds are its relayed records on PR #1119 (comments 7349501530, 7349505036, 7349510492, 7349515622, 7349522374, 7349523972, 7349530499). The 6c7932d3 record (intended_red_6c7932d3, comment 7349522374) is qualified (V1026P-2): the full chain executable ran 25 passed, 10 failed, but c1026m failed at :1314 (first step()), 'a setup failure, not its red', and c7, c36 and c36b 'were red at 6c7932d3 through the fake's precondition (faf5f272's require threw, so each unit closed as a conflict before reaching the row's own assertion)'. Their intended failures were established separately: c1026m by the reviewer's fixture-only scratch (c1026m-fixture-scratch.diff), run alone, failing on its own assertion s.run().empty() at chain_tests.cpp:1316; c7, c36 and c36b by the re-check c2cd342b's probe 2 (the host's stage() moved back before write_operation and the _units row, as at af0eba61), where they 'fail on their release and occurrence assertions' (32/3) (R1026b1-14; comment 7349525609).",
+    "c25 bite (1026.15 (5), 1026.16 (3), accepted in 1026.38): guard order: the core refuses a second pass of E1 with duplicate_event at core/src/rule_chain.cpp:711-713 (l.711 computes source_done, l.712 checks event_pass && source_done, l.713 returns duplicate_event), before any host write; then the unique index subathon_rule_chain_units_pass is the storage backstop. This corrects C1026b2S-2, which said 711-712, as did advisor 1026.38 (V1026P-1). The uncommitted scratch bite-c25-e603bb97.patch (SHA-256 4513af7ba0cd994dd6dc32ed30df1f9c4e7f13d898032b01c61a3abd738e6de9, server/src/rule_chain_host.cpp only, index blob 8722de25 equals the blob at M) needs two hunks: next_work() re-selects a passed E1, and the attempt insert moves ahead of begin. Red bite-c25-red-e603bb97.log 7844be35b66f800dcb6a1cd10a895b384a86894b79dca4fb63b8187790dcdd70; control bite-c25-control-e603bb97.log defb268dfacb2fbddb970a62658a7c57b634a0fadbef691a479af25f2929e777; record bite-c25-e603bb97.md 22060751b33ca1b1eef76b30816a4924f5d54acd6621173e4828dd61a165cace. C1026b2S-1 correction (the hashed record is not edited): the red failed at chain_tests.cpp:418 (e1_attempts.size(), actual 2, expected 1) and reached only the assertions before it: pre-clearance root credit (l.383), event/unit shape (l.384-385), passes_of_e1()==0 and dispatched.empty() (l.394-396), the restore-marker hold (l.397-401), RK pass order (l.407-408) and passes_of_e1()==1 (l.409). The closure count (l.419-423), post-clearance child credits (l.424-425), dispatched.size()==1 (l.426) and the final root credit (l.427) ran only in the green control. The footprint (one extra open attempt on E1 with no closure; R held begin_unavailable; the <2 bound stops a third selection) is inferred from reading the code, not observed.",
+    "c1026zy (854b55c2, advisor 1026.34) is a green guard, not an intended red: expected values come from the stated stop-before-marker rule. It is green at 854b55c2 and e603bb97 (recovery 41/0) and is the only row that kills mutant M4 (marker classified before the stop): guard-c1026zy-m4-854b55c2.log (1d87dab9efdbf56feed3000982b8a2c65bac1f8f24cdab8aae59bdef53055110) records M4 40/1 with only c1026zy failing, M4 with write_marker removed 41/0, unmutated 41/0; mutant-r9-M4-marker-before-stop-e603bb97.log (d920ef69fb6b8d311129a299c11eec906b4ca49726f1cde5dbf6d7cb558ea560) records M4 40/1 at e603bb97. Test review: initial c7251690 point 4, closing 634b3c48 point 4.",
+    "C1026b2r9-3 (known limit): no seam can fail the marker read, so mutants M5 (eager marker read) and M6 (marker read after the stop but before terminality, cannot-open and open attempt) survive at e603bb97 (recovery 41/0). V1026b2-18's failure branch is checked by reading only: the marker SQL runs only in MarkerRead::operator() (rule_chain_host.cpp l.1389), and its one classifying call is item_of() l.1921 (1026.34, 1026.37).",
+    "O9-1 is a reviewed reading (advisor 1026.37, option b; o9-1-reading-1026.37.md SHA-256 48ed7bc39141ef5cd6d419a6deacd251c302723289609e5ace8d9be8cb3c3d95): item_of's terminality gate calls terminal(), which reads the group owner (l.321) before the cannot-open check (l.1872); correct under section 6 step 3, [81] and [84], no code change. Agreed by Codex 01a23c43 and closing 634b3c48.",
+    "Known nits: C1026b2r9-1 (= V1026b2-21, R1026b2r9-2): the comment above terminal() at rule_chain_host.cpp l.303-304 says the group owner is read only for a chain that is not stopped; that holds on the classifying paths only (rows() and start() call terminal() directly); comment only, to be fixed in part c, the next sub-PR that edits rule_chain_host.cpp. C1026b2r9-2: c1026zy's comment (chain_tests.cpp:2474) cites rule_chain_host.cpp l.1854-1855 for item_of's precedence; at e603bb97 the text is at l.1849-1851 (excused by 1026.34 and 1026.37).",
+    "Milestones 6/15: server_rules_007_milestones keeps intentional-red; its 15 failures (not_implemented and capture-limit rows) are RULES-009 (#1027) intended red, as tests/qt/rules_007/CMakeLists.txt and #1110's boundary table name it (C1026b2S-4; closing 634b3c48 calls it part c).",
+    "Decision audits stay memory-only (I1026-AUD) until #1112. Other known limits as recorded in PR #1150's body: review-only paths with no seam (V1026b2-3, -5, -9, -12; 1026.19, 1026.21, 1026.27), T1026b2-F3 (no row has the begin_unavailable cause), no production dispatcher until #1121 (1026.14), and the part c premise T1026b2-r8-3.",
+    "Sync record: M 6a369f39 merges e603bb97 and main 9a49002e (merge base 5c5fc76f) with one conflict, the root CMakeLists.txt help text, resolved by keeping both sides verbatim; the other 11 b2 paths are byte-identical at e603bb97 and M and the 83 other changed paths equal main. sync-6a369f39195f418dc54f317ee38bd3736eb09235.md SHA-256 d914fa0f914beaa449ebf9d7208e8ad1d0c465eab768307e3fc84e6e81db3c09; ctest-sync-6a369f39195f418dc54f317ee38bd3736eb09235.log dbc73bddd0f90d9c9e7e344e6e0dafd5de5010ff6e1d74e96c34f546d6279da3 records upgrade 39/0, chain 42/0, recovery 41/0, milestones 6/15, successor 12/0, 0 skipped, the same 15 failures in the same order as ctest-r9-final-e603bb97.log (37cc5f9eb3f8903029ba7fe7bf6070edf850cbb160eb4d8cd4e483d31d62e58d). Receipts codex-sync-6a369f39-01a23c94.md da4b5c99960600ddf9bbb2527f1fc55ff3cd35cd3441a9d0632358c6d305355d and closing-sync-6a369f39-815e4016.md 0593046bef632c2fb74b93845741d81e314b8f6f45859033b688a71a9b3ae946. Stage line: issue 1026 comment 7383861152.",
+    "Implementation chain: b1 (PR #1119): Claude initial af0eba61, then Codex a75c5deb (changes requested), Codex 816545f1 (approved) and the fresh Claude closing dd9e9695 at 816545f1 (stage line 7349498236). b2 (PR #1150): Codex c6cd0aba and eight Codex re-checks requesting changes (fix rounds 1-8 under the advisor and owner rulings 1026.13-1026.36), Codex 01a23c43 and closing 634b3c48 at e603bb97 (stage line 7381525191), then the M pair. Codex 01a23c94 cites the core guard as 711-713; the closing 815e4016 changed it to 711-712 (C1026b2S-2); this record corrects C1026b2S-2 back to 711-713 (C1026b2S-2 said 711-712; V1026P-1).",
+    "Proof level: implemented, with local runs. The runs cited here are author records at e603bb97 and M, as recorded above; the closing review 815e4016 built and reran nothing and read the recorded logs. Hosted CI, read through the GitHub REST API: run 47142320774 (pull_request, head M 6a369f39) concluded success with all 7 required checks passed: core, scaffold, native, qt, schema-validation (ubuntu-22.04) and schema-validation (ubuntu-24.04) success, and GitGuardian Security Checks success (check run 144380862078). The final head's required CI is the merge gate and is not recorded here.",
+    "Local receipts are cited by digest only; every SHA256SUMS under build/evidence/1026/tests/, impl-b1/ and impl-b2/ was verified with sha256sum -c when this record was written. Reviewers are identified by the session ids their receipts state; every receipt was relayed unchanged by the coordinator thread. Review times are omitted. git:Kernol12 in authors is the commit identity; the delegated Claude author sessions are not named by any receipt and are not recorded here. This record names no credential.",
+    "Proof data chain: the data commit 9a15ea3a added this record and the policy entry, written by a delegated Claude session for the coordinator thread mcp:launch:2fa6f2e2... under 1026.39. Codex 01a23ca4-843f-7520-b4f0-7ca3c1cfb6f1 requested changes at 9a15ea3a (V1026P-1 blocking, V1026P-2; comment 7384499511). 83b8aa4e fixed both. Codex 01a23ca8-8690-7ed1-85ef-f336fede1f18 approved 83b8aa4e (V1026P-3; comment 7384499936) and the Claude closing check 18983de8-df2a-4da3-bd55-61ed2ad7abe6 approved it (C1026P-1 to C1026P-3, none blocking; comment 7384500440). The implementation packet is bound at 83b8aa4e (C1026P-1; 27 paths including the pointer docs/tasks/RULES-008.md, byte-identical to M); the tests packet stays at M. Stage line on #1026: comment 7384499106 (implementation (proof data), 83b8aa4e). Receipt SHA-256, computed from the saved files under build/evidence/1026/impl-b2/ (SHA256SUMS lines 67-69): codex-proof-9a15ea3a-01a23ca4.md f3e651f1d7c291f177afd644f2f265765eccaa08e628311e694ce2bcb5898cde; codex-proof-83b8aa4e-01a23ca8.md ce486ffbdb022f5bee00e5fe71f2433f13448a95a959b9727716abe32782a062; closing-proof-83b8aa4e-18983de8.md 341a1bb713658fa9192d00bbc52b94b699025b3a5d140d6a06287bbfc3c71262. This final record-only commit applies V1026P-3 (C1026P-2) and C1026P-3 and is not itself reviewed (1023.53; precedents 518a6f48, 10577e36, c2cc92f9)."
+  ],
+  "verification": {
+    "intended_red_cd7b537c": "observed_red",
+    "intended_red_f80e609c": "observed_red",
+    "intended_red_b56a5635": "observed_red",
+    "intended_red_b12bacd7": "observed_red",
+    "intended_red_6c7932d3": "observed_red",
+    "intended_red_f8767c80": "observed_red",
+    "c25_bite_e603bb97": "observed_red",
+    "c1026zy_green_guard_e603bb97": "passed",
+    "milestones_rules009_intended_red_6a369f39": "observed_red"
+  },
+  "workflow": {
+    "required_stages": [
+      "tests",
+      "implementation"
+    ],
+    "stages": {
+      "tests": {
+        "revision": "6a369f39195f418dc54f317ee38bd3736eb09235",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          "tests/qt/rules_007/CMakeLists.txt",
+          "tests/qt/rules_007/chain_tests.cpp",
+          "tests/qt/rules_007/fakes.hpp",
+          "tests/qt/rules_007/fixture.hpp",
+          "tests/qt/rules_007/milestone_tests.cpp",
+          "tests/qt/rules_007/rule_chain_state_stub.cpp",
+          "tests/qt/rules_007/upgrade_tests.cpp",
+          "tests/qt/session_016/catalog_host_tests.cpp"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:15e6a6de-7ce9-4293-91fa-72331d85488a",
+            "revision": "f80e609c13debffde8f5de0703b0071d9c301c7d",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349499926",
+            "findings": [
+              "T1026FIX-1",
+              "T1026FIX-2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2371a-94c0-7611-8fbf-1c22af14f9e4",
+            "revision": "a75c5deb7528ed5179c1d37934d76abeb3e7cf22",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349527263",
+            "findings": [
+              "V1026b1-1",
+              "V1026b1-2",
+              "V1026b1-3",
+              "V1026b1-4",
+              "V1026b1-5",
+              "V1026b1-6",
+              "V1026b1-7"
+            ],
+            "blocking_findings": [
+              "V1026b1-1",
+              "V1026b1-2",
+              "V1026b1-3",
+              "V1026b1-4",
+              "V1026b1-5",
+              "V1026b1-6"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23739-2fd8-78c3-825c-5662f934465e",
+            "revision": "816545f1d6625798e5002274e9a9af0d2f96053b",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349532104",
+            "findings": [
+              "V1026b1-8"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237cc-dbe3-73d3-8d4a-d81ebdaca15c",
+            "revision": "c6cd0abafad45ca7d6503ed2b2d30a63c4a0d571",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381529635",
+            "findings": [
+              "V1026b2-1",
+              "V1026b2-2"
+            ],
+            "blocking_findings": [
+              "V1026b2-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237df-91a3-7101-8397-d73293fa74f0",
+            "revision": "ff16e078a11ff0f7153bd1139d5469b734002f7c",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381530547",
+            "findings": [
+              "V1026b2-3",
+              "V1026b2-4"
+            ],
+            "blocking_findings": [
+              "V1026b2-3",
+              "V1026b2-4"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237ee-0d43-7e21-94ef-18e6eb980e17",
+            "revision": "cd7e5c904f1e1974ca952746869b8068b6bffaa7",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381531510",
+            "findings": [
+              "V1026b2-5",
+              "V1026b2-6"
+            ],
+            "blocking_findings": [
+              "V1026b2-5",
+              "V1026b2-6"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23800-8830-7ba1-8544-d7f4ca7878ee",
+            "revision": "c179e89355dc07527cb7fd6964ba59c42037bd31",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381532444",
+            "findings": [
+              "V1026b2-7",
+              "V1026b2-8",
+              "V1026b2-9",
+              "V1026b2-10"
+            ],
+            "blocking_findings": [
+              "V1026b2-7",
+              "V1026b2-8",
+              "V1026b2-9"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23824-2f8c-7373-8a52-5c78f32af338",
+            "revision": "874c6c5a1e8dfe57b8899d85ec53a83222ae5471",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381534250",
+            "findings": [
+              "V1026b2-11",
+              "V1026b2-12",
+              "V1026b2-13"
+            ],
+            "blocking_findings": [
+              "V1026b2-11",
+              "V1026b2-12"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2383e-dbf8-7942-af6a-78009451dc63",
+            "revision": "d97305016237163660fbfa90425d557407e1208e",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381535731",
+            "findings": [
+              "V1026b2-14"
+            ],
+            "blocking_findings": [
+              "V1026b2-14"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2388a-82b1-7411-8857-9c41754492f5",
+            "revision": "7ce5fb3d026154360e12107d10de64a48efacd54",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381536588",
+            "findings": [
+              "V1026b2-15",
+              "V1026b2-16"
+            ],
+            "blocking_findings": [
+              "V1026b2-15"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a238fd-2b86-7090-abfe-738617a5357d",
+            "revision": "33f7e96dab6a13f9c86be50a5c206008f07b1e59",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381537542",
+            "findings": [
+              "V1026b2-17"
+            ],
+            "blocking_findings": [
+              "V1026b2-17"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23b65-227a-7582-bf48-139bfa6ca7ea",
+            "revision": "0d8a28575f535dda5f5409bd01b03280eb0531dd",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381538611",
+            "findings": [
+              "V1026b2-18",
+              "V1026b2-19",
+              "V1026b2-20"
+            ],
+            "blocking_findings": [
+              "V1026b2-18"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23c43-7d07-7122-a418-932cc04573a4",
+            "revision": "e603bb97b1a3cfdfd27821176d01ecfc7512dd97",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381539679",
+            "findings": [
+              "V1026b2-21"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:634b3c48-c00b-447d-8f8f-f58716a6be34",
+            "revision": "e603bb97b1a3cfdfd27821176d01ecfc7512dd97",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381540150",
+            "findings": [
+              "C1026b2r9-1",
+              "C1026b2r9-2",
+              "C1026b2r9-3"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23c94-d871-76f2-a253-05ecee31be2a",
+            "revision": "6a369f39195f418dc54f317ee38bd3736eb09235",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7383861566",
+            "findings": [
+              "V1026b2-22",
+              "V1026b2-23"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:815e4016-a3b3-47d5-ab11-1d3a31cf77db",
+            "revision": "6a369f39195f418dc54f317ee38bd3736eb09235",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7383862022",
+            "findings": [
+              "C1026b2S-1",
+              "C1026b2S-2",
+              "C1026b2S-3",
+              "C1026b2S-4",
+              "C1026b2S-5"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      },
+      "implementation": {
+        "revision": "83b8aa4e49fa4b3a85c52885d483c858bfd8fc54",
+        "authors": [
+          "git:Kernol12"
+        ],
+        "paths": [
+          "CMakeLists.txt",
+          "docs/contracts/credential-removal-repin-v26-fixes.md",
+          "docs/contracts/rule-chain-state-v1-corrections.md",
+          "docs/contracts/rule-chain-state-v1.md",
+          "docs/tasks/RULES-008.md",
+          "server/CMakeLists.txt",
+          "server/include/subathon/server/rule_chain_state.hpp",
+          "server/include/subathon/server/sqlite_receipts.hpp",
+          "server/src/rule_chain_codec.cpp",
+          "server/src/rule_chain_codec.hpp",
+          "server/src/rule_chain_host.cpp",
+          "server/src/rule_chain_host_p.hpp",
+          "server/src/rule_chain_keys.hpp",
+          "server/src/rule_chain_store.cpp",
+          "server/src/rule_chain_store.hpp",
+          "server/src/rule_chain_store_access.cpp",
+          "server/src/sqlite_internal_receipts.hpp",
+          "server/src/sqlite_receipts.cpp",
+          "tests/qt/rules_007/CMakeLists.txt",
+          "tests/qt/rules_007/chain_tests.cpp",
+          "tests/qt/rules_007/fakes.hpp",
+          "tests/qt/rules_007/fixture.hpp",
+          "tests/qt/rules_007/milestone_tests.cpp",
+          "tests/qt/rules_007/rule_chain_state_stub.cpp",
+          "tests/qt/rules_007/upgrade_tests.cpp",
+          "tests/qt/session_016/catalog_host_tests.cpp",
+          "tools/binary_closures/sqlite-reference-capture-debug.json"
+        ],
+        "reviews": [
+          {
+            "phase": "initial",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:b99fb373-83cf-4f2a-b4e2-6e21d1bb321b",
+            "revision": "af0eba61314746ae860e5239dea277f31d9a70b6",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349517279",
+            "findings": [
+              "R1026b1-1",
+              "R1026b1-2",
+              "R1026b1-3",
+              "R1026b1-4",
+              "R1026b1-5",
+              "R1026b1-6",
+              "R1026b1-7",
+              "R1026b1-8",
+              "R1026b1-9",
+              "R1026b1-10"
+            ],
+            "blocking_findings": [
+              "R1026b1-1",
+              "R1026b1-2",
+              "R1026b1-3"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2371a-94c0-7611-8fbf-1c22af14f9e4",
+            "revision": "a75c5deb7528ed5179c1d37934d76abeb3e7cf22",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349527263",
+            "findings": [
+              "V1026b1-1",
+              "V1026b1-2",
+              "V1026b1-3",
+              "V1026b1-4",
+              "V1026b1-5",
+              "V1026b1-6",
+              "V1026b1-7"
+            ],
+            "blocking_findings": [
+              "V1026b1-1",
+              "V1026b1-2",
+              "V1026b1-3",
+              "V1026b1-4",
+              "V1026b1-5",
+              "V1026b1-6"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23739-2fd8-78c3-825c-5662f934465e",
+            "revision": "816545f1d6625798e5002274e9a9af0d2f96053b",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349532104",
+            "findings": [
+              "V1026b1-8"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:dd9e9695-6a2e-485b-b46e-36ea1b19f1e3",
+            "revision": "816545f1d6625798e5002274e9a9af0d2f96053b",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1119#issuecomment-7349533776",
+            "findings": [
+              "C1026b1-1",
+              "C1026b1-2"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237cc-dbe3-73d3-8d4a-d81ebdaca15c",
+            "revision": "c6cd0abafad45ca7d6503ed2b2d30a63c4a0d571",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381529635",
+            "findings": [
+              "V1026b2-1",
+              "V1026b2-2"
+            ],
+            "blocking_findings": [
+              "V1026b2-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237df-91a3-7101-8397-d73293fa74f0",
+            "revision": "ff16e078a11ff0f7153bd1139d5469b734002f7c",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381530547",
+            "findings": [
+              "V1026b2-3",
+              "V1026b2-4"
+            ],
+            "blocking_findings": [
+              "V1026b2-3",
+              "V1026b2-4"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a237ee-0d43-7e21-94ef-18e6eb980e17",
+            "revision": "cd7e5c904f1e1974ca952746869b8068b6bffaa7",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381531510",
+            "findings": [
+              "V1026b2-5",
+              "V1026b2-6"
+            ],
+            "blocking_findings": [
+              "V1026b2-5",
+              "V1026b2-6"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23800-8830-7ba1-8544-d7f4ca7878ee",
+            "revision": "c179e89355dc07527cb7fd6964ba59c42037bd31",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381532444",
+            "findings": [
+              "V1026b2-7",
+              "V1026b2-8",
+              "V1026b2-9",
+              "V1026b2-10"
+            ],
+            "blocking_findings": [
+              "V1026b2-7",
+              "V1026b2-8",
+              "V1026b2-9"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23824-2f8c-7373-8a52-5c78f32af338",
+            "revision": "874c6c5a1e8dfe57b8899d85ec53a83222ae5471",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381534250",
+            "findings": [
+              "V1026b2-11",
+              "V1026b2-12",
+              "V1026b2-13"
+            ],
+            "blocking_findings": [
+              "V1026b2-11",
+              "V1026b2-12"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2383e-dbf8-7942-af6a-78009451dc63",
+            "revision": "d97305016237163660fbfa90425d557407e1208e",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381535731",
+            "findings": [
+              "V1026b2-14"
+            ],
+            "blocking_findings": [
+              "V1026b2-14"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a2388a-82b1-7411-8857-9c41754492f5",
+            "revision": "7ce5fb3d026154360e12107d10de64a48efacd54",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381536588",
+            "findings": [
+              "V1026b2-15",
+              "V1026b2-16"
+            ],
+            "blocking_findings": [
+              "V1026b2-15"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a238fd-2b86-7090-abfe-738617a5357d",
+            "revision": "33f7e96dab6a13f9c86be50a5c206008f07b1e59",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381537542",
+            "findings": [
+              "V1026b2-17"
+            ],
+            "blocking_findings": [
+              "V1026b2-17"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23b65-227a-7582-bf48-139bfa6ca7ea",
+            "revision": "0d8a28575f535dda5f5409bd01b03280eb0531dd",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381538611",
+            "findings": [
+              "V1026b2-18",
+              "V1026b2-19",
+              "V1026b2-20"
+            ],
+            "blocking_findings": [
+              "V1026b2-18"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23c43-7d07-7122-a418-932cc04573a4",
+            "revision": "e603bb97b1a3cfdfd27821176d01ecfc7512dd97",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381539679",
+            "findings": [
+              "V1026b2-21"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:634b3c48-c00b-447d-8f8f-f58716a6be34",
+            "revision": "e603bb97b1a3cfdfd27821176d01ecfc7512dd97",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7381540150",
+            "findings": [
+              "C1026b2r9-1",
+              "C1026b2r9-2",
+              "C1026b2r9-3"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23c94-d871-76f2-a253-05ecee31be2a",
+            "revision": "6a369f39195f418dc54f317ee38bd3736eb09235",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7383861566",
+            "findings": [
+              "V1026b2-22",
+              "V1026b2-23"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:815e4016-a3b3-47d5-ab11-1d3a31cf77db",
+            "revision": "6a369f39195f418dc54f317ee38bd3736eb09235",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7383862022",
+            "findings": [
+              "C1026b2S-1",
+              "C1026b2S-2",
+              "C1026b2S-3",
+              "C1026b2S-4",
+              "C1026b2S-5"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23ca4-843f-7520-b4f0-7ca3c1cfb6f1",
+            "revision": "9a15ea3ae098f318dee6b6e15d0259c6e47f18e3",
+            "outcome": "changes_requested",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7384499511",
+            "findings": [
+              "V1026P-1",
+              "V1026P-2"
+            ],
+            "blocking_findings": [
+              "V1026P-1"
+            ]
+          },
+          {
+            "phase": "verification",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "reviewer": "codex:01a23ca8-8690-7ed1-85ef-f336fede1f18",
+            "revision": "83b8aa4e49fa4b3a85c52885d483c858bfd8fc54",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7384499936",
+            "findings": [
+              "V1026P-3"
+            ],
+            "blocking_findings": []
+          },
+          {
+            "phase": "closing",
+            "provider": "claude",
+            "model": "claude-opus-5-5",
+            "reviewer": "claude:18983de8-df2a-4da3-bd55-61ed2ad7abe6",
+            "revision": "83b8aa4e49fa4b3a85c52885d483c858bfd8fc54",
+            "outcome": "approved",
+            "evidence": "https://github.com/Kernol12/subathon-bot-ai/pull/1150#issuecomment-7384500440",
+            "findings": [
+              "C1026P-1",
+              "C1026P-2",
+              "C1026P-3"
+            ],
+            "blocking_findings": []
+          }
+        ]
+      }
+    }
+  }
+}

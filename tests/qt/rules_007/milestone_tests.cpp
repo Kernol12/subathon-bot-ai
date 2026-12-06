@@ -47,7 +47,7 @@ class RulesChainState : public QObject {
         CHAIN_OK(s.restart());
         QVERIFY(s.run().empty());
         QVERIFY(!disposition(s.rows("R"), "O2-R"));
-        const auto held = s.host->review();
+        const auto held = s.review();
         QVERIFY(!held.empty() && held.at(0).reason == HoldReason::open_attempt);
     }
     void c11GroupStatesMapOntoOccurrenceStates() {
@@ -93,9 +93,9 @@ class RulesChainState : public QObject {
         s.group("O1-H", GroupState::review);
         CHAIN_OK(s.restart());
         QVERIFY(s.host->open_chains().empty());
-        QCOMPARE(count(s.host->notices(),
-                       [](auto &n) { return n.kind == NoticeKind::held_work_ceiling; }),
-                 std::size_t{1});
+        QCOMPARE(
+            count(s.notices(), [](auto &n) { return n.kind == NoticeKind::held_work_ceiling; }),
+            std::size_t{1});
         s.arrive("N", milestones({add("n", 1), spawn("to-a", "a")}));
         QVERIFY(s.step().outcome == TurnOutcome::committed);
         QVERIFY(s.host->open_chains() == std::vector{s.key("N")});
@@ -132,7 +132,7 @@ class RulesChainState : public QObject {
                 r.units.back().purpose == UnitPurpose::event_pass);
         QCOMPARE(r.events.size(), std::size_t{3});
         QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::capture_limit);
-        QVERIFY(has(s.host->audits(), AuditKind::capture_limit));
+        QVERIFY(has(s.audits(), AuditKind::capture_limit));
         for (const std::size_t i :
              {1U, 2U}) { // C776-2: both admitted children credit and stop typed
             QCOMPARE(s.credit(s.event("R", i)), 7000);
@@ -158,7 +158,7 @@ class RulesChainState : public QObject {
         const auto x1 = s.event("R", 1);
         CHAIN_OK(s.reset({"M1"}, "r1"));
         expect_cancellation_unit(s.rows("R"), x1, m1_rule);
-        QVERIFY(has(s.host->audits(), AuditKind::reset_cancellation));
+        QVERIFY(has(s.audits(), AuditKind::reset_cancellation));
         s.arrive("R2", milestones());
         stage(s, "R2", {"M1"});
         QVERIFY(s.step().outcome == TurnOutcome::committed);
@@ -210,7 +210,7 @@ class RulesChainState : public QObject {
             s.run();
             QVERIFY(disposition(s.rows("R2"), "O1-R2") == OccurrenceDisposition::skipped);
             QCOMPARE(s.rows("R2").events.size(), std::size_t{1});
-            QVERIFY(has(s.host->audits(), AuditKind::late_replay));
+            QVERIFY(has(s.audits(), AuditKind::late_replay));
         }
     }
     void c32FullyCancelledEarlierOccurrenceDoesNotBlock() {
@@ -269,7 +269,7 @@ class RulesChainState : public QObject {
         QCOMPARE(r.attempts.size(), before.attempts.size());
         QCOMPARE(r.closures.size(), before.closures.size());
         QVERIFY(r.ends.size() == 1 && r.ends.at(0).kind == EndKind::capture_limit);
-        QVERIFY(has(s.host->audits(), AuditKind::capture_limit));
+        QVERIFY(has(s.audits(), AuditKind::capture_limit));
     }
     void c35CaptureLimitThenOperatorEndKeepsBoth() {
         Scenario s;
@@ -395,12 +395,11 @@ class RulesChainState : public QObject {
         s.run();
         QCOMPARE(s.credit("R2"), 5000);
         QVERIFY(!disposition(s.rows("R"), "O3-R"));
-        QVERIFY(std::ranges::any_of(s.host->review(), [](auto &h) {
-            return h.reason == HoldReason::pending_cancellation;
-        }));
-        QCOMPARE(count(s.host->notices(),
-                       [](auto &n) { return n.kind == NoticeKind::held_work_ceiling; }),
-                 std::size_t{1}); // notice only: R2 above was admitted
+        QVERIFY(std::ranges::any_of(
+            s.review(), [](auto &h) { return h.reason == HoldReason::pending_cancellation; }));
+        QCOMPARE(
+            count(s.notices(), [](auto &n) { return n.kind == NoticeKind::held_work_ceiling; }),
+            std::size_t{1}); // notice only: R2 above was admitted
         expect_cancellation_unit(s.rows("R"), s.event("R", 2), m2_rule);
     }
     void c41PendingCancellationVoidedByCommitWitness() {
@@ -432,11 +431,10 @@ class RulesChainState : public QObject {
         if (QTest::currentTestFailed())
             return;
         const auto x1 = s.event("R", 1);
-        const auto held = s.host->review();
+        const auto held = s.review();
         QVERIFY(held.size() == 1 &&
                 held.at(0).offers == std::vector{Offer::apply_reset_cancellation});
-        QVERIFY(s.host->resume(held.at(0).attempt_unit, operator_decision) ==
-                ChainRefusal::not_offered);
+        QVERIFY(s.host->resume(held.at(0), operator_decision) == ChainRefusal::not_offered);
         // The decision writes the closure, the cancellation unit's attempt, the unit and
         // _cancellations in one transaction (§6 reset transaction; review T776-14). The ack of
         // the first COMMIT that writes any of those rows is lost (an audit-only transaction is

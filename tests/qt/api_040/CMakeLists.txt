@@ -1,20 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# API-040 (#1020) tests PR1 to PR3, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF), not in
-# CI. stub.cpp: inert Correction 1 definitions for the API-040 test targets only (see its header).
+# API-040 (#1020) ordered-peer acceptance, opt-in (SUBATHON_BUILD_API_040_STAGE1, default OFF),
+# against the production Correction 1 in subathon_api_host. Every row is ordinary acceptance.
+# `controls`: the rows that already passed before production existed; a record, no label.
 # One process per row: the native profile installs once per process (as api-host).
 function(api_040_suite target source controls)
-    add_executable(${target} ${source} stub.cpp)
+    add_executable(${target} ${source})
     set_target_properties(${target} PROPERTIES AUTOMOC ON)
     target_link_libraries(${target} PRIVATE subathon_api_host Qt6::Test subathon_test_fixtures)
     subathon_target_options(${target})
     foreach(api_040_case IN LISTS ARGN)
-        set(api_040_labels "api-040;acceptance;qt;server")
-        if(NOT api_040_case IN_LIST controls)
-            list(APPEND api_040_labels intentional-red)
-        endif()
         add_test(NAME "api-040.${api_040_case}" COMMAND ${target} "${api_040_case}")
         set_tests_properties("api-040.${api_040_case}" PROPERTIES
-            LABELS "${api_040_labels}" TIMEOUT 180
+            LABELS "api-040;acceptance;qt;server" TIMEOUT 180
             ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
     endforeach()
 endfunction()
@@ -32,7 +29,8 @@ api_040_suite(server_api_040_ordered tests.cpp
     OC14_push_handoff_deadline:4999 OC14_push_handoff_deadline:5000
     OC15_native_refusal_latches_missed OC54_reserve_fault_refuses_mark
     OC72_pushes_occupy_shared_pool:ordered
-    OC72_pushes_occupy_shared_pool:response OC72_pushes_occupy_shared_pool:capacity)
+    OC72_pushes_occupy_shared_pool:response OC72_pushes_occupy_shared_pool:capacity
+    R600_8_auth_admission_then_mark R600_9_mark_then_auth R600_9_concurrent)
 # PR2a: fence and latch.
 api_040_suite(server_api_040_fence fence_tests.cpp ""
     OC16_fence_against_inflight_head:io_first OC16_fence_against_inflight_head:qt_first
@@ -65,7 +63,9 @@ api_040_suite(server_api_040_stop stop_tests.cpp ""
     OC58_reserve_returned_at_cleanup:held OC62_diagnostic_before_stop
     OC63_stop_before_diagnostic OC70_rearm_after_stamp OC71_stop_after_close_notice
     C040P1_1_push_without_time C040P1_2_refusal_order_pairs:mark
-    C040P1_2_refusal_order_pairs:push)
+    C040P1_2_refusal_order_pairs:push
+    STOP_FENCE_ORDER:push STOP_FENCE_ORDER:mark WAKE_STAMP_AFTER_IO_LATCH
+    STOP_REQUEST_RACE:submit STOP_REQUEST_RACE:entry)
 # PR3: IO cutoff at D, peer Close and native seams, plus I1020-WAKE-4. OC29 is a
 # control (a documented limitation, 1020.24).
 api_040_suite(server_api_040_cutoff cutoff_tests.cpp "OC29_check_before_cutoff"
@@ -82,4 +82,8 @@ api_040_suite(server_api_040_cutoff cutoff_tests.cpp "OC29_check_before_cutoff"
     OC74_no_eligible_close_aborts:transport OC75_close_handed_off_before_cutoff:permitted
     OC75_close_handed_off_before_cutoff:not_permitted OC76_partial_echo_at_cutoff_aborts
     ELIG_close_at_cutoff_by_cause:missed ELIG_close_at_cutoff_by_cause:stop
-    ELIG_close_at_cutoff_by_cause:echo WAKE4_wake_queue_deadline WAKE4_wake_forwards_unit)
+    ELIG_close_at_cutoff_by_cause:echo WAKE4_wake_queue_deadline WAKE4_wake_forwards_unit
+    C040P3_1_requested_not_permitted_aborts:cause C040P3_1_requested_not_permitted_aborts:echo
+    C040P3_2_close_after_close_only_tears_down
+    GATE_STICKY:abort GATE_STICKY:teardown GATE_AFTER_CLEANUP
+    GATE_STICKY_ELAPSED:abort GATE_STICKY_ELAPSED:teardown)

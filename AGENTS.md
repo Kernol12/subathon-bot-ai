@@ -58,6 +58,12 @@ chat and StreamElements integrations, the browser overlay for OBS, the desktop
 management application on Linux, English, and Frankfurter as the rate provider. The
 release scope is unchanged: everything else in the specification follows after the
 MVP and is not dropped. The rule applies to every pick of Ready work.
+Until the MVP runs, among eligible Ready `mvp` tasks pick first a task that the
+desktop target named in `progress/coordinator-checkpoint.md` depends on, directly
+or through other tasks, because that chain sets the date of the MVP (owner
+decision, 2026-12-03). If no such task is eligible, the normal pick order applies.
+The slot and module limits are unchanged, and a task already In progress is not
+interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
 Keep at most three In progress in different modules, including work waiting for CI
@@ -77,8 +83,9 @@ require separate authorization.
 
 Epics track child work and do not use task slots. Keep an epic Planned until
 every task in its table is linked and every child is closed, then close it and
-set Done. If a task is missing, link it and leave the epic open. Epics never
-enter Ready or In progress.
+set Done. If a task is missing, link it and leave the epic open. Whenever a
+child task closes, check its parent epic against this rule in the same turn.
+Epics never enter Ready or In progress.
 
 ## Test-first and review gates
 
@@ -95,15 +102,23 @@ test review and fresh intended red.
 Review depth follows the three tiers in `docs/AGENT_WORKFLOW.md`: the full
 Claude → Codex → Claude cycle for accounting, authentication, migrations and
 concurrency; one independent review for other code, tests and contracts; CI only for
-documentation that changes no requirement, test, build or evidence claim. An author never approves their own work. At most two fix rounds per
-review; rounds three to five need the advisor's approval and a sixth needs the owner.
+documentation that changes no requirement, test, build or evidence claim. An author never approves their own work. The author makes the
+first two fix rounds of a review without a round approval; rounds three to five need
+the advisor's approval; from the sixth on a round needs the owner, except for a small
+round up to the tenth as defined in `docs/AGENT_WORKFLOW.md`. When a finding repeats
+a kind of defect already found in the same task, the fix covers every place of that
+kind (the sweep rule in the same document).
 
 The issue body is the task brief. The default contract is the public header or
 schema plus an examples table in the issue or PR; write a contract file only for a
 cross-module boundary (wire protocol, database schema, scene format), under 300
 lines. Edge-case detail belongs in tests.
 A tests stage adds at most 800 lines of tests and fixtures unless the issue names a
-larger number and the reason.
+larger number and the reason. Some tests stages start with a case table and take
+their limit from a measured draft; "Case tables" in `docs/AGENT_WORKFLOW.md` says
+which and how. "End of a tests stage" in the same document says which review
+findings block such a stage and which become obligations that the implementation
+stage must settle before it can be approved or merged.
 
 ## Boundaries
 
@@ -213,8 +228,12 @@ session records have been saved and checked as "Removing a session's worktree" i
 the workflow says. What does not meet these conditions stays and is reported. The
 `main` branch and the primary checkout are never removed. By my decision of 2026-12-01 ("folders rule yes"), this request also
 covers a worktree that an earlier coordinator assigned to a merged pull request,
-under "Older pull requests" in that workflow item. Any other deletion still needs
-my own request, and this grants nothing else.
+under "Older pull requests" in that workflow item. By my decision of 2026-12-03
+("Q: yes"), it also covers the closed-task removals and the cleanup passes described
+under "Temporary files". It also covers review build output left in the
+coordinator's worktree and author build output in a worktree that must stay after
+the merge read-back, subject to every build-clean condition in that section. Any
+other deletion still needs my own request, and this grants nothing else.
 
 ## Commands
 

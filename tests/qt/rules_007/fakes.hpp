@@ -222,11 +222,47 @@ class FakeActions final : public ActionOwner {
     }
     // A row may script dispatch to throw: the host dispatches only after the unit's COMMIT is
     // acknowledged, so this models a failure after commit (advisor 1026.8 point 4).
-    bool throw_on_dispatch = false;
+    bool throw_on_dispatch = false; // Fails before the claim: the job stays queued.
+    // [78] (1026.14): the owner's exactly-once claim (queued -> sending). `claimed` stands for the
+    // delivery store's durable claim, so it outlives a Scenario restart; `dispatched` records every
+    // started job, so a second dispatch of one job would show. A row may script the next claim's
+    // start to fail: that job is then claimed (sending) but not started.
+    std::set<std::string> claimed;
+    bool claim_then_throw = false;
     void dispatch(const std::string &job) override {
         if (throw_on_dispatch)
             throw std::runtime_error("FakeActions dispatch failure");
+        claimed.insert(job);
+        if (std::exchange(claim_then_throw, false))
+            throw std::runtime_error("FakeActions start failure after the claim");
         dispatched.push_back(job);
+    }
+    // [78] (1026.14): the recovery read. Committed jobs (rules007_jobs rows commit or roll back
+    // with their unit) not yet claimed, in commit order, each with the chain and the event-pass
+    // unit whose anchor queued it (FakeActions names jobs event/action). A row may script an
+    // owner that cannot answer.
+    bool undispatched_unavailable = false;
+    std::optional<std::vector<UndispatchedJob>> undispatched(const SqliteWorkSession &s) override {
+        if (undispatched_unavailable)
+            return std::nullopt;
+        std::vector<UndispatchedJob> out;
+        for (const auto &row : s.execute({"SELECT job FROM rules007_jobs ORDER BY rowid", {}})) {
+            const auto job = row.at(0).toByteArray().toStdString();
+            if (claimed.contains(job))
+                continue;
+            const auto anchor = job.substr(0, job.rfind('/'));
+            const auto unit = s.execute(
+                {"SELECT installation_ref,root_ref,unit_ref FROM main.subathon_rule_chain_units "
+                 "WHERE anchor_ref=? AND purpose=0",
+                 {QByteArray::fromStdString(anchor)}});
+            if (unit.size() != 1)
+                continue;
+            out.push_back({{unit.at(0).at(0).toByteArray().toStdString(),
+                            unit.at(0).at(1).toByteArray().toStdString()},
+                           unit.at(0).at(2).toByteArray().toStdString(),
+                           job});
+        }
+        return out;
     }
     // [69] owner-side checks (1026.5): permit, true and supported, unless a row scripts an
     // execution deny for the bound actions it selects (by payload, never by request names).
@@ -408,6 +444,9 @@ class FakeMilestones final : public MilestonePort {
     // a closure exists, and such an attempt exists only while the release unit's own transaction
     // runs in a turn (V1026b1-6, T1026b1-16).
     bool staged_unavailable_in_unit = false;
+    // A row may script the next staged() read to fail with a SQL error (a SqliteWorkFailure),
+    // once, on whichever session reads it (V1026b2-6).
+    bool fail_staged_sql = false;
     // A row may script the next stage() to fail with a SQL error, after the unit's captures and
     // events are written: the writer then rolls the unit back (V1026b1-1).
     bool fail_stage = false;
@@ -453,6 +492,8 @@ class FakeMilestones final : public MilestonePort {
                                                    const std::string &operation_ref) override {
         if (staged_unavailable)
             return std::nullopt;
+        if (std::exchange(fail_staged_sql, false))
+            (void)s.execute({"SELECT * FROM main.rules007_no_such_table", {}});
         if (staged_unavailable_in_unit &&
             !s.execute({"SELECT 1 FROM main.subathon_rule_chain_attempts a WHERE a.purpose=1 AND "
                         "NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u WHERE "

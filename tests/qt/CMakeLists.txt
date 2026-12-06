@@ -7,6 +7,32 @@ if(SUBATHON_BUILD_CONNECTOR_LIFECYCLE_TESTS)
         LABELS "connector-lifecycle;acceptance;qt;server")
 endif()
 
+if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
+    # DESKTOP-001A: client models under Qt Test, the QML shell under Qt Quick Test. Both run
+    # headless against fake servers built from the committed api.v1 examples.
+    set(sbt_api_v1_examples "${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
+    subathon_add_qt_suite(desktop_client_models
+        NAME desktop-client.models SOURCES desktop_client_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-client;acceptance;qt;desktop")
+    target_compile_definitions(desktop_client_models PRIVATE
+        SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
+
+    add_executable(desktop_client_quick desktop_client_quick_tests.cpp)
+    set_target_properties(desktop_client_quick PROPERTIES AUTOMOC ON)
+    target_compile_definitions(desktop_client_quick PRIVATE
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/desktop_client_qml"
+        SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
+    target_link_libraries(desktop_client_quick PRIVATE
+        subathon_desktop_shell subathon_desktop_shellplugin Qt6::QuickTest)
+    subathon_target_options(desktop_client_quick)
+    add_test(NAME desktop-client.quick.suite COMMAND desktop_client_quick)
+    set_tests_properties(desktop-client.quick.suite PROPERTIES
+        LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 120)
+    set_tests_properties(desktop-client.models.suite desktop-client.quick.suite PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 if(SUBATHON_BUILD_API_HOST_TESTS)
     option(SUBATHON_BUILD_API_023_HOST_CONSUMER_TESTS
         "Assemble the standalone API-023 Host fatal consumer baseline" OFF)
@@ -33,6 +59,9 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
 
     if(SUBATHON_BUILD_API_040_STAGE1)
         add_subdirectory(api_040)
+    endif()
+    if(SUBATHON_BUILD_API_013_STAGE1)
+        add_subdirectory(api_013)
     endif()
 
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)
@@ -340,6 +369,14 @@ if(SUBATHON_BUILD_SQLITE_PERMISSION_GRAPH_TESTS)
         NAME sqlite-permission-graph SOURCES sqlite_permission_graph_tests.cpp
         LIBRARIES subathon_sqlite_permission_graph
         LABELS "sqlite-permission-graph;acceptance;qt;server")
+    option(SUBATHON_BUILD_PERM_1083_STAGE1
+        "Build the #1083 permission-credentials-v1 catalog baseline" OFF)
+    if(SUBATHON_BUILD_PERM_1083_STAGE1)
+        subathon_add_qt_suite(server_sqlite_permission_credentials_acceptance
+            NAME sqlite-permission-credentials SOURCES sqlite_permission_credentials_tests.cpp
+            LIBRARIES subathon_sqlite_permission_graph
+            LABELS "sqlite-permission-credentials;acceptance;qt;server")
+    endif()
 endif()
 
 if(SUBATHON_BUILD_SQLITE_REFERENCE_AUTHORITY_TESTS)

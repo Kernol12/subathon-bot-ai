@@ -5,6 +5,36 @@
   "locales": ["en", "de"],
   "messages": [
     {
+      "id": "appearance.dark",
+      "description": "Appearance choice: always use the dark theme.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Dark"},
+        "de": {"text": "Dunkel"}
+      }
+    },
+    {
+      "id": "appearance.light",
+      "description": "Appearance choice: always use the light theme.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Light"},
+        "de": {"text": "Hell"}
+      }
+    },
+    {
+      "id": "appearance.system",
+      "description": "Appearance choice: follow the operating system's light or dark setting.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "System"},
+        "de": {"text": "System"}
+      }
+    },
+    {
       "id": "common.action.cancel",
       "description": "Cancel the current dialog or edit without saving it.",
       "parameters": {},
@@ -35,6 +65,16 @@
       }
     },
     {
+      "id": "connection.guidance.upgrade",
+      "description": "Guidance shown with an incompatible server: the client and server releases do not support each other.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Use a client and server release that support each other."},
+        "de": {"text": "Bitte eine Client- und Server-Version verwenden, die einander unterstützen."}
+      }
+    },
+    {
       "id": "connection.status.connected",
       "description": "Status label for an established connection.",
       "parameters": {},
@@ -45,6 +85,16 @@
       }
     },
     {
+      "id": "connection.status.connecting",
+      "description": "Status label while the first connection to the server is being established.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Connecting"},
+        "de": {"text": "Verbindung wird hergestellt"}
+      }
+    },
+    {
       "id": "connection.status.disconnected",
       "description": "Status label for a connection that is not established.",
       "parameters": {},
@@ -52,6 +102,26 @@
       "translations": {
         "en": {"text": "Disconnected"},
         "de": {"text": "Nicht verbunden"}
+      }
+    },
+    {
+      "id": "connection.status.incompatible",
+      "description": "Status label when the server speaks no protocol this client supports.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Incompatible server"},
+        "de": {"text": "Inkompatibler Server"}
+      }
+    },
+    {
+      "id": "connection.status.reconnecting",
+      "description": "Status label while a lost connection is being re-established.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reconnecting"},
+        "de": {"text": "Verbindung wird wiederhergestellt"}
       }
     },
     {
