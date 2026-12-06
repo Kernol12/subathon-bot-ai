@@ -95,10 +95,9 @@ were caused by the procedure.
    and ELF material away from the Codex coordinator at night. The owner's reason: the
    coordinator and the advisor now work unattended well enough that the night rules
    are no longer needed. The advisor runs every 30 minutes at any hour and starts a
-   Claude track for a security-blocked task itself. (While the Claude trial of
-   29 November 2026 under "Roles and providers" in the checkpoint stands, a step
-   that a provider refused gets no such track; "Refused steps" there and the
-   exceptions it lists govern such a step.) What depends on the owner being
+   Claude track for a security-blocked task itself. For a refused step, apply "Refused steps"
+   under "Roles and providers — Claude default" in the checkpoint, including the
+   exceptions listed there. What depends on the owner being
    present is unchanged: the two digests, and the owner's own word for live steps and
    for a password prompt.
    Until the evening of 30 November 2026 the owner allowed five In progress and

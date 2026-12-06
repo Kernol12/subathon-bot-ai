@@ -67,7 +67,8 @@ lists below put them.
   contract, and splitting extra work into a new Planned issue under the split rule
   in [the workflow](AGENT_WORKFLOW.md).
 - **Revised test baselines** for a genuine test defect, with an independent test
-  review and fresh intended red.
+  review and fresh intended red, provided the correction does not make a test
+  easier to pass.
 - **Isolation changes** that keep the setup at least as strict.
 - **Fix rounds three to five.**
 - **Small rounds six to ten**, only under the conditions in
@@ -93,7 +94,8 @@ lists below put them.
 5. Streamer-visible behavior without an applicable specification or sibling rule.
 6. A change in the meaning of money, score or time: rounding, reversals, caps and
    deduplication.
-7. Weakening a test so that failing code passes.
+7. Any change that makes a test easier to pass, including a correction for a
+   genuine test defect.
 8. Anything that touches real providers, live credentials, or real chat or payments.
 9. Changes to the standing rules: slot limits, the owner's times, lifting
    `owner-hold`, dropping scope, or declaring the end phase.

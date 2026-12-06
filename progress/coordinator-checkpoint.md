@@ -135,11 +135,8 @@ or the local test-binary admission, the current rules in [AGENTS.md](../AGENTS.m
   **Prepare authenticated Ubuntu package acquisition** before build or test
   does not stop new work. The authorized [main rerun](https://github.com/Kernol12/subathon-bot-ai/pull/714#issuecomment-6993941079)
   passed after the original APT timeout on `c8674545`.
-- A failed setup step is re-run only as [docs/CI.md](../docs/CI.md) says (owner
-  decision 1125.8): only for a 5xx from the snapshot service, at most three
-  manual re-runs per head commit, each recorded on the PR, and a third failed
-  attempt goes to the advisor. That rule replaces the earlier limits in this
-  file.
+- For failed CI, follow the snapshot acquisition re-run rule in
+  [docs/CI.md](../docs/CI.md).
 
 Keep credentials and supporter data out of source, fixtures, reports and HTML.
 Use synthetic or redacted fixtures. Live chat and payment side effects need

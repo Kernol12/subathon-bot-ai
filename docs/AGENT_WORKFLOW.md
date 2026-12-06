@@ -353,9 +353,11 @@ protected catalog to the proposed version.
 
 Each review is one PR comment using [the review template](templates/REVIEW.md): tier,
 stage, reviewed commit, provider/model/session, verdict and findings with stable IDs,
-blockers marked. Lead with the verdict. Never delete a rejected review. A tier B
-tests review that is made before the PR exists is written in the same form, kept
-with the local packet and posted as that comment when the draft PR opens.
+blockers marked. Lead with the verdict. Never delete a rejected review. Keep every
+pre-PR review and re-check in the same form with its local packet. When the draft
+opens, post one comment per receipt whose exact reviewed commit is in the PR. Keep
+other receipts in the local packet and reference them on the PR by reviewed commit
+and packet digest.
 
 The reviewer verifies the commit and worktree before reviewing and may read
 surrounding code beyond the diff.
@@ -453,7 +455,10 @@ cleanup.
   relative paths. Save a manifest of original paths, SHA-256 hashes and
   executable bits, then verify that the saved regular files match it exactly.
   Record the evidence directory on the issue's folder list. Treat uncertain files
-  as records. The forms are:
+  as records. Preserve every ignored file except verified regenerable build
+  products and files covered by a saving form below. Treat source copies as
+  records unless their paths, file types, contents and executable bits exactly
+  match a recorded Git tree. The forms are:
   - *Records:* logs, test results, red-run records, notes, checksums, raw
     evidence, a `Testing/` directory, `CMakeCache.txt`, and any file that a
     handoff, receipt, review or open escalation names. Copy them with their
@@ -500,7 +505,10 @@ cleanup.
   closed. Otherwise keep and report the worktree. Keep and report the worktree if its path or branch was
   reused, its HEAD is on the first-parent history of `main`, or any check is
   uncertain. Apply the same save, use and removal checks as for a registered
-  worktree.
+  worktree. After fetching `origin`, keep and report the worktree unless its
+  current HEAD is an ancestor of `origin/main`. In the turn a task closes, apply
+  these checks and the branch checks below to one more closed task from the
+  backlog, until the backlog is clear.
 - **Branches.** After reading back a merge, the coordinator deletes the pull
   request's remote head branch and its local branch. Before each deletion it
   fetches and checks that the branch tip is the merged head commit, that this
