@@ -65,12 +65,15 @@ class ProjectArtifactTests(unittest.TestCase):
                 result, output = self.run_check()
                 self.assertEqual(result, 1, output)
 
-    def test_requires_the_readable_summary(self):
+    def test_accepts_a_missing_summary_or_folder(self):
         control,detail=self.run_check(); self.assertEqual(control,0,detail)
         (self.root / "docs/evidence/README.md").unlink()
         self.coverage["decisions"][0]["evidence"] = []
         result, output = self.run_check()
-        self.assertEqual(result, 1, output)
+        self.assertEqual(result, 0, output)
+        (self.root / "docs/evidence").rmdir()
+        result, output = self.run_check()
+        self.assertEqual(result, 0, output)
 
     def test_rejects_extra_evidence_receipts(self):
         control,detail=self.run_check(); self.assertEqual(control,0,detail)

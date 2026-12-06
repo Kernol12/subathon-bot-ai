@@ -241,7 +241,9 @@ apply to that stage.
 ## Roles
 
 The coordinator selects dependency-ready tasks inside the owner scope, assigns paths,
-sets the review tier, integrates shared files and merges. Authors produce bounded work
+sets the review tier, integrates shared files and merges. It reviews the specification
+references of the issue brief when it dispatches the task and again when it closes it.
+Authors produce bounded work
 and factual evidence. Reviewers stay read-only and assess requirements, oracles,
 implementation and gaps.
 
@@ -357,8 +359,7 @@ recorded in the pull request instead: the authors of a stage, a replacement revi
 with its re-checks, and the link to an owner decision.
 
 The records under `progress/proofs`, `progress/proof-policy.json` and their tools stay
-as history. Do not edit or remove them. `python3 tools/proofs.py validate` still
-checks them.
+as history. `python3 tools/proofs.py validate` still checks them.
 
 ## Contracts
 
@@ -652,8 +653,8 @@ needs the ruleset's required checks updated in the same change.
 
 - Distinguish planned, authored, reviewed, observed red, implemented, simulated and
   live/platform-verified. Never claim an unrun check.
-- Put commands, results, proof level and open gates in the PR. Keep
-  [the evidence summary](evidence/README.md) short and add no per-task receipt files.
+- Put commands, results, proof level and open gates in the PR. Add no receipt files
+  under `docs/evidence`.
 - The [checkpoint](../progress/coordinator-checkpoint.md) holds the owner scope, live
   assignments, blockers and the next action. It is not a ledger.
 - Use fake connectors, synthetic fixtures and disposable databases. Automated tests

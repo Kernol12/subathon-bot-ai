@@ -273,8 +273,7 @@ Distinguish planned, authored, reviewed, observed red, implemented, simulated an
 live/platform-verified. Never claim unrun checks or invent verification percentages.
 For completed tasks, keep completion notes concise (normally 500 characters or fewer).
 Historical receipts are available
-under git tag `evidence-archive-2026-11`; `docs/evidence/README.md`
-is the readable record.
+under git tag `evidence-archive-2026-11`.
 Use synthetic/redacted fixtures, fake adapters and disposable state by default. Keep
 credentials and supporter data out of source, fixtures, reports and HTML; live provider
 checks are separate and must not trigger chat or contribution side effects.

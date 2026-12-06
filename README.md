@@ -55,6 +55,6 @@ python3 tools/check_project.py
 - `tools/`: Python repository and build tools.
 - `.github/workflows/ci.yml`: the required checks.
 
-Receipts written before November 2026 are kept at the tag
+Archived receipts and their index are available at the tag
 [`evidence-archive-2026-11`](https://github.com/Kernol12/subathon-bot-ai/tree/evidence-archive-2026-11/docs/evidence).
 The license is GPL-3.0-or-later; see `LICENSE.md` and `COPYING`.
