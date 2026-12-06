@@ -123,23 +123,27 @@ loopback cases does not validate the production server or Windows/Ubuntu deploym
 
 ## Faster local builds
 
-Local builds use two installed tools automatically
-([cmake/LocalBuildSpeed.cmake](../cmake/LocalBuildSpeed.cmake)); hosted CI sets
-`CI=true` and is unchanged.
+Builds started outside CLion and outside hosted CI use two tools automatically when
+they work ([cmake/LocalBuildSpeed.cmake](../cmake/LocalBuildSpeed.cmake)). Hosted CI
+(`CI` set) and CLion (`CLION_IDE` set) build as before.
 
 - **ccache** keeps compiled files in a shared cache, so a second work folder at
-  the same commit does not compile everything again. The source folder is the
-  cache's base directory, which lets different work folders share entries.
-- **lld** links the programs.
+  the same commit does not compile everything again. To let work folders share
+  entries, paths are made relative and the debug information names the source
+  and build folders as `.` and `build`. Debug such a build from the source folder,
+  or build with the option off.
+- **lld** links the programs, when the selected compiler can use it.
 
-Where the cache lives and how large it may grow is ccache's own setting
-(`~/.config/ccache/ccache.conf`: `cache_dir` and `max_size`). To use another place
-for one shell, set `SUBATHON_CACHE_DIR`; the cache is then
-`$SUBATHON_CACHE_DIR/ccache`. Switch both tools off for one build folder with
-`-DSUBATHON_LOCAL_BUILD_SPEED=OFF`.
+Where the cache lives and how large it may grow is ccache's own setting. On the
+owner's machine `~/.config/ccache/ccache.conf` sets
+`cache_dir = /mnt/data/cache/subathon-bot-ai/ccache` and `max_size = 40G`. To use
+another place, set `SUBATHON_CACHE_DIR` before configuring; the cache is then
+`$SUBATHON_CACHE_DIR/ccache`, and a change needs a new configure run. Switch both
+tools off for one build folder with `-DSUBATHON_LOCAL_BUILD_SPEED=OFF`; do that
+when a local intended-red result differs from CI.
 
 Measured on 6 December 2026 for the full `sqlite-reference-capture-debug` build
-with the CI suite selection (32 cores): 120 s without the tools; 113 s for the
-first build with them; 83 s in a fresh work folder at the same commit, with 71 %
+with the CI suite selection (32 cores): 120 s without the tools; 107 s for the
+first build with them; 74 s in a fresh work folder at the same commit, with 71 %
 of the files taken from the cache. Test files that embed their own folder path are
 compiled again in every folder; they are the remaining time.
