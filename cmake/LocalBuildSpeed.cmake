@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Faster local builds: a shared compiler cache (ccache) and the lld linker.
 # Hosted CI sets CI and is never changed, whatever the option says. CLion sets
-# CLION_IDE; its builds stay plain so that the debugger sees absolute source paths.
-# Switch both tools off elsewhere with -DSUBATHON_LOCAL_BUILD_SPEED=OFF.
-if(DEFINED ENV{CI} OR DEFINED ENV{CLION_IDE})
+# CLION_IDE; there only lld is used, so that the debugger sees absolute source paths.
+# Switch both tools off with -DSUBATHON_LOCAL_BUILD_SPEED=OFF.
+if(DEFINED ENV{CI})
     return()
 endif()
 option(SUBATHON_LOCAL_BUILD_SPEED "Use ccache and lld when they work (local builds)" ON)
@@ -13,8 +13,10 @@ endif()
 
 # A launcher the user defined, also an empty one, wins. The cache location and
 # size come from ccache's own configuration, or from SUBATHON_CACHE_DIR/ccache
-# when that variable is set at configure time.
-if(NOT DEFINED CMAKE_CXX_COMPILER_LAUNCHER AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+# when that variable is set at configure time. With ccache, source paths reach
+# the compiler relative to the build folder, so __FILE__ in a local failure message
+# is relative too (owner decision AH: A, 6 December 2026).
+if(NOT DEFINED ENV{CLION_IDE} AND NOT DEFINED CMAKE_CXX_COMPILER_LAUNCHER AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
     find_program(SUBATHON_CCACHE ccache)
     if(SUBATHON_CCACHE)
         # The base directory makes paths on the command line relative. The prefix

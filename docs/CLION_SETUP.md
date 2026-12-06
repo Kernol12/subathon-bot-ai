@@ -123,15 +123,16 @@ loopback cases does not validate the production server or Windows/Ubuntu deploym
 
 ## Faster local builds
 
-Builds started outside CLion and outside hosted CI use two tools automatically when
-they work ([cmake/LocalBuildSpeed.cmake](../cmake/LocalBuildSpeed.cmake)). Hosted CI
-(`CI` set) and CLion (`CLION_IDE` set) build as before.
+Local builds use two tools automatically when they work
+([cmake/LocalBuildSpeed.cmake](../cmake/LocalBuildSpeed.cmake)). Hosted CI (`CI`
+set) builds as before. CLion (`CLION_IDE` set) uses lld only, without ccache.
 
 - **ccache** keeps compiled files in a shared cache, so a second work folder at
   the same commit does not compile everything again. To let work folders share
   entries, paths are made relative and the debug information names the source
-  and build folders as `.` and `build`. Debug such a build from the source folder,
-  or build with the option off.
+  and build folders as `.` and `build`. A local test failure therefore shows its
+  file as a relative path. To debug such a build, map `build` to the actual build
+  folder in the debugger, or build with the option off.
 - **lld** links the programs, when the selected compiler can use it.
 
 Where the cache lives and how large it may grow is ccache's own setting. On the
