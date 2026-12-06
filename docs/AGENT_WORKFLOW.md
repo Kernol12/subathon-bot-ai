@@ -254,7 +254,11 @@ implementation and gaps.
   owner.
 - **Merge conflicts (owner decision of 6 December 2026).** The coordinator
   resolves merge conflicts. A conflict in a CI file or a frozen test goes to the
-  owner.
+  owner. One case in a CI file stays with the coordinator (owner decision "AG: A"
+  of the same day, keeping the exception of 2026-11-27): when the two sides have
+  each added entries to the same list, such as a suite list, the resolution keeps
+  every added entry of both sides verbatim and adds no other edit, and the
+  coordinator shows the combined diff so that a reviewer can verify it.
 - An author never approves their own work. A reviewer who writes a fix cannot approve
   that fix.
 - Claude sessions author and Codex sessions review. This began as the Claude
@@ -438,8 +442,10 @@ cleanup.
   created. When a folder goes or must stay, the coordinator writes that on its
   line, with the reason for staying.
 - **When a folder goes.** In the turn a session finishes, remove its eligible
-  worktree or clean its eligible build output. A review finishes when its receipt
-  is posted and it owes no re-check. An author finishes when its stage merge is
+  worktree or clean its eligible build output. A review finishes when it owes no
+  re-check and its receipt has been posted or, for a pre-PR review, saved and
+  verified in the local packet. When the draft opens, publish or reference the
+  receipt as required under "Review handoffs and receipts". An author finishes when its stage merge is
   read back. Keep and explain any folder that cannot be removed by an approved
   command. Run final cleanup before closing the issue as Done or freeing its
   slot. When a helper finishes its assignment or a session ends without a merge,

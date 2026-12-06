@@ -714,8 +714,8 @@ task:
   authoring. The one exception is adding a suite to its existing CI job with
   its library-list entry, which is routine task work.
 - Batch checkpoint updates into one documentation PR per stage, not per decision.
-- Follow "Merge conflicts" in [the workflow](../docs/AGENT_WORKFLOW.md). This rule
-  supersedes the 27 November shared-list exception for CI files.
+- Follow "Merge conflicts" in [the workflow](../docs/AGENT_WORKFLOW.md). The
+  27 November shared-list exception for CI files stands there.
 
 ## Settled policy and prerequisites
 
