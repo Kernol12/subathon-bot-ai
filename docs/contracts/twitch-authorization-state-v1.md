@@ -4,7 +4,7 @@
 (contract r11; decisions 333.19 split, 333.21 slice, 333.22 credentials, 333.23–333.28 writer and authority).
 
 **Scope:** the state machine and flows for application setup, credential changes and the broadcaster and bot
-grants; the app-token lifecycle and optional sign-in are #965 (TWITCH-001b). **Consumers:** TWITCH-002, TWITCH-003
+grants; the app token and optional sign-in (#965) are in [twitch-authorization-app-token-sign-in-v1.md](twitch-authorization-app-token-sign-in-v1.md). **Consumers:** TWITCH-002, TWITCH-003
 and TWITCH-004 depend on §2. **Related texts:** the PR body owns the public header, refusals and their mappings,
 authorize URL, projection, budget, examples and gates; the persisted bytes are in
 [twitch-authorization-records-v1.md](twitch-authorization-records-v1.md). **Evidence:** every Twitch fact is
@@ -136,8 +136,8 @@ Every leasable role gets `ended(g)` and is `uncertain`; no further lease is gran
 Recovery is only by restarting the process (the host lifecycle). The restart re-derives state from storage under
 §5: a COMMIT that landed is read back, never replayed or invented.
 
-**Token cleanup.** A token obtained but not installed is revoked best-effort only after a clean `load` shows that
-no stored grant record holds it. It is never revoked after `load_failed`, while store-unavailable, or when a slot
+**Token cleanup.** A token obtained but not installed is revoked best-effort only after a clean `load` of both grant slots and the app-token slot shows
+that no stored record holds its bytes (V333-23; sign-in adds a held-token check, #965). It is never revoked after `load_failed`, while store-unavailable, or when a slot
 is `credential_unreadable`.
 
 **Audit** (l.349; PR body §2): one `AuditFact` only after a management unit returns a clean `committed`. There is
