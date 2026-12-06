@@ -697,7 +697,8 @@ ManualValuationBasis owned_manual(const Fields &f) {
 }
 
 // Stage 4 for a decoded value; `rsv1` is the embedded or supplied RSV1 document,
-// already scanned. Its semantic faults are consistency-stage faults (CR-3).
+// already framed by Scan::snapshot under the codec's ceilings, so only the owning
+// RSV1 pass runs here (SC l.270). Its semantic faults are consistency-stage faults (CR-3).
 ExactValuationBasis decoded_basis(const Fields &f, const Rate &rate, std::string_view rsv1) {
     switch (f.basis) {
     case Basis::identity:
@@ -709,7 +710,7 @@ ExactValuationBasis decoded_basis(const Fields &f, const Rate &rate, std::string
     case Basis::snapshot:
         break;
     }
-    auto snapshot = decode_valuation_snapshot(valuation_snapshot_format_ref, rsv1);
+    auto snapshot = detail::decode_scanned_valuation_snapshot(rsv1);
     const auto input = reconstruct(snapshot.data());
     pair_rate(
         rate_model([&] { return quote_effective_rate(input, f.currency, f.comparison, bridge); }),

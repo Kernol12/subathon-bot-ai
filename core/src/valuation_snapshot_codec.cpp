@@ -464,7 +464,10 @@ EffectiveRateSnapshot decode_valuation_snapshot(std::string_view format_ref,
     scan.model();
     if (const auto error = scan.error())
         fail(*error);
+    return detail::decode_scanned_valuation_snapshot(document);
+}
 
+EffectiveRateSnapshot detail::decode_scanned_valuation_snapshot(std::string_view document) {
     try {
         Reader<true> reader(document);
         const auto input = reader.model();
