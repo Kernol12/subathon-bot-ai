@@ -1233,6 +1233,9 @@ class SqliteApplicationBundleTests final : public QObject {
         QTest::newRow("V-cfg empty head, configuration missing") << 4;
         QTest::newRow("V-bad occupied head, unreadable stored state") << 5;
         QTest::newRow("V-val empty head, invalid candidate") << 6;
+        // V1005T-1, corrections l.133 and 1005.6 Q2: an occupied head never reads the
+        // candidate's configuration. No V-eq twin: same_state compares configuration_ref.
+        QTest::newRow("V-diff-ucfg occupied head, different, configuration not retained") << 7;
     }
     void r1005OlderCatalogKeepsLine239() {
         QFETCH(int, branch);
@@ -1246,6 +1249,8 @@ class SqliteApplicationBundleTests final : public QObject {
             if (branch == 3)
                 candidate.envelope.document.append('x');
             if (branch == 4)
+                candidate.configuration_ref = "cfg-missing";
+            if (branch == 7)
                 candidate.configuration_ref = "cfg-missing";
             if (branch == 5)
                 require(f_->exec("UPDATE subathon_app_states SET balance_count=3 "
@@ -1272,10 +1277,16 @@ class SqliteApplicationBundleTests final : public QObject {
             open(w, *f_);
             std::optional<SqliteBundleInitialDisposition> got;
             SqlRow inside_before, inside_after;
+            qint64 unretained = -1;
             auto r = run(w, [&](auto context) -> QVariant {
                 auto s = context.begin();
                 SqliteApplicationBundleStore store(s);
                 inside_before = tables(s);
+                if (branch == 7)
+                    unretained = s.execute({"SELECT count(*) FROM subathon_retained_configurations "
+                                            "WHERE reference=X'6366672D6D697373696E67'",
+                                            {}})[0][0]
+                                     .toLongLong();
                 if (branch == 6)
                     input_failure([&] { (void)store.retain_initial_state(candidate); },
                                   IE::invalid_state);
@@ -1285,6 +1296,9 @@ class SqliteApplicationBundleTests final : public QObject {
                 s.commit();
                 return 1;
             });
+            if (branch == 7)
+                require(unretained == 0,
+                        "V-diff-ucfg precondition: the candidate's configuration is not retained");
             if (branch == 4 || branch == 5) {
                 known(r, SR::invalid_stored_data);
                 require(!got && f_->snapshot() == before,
@@ -1304,6 +1318,7 @@ class SqliteApplicationBundleTests final : public QObject {
             const std::optional<SqliteBundleInitialDisposition> expected =
                 branch == 2   ? std::optional(SqliteBundleInitialDisposition::already_present)
                 : branch == 3 ? std::optional(SqliteBundleInitialDisposition::conflict)
+                : branch == 7 ? std::optional(SqliteBundleInitialDisposition::conflict)
                               : std::nullopt;
             require(got == expected && inside_after == inside_before && f_->snapshot() == before,
                     "already_present / conflict / pure input failure write no rows");
