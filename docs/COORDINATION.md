@@ -107,9 +107,9 @@ coordinator works under [AGENTS.md](../AGENTS.md) and
 
 ### Advisor authority
 
-- Advisor messages begin "Advisor decision (Claude Opus 5.5, under the owner's
-  standing rules)". The coordinator treats them as owner decisions within
-  the authority granted in the Advisor part.
+- Advisor messages begin "Advisor decision (under the owner's standing rules)".
+  The coordinator treats them as owner decisions within the authority granted in
+  the Advisor part.
 - For an escalated item, the coordinator accepts only the owner's own words, or
   the advisor quoting the owner's explicit answer.
 - An owner answer applies to the same kind of step later in the same task,
@@ -536,9 +536,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   the model change alone. When such a review still owes a re-check, the same
   reviewer session does it on its original model. The owner has named no Claude
   model.
-  The coordinator thread was created on `claude-opus-5-5`, and the coordinator
-  records the actual provider and model of every author and reviewer session, as
-  before.
+  The coordinator records the actual provider and model of every author and
+  reviewer session, as before.
 - **A Codex review at a usage limit.** The review waits and other authorized work
   continues. "Provider usage limits" in [the advisor part](#advisor)
   applies unchanged. While "Codex authors and helpers" below is in force,
