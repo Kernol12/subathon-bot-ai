@@ -619,7 +619,7 @@ class MilestoneGroupRestartTests final : public QObject {
             unpublished(result.work, TransactionOutcome::outcome_unknown,
                         WorkError::uncertain_outcome);
             require(!result.disposition, "Ambiguity carries no committed eligibility publication");
-            file.reopen();
+            file.restart();
             require(file.reads(releases_query) == first_released_rows,
                     "Independent read sees what actually committed, including the later pending "
                     "groups");
@@ -823,7 +823,7 @@ class MilestoneGroupRestartTests final : public QObject {
                     "Install real post-COMMIT acknowledgement loss");
             unpublished(first_bonus_work(file, ports), TransactionOutcome::outcome_unknown,
                         WorkError::uncertain_outcome);
-            file.reopen();
+            file.restart();
             require(
                 file.reads(effects_query) == first_effect &&
                     file.reads(receipts_query) == first_bonus_receipt,

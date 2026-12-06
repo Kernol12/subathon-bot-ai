@@ -775,7 +775,7 @@ class SqliteRateOverrideWriterTests : public QObject {
                 expect_refusal(*save(file, stale)->staged, RateStoreRefusal::stale);
             } else {
                 expect_first_image(file, preview);
-                file.reopen();
+                file.reopen({}, fault == 0);
                 seed_second(file);
                 const auto committed = rate_image(file);
                 expect_receipt(std::get<RateReceiptSelection>(recover(file, preview)),

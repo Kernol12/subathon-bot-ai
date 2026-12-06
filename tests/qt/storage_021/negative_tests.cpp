@@ -122,8 +122,11 @@ void run_specimen(const QString &donor, V23NegativeSpecimen::Phase phase) {
 }
 
 // After the writer stops, normal reopen restores the owner and the store is exact v22.
-void require_reopened_v22(NegativeRun &run) {
+// `restart` reopens a complete copy, as after an uncertain outcome (restart_store_copy.hpp).
+void require_reopened_v22(NegativeRun &run, bool restart = false) {
     shutdown_writer(run.writer);
+    if (restart)
+        run.file.restart();
     SqliteWriter reopened;
     require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
             "Normal reopen after the refused rebuild");
@@ -265,7 +268,7 @@ void rebuild_exception(const QString &donor) {
         require(sql[i] == "ROLLBACK" || sql[i].startsWith("PRAGMA "),
                 "Only rollback and setting restoration follow the exception");
     require_retired(run.writer);
-    require_reopened_v22(run);
+    require_reopened_v22(run, outcome == TransactionOutcome::outcome_unknown);
 }
 
 // I21-I1 (b): an unclassified exception during restoration after a confirmed COMMIT.

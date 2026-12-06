@@ -470,7 +470,10 @@ class Storage026ReceiptTests final : public QObject {
                 require(f.db.writer().enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) ==
                             StorageError::shutting_down,
                         "Uncertain owner disables later admission on the same writer");
-            f.db.reopen();
+            if (lostAcknowledgment)
+                f.db.restart();
+            else
+                f.db.reopen();
             require(
                 f.db.rows("SELECT receipt_id,ordinal FROM main.subathon_receipt_attempts") ==
                         SqlRows{{blob8(1), 1}} &&
@@ -546,7 +549,10 @@ class Storage026ReceiptTests final : public QObject {
                             result.contribution_id == core::ContributionId{0},
                         "Existing producer owns exact original and CID before the gate");
             }
-            f.db.reopen();
+            if (phase == 1)
+                f.db.restart();
+            else
+                f.db.reopen();
             const auto before = protected_data(f.db);
             const auto anchor =
                 f.db.rows("SELECT original_receipt_id FROM main.subathon_contributions");
@@ -718,7 +724,7 @@ class Storage026ReceiptTests final : public QObject {
             } else {
                 stage(first, 7);
             }
-            f.db.reopen(managed_limits);
+            f.db.reopen(managed_limits, fault == 2);
             const auto bound = SqlRows{{first.intake_ref, blob8(7), 1, first.capture}};
             require(basis() == bound,
                     "First completed receipt COMMIT selects the immutable capture");
@@ -775,7 +781,7 @@ class Storage026ReceiptTests final : public QObject {
                 stopped_completion(work, fault == 4);
                 require(fault == 4 ? !staged : staged && staged->contribution_id == cid,
                         "No acknowledged evidence reply is published across the fault");
-                f.db.reopen(managed_limits);
+                f.db.reopen(managed_limits, fault == 4);
                 require(
                     f.db.rows("SELECT contribution_id,original_receipt_id "
                               "FROM main.subathon_contributions") ==
@@ -969,7 +975,7 @@ class Storage026ReceiptTests final : public QObject {
                 const auto [staged, lost] = evidence_work(f.db, input, locator.receipt);
                 require(!staged && lost.transaction == TransactionOutcome::outcome_unknown,
                         "Lost evidence acknowledgment publishes no typed reply");
-                f.db.reopen(activityless_limits);
+                f.db.restart(activityless_limits);
                 const auto replay = evidence(f.db, input, locator.receipt);
                 require(replay.disposition == ContributionLinkDisposition::duplicate,
                         "ACCT-002 replay selects the durable original after the lost ACK");
@@ -1000,7 +1006,7 @@ class Storage026ReceiptTests final : public QObject {
                 require(stopped == HistoryStatus::staged &&
                             lost.transaction == TransactionOutcome::outcome_unknown,
                         "The disposition COMMIT acknowledgment is lost after staging");
-                f.db.reopen(activityless_limits);
+                f.db.restart(activityless_limits);
                 const auto [retried, retry_work] = dispose(f.db, input, locator, committed);
                 require(retried == HistoryStatus::exact_replay,
                         "Recovered disposition selects its durable phase 3 once");

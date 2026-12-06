@@ -717,7 +717,7 @@ class SqliteFinancialRefundsTests final : public QObject {
                             f.writer->enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) !=
                                 StorageError::none,
                         "Lost physical COMMIT acknowledgement closes writer admission");
-                f.reopen_closed();
+                f.restart_closed();
             } else {
                 require(result.transaction == TransactionOutcome::committed &&
                             result.error == WorkError::work_exception && after_commit,

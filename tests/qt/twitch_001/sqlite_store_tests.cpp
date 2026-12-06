@@ -304,7 +304,7 @@ class TwitchSqliteStore : public QObject {
                  srv::StorageError::none);
         QCOMPARE(s.stage({guard(Slot::application, nullptr)}, {put(Slot::application, v1)}).result,
                  StageResult::writer_terminal);
-        s.reopen();
+        s.restart();
         const auto got = s.load({Slot::application});
         QVERIFY(holds_exactly(got, {Slot::application}));
         QVERIFY(value_of(got, Slot::application));
@@ -378,7 +378,7 @@ class TwitchSqliteStore : public QObject {
         QCOMPARE(s.stage({guard(Slot::broadcaster, nullptr)}, {put(Slot::broadcaster, v4)}).result,
                  StageResult::writer_terminal);
         QVERIFY(refused(s.load({Slot::bot}), LoadFailure::writer_terminal));
-        s.reopen();
+        s.restart();
         QCOMPARE(s.peek(Slot::application).bytes, v1);
     }
     // W6 (l.79-80; C333-ADM shutting_down): a call after shutdown() was requested.

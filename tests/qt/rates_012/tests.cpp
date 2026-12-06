@@ -402,7 +402,7 @@ class RateCredentialTests final : public QObject {
             unknown(staged.completion);
             expect(f.owner.finish_change(replace, staged.completion), Result::held,
                    "Lost acknowledgement holds use and publishes no success");
-            f.db.reopen();
+            f.db.restart();
             f.refused_use(old_selection, old_selection, Result::held);
             auto [read, done] = f.readback();
             expect(read.status, Result::present, "Healthy management readback sees an exact row");
@@ -917,7 +917,7 @@ class RateCredentialTests final : public QObject {
                 unknown(staged.completion);
                 expect(f.owner.finish_change(insert, staged.completion), Result::held,
                        "Abnormal insert completion cannot publish mutation success");
-                f.db.reopen();
+                f.db.restart();
                 if (witness == Witness::unrelated) {
                     Buffer other(31);
                     const auto unrelated =

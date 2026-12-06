@@ -723,7 +723,7 @@ JOIN main.subathon_retained_contexts d ON d.reference=?
                 require(!result && !work.value && work.error == WorkError::uncertain_outcome &&
                             work.transaction == TransactionOutcome::outcome_unknown,
                         "An actual lost COMMIT acknowledgement publishes no success");
-                file.db.reopen(minimum);
+                file.db.restart(minimum);
             } else if (scenario == 1 || !stages) {
                 const auto status = scenario == 1   ? Status::known_rollback
                                     : scenario == 3 ? Status::exact_replay

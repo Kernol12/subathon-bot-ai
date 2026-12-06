@@ -401,7 +401,7 @@ class Storage027CommandsTests final : public QObject {
                                : fault == 1 ? WorkError::uncertain_outcome
                                             : WorkError::work_exception;
             require(turn.work.error == error, "Writer retains the exact first work error");
-            f.db.reopen(profile());
+            f.db.reopen(profile(), fault == 1);
             if (fault == 0) {
                 require(journal(f.db).isEmpty() && causes(f.db).isEmpty() &&
                             cancellations(f.db, key.operation).isEmpty(),
@@ -463,7 +463,7 @@ class Storage027CommandsTests final : public QObject {
                     "selection");
 
             bound.reset();
-            f.db.reopen(profile());
+            f.db.restart(profile());
             Authority current;
             current.configuration = "later-owner-configuration";
             current.captures.clear();
@@ -1083,7 +1083,7 @@ class Storage027CommandsTests final : public QObject {
                 require(adapter_calls == 1, "Normal claim permits precisely one fake adapter call");
             }
 
-            f.db.reopen(profile());
+            f.db.reopen(profile(), lost_claim_ack);
             require(claimed_rows() == SqlRows{{QString("blob")}},
                     "Cold reopened intent retains its consuming handoff claim");
             const auto repeat = claim(handoff);
