@@ -13,17 +13,18 @@
 // stopped store at a new path.
 //
 // These tests used a same-path reopen in the same process to stand for "the
-// program restarts". #1170 makes the writer refuse that reopen once an outcome
-// on the path is uncertain, so the restarted program opens a copy instead.
+// program restarts". #1170 will make the writer refuse that reopen once an
+// outcome on the path is uncertain, so the restarted program opens a copy instead.
 //
 // Callers copy only after the retired writer and every reader or observer they
-// hold on the store have closed. The retired writer closed its connection
-// through its fail-close step, so its transaction has ended and none of its
-// state stays in memory: the files on disk are then exactly what a restarted
-// program finds. The copy takes every file that can carry the store: the main
-// database, its WAL (-wal), the WAL index (-shm) and a rollback journal
-// (-journal). A copied WAL recovers the same committed frames as the original,
-// and SQLite rebuilds the WAL index when the copy is first opened.
+// hold on the store have closed. The retired writer has closed its connection
+// (through its fail-close step, or `retire` and `close()` on the v23 rebuild
+// path), so its transaction has ended and none of its state stays in memory:
+// the files on disk are then exactly what a restarted program finds. The copy
+// takes every file that can carry the store: the main database, its WAL (-wal),
+// the WAL index (-shm) and a rollback journal (-journal). A copied WAL recovers
+// the same committed frames as the original, and SQLite rebuilds the WAL index
+// when the copy is first opened.
 //
 // The copy is refused when a destination file already exists, a file fails to
 // copy or differs from its source, or a side file appears or disappears while
