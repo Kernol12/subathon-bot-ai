@@ -84,10 +84,11 @@ if(BUILD_TESTING AND SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
     subathon_target_options(subathon_rule_simulator)
 endif()
 
-# RATES-009: pure EVK1 retained codec helpers (Stage 1 stub until I1).
+# RATES-009: pure EVK1 retained codec helpers over the core pipeline (core/src).
 if(TARGET subathon_exact_valuation)
     add_library(subathon_retained_exact_valuation STATIC EXCLUDE_FROM_ALL src/retained_exact_valuation.cpp)
-    target_include_directories(subathon_retained_exact_valuation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_include_directories(subathon_retained_exact_valuation
+        PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" PRIVATE "${PROJECT_SOURCE_DIR}/core/src")
     target_link_libraries(subathon_retained_exact_valuation PUBLIC subathon_exact_valuation)
     subathon_target_options(subathon_retained_exact_valuation)
 endif()

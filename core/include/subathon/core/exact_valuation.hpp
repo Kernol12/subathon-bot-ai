@@ -64,7 +64,13 @@ struct ExactRetainedValuationData {
     ExactValuationBasis basis;
 };
 
-// Immutable admitted value. Only the factory and the ERV1 decoder construct it.
+namespace detail {
+// Core half of the server's EVK1 helpers (core/src/exact_valuation_key.hpp). Not a
+// public API: it shares the ERV1 stages and builds the hydrated value.
+struct ExactValuationKeyCodec;
+} // namespace detail
+
+// Immutable admitted value. Only the factory and the ERV1/EVK1 decoders construct it.
 class ExactRetainedValuation final {
   public:
     ExactRetainedValuation(const ExactRetainedValuation &) = default;
@@ -83,6 +89,7 @@ class ExactRetainedValuation final {
     friend ExactRetainedValuation
     make_exact_retained_valuation(const ExactRetainedValuationInput &);
     friend ExactRetainedValuation decode_exact_retained_valuation(const ExactValuationDocument &);
+    friend struct detail::ExactValuationKeyCodec;
     ExactRetainedValuationData data_;
 };
 

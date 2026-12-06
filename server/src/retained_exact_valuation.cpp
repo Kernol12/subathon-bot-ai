@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <stdexcept>
-#include <subathon/server/retained_exact_valuation.hpp>
+#include "exact_valuation_key.hpp"
 
-// RATES-009 Stage 1 stub: intentionally unimplemented until observed red.
+#include <subathon/server/retained_exact_valuation.hpp>
+#include <utility>
+
+// RATES-009: thin typed wrappers. The EVK1 grammar, stage order and hydration are
+// the core pipeline's (core/src/exact_valuation.cpp), shared with ERV1.
 namespace subathon::server {
-namespace {
-[[noreturn]] void not_implemented() {
-    throw std::logic_error("RATES-009 retained exact valuation is intentionally unimplemented");
-}
-} // namespace
+using Codec = core::detail::ExactValuationKeyCodec;
 
 RetainedExactValuationDocument
-encode_retained_exact_valuation(const core::ExactRetainedValuation &) {
-    not_implemented();
+encode_retained_exact_valuation(const core::ExactRetainedValuation &value) {
+    auto [key, snapshot] = Codec::encode(value);
+    return {std::move(key), std::move(snapshot)};
 }
 
 core::ExactRetainedValuation
-decode_retained_exact_valuation(const RetainedExactValuationDocument &) {
-    not_implemented();
+decode_retained_exact_valuation(const RetainedExactValuationDocument &document) {
+    return Codec::decode(document.value, document.snapshot ? &*document.snapshot : nullptr);
 }
 } // namespace subathon::server
