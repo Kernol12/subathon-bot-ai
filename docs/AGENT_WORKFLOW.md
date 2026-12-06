@@ -485,10 +485,10 @@ cleanup.
   If there is nothing to save, the folder list says "nothing to save". If
   anything cannot be saved or a check fails, the folder stays and the folder list
   says why.
-- **Write-protected content.** Before a removal, check the folder for files or
-  directories that the session may not delete. If there are any, leave the folder
-  in place, list it with the path of that content and report it to the owner. Do
-  not change permissions.
+- **Write-protected content.** Before removing a worktree or cleaning a build
+  tree, check it for write-protected files or directories. If any are present,
+  skip the removal or clean, list the protected paths on the task issue, and
+  report them to the owner. Do not change permissions.
 - **How.** Remove a worktree with `git worktree remove` and its exact path, one
   per command, with no glob and no force option. Clean build output in a worktree
   that stays with the build tool's own clean command, for example
