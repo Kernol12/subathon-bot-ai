@@ -544,7 +544,8 @@ void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
                                record->original_facts,
                                record->original_arrival,
                                std::nullopt};
-    revision.captured.valuation = {core::PlanValuationState::not_applicable, std::nullopt};
+    revision.captured.valuation = {core::PlanValuationState::not_applicable, std::nullopt,
+                                   std::nullopt};
     if (SqliteApplicationPlanStore(s).retain_initial(plan_ref, revision) !=
         SqlitePlanInitialDisposition::inserted)
         refuse(ChainRefusal::conflict);
