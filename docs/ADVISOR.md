@@ -32,7 +32,9 @@ reason.
 3. Decide each question or escalate it.
 4. Check that every In progress task has running work. The one exception is a task
    held In progress because the Parked limit is reached, with the reason recorded
-   on its issue ([AGENTS.md](../AGENTS.md)).
+   on its issue ([AGENTS.md](../AGENTS.md)). For a task in the trial's fourth
+   slot, check that its current stage is still eligible and that running work or
+   a pending gate named in "Fourth slot" of the checkpoint accounts for the slot.
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
@@ -131,7 +133,7 @@ Night queue is retired. Labels:
 
 After parking a task, start the next eligible Ready task in the same turn when
 the active limits allow it. A Parked task without an open question resumes when
-a slot is available or returns to Ready. Starting the next test stage does not
+a slot that its stage may use is available or returns to Ready. Starting the next test stage does not
 require separate authorization.
 
 ## Day and night
@@ -144,7 +146,8 @@ point 2 gives the reason.
   [AGENTS.md](../AGENTS.md), including the MVP rule, at any hour.
 - A task that waits on an escalation parks, and the next one starts within those
   limits. When the Parked limit is reached, a task that would park stays In
-  progress instead, as [AGENTS.md](../AGENTS.md) says.
+  progress instead, as [AGENTS.md](../AGENTS.md) says; "Fourth slot" in the
+  checkpoint limits this for a task in the fourth slot.
 - Open escalations reach the owner through the digests, as described under
   "Decision log" above.
 - A task with malformed-input tests or HTTP, SDK or ELF material is selected at any
@@ -170,7 +173,8 @@ fresh Claude review then takes the place of that Codex review, and the task is
 not parked for it. When OpenAI's filter refuses a Codex author or helper
 session started under the trial's item "Codex authors and helpers", apply that
 item's takeover when its conditions are met: one fresh Claude session takes the
-same brief, and the task is not parked for it. Otherwise apply "Refused steps".
+same brief, and the task is not parked for it; for a task in the fourth slot,
+"Fourth slot" there applies before that session starts. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider, except a refused cleanup under the cleanup
 provision. For those refusals, the trial supersedes steps 2 to
@@ -188,7 +192,7 @@ under item 1 of "Escalated to the owner".
 1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
    an otherwise authorized step, or the next step requires restricted material,
    the coordinator parks the task (or holds it In progress when the Parked limit is
-   reached, as [AGENTS.md](../AGENTS.md) says) and records the exact step in a numbered
+   reached, as [AGENTS.md](../AGENTS.md) and, for the fourth slot, the checkpoint say) and records the exact step in a numbered
    question for the advisor. Use `security-blocked` for a safeguard refusal.
    Preserve the evidence. The coordinator makes no retry or rewording and sends
    no execution request to another provider.
@@ -217,7 +221,9 @@ under item 1 of "Escalated to the owner".
 When a provider reports a usage limit, the advisor tells the owner once, in the
 next digest or at once when all work is stopped, and attempts a short resume every
 hour. Resume on the existing allocation
-with the same provider.
+with the same provider. For Codex allocations under the trial's item "Codex
+authors and helpers", "Reviews come first" in the checkpoint sets the order of
+the hourly attempts.
 
 ## Review
 

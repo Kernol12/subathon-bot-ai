@@ -64,6 +64,9 @@ task uses one PR for both stages:
    implementation commits enrol them in their CI job, so that no required check
    runs them red. Only the final head, with every required check passing, merges.
 
+For a task in the trial's fourth slot, apply "Fourth slot" in the checkpoint when
+the tests stage closes, before starting implementation.
+
 The tests stage adds at most 800 lines of tests and fixtures unless the issue names
 a larger number and the reason. Write one test per row of the examples table and
 per named edge case. The test reviewer names every test that could be removed

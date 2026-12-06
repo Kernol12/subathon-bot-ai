@@ -263,7 +263,8 @@ and providers — default restored" and "Codex model") wherever they differ from
   before.
 - **A Codex review at a usage limit.** The review waits and other authorized work
   continues. "Provider usage limits" in [docs/ADVISOR.md](../docs/ADVISOR.md)
-  applies unchanged. The Codex gate stays pending, and this paragraph gives no
+  applies unchanged; for Codex allocations under "Codex authors and helpers",
+  "Reviews come first" there sets the order of the hourly attempts. The Codex gate stays pending, and this paragraph gives no
   permission to replace it with a Claude review. If the owner decides otherwise
   for one tier A review, its proof links that decision in `owner_authorization`;
   that `tools/workflow.py` accepts such a link grants nothing by itself.
@@ -397,7 +398,9 @@ and providers — default restored" and "Codex model") wherever they differ from
     provider connector; restricted material; a task or file with a recorded
     refusal. When in doubt the stage does not qualify. When the author finds
     that it needs a file or behaviour outside the recorded list, it stops and
-    reports, and the coordinator reassesses before any further work; a stage
+    reports, and the coordinator reassesses before any further work (for a task
+    in the fourth slot, "Fourth slot" applies before a replacement author
+    starts); a stage
     that no longer qualifies goes to a fresh Claude author as an ordinary
     reassignment. Both assignments are recorded in the handoff, and every
     session that wrote any part of the stage is listed as an author, in tier A
@@ -456,7 +459,8 @@ and providers — default restored" and "Codex model") wherever they differ from
       in ignored storage under `build/evidence/`. That patch is evidence and is
       not published.
     - The coordinator starts exactly one fresh Claude session with the refused
-      brief word for word, on the session's last local commit. That session
+      brief word for word, on the session's last local commit. For a task in
+      the fourth slot, "Fourth slot" applies before that session starts. That session
       has taken no other part in the task. It may read the patch and reuse
       what it judges correct; whatever it commits is its own work and is
       reviewed like any other part of the stage. For a helper, the fresh
@@ -492,46 +496,73 @@ and providers — default restored" and "Codex model") wherever they differ from
     to a Claude author, recorded before it starts; a stage already started with
     a Codex author waits and is not moved.
   - **Fourth slot (owner decision, 2026-12-06).** The owner approved "a fourth
-    slot that only a Codex-authored stage may use, as part of the trial", with
-    the words "codex slot yes", after the first stage under this item had waited
-    4 hours 28 minutes for a free slot (#1178, Ready 00:04, started 04:32 on
-    2026-12-06). It applies from the merge of the pull request that added this
-    paragraph. While this item is in force, the coordinator may keep one task In
-    progress beside the three that [AGENTS.md](../AGENTS.md) allows, under
-    these conditions:
-    - The task's current stage qualifies under "Which stages qualify" and was
-      started with a Codex author under this item, with the assignment
-      recorded on the issue before the start. The assignment also records that
-      the task holds the fourth slot.
-    - The fourth slot holds one task at a time. A stage that qualifies may
-      also use one of the three ordinary slots; a stage with a Claude author
-      never uses the fourth slot.
-    - Every other limit is unchanged and counts all four tasks: different
-      modules, at most one migration at a time, the Parked limit, serialized
-      local test execution, and "Reviews come first" below. The task is picked
-      by the normal order in [AGENTS.md](../AGENTS.md) among the eligible Ready
-      tasks whose next stage qualifies.
-    - The task holds the fourth slot through the stage's reviews, CI and merge,
-      and through a wait at a Codex usage limit. When the stage has merged, the
-      task keeps the fourth slot only if its next stage also qualifies and
-      starts with a Codex author. Otherwise it moves to an ordinary slot when
-      one is free, and until then it returns to Ready with the reason recorded
-      on its issue.
-    - When the stage goes to a Claude author, by a takeover or a reassignment
-      under this item, the task moves to an ordinary slot if one is free. If
-      none is free, it keeps the fourth slot until that stage has merged, and
-      the coordinator starts no other task in the fourth slot meanwhile. The
-      coordinator records this on the issue and the advisor lists it in the
-      owner's next digest.
-    - The fourth slot ends with this item. After the end the coordinator starts
-      no task in it; a stage already started there may finish.
+    slot that only a Codex-authored stage may use, as part of the trial, to be
+    judged with it on Wednesday", with the words "codex slot yes", after the
+    first stage under this item had waited 4 hours 28 minutes for a free slot
+    (#1178, Ready 00:04, started 04:32 on 2026-12-06). It applies from the
+    merge of the pull request that added this paragraph. While this item is in
+    force, the coordinator may keep one task In progress beside the three that
+    [AGENTS.md](../AGENTS.md) allows, under these conditions:
+    - **Who may use it.** The task's current stage qualifies under "Which
+      stages qualify" and was started with a Codex author under this item, with
+      the assignment recorded on the issue before the start. The assignment
+      also records that the task holds the fourth slot. A stage with a Claude
+      author never uses the fourth slot.
+    - **Counting.** Each In progress task counts in exactly one slot. At most
+      three tasks hold ordinary slots and at most one holds the fourth slot.
+      The different-module limit and the limit of one migration apply across
+      all In progress tasks. The Parked limit, serialized local test execution
+      and "Reviews come first" above are unchanged. The MVP rule, the desktop
+      priority and the normal order in [AGENTS.md](../AGENTS.md) decide the
+      pick among the Ready tasks eligible for the fourth slot.
+    - **Holding it.** The task holds the fourth slot while that stage has
+      running work or a recorded pending gate: a review, CI, the merge, or a
+      resume at a Codex usage limit on the existing allocation.
+    - **When the stage closes.** The coordinator checks eligibility again when
+      the current stage closes under [the workflow](../docs/AGENT_WORKFLOW.md),
+      also when a tier B tests stage closes before implementation in the same
+      PR. When the issue is complete, the slot is released. Otherwise the task
+      keeps the fourth slot only if its next stage qualifies and starts in that
+      turn with a recorded Codex author assignment, as "Reviews come first"
+      allows. If not, the task releases the fourth slot. It takes an ordinary
+      slot if one is available under the standing limits. If none is, the issue
+      returns to Ready for its next stage, with the reason and the receipts of
+      the completed stage recorded on it, and the normal pick order applies.
+    - **When the stage stops qualifying or needs a Claude author.** This covers
+      a reassessment under "Which stages qualify" and the takeover under
+      "Claude takeover after a filter-refused Codex author or helper". The
+      coordinator stops the stage's work, preserves the existing evidence and
+      releases the fourth slot before any Claude author starts. If an ordinary
+      slot is available under the standing limits, the task moves into it and
+      the authorized Claude session starts there. If none is, the issue returns
+      to Ready with the unfinished stage, the preserved work and the next
+      authorized step recorded on it, and resumes that same stage when it is
+      picked under the normal order and can take an ordinary slot. The stage
+      keeps its recorded review sequence and its review receipts. The existing
+      refusal and escalation rules apply to any stop that is still open.
+    - **Parking.** Parking releases the fourth slot. At the Parked limit, a
+      task stays In progress in the fourth slot only while its current stage
+      remains eligible. A task that resumes from Parked must meet the
+      conditions of the slot it takes. When a task that waits on an escalation
+      has lost its eligibility and neither a Parked place nor an ordinary slot
+      is available, it releases the fourth slot and returns to Ready with
+      `owner-hold`, and with `security-blocked` where that label applies; the
+      escalation and the stop stay in force (owner decision, 2026-12-06).
+    - **End.** When the owner ends this item or the Claude trial, the fourth
+      slot is released at that moment. A stage started there continues only in
+      an ordinary slot. If capacity alone prevents that, the issue returns to
+      Ready for the same unfinished stage, with its work, recorded review
+      sequence and receipts preserved. Existing refusal stops and the standing
+      escalation and Parked rules stay in force.
   - **Report and end.** The advisor lists in every digest, by kind, the stages
     started with a Codex author, each filter refusal and takeover, and the fix
-    rounds of each such stage. The advisor also lists each task that held the
-    fourth slot, how long it waited in Ready before its start, and each case
-    where a stage with a Claude author kept the fourth slot. Three working days after the merge of #1166 the
+    rounds of each such stage. The advisor also lists each use of the fourth slot by
+    issue and stage, with the Ready and start times, whether all three ordinary
+    slots were held at the start, the release time when known, and any delay
+    when the stage had to move to an ordinary slot. Three working days after the merge of #1166 the
     advisor puts the count to the owner with the options to keep, widen or end
-    this item. The report does not end it; only the owner does. When the owner
+    this item. That report gives the fourth-slot results beside the #1178
+    baseline and asks the owner to judge the slot with this item. The report does not end it; only the owner does. When the owner
     ends this item, or the Claude trial as "Ending the trial" below says, the
     coordinator starts no new assignment under this item. Completed work and
     receipts stay valid, and each started stage keeps its recorded review
@@ -542,8 +573,11 @@ and providers — default restored" and "Codex model") wherever they differ from
     refused step resumes only after the owner's disposition. Removing this item also removes its pointers in
     "Roles" and "Refused steps" above, in "Roles" of
     [the workflow](../docs/AGENT_WORKFLOW.md), in "Security-blocked tasks" in
-    [docs/ADVISOR.md](../docs/ADVISOR.md) and in point 2 of ADR-0014, and the sentence
-    on the fourth slot in the slot rule of [AGENTS.md](../AGENTS.md).
+    [docs/ADVISOR.md](../docs/ADVISOR.md) and in point 2 of ADR-0014, and every
+    pointer to "Fourth slot": in the slot rule and the Parked rule of
+    [AGENTS.md](../AGENTS.md), in "Task sequence" of the workflow, and in the
+    turn check, "Day and night", "Security-blocked tasks" and "Provider usage
+    limits" of docs/ADVISOR.md.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
@@ -553,7 +587,9 @@ and providers — default restored" and "Codex model") wherever they differ from
 - **Ending the trial.** Ending it removes this paragraph and the three passages
   that point to it: in "Roles" of [the workflow](../docs/AGENT_WORKFLOW.md), at the
   head of "Security-blocked tasks" in [docs/ADVISOR.md](../docs/ADVISOR.md) and in
-  point 2 of ADR-0014. It also lists the coordinator the owner then names. The
+  point 2 of ADR-0014. It also applies the cleanup in "Report and end" of "Codex
+  authors and helpers", including the removal of the fourth-slot rule and every
+  pointer to it. It also lists the coordinator the owner then names. The
   three paragraphs above apply again. Before removing the trial
   paragraph, carry forward the stop in each still-open escalation for a step
   refused during the trial. Keep the exact refused step stopped across sessions,
