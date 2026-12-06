@@ -93,4 +93,4 @@ cache and `downloads/` holds downloaded libraries and tools.
 "Codex authors and helpers" with its fourth slot, in
 [the coordination page](../docs/COORDINATION.md): the advisor's report with the
 options to keep, widen or end it is due three working days after the merge of
-#1166, on 9 December 2026. Only the owner ends it.
+#1166, on 9 December 2026.

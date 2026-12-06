@@ -276,13 +276,12 @@ without parking the task for this refusal.
 
 Apply "Refused steps" under "Roles and providers — Claude default" in
 "Standing owner rules" below. When a Claude runner refuses a command,
-apply that paragraph's "Plain second attempt" item first to determine whether the
+apply "Plain second attempt" under the same heading first to determine whether the
 session may retry, continue with an excluded action left undone, or must stop.
-When OpenAI's filter refuses a Codex review, apply that paragraph's item "Claude
-review after a filter-refused Codex review" when its conditions are met: one
+When OpenAI's filter refuses a Codex review, apply "Claude review after a filter-refused Codex review" under the same heading when its conditions are met: one
 fresh Claude review then takes the place of that Codex review, and the task is
 not parked for it. When OpenAI's filter refuses a Codex author or helper
-session started under that paragraph's item "Codex authors and helpers", apply that
+session started under "Codex authors and helpers" under the same heading, apply that
 item's takeover when its conditions are met: one fresh Claude session takes the
 same brief, and the task is not parked for it; for a task in the fourth slot,
 "Fourth slot" there applies before that session starts. Otherwise apply "Refused steps".
