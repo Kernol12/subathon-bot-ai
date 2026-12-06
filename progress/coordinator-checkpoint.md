@@ -185,9 +185,8 @@ two rounds need no round approval, rounds three to five need the advisor, and a
 round addressing any such new defect from round six onward needs the owner.
 Findings from the first review of a new revision use
 the new revision's fix rounds. A fix commit sent for re-check is not a new revision
-and starts no new count. Who approves a round beyond the second is set by "Fix
-rounds" in [the workflow](../docs/AGENT_WORKFLOW.md): the advisor for rounds three
-to five and for small rounds six to ten, the owner for every other round. That rule
+and starts no new count. Use "Fix rounds" in
+[the workflow](../docs/AGENT_WORKFLOW.md) to determine who approves the round. That rule
 replaces the instruction of 2026-11-18 to ask the owner before a third round. The
 other stop rules continue to apply.
 
@@ -306,8 +305,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   step is not a usage limit and is
   never resumed by the hourly attempt. A refused Codex review leaves its gate
   pending like one at a usage limit, unless "Claude review after a filter-refused
-  Codex review" applies to it. While the trial stands, for a refused step
-  this rule takes the place of steps 2 to 4 of "Security-blocked tasks" and of the
+  Codex review" applies to it. For a refused step, this rule takes the place of
+  steps 2 to 4 of "Security-blocked tasks" and of the
   sentence in point 2 of
   [ADR-0014](../docs/decisions/0014-plain-test-runs-and-leaner-tasks.md) by which
   the advisor starts a Claude track: no Claude track and no Junie run is assigned
@@ -359,7 +358,10 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   The review can be a tier B
   review, a tier A verification or a re-check of either. The item never applies
   to a usage limit, to a refusal by the Codex approval review, a sandbox or a
-  permission check, or to any step that is not a review. One Claude review then
+  permission check, or to any step that is not a review. A change to
+  instructions for agents still requires its independent Codex review. If that
+  review is refused, leave the gate pending and escalate under "Refused steps".
+  One Claude review then
   takes the place of that Codex review, under all of these conditions:
   - No session retries the Codex review, and no session rewords its brief.
   - The coordinator records the refused Codex attempt in a comment on the task's
@@ -401,9 +403,9 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
     owner rule in [AGENTS.md](../AGENTS.md), and the coordinator keeps the shared
     CMake, CI, acceptance map and checkpoint, as "Parallel work" above says. One
     narrow exception to the kinds check exists: adding the stage's suite to its
-    existing CI job with its library-list entry. The assignment records those
-    paths, and the coordinator makes or integrates that edit in the shared
-    files, as for any author. Every other CI or `tools/` change in a stage means
+    existing CI job with its library-list entry. The assignment records the suite-enrolment paths. The coordinator writes the
+    shared CI edit, including the suite's existing-job entry, and records the
+    library-list entry in the assignment. Every other CI or `tools/` change in a stage means
     the stage does not qualify.
   - **Which stages qualify.** Before assigning a stage, the coordinator lists in
     the assignment on the issue the files the stage changes, the files and

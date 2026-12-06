@@ -236,7 +236,7 @@ apply to that stage.
   re-checks belong to that same round, and the approval and small-round rules
   apply to the full round. A separate test-only commit or review packet does not
   restart its count. The checkpoint's revision rule applies to a genuinely new
-  review, and its owner stop to new defects found after a fix round.
+  review. New defects found after a fix round follow "Fix rounds" below.
 
 ## Roles
 
@@ -279,7 +279,7 @@ the PR description when the PR opens.
 | --- | --- | --- |
 | A — full cycle | Exact accounting, rounding and reversal; authentication, sessions, credentials and permissions; SQL migrations and the single writer; thread ownership, host lifecycle and shutdown; contracts that define any of these | Claude initial review → the author's fixes with a separate Codex verification → fresh Claude closing review |
 | B — single review | All other product code, tests, contracts, build and CI changes | One independent review; the same reviewer re-checks the fixes |
-| C — checks only | Documentation, briefs, checkpoint and comments that change no requirement, test, build or evidence claim | Required CI |
+| C — checks only | Documentation, briefs, checkpoint and comments that change no requirement, test, build, evidence claim or instruction for agents | Required CI |
 
 - When the tier is unclear, use the higher one. Any reviewer may escalate a change.
 - **Agent rules.** Any change to instructions for agents, wherever recorded,
@@ -381,8 +381,8 @@ rather than in prose. The specification stays the single statement of what to bu
   300 lines; split it or move detail into tests if it grows.
 - Existing contracts stay as they are. Trim one when a task next revises it, and
   prefer the header and tests over the prose once the code exists.
-- Inside one module, write no new prose contract. The header is the contract,
-  together with the case table where "Case tables" calls for one.
+- Inside one module, write no new prose contract. The public header or schema is
+  the contract, together with the case table where "Case tables" calls for one.
 - Write no new `-corrections` file. A correction goes into the contract it corrects.
   A task that next revises a contract with corrections files folds them into that
   contract and removes them.
@@ -440,13 +440,20 @@ cleanup.
   is posted and it owes no re-check. An author finishes when its stage merge is
   read back. Keep and explain any folder that cannot be removed by an approved
   command. Run final cleanup before closing the issue as Done or freeing its
-  slot.
+  slot. When a helper finishes its assignment or a session ends without a merge,
+  apply the same cleanup checks that turn. Before any cleanup, verify that the
+  exact target still belongs to the recorded task and session. Keep and report a
+  reused or unverifiable target.
 - **Save first.** `git worktree remove` deletes ignored files without a warning.
   Save and verify required records before any cleanup command. Use a fresh
   private evidence directory: `build/evidence/TASK-ID/<worktree directory name>/`
-  in the primary checkout, which is ignored and never committed. Compare saved
-  paths, SHA-256 hashes and executable bits against the originals. Treat
-  uncertain files as records. The forms are:
+  in the primary checkout, which is ignored and never committed. Keep every record
+  required by the workflow, checkpoint, advisor page or an open escalation. When
+  a handoff, receipt or review names a directory, preserve its records with their
+  relative paths. Save a manifest of original paths, SHA-256 hashes and
+  executable bits, then verify that the saved regular files match it exactly.
+  Record the evidence directory on the issue's folder list. Treat uncertain files
+  as records. The forms are:
   - *Records:* logs, test results, red-run records, notes, checksums, raw
     evidence, a `Testing/` directory, `CMakeCache.txt`, and any file that a
     handoff, receipt, review or open escalation names. Copy them with their
@@ -488,8 +495,9 @@ cleanup.
   folder are never removed.
 - **Unregistered worktrees.** For an unregistered worktree, find every PR in this
   repository whose head branch matches the checked-out branch or whose commits
-  include the detached HEAD. Read back the merge only if exactly one PR matches
-  and its issue is closed. Keep and report the worktree if its path or branch was
+  include the detached HEAD. Remove only after exactly one same-repository PR
+  matches, its merge has been verified on GitHub, and its task issue is still
+  closed. Otherwise keep and report the worktree. Keep and report the worktree if its path or branch was
   reused, its HEAD is on the first-parent history of `main`, or any check is
   uncertain. Apply the same save, use and removal checks as for a registered
   worktree.
@@ -498,9 +506,10 @@ cleanup.
   fetches and checks that the branch tip is the merged head commit, that this
   commit is in `main` on GitHub and that no worktree, session, open or parked
   pull request or pending stage uses the branch. For the remote branch it names
-  that commit as the expected value in the delete command. For a local branch,
-  exclude concurrent writers from the final tip check through `git branch -d`.
-  Keep and report the branch if this cannot be verified or Git refuses.
+  that commit as the expected value in the delete command. Fast-forward local `main`
+  first. After verifying that the local branch still belongs to the merged PR,
+  run `git branch -d` from the primary checkout on `main`, with concurrent ref
+  writers excluded from the final tip check through deletion. Keep and report the branch if this cannot be verified or Git refuses.
 - **Local `main`.** After every merge, fetch `origin`. In the primary checkout,
   verify that `main` is checked out, the checkout is clean and local `main` is an
   ancestor of `origin/main`. Run `git merge --ff-only origin/main`. If a check or

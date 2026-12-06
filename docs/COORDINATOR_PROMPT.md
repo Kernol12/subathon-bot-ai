@@ -61,8 +61,9 @@ checks are not completion: name the remaining work or the concrete blocker.
   choice in the PR when a reader needs it.
 - Test runs follow [ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md):
   required CI for a credited pass, one plain local run for intended red. Set no
-  merge hold and create no pin for a test run. Add a suite to its existing CI job
-  in the implementation PR without asking.
+  merge hold and create no pin for a test run. The coordinator writes the shared CI edit
+  that adds a suite to its existing job in the implementation PR. Routine suite
+  enrolment needs no separate owner decision.
 - When the
   next step requires restricted material, or a provider's safeguard, approval
   review or permission check refuses a step, follow "Security-blocked tasks" in

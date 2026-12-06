@@ -46,8 +46,9 @@ stop/resume directive and temporary assignments belong in
 `progress/coordinator-checkpoint.md`; the latest owner instruction takes precedence.
 Use the [project board](https://github.com/users/Kernol12/projects/1) for task
 selection. Take Ready tasks without `owner-hold` or `security-blocked`, and
-prefer work that unblocks other tasks. Take an `end-phase` task only when no other
-Ready product task remains or once the owner declares the end phase. Selection and
+prefer work that unblocks other tasks. Take an `end-phase` task only when no task
+outside `end-phase` is eligible under the standing selection rules, or once the
+owner declares the end phase. Selection and
 limits are the same by day and at night. Decide routine run mechanics yourself; send other questions to the advisor under
 [docs/ADVISOR.md](docs/ADVISOR.md), which decides them or escalates them to the owner.
 Keep permanent rules here, in the workflow and in the coordinator and advisor

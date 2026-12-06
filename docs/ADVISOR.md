@@ -97,8 +97,10 @@ lists below put them.
 8. Anything that touches real providers, live credentials, or real chat or payments.
 9. Changes to the standing rules: slot limits, the owner's times, lifting
    `owner-hold`, dropping scope, or declaring the end phase.
-10. A sixth or later fix round that is not a small round, every round after the
-    tenth, or a product failure that persists after the allowed rounds.
+10. A sixth or later round that addresses a new defect found after a fix round on
+    the same revision, any other sixth or later round that is outside the
+    small-round exception, every round after the tenth, or a product failure that
+    persists after the allowed rounds.
 11. A failure that cannot be classified.
 12. Tell the owner in the next digest when no Ready product task remains outside
     `end-phase`. Apply "Board" when picking work.
@@ -136,7 +138,7 @@ Night queue is retired. Labels:
 | Label | Meaning | Selection |
 | --- | --- | --- |
 | `owner-hold` | A real owner decision is missing | Never picked |
-| `end-phase` | Valid work deliberately left for late in the release | Picked only when no other Ready product task remains, or once the owner declares the end phase |
+| `end-phase` | Valid work deliberately left for late in the release | Follow the `end-phase` selection rule in [AGENTS.md](../AGENTS.md). |
 | `security-blocked` | A provider safeguard stopped the work | Handled as described below |
 
 After parking a task, start the next eligible Ready task in the same turn when
@@ -170,22 +172,21 @@ record the exact refusal, preserve the evidence and escalate in the next digest.
 No session retries or takes over the command. Continue otherwise authorized work
 without parking the task for this refusal.
 
-While the Claude trial under "Roles and providers" in
-[the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused
-steps" rule governs a refused step. When a Claude runner refuses a command,
-apply the trial's "Plain second attempt" item first to determine whether the
+Apply "Refused steps" under "Roles and providers — Claude default" in
+[the checkpoint](../progress/coordinator-checkpoint.md). When a Claude runner refuses a command,
+apply the checkpoint's "Plain second attempt" item first to determine whether the
 session may retry, continue with an excluded action left undone, or must stop.
-When OpenAI's filter refuses a Codex review, apply the trial's item "Claude
+When OpenAI's filter refuses a Codex review, apply the checkpoint's item "Claude
 review after a filter-refused Codex review" when its conditions are met: one
 fresh Claude review then takes the place of that Codex review, and the task is
 not parked for it. When OpenAI's filter refuses a Codex author or helper
-session started under the trial's item "Codex authors and helpers", apply that
+session started under the checkpoint's item "Codex authors and helpers", apply that
 item's takeover when its conditions are met: one fresh Claude session takes the
 same brief, and the task is not parked for it; for a task in the fourth slot,
 "Fourth slot" there applies before that session starts. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider, except a refused cleanup under the cleanup
-provision. For those refusals, the trial supersedes steps 2 to
+provision. For those refusals, "Refused steps" supersedes steps 2 to
 4 below. Escalate under the digest rules and assign the refused step to no Claude
 track or Junie run. List every refusal covered by "Plain second attempt" and
 every review replaced under "Claude review after a filter-refused Codex review"
