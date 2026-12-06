@@ -36,11 +36,9 @@ reason.
    slot, apply "Holding it" in "Fourth slot" of the checkpoint instead: verify
    that its current stage is still eligible and that the issue records what
    accounts for the slot.
-5. Check the cleanup. For every task closed and every stage merged or review
-   posted since the last pass, the folder list on the issue shows each folder
-   removed or kept with a reason ("Temporary files" in
-   [the workflow](AGENT_WORKFLOW.md)). Send the coordinator each one that is
-   missing; a task with an unexplained folder is not done.
+5. Check the cleanup. Every advisor turn, check actual folder paths against the
+   issue lists for every finished task and for newly finished sessions
+   ("Temporary files" in [the workflow](AGENT_WORKFLOW.md)).
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
@@ -102,9 +100,8 @@ lists below put them.
 10. A sixth or later fix round that is not a small round, every round after the
     tenth, or a product failure that persists after the allowed rounds.
 11. A failure that cannot be classified.
-12. No dependency-ready product task left outside `end-phase`. The owner is told
-    in the next digest; meanwhile `end-phase` tasks are picked as "Board" below
-    says.
+12. Tell the owner in the next digest when no Ready product task remains outside
+    `end-phase`. Apply "Board" when picking work.
 13. Every Junie run, as described below.
 14. An authorized step that the Claude track also declines.
 15. A sandbox exception outside an existing owner approval.
@@ -126,8 +123,8 @@ the owner is deciding and that no technical judgment is needed.
 - Add one line per decision to `build/advisor/decisions-YYYY-MM-DD.md`.
 - Send the owner two digests a day, in the morning and in the evening, each with
   the decisions taken and every open escalation with options and a recommendation.
-  Each digest also shows the free space on the volume that holds the worktrees,
-  the number of registered worktrees and every kept folder with its reason.
+  Every digest gives free space, the count of all registered task folders still
+  on disk and each kept path with its reason.
   Between digests, contact the owner only when all work is stopped or a step would
   touch real providers, credentials, chat or payments.
 
@@ -167,11 +164,11 @@ point 2 gives the reason.
 
 ## Security-blocked tasks
 
-For any refused build clean, worktree removal or branch deletion
-under "Temporary files" in [the workflow](AGENT_WORKFLOW.md), apply the
-checkpoint's cleanup provision in place of the procedure below. Stop the cleanup
-and escalate the refusal under the digest rules. The task is not parked for it
-and may continue if it is otherwise authorized to proceed.
+For any refused cleanup command under "Temporary files" in
+[the workflow](AGENT_WORKFLOW.md), stop that cleanup, leave its target in place,
+record the exact refusal, preserve the evidence and escalate in the next digest.
+No session retries or takes over the command. Continue otherwise authorized work
+without parking the task for this refusal.
 
 While the Claude trial under "Roles and providers" in
 [the checkpoint](../progress/coordinator-checkpoint.md) stands, its "Refused

@@ -27,9 +27,9 @@ merge rules. This page adds only what is specific to coordinating.
    Copy obligations into the task issue and carry them into the implementation
    handoff ("End of a tests stage" in `docs/AGENT_WORKFLOW.md`).
 4. Merge within owner scope after latest-head CI and the tier's reviews pass and
-   read back the merge. Close the issue when the task's last stage is merged. In
-   the same turn clean up as "Temporary files" in the workflow says; the task is
-   done only when that is finished.
+   read back the merge. In the turn a session finishes, clean up as "Temporary
+   files" in the workflow says. Run final cleanup before closing the issue as Done
+   or freeing its slot; close the issue when the task's last stage is merged.
 5. Update the checkpoint when scope, assignments or blockers change. Continue with the
    next authorized task or stop at the owner's boundary.
 

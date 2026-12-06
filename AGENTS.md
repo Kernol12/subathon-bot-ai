@@ -113,7 +113,10 @@ documentation that changes no requirement, test, build or evidence claim; a chan
 to the rules for agents is not such documentation. An author never approves their own work. The author makes the
 first two fix rounds of a review without a round approval; rounds three to five need
 the advisor's approval; from the sixth on a round needs the owner, except for a small
-round up to the tenth as defined in `docs/AGENT_WORKFLOW.md`. When a finding repeats
+round up to the tenth as defined in `docs/AGENT_WORKFLOW.md`. New defects found
+after a fix round on the same revision use the next round. The first two rounds
+need no round approval, rounds three to five need the advisor, and a round
+addressing any such new defect from round six onward needs the owner. When a finding repeats
 a kind of defect already found in the same task, the fix covers every place of that
 kind (the sweep rule in the same document).
 

@@ -174,5 +174,4 @@ issues closed and created, owner decisions per day, the share of advisor decisio
 about run mechanics, and any defect that the retired local procedure would plausibly
 have caught. The owner then keeps, adjusts or reverses each point.
 
-The owner dropped this report with the process cleanup of 6 December 2026. The
-points of this record stay in force.
+The owner dropped this report on 6 December 2026.

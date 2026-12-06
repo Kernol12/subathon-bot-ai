@@ -45,8 +45,8 @@ remains historical technical context, not a continuing stop directive.
 Since 2026-11-23, questions go to the advisor under
 [docs/ADVISOR.md](../docs/ADVISOR.md), which lists what still reaches the owner.
 An explicit owner stop always applies. Ask with options and a recommendation,
-while continuing independent work not blocked. Pre-build/test CI infrastructure
-allows one recorded rerun; routine in-scope choices, self-caught mistakes and
+while continuing independent work not blocked. Rerun failed CI only under the
+setup exception in `docs/CI.md`; routine in-scope choices, self-caught mistakes and
 filing planned issues are not stops.
 
 **Test runs.** Since [ADR-0014](../docs/decisions/0014-plain-test-runs-and-leaner-tasks.md)
@@ -121,10 +121,8 @@ or the local test-binary admission, the current rules in [AGENTS.md](../AGENTS.m
 
 - The board carries work status and the [root instructions](../AGENTS.md) set
   slot limits. Keep concurrent tasks out of each other's owned files. The
-  coordinator is the only writer of shared CMake, CI, the acceptance map and the
-  checkpoint. Being the writer is no permission: a CI or `tools/` change other
-  than routine suite enrolment, and a change to a rule for agents, need the owner
-  first.
+  coordinator owns shared CMake, CI, acceptance map and checkpoint. The
+  coordinator writes shared CI and checkpoint changes.
 - Serialize local test execution. Builds and
   reviews may overlap. At a provider limit, pause and retry the same provider
   on the next active turn.
@@ -172,8 +170,8 @@ review packet and fix assignment.
 **Failed CI runs and re-runs** ([rule](https://github.com/Kernol12/subathon-bot-ai/issues/616#issuecomment-6921048499)). An author's handback lists every failed
 CI run on its branch with the cause. No author re-runs a failed required check
 without the coordinator's say. The review packets name those runs. Never merge on a
-green re-run of a failed check; find the cause first. The one re-run that is
-allowed is the setup re-run in [docs/CI.md](../docs/CI.md). A change to a frozen
+green re-run of a failed check; find the cause first. Rerun failed CI only
+under the setup exception in `docs/CI.md`. A change to a frozen
 test follows "Test-first and review gates" in [AGENTS.md](../AGENTS.md): the
 advisor may approve the correction of a genuine test defect, with an independent
 test review and fresh intended red, and a change that makes a test easier to pass
@@ -182,7 +180,9 @@ is the owner's decision.
 **Fix rounds (owner clarification, 2026-11-18).** Each separately reviewed revision,
 including a coordinator integration revision, has its own two fix rounds. After a
 fix round, verify the changed commit and the dispositions of the findings. New
-defects found after a fix round on that same revision go into its next fix round.
+defects found after a fix round on the same revision use the next round. The first
+two rounds need no round approval, rounds three to five need the advisor, and a
+round addressing any such new defect from round six onward needs the owner.
 Findings from the first review of a new revision use
 the new revision's fix rounds. A fix commit sent for re-check is not a new revision
 and starts no new count. Who approves a round beyond the second is set by "Fix
@@ -239,7 +239,7 @@ Codex child use `gpt-6.2-sol`, including authors, investigators and verifiers.
 The provider stays Codex, so this is within the standing authorization. Existing
 running sessions, completed reviews and receipts retain their original models.
 
-**Roles and providers — Claude trial (owner decision, 2026-11-29).** The owner
+**Roles and providers — Claude default (owner decision, 2026-11-29).** The owner
 approved this trial with the words "plan yes, switch when ready". While this
 paragraph stands, it replaces the three paragraphs above ("Provider flags", "Roles
 and providers — default restored" and "Codex model") wherever they differ from it.
@@ -298,13 +298,11 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   preserves the evidence and parks the task, as step 1 of "Security-blocked tasks"
   in [docs/ADVISOR.md](../docs/ADVISOR.md) says, and the advisor escalates the step
   to the owner under its digest rules. For cleanups, the cleanup provision
-  applies in place of parking: if the refused step is any build
-  clean, a worktree removal or a branch deletion under "Temporary files" in
-  [the workflow](../docs/AGENT_WORKFLOW.md), the coordinator stops that cleanup,
-  leaves the tree, worktree or branch in place, records the exact step and
-  preserves the evidence. The advisor escalates the refusal to the owner under
-  the digest rules. The task is not parked for it and may continue if it is
-  otherwise authorized to proceed. A refused
+  applies in place of parking: for any refused cleanup command under "Temporary
+  files", stop that cleanup, leave its target in place, record the exact refusal,
+  preserve the evidence and escalate in the next digest. No session retries or
+  takes over the command. Continue otherwise authorized work without parking the
+  task for this refusal. A refused
   step is not a usage limit and is
   never resumed by the hourly attempt. A refused Codex review leaves its gate
   pending like one at a usage limit, unless "Claude review after a filter-refused
@@ -683,7 +681,7 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   checkpoint section titled "Refused cleanups". That section keeps the rule that
   no session retries or takes over a refused cleanup. Keep the cleanup exception
   at the head of "Security-blocked tasks" in the advisor page and link it to that
-  section. In both cleanup items under "Temporary files" in the workflow, replace
+  section. In "Refusal" under "Temporary files" in the workflow, replace
   the references to "Refused steps" and "Plain second attempt" with a link to
   "Refused cleanups", and keep the instruction to stop without retrying.
   Keep the other edits of #936.
@@ -717,12 +715,8 @@ task:
   authoring. The one exception is adding a suite to its existing CI job with
   its library-list entry, which is routine task work.
 - Batch checkpoint updates into one documentation PR per stage, not per decision.
-- Merge conflicts follow "Roles" in [the workflow](../docs/AGENT_WORKFLOW.md)
-  (owner decision of 6 December 2026): the coordinator resolves them, except a
-  conflict in a frozen test and a conflict in a CI file, which go to the owner.
-  The exception of 2026-11-27 for entries that both sides added to the same list
-  stands there. That rule replaces "Other shared-file conflicts still stop for
-  owner" from the first item of that section.
+- Follow "Merge conflicts" in [the workflow](../docs/AGENT_WORKFLOW.md). This rule
+  supersedes the 27 November shared-list exception for CI files.
 
 ## Settled policy and prerequisites
 
