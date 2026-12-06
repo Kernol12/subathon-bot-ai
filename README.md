@@ -26,8 +26,7 @@ Specification version: 0.45
 | Reader | Start with |
 | --- | --- |
 | Any agent | [AGENTS.md](AGENTS.md), then [the workflow](docs/AGENT_WORKFLOW.md) |
-| Coordinator | [Coordinator page](docs/COORDINATOR_PROMPT.md) and the [checkpoint](progress/coordinator-checkpoint.md) |
-| Advisor | [Advisor page](docs/ADVISOR.md) |
+| Coordinator and advisor | [Coordination page](docs/COORDINATION.md) and the [checkpoint](progress/coordinator-checkpoint.md) |
 | Design | [Architecture](docs/ARCHITECTURE.md), [decisions](docs/decisions/README.md) and [test strategy](docs/TEST_STRATEGY.md) |
 | Setup | [CLion setup](docs/CLION_SETUP.md), [CI](docs/CI.md) and [schema validation](docs/schema-validation.md) |
 
