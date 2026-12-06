@@ -217,13 +217,13 @@ producer availability or claim those references were verified.
 
 ## 4. Finite ownership and admission profile
 
-Logical B/I use the rate API metric: string bytes; signed/unsigned64=8 bytes;
-enum/variant tag=1; optional absent0/present child; Exact=canonical component
-strings; ExactDecimal=original spelling plus Exact; vector contributes child B
-and length+recursive child I. Structs sum actual fields. No C++ padding, capacity,
-shared-target deduplication or phantom framing bytes enter this metric. Actual
-encoded document bytes have an independent length bound. Repeated actual owned
-copies count each time in the value that contains them.
+Logical B/I use the rate API metric: string bytes; signed/unsigned64=8 bytes; enum/variant
+tag=1; optional absent0/present child; Exact=canonical component strings;
+ExactDecimal=original spelling plus Exact; vector contributes child B and length+recursive
+child I. Structs sum actual fields. bool = 1; uint32 = 4 (as sqlite-application-holds-api-v1
+l.230–232). No C++ padding, capacity, shared-target deduplication or phantom framing bytes
+enter this metric. Actual encoded document bytes have an independent length bound. Repeated
+actual owned copies count each time in the value that contains them.
 
 The snapshot profile is the existing `RateSnapshotLimits` with: observations16,
 quotes_per_observation4096,total_quotes16384,overrides1024,constraints4096,currencies256,
