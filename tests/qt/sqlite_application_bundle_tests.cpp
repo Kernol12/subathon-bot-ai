@@ -1220,6 +1220,95 @@ class SqliteApplicationBundleTests final : public QObject {
                     "initial whole unit durable");
         });
     }
+    // #1005 C1 row (v) (corrections l.105-120, l.133-136): this fixture's sealed five-step
+    // history has fewer than 22 rows, so the recognized head is 0 and step 5 is present; l.239
+    // stays unchanged. Rows are read inside the unit: snapshot, head and one balance row per
+    // supplied balance on inserted, none otherwise. Rows V-ins..V-val of the #1005 examples.
+    void r1005OlderCatalogKeepsLine239_data() {
+        QTest::addColumn<int>("branch");
+        QTest::newRow("V-ins empty head, two balances") << 0;
+        QTest::newRow("V-ins0 empty head, no balances") << 1;
+        QTest::newRow("V-eq occupied head, equal") << 2;
+        QTest::newRow("V-diff occupied head, different") << 3;
+        QTest::newRow("V-cfg empty head, configuration missing") << 4;
+        QTest::newRow("V-bad occupied head, unreadable stored state") << 5;
+        QTest::newRow("V-val empty head, invalid candidate") << 6;
+    }
+    void r1005OlderCatalogKeepsLine239() {
+        QFETCH(int, branch);
+        scenario([&] {
+            const bool empty = branch == 0 || branch == 1 || branch == 4 || branch == 6;
+            auto candidate = l_->state("start");
+            if (empty)
+                f_->empty_states();
+            if (branch == 1)
+                candidate.balances.clear();
+            if (branch == 3)
+                candidate.envelope.document.append('x');
+            if (branch == 4)
+                candidate.configuration_ref = "cfg-missing";
+            if (branch == 5)
+                require(f_->exec("UPDATE subathon_app_states SET balance_count=3 "
+                                 "WHERE token=X'7374617274'"),
+                        "V-bad: the stored state declares one balance more than it has");
+            if (branch == 6)
+                candidate.time_debt_ms = -1;
+            // Head row count, head token (NULL without a head), state and balance row counts.
+            const auto tables = [](const SqliteWorkSession &s) {
+                return s.execute({"SELECT (SELECT count(*) FROM main.subathon_app_head),"
+                                  "(SELECT token FROM main.subathon_app_head),"
+                                  "(SELECT count(*) FROM main.subathon_app_states),"
+                                  "(SELECT count(*) FROM main.subathon_app_balances)",
+                                  {}})[0];
+            };
+            const auto exact = [](const SqlRow &row, qint64 heads, const char *token, qint64 states,
+                                  qint64 balances) {
+                return row.size() == 4 && row[0].toLongLong() == heads &&
+                       (token ? row[1].toByteArray() == QByteArray(token) : row[1].isNull()) &&
+                       row[2].toLongLong() == states && row[3].toLongLong() == balances;
+            };
+            const auto before = f_->snapshot();
+            SqliteWriter w;
+            open(w, *f_);
+            std::optional<SqliteBundleInitialDisposition> got;
+            SqlRow inside_before, inside_after;
+            auto r = run(w, [&](auto context) -> QVariant {
+                auto s = context.begin();
+                SqliteApplicationBundleStore store(s);
+                inside_before = tables(s);
+                if (branch == 6)
+                    input_failure([&] { (void)store.retain_initial_state(candidate); },
+                                  IE::invalid_state);
+                else
+                    got = store.retain_initial_state(candidate);
+                inside_after = tables(s);
+                s.commit();
+                return 1;
+            });
+            if (branch == 4 || branch == 5) {
+                known(r, SR::invalid_stored_data);
+                require(!got && f_->snapshot() == before,
+                        "the existing invalid_stored_data failure, nothing written");
+                return;
+            }
+            ok(r);
+            require(exact(inside_before, empty ? 0 : 1, empty ? nullptr : "start", empty ? 0 : 1,
+                          empty ? 0 : 2),
+                    "fixture head, state and balance rows before the call");
+            if (branch <= 1) {
+                require(got == SqliteBundleInitialDisposition::inserted &&
+                            exact(inside_after, 1, "start", 1, branch == 0 ? 2 : 0),
+                        "inserted: snapshot, head and one balance row per supplied balance");
+                return;
+            }
+            const std::optional<SqliteBundleInitialDisposition> expected =
+                branch == 2   ? std::optional(SqliteBundleInitialDisposition::already_present)
+                : branch == 3 ? std::optional(SqliteBundleInitialDisposition::conflict)
+                              : std::nullopt;
+            require(got == expected && inside_after == inside_before && f_->snapshot() == before,
+                    "already_present / conflict / pure input failure write no rows");
+        });
+    }
     void readInputsResolvesCurrentAndHistoricalProvenance() {
         scenario([&] {
             SqliteWriter w;
