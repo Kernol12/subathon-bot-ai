@@ -20,7 +20,7 @@ and Trantor SDK of API-012/API-016, which sits beside the stock SDK
 ([native WebSocket profile §1](../contracts/native-websocket-profile-v1.md) requires a
 distinct, admitted prefix). The hazard is real: stock Drogon behaves differently,
 for example the contaminated Pong during fragmented text recorded for PR108 in the
-[evidence summary](../evidence/README.md). Loading the stock SDK by mistake would
+[evidence summary](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/evidence/README.md). Loading the stock SDK by mistake would
 change results. The owner then widened the procedure step by step:
 
 | Date | Step | Source |
@@ -30,7 +30,7 @@ change results. The owner then widened the procedure step by step:
 | 2026-11-18 | Every Qt or GoogleTest binary; `.dynsym`/`.symtab` Session ruling | `292c55f2`, [#703 ruling](https://github.com/Kernol12/subathon-bot-ai/pull/703#issuecomment-6971865504) |
 
 None of these decisions cites a failure. Issues, PRs, `git log` on `main`, the
-[evidence summary](../evidence/README.md) and tag `evidence-archive-2026-11` record
+[evidence summary](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/evidence/README.md) and tag `evidence-archive-2026-11` record
 no run in which a wrong SDK or library was loaded or a symbol mismatch changed
 behaviour. The incidents recorded around 2026-11-18 were caused by the procedure:
 

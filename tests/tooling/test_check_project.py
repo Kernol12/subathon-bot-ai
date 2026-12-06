@@ -19,13 +19,12 @@ class ProjectArtifactTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         for name, content in {
-            "docs/STATUS.md": "Specification version: 0.45\n",
             "docs/specification.md": "Version: 0.45\n| TEST-01 | Test |\n",
             "docs/evidence/README.md": "Readable evidence summary.\n",
             "tests/acceptance/example.cpp": "// Local authored test artifact.\n",
             "tests/acceptance/time_credit_tests.cpp": "// No compiled tests in this fixture.\n",
             "CMakePresets.json": '{"version":6,"configurePresets":[],"buildPresets":[],"testPresets":[]}',
-            "README.md": "Project.\n",
+            "README.md": "Project.\nSpecification version: 0.45\n",
         }.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,12 +65,15 @@ class ProjectArtifactTests(unittest.TestCase):
                 result, output = self.run_check()
                 self.assertEqual(result, 1, output)
 
-    def test_requires_the_readable_summary(self):
+    def test_accepts_a_missing_summary_or_folder(self):
         control,detail=self.run_check(); self.assertEqual(control,0,detail)
         (self.root / "docs/evidence/README.md").unlink()
         self.coverage["decisions"][0]["evidence"] = []
         result, output = self.run_check()
-        self.assertEqual(result, 1, output)
+        self.assertEqual(result, 0, output)
+        (self.root / "docs/evidence").rmdir()
+        result, output = self.run_check()
+        self.assertEqual(result, 0, output)
 
     def test_rejects_extra_evidence_receipts(self):
         control,detail=self.run_check(); self.assertEqual(control,0,detail)

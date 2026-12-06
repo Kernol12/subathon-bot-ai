@@ -17,7 +17,7 @@ methods are IMMUTABLE, including
 `test_marked_listener_refuses_complete_http_before_ordinary_dispatch`. Execution
 will require a NEW additive candidate4 successor from
 [APICONTRACT-005](https://github.com/Kernol12/subathon-bot-ai/blob/f674131464b5907be0ec390b40bd1d1436e36c7e/docs/tasks/EPIC-008/APICONTRACT-005.md) →
-[APITEST-016 / API-016](../tasks/EPIC-008/API-016.md), with its own reviewed patch,
+[APITEST-016 / API-016](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-008/API-016.md), with its own reviewed patch,
 pins, license/build/ABI/artifact identity, all44 unchanged compatibility methods
 and fresh new-consumer passive ELF/ABI/controlled identity/loaded-map admission.
 This chain is planned, not implemented. API-001 AND APITEST-015 depend on API-016;

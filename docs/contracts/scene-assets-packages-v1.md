@@ -2,7 +2,7 @@
 
 CONTRACT-011 FIRST logical document stage, from main `8fc9edc` and claim `1cacc34d`.
 Authority: specification v0.45 §11/MEDIA-01/03/04/05/06/UI-04,
-[task](../tasks/CONTRACT-011.md),
+[task](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/CONTRACT-011.md),
 [ADR0005](../decisions/0005-scene-contract-prerequisites.md), approved
 [scene model](scene-document-v1.md) blob `9a350733` and
 [common values](wire-primitives-v1.md) blob `11eeb5f4`.
