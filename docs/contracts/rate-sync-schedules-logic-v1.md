@@ -297,18 +297,3 @@ attempts; the uncertain subset remains visible.
 | X3 | Same as X2 but indeterminate work fully applied. | Applied readback exposes the committed publication and sent count once; no reapply or duplicate send. |
 | X4 | Recover an unresolved reservation, then settle a newer attempt on the same binding. The old sink routes to the restored owner with sent proof and a qualified wait on that binding. | Two local requests, first uncertainty resolved. Wait may extend the provider gate only. Newer cache, slot, anchor and retry state stay unchanged. |
 | C3 | A tier change commits with lost acknowledgement. Reopen and replay its key, then reuse it with changed payload. Consume the probe and receive exhaustion. Deliver one qualified reset identity twice. | Applied readback exposes one receipt and probe. Exact replay is `replayed`, changed payload conflicts. Probe permits one attempt, renewed exhaustion re-holds. The reset grants one further attempt and its replay changes nothing. |
-
-## Corrections (402.12)
-
-Lines 1–299 above are the frozen r6 text, byte-identical (`head -n 299 | sha256sum` =
-822e8a30640d50eb8a33934d2791dc1160a442c0e27361dcd0a5be6f76ed8abe).
-
-1. **Correction 01 (R402C1-6, l.141 and S3).** "Checked" in l.141 includes this check: an interval
-   below the 12 h default is accepted only when a qualified provider limit for the route admits it
-   (`provider_min_interval` or a documented plan cadence). Otherwise the edit is refused and the
-   current interval stays (402.11 Q5). A longer interval needs no such check. S3 assumes a route
-   whose qualified limit admits 4 h.
-2. **Correction 02 (R402C1-8, l.1, 3, 5 and 7).** Status: the r6 logical contract was Tier A-closed
-   on 26 Nov 2026 (receipt 7181860174) and recovered byte-exact on 6 Dec (402.11). Reference b1c02b0d
-   and "after #609 v23" are historical. The storage binding follows in C2, on #402's migration turn
-   after #882 (402.11).
