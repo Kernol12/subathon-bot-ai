@@ -137,7 +137,7 @@ Recovery is only by restarting the process (the host lifecycle). The restart re-
 §5: a COMMIT that landed is read back, never replayed or invented.
 
 **Token cleanup.** A token obtained but not installed is revoked best-effort only after a clean `load` of both grant slots and the app-token slot shows
-that no stored grant record holds its bytes (V333-23). The app-token slot's part (none for a slice-1 token; a stored or held app token or an unreadable slot blocks a sign-in token's revoke) is app-token contract §2 "Slice-1 isolation" and §4. It is never revoked after `load_failed`, while store-unavailable, or when a grant slot
+that no stored grant record holds byte-equal bytes (V333-23). The app-token slot's part (none for a slice-1 token; a byte-equal stored or held app token or an unreadable slot blocks a sign-in token's revoke) is app-token contract §2 "Slice-1 isolation" and §4. It is never revoked after `load_failed`, while store-unavailable, or when a grant slot
 is `credential_unreadable`.
 
 **Audit** (l.349; PR body §2): one `AuditFact` only after a management unit returns a clean `committed`. There is

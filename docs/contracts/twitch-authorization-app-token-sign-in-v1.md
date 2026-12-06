@@ -94,8 +94,8 @@ expectation, which is the setup probe's (state §4 Probe step 2) with the stored
     unreadable app-token slot is not a C333-UNREAD (3) case, because no slice-1 unit guards or reads it for its
     own decision;
   - the cleanup of a token from a slice-1 flow treats the app-token slot as missing, whether it is missing, holds
-    a record (digest matching or not) or is unreadable, so state §3's "stored record" and "a slot is
-    `credential_unreadable`" mean the grant slots there; slice-1 revokes are unchanged. If that token's bytes equal
+    a record (digest matching or not) or is unreadable, so only state §3's "stored grant record" and "a grant slot
+    is `credential_unreadable`" decide there; slice-1 revokes are unchanged. If that token's bytes equal
     the app token's, the service still sends the one best-effort revoke and changes no app-token state for it;
     the revoke's effect at Twitch is unknown (G-3 #342). An unreadable app token is never leased (§2 Start); a
     leased one that Twitch later rejects reaches the service only through `report_app_token_rejected` (§2
@@ -125,10 +125,10 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
 
 | Unit result (state §3 matrix) | Then |
 | --- | --- |
-| `committed` | `healthy` at the written generation (g + 1 when the slot held g); `ended(g)` if g was leasable |
+| `committed` | `healthy` at the generation step 3 wrote, which is above the watermark; it is leased only while every §2 "Leasable" predicate holds (current UTC known and before the confirmed expiry, usable, store available); `ended(g)` if g was leasable |
 | `not_started` or `rolled_back` | nothing landed: the candidate is erased, never held, so state §4 single-flow admission is unaffected. g stays leasable until it ends or expires; `maintain` renews on a later turn |
-| `stale` | erase the candidate, reload both slots and classify as at Start (§2), with `ended(g)` if g was leasable and the postimage is not a usable `02`@g; a missing slot or a `02` at or below the ended watermark is never leased and renews on a later turn, whose write (step 3) is above the watermark. A `load_failed` reload: the owner is `uncertain` (`ended(g)` if leasable) and the reload is retried on a later turn, one per turn, never through slice-1's `unread` set; its application bytes only feed the digest comparison, and if they differ from the service's current bytes no renewal starts until they match |
-| `writer_unavailable` or `writer_terminal` | store-unavailable (state §3): `ended(g)` for every leasable owner, the candidate erased, no reload, no retry and no further provider request. Recovery is a process restart, which loads `02`@g or the landed `02`@g + 1 and classifies it (§2 Start); a landed write is read back, never replayed. The app-token unit is only the first to observe a terminal or unavailable writer: it adds no new cause of store-unavailability (state §3 l.132, WT09; 965.4 B1) |
+| `stale` | erase the candidate and reload both slots, with `ended(g)` if g was leasable and the postimage is not a usable `02`@g. The ended watermark is checked before Start classification: a `02` at or below it is `uncertain`, never validated or leased, and renews on a later turn; any other postimage is classified as at Start (§2), so a missing slot is `absent` and renews on a later turn. That renewal's write (step 3) is above the watermark. The postimage gets no validate request; the erased candidate was already validated (step 2) before the writer returned `stale`. A `load_failed` reload: the owner is `uncertain` (`ended(g)` if leasable) and the reload is retried on a later turn, one per turn, never through slice-1's `unread` set; its application bytes only feed the digest comparison, and if they differ from the service's current bytes no renewal starts until they match |
+| `writer_unavailable` or `writer_terminal` | store-unavailable (state §3): `ended(g)` for every leasable owner, the candidate erased, no reload, no retry and no further provider request. Recovery is a process restart, which classifies the slot it actually loads (§2 Start; the restarted process has no ended watermark): the preimage if the write did not land (a `02` at its stored generation, or missing), or the landed `02` at the generation step 3 wrote, which can be more than one above the preimage's; a landed write is read back, never replayed. The app-token unit is only the first to observe a terminal or unavailable writer: it adds no new cause of store-unavailability (state §3 l.132, WT09; 965.4 B1) |
 
 - **A failed renewal** (steps 1–2) leaves g leasable until it ends or expires; otherwise the owner is `uncertain`.
   `maintain` retries it on a later turn, at most one attempt per turn.
@@ -179,11 +179,12 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
 - **No audit.** Sign-in stages no management unit (state §3 "Audit"); audit of sign-in sessions belongs to
   ACCESS-004, which acts on the identity. 965.1's 333.18 fact shape covers the slice-1 management units.
 - **Cleanup equal to a stored token** (V333-23). D1–D5 do not state that tokens from different exchanges differ.
-  The sign-in token's revoke follows state §3 "Token cleanup": a clean load of both grant slots and the app-token
-  slot, and the revoke only if no stored record holds those bytes. For a sign-in token, a held unit's write or a
-  held app token with those bytes also blocks the revoke (965.3 N3), and so does an unreadable app-token slot.
-  Otherwise it is erased without a revoke. The identity of callback step 7 above is returned either way, and the
-  revoke result is never reported.
+  The sign-in token's revoke follows state §3 "Token cleanup". Blockers: a stored grant or app-token record with
+  byte-equal bytes; a held unit's write or a held app token with byte-equal bytes (965.3 N3); an unreadable
+  app-token slot or a `credential_unreadable` grant slot. A clean load of both grant slots and the app-token slot
+  with no blocker sends exactly one best-effort revoke; if the load is not clean, the store is unavailable or any
+  blocker holds, the token is erased without a revoke. The identity of callback step 7 above is returned either
+  way, and the revoke result is never reported.
 - **Budget:** sign-in 2 requests (exchange, validate); its cleanup revoke 1, as a separate queued flow.
 
 ## 5. Gates and limitations
@@ -230,8 +231,8 @@ V1, V1′ (`sec-2`), V2 and V14 are the records vectors. "C" means a consumer is
 | A9 | C; `start()` loads V2 beside V1′ | `absent`, zero validate requests for `app-1`; next turn one renewal guarded at V2 writes V14 | 965.2 C2 |
 | A10 | C; lease of g; confirmed expiry within 300000 ms; an `acquire_app_token` queued during the renewal; renewal `committed` | `app_token_current(g)` true until the commit; then `ended(g)`, `healthy` g + 1; the queued acquisition receives g + 1 | §2 margin; state §2 Waiting |
 | A11 | C; renewal unit `rolled_back`; separately `not_started`; `submit_application` in that turn; two more `maintain` turns | candidate erased, zero revokes; `app_token_current(g)` true; submit admitted; exactly one client-credentials request per turn | 965.3 N2; C965-1 |
-| A12 | C; g 3 leasable; renewal unit `stale`, postimage `02`@2 with the current digest; separately the reload is `load_failed` | `ended(3)`, `uncertain`, zero validate requests, `acquire_app_token` `grant_unavailable`; the next renewal starts on a later turn, never the same, guarded at that `02`@2, writes generation 4; `committed`: `healthy` 4, `acquire_app_token` returns generation 4 and `app_token_current(4)` true. Separately `uncertain`, reload retried next turn, slice-1 admission unaffected | C965-1, C965-6; V965C-1 |
-| A13 | C; renewal unit `writer_terminal`; separately `writer_unavailable`; restart with disk `02`@g, separately `02`@g + 1 | store-unavailable, zero further loads, stages or requests; at restart the loaded record is validated before any lease, zero client-credentials first | V333-16 |
+| A12 | C; g 3 leasable; renewal unit `stale`, postimage `02`@2 with the current digest; separately the reload is `load_failed` | `ended(3)`, `uncertain`, zero validate requests for the postimage (the candidate was validated before `stale`), `acquire_app_token` `grant_unavailable`; the next renewal starts on a later turn, never the same, guarded at that `02`@2, writes generation 4; `committed`: `healthy` 4, `acquire_app_token` returns generation 4 and `app_token_current(4)` true. Separately `uncertain`, reload retried next turn, slice-1 admission unaffected | C965-1, C965-6; V965C-1 |
+| A13 | C; renewal unit `writer_terminal`; separately `writer_unavailable`; restart with disk `02`@g, separately `02`@g + 1. Also as the later renewal after A12 (guarded at `02`@2, writing 4): restart with `02`@2, separately `02`@4; and after A31 (guarded at missing, writing 2): restart with the slot missing, separately `02`@2 | store-unavailable, zero further loads, stages or requests; at restart the slot as loaded is classified: each `02` (including `02`@2 behind the lost watermark 3) is validated before any lease, zero client-credentials first; the missing slot is `absent`, and its first renewal writes generation 1 | V333-16; V965C2-2 |
 | A14 | C; client credentials 401; separately `not_sent`; separately a 4097-byte `access_token`; separately validate `cid-B` | no write; g leasable until its expiry; retried on a later turn | §3 |
 | A15 | C; V2 stored and leasable under V1; `submit_application(S1, cid-A, sec-2)` `committed`; separately `rolled_back` | the unit guards exactly application and both grants; after the commit `ended(1)`, `absent`; next turn a renewal with `sec-2` guarded at V1′ and V2 writes V14; a restart before it: no usable token. Separately nothing written, g 1 leasable, no `ended` | 965.2 C2 (A9 under B) |
 | A16 | App-token slot unreadable, no consumer and separately C; PR #960 examples 2, 8, 9 (cleanup revoke), 31 and 34 | identical requests, revokes, writes, refusals, reports and audit; with C: app token `uncertain`, zero app-token requests | C965-4 |
