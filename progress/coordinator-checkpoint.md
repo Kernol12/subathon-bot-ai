@@ -120,11 +120,11 @@ or the local test-binary admission, the current rules in [AGENTS.md](../AGENTS.m
 - Serialize local test execution. Builds and
   reviews may overlap. At a provider limit, pause and retry the same provider
   on the next active turn.
-  Follow "Provider usage limits" in
-  [docs/ADVISOR.md](../docs/ADVISOR.md) for the advisor's hourly resume
-  attempts. While "Codex authors and helpers" below is in force, apply "Reviews
-  come first" there to Codex retries across all tasks, including ready reviews
-  in ordinary slots on their existing allocations.
+  Follow "Provider usage limits" in [docs/ADVISOR.md](../docs/ADVISOR.md) for
+  the advisor's hourly resume attempts. While "Codex authors and helpers" is in
+  force, "Reviews come first" governs those hourly Codex attempts across all
+  tasks, including ready reviews in ordinary slots on their existing
+  allocations.
 - Main CI stops new work on a build or test failure. A failure in
   **Prepare authenticated Ubuntu package acquisition** before build or test
   does not stop new work. The authorized [main rerun](https://github.com/Kernol12/subathon-bot-ai/pull/714#issuecomment-6993941079)
@@ -528,8 +528,10 @@ and providers — default restored" and "Codex model") wherever they differ from
       intended red, a review, a fix-round approval, CI or the merge; a Codex
       usage pause on the existing allocation; or a hold that the Parked limit
       permits, as "Leaving the slot" says. The standing escalation rules apply
-      to an owner question, and local tests stay serialized. When none of these
-      accounts for the slot, the task releases it.
+      to an owner question, and local tests stay serialized. When neither
+      running work, a required pending workflow gate nor a Codex usage pause
+      accounts for the slot, apply "Leaving the slot". The task retains the
+      slot only if step 4 applies.
     - **When the slot is released.** The task releases the fourth slot:
       - when the issue is complete;
       - when the current stage closes under
@@ -547,18 +549,20 @@ and providers — default restored" and "Codex model") wherever they differ from
         their existing role rules and do not by themselves release the slot;
       - when the task parks;
       - when the owner ends this item or the Claude trial, at that moment.
-    - **Leaving the slot.** On every release the coordinator stops the stage's
-      work in the fourth slot, preserves the existing evidence, and applies
-      the standing stop, Blocked and Parked rules before choosing where the
-      task goes. Apply the following in order and stop at the first that
-      applies; every applicable stop is carried forward in each of them:
+    - **Leaving the slot.** Apply the following in order whenever the task
+      must park or a release condition applies. Stop at the first applicable
+      disposition. When a disposition releases the slot, stop work in the
+      fourth slot and preserve the existing evidence. Carry forward every
+      applicable stop in every disposition.
       1. A completed task goes to Done under the standing close rule.
       2. A task that the standing prerequisite rule places in Blocked goes
          there, with the prerequisite issue recorded.
       3. A task that must park takes a free Parked place.
-      4. If Parked is full, a task that must park may keep the fourth slot
-         only while every condition in "Holding it" is met and no release
-         trigger above applies.
+      4. If Parked is full, a task that must park stays In progress in the
+         fourth slot while its current stage remains eligible to use that slot
+         and none of the triggers in "When the slot is released" applies.
+         Record the reason on the issue. This recorded hold accounts for the
+         slot under "Holding it".
       5. If release is required, a task that must park is held In progress in
          an ordinary slot that the standing limits allow, if one is available,
          with the reason recorded.
@@ -628,8 +632,7 @@ and providers — default restored" and "Codex model") wherever they differ from
     turn check, "Day and night", "Security-blocked tasks" and "Provider usage
     limits" of docs/ADVISOR.md. It also removes the sentences that point to
     "Reviews come first" in "A Codex review at a usage limit" and in "Parallel
-    work" above and in "Provider usage limits" of docs/ADVISOR.md; the standing
-    sentences beside them stay as they are.
+    work" above and in "Provider usage limits" of docs/ADVISOR.md.
 - **Waiting reviews.** When any Codex review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
