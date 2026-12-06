@@ -44,7 +44,7 @@ them.
 
 **New:**
 
-> | retain_initial_state(snapshot) | The unadapted entry: `SqliteApplicationBundleStore::retain_initial_state` itself, as against the clock-adapted `stage_clock_checkpoint_initial`. `validate_initial` runs first, unchanged. Then, before `current()` and before any write, the entry checks the head: where `governing` holds it refuses with `SqliteWorkFailure(invalid_statement)` and writes no rows and no K, whether the head is empty or occupied, in place of already_present/conflict. Where `governing` is false: only empty state namespace may create immutable snapshot/balances+head. Existing current snapshot exact-equal→already_present; otherwise conflict, never reset/repoint. Selected corruption fails. All returns provisional |
+> | retain_initial_state(snapshot) | The unadapted entry: `SqliteApplicationBundleStore::retain_initial_state` itself, as against the clock-adapted `stage_clock_checkpoint_initial`. `validate_initial` runs first, unchanged. Then, before `current()` and before any write, the entry checks the head: where `governing` holds it refuses with `SqliteWorkFailure(invalid_statement)` and writes no rows, whether the head is empty or occupied, in place of already_present/conflict. Where `governing` is false: only empty state namespace may create immutable snapshot/balances+head. Existing current snapshot exact-equal→already_present; otherwise conflict, never reset/repoint. Selected corruption fails. All returns provisional |
 
 **Basis of each part.**
 
@@ -57,6 +57,9 @@ them.
 - **Heads where `governing` is false.** r5 "They stay unchanged on their admitted older catalogs".
 - **The refusal form.** r5 names `SqliteWorkFailure(invalid_statement)`. It is an existing type and
   failure; no header, interface or disposition changes (see "Code at 3b4410ff").
+- **Header doc comment.** A comment-only sync of the `retain_initial_state` doc comment
+  (`server/include/subathon/server/sqlite_application_bundle.hpp` l.352–354) is planned for the
+  implementation stage, with declarations kept byte-identical (advisor 1005.4 Q3).
 
 ## Code at 3b4410ff
 
@@ -76,16 +79,19 @@ them.
   recognized protected head (22, 23 or a successor entry)").
 - **The only caller.** `server/src/reference_intake.cpp` l.220–222: anything but `inserted`
   refuses `reference.initial-conflict.v1`.
-- **Where `SqliteWorkFailure(invalid_statement)` is raised and passed on today.**
-  - Raised by the writer's `fail` (`server/src/sqlite_writer.cpp` l.1020–1024, `throw
-    SqliteWorkFailure(error)`), called with `WorkError::invalid_statement` for prohibited SQL
-    (l.862), unsupported bindings (l.901) and compiled-migration mismatch (l.1097). The writer header
-    states the category (`server/include/subathon/server/sqlite_writer.hpp` l.92; the class at l.96).
-  - Passed on unchanged by the bundle: `map_work_failure` rethrows every error it does not map
-    (`sqlite_application_bundle_access.cpp` l.26–37, default at l.36–37), `Access::guarded`
-    rethrows `SqliteWorkFailure` (`sqlite_application_bundle_access_p.hpp` l.146–151), and the
-    bundle header says an invalid-statement WorkFailure "remains original"
-    (`sqlite_application_bundle.hpp` l.78).
+  Caller effect (advisor 1005.4): The only caller, `reference_intake.cpp`, refuses an existing head
+  before this entry (l.170–172, `reference.initial-conflict.v1`, unchanged). On a governing head
+  without state, it now receives the thrown `SqliteWorkFailure(invalid_statement)` before any write,
+  in place of today's head-insert trigger failure mapped to `SqliteBundleStorageFailure(sql_failure)`
+  (`Access::execute` l.230, `map_work_failure`); both are body exceptions for the intake, which
+  retains no refusal diagnostic for them (`reference_intake.hpp` l.132–139).
+- **Where `SqliteWorkFailure(invalid_statement)` is raised and passed on.**
+  The entry throws `SqliteWorkFailure(WorkError::invalid_statement)` directly, before any SQL;
+  `Access::guarded` (`sqlite_application_bundle_access_p.hpp` l.146–152) rethrows it unchanged to
+  the caller. Stated limit (advisor 1005.3): the writer records the unit's own error only through
+  `fail()`, so today the unit ends `work_exception` after rollback (`sqlite_writer.cpp` `finish`
+  l.955–962); this contract does not promise a unit-level `invalid_statement`. A later wish for one
+  is a header change and goes to the owner first.
 
 ## Heads where `governing` is false (cell v)
 
@@ -110,11 +116,11 @@ unit. "Rows" means rows this call writes in any table.
 
 | Cell | Store state | Call | Result | Rows written | Cite |
 | --- | --- | --- | --- | --- | --- |
-| (i) | verified v22, empty head | `retain_initial_state(s)` | throws `SqliteWorkFailure`, `error()` = `invalid_statement`, before `current()` | none, no K | r5; 1005.1 (i) |
+| (i) | verified v22, empty head | `retain_initial_state(s)` | throws `SqliteWorkFailure`, `error()` = `invalid_statement`, before `current()` | none | r5; 1005.1 (i) |
 | (ii) | verified v22, occupied head (equal or different snapshot) | `retain_initial_state(s)` | throws `SqliteWorkFailure`, `error()` = `invalid_statement`; never already_present/conflict | none | r5; 1005.1 (ii) |
 | (iii) | verified head 23 | `retain_initial_state(s)` | throws `SqliteWorkFailure`, `error()` = `invalid_statement` | none | advisor reading 1005.1 beyond r5 |
 | (iv) | verified head 25, and every other head where `governing` holds | `retain_initial_state(s)` | throws `SqliteWorkFailure`, `error()` = `invalid_statement` | none | advisor reading 1005.1 beyond r5 |
-| (v) | older catalog with recognized head 0 (list above), empty / equal / different | `retain_initial_state(s)` | inserted / already_present / conflict, as l.239 | snapshot, balances and head on inserted; none otherwise | r5 "unchanged"; l.239 |
+| (v) | older catalog with recognized head 0 (list above), empty / equal / different | `retain_initial_state(s)` | inserted / already_present / conflict, as l.239. This holds when bundle step 5 (`atomic-application-bundles-v1`, `server/src/sqlite_application_bundle_values.hpp` l.729–733) is present and the retained configuration exists; otherwise the existing failure applies unchanged (for a missing retained configuration, `invalid_stored_data` at `Access::config`, `sqlite_application_bundle_access.cpp` l.402/l.408) | snapshot, balances and head on inserted; none otherwise | r5 "unchanged"; l.239 |
 
 Input that fails `validate_initial` keeps its existing failure in every cell, ahead of the head
 check.
