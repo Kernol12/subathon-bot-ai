@@ -280,11 +280,61 @@ foreach(api_013_order IN ITEMS wxy xyw ywx)
                 fl_hmv_oo fl_xrd_hmv fl_hmv_xrd fl_qasg_qasg fl_qasg_qasg_qasg fl_qmv1_qmv0
                 fl_qcpy0_cend_qcpy1_cend fl_qasgs0_qmv1_istat fl_qmv1_qasg_qcpy0_cend
                 take_fl_qtret_qmv1_qhret fl_wpw0_xpw1
+                # Round 13 (T600I-51 to -53), from rows13.py.
+                fl_qobt_qobt fl_qobt_qobt_qobt fl_take_take fl_take_take_take
+                take_take_fl_qtret_qtret take_take_take_fl_qtret_qtret_qtret fl_qmv0_qmv1_qmv2
+                take_fl_qmvat0_qmva1t take_fl_qmvat0_qmva1t_qmvat1 fl_qmv1_qmv2_qmfend1_qmfend2
+                fl_qmv0_qmv1_qmv2_qmfend0_qmfend1_qmfend2 fl_qmv1_qmv2_qhret_qhret
+                fl_qmv0_qmv1_qmv2_qhret_qhret_qhret_wnew fl_qmv1_qobth_qobth
+                fl_qmv1_qobth_qobth_qobth fl_qpw0_qpw0 fl_qpw0_qpw0_qpw0 fl_work_work
+                fl_work_work_work fl_qcpy0_qcpy0 fl_qcpy0_qcpy0_qcpy0 fl_qcpy0_qcpy0_qcdrop_qcdrop
+                fl_qcpy0_qcpy0_qcpy0_qcdrop_qcdrop_qcdrop fl_qend1_qend2 fl_qobt_qend1_qend2_qgend
+                fl_itake_itake fl_itake_itake_itake fl_iwork_iwork fl_iwork_iwork_iwork
+                fl_istat_istat fl_istat_istat_istat fl_hmv_hmv fl_hmv_hmv_hmv fl_qpw0 fl_qpw1
+                fl_qstat fl_qmv1_qobth fl_qbret0_wnew fl_qbret1 fl_qcpy0_qcdrop fl_qcpy1_qcdrop
+                fl_ipw0 fl_ipw1 fl_istat fl_imv1_iobth fl_qmv1_iobth fl_ibret0_wnew fl_ibret1
+                fl_qcpy0_icdrop fl_qcpy1_icdrop fl_wpw0 fl_wpw1 fl_wstat fl_wmv1_wobth fl_qmv1_wobth
+                fl_wbret0_wnew fl_wbret1 fl_qcpy0_wcdrop fl_qcpy1_wcdrop fl_xpw0 fl_xpw1 fl_xstat
+                fl_xmv1_xobth fl_qmv1_xobth fl_xbret0_wnew fl_xbret1 fl_qcpy0_xcdrop fl_qcpy1_xcdrop
+                fl_spw0 fl_spw1 fl_sstat fl_smv1_sobth fl_qmv1_sobth fl_sbret0_wnew fl_sbret1
+                fl_qcpy0_scdrop fl_qcpy1_scdrop take_fl_qtmv fl_qmv1_qmv1 fl_qmv0_qmv0
+                take_fl_qmv0_qmva0t take_fl_qmv1_qmva1t fl_qmv0_qmva01 fl_qmv1_qmva10
+                take_fl_qtmv_qmvat0 take_fl_qtmv_qmvat1 fl_qmv1_qmva01_wnew fl_qmv0_qmva10
+                take_fl_qmv1_qmvat1 take_fl_qtmv_qmva0t_wnew take_fl_qtmv_qmva1t fl_qmv0_qmv1_qmva01
+                fl_qmv0_qmv1_qmva10 fl_qmv1_qmv1_qhret fl_hempty fl_qcpy1_qcpy1 fl_wobt_qcpy1_qasgl0
+                fl_qcpy0_qasgl1 fl_qcpy1_qasg fl_qcpy0_qasgs0 fl_qasgc0 fl_qasgc1 fl_qmv1_oo_xobth
+                fl_qmv1_xobth_oo fl_qmv1_xrd_xobth fl_qmv1_xobth_xrd
             )
             foreach(api_013_height IN ITEMS hi lo)
                 foreach(api_013_kind IN ITEMS drop kept)
                     list(APPEND api_013_resources_cases
                          "C28_floor_ops:${api_013_reader}_${api_013_run}_${api_013_height}_${api_013_kind}_${api_013_order}")
+                endforeach()
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
+# C29 rows (Q4, 600.44), as C29_floor_stage_data names them: F is IO or W; the cases come from
+# the round-13 matrix's rows13.py.
+foreach(api_013_order IN ITEMS wxy xyw ywx)
+    foreach(api_013_reader IN ITEMS io w)
+        foreach(api_013_run IN ITEMS
+                fl_stg stg_fl fl_stg_stg fl_stg_stg_stg fl_oo_stg fl_stg_oo fl_xrd_stg fl_stg_xrd
+                fl_stg_wobt fl_wobt_stg fl_stg_xobt fl_xobt_stg fl_stg_qobt fl_qobt_stg fl_stg_iobt
+                fl_iobt_stg fl_stg_take fl_take_stg fl_stg_xret fl_xret_stg fl_stg_work fl_work_stg
+                fl_stg_qcpy0 fl_qcpy0_stg fl_stg_qend1 fl_qend1_stg fl_qcpy0_stg_cend
+                fl_qcpy0_cend_stg fl_stg_qasg fl_qasg_stg fl_wobt_stg_qasgl0 fl_wobt_qasgl0_stg
+                fl_stg_qasgs0 fl_qasgs0_stg fl_stg_qasgl1 fl_qasgl1_stg fl_stg_qasgself
+                fl_qasgself_stg fl_wobt_stg_qend0 fl_wobt_qend0_stg take_fl_stg_qtret
+                take_fl_qtret_stg fl_stg_itake fl_itake_stg fl_stg_iwork fl_iwork_stg fl_stg_istat
+                fl_istat_stg fl_stg_wpw0 fl_wpw0_stg fl_stg_qmv1 fl_qmv1_stg fl_qmv1_stg_qhret
+                fl_qmv1_qhret_stg fl_qmv1_stg_qmfend1 fl_qmv1_qmfend1_stg take_fl_stg_qmvat1
+                take_fl_qmvat1_stg fl_stg_hmv fl_hmv_stg fl_qmv1_stg_xobth fl_qmv1_xobth_stg
+            )
+            foreach(api_013_height IN ITEMS hi lo)
+                foreach(api_013_kind IN ITEMS drop kept)
+                    list(APPEND api_013_resources_cases
+                         "C29_floor_stage:${api_013_reader}_${api_013_run}_${api_013_height}_${api_013_kind}_${api_013_order}")
                 endforeach()
             endforeach()
         endforeach()
