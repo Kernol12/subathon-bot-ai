@@ -449,7 +449,8 @@ ApplicationPlan slots(std::size_t count, std::size_t exact_at, bool sources) {
     ApplicationPlan value{"p", {}};
     for (std::uint64_t i = 0; i <= count; ++i) {
         auto captured = capture(i == exact_at);
-        captured.requested_effects.assign(1, third());
+        // Integral 0/1 and fractional 1/3 are both 18 B; keep each pinned (R553B4-1, R553B3-1).
+        captured.requested_effects.assign(1, i % 2 == 1 ? third() : request());
         captured.contribution_state.conditions.evidence_admission.policy_ref = "q";
         const bool empty = i == count && !sources;
         value.revisions.push_back({i + 1, i == 0 ? std::nullopt : std::optional<std::uint64_t>{i},
