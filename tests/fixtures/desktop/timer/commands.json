@@ -9,7 +9,7 @@
   "recovery-count": {"current": {"main": 8000, "holds": ["Scheduled", "Recovery"]}, "proposed": {"main": 5000, "holds": ["Scheduled"]}, "recovery": [3000, 5000, 8000]},
   "recovery-freeze": {"current": {"main": 8000, "holds": ["Scheduled", "Recovery"]}, "proposed": {"main": 8000, "holds": ["Scheduled"]}, "recovery": [3000, 5000, 8000]},
   "recovery-correct": {"current": {"main": 8000, "holds": ["Scheduled", "Recovery"]}, "proposed": {"main": 7500, "holds": ["Scheduled"]}, "recovery": [3000, 5000, 8000]},
-  "refund-stop": {"current": {"main": 700, "grace": 4000}, "proposed": {"lifecycle": "Finished", "main": 0, "grace": 4000}, "currentDebt": 0, "proposedDebt": 0, "adjustmentHeld": false},
+  "refund-stop": {"current": {"main": 700, "grace": 4000, "endMode": "Immediate"}, "proposed": {"lifecycle": "Finished", "main": 0, "grace": 4000}, "currentDebt": 0, "proposedDebt": 0, "adjustmentHeld": false},
   "refund-debt": {"current": {"main": 700, "grace": 4000}, "proposed": {"main": 0, "grace": 4000}, "currentDebt": 0, "proposedDebt": 650, "adjustmentHeld": false},
   "refund-review": {"current": {"main": 700, "grace": 4000}, "proposed": {"main": 700, "grace": 4000}, "adjustmentHeld": true},
   "editorial-time": {"current": {"main": 8000, "cap": 10000}, "proposed": {"main": 9500, "cap": 10000}},
@@ -19,6 +19,24 @@
   "editorial-keep": {"current": {"main": 8000, "cap": 10000}, "proposed": {"main": 8000, "cap": 5000}},
   "editorial-reduce": {"current": {"main": 8000, "cap": 10000}, "proposed": {"main": 5000, "cap": 5000}},
   "editorial-abort": {"current": {"main": 8000, "cap": 10000}, "proposed": {"main": 8000, "cap": 10000}},
+  "editorial-time-capped": {
+    "current": {"main": 8000, "cap": 10000}, "proposed": {"main": 10000, "cap": 10000}
+  },
+  "editorial-reduce-after-countdown": {
+    "current": {"lifecycle": "Active", "main": 4000, "cap": 10000},
+    "proposed": {"lifecycle": "Active", "main": 4000, "cap": 5000}
+  },
+  "reopen-deadline-blocked": {
+    "current": {"observation": "2030-01-02T03:04:05.500Z", "lifecycle": "Finished", "main": 0, "grace": 1750, "hardEnd": "2030-01-02T03:04:05.000Z"},
+    "proposed": {"observation": "2030-01-02T03:04:05.500Z", "lifecycle": "Finished", "main": 0, "grace": 1750, "hardEnd": "2030-01-02T03:04:05.000Z"},
+    "currentDebt": 1200, "proposedDebt": 1200,
+    "groups": [["group-a", "Pending"], ["group-review", "Held"], ["group-done", "Performed"]]
+  },
+  "recovery-count-capped": {
+    "current": {"main": 8000, "cap": 8500, "holds": ["Scheduled", "Recovery"]},
+    "proposed": {"main": 8500, "cap": 8500, "holds": ["Scheduled"]},
+    "recovery": [3000, 6500, 8000]
+  },
   "current": {"outcome": "Current", "detail": "Current fixture revision"},
   "stale": {"outcome": "Stale", "detail": "Fixture changed"},
   "rejected": {"outcome": "Rejected", "code": 403, "detail": "Fixture rejected"}

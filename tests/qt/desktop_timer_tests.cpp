@@ -291,6 +291,7 @@ class DesktopTimerTests : public QObject {
         statusRow("missing-phase", {{"missing-phase", 900ms, {}, 8000ms, 4000ms}});
         statusRow("settings", {{"settings", 900ms, Ready, 8000ms, 4000ms}});
         statusRow("alternate-settings", {{"alternate-settings", 900ms, Ready, 8000ms, 4000ms}});
+        statusRow("immediate-freeze", {{"immediate-freeze", 900ms, Ready, 8000ms, 4000ms}});
     }
 
     void status() {
@@ -366,6 +367,17 @@ class DesktopTimerTests : public QObject {
         previewRow("editorial-keep", EditTimer{{}, {}, 5000ms, TimerCapChoice::Keep});
         previewRow("editorial-reduce", EditTimer{{}, {}, 5000ms, TimerCapChoice::Reduce});
         previewRow("editorial-abort", EditTimer{{}, {}, 5000ms, TimerCapChoice::Abort});
+        previewRow("editorial-time-capped", EditTimer{3500ms, {}, {}, {}});
+        previewRow("editorial-reduce-after-countdown",
+                   EditTimer{{}, {}, 5000ms, TimerCapChoice::Reduce});
+        previewRow("reopen-deadline-blocked",
+                   ReopenTimer{5000ms,
+                               TimerGraceChoice::Retain,
+                               100ms,
+                               {groupA(TimerPendingChoice::KeepDeferred)},
+                               {}});
+        previewRow("recovery-count-capped",
+                   ReviewTimerRecovery{TimerRecoveryChoice::CountElapsed, 3000ms});
     }
 
     void previews() {
@@ -417,6 +429,30 @@ class DesktopTimerTests : public QObject {
         QCOMPARE(prematureResults, QList<TimerCommandRequest>{});
         QCOMPARE(fake.previews, requests);
         QCOMPARE(fake.results, QList{requests.back()});
+    }
+
+    void feedbackReplaced() {
+        const auto script = fixture("commands.json");
+        const auto startPreview = scriptedPreview(example(script, QStringLiteral("start")));
+        const auto pausePreview = scriptedPreview(example(script, QStringLiteral("pause")));
+        const auto response = scriptedResult(example(script, QStringLiteral("current")));
+        ScriptedCommands fake({startPreview, pausePreview}, response);
+        TimerCommandPreviewModel model(fake);
+        const TimerCommandRequest start{QStringLiteral("demo/Start"), 7, TimerAction::Start};
+        const TimerCommandRequest pause{QStringLiteral("demo/Pause 2"), 19,
+                                        TimerAction::PauseManually};
+
+        model.showPreview(start);
+        model.requestResult();
+        const auto firstResult = model.result();
+        model.showPreview(pause);
+
+        QCOMPARE(model.result(), std::optional<TimerCommandResult>{});
+        QCOMPARE(firstResult, std::optional{response});
+        QCOMPARE(model.preview(), std::optional{pausePreview});
+        const QList expectedPreviews{start, pause};
+        QCOMPARE(fake.previews, expectedPreviews);
+        QCOMPARE(fake.results, QList{start});
     }
 
   private:

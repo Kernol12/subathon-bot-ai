@@ -58,6 +58,7 @@ alone never changes the sampled lifecycle, wait flag, phase or holds.
 | missing-phase | missing-phase, 900 | No derived status, 8000/4000 frozen | AGENTS.md unknown fields, §4:185,188–190 |
 | settings | settings, 900 | Ready, 8000/4000, complete settings preserved | §4:158,163,168–173,194,198 |
 | alternate-settings | alternate-settings, 900 | Ready, 8000/4000, including explicitly disabled cap and hard end | §4:158,168–173,194,198 |
+| immediate-freeze | immediate-freeze, 900 | Ready, 8000/4000, Immediate end and Freeze downtime preserved | §4:162,168 |
 
 Ready and Finished ignore phase, wait and holds for countdown animation because
 they are outside the Active lifecycle. Any known independent hold freezes either
@@ -108,11 +109,22 @@ The returned result is feedback, with no client-side clock or accounting effect.
 | editorial-keep | Cap 5000, Keep | Proposed Main 8000, cap 5000, future additions limited | §4:159 |
 | editorial-reduce | Cap 5000, Reduce | Proposed Main 5000, cap 5000, audited reduction | §4:159 |
 | editorial-abort | Cap 5000, Abort | Main 8000, cap unchanged at 10000 | §4:159 |
+| editorial-time-capped | Signed time +3500 | Current Main 8000, cap 10000. Proposed Main 10000. The server limits the addition to 2000 under the current cap | §4:158–159 |
+| editorial-reduce-after-countdown | Cap 5000, Reduce after a warning at Main 8000 | By the server's fresh observation Main is already 4000. The cap becomes 5000 and Main stays 4000. A cap reduction cannot increase Main | §4:159,190 |
+| reopen-deadline-blocked | Main 5000, Retain, correction +100, Keep deferred, retain deadline | Finished with Main 0, Grace 1750 and debt 1200 preserved. At the server's observation the deadline has passed, so reopening and its accompanying correction have no proposed effect | §4:170,177–178 |
+| recovery-count-capped | Count elapsed, correction +3000 | 3000 gap, 1500 under scheduled pause, so Count elapsed yields 6500 and Freeze yields 8000. The server limits the correction to 2000 at cap 8500, with Scheduled still held | §4:158–160,198–200 |
 
 Reopening previews also show the existing review hold and performed group.
+The refund-stop example observes Immediate mode, so reaching zero finishes
+without consuming the separate grace budget (§4:168,208).
 Grace, pending-group and correction inputs are independent fields carried
 verbatim. There is no client-side cross-product of outcomes. Every family uses
 the same envelope and fake dispatch with explicit submission.
+
+In each cap warning, `limitsFutureAdditions` means this attempt installs a lower
+cap governing future additions. Abort keeps the old cap's existing limit and
+sets this per-attempt flag false. `auditedReduction` means taking this choice
+would record an immediate audited reduction of Main (§4:159).
 
 | `feedback` row | Fake response after a shown preview | Expected result and calls | Source |
 | --- | --- | --- | --- |
@@ -120,3 +132,4 @@ the same envelope and fake dispatch with explicit submission.
 | stale | Stale | Exact stale feedback, one preview and one result, no replay | #1178 acceptance 2–3 |
 | rejected | Rejected (scripted 403) | Exact failure feedback, one preview and one result, no replay | #1178 cut rule |
 | latest-preview | Stale for the second of two previews | Two preview calls, one result with the second ID/revision only, exact stale feedback | #1178 acceptance 2–3 |
+| feedbackReplaced | Current for Start, then show a Manual pause preview | Old result visible after Start feedback, empty when Pause appears. Two preview calls and only the Start result call | #1178 acceptance 3 and preview replacement |
