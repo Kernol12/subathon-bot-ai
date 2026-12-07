@@ -168,6 +168,21 @@ TEST_F(ServiceTest, C0_127_ResumeTurnAfterAnInPlaceRestartReusesNoFormerSample) 
     EXPECT_EQ(playing(10ms), "none");
 }
 
+TEST_F(ServiceTest, C0_127_ResumeTurnAfterALiveHoldOverALiveHeadReusesNoStoredSample) {
+    recover({kept(H1)});
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn}, {H2, ActionAuthority::current}};
+    capture(k.facts, 5ms);
+    cancel("O1", {.stage = "fixture result O1"});
+    expect_reply(Out::applied, "fixture result O1");
+    ASSERT_EQ(store.staged.size(), 1u);
+    ASSERT_TRUE(store.staged[0].hold_after);
+    capture(k.facts, 5ms);
+    resume("O2", {.stage = "fixture result O2"}, {*store.staged[0].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O2");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
 TEST_F(ServiceTest, C0_213_InPlaceRestartKeepsTheHoldAndHeadForCommands) {
     recover({kept(H1)}, K1);
     svc.restart("fixture lifetime two", std::vector{kept(H1)});
