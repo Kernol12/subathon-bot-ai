@@ -1,7 +1,7 @@
 # Twitch app token and optional sign-in, revision 1 draft
 
 [TWITCH-001b #965](https://github.com/Kernol12/subathon-bot-ai/issues/965) (slice 2 of #333), Tier A, contract
-stage (draft r1 with fix rounds 1–6; carried findings V333-23, V333-24 and the slice-2 part of V333-16; decisions
+stage (draft r1 with fix rounds 1–7; carried findings V333-23, V333-24 and the slice-2 part of V333-16; decisions
 333.16, 333.21, 333.22, 965.1, 965.2 and 965.3).
 
 **Scope:** the app-token lifecycle and optional Twitch sign-in. **Base:** the
@@ -121,6 +121,12 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
   acquisition in that turn receives g + 1; if UTC returns at or after that expiry, the expiry rule applies.
   "No renewal" means that clock recovery queues none; the margin rule (l.84–89) applies to g + 1 as to any
   leasable generation.
+  A g + 1 committed while UTC is unknown follows slice 1 (V965C5-1; owner AO = R4). The first expiry-cutoff check
+  after the commit (state §2 l.56–57; as slice 1 checks its grants: each `maintain` turn and each lease call,
+  here `acquire_app_token` or `app_token_current`) that finds UTC still unknown, or at or after g + 1's confirmed
+  expiry, ends g + 1 at once, although it was never leasable: `ended(g + 1)` fires once, the owner is `uncertain`,
+  the watermark becomes g + 1, and the next renewal writes g + 2 (step 3: max(g + 1, g + 1) + 1; A34). So g + 1
+  is leasable as above only when that first check finds UTC known and earlier than g + 1's confirmed expiry.
 
 1. **Client credentials** with the stored pair (D2). A 200 is admitted under state §4 Probe step 1 (an
    `access_token` String of 1–4096 bytes; other fields ignored). Anything else fails the renewal.
@@ -262,3 +268,4 @@ V1, V1′ (`sec-2`), V2 and V14 are the records vectors. "C" means a consumer is
 | A31 | C; g 1 leasable; renewal unit `stale`, postimage missing | `ended(1)`, `absent`, `acquire_app_token` `grant_unavailable`; zero further client-credentials requests that turn; the next turn's renewal, guarded at missing, writes generation 2; `committed`: `healthy` 2, `acquire_app_token` returns generation 2 and `app_token_current(2)` true | V965C-1 |
 | A32 | A token from a slice-1 flow queued for token cleanup, clean grant slots without its bytes; its bytes equal the stored `app-1` (V2 under V1); separately under V1′ (mismatched digest); separately the app-token slot unreadable | in each case exactly one revoke, carrying those bytes, as with the slot missing; app-token state and leases unchanged by the revoke; its effect at Twitch unknown (G-3) | 965.2 C4; V965C-4 |
 | A33 | C; g leasable; a `report_app_token_rejected(g)` queued; g's confirmed expiry passes before the report is handled, no successor committed; separately UTC is lost instead | the report is ignored: no validate request and no renewal from it, so request counts equal those of the same run without the report; one `ended(g)`, from the cutoff, and `uncertain`; any renewal follows the expiry or clock-recovery rule (§3) | §2 Validation; state §5 l.197–199; V965C5-4 |
+| A34 | C; g leasable; a renewal starts with UTC known; UTC is lost after its step-2 validate; the unit `committed` g + 1 with confirmed expiry E; the next `maintain` turn finds UTC still unknown; a later turn finds UTC known and earlier than E; separately the next turn already finds UTC known, at or after E | one `ended(g)`; `healthy` g + 1, never leasable; at that next turn's cutoff `ended(g + 1)`, once, `uncertain`, watermark g + 1; zero requests while UTC is unknown; once UTC is known, g + 1 is never leased (an `acquire_app_token` before the renewal runs gets `grant_unavailable`) and clock recovery queues one renewal (one client-credentials and one validate request), guarded at that `02`@g + 1, writing max(g + 1, g + 1) + 1 = g + 2; `committed`: `healthy` g + 2, no second `ended(g + 1)`. Separately: that turn's cutoff gives the same single `ended(g + 1)`, `uncertain` and watermark g + 1, then one coalesced renewal (expiry, clock recovery) writes g + 2. In both: 2 client-credentials and 2 validate requests, writes g + 1 then g + 2, `ended(g)` then `ended(g + 1)` | §3 clock recovery; state §2 l.56–57; `twitch_authorization.cpp` l.748–759 (`end_if_cut_off`), l.299–308 (`leave`); owner AO = R4; V965C5-1 |
