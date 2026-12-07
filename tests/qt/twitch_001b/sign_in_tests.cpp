@@ -178,9 +178,11 @@ class TwitchSignIn : public QObject {
     Q_OBJECT
   private slots:
     // A19, A20's bounds and the begin_sign_in sweep (333.16; App l.165-176; PR #960 §4): one
-    // invalid input per row over SignInAvailability and ApplicationState, then adjacent pairs
-    // for the order bounds → sign_in_unavailable → callback_unconfigured → application. Every
-    // call makes no I/O and no load; a refusal draws no state (no attempt).
+    // invalid input per row over SignInAvailability and ApplicationState, then pairs for the
+    // order bounds → sign_in_unavailable → callback_unconfigured → application: each application
+    // input after callback_unconfigured, absent and unknown after sign_in_unavailable, and
+    // store-unavailable after the bounds. PENDING_limit_after_application pairs the application
+    // with the pending limit. Every call makes no I/O and no load; a refusal draws no state.
     void BEGIN_refusal_sweep_data() {
         QTest::addColumn<int>("availability"); // 0 #965 unavailable, 1 available, 2 slice-1 ctor
         QTest::addColumn<int>("binding");      // its length in bytes
@@ -312,6 +314,7 @@ class TwitchSignIn : public QObject {
         QVERIFY(identity(complete(h, with_state(state))));
         QCOMPARE(h.http.seen.size(), 2u);
         QCOMPARE(h.http.seen[0].endpoint, Endpoint::token);
+        QCOMPARE(h.http.seen[0].request.url, std::string("https://id.twitch.tv/oauth2/token"));
         auto form = h.http.seen[0].form;
         std::ranges::sort(form);
         QVERIFY(form == (Params{{"client_id", "cid-A"},
@@ -401,12 +404,15 @@ class TwitchSignIn : public QObject {
     // A21-A26 and A29's held cell (V333-23; App l.196-202; State l.139-141): the identity is
     // returned either way; the cleanup load reads both grant slots and the app-token slot. One
     // revoke (D5: client_id and token), after that load, when no blocker holds (A21, A26: at-7
-    // beside stored at-0 and app-1); none when the token equals a stored grant (A22: the
-    // broadcaster stays leased), a held unit's write (A23) or the stored app token (A24), or when
-    // the app-token slot is unreadable (A24) or the cleanup load fails (A25).
+    // beside stored at-0 and app-1); none when the token equals a stored grant's access or refresh
+    // token (A22: the broadcaster stays leased), a held unit's written access or refresh token
+    // (A23: still held afterwards) or the stored app token (A24), or when the app-token slot
+    // (A24) or a grant slot is unreadable or the cleanup load fails (A25).
     void CLEANUP_blockers_data() {
         QTest::addColumn<int>("setup"); // 0 none; 1 broadcaster at-1; 2 held bot result at-2;
-                                        // 3 V2; 4 slot unreadable; 5 load fails; 6 at-0 and V2
+                                        // 3 V2; 4 slot unreadable; 5 load fails; 6 at-0 and V2;
+                                        // 7 bot slot unreadable; 8 broadcaster refresh rt-8;
+                                        // 9 bot at-9
         QTest::addColumn<QString>("token");
         QTest::addColumn<int>("revokes"); // -1: not asserted
         const auto row = [](const char *name, int setup, const char *token, int revokes) {
@@ -415,6 +421,7 @@ class TwitchSignIn : public QObject {
         row("A21_no_blocker", 0, "sg-1", 1);
         row("A22_stored_grant", 1, "at-1", 0);
         row("A23_held_unit_write", 2, "at-2", 0);
+        row("held_unit_refresh_token", 2, "rt-2", 0);
         row("A24_stored_app_token", 3, "app-1", 0);
         row("A24_slot_unreadable", 4, "sg-1", 0);
         row("A25_cleanup_load_failed", 5, "sg-1", 0);
@@ -422,6 +429,7 @@ class TwitchSignIn : public QObject {
         row("A29_held_unit", 2, "sg-1", -1);
         row("grant_slot_unreadable", 7, "sg-1", 0);
         row("stored_grant_refresh_token", 8, "rt-8", 0);
+        row("stored_bot_grant", 9, "at-9", 0);
     }
     void CLEANUP_blockers() {
         QFETCH(int, setup);
@@ -443,6 +451,8 @@ class TwitchSignIn : public QObject {
             h.store.unreadable.insert(Slot::app_token);
         if (setup == 7)
             h.store.unreadable.insert(Slot::bot);
+        if (setup == 9)
+            h.start_healthy(Slot::bot, bot_u200);
         if (setup == 2) { // EX23a: a held refresh result writing at-2
             near_margin(h);
             refresh_ok(h, "at-2", "rt-2");
@@ -548,6 +558,26 @@ class TwitchSignIn : public QObject {
             QVERIFY(identity(complete(h, with_state(state))));
         }
         QVERIFY(slice1_admitted(h));
+    }
+    // S9b/S12b (State l.132-134; App l.145 "adds no new cause", l.172; A29): after an app-token
+    // renewal unit ends writer_terminal, begin_sign_in and the callback of a sign-in attempt
+    // begun before it each refuse store_failed, with zero requests.
+    void STORE_unavailable_after_app_token_unit() {
+        SignInHarness h(true);
+        healthy_g1(h, "400");
+        const auto state = sign_in(h);
+        QVERIFY(!state.empty());
+        margin_due(h);
+        h.renewal_ok("app-2");
+        h.store.stage_script.push_back({StageResult::writer_terminal, false});
+        h.auth->maintain();
+        QCOMPARE(h.app_units().back()->outcome.result, StageResult::writer_terminal);
+        sign_in_ok(h);
+        const auto requests = h.http.seen.size();
+        QVERIFY(refused_with(h.auth->begin_sign_in(bytes_of("bind-1"), context()),
+                             Refusal::store_failed));
+        QVERIFY(refused_with(complete(h, with_state(state)), Refusal::store_failed));
+        QCOMPARE(h.http.seen.size(), requests);
     }
 };
 
