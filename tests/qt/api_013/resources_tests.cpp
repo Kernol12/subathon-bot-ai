@@ -1373,8 +1373,9 @@ class Api013ResourcesTests final : public QObject {
     }
     // V600P-1 (advisor 600.51, 600.53 Q2; table identity.md): the IO owner retires inside the
     // host's stop, before the auth sweep ends Q (fence_stop, then the sweep, in one turn). In
-    // that window a thread carrying the joined IO thread's recycled id is no reader (600.24: the
-    // Qt owner, the IO owner, or the obtainer while its borrow is live; C:423-428):
+    // that window a thread carrying the joined IO thread's recycled id is not the IO owner's
+    // reader (600.24: the Qt owner, the IO owner, or the obtainer while its borrow is live;
+    // C:423-428):
     // - value / failed / regression: it reads W's facade (source available; source failing; IO
     //   floor 1000 ms+100, source at +99): refused, no source sample, and Q's revocation is
     //   unchanged, so the stop ends Q with stopping (C:215, as B08).
@@ -1383,7 +1384,10 @@ class Api013ResourcesTests final : public QObject {
     //   the stop cancels Q (C:530-532) and the facade checks cancellation (C:426-427, C:430),
     //   so the contract serves or refuses this read (advisor 600.55 Q1; neither is pinned).
     //   Exactly one holds: served under its own floor (600.24, 600.27 F7): +99, 1 sample; or
-    //   refused, at the obtain or the read: elapsed_unavailable (C:423, 600.15 C3), 0 samples.
+    //   refused with 0 samples (advisor 600.57 Q1): at the read, elapsed_unavailable (C:422-423,
+    //   C:430, 600.15 C3); at the obtain, exactly elapsed_unavailable or stopping (C:422; the
+    //   post-fence stopping of lifecycle corrections-2 l.25 and of AuthRequestHandle::job(),
+    //   api_host_auth.cpp:950-951).
     //   Never judged against the retired IO owner's floor (a sampled refusal), and nothing is
     //   revoked: Q ends stopping.
     void C30_retired_io_data() {
@@ -1415,7 +1419,7 @@ class Api013ResourcesTests final : public QObject {
             }
             const auto io = r.transport->io_thread;
             struct {
-                bool ran = false, live = false, matched = false;
+                bool ran = false, live = false, matched = false, obtain_refused = false;
                 std::optional<Read> got;
                 std::uint64_t samples = 0;
             } seen;
@@ -1439,8 +1443,10 @@ class Api013ResourcesTests final : public QObject {
                             auto got = a->elapsed();
                             if (auto *e = std::get_if<auth::AuthElapsed>(&got))
                                 own = *e;
-                            else if (auto *x = std::get_if<AuthFailure>(&got))
+                            else if (auto *x = std::get_if<AuthFailure>(&got)) {
                                 why = *x;
+                                seen.obtain_refused = true;
+                            }
                         }
                         const auto &g = variant == 3 ? own : f;
                         seen.got = g ? g->read() : Read{why};
@@ -1456,10 +1462,14 @@ class Api013ResourcesTests final : public QObject {
                 const auto *value = std::get_if<std::uint64_t>(&*seen.got);
                 const auto *why = std::get_if<AuthFailure>(&*seen.got);
                 const bool served = value && *value == 1000 * ms + 99 && seen.samples == 1;
-                const bool denied =
-                    why && *why == AuthFailure::elapsed_unavailable && seen.samples == 0;
-                require(served != denied, "Its own floor (+99, 1 sample) or refused "
-                                          "(elapsed_unavailable, 0 samples)");
+                // 600.57 Q1: a refused read says elapsed_unavailable; a refused obtain says
+                // exactly elapsed_unavailable or stopping, and any other token fails the row.
+                const bool token = why && (*why == AuthFailure::elapsed_unavailable ||
+                                           (seen.obtain_refused && *why == AuthFailure::stopping));
+                const bool denied = token && seen.samples == 0;
+                require(served != denied,
+                        "Its own floor (+99, 1 sample) or refused with 0 samples (read: "
+                        "elapsed_unavailable; obtain: elapsed_unavailable or stopping)");
             } else {
                 refused(*seen.got, AuthFailure::elapsed_unavailable,
                         "A recycled IO id is no reader");
