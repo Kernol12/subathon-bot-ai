@@ -233,6 +233,7 @@ class TwitchAppRenewal : public QObject {
     //   only (not slice-1's start load).
     // - writer_unavailable, writer_terminal (State l.79, l.132-134; App l.145): store-unavailable,
     //   so later turns add zero loads, stages and provider requests, and leases still refuse.
+    //   Slice-1 calls refuse `store_failed` (State l.133).
     void A12_reload_load_failed_data() {
         QTest::addColumn<int>("failure");
         QTest::newRow("load_failed") << int(LoadFailure::load_failed);
@@ -270,6 +271,9 @@ class TwitchAppRenewal : public QObject {
             QCOMPARE(h.store.loads, loads);
             QCOMPARE(h.store.staged.size(), stages);
             QCOMPARE(h.http.seen.size(), requests);
+            QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                             AuthorizationIntent::link, context()),
+                                 Refusal::store_failed));
             QVERIFY(refused_with(h.auth->acquire_app_token(), Refusal::grant_unavailable));
             return;
         }
@@ -286,6 +290,7 @@ class TwitchAppRenewal : public QObject {
     // classifies the slot as loaded: a matching `02`, also `02`@2 behind the lost watermark 3, is
     // validated before any lease with zero client-credentials requests; a mismatched `02`@2 or a
     // missing slot is renewed with zero validates of it, writing stored + 1 (3, or 1).
+    // Before the restart, slice-1 calls refuse `store_failed` (State l.133).
     void A13_terminal_then_restart_data() {
         QTest::addColumn<int>(
             "from"); // 0: g 1; 1: after A12; 2: after A12 mismatched; 3: after A31
@@ -331,6 +336,9 @@ class TwitchAppRenewal : public QObject {
         QCOMPARE(h.store.loads, loads);
         QCOMPARE(h.store.staged.size(), stages);
         QCOMPARE(h.http.seen.size(), requests);
+        QVERIFY(refused_with(h.auth->begin_authorization(binding(), GrantRole::broadcaster,
+                                                         AuthorizationIntent::link, context()),
+                             Refusal::store_failed));
         std::optional<Bytes> disk;
         if (h.store.values.contains(Slot::app_token))
             disk = h.store.values.at(Slot::app_token);
