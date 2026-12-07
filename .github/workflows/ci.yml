@@ -112,6 +112,7 @@ jobs:
           -DSUBATHON_BUILD_STREAMELEMENTS_001_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1=ON
           -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
+          -DSUBATHON_BUILD_RATES_009_STAGE1=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
@@ -242,6 +243,7 @@ jobs:
               "rule-simulator": ({"acceptance", "server"}, 30),
               "chat-commands": ({"acceptance", "core"}, 30),
               "acct-012": ({"acceptance", "server"}, None),
+              "rates-009": ({"acceptance", "core"}, 60),
           }
           discovery = json.loads(subprocess.check_output(
               ["ctest", "--preset", "core-acceptance-debug", "--show-only=json-v1"], text=True))
@@ -325,6 +327,9 @@ jobs:
           # ACCT-012 (#1046) PR-I1: 20 settlement policy and 4 simulator budget cases.
           if found["acct-012"] != 24:
               raise SystemExit(f"Expected 24 ACCT-012 pure cases, got {found['acct-012']}")
+          # RATES-009 (#553) I1: 57 T1 exact valuation and 28 T1b plan bound cases.
+          if found["rates-009"] != 85:
+              raise SystemExit(f"Expected 85 RATES-009 exact valuation cases, got {found['rates-009']}")
           if found["milestone-target-edit"] != 6:
               raise SystemExit(f"Expected 6 milestone target edit cases, got {found['milestone-target-edit']}")
           print(json.dumps({"time-credit": credit, **found}, indent=2))

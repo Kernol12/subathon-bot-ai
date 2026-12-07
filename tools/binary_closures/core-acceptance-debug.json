@@ -37,6 +37,8 @@
     "build/core-acceptance-debug/tests/core_pause_policy_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/core_rate_override_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/core_rate_snapshot_acceptance": "cxx-runtime",
+    "build/core-acceptance-debug/tests/core_rates_009_stage1": "cxx-runtime",
+    "build/core-acceptance-debug/tests/core_rates_009_stage1b": "cxx-runtime",
     "build/core-acceptance-debug/tests/core_recurring_schedule_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/core_refund_entitlement_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/core_rule_actions_baseline": "cxx-runtime",

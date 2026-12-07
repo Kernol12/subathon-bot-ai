@@ -6,6 +6,7 @@
 #include <string>
 #include <subathon/core/contribution.hpp>
 #include <subathon/core/exact_decimal.hpp>
+#include <subathon/core/exact_valuation.hpp>
 #include <vector>
 
 namespace subathon::core {
@@ -41,6 +42,9 @@ enum class PlanValuationState { not_applicable, missing_historical, resolved };
 struct PlanValuation {
     PlanValuationState state{PlanValuationState::missing_historical};
     std::optional<HistoricalValuation> historical;
+    // RATES-009 exact alternative (exact-valuation-storage-v1 §2). Absent by default so
+    // existing aggregate initializers and legacy-only plans are unchanged.
+    std::optional<ExactRetainedValuation> exact;
     bool operator==(const PlanValuation &) const = default;
 };
 struct RuleSelection {
