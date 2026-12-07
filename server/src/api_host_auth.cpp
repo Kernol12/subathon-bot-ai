@@ -59,14 +59,21 @@ bool same(const DirectoryEntry &a, const DirectoryEntry &b) {
 bool on(std::thread::id t) { return std::this_thread::get_id() == t; }
 // The elapsed readers' identity (T600I-39, V600P-1): see api_host_internal.hpp.
 using api_host::detail::thread_serial;
+// Set when this thread's floor storage (ThreadFloors below) is destroyed at the thread's exit
+// (T600A-1). Constant-initialized and trivially destructible, so it has no destructor and stays
+// readable from every thread-storage destructor that runs later on this thread
+// ([basic.start.term]). Only its own thread touches it.
+constinit thread_local bool floors_gone = false;
 // The calling worker thread's floors, one per job it has read (600.27 F7), kept in its own
-// thread storage (V600P-2). At the thread's exit each floor still linked leaves its job.
+// thread storage (V600P-2). At the thread's exit each floor still linked leaves its job, and
+// from then on the thread has no worker floor (floors_gone).
 struct ThreadFloors {
     std::list<WorkerFloor> floors;
     ThreadFloors() = default;
     ThreadFloors(const ThreadFloors &) = delete;
     ThreadFloors &operator=(const ThreadFloors &) = delete;
     ~ThreadFloors() {
+        floors_gone = true;
         for (auto &f : floors) {
             std::lock_guard lock(f.control->mutex);
             if (f.linked)
@@ -76,18 +83,26 @@ struct ThreadFloors {
         // reference to its control.
     }
 };
-std::list<WorkerFloor> &thread_floors() {
+// This thread's floor list, made on first use; nullptr once it was destroyed at the thread's
+// exit. The check comes first: the destroyed `mine` would otherwise be handed out again.
+std::list<WorkerFloor> *thread_floors() {
+    if (floors_gone)
+        return nullptr;
     thread_local ThreadFloors mine;
-    return mine.floors;
+    return &mine.floors;
 }
 // The calling worker's floor for the job of `c`, linked into c on the worker's first read of
 // that job and kept across all its facades and borrows of it (F7). Before a new floor is
 // made, this thread's floors of retired jobs are dropped, so a thread keeps only its floors of
 // live jobs plus those retired since its last new floor. Takes c's floor lock (and, when
 // pruning, each of this thread's other floor locks, one at a time); the caller holds no lock.
-// nullptr: the job was retired (no worker floor links again) or no memory.
+// nullptr: the job was retired (no worker floor links again), no memory, or this thread's
+// floor storage is already destroyed (a read from a later thread-exit destructor, T600A-1).
 WorkerFloor *worker_floor(const std::shared_ptr<ElapsedControl> &c) noexcept {
-    auto &mine = thread_floors();
+    auto *const floors = thread_floors();
+    if (!floors)
+        return nullptr;
+    auto &mine = *floors;
     auto it = std::find_if(mine.begin(), mine.end(),
                            [&](const WorkerFloor &f) { return f.control == c; });
     if (it == mine.end()) {
@@ -1133,7 +1148,8 @@ AuthResult<std::uint64_t> AuthElapsed::read() const {
         source = e->elapsed_locked();
     }
     // The worker's own floor for this job, linked before the sample. nullptr: the job was
-    // freed after the check above, or no memory; refused like the check, before any sample.
+    // freed after the check above, no memory, or the worker's floor storage is gone (its
+    // thread is exiting, T600A-1); refused like the check, before any sample, revoking nothing.
     WorkerFloor *mine = nullptr;
     if (reader == 2 && !(mine = worker_floor(impl_->control)))
         return AuthFailure::elapsed_unavailable;
