@@ -17,7 +17,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <subathon/server/sqlite_writer.hpp>
 #include <variant>
 #include <vector>
 
@@ -110,12 +109,24 @@ class AnnouncementUnitSession {
     [[nodiscard]] virtual std::string stage(const AppliedUnit &unit) = 0;
 };
 
-// The writer's terminal outcome of one unit (C1 l.148–167; sqlite_writer.hpp:106–111).
+// The writer's terminal outcome of one unit, as C1 S5 and S6 decide on it (C1 l.148–167). Side
+// #832. Mapping the writer's outcome (server/include/subathon/server/sqlite_writer.hpp:106–111)
+// and admission StorageError onto UnitOutcome and WorkAdmission belongs to the later production
+// adapter, so this header needs no Qt.
+enum class UnitOutcome {
+    committed,            // confirmed `committed`, `none`, value present (C1 l.127, l.148)
+    committed_with_error, // `committed` with `work_exception` or a protocol error (C1 l.160–167)
+    // `rolled_back`, `not_started`, or a known-uncommitted error (C1 l.154–158; C2 l.150)
+    known_rollback,
+    outcome_unknown // the S6 fence (C1 l.159, l.183–187; C2 l.150)
+};
+// Whether the writer admitted a run_unit or read_recovery work: "an admitted writer or reader"
+// (C1 l.214–215), or "a rejected enqueue_work admission" (C1 l.73–76). Side #832.
+enum class WorkAdmission { admitted, rejected };
 // value is the body's returned disposition, present only after a normal body return and an
-// acknowledged commit (C1 l.148; sqlite_writer.hpp:109). Side #832.
+// acknowledged commit (C1 l.148; server/include/subathon/server/sqlite_writer.hpp:109). Side #832.
 struct UnitResult {
-    TransactionOutcome transaction;
-    WorkError error;
+    UnitOutcome outcome;
     std::optional<DurableManagementResult> value;
 };
 
@@ -139,15 +150,14 @@ class AnnouncementStore {
 
     virtual ~AnnouncementStore() = default;
     // One enqueue_work item with one transaction attempt (C1 l.124–126); a normal body return
-    // ends with commit() (C1 l.105–106). An error other than none is a rejected admission: no
-    // body runs (C1 l.73–76). completion runs on the owner turn with the terminal outcome
-    // (C1 l.71–72, l.148).
-    [[nodiscard]] virtual StorageError run_unit(UnitBody body,
-                                                std::function<void(UnitResult)> completion) = 0;
+    // ends with commit() (C1 l.105–106). On `rejected`, no body runs (C1 l.73–76). completion
+    // runs on the owner turn with the terminal outcome (C1 l.71–72, l.148).
+    [[nodiscard]] virtual WorkAdmission run_unit(UnitBody body,
+                                                 std::function<void(UnitResult)> completion) = 0;
     // The exact committed read of L4, L5 and the committed L2 removed heads against the supplied
-    // arrivals, in read-only works (C1 l.210–215; C2 l.191–196). An error other than none, as a
-    // failed work, is unauthenticated (C1 l.216–219; C2 l.223–224).
-    [[nodiscard]] virtual StorageError
+    // arrivals, in read-only works (C1 l.210–215; C2 l.191–196). `rejected`, as a failed work,
+    // is unauthenticated (C1 l.216–219; C2 l.223–224).
+    [[nodiscard]] virtual WorkAdmission
     read_recovery(std::vector<EventAnnouncementAction> arrivals,
                   std::function<void(RecoveryRead)> completion) = 0;
 };
@@ -195,20 +205,24 @@ class AnnouncementService {
                 ResumeEventAnnouncementQueue request, DurableManagementTurn turn,
                 std::function<void(DurableManagementResult)> reply);
 
-    // The authorized management view (C0 l.49–54, l.99–104). Unavailable while an S6 fence or
-    // the S7 unrecovered state holds (C1 l.169–171, l.185–187, l.216–218).
+    // The authorized management view (C0 l.49–54, l.99–104). Disclosure is decided first
+    // (C0 l.99–101); an authorized read is Unavailable while an S6 fence or the S7 unrecovered
+    // state holds (C1 l.169–171, l.185–187, l.216–218; C0 l.270–271).
     [[nodiscard]] ObservedAnnouncementManagement read(CommandAuthority disclosure) const;
 
     // S7 recovery after process loss (C1 l.210–246) from retained() and read_recovery, into the
     // Producer::restart overload with the remaining arrivals and the stored Hold (advisor 832.57
-    // Q3). Until it authenticates, read and commands are Unavailable and progression is blocked
-    // (C1 l.216–219; C0 l.270–273). new_lifetime: side #294 input (C0 l.141–143, l.205–206).
+    // Q3). Until it authenticates, an authorized read is Unavailable, Cancel and Resume are
+    // Unavailable at S3 step 4 after authority and shape (C1 l.88–90; C1x E12), and progression
+    // is blocked (C1 l.216–219; C0 l.270–273). new_lifetime: side #294 input (C0 l.141–143,
+    // l.205–206).
     void recover(std::string new_lifetime);
 
     // The owner operations that C1 fences (C1 l.141–144, l.169–171, l.185–187, l.216–219): the
     // existing Producer::admit, restart and resolve and
-    // AnnouncementManagement::advance_and_capture. Side #832; the inputs are #294's
-    // (C0 l.204–208).
+    // AnnouncementManagement::advance_and_capture. Side #832. Their OwnerTurn and lifetime are
+    // #294 inputs (C0 l.141–143, l.204–208); their arrivals and recovery evidence keep their
+    // existing owners (C0 l.209–210; C1 l.26–30), synthetic in tests.
     void admit(std::span<const Admission> arrivals);
     void advance_and_capture(OwnerTurn turn);
     void restart(std::string_view new_lifetime, std::span<const RetainedAnnouncement> arrivals);
