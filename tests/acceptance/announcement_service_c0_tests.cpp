@@ -139,6 +139,35 @@ TEST_F(ServiceTest, C0_124_ResumeTurnWithoutElapsedStartsNothingAfterAZeroSample
     EXPECT_EQ(playing(10ms), "none");
 }
 
+TEST_F(ServiceTest, C0_127_ResumeTurnWithUnchangedFactsReusesNoStoredSample) {
+    recover({kept(H1)}, K1);
+    k.facts = {{H1, ActionAuthority::current}};
+    capture(k.facts, 5ms);
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_ResumeTurnWithUnchangedFactsReusesNoStoredZeroSample) {
+    recover({kept(H1)}, K1);
+    k.facts = {{H1, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_ResumeTurnAfterAnInPlaceRestartReusesNoFormerSample) {
+    recover({kept(H1)}, K1);
+    k.facts = {{H1, ActionAuthority::current}};
+    capture(k.facts, 5ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H1)});
+    life = "fixture lifetime two";
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
 TEST_F(ServiceTest, C0_213_InPlaceRestartKeepsTheHoldAndHeadForCommands) {
     recover({kept(H1)}, K1);
     svc.restart("fixture lifetime two", std::vector{kept(H1)});
