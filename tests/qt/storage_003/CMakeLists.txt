@@ -147,4 +147,9 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
     # variant needs the fixture writer variant's accessors.
     target_compile_definitions(server_storage_003_head_writers PRIVATE
         SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS)
+    # #1005 T1: the STORAGE-032 G rows stay out of the suite until the implementation.
+    if(SUBATHON_BUILD_STORAGE_032_STAGE1)
+        target_compile_definitions(server_storage_003_head_writers PRIVATE
+            SUBATHON_STORAGE_032_STAGE1)
+    endif()
 endif()
