@@ -1,7 +1,7 @@
 # Twitch app token and optional sign-in, revision 1 draft
 
 [TWITCH-001b #965](https://github.com/Kernol12/subathon-bot-ai/issues/965) (slice 2 of #333), Tier A, contract
-stage (draft r1 with fix rounds 1–5; carried findings V333-23, V333-24 and the slice-2 part of V333-16; decisions
+stage (draft r1 with fix rounds 1–6; carried findings V333-23, V333-24 and the slice-2 part of V333-16; decisions
 333.16, 333.21, 333.22, 965.1, 965.2 and 965.3).
 
 **Scope:** the app-token lifecycle and optional Twitch sign-in. **Base:** the
@@ -115,6 +115,10 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
   `mismatch`, `unavailable` after a report, margin, expiry and clock recovery) queues the owner's one coalesced
   renewal flow (state §5 l.209). `maintain` runs at most one renewal attempt (steps 1–3) per turn; nothing in a
   turn starts a second one, so a "renew" from a `stale` reclassification waits for a later turn.
+  Clock recovery queues a renewal only when the owner holds no unended generation above the watermark; a g + 1
+  committed while UTC was unknown is leasable once UTC is known again and earlier than its confirmed expiry, with
+  no renewal and no validate request beyond the hourly one (state §2 "Recovery after `ended`", l.53–55); an
+  acquisition in that turn receives g + 1; if UTC returns at or after that expiry, the expiry rule applies.
 
 1. **Client credentials** with the stored pair (D2). A 200 is admitted under state §4 Probe step 1 (an
    `access_token` String of 1–4096 bytes; other fields ignored). Anything else fails the renewal.
@@ -136,8 +140,9 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
   `maintain` retries it on a later turn, at most one attempt per turn.
 - **g during a renewal.** Whether issuing a new app token leaves earlier ones valid is undocumented (unknown,
   G-3). g stays leasable on the confirmed expiry alone; a consumer's 401 reaches `report_app_token_rejected`.
-- **No revoke.** An app token is never revoked by this service: a dropped, superseded or mismatched app token is
-  erased from memory, as the setup probe's token is (state §4 Probe step 3).
+- **No revoke.** No app-token flow revokes an app token: a dropped, superseded or mismatched app token is erased
+  from memory, as the setup probe's token is (state §4 Probe step 3). A slice-1 cleanup's revoke of equal bytes
+  (§2 "Slice-1 isolation", l.100–102; A32) is unchanged.
 - **Credential change** (333.22). The state §4 unit is unchanged. Once it commits, the current digest changes, so
   the app token is no longer usable (Mismatch). The next `maintain` renews under the new pair. A refused unit
   writes nothing: the digest still matches and the app token is unaffected.
@@ -231,7 +236,7 @@ V1, V1′ (`sec-2`), V2 and V14 are the records vectors. "C" means a consumer is
 | A7 | No consumer; V1 stored, app-token slot missing; `start()`, then 4 `maintain` turns, then `acquire_app_token` | zero client-credentials and validate requests, zero stage calls, `grant_unavailable` | 965.3 N1, obligation 2 |
 | A8 | As A7, then the consumer registers, then one `maintain` | load count unchanged by registration; that turn: client credentials, validate, one unit (guards V1, app-token missing; writes digest D1) `committed`, `healthy` g 1 | §2 Start, §3 |
 | A9 | C; `start()` loads V2 beside V1′ | `absent`, zero validate requests for `app-1`; next turn one renewal guarded at V2 writes V14 | 965.2 C2 |
-| A10 | C; lease of g; confirmed expiry within 300000 ms; an `acquire_app_token` queued during the renewal; renewal `committed` | `app_token_current(g)` true until the commit; then `ended(g)`, `healthy` g + 1; the queued acquisition receives g + 1 while g + 1 stays leasable. Separately, g + 1's confirmed expiry passes, or UTC is lost, before `committed`: `ended(g)`, the queued acquisition gets `grant_unavailable`, g + 1 is not leased | §2 margin; state §2 Waiting; V965C3-1 |
+| A10 | C; lease of g; confirmed expiry within 300000 ms; an `acquire_app_token` queued during the renewal; renewal `committed` | `app_token_current(g)` true until the commit; then `ended(g)`, `healthy` g + 1; the queued acquisition receives g + 1 while g + 1 stays leasable. Separately, g + 1's confirmed expiry passes, or UTC is lost, before `committed`: `ended(g)`, the queued acquisition gets `grant_unavailable`, g + 1 is not leased. Separately UTC is lost during the renewal, the unit commits g + 1, and UTC returns more than 300000 ms before g + 1's confirmed expiry: in that recovery turn g + 1 is leasable with no renewal (zero client-credentials requests) and no validate request beyond the hourly one, and an `acquire_app_token` in that turn receives g + 1; separately UTC returns at or after that expiry: the expiry rule applies and g + 1 is not leased | §2 margin; state §2 Waiting; V965C3-1; V965C4-1 |
 | A11 | C; renewal unit `rolled_back`; separately `not_started`; `submit_application` in that turn; two more `maintain` turns | candidate erased, zero revokes; `app_token_current(g)` true; submit admitted; exactly one client-credentials request per turn | 965.3 N2; C965-1 |
 | A12 | C; g 3 leasable; renewal unit `stale`, postimage `02`@2 with the current digest; separately the reload is `load_failed` | `ended(3)`, `uncertain`, zero validate requests for the postimage (the candidate was validated before `stale`), `acquire_app_token` `grant_unavailable`; the next renewal starts on a later turn, never the same, guarded at that `02`@2, writes generation 4; `committed`: `healthy` 4, `acquire_app_token` returns generation 4 and `app_token_current(4)` true. Separately `uncertain`, reload retried next turn, slice-1 admission unaffected. Separately the postimage is `02`@2 with a mismatched digest: `ended(3)` (3 was leasable), `absent`, copy erased, zero validate requests, `acquire_app_token` `grant_unavailable`; the next renewal on a later turn, guarded at those exact `02`@2 bytes, writes 4 | C965-1, C965-6; V965C-1; V965C3-2 |
 | A13 | C; renewal unit `writer_terminal`; separately `writer_unavailable`; restart with disk `02`@g, separately `02`@g + 1. Also as the later renewal after A12 (guarded at `02`@2, writing 4): restart with `02`@2, separately `02`@4; and after A31 (guarded at missing, writing 2): restart with the slot missing, separately `02`@2 | store-unavailable, zero further loads, stages or requests; at restart the slot as loaded is classified: each `02` (including `02`@2 behind the lost watermark 3) is validated before any lease, zero client-credentials first; the missing slot is `absent`, and its first renewal writes generation 1 | V333-16; V965C2-2 |
