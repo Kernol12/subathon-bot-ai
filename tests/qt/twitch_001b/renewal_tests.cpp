@@ -396,9 +396,9 @@ class TwitchAppRenewal : public QObject {
         QCOMPARE(h.auth->app_token_state(), AppTokenState::healthy);
         QVERIFY(h.leases(k, held));
     }
-    // A12/A13 with a leasable slice-1 grant (State l.133; App l.145 'every leasable owner'): an
-    // app-token writer failure, at the renewal unit or at its `stale` reload, ends broadcaster g 1,
-    // which becomes `uncertain` and is no longer current.
+    // A12/A13 with leasable slice-1 grants (State l.133; App l.145 'every leasable owner'): an
+    // app-token writer failure, at the renewal unit or at its `stale` reload, ends broadcaster g 1
+    // and bot g 1, which become `uncertain` and are no longer current.
     void A12_A13_slice1_grant_ended_data() {
         QTest::addColumn<bool>("reload");
         QTest::addColumn<int>("result");
@@ -414,11 +414,13 @@ class TwitchAppRenewal : public QObject {
         AppHarness h;
         h.stored_application();
         h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        h.start_healthy(Slot::bot, bot_u200);
         h.stored_app(reload ? 3 : 1, reload ? "app-3" : "app-1", "400");
         h.auth->start();
         h.auth->maintain();
         margin_due(h);
         QVERIFY(h.auth->lease_current(GrantRole::broadcaster, 1));
+        QVERIFY(h.auth->lease_current(GrantRole::bot, 1));
         QVERIFY(h.observer.ended_calls.empty());
         h.renewal_ok("app-c");
         if (reload) {
@@ -438,6 +440,12 @@ class TwitchAppRenewal : public QObject {
         QVERIFY(ended(h, 1, GrantRole::broadcaster));
         QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::uncertain);
         QVERIFY(!h.auth->lease_current(GrantRole::broadcaster, 1));
+        QVERIFY(ended(h, 1, GrantRole::bot));
+        QCOMPARE(h.auth->health(GrantRole::bot).state, GrantState::uncertain);
+        QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
+        h.authority.sessions["S1"].active = false; // the pre-check first (State l.152, l.285)
+        QVERIFY(
+            refused_with(h.auth->disconnect(binding(), GrantRole::broadcaster), Refusal::denied));
     }
     // A10 timing cell (L3): g 1's confirmed expiry passes 1000 ms after its margin renewal starts
     // and g 2 commits 2000 ms after: app_token_current(1) is false afterwards, exactly one
