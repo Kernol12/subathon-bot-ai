@@ -149,9 +149,12 @@ class AnnouncementStore {
     using UnitBody = std::function<DurableManagementResult(AnnouncementUnitSession &)>;
 
     virtual ~AnnouncementStore() = default;
-    // One enqueue_work item with one transaction attempt (C1 l.124–126); a normal body return
-    // ends with commit() (C1 l.105–106). On `rejected`, no body runs (C1 l.73–76). completion
-    // runs on the owner turn with the terminal outcome (C1 l.71–72, l.148).
+    // One enqueue_work item with one transaction attempt (C1 l.124–126). A body that returns
+    // normally on a usable transaction ends with `commit()`, read-only when nothing was staged.
+    // Sticky failures and exceptions end through the writer's terminal outcome (C1 l.105–111).
+    // On `rejected`, neither body nor completion runs (C1 l.73–76, writer-transactions-v1
+    // l.77–81). For admitted work, completion reports the terminal outcome on the owner turn
+    // (C1 l.71–72, l.148).
     [[nodiscard]] virtual WorkAdmission run_unit(UnitBody body,
                                                  std::function<void(UnitResult)> completion) = 0;
     // The exact committed read of L4, L5 and the committed L2 removed heads against the supplied
@@ -198,11 +201,19 @@ class AnnouncementService {
     // terminal outcome on the completion's owner turn (C1 l.72, l.112), or at once on a rejected
     // admission (C1 l.73–76). operation is the operation ID (C1 l.52); observed_owner is the
     // echoed reference (C1 l.59; side #294 input, C0 l.286–289).
+    // current_turn: resolve the trusted owner, checked turn, actor and authority custody in the
+    // admitted unit body at S3 steps 1–2. Use that same turn for the preview and checked
+    // completion. It is called once, there (C1 l.70, l.78–85; C0 l.43, l.117, l.251–256), and
+    // never on a rejected admission, since no body runs (C1 l.73–76; writer-transactions-v1
+    // l.77–81). It is synchronous on the body's thread: no waiting, no event pumping, no network
+    // (writer-transactions-v1 l.70–74). Its supplier is side #294 (C0 l.200–208); a fake in tests.
     void cancel(std::string operation, std::string observed_owner,
-                CancelStuckEventAnnouncement request, DurableManagementTurn turn,
+                CancelStuckEventAnnouncement request,
+                std::function<DurableManagementTurn()> current_turn,
                 std::function<void(DurableManagementResult)> reply);
     void resume(std::string operation, std::string observed_owner,
-                ResumeEventAnnouncementQueue request, DurableManagementTurn turn,
+                ResumeEventAnnouncementQueue request,
+                std::function<DurableManagementTurn()> current_turn,
                 std::function<void(DurableManagementResult)> reply);
 
     // The authorized management view (C0 l.49–54, l.99–104). Disclosure is decided first
