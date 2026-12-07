@@ -56,7 +56,6 @@
 
 using namespace head_writers;
 
-#ifdef SUBATHON_STORAGE_032_STAGE1
 namespace {
 namespace epoch = installation_epoch_fixture;
 namespace intake = reference_intake_fixture;
@@ -189,14 +188,12 @@ void expect_initial(const s3::DisposableFile &store, const ApplicationStateSnaps
     require(cut(store) == old, row + ": the stopped store is unchanged");
 }
 } // namespace
-#endif
 
 class Storage003HeadWritersTests final : public QObject {
     Q_OBJECT
 
     Family family_;
     RefundFamily refunds_;
-#ifdef SUBATHON_STORAGE_032_STAGE1
     Owned e22_, e23_, e25_, u24_;
 
     Owned governing_copy(int store) const {
@@ -204,7 +201,6 @@ class Storage003HeadWritersTests final : public QObject {
                                 &u24_, &e25_,        &family_.u25};
         return copy_of(**bases[store]);
     }
-#endif
 
     // H1-a and H1-d: the head move commits, the slot follows to S(2,2) and one root is
     // appended at revision 2, all read back by an independent reader on the stopped store.
@@ -669,7 +665,6 @@ class Storage003HeadWritersTests final : public QObject {
                     "The revised slot document changes only the installation field");
             family_.build();
             refunds_.build();
-#ifdef SUBATHON_STORAGE_032_STAGE1
             // #1005: the empty heads at v22, v23 and v25 by the shipped advances, and an
             // occupied v24 from Family's v23 (rates_015::build_v24, as STORAGE-036's S24).
             e22_ = empty_v22();
@@ -695,7 +690,6 @@ class Storage003HeadWritersTests final : public QObject {
                         QString("#1005: store %1 is governing at head %2").arg(store).arg(head));
                 s3::shutdown_writer(governed);
             }
-#endif
         });
     }
 
@@ -909,7 +903,6 @@ class Storage003HeadWritersTests final : public QObject {
         s3::check([this] { refund_replays_after_head_move(true, "RP-h2"); });
     }
 
-#ifdef SUBATHON_STORAGE_032_STAGE1
     // #1005 G-i..G-iv (C1 l.47, rows (i)-(iv)): on every governing head the entry throws
     // exactly SqliteWorkFailure(invalid_statement), in place of inserted, already_present and
     // conflict, and writes no rows. Each row's single invalid input is the governing head; the
@@ -1078,7 +1071,6 @@ class Storage003HeadWritersTests final : public QObject {
                 "G-int: no head, state or configuration stays");
         });
     }
-#endif
 };
 
 QTEST_GUILESS_MAIN(Storage003HeadWritersTests)
