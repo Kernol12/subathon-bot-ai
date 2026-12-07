@@ -40,7 +40,7 @@ TEST_F(ServiceTest, C0_117_GrantWithdrawnWhileQueuedIsDeniedInTheBody) {
     capture(k.facts);
     const auto before = state();
     EXPECT_EQ(before, "held fixture hold K1 next H1 stuck");
-    cancel("O1", {}, {H1}, false);
+    cancel("O1", {.before_completion = [this] { EXPECT_TRUE(replies.empty()); }}, {H1}, false);
     resume("O2", {}, {K1, H1}, false);
     EXPECT_EQ(turns, 0);
     k.command = Grant::withdrawn;
@@ -48,6 +48,7 @@ TEST_F(ServiceTest, C0_117_GrantWithdrawnWhileQueuedIsDeniedInTheBody) {
     ASSERT_EQ(replies.size(), 2u);
     EXPECT_EQ(replies[0].outcome, Out::denied);
     EXPECT_EQ(replies[1].outcome, Out::denied);
+    EXPECT_FALSE(replies[0].retained_result || replies[1].retained_result);
     EXPECT_TRUE(store.lookups.empty());
     EXPECT_TRUE(store.staged.empty());
     EXPECT_EQ(state(), before);
@@ -113,7 +114,7 @@ TEST_F(ServiceTest, C0_123_StaleResumeAfterAnArrivalKeepsTheHold) {
 
 TEST_F(ServiceTest, C0_124_ResumeWithArrivalsBehindProgressesOnCurrentFacts) {
     recover({kept(H1)}, K1);
-    capture(k.facts);
+    capture(k.facts, 5ms);
     EXPECT_EQ(seen(), held(K1, "next H1 stuck"));
     admit(H2);
     k.facts = {{H1, ActionAuthority::current}};
@@ -158,6 +159,7 @@ TEST_F(ServiceTest, C0_214_InPlaceRestartRefusesWithdrawalAndChangedBasis) {
     resume("O2", {}, {K1, H2});
     expect_reply(Out::stale);
     EXPECT_EQ(store.lookups.size(), 1u);
+    EXPECT_EQ(store.lookups.empty() ? "" : store.lookups[0].first, "O2");
     capture(k.facts);
     EXPECT_EQ(seen(), before);
 }
@@ -172,11 +174,13 @@ TEST_F(ServiceTest, C0_244_WithdrawnGrantOrUnresolvedDispositionAppliesDefaultHo
     ASSERT_EQ(store.staged.size(), 2u);
     expect_staged(0, "O1", "fixture owner observation cancel H1 hold", HoldResult::issued);
     expect_staged(1, "O2", "fixture owner observation cancel H2 hold", HoldResult::kept);
+    ASSERT_TRUE(store.staged[0].hold_after);
     EXPECT_EQ(store.staged[1].hold_after, store.staged[0].hold_after);
 }
 
 TEST_F(ServiceTest, C0_246_ResumeNonemptyHoldWithoutFactsStartsOnlyOnALaterQualifiedTurn) {
     recover({kept(H1)}, K1);
+    capture({{H1, ActionAuthority::current}}, 5ms);
     k.facts.clear();
     resume("O1", {.stage = "fixture result O1"}, {K1, H1});
     expect_reply(Out::applied, "fixture result O1");
