@@ -450,6 +450,19 @@ cleanup.
   apply the same cleanup checks that turn. Before any cleanup, verify that the
   exact target still belongs to the recorded task and session. Keep and report a
   reused or unverifiable target.
+- **Idle tasks keep no build output** (owner decision of 7 December 2026). When a
+  task moves to Blocked or Parked, or otherwise has no running session and no
+  stage that starts in the same turn, clean the build output of every folder on
+  its folder list in that turn. The worktrees stay, with their source, local
+  commits and uncommitted edits. "Save first" applies unchanged: save and verify
+  the records inside a build tree before the clean. Build output is cheap to make
+  again from the compiler cache, so an expected rebuild is no reason to keep it.
+  Record each clean on the folder list. When the task resumes, its sessions build
+  fresh.
+- **A round's build output goes with the round** (owner decision of 7 December
+  2026). When a fix round or a review finishes, clean its build tree in that
+  turn, even while the task keeps running. Keep only the build tree of the commit
+  that is under review or waiting for CI.
 - **Save first.** `git worktree remove` deletes ignored files without a warning.
   Save and verify required records before any cleanup command. Use a fresh
   private evidence directory: `build/evidence/TASK-ID/<worktree directory name>/`
@@ -494,12 +507,15 @@ cleanup.
   clean, preview its exact targets and verify each is a regenerable build product
   inside that tree and that configuration and records will survive. Leave build
   output untouched for security-blocked tasks and tasks on the advisor's Claude
-  track. Also leave it untouched if a session, pending stage, or open or parked
-  PR needs it, or if the checkpoint, coordination page, or an open escalation requires
-  it to be kept. Never delete
+  track. Also leave it untouched if a running session needs it, or if the
+  checkpoint, coordination page, or an open escalation requires it to be kept. A
+  pending stage or an open or parked PR keeps the worktree, not its build output.
+  Never delete
   a folder or files in it with `rm` or a similar command.
 - **What stays.** Keep folders with nested worktrees and any folder needed by a
-  session, pending stage, or open or parked PR. If any check is impossible, keep
+  session, pending stage, or open or parked PR. Build output in such a folder
+  still follows "Idle tasks keep no build output" and "A round's build output
+  goes with the round". If any check is impossible, keep
   the folder and record why. A folder also stays when its task is
   security-blocked or is handled on the advisor's Claude track, when the
   checkpoint, the coordination page or an open escalation requires it, when saving
