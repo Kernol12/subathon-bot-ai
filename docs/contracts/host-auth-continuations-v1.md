@@ -5,7 +5,7 @@ Authority: specification v0.45 §10, AUTH-01/08/10/11/12, SERVER-01, TEST-04/05.
 Source base main `7df5d51448221b03fdee9d49e0ef7d9ce05a402e`; prepared author
 head `6b8e69f41bf489c06ff477f59124e9746d7c70da` includes coordinator claims.
 DOCUMENT ONLY: proposed internal operations, ownership and independent oracles.
-No header, test, runtime, route, schema, producer or gate approval is supplied. The [rebase onto boundary revision 2](host-auth-continuations-v1-rebase.md) governs the clauses it lists by line (#600).
+No header, test, runtime, route, schema, producer or gate approval is supplied. The [rebase onto boundary revision 2](host-auth-continuations-v1-rebase.md) governs the clauses it lists by line (#600). Correction AK at the end governs l.107–130 and the reading of l.81 for the bundled edge (#604).
 
 ## 1. Frozen imports and observed capability
 
@@ -680,3 +680,40 @@ Missing pieces refuse, never become assumed existing APIs. No reverse dependency
 actual session-clock binding, API-001 implementation, provider call or next task
 is authorized. All seven integrations, three FX providers and full release scope
 remain required.
+
+## Correction AK (owner decision AK = D, 7 Dec 2026)
+
+Moved unchanged from [auth-route-transport-budget-v1.md](auth-route-transport-budget-v1.md)
+§7 (#604, advisor 604.5). In it, `C:<line>` cites this file and §2 means §2 of that contract.
+
+Applies to the **bundled-proxy edge**. For the alternative edge the old text stands until
+#1068 decides. Every other sentence of l.107–131 is unchanged, including "A configured
+timeout alone is NOT a trustworthy remaining budget" (C:111; §2 uses it only with the host
+anchor and the admitted identity) and "Early actual edge closure always cancels, retains
+committed truth and cannot trigger retry" (C:130–131).
+
+**AK-1. Old** (C:116–120): "That new slice owns the AUTH-route earlier edge anchor,
+conservative host-elapsed conversion, transit/body/admission delay and uncertainty for BOTH
+bundled and alternative edges, and the additive binding to the actual010 scope/policy. No
+client header, cross-process clock equality or guessed maximum delay supplies it."
+**New:** "For the bundled edge that new slice owns a best-effort AUTH-route budget anchored
+at the host's own first byte of the request, its host-elapsed conversion, the body, transit
+and admission delay measured on the host after that byte, its uncertainty, and the additive
+binding to the actual010 scope/policy. The delay before the host's first byte is not
+bounded (owner decision AK = D). No client header, cross-process clock equality or guessed
+maximum delay supplies it."
+
+**AK-2. Old** (C:126–130): "Given a proven remaining15000ms at reservation, the12000ms local
+lease leaves 3000ms, exceeding the2000ms required transport margin; the10000ms pipeline
+leaves 2000ms within that lease for lifecycle/handoff. Shorter proven budgets clip BOTH
+lease and pipeline; <=2000ms refuses. Recheck the conservative transport deadline at every
+delayed IO handoff."
+**New:** "Given a remaining 15000 ms of the best-effort budget at reservation, the 12000 ms
+local lease leaves 3000 ms, exceeding the 2000 ms required transport margin; the 10000 ms
+pipeline leaves 2000 ms within that lease for lifecycle/handoff. Shorter budgets clip BOTH
+lease and pipeline; <=2000 ms refuses. Recheck the best-effort transport deadline at every
+delayed IO handoff. The budget is not a proven remaining edge budget: an edge that ends
+earlier is an early actual edge closure."
+
+**Reading, no text change.** C:81 "Missing trustworthy transport budget refuses admission"
+means, for the bundled edge, a missing or unknown `D` from the registered producer of §2.
