@@ -88,8 +88,11 @@ field), a cookie, a copied `Facts`/`Snapshot`/policy DTO, a configured timeout a
 
 **Unknown keeps authentication unavailable.** AK settles only that an edge end before `D` (the
 pre-`A` delay, K8, K10) is not bounded. K9 and K11 are not inputs to `D` (advisor 604.12): a K9
-replay is a new request with its own `A`; K11 transit or buffering falls before `A` or after
-the edge's own cutoff; an unknown K11 close is an early edge end. AK accepts all three.
+replay is a new request under the same anchor rule (its own `A` only if a positive read starts
+it, else `A` unknown); K11 transit or buffering before `A` is pre-`A` delay, after `A` (a later
+body segment, say) the host measures it against `T`, and on the answer's way out it can only
+delay or lose the answer (§6); a K11 close the host observes late or never is an edge end AK
+accepts, which cancels Q only once observed (C:130–131).
 Admission still requires the exact loaded edge profile and channel isolation (AI l.331–332;
 §3). Every other unknown makes `D` unknown and `try_begin_auth` refuses `unavailable` with
 nothing reserved (R:240–243; "Missing trustworthy transport budget refuses admission", C:81):
@@ -140,13 +143,15 @@ provenance or identity mismatch (§3).
 
 `T` (transport deadline) = `min(D, H, R)`, fixed once by `try_begin_auth` at Qt admission from
 `D`, `R` and the `H` exposed then, and never re-derived (advisor 604.12). An `H` not exposed
-then, or a later shorter one, is enforced only by its IO owner, as a disconnect that ends Q (HL
-l.189–191); it never lengthens or re-derives `T`, the lease or the pipeline. Correction AK-2's
-"remaining 15000 ms" is `T − admission`, and its "Recheck … at every delayed IO handoff" checks
-against this fixed `T`.
+then, or a later shorter one, is enforced only by its IO owner, which ends Q as a disconnect at
+its first sample at or after that deadline (equality expires; a timer only wakes the owner, HL
+l.188–191, BH l.997–1000); it never lengthens or re-derives `T`, the lease or the pipeline.
+Correction AK-2's "remaining 15000 ms" is `T − admission`, and its "Recheck … at every delayed
+IO handoff" checks against this fixed `T`.
 - `R = A + request_ms` is the foundation's request deadline. It has the same anchor as `A`
   (`:332–343`), stays active until reply commit (`:360–366`, expiry at equality `:370`; BH
-  l.1006), and its IO owner ends Q as a disconnect at `R`. `request_ms` is **observed** as 5000
+  l.1006), and its IO owner ends Q as a disconnect at its first sample at or after `R` (as
+  for `H`). `request_ms` is **observed** as 5000
   in the shipped composition (`api_host_drogon.cpp:545–548`, the third duration in `Limits`
   order, `bounded_http.hpp:79`); it is not a constant of this contract. With 5000 and no
   earlier exposed `H` (true in the shipped composition), `R` precedes `D` by 10000 ms, so
@@ -165,10 +170,10 @@ against this fixed `T`.
 | Upstream per-read `read_timeout` 15 s on pooled connections | Caddy transport (`:48`) | Finding 2; the producer is unregistered until #1206 (§3). |
 | Upstream `response_header_timeout` 15 s | Caddy transport (`:46`) | Starts after the upstream write, so never earlier than `T_hdr + 15 s` (§5 K4). |
 | Upstream `write_timeout` 15 s per write | Caddy transport (`:48`) | Bounds Caddy's write of Q to the host; what follows a failed write, and what the host observes, is not traced (K6 traces only a pooled read failure); not relied on. |
-| Foundation request deadline `R`, `request_ms` observed 5000 | Host IO owner (LS l.271–277; BH l.1006) | Unchanged; same anchor as `A`; in `T`; ends Q at `R` unless the reply is committed earlier. |
+| Foundation request deadline `R`, `request_ms` observed 5000 | Host IO owner (LS l.271–277; BH l.1006) | Unchanged; same anchor as `A`; in `T`; Q expired from `R` and ended at its IO owner's first sample at or after `R`, unless the reply is committed earlier. |
 | Foundation accept, idle, output deadlines | Host IO owner (LS l.271–277) | Unchanged; accept and idle end before `A`; output starts at reply commit (`:1440`), after the final handoff; an earlier one exposed at admission is `H`. |
 | Original lease, pipeline | Host (C:80–81) | Unchanged formulas with `T`. |
-| Stage queue entry 5000 ms | Host (C:82, C:226) | Unchanged; clipped to lease and pipeline. |
+| Stage queue entry 5000 ms | Host (C:82, C:226–227) | Unchanged; clipped to the lease, and to the pipeline only while the password pipeline is live (C:82; after plaintext drain a downstream stage keeps the lease, C:92–94, HC04). |
 | Final handoff | Host (C:83, C:457–458; RC14) | `min(original deadline, completion + 5000, T − 2000, stop/peer)` with the fixed `T`, rechecked at every delayed IO continuation; no callback renews it. |
 | Stop network drain 5000 ms | Host (HL l.235–252) | Unchanged; `D` never extends it. |
 | Ordinary API-001 deadlines | Host (C:90–92) | Unchanged; no budget applies. |
@@ -178,9 +183,10 @@ field occurrence and changes no cardinality or framing (AI l.223–253; ST §1.2
 or diagnostic site; edge logging stays discarded (`caddy.json:3`) and host output stays fixed
 codes and counts (AI l.284–293). It owns no secret, so no erasure duty is added or removed
 (C:477–489 unchanged). Reload follows AI l.320–339 and `deploy/caddy/README.md` l.101–103
-unchanged: an edge configuration change is a stop and a new launch, a new admission and a new
-policy generation; old requests keep old facts and are cancelled by the existing currency
-checks; `D` and `T` are never re-derived or carried across generations.
+unchanged: an edge configuration change is a stop and a new launch, a new admission, fresh
+readiness and a new policy generation; old requests keep old facts and end by the existing
+currency checks or by the observed close of their drained or closed channel (AI l.321–323);
+`D` and `T` are never re-derived or carried across generations.
 
 ## 5. Ownership and lifetime
 
@@ -221,7 +227,7 @@ Totals: 3 contracted (K1, K13, K17), 6 observed (K2–K6, K14), 8 unknown (K7–
 ## 6. Lost-answer table (AK)
 
 Moved verbatim to the companion [auth-route-lost-answers-v1.md](auth-route-lost-answers-v1.md)
-(advisor 604.15) and corrected there under advisor 604.17 and advisor 604.20. Every §6
+(advisor 604.15) and corrected there under advisors 604.17 and 604.20 and owner AP (604.25). Every §6
 reference in this file points to the table there.
 
 ## 7. Correction entry for host-auth-continuations-v1 l.107–130 (owner AK = D)
@@ -241,36 +247,37 @@ producer registered; Q's first byte read at `A = 1000` by a positive read; SESSI
 release on IO at 1300; `try_begin_auth` on Qt at 1500 with every other gate passing there and
 at every later check; no earlier host network deadline, exposed or not, than `D` (so
 `request_ms` ≥ 15000; the shipped 5000 is TB22); no stop, peer end or final completion of Q
-other than one the row states or its `R` or `H` forces (§4). Hence `D = 16000`, `T = 16000`, lease
-`min(13500, 14000) = 13500`, pipeline `min(11500, 13500) = 11500`, first-stage entry
-deadline `min(6500, 11500, 13500) = 6500`.
+other than one the row states or its `R` or `H` forces at its IO owner's first sample at or
+after it (§4). Hence `D = 16000`, `T = 16000`, lease `min(13500, 14000) = 13500`, pipeline
+`min(11500, 13500) = 11500`, first-stage entry deadline `min(6500, 11500, 13500) = 6500` (the
+password pipeline is live from admission, C:80, C:329, so its clip applies, C:82).
 
 | ID | Deltas from the defaults | Required oracle |
 | --- | --- | --- |
 | TB01 Defaults (actual earlier anchor) | none | Admitted; `A` is the read at 1000, not release (1300) or admission (1500); `D` 16000, `T` 16000, lease 13500, pipeline 11500. The anchor slot is cleared in Q's release callback; Q holds `D`, `R` and `T` only. |
 | TB02 Buffered successor | Q's bytes arrived in a read at 1000 while the predecessor held the slot; `request_started` runs at `before_parse` at 1400; Q's release on IO at 1450 | `A` unknown: unavailable at admission (1500), nothing reserved. Never `A` 1000 by attribution, never `A` 1400 / `D` 16400. |
-| TB03 Unmeasured delay | Simulated edge: it waits 4000 ms behind its slot limit before forwarding Q and ends its response write before Q's answer reaches it. Event order: Q's final completion at 9000; the edge has lost the answer; at the final handoff at 12500 the host has not yet observed peer closure | Host still computes `D` 16000 (best effort); handoff deadline `min(13500, 14000, 14000, R)` = 13500 (`R` ≥ 16000), so the handoff at 12500 is eligible and proceeds. The answer is lost at the edge; committed truth kept; no retry or delivery claim; §6 applies. |
+| TB03 Unmeasured delay | Simulated edge: it waits 4000 ms behind its slot limit before forwarding Q. Event order on the fixture's host timeline: Q's final completion at 9000; the simulated edge ends its response write at 11000 (a supplied simulated event, not derived from `E`, the slot wait or Caddy's clock, K15); at the final handoff at 12500 the host has observed no peer end | Host still computes `D` 16000 (best effort); handoff deadline `min(13500, 14000, 14000, stop/peer)` = 13500 (no stop; the peer term, `R` or any `H`, is ≥ 16000), so the handoff at 12500 is eligible and proceeds. The answer is lost at the edge (its write ended at 11000, before the handoff); committed truth kept; no retry or delivery claim; §6 applies. |
 | TB04 Anchor sample failure | The elapsed read at Q's first positive read is unavailable or below the prior IO observation | Foundation ends the peer `elapsed_failed`; no anchor, no Q, nothing reserved. |
 | TB05 Overflow | `request_ms` 5000; `A` an instant with `A + 5000 ms` ≤ `2^64 − 1` ns < `A + 15000 ms`; release at `A + 300`, `try_begin_auth` at `A + 500` | The foundation deadline `A + 5000` is representable and the peer stays open; `A + E` overflows, so `D` unknown: unavailable, nothing reserved; no saturation or wrap. |
 | TB06 Cross-thread order and regression | (a) An explicitly simulated Qt elapsed sample reads 999 at admission, after the IO release at 1300 on the shared clock. (b) Later the same Qt owner reads 1500, then 1499 | (a) Not a regression: `D` 16000, lease `min(12999, 14000)` = 12999, pipeline 10999, entry deadline `min(5999, 10999, 12999)` = 5999. (b) Elapsed failure: no next stage, queued work cancelled (C:438–440). |
-| TB07 Missing producer | None registered (stock, or before #1206) | `try_begin_auth` refuses unavailable; permit free; no record, lease or job (R:240–243, G4). |
+| TB07 Missing producer | No producer registered on a simulated composition that compiles an AUTH route (the G4 case, R:286–288); stock composition compiles none (R:253) and never reaches `try_begin_auth` | `try_begin_auth` refuses unavailable; permit free; no record, lease or job (R:240–243, G4). |
 | TB08 Foreign key | The anchor record is (L, C, 7); the handoff names L′, C′ or sequence 8 | Unavailable, nothing reserved; no fallback to another slot's anchor. |
-| TB09 Wrong edge identity | Pin's `edge_config` is template `fe400a33…`; separately its `edge_artifact` is not the pinned binary (`edge_admission.py:34`); separately mode `direct_tls`, `direct_plain` or `unspecified`; separately another grammar | Unavailable in each case. A copied `Facts` with the registered ids under a pin that is not current refuses by the existing currency check (R:161–170). |
+| TB09 Wrong edge identity | Separate cases: (i) the pin's `edge_config` is the admitted base template `fe400a33…`; (ii) simulated producer input: its `edge_artifact` is not the pinned binary (`edge_admission.py:34`); (iii) simulated producer input: mode `direct_tls`, `direct_plain` or `unspecified`; (iv) simulated producer input: another grammar; (v) a copied `Facts` with the registered ids under a pin that an explicitly simulated publication made not current | (i)–(iv) The producer gives unknown: unavailable. On a real policy (iii) and (iv) fail at an earlier boundary, before auth admission: the ingress binding hands off only `ingress_unavailable` for every mode but `proxied` (`session_ingress.hpp:56–57`, `session_ingress.cpp:94`, `:229–237`), `unspecified` also fails policy validation (`session_policy.cpp:35–47`), and another grammar fails publication (`session_host.cpp:45–47`). (v) Refuses by the existing currency check (R:161–170). |
 | TB10 Not an AUTH route | A reference request on the same edge | Producer not read; ordinary API-001 deadlines unchanged; anchor cleared unread in its release callback. |
 | TB11 Client time input | Q carries `Date`, a start-time header or a cookie naming a time | No effect: `D` 16000. |
 | TB12 Pre-admission delay | `try_begin_auth` at 13999 | Remaining 2001: admitted; lease `min(25999, 14000)` = 14000; pipeline 14000; entry deadline 14000. |
-| TB13 Equality | (a) `try_begin_auth` at 14000. (b) Final completion at 9000; final handoff at 13499 and at 13500 | (a) Remaining 2000: refuses, nothing reserved. (b) Handoff deadline `min(13500, 14000, 14000, R)` = 13500 (`R` ≥ 16000): 13499 eligible; 13500 expired (equality expires, C:81). |
+| TB13 Equality | (a) `try_begin_auth` at 14000. (b) Final completion at 9000; in two independent trials, the final handoff at 13499 and at 13500 (one completion has one once-only handoff, C:454–455) | (a) Remaining 2000: refuses, nothing reserved. (b) Handoff deadline `min(13500, 14000, 14000, stop/peer)` = 13500 (no stop; the peer term, `R` or any `H`, is ≥ 16000): 13499 eligible; 13500 expired (equality expires, C:81). |
 | TB14 Shorter transport deadline | (a) The peer's request deadline `R` is 9000 (`request_ms` 8000). (b) `R` is 3500 (`request_ms` 2500) | (a) `T` 9000; lease `min(13500, 7000)` = 7000; pipeline 7000. (b) Remaining 2000: refuses. |
 | TB15 Early edge closure | Acceptance commits at 6000 (`accept_verified`); the upgrade helper call that follows it starts at 6200 and returns at 9000; simulated edge: it closes the upstream connection, and Q's IO owner observes that close at 7000, while that call is running | Q cancelled at 7000; results suppressed; permit and buffers held until the call returns (9000) and drains; the committed acceptance stays; no retry or new issuance. |
-| TB16 Policy reload | Same running host and registered edge pair; Q's (`g1`) first stage enters before its 6500 entry deadline and commits before 2000; its verify helper call then runs on the worker (off the writer, C:591) from 2000 to 7000; an origin change publishes `g2` (AI l.309) on Qt at 5000, while that call runs; Q's connection stays open; Q's next check is at 7000, when that call returns, before its next stage is posted (current policy checked, C:223–225), inside pipeline 11500 and lease 13500 | Q ends unavailable at that check (`g1` not current, R:161–170), not `disconnected`; `D` and `T` are not re-derived or carried. A fresh request under `g2` that starts on a new positive read gets a new anchor and `D` from the same registered pair. |
+| TB16 Policy reload | Same running host and registered edge pair; Q's (`g1`) first stage enters before its 6500 entry deadline and commits before 2000; its verify helper call then runs on the worker (off the writer, C:591) from 2000 to 7000; an explicitly simulated policy change that leaves the edge pair, its loaded configuration and Q's channel admitted and compatible (no edge relaunch, `deploy/caddy/README.md` l.101–103; no channel drained or closed, AI l.321–323) publishes `g2` (AI l.309) on Qt at 5000, while that call runs; Q's connection stays open; Q's next check is at 7000, when that call returns, before its next stage is posted (current policy checked, C:223–225), inside pipeline 11500 and lease 13500 | Q ends unavailable at that check (`g1` not current, R:161–170), not `disconnected`; `D` and `T` are not re-derived or carried. A fresh request under `g2` that starts on a new positive read gets a new anchor and `D` from the same registered pair. |
 | TB17 Stop | Stop consumed at 6000 | Q cancelled; no new admission; `D` does not extend the 5000 ms stop drain; the producer is inert and destroyed after the barriers. |
 | TB18 Native work outlives deadlines | A helper call starts at 11000 and returns at 60000 | Pipeline 11500, lease 13500 and `D` 16000 all pass; result suppressed; permit and buffers held until 60000 and drain; no renewal; no delivery claim. |
 | TB19 Refusal before admission | An AUTH request refused by its sign-in guard (Origin) at release | No Q; nothing of the producer retained after the callback; a later request on the slot gets an anchor only if it starts on a new positive read (TB02). |
-| TB20 Handoff clip | Final completion at 9000 | Handoff deadline `min(13500, 14000, 14000, R)` = 13500 (`R` ≥ 16000). |
+| TB20 Handoff clip | Final completion at 9000 | Handoff deadline `min(13500, 14000, 14000, stop/peer)` = 13500 (no stop; the peer term, `R` or any `H`, is ≥ 16000). |
 | TB21 Disconnect before admission | Simulated edge: it closes the connection, and Q's IO owner observes that close at 1400, after release | `try_begin_auth` refuses `disconnected`; `D` discarded; nothing reserved. |
 | TB22 Shipped request deadline | (a) `request_ms` 5000 (observed), so `R` 6000; (b) separately `try_begin_auth` at 4000 | (a) `T` = `R` = 6000; admitted; lease `min(13500, 4000)` = 4000; pipeline `min(11500, 4000)` = 4000; entry deadline 4000. (b) Remaining 2000: refuses, nothing reserved. |
-| TB23 Exposed earlier `H` | (a) `request_ms` 10000, so `R` 11000; a simulated IO owner exposes `H` 9000 at admission. (b) Then, at 4000, the same IO owner applies a shorter 6000 | (a) `T` = `H` = 9000, fixed at admission; lease `min(13500, 7000)` = 7000; pipeline 7000; entry deadline `min(6500, 7000, 7000)` = 6500. (b) The 6000 re-derives nothing (lease and pipeline stay 7000); the IO owner ends Q as a disconnect at 6000 (HL l.189–191). |
-| TB24 First-read observation not admitted | Otherwise the defaults; the foundation exposes no first-read observation (#606's API-016 commit not admitted) | `A` unknown: unavailable at admission, nothing reserved; no fallback to release (1300) or admission (1500) time. |
+| TB23 Exposed earlier `H` | (a) `request_ms` 10000, so `R` 11000; a simulated IO owner exposes `H` 9000 at admission. (b) Then, at 4000, the same IO owner applies a shorter 6000; its next sample of Q is at 6000 | (a) `T` = `H` = 9000, fixed at admission; lease `min(13500, 7000)` = 7000; pipeline 7000; entry deadline `min(6500, 7000, 7000)` = 6500. (b) The 6000 re-derives nothing (lease and pipeline stay 7000); Q is expired from 6000, and the IO owner ends it as a disconnect at its sample at 6000 (equality expires, HL l.189–191). |
+| TB24 First-read observation not admitted | Otherwise the defaults, with the producer registration simulated (an isolated seam: production registration needs #606 implemented, §9); the foundation exposes no first-read observation (#606's API-016 commit not admitted) | `A` unknown: unavailable at admission, nothing reserved; no fallback to release (1300) or admission (1500) time. |
 
 ## 9. Review and downstream gates
 
