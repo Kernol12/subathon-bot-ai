@@ -238,8 +238,10 @@ replay also needs a complete journal read (step 5).
   unauthenticated, as above; C2 chooses the proof.
 - **Known fresh initialization** is only a first start or a new installation,
   proved by L5 (trace l.273–274, l.283): empty, no Hold, no speculative recovery
-  Hold. After a later process loss, L5 proves only that the history is complete
-  from a known empty start: no L4 Hold means no Hold, and the queue comes from the
+  Hold. After a later process loss, the history from L5 must be provably complete: C2
+  gives the committed L2 records a gap-free order from L5, or an equivalent proof of
+  completeness. A gap, or a history not proved complete, makes recovery unauthenticated,
+  as above. In a proved history, no L4 Hold means no Hold, and the queue comes from the
   filtered arrivals. Neither "L5 and no L4 Hold" nor missing records is a fresh start.
 - Recovered state adopts the exact stored Hold reference. Requests that echo a
   pre-loss owner-observation reference are Stale when #294 issues a different
@@ -286,7 +288,7 @@ This contract does not decide any of these:
    L5 is written for a new installation or first start.
 6. Foreign-key binding to the installation, immutability of L1–L3 after commit,
    and corruption handling (fail closed).
-7. Retention or pruning of L1–L3, if any.
+7. Retention or pruning of L1–L3, if any, keeping the history from L5 provably complete.
 8. The migration step, catalog version and any existing-reader upgrade, in the
    migration queue under advisor 832.34 item 4.
 
