@@ -12,6 +12,7 @@
 #include "session_clock_host_internal.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <limits>
 #include <sodium.h>
@@ -56,6 +57,21 @@ bool same(const DirectoryEntry &a, const DirectoryEntry &b) {
            a.revision_ref == b.revision_ref;
 }
 bool on(std::thread::id t) { return std::this_thread::get_id() == t; }
+// T600I-39: the calling thread's worker-reader identity. A process-wide serial, taken on the
+// thread's first call and kept in thread-local storage. Unlike std::thread::id, which the
+// runtime may give to a new thread once the old one has exited, a serial is never given out
+// twice: the counter does not wrap. 0 means none (counter exhausted): such a thread is never a
+// worker reader.
+U64 thread_serial() noexcept {
+    static std::atomic<U64> next{0};
+    thread_local const U64 serial = [] {
+        U64 n = next.load();
+        while (n != never && !next.compare_exchange_weak(n, n + 1)) {
+        }
+        return n == never ? U64{0} : n + 1;
+    }();
+    return serial;
+}
 // [host lock] Q's terminal transition, once: revokes its facades and its pipeline, ends its
 // password work and releases its Pin (R600C-8). Charged resources drain in State::turn.
 void end_locked(Request &q, std::optional<AuthFailure> cause,
@@ -871,8 +887,10 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
 struct AuthJob::Impl {
     std::weak_ptr<State> state;
     std::shared_ptr<Request> request;
+    std::shared_ptr<Borrow> borrow = std::make_shared<Borrow>();
     ~Impl() {
-        // The borrow returned (C:331): the sweep releases the permit and the job.
+        // The borrow returned (C:331): its facades lose their worker reader (600.24), and the
+        // sweep releases the permit and the job. Without the engine no facade reads anyway.
         const auto s = state.lock();
         const auto e = s ? s->engine.lock() : nullptr;
         if (!e)
@@ -880,6 +898,7 @@ struct AuthJob::Impl {
         {
             std::lock_guard lock(e->host_mutex());
             --request->borrows;
+            borrow->live = false;
         }
         e->host_wake();
     }
@@ -984,14 +1003,13 @@ std::span<const std::byte> AuthJob::password() const {
 }
 
 // One facade obtained from a job borrow. Its worker reader is the thread that obtained it
-// from the job it holds (600.19), fixed at construction; copies share it, so a copy read on
-// any other thread (not the Qt or the peer's IO owner) is foreign (C:423-428).
+// (600.24, 600.27 MB), by thread serial, and only while that borrow is live; copies share
+// both, so a copy read on any other thread (not the Qt or the peer's IO owner) is foreign
+// (C:423-428).
 struct AuthElapsed::Impl {
     std::shared_ptr<ElapsedControl> control;
-    const std::thread::id worker = std::this_thread::get_id();
-    std::mutex mutex; // guards worker_last only
-    std::optional<U64> worker_last;
-    explicit Impl(std::shared_ptr<ElapsedControl> c) : control(std::move(c)) {}
+    std::shared_ptr<Borrow> borrow; // the borrow this facade was obtained from
+    U64 obtainer = 0;               // the obtaining thread's serial; 0: no worker reader
 };
 AuthElapsed::AuthElapsed(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
 AuthElapsed::AuthElapsed(const AuthElapsed &) = default;
@@ -1004,15 +1022,30 @@ AuthResult<AuthElapsed> AuthJob::elapsed() const {
     const auto e = s ? s->engine.lock() : nullptr;
     if (!e)
         return AuthFailure::elapsed_unavailable;
-    std::lock_guard lock(e->host_mutex());
-    const auto &q = *impl_->request;
-    if (q.state != RequestState::live || !q.elapsed)
-        return AuthFailure::elapsed_unavailable;
-    return AuthElapsed(std::make_shared<AuthElapsed::Impl>(q.elapsed));
+    auto facade = std::make_shared<AuthElapsed::Impl>();
+    {
+        std::lock_guard lock(e->host_mutex());
+        const auto &q = *impl_->request;
+        if (q.state != RequestState::live || !q.elapsed)
+            return AuthFailure::elapsed_unavailable;
+        facade->control = q.elapsed;
+    }
+    facade->borrow = impl_->borrow;
+    auto &c = *facade->control;
+    if (!on(c.qt) && !on(c.io)) {
+        // A worker obtains: it becomes this facade's reader, with its floor for this job,
+        // kept across all its facades and borrows of the job (600.27 F7).
+        facade->obtainer = thread_serial();
+        std::lock_guard lock(c.mutex);
+        (void)c.workers.try_emplace(facade->obtainer);
+    }
+    return AuthElapsed(std::move(facade));
 }
-// C:422-431: one checked observation of the host's one source for an owner reader (the Qt
-// owner, the peer's IO owner or the job's borrowing worker); a foreign reader observes no
-// time and revokes nothing. Unavailability or a same-owner regression cancels Q (C:437-438).
+// C:422-431: one checked observation of the host's one source for a reader (600.24): the Qt
+// owner, the peer's IO owner, or the facade's obtaining thread while the borrow it was
+// obtained from is live. Before the source is sampled, under the host lock, Q must be live and
+// not revoked and its job not freed. A refused read observes no time and revokes nothing.
+// Unavailability or a same-reader regression cancels Q (C:437-438).
 AuthResult<std::uint64_t> AuthElapsed::read() const {
     if (!impl_ || !impl_->control)
         return AuthFailure::elapsed_unavailable;
@@ -1023,8 +1056,8 @@ AuthResult<std::uint64_t> AuthElapsed::read() const {
         reader = 0;
     else if (self == c.io)
         reader = 1;
-    else if (self == impl_->worker)
-        reader = 2; // this facade's holding worker
+    else if (impl_->obtainer && thread_serial() == impl_->obtainer)
+        reader = 2; // the facade's obtaining worker
     else
         return AuthFailure::elapsed_unavailable;
     const auto s = c.state.lock();
@@ -1035,7 +1068,8 @@ AuthResult<std::uint64_t> AuthElapsed::read() const {
     std::shared_ptr<const native_ws::ElapsedSource> source;
     {
         std::lock_guard lock(e->host_mutex());
-        if (q->state != RequestState::live || q->revoke)
+        if (q->state != RequestState::live || q->revoke || !q->job ||
+            (reader == 2 && !impl_->borrow->live))
             return AuthFailure::elapsed_unavailable;
         source = e->elapsed_locked();
     }
@@ -1044,8 +1078,8 @@ AuthResult<std::uint64_t> AuthElapsed::read() const {
         const auto sample = source->sample();
         if (const auto *n = std::get_if<native_ws::ElapsedInstant>(&sample)) {
             // Per-reader nonregression; no order is claimed across readers (C:427-428).
-            std::lock_guard lock(reader == 2 ? impl_->mutex : c.mutex);
-            auto &last = reader == 2 ? impl_->worker_last : c.last[reader];
+            std::lock_guard lock(c.mutex);
+            auto &last = reader == 2 ? c.workers.at(impl_->obtainer) : c.last[reader];
             if (!last || n->nanoseconds >= *last) {
                 last = n->nanoseconds;
                 value = n->nanoseconds;

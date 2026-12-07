@@ -42,15 +42,24 @@ struct Purpose {
 };
 struct Request;
 struct State;
-// The admitted job's scheduling facade control (C:422-431, 600.15). Readers are the host's
-// Qt owner and the peer's IO owner, fixed here before Q is admitted, and each facade's own
-// holding worker (AuthElapsed::Impl, 600.19); each reader keeps its own nonregression.
+// The admitted job's scheduling facade control (C:422-431, 600.15). Readers (600.24, 600.27):
+// the host's Qt owner and the peer's IO owner, fixed here before Q is admitted, and the
+// worker thread that obtained a facade, while that facade's borrow is live. Nonregression is
+// kept per reader-owner thread of this job (C:427-428, 600.27 F7): one Qt and one IO floor,
+// and one floor per worker thread, keyed by its thread serial (never reused, T600I-39).
 struct ElapsedControl {
     std::weak_ptr<State> state;
     std::weak_ptr<Request> request;
     std::thread::id qt, io;
-    std::mutex mutex;                       // guards `last` only
+    std::mutex mutex;                       // guards the floors below only
     std::array<std::optional<U64>, 2> last; // Qt owner, IO owner
+    // Worker thread serial -> its floor; an entry is added when that thread obtains a facade.
+    std::map<U64, std::optional<U64>> workers;
+};
+// One job borrow (one AuthJob), shared with the facades obtained from it: their obtainer reads
+// only while it is live (600.24). A move of the AuthJob keeps it live (600.27 MB).
+struct Borrow {
+    bool live = true; // [host lock]
 };
 // One original request Q (C:49-55). Every field is [host lock] unless marked.
 struct Request {
