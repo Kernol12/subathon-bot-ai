@@ -209,8 +209,8 @@ class TwitchAppLifecycle : public QObject {
     }
     // Pin 5 (R965C6-2; App l.84-89, A10 first cell): g 2 comes from a margin renewal with UTC known
     // and before its expiry at every later check (L1). In g 2's own margin renewal, an acquisition
-    // before it gets 2; one queued during it gets 3 if the unit commits, else 2 while 2 is
-    // leasable, else grant_unavailable (2 expired meanwhile).
+    // before it gets 2; one queued during it is answered after that maintain() call: 3 if 3
+    // committed and is leasable, else 2 while 2 is leasable, else grant_unavailable (2 expired).
     void P5_margin_arrival_orders_data() {
         QTest::addColumn<QString>("branch");
         for (const auto *name : {"before", "during_committed", "during_failed", "during_expired"})
