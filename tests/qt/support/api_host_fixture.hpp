@@ -218,6 +218,12 @@ class FakeTransport final : public host::Transport {
     std::array<std::optional<host::ResponseLease>, 8> replies;
     std::array<std::vector<std::byte>, 8> correlations;
     std::thread::id io_thread;
+    // Opt-in stop order (API-013 C30 rows only; advisor 600.53 Q2). When set, stop() retires
+    // the IO owner as a transport that joins its IO thread inside stop: the IO cleanup runs and
+    // the IO thread is joined, then this runs once on the caller (the host's Qt owner), still
+    // inside the host's stop turn and before its auth sweep. The barrier follows as below.
+    // Unset (the default), stop() behaves exactly as before.
+    std::function<void()> retire_in_stop;
     host::Result<host::StartAccepted> start(host::Ingress &i, std::unique_ptr<native_ws::Profile> p,
                                             host::StartupObserver ready) override {
         ingress = &i;
@@ -249,8 +255,30 @@ class FakeTransport final : public host::Transport {
         if (!first_deadline)
             first_deadline = deadline;
         barrier = std::move(done);
+        if (retire_in_stop)
+            return retire_now(std::exchange(retire_in_stop, {}));
         if (!hold_network)
             acknowledge();
+    }
+    // The opt-in retirement: the same IO cleanup and barrier as acknowledge(), but the join
+    // happens here, synchronously, before `retired` runs.
+    void retire_now(std::function<void()> retired) {
+        network_scheduled_ = true;
+        post([this] {
+            for (auto &r : replies)
+                r.reset();
+            profile.reset();
+        });
+        {
+            std::lock_guard lock(mutex_);
+            quitting_ = true; // the loop drains the cleanup task first, then returns
+        }
+        cv_.notify_one();
+        worker_.join();
+        joined_ = true;
+        retired();
+        QMetaObject::invokeMethod(
+            &context_, [this] { barrier({true, true, true, true}); }, Qt::QueuedConnection);
     }
     void acknowledge() {
         if (network_scheduled_)

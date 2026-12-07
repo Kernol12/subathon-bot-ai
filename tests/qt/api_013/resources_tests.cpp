@@ -4,6 +4,7 @@
 // Synthetic, non-random secret bytes only. Admitted-path rows are simulated (R4).
 #include "fixture.hpp"
 
+#include <array>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -1368,6 +1369,183 @@ class Api013ResourcesTests final : public QObject {
                 ended(AuthFailure::disconnected, "Q ends at the peer's close");
                 return all_refused("After the peer closed no reader reads");
             }
+        });
+    }
+    // V600P-1 (advisor 600.51, 600.53 Q2; table identity.md): the IO owner retires inside the
+    // host's stop, before the auth sweep ends Q (fence_stop, then the sweep, in one turn). In
+    // that window a thread carrying the joined IO thread's recycled id is no reader (600.24: the
+    // Qt owner, the IO owner, or the obtainer while its borrow is live; C:423-428):
+    // - value / failed / regression: it reads W's facade (source available; source failing; IO
+    //   floor 1000 ms+100, source at +99): refused, no source sample, and Q's revocation is
+    //   unchanged, so the stop ends Q with stopping (C:215, as B08).
+    // - obtain: it obtains its own facade from live borrow A and reads at +99, below the IO
+    //   floor: it is that facade's reader with its own floor (600.24, 600.27 F7): +99, 1 sample.
+    void C30_retired_io_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("value") << 0;
+        QTest::newRow("failed") << 1;
+        QTest::newRow("regression") << 2;
+        QTest::newRow("obtain") << 3;
+    }
+    void C30_retired_io() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a;
+            a.emplace(ok(q.job(), "Borrow A on Qt"));
+            Lane w;
+            std::optional<auth::AuthElapsed> f;
+            w.run([&] { obtain(*a, f); });
+            require(f.has_value(), "W obtains f from A");
+            if (variant >= 2) {
+                r.elapsed->now = 1000 * ms + 100;
+                require(ok(r.transport->on_io([&] { return f->read(); }), "IO owner read") ==
+                            1000 * ms + 100,
+                        "The IO floor is 1000 ms+100");
+            }
+            const auto io = r.transport->io_thread;
+            struct {
+                bool ran = false, live = false, matched = false;
+                std::optional<Read> got;
+                std::uint64_t samples = 0;
+            } seen;
+            // On the Qt owner, with the IO thread joined and before the auth sweep. It asserts
+            // nothing itself (it runs inside the host's turn); the row checks what it saw.
+            r.transport->retire_in_stop = [&] {
+                seen.ran = true;
+                seen.live = q_live(q);
+                r.elapsed->available = variant != 1;
+                if (variant >= 2)
+                    r.elapsed->now = 1000 * ms + 99;
+                const auto before = r.elapsed->reads.load();
+                for (int i = 0; i < 64 && !seen.matched; ++i) // forces the recycled id
+                    std::thread([&] {
+                        if (std::this_thread::get_id() != io)
+                            return;
+                        seen.matched = true;
+                        std::optional<auth::AuthElapsed> own;
+                        if (variant == 3)
+                            obtain(*a, own);
+                        const auto &g = variant == 3 ? own : f;
+                        seen.got = g ? g->read() : Read{AuthFailure::unavailable};
+                    }).join();
+                seen.samples = r.elapsed->reads.load() - before;
+                r.elapsed->available = true;
+            };
+            r.instance->request_stop();
+            r.wait([&] { return seen.ran && q.status().state == auth::RequestState::ended; },
+                   "The stop retires the IO owner, then ends Q");
+            require(seen.matched && seen.live, "A recycled IO id reads while Q is still live");
+            if (variant == 3) {
+                require(ok(*seen.got, "It reads its own facade") == 1000 * ms + 99,
+                        "Its own floor, not the IO owner's");
+                require(seen.samples == 1, "One source sample");
+            } else {
+                refused(*seen.got, AuthFailure::elapsed_unavailable,
+                        "A recycled IO id is no reader");
+                require(seen.samples == 0, "Refused before the source was sampled");
+            }
+            require(q.status().cause == AuthFailure::stopping, "Nothing revoked: the stop ends Q");
+            f.reset();
+            a.reset();
+            r.stop();
+        });
+    }
+    // V600P-2 (advisor 600.51, 600.53 Q1; table storage.md): a job keeps only the floors of its
+    // living, eligible workers (C:78, 600.20, R600I-2(c); 600.24; 600.27 F7), as counted by
+    // AuthInspection::worker_floors:
+    // - bound: 8 workers pass one at a time on borrow A (obtain, read, exit): 1 while each lives,
+    //   0 after the last exited.
+    // - job_retired: 4 living workers obtained and read: 4; work ends and A returns, so the job
+    //   is freed while Q stays live and the 4 still live: 0.
+    // - f7: W1 reads fa (from A) at 1000 ms+100 and drops it; 3 workers pass on A; W1 obtains fb
+    //   from borrow B: 1; W1 reads fb at +99: refused, and the regression cancels Q (C:437-438).
+    void C31_worker_floors_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("bound") << 0;
+        QTest::newRow("job_retired") << 1;
+        QTest::newRow("f7") << 2;
+    }
+    void C31_worker_floors() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a, b;
+            a.emplace(ok(q.job(), "Borrow A"));
+            const auto floors = [&] { return r.inspect_auth().worker_floors; };
+            r.elapsed->now = 1000 * ms + 100;
+            // One worker on its own thread: obtains from A and reads; `alive` runs while it
+            // lives; the Lane's destructor ends and joins the thread.
+            const auto pass = [&](const std::function<void()> &alive) {
+                Lane w;
+                std::optional<auth::AuthElapsed> f;
+                Read got{AuthFailure::unavailable};
+                w.run([&] {
+                    obtain(*a, f);
+                    if (f)
+                        got = f->read();
+                });
+                require(ok(got, "The worker reads") == 1000 * ms + 100, "Worker value");
+                if (alive)
+                    alive();
+                w.run([&] { f.reset(); });
+            };
+            if (variant == 0) {
+                for (int i = 0; i < 8; ++i)
+                    pass([&] { require(floors() == 1, "One floor: the living worker's"); });
+                return require(floors() == 0, "No floor after every worker exited");
+            }
+            if (variant == 1) {
+                std::array<Lane, 4> w;
+                std::array<std::optional<auth::AuthElapsed>, 4> f;
+                for (std::size_t i = 0; i < w.size(); ++i) {
+                    Read got{AuthFailure::unavailable};
+                    w[i].run([&] {
+                        obtain(*a, f[i]);
+                        if (f[i])
+                            got = f[i]->read();
+                    });
+                    (void)ok(got, "A living worker reads");
+                }
+                require(floors() == 4, "Each living worker keeps its floor");
+                q.end_password_work();
+                a.reset();
+                r.wait([&] { return !r.inspect_auth().permit_held; }, "The job is freed");
+                require(q_live(q), "Q stays live");
+                return require(floors() == 0, "No floor once the job is freed");
+            }
+            b.emplace(ok(q.job(), "Borrow B"));
+            Lane w1;
+            std::optional<auth::AuthElapsed> fa, fb;
+            Read got{AuthFailure::unavailable};
+            w1.run([&] {
+                obtain(*a, fa);
+                if (fa)
+                    got = fa->read();
+                fa.reset();
+            });
+            require(ok(got, "W1 reads fa") == 1000 * ms + 100, "W1 value");
+            for (int i = 0; i < 3; ++i)
+                pass({});
+            w1.run([&] { obtain(*b, fb); });
+            require(fb.has_value(), "W1 obtains fb from B");
+            require(floors() == 1, "Only W1's floor remains");
+            r.elapsed->now = 1000 * ms + 99;
+            w1.run([&] { got = fb->read(); });
+            refused(got, AuthFailure::elapsed_unavailable,
+                    "W1's floor holds across its facades and borrows");
+            r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                   "The regression ends Q");
+            require(q.status().cause == AuthFailure::elapsed_unavailable,
+                    "Q ends with elapsed_unavailable");
         });
     }
     // Borrow count (T600I-19, advisor 600.23): job() lends several borrows at once, so a worker

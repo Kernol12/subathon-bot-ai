@@ -33,8 +33,17 @@ testing::AuthInspection testing::AuthAccess::inspect(const AuthHost &h) {
     std::unique_lock<std::mutex> lock;
     if (e)
         lock = std::unique_lock(e->host_mutex());
-    return {s.requests,        s.stage_records,    s.jobs,  s.permit_acquisitions,
-            s.permit_releases, s.stage_copy_bytes, s.permit};
+    AuthInspection out{s.requests,        s.stage_records,    s.jobs,  s.permit_acquisitions,
+                       s.permit_releases, s.stage_copy_bytes, s.permit};
+    // 600.53 Q1: the per-worker floors are each admitted request's ElapsedControl::workers.
+    // Lock order host mutex (held above) -> floor mutex; the product takes the floor mutex only
+    // after leaving the host mutex (api_host_auth.cpp elapsed() and read()), never the reverse.
+    for (const auto &q : s.live)
+        if (q->elapsed) {
+            std::lock_guard floors(q->elapsed->mutex);
+            out.worker_floors += q->elapsed->workers.size();
+        }
+    return out;
 }
 std::optional<StoredInstallationFacts>
 testing::AuthAccess::original_facts(const AuthRequestHandle &q) {

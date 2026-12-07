@@ -100,7 +100,9 @@ foreach(api_013_case IN ITEMS
         C15_revoked_pending:io_regression C15_revoked_pending:source_failed
         C16_floor_pairs:w_x C16_floor_pairs:io_w C16_floor_pairs:qt_w C16_floor_pairs:w_io
         C16_floor_pairs:w_qt C16_floor_pairs:io_qt C17_floor_scope:w_two_borrows
-        C17_floor_scope:other_job C18_moved_borrow)
+        C17_floor_scope:other_job C18_moved_borrow C30_retired_io:value C30_retired_io:failed
+        C30_retired_io:regression C30_retired_io:obtain C31_worker_floors:bound
+        C31_worker_floors:job_retired C31_worker_floors:f7)
     list(APPEND api_013_resources_cases "${api_013_case}")
 endforeach()
 foreach(api_013_case IN ITEMS host_gone job_freed own_returned foreign cancelled revoked_pending
