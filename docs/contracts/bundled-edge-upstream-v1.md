@@ -18,7 +18,8 @@ its rules in `deploy/caddy/README.md`, with no file under `docs/contracts`. This
 no line of ST, [account ingress v1](account-ingress-v1.md) (AI),
 [host-auth-continuations v1](host-auth-continuations-v1.md) or
 [auth-route transport budget v1](auth-route-transport-budget-v1.md) (M).
-The Caddy configuration inside `tests/session_010/edge_capture_driver.py` (l.164–179) is a
+The Caddy configuration inside `tests/session_010/edge_capture_driver.py`
+l.136–188 (`edge_config`; transport l.164–168) is a
 SESSION-010 test fixture, not an admitted profile, and stays unchanged.
 
 **Sources.** Every upstream claim cites a pinned file by line. Caddy at
@@ -188,11 +189,11 @@ dispatches seen by the upstream, and same or new upstream connection. Equality w
 | E10 | Fresh connection; head `Content-Length: 8` and 4 body bytes at `W + 1`, then silence; client stays connected | upstream connection still open at `W + 20` (no edge read deadline) | upstream connection closed by the edge by `W + 17` | rows 8–9 |
 | E11 | As E10, client closes its connection at `W + 5` | the edge then closes the upstream connection; 1 dispatch, no replay; no duration is contracted | as D1 or earlier | U10 |
 | E12 | Fresh connection; head with `Content-Length: 3` at `W + 1`; body bytes at `W + 2`, `W + 19`, `W + 20` | the edge does not close the upstream connection during the 17 s gap; the client outcome is not an oracle (U13) | upstream connection closed by the edge by `W + 18` | rows 8, 11 |
-| E13 | AUTH `sign_in` POST, pooled idle 14, host answers at `W + 3` | the host's status reaches the client; 1 dispatch | 504 at about `W + 1`; the host's committed answer is lost at the edge ([lost answers](auth-route-lost-answers-v1.md)) | D3; M §3 |
+| E13 | AUTH `sign_in` POST, pooled idle 14, a test upstream standing in for the host answers at `W + 3` | the host's status reaches the client; 1 dispatch | 504 at about `W + 1`; the upstream's answer is lost at the edge ([lost answers](auth-route-lost-answers-v1.md)) | D3; M §3 |
 | E14 | Producer registration (M §3) | D1 template id: registrable by #606 | base `fe400a33…`: unknown, unavailable (M TB09 (i)) | D3 |
 | E15 | `launch` with the D1 `caddy.json`, then `ready` | READY (exit 0) | — | §5 |
 | E16 | S-pin template changes, each alone: add `"read_timeout": "15s"`; add `"read_timeout": "0s"`; add `"keep_alive": {"enabled": false}`. Separately: base `caddy.json` as CONFIG | `ready: refused: C12` each; base CONFIG: `launch: refused: config-unadmitted` | — | §5 |
-| E17 | Shipped `_facts` on a tree whose transport keys are: exactly `UPSTREAM_KEYS`; each 9-key subset; each near-miss key of §5 added; two proxies, the second with `read_timeout` | `C12` absent for the first two; present for the rest | — | §5 |
+| E17 | Shipped `_facts` on a tree whose transport keys are: exactly `UPSTREAM_KEYS`; each 9-key subset; each near-miss key of §5 added; two proxies, the second with `read_timeout`; `read_timeout` with the number 0; a proxy without `transport` | `C12` absent for the first two; present for the rest; for a proxy without `transport`: `C12` absent, `C6` present | — | §5 |
 
 ## 7. Capabilities relied on
 
@@ -226,8 +227,24 @@ Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 3 unknown (U15, U17, U1
   host's first byte, both accepted under AK.
 - Pre-existing, not fixed here: Go's replay of a replayable request (U9, §4 row 12). D1 removes
   its Finding-2 trigger; an upstream close racing reuse remains one.
+- Reading relied on: ST l.254 'no … retries' as read by #593 (V-no-retries: no
+  `load_balancing`), which does not cover Go's transport replay. Whether it should is a
+  separate question for the advisor; (b) would remove the replay but conflicts with ST §1.1.
+- Stated limit (advisor 1206.2; follow-up #1221): Go's transport replay is not excluded. On a
+  reused upstream connection, Go 1.25.0 re-sends a request on a new connection when nothing
+  was written and the body can be rewound, or after a first-byte read failure or a closed
+  idle connection when the request is replayable (transport.go `shouldRetryRequest`
+  l.808–852). It never does so on a fresh connection (l.822–830). Replayable means no body
+  or a `GetBody`, and a GET, HEAD, OPTIONS or TRACE method or a client-supplied
+  `Idempotency-Key` or `X-Idempotency-Key` header (request.go `isReplayable` l.1535–1547).
+  The application may then receive such a request twice. Whether Caddy's proxied request
+  carries `GetBody` under `request_buffers` 0 is unknown (U15), so a request with a body is
+  not claimed replay-free. No test derived from this contract asserts that replay is absent.
 - For M, without editing it: U11 traces M K10 (the server `read_timeout` no longer applies
-  after the body); U9 traces the Go part of M K9.
+  after the body); U9 traces Go's replay rule for M K9. A login POST with a body is replayed
+  only with `GetBody` (U15, unknown) and a client-sent `Idempotency-Key` or
+  `X-Idempotency-Key` header, so K9 stays unknown. M l.169 describes the base template; for
+  the D1 template id, D3 replaces it.
 - No change under `tools/` or `.github/`. Tests and implementation are separate tier A stages
   of #1206; the tests stage writes the case table from §5–§6. #606 then registers the
   producer, and #585 keeps its own gates. Full release scope, all seven integrations, the
