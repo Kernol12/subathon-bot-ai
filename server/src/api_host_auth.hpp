@@ -3,8 +3,8 @@
 // docs/contracts/host-auth-continuations-v1.md as rebased (…-rebase.md, cited R:) and
 // corrected (…-rebase-corrections.md RC1-RC16, …-corrections-2.md RC17-RC19,
 // …-corrections-3.md RC20).
-// Server-private: it names the SESSION-010 handoff. Tests stage: the definitions are the
-// inert test-only successes of tests/qt/api_013/stub.cpp until the implementation stage.
+// Server-private: it names the SESSION-010 handoff. Implemented in api_host_auth.cpp
+// (library subathon_api_host_auth); testing::AuthAccess lives in test targets only.
 #pragma once
 #include "session_ingress.hpp"
 

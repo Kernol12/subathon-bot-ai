@@ -17,6 +17,8 @@ struct AuthInspection {
     std::uint64_t permit_acquisitions = 0, permit_releases = 0;
     std::uint64_t stage_copy_bytes = 0; // retained stage command/reply copies (C:77)
     bool permit_held = false;
+    // every per-worker floor entry retained for this host's auth state
+    std::uint64_t worker_floors = 0;
 };
 class AuthAccess final {
   public:

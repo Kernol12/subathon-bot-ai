@@ -21,7 +21,7 @@ option(SUBATHON_BUILD_ACCT_012_STAGE1 "Build the ACCT-012 settlement policy suit
 option(SUBATHON_BUILD_STORAGE_003_STAGE1 "Build the reviewed STORAGE-003 structural baseline" OFF)
 option(SUBATHON_BUILD_API_036_STAGE1 "Build the API-036 acceptance suites" OFF)
 option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer acceptance tests (with the api-host suite)" OFF)
-option(SUBATHON_BUILD_API_013_STAGE1 "Build the API-013 auth continuation tests (intentional red; with the api-host suite)" OFF)
+option(SUBATHON_BUILD_API_013_STAGE1 "Build the API-013 auth continuation acceptance tests (with the api-host suite)" OFF)
 option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (milestones stays intentional red until RULES-009)" OFF)
 option(SUBATHON_BUILD_RATES_009_STAGE1 "Build the RATES-009 T1 and T1b exact valuation suites (needs the rule-simulator suite)" OFF)
 option(SUBATHON_BUILD_STORAGE_021_STAGE1 "Build the inert STORAGE-021 private interface link target" OFF)
