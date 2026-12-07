@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "restart_store_copy.hpp"
 #include "sqlite_financial_refunds_fixture.hpp"
 
 #include <QCryptographicHash>
@@ -249,15 +250,19 @@ class CatalogFile {
                CatalogState::current, 19, 19, 1);
     }
 
-    void reopen(StorageLimits limits = profile()) {
+    void reopen(StorageLimits limits = profile(), bool restart = false) {
         auto stopped = std::make_shared<bool>(false);
         require(writer().shutdown([stopped] { *stopped = true; }) == StorageError::none &&
                     QTest::qWaitFor([stopped] { return *stopped; }, 10000),
                 "Writer closes before the next single writer opens");
         require(reader_.close() == StorageError::none, "Committed observer closes");
         writer_.reset();
+        if (restart)
+            path_ = restart_store::copy(path_);
         open(limits);
     }
+    // A restart after an uncertain outcome: reopen on a complete copy (restart_store_copy.hpp).
+    void restart(StorageLimits limits = profile()) { reopen(limits, true); }
 
     SqliteWriter &writer() { return *writer_; }
 
@@ -289,7 +294,7 @@ class CatalogFile {
     }
 
     // The live database file, for detached snapshots of committed state.
-    QString path() const { return directory_.filePath("contribution-review.sqlite"); }
+    QString path() const { return path_; }
 
   private:
     void open(StorageLimits limits) {
@@ -299,6 +304,7 @@ class CatalogFile {
     }
 
     QTemporaryDir directory_;
+    QString path_{directory_.filePath("contribution-review.sqlite")};
     SqliteReader reader_;
     std::unique_ptr<SqliteWriter> writer_;
 };

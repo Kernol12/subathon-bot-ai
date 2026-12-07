@@ -584,7 +584,7 @@ class Milestone006HoldTests final : public QObject {
                         release.releases == std::vector{first},
                     "A is still presenting at the unacknowledged sample");
 
-            reopen_financial(f.file);
+            reopen_financial(f.file, finance::limits(), true);
             const auto acknowledged = complete(*f.file.writer, [&](const auto &s) {
                 const auto selected = read_command(s, owner, cmd);
                 require_selection(s, owner, cmd, 1, 1, &selected);

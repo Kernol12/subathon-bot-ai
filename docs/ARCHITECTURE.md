@@ -84,7 +84,8 @@ different proof levels. None alone establishes a running host, TLS, live provide
 authoritative clock, delivery, recovery or supported-platform release.
 
 Current outcomes and remaining gates belong in [GitHub tasks](https://github.com/Kernol12/subathon-bot-ai/issues)
-and the [evidence summary](evidence/README.md). Detailed original component receipts
+and in each task's PR; the former [evidence summary](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/evidence/README.md) is kept in the
+Git history. Detailed original component receipts
 remain in the [published archive](https://github.com/Kernol12/subathon-bot-ai/tree/evidence-archive-2026-11/docs/evidence).
 The [previous architecture ledger](https://github.com/Kernol12/subathon-bot-ai/blob/f2a134e57b9e25d4033b56720b72c08d0ef4df52/docs/ARCHITECTURE.md)
 preserves its historical counts and direct receipt links. This document describes

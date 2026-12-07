@@ -57,7 +57,7 @@ struct ChainCases {
         CHAIN_OK(s.lose_unit_commit_ack()); // E1's unit COMMIT, not its attempt (T776-1)
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
-        CHAIN_OK(s.restart());
+        CHAIN_OK(s.crash_restart());
         const auto r = s.rows("R");
         QCOMPARE(s.credit(s.event("R", 1)), 5);
         QCOMPARE(r.events.size(), std::size_t{3});
@@ -79,7 +79,7 @@ struct ChainCases {
             const auto e1 = s.event("R", 1);
             CHAIN_OK(s.crash_next_unit()); // the commit did not land: no unit row after restart
             QVERIFY(s.step().outcome == TurnOutcome::stopped);
-            CHAIN_OK(s.restart());
+            CHAIN_OK(s.crash_restart());
             QVERIFY(s.host->begin_disposition(s.key("R"), e1) ==
                     chain::BeginDisposition::in_flight_hold);
             const auto held = s.review();
@@ -360,7 +360,7 @@ struct ChainCases {
         const auto k = s.arrive("R", milestones());
         CHAIN_OK(s.crash_next_unit());
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
-        CHAIN_OK(s.restart());
+        CHAIN_OK(s.crash_restart());
         QVERIFY(s.run().empty());
         const auto held = s.review();
         QVERIFY(held.size() == 1 && held.at(0).receipt == k &&
@@ -443,7 +443,7 @@ struct ChainCases {
         s.arrive("R", milestones());
         CHAIN_OK(s.crash_next_unit());
         QVERIFY(s.step().outcome == TurnOutcome::stopped);
-        CHAIN_OK(s.restart());
+        CHAIN_OK(s.crash_restart());
         QVERIFY(!s.review().empty());
         const auto item = s.review().at(0); // [79]: resume names the held item
         const auto attempt = item.attempt_unit;
@@ -1594,7 +1594,7 @@ void ChainCases::c1026qLostReadRollbackAckFailsClosed() {
         } else {
             QVERIFY(s.host->load(s.key("R")) == ChainRefusal::unavailable);
         }
-        CHAIN_OK(s.restart());
+        CHAIN_OK(s.crash_restart());
         QCOMPARE(s.rows("R").units.size(), std::size_t{1});
         QCOMPARE(s.credit("R"), 5);
     }
@@ -1761,7 +1761,7 @@ void ChainCases::c1026xUnreadableChainIsListedPerChain() {
         if (restart) {
             CHAIN_OK(s.crash_next_unit()); // R is skipped (V1026b1-5 b); R2's first unit crashes
             QVERIFY(s.step().outcome == TurnOutcome::stopped);
-            CHAIN_OK(s.restart());
+            CHAIN_OK(s.crash_restart());
         }
         const auto held = s.review();
         const auto *r = held_chain(held, s.key("R"));
@@ -1855,7 +1855,7 @@ void ChainCases::c1026zDecisionsNotOfferedWriteNothing() {
     s.arrive("R", milestones());
     CHAIN_OK(s.crash_next_unit());
     QVERIFY(s.step().outcome == TurnOutcome::stopped);
-    CHAIN_OK(s.restart());
+    CHAIN_OK(s.crash_restart());
     const std::vector keys{s.key("R")};
     QVERIFY(s.host->end_chains(keys, operator_decision) == ChainRefusal::not_offered);
     const auto r = s.host->rows(s.key("R"));
@@ -2029,13 +2029,13 @@ void ChainCases::c1026zlResumeNamesTheChainKeyedItem() {
     const auto a1 = s.event("A", 1);
     CHAIN_OK(s.crash_next_unit());
     QVERIFY(s.step().outcome == TurnOutcome::stopped);
-    CHAIN_OK(s.restart());
+    CHAIN_OK(s.crash_restart());
     s.arrive("B", milestones({add("r", 5000), spawn("to-a", "a")}));
     QVERIFY(s.step().outcome == TurnOutcome::committed);
     const auto b1 = s.event("B", 1);
     CHAIN_OK(s.crash_next_unit());
     QVERIFY(s.step().outcome == TurnOutcome::stopped);
-    CHAIN_OK(s.restart());
+    CHAIN_OK(s.crash_restart());
     auto held = s.review();
     const auto *a = held_chain(held, s.key("A"));
     const auto *b = held_chain(held, s.key("B"));
@@ -2072,7 +2072,7 @@ void ChainCases::c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd() {
     const auto e1 = s.event("R", 1);
     CHAIN_OK(s.crash_next_unit());
     QVERIFY(s.step().outcome == TurnOutcome::stopped);
-    CHAIN_OK(s.restart());
+    CHAIN_OK(s.crash_restart());
     const auto before = s.review();
     const auto *open = held_chain(before, s.key("R"));
     QVERIFY(open && open->reason == HoldReason::open_attempt &&
@@ -2080,7 +2080,7 @@ void ChainCases::c1026zmResumeIsRefusedWhereReviewOffersOnlyEnd() {
     const auto earlier = *open;
     auto tight = s.limits;
     tight.profile.owned_bytes = 1;
-    CHAIN_OK(s.restart(tight));
+    CHAIN_OK(s.crash_restart(tight));
     QVERIFY(s.host->load(s.key("R")) == ChainRefusal::capacity_hold);
     const auto now = s.review();
     const auto *listed = held_chain(now, s.key("R"));
@@ -2215,7 +2215,7 @@ void ChainCases::c1026zqTypedGroupUnavailableChainIsListed() {
     const auto k2 = s.arrive("R2", milestones());
     CHAIN_OK(s.crash_next_unit());
     QVERIFY(s.step().outcome == TurnOutcome::stopped);
-    CHAIN_OK(s.restart());
+    CHAIN_OK(s.crash_restart());
     s.milestones.staged_unavailable = true;
     const auto held = s.review();
     const auto *r = held_chain(held, s.key("R"));
@@ -2513,11 +2513,11 @@ void ChainCases::c1026zhResumeNamesTheHeldItem() {
     const auto kr = s.arrive("R", milestones());
     CHAIN_OK(s.crash_next_unit());
     QVERIFY(s.step().outcome == TurnOutcome::stopped);
-    CHAIN_OK(s.restart());
+    CHAIN_OK(s.crash_restart());
     const auto ks = s.arrive("S", milestones());
     CHAIN_OK(s.crash_next_unit());
     QVERIFY(s.step().outcome == TurnOutcome::stopped);
-    CHAIN_OK(s.restart());
+    CHAIN_OK(s.crash_restart());
     const auto first_unit = [](const std::vector<HeldItem> &held,
                                core::ReceiptId k) -> std::optional<HeldItem> {
         for (const auto &h : held)
@@ -2626,7 +2626,7 @@ void ChainCases::c1026zkClosedWriterDecisionStops() {
     QVERIFY(unknown.transaction == TransactionOutcome::outcome_unknown);
     QVERIFY(s.host->clear_marker("marker-1", operator_decision) == ChainRefusal::unavailable);
     QVERIFY(s.step().outcome == TurnOutcome::stopped);
-    CHAIN_OK(s.restart());
+    CHAIN_OK(s.crash_restart());
     CHAIN_OK(s.host->clear_marker("marker-1", operator_decision));
     QCOMPARE(s.scalar("SELECT count(*) FROM subathon_rule_chain_clearances"), qint64(1));
 }

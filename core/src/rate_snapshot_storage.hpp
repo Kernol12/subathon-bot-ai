@@ -24,4 +24,9 @@ inline constexpr std::size_t snapshot_scratch_items = 8192;
 
 // Validate stored order and apply the storage-specific arithmetic and scratch bounds.
 EffectiveRateSnapshot make_stored_rate_snapshot(const EffectiveRateSnapshotInput &input);
+
+// The owning RSV1 pass of decode_valuation_snapshot, without its envelope checks and
+// borrowed scan. Only for ERV1/EVK1, whose own scan has already framed `document`
+// under the same ceilings (SC l.270: one framing scan before semantic parsing).
+EffectiveRateSnapshot decode_scanned_valuation_snapshot(std::string_view document);
 } // namespace subathon::core::detail

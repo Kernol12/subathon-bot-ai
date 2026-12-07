@@ -105,18 +105,46 @@ For the network Host target `subathon_api_host_drogon`, set
 IDE, compiler and dependency versions should be recorded by BOOT-002 and pinned for
 release only after the first relevant builds. No host-specific .idea files are bundled.
 
-After opening the package, read docs/PROGRESS.md and open GitHub Issues/Projects for
+After opening the package, read the README and open GitHub Issues/Projects for
 task status. If CMake is temporarily unavailable,
 `python3 tools/verify_scaffold.py` performs a limited direct GCC/Clang smoke check; this
 does not replace BOOT-002 or a real GoogleTest acceptance run.
 
 
-## Optional Drogon/Qt feasibility experiment
+## Local Drogon build
 
-SPIKE-001 uses an explicit [local dependency setup](../tools/setup_drogon.py) and
-standalone experiment CMake, separate from the root scaffold and product acceptance.
-Follow [the reproduction commands](../experiments/spike-001/README.md).
-No system package installation or automatic configure-time download is required on
-the validated host. Use a personal CMake user preset or CMAKE_PREFIX_PATH for a local
-prefix; the normal project profiles remain unchanged. Passing the bounded Linux
-loopback cases does not validate the production server or Windows/Ubuntu deployment.
+[The local dependency setup](../tools/setup_drogon.py) builds the pinned Drogon
+libraries in an ignored local folder. No system package installation or automatic
+configure-time download is required on the validated host. Use a personal CMake user
+preset or CMAKE_PREFIX_PATH for a local prefix; the normal project profiles remain
+unchanged. The SPIKE-001 feasibility experiment that first used this setup was removed
+from the tree in December 2026; it is in
+[the Git history](https://github.com/Kernol12/subathon-bot-ai/tree/312d48705cc07b8455e72f680d977bc9b8c5bc57/experiments/spike-001).
+
+## Faster local builds
+
+Local builds use two tools automatically when they work
+([cmake/LocalBuildSpeed.cmake](../cmake/LocalBuildSpeed.cmake)). Hosted CI (`CI`
+set) builds as before. CLion (`CLION_IDE` set) uses lld only, without ccache.
+
+- **ccache** keeps compiled files in a shared cache, so a second work folder at
+  the same commit does not compile everything again. To let work folders share
+  entries, paths are made relative and the debug information names the source
+  and build folders as `.` and `build`. A local test failure therefore shows its
+  file as a relative path. To debug such a build, map `build` to the actual build
+  folder in the debugger, or build with the option off.
+- **lld** links the programs, when the selected compiler can use it.
+
+Where the cache lives and how large it may grow is ccache's own setting. On the
+owner's machine `~/.config/ccache/ccache.conf` sets
+`cache_dir = /mnt/data/cache/subathon-bot-ai/ccache` and `max_size = 40G`. To use
+another place, set `SUBATHON_CACHE_DIR` before configuring; the cache is then
+`$SUBATHON_CACHE_DIR/ccache`, and a change needs a new configure run. Switch both
+tools off for one build folder with `-DSUBATHON_LOCAL_BUILD_SPEED=OFF`; do that
+when a local intended-red result differs from CI.
+
+Measured on 6 December 2026 for the full `sqlite-reference-capture-debug` build
+with the CI suite selection (32 cores): 120 s without the tools; 107 s for the
+first build with them; 74 s in a fresh work folder at the same commit, with 71 %
+of the files taken from the cache. Test files that embed their own folder path are
+compiled again in every folder; they are the remaining time.

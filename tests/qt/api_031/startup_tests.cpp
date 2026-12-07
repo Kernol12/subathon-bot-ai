@@ -358,7 +358,7 @@ void verify_fault(Fixture &fixture, Request request, Fault fault, const Image &b
                         outcome.work->error == WorkError::work_exception,
                     "Post-COMMIT throw retains the acknowledged commit without a result");
         }
-        fixture.reopen();
+        fixture.reopen(fault == Fault::lost_ack);
         same_image(fixture.store.image(), after);
         const auto changes = fixture.store.changes();
         fixture.authority.decision_suffix = "/reopened";

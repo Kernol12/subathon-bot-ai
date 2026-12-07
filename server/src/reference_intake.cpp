@@ -438,7 +438,7 @@ ReferenceIntake::make_capture_work(core::ReceiptId id, core::ContributionId cid,
                                         original.arrival,
                                         cid},
                                        contribution->state,
-                                       {core::PlanValuationState::not_applicable, {}},
+                                       {core::PlanValuationState::not_applicable, {}, std::nullopt},
                                        {rule.request}};
             auto application = core::capture_application_plan(plan, captured, rules, modifiers);
             const auto &revision = application.revisions.front();

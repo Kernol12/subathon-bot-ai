@@ -18,6 +18,7 @@ set_tests_properties(scaffold.native_build_evidence PROPERTIES
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "scaffold"
     ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
 if(SUBATHON_BUILD_STARTUP_CUSTODY_TESTS OR SUBATHON_BUILD_EVENT_ANNOUNCEMENT_STAGE1 OR SUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1
+        OR SUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1
         OR SUBATHON_BUILD_EXCHANGE_RATE_API_TESTS OR SUBATHON_BUILD_OPEN_EXCHANGE_RATES_TESTS
         OR SUBATHON_BUILD_RULE_CHAIN_TESTS OR SUBATHON_BUILD_RULE_SIMULATOR_TESTS OR SUBATHON_BUILD_RULES_007_STAGE1
         OR SUBATHON_BUILD_MODIFIER_CLOCK_BASELINE OR SUBATHON_BUILD_MODIFIER_CLOCK_TESTS OR SUBATHON_BUILD_MODIFIER_STACKING_TESTS OR SUBATHON_BUILD_FRANKFURTER_RATES_TESTS OR SUBATHON_BUILD_RULE_ACTIONS_TESTS OR SUBATHON_BUILD_CREDENTIAL_RECORD_TESTS OR SUBATHON_BUILD_SESSION_RESOLUTION_TESTS OR SUBATHON_BUILD_TIMER_EDITORIAL_TESTS OR SUBATHON_BUILD_PASSWORD_HASHING_TESTS OR SUBATHON_BUILD_EFFECTIVE_PERMISSIONS_TESTS OR SUBATHON_BUILD_TIME_DEBT_TESTS OR SUBATHON_BUILD_APPLICATION_PLAN_TESTS OR SUBATHON_BUILD_PAUSE_POLICY_TESTS OR SUBATHON_BUILD_RECURRING_SCHEDULE_TESTS OR SUBATHON_BUILD_TIME_CREDIT_TESTS OR SUBATHON_BUILD_EXACT_NUMERIC_TESTS OR SUBATHON_BUILD_TIMER_LIFECYCLE_TESTS OR SUBATHON_BUILD_RECEIPT_INTAKE_TESTS OR SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
@@ -55,6 +56,21 @@ if(SUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1)
     subathon_target_options(server_announcement_management_stage1)
     subathon_discover_gtests(server_announcement_management_stage1
         LABELS "announcement-management;acceptance;server" TIMEOUT 30)
+endif()
+
+# #832 T1: the service tests above the storage port, linked with their test-only stub until
+# the implementation stage replaces it. Not run in CI until that stage enrols the suite.
+if(SUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1)
+    add_executable(server_announcement_service_t1
+        acceptance/announcement_service_tests.cpp
+        acceptance/announcement_service_stub.cpp
+        "${PROJECT_SOURCE_DIR}/server/src/event_announcement_producer.cpp")
+    target_include_directories(server_announcement_service_t1 PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/include" "${PROJECT_SOURCE_DIR}/server/src")
+    target_link_libraries(server_announcement_service_t1 PRIVATE subathon_core GTest::gtest_main)
+    subathon_target_options(server_announcement_service_t1)
+    subathon_discover_gtests(server_announcement_service_t1
+        LABELS "announcement-service;acceptance;server" TIMEOUT 30)
 endif()
 
 if(SUBATHON_BUILD_MODIFIER_CLOCK_BASELINE OR SUBATHON_BUILD_MODIFIER_CLOCK_TESTS)
@@ -111,6 +127,10 @@ endif()
 
 if(SUBATHON_BUILD_BOUNDED_HTTP_FOUNDATION_TESTS)
     add_subdirectory(bounded_http_foundation)
+endif()
+
+if(SUBATHON_BUILD_DEPLOYMENT_007_TESTS)
+    add_subdirectory(deployment_007)
 endif()
 
 if(SUBATHON_BUILD_API_HOST_NATIVE_TESTS)
@@ -176,7 +196,11 @@ if(SUBATHON_BUILD_FINISHED_TIMER_TESTS)
 endif()
 
 if(SUBATHON_BUILD_DOWNTIME_RECOVERY_TESTS)
-    add_executable(core_downtime_recovery_acceptance acceptance/downtime_recovery_tests.cpp)
+    add_executable(core_downtime_recovery_acceptance acceptance/downtime_recovery_tests.cpp
+        acceptance/downtime_recovery_keyed_tests.cpp
+        acceptance/downtime_recovery_keyed_records_tests.cpp
+        acceptance/downtime_recovery_keyed_order_tests.cpp
+        acceptance/downtime_recovery_keyed_fields_tests.cpp)
     target_link_libraries(core_downtime_recovery_acceptance PRIVATE
         subathon_downtime_recovery GTest::gtest_main)
     subathon_target_options(core_downtime_recovery_acceptance)
@@ -340,7 +364,8 @@ if(SUBATHON_BUILD_ACCT_012_STAGE1 AND TARGET subathon_rule_simulator)
 endif()
 
 if(SUBATHON_BUILD_PAUSE_POLICY_TESTS)
-    add_executable(core_pause_policy_acceptance acceptance/pause_policy_tests.cpp)
+    add_executable(core_pause_policy_acceptance acceptance/pause_policy_tests.cpp
+        acceptance/pause_policy_lanes_tests.cpp)
     target_link_libraries(core_pause_policy_acceptance PRIVATE subathon_pause_policy GTest::gtest_main)
     subathon_target_options(core_pause_policy_acceptance)
     subathon_discover_gtests(core_pause_policy_acceptance
@@ -508,6 +533,26 @@ if(SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
     subathon_target_options(server_rules_005_stage1)
     subathon_discover_gtests(server_rules_005_stage1
         LABELS "rule-simulator;acceptance;server" TIMEOUT 30)
+endif()
+
+# RATES-009 T1 and T1b, default OFF; the CI core job enables them (85 cases). T1: ERV1/EVK1
+# values and codecs plus the NUM-04 rows through the RULES-005 explicit-valuation path.
+if(SUBATHON_BUILD_RATES_009_STAGE1)
+    if(NOT TARGET subathon_rule_simulator OR NOT TARGET subathon_retained_exact_valuation)
+        message(FATAL_ERROR "SUBATHON_BUILD_RATES_009_STAGE1 needs the rule-simulator suite (core-acceptance-debug)")
+    endif()
+    add_executable(core_rates_009_stage1 acceptance/exact_valuation_tests.cpp)
+    target_link_libraries(core_rates_009_stage1 PRIVATE
+        subathon_retained_exact_valuation subathon_rule_simulator GTest::gtest_main)
+    subathon_target_options(core_rates_009_stage1)
+    subathon_discover_gtests(core_rates_009_stage1
+        LABELS "rates-009;acceptance;core" TIMEOUT 60)
+    # T1b: exact-containing capture/revise bounds and mixed history (advisor 553.5).
+    add_executable(core_rates_009_stage1b acceptance/exact_valuation_plan_bounds_tests.cpp)
+    target_link_libraries(core_rates_009_stage1b PRIVATE subathon_application_plan GTest::gtest_main)
+    subathon_target_options(core_rates_009_stage1b)
+    subathon_discover_gtests(core_rates_009_stage1b
+        LABELS "rates-009;acceptance;core" TIMEOUT 60)
 endif()
 
 if(SUBATHON_BUILD_RULE_SELECTION_TESTS)

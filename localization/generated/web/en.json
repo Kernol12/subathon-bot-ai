@@ -3,6 +3,27 @@
   "locale": "en",
   "fallback": "en",
   "messages": {
+    "appearance.dark": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dark"
+      }
+    },
+    "appearance.light": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Light"
+      }
+    },
+    "appearance.system": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "System"
+      }
+    },
     "common.action.cancel": {
       "parameters": {},
       "plural": null,
@@ -24,6 +45,13 @@
         "text": "Save"
       }
     },
+    "connection.guidance.upgrade": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Use a client and server release that support each other."
+      }
+    },
     "connection.status.connected": {
       "parameters": {},
       "plural": null,
@@ -31,11 +59,32 @@
         "text": "Connected"
       }
     },
+    "connection.status.connecting": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Connecting"
+      }
+    },
     "connection.status.disconnected": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Disconnected"
+      }
+    },
+    "connection.status.incompatible": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Incompatible server"
+      }
+    },
+    "connection.status.reconnecting": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reconnecting"
       }
     },
     "scene.modifier.active.false": {

@@ -494,7 +494,7 @@ class Milestone006OwnerTests final : public QObject {
                             stopped.work.error == (fault == 1 ? WorkError::uncertain_outcome
                                                               : WorkError::not_committed),
                         "The exact selected claim was staged but never normally acknowledged");
-                f.db.reopen(profile());
+                f.db.reopen(profile(), fault == 1);
                 f.db.write([&](const auto &s) {
                     const auto sending = lookup_replacement_attempt(s, edited(f), version, 2);
                     require(fault == 1 ? sending && sending->state == DeliveryJobState::sending
@@ -992,7 +992,7 @@ class Milestone006OwnerTests final : public QObject {
                         unknown.work.error == WorkError::uncertain_outcome && !unknown.queue &&
                         std::ranges::find(authority.reads, next.operation) != authority.reads.end(),
                     "Lost acknowledgement suppresses the projection after successor selection");
-            f.seed.db.reopen(profile());
+            f.seed.db.restart(profile());
             const auto recovered = restore(f.command, f.exact);
             finance::normal(recovered.work);
             require(recovered.queue && recovered.queue->holds.size() == 1 &&

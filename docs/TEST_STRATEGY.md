@@ -2,7 +2,8 @@
 
 Tests establish bounded component behavior. They do not establish full v0.45 product
 or release readiness. [GitHub tasks](https://github.com/Kernol12/subathon-bot-ai/issues) records task status;
-[the evidence summary](evidence/README.md) records proof levels and remaining gates.
+each task's PR states its proof level and remaining gates. The former
+[evidence summary](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/evidence/README.md) is kept in the Git history.
 Detailed commands, reviewed revisions and historical red runs belong in PRs and the
 [published archive](https://github.com/Kernol12/subathon-bot-ai/tree/evidence-archive-2026-11/docs/evidence).
 This document describes current coverage and how to extend it, without a task ledger.
@@ -320,7 +321,10 @@ Derive expected values independently from the specification.
 Keep a tests stage within 800 lines of tests and fixtures unless the issue names a
 larger number and the reason. Write one test per row of the examples table and per
 named edge case, reuse shared helpers and generate large fixtures in code
-([ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md)).
+([ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md)). For case tables,
+limits taken from a draft and their review, follow "Case tables" in
+[the agent workflow](AGENT_WORKFLOW.md), and for review findings that become
+obligations of the implementation stage, "End of a tests stage" there.
 
 Prefer small named behavior scenarios, synthetic/redacted fixtures, fake adapters and
 controllable clocks. Keep one primary home for shared mechanics. Avoid duplicate writer

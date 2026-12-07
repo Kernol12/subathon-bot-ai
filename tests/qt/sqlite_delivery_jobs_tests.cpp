@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "support/application_service_fixture.hpp"
+#include "support/restart_store_copy.hpp"
 #include "support/sqlite_reference_authority_fixture.hpp"
 
 #include <QTemporaryDir>
@@ -159,8 +160,12 @@ class File {
         }));
     }
 
-    void reopen() {
+    // A restart after an uncertain outcome: reopen on a complete copy (restart_store_copy.hpp).
+    void restart() { reopen(true); }
+    void reopen(bool restart = false) {
         writer.reset();
+        if (restart)
+            path = restart_store::copy(path);
         writer = std::make_unique<SqliteWriter>();
         if (!opened) {
             application_service_fixture::open_sources(*writer, path, data);
@@ -308,7 +313,7 @@ class File {
     }
 
     QTemporaryDir directory;
-    const QString path{directory.filePath("delivery.sqlite")};
+    QString path{directory.filePath("delivery.sqlite")};
     Data data;
     std::unique_ptr<SqliteWriter> writer;
     bool opened{false};
@@ -761,7 +766,7 @@ class SqliteDeliveryJobsTests final : public QObject {
                     "Actual writer completion retains uncertainty and has no value");
             require(!observed->known_storage && !observed->returned,
                     "Lookup returned neither a known storage classification nor a result");
-            f.reopen();
+            f.restart();
             require(f.read(prior_query) == SqlRows{{qint64(0)}} &&
                         f.read(event_query) == before_events &&
                         f.read("SELECT * FROM main.subathon_delivery_captures") ==
@@ -1048,7 +1053,7 @@ class SqliteDeliveryJobsTests final : public QObject {
             require(result.transaction == TransactionOutcome::outcome_unknown &&
                         result.error == WorkError::uncertain_outcome && !result.value,
                     "Lost SQL acknowledgment cannot report a normal finish");
-            f.reopen();
+            f.restart();
             expect(f.committed([](auto &store) { return store.recover(key, 3); }),
                    DeliveryDisposition::refused);
             expect(dispatch(f, 3, authority, adapter), DeliveryDisposition::refused);

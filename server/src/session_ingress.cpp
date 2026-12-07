@@ -30,10 +30,14 @@ bool ascii_equal(std::string_view a, std::string_view b) noexcept {
     return true;
 }
 
-// The admitted single-hop edge vector (#888 stock profile): one occurrence each.
-// Any other count, a `Forwarded` field or a different value is not proven.
+// The admitted single-hop edge vector (#888 stock profile): one occurrence each of Host
+// and the X-Forwarded-* fields, no `Forwarded`. Via (I23, ruling 593.2 Q3): the edge
+// appends `Via: 1.1 Caddy` after every incoming Via it keeps (ST l.172), so the LAST
+// occurrence must be exactly that value; earlier ones are counted with no value rule,
+// no uniqueness and no trust. Any other count or value is not proven.
 struct Vector {
     unsigned host = 0, via = 0, proto = 0, forwarded_host = 0, forwarded_for = 0, forwarded = 0;
+    std::string_view last_via;
     bool values = true;
 };
 
@@ -97,7 +101,7 @@ bool bound(const Facts &f, std::span<const std::pair<std::string, std::string>> 
         if (ascii_equal(name, "host"))
             ++v.host, v.values &= ascii_equal(value, authority);
         else if (ascii_equal(name, "via"))
-            ++v.via, v.values &= value == "1.1 Caddy"sv;
+            ++v.via, v.last_via = value;
         else if (ascii_equal(name, "x-forwarded-proto"))
             ++v.proto, v.values &= value == "https"sv;
         else if (ascii_equal(name, "x-forwarded-host"))
@@ -107,8 +111,8 @@ bool bound(const Facts &f, std::span<const std::pair<std::string, std::string>> 
         else if (ascii_equal(name, "forwarded"))
             ++v.forwarded;
     }
-    return v.values && v.host == 1 && v.via == 1 && v.proto == 1 && v.forwarded_host == 1 &&
-           v.forwarded_for == 1 && v.forwarded == 0;
+    return v.values && v.host == 1 && v.via >= 1 && v.last_via == "1.1 Caddy"sv && v.proto == 1 &&
+           v.forwarded_host == 1 && v.forwarded_for == 1 && v.forwarded == 0;
 }
 
 // Reference GET media then primitive checks (r2 l.111, R2 order 415 before 400).

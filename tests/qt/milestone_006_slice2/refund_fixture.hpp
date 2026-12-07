@@ -13,13 +13,17 @@ inline const MilestoneHoldKey defer{MilestoneHoldCause::deferred_acceptance, "ac
 inline const MilestoneHoldKey review{MilestoneHoldCause::refund_review, "earlier-refund"};
 inline const MilestoneAction bonus{MilestoneActionKind::bonus, "award", "v1"};
 
-inline void reopen_financial(finance::File &file, StorageLimits limits = finance::limits()) {
+// `restart` reopens on a complete copy, as after an uncertain outcome (restart_store_copy.hpp).
+inline void reopen_financial(finance::File &file, StorageLimits limits = finance::limits(),
+                             bool restart = false) {
     auto drained = std::make_shared<bool>(false);
     require(file.writer->shutdown([drained] { *drained = true; }) == StorageError::none &&
                 QTest::qWaitFor([drained] { return *drained; }, 10000),
             "Financial writer drains before reopen");
     file.observer.reset();
     file.writer.reset();
+    if (restart)
+        file.path = restart_store::copy(file.path);
     file.open(limits);
 }
 

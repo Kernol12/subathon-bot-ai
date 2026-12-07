@@ -86,6 +86,14 @@ struct CheckedManagementTurn {
     OwnerTurn turn;
 };
 
+// #832 C3: the S5 preview's result (C1 event-announcement-storage-v1.md l.130–140). hold_after
+// is, for cancel with hold and outcome applied, the existing Hold or else the reference
+// issue_reference would issue, without incrementing; absent otherwise.
+struct ManagementPreview {
+    CheckedManagementOutcome outcome;
+    std::optional<std::string> hold_after;
+};
+
 struct ObservedAnnouncementManagement {
     std::string owner_reference;
     EventAnnouncementManagement view;
@@ -106,6 +114,10 @@ class Producer {
     // The owner supplies a fresh lifetime and retained evidence in original
     // arrival order. The lifetime is an opaque, non-sensitive namespace.
     void restart(std::string_view new_lifetime, std::span<const RetainedAnnouncement> arrivals);
+    // #832 C3 (advisor 832.57 Q3): process-loss recovery also adopts recovered_hold, the exact
+    // stored Hold (C1 l.246). std::nullopt means no Hold (C1 l.244–245), never a speculative Hold.
+    void restart(std::string_view new_lifetime, std::span<const RetainedAnnouncement> arrivals,
+                 std::optional<std::string> recovered_hold);
     void resolve(const EventAnnouncementAction &action, RecoveryDisposition evidence);
     void cancel(CancelStuckEventAnnouncement request, ManagementCommit commit);
     void resume(ResumeEventAnnouncementQueue request, ManagementCommit commit);
@@ -174,6 +186,12 @@ class AnnouncementManagement {
                                                   CheckedManagementTurn);
     [[nodiscard]] CheckedManagementOutcome resume(std::string_view, ResumeEventAnnouncementQueue,
                                                   CheckedManagementTurn);
+    // #832 C3, the S5 preview (C1 l.130–140): the checked call's checks with no mutation, on
+    // the same inputs as cancel and resume (C1 l.149–150).
+    [[nodiscard]] ManagementPreview preview_cancel(std::string_view, CancelStuckEventAnnouncement,
+                                                   CheckedManagementTurn) const;
+    [[nodiscard]] ManagementPreview preview_resume(std::string_view, ResumeEventAnnouncementQueue,
+                                                   CheckedManagementTurn) const;
 
   private:
     [[nodiscard]] std::optional<CheckedManagementOutcome> refuse(CheckedManagementTurn) const;

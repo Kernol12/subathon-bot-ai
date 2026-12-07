@@ -3,6 +3,27 @@
   "locale": "de",
   "fallback": "en",
   "messages": {
+    "appearance.dark": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dunkel"
+      }
+    },
+    "appearance.light": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hell"
+      }
+    },
+    "appearance.system": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "System"
+      }
+    },
     "common.action.cancel": {
       "parameters": {},
       "plural": null,
@@ -24,6 +45,13 @@
         "text": "Speichern"
       }
     },
+    "connection.guidance.upgrade": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bitte eine Client- und Server-Version verwenden, die einander unterstützen."
+      }
+    },
     "connection.status.connected": {
       "parameters": {},
       "plural": null,
@@ -31,11 +59,32 @@
         "text": "Verbunden"
       }
     },
+    "connection.status.connecting": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbindung wird hergestellt"
+      }
+    },
     "connection.status.disconnected": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Nicht verbunden"
+      }
+    },
+    "connection.status.incompatible": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Inkompatibler Server"
+      }
+    },
+    "connection.status.reconnecting": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbindung wird wiederhergestellt"
       }
     },
     "scene.modifier.active.false": {

@@ -200,7 +200,7 @@ class Acct009AwardTests final : public QObject {
                         !lost.response,
                     "Expected outcome_unknown/uncertain_outcome, no response; observed " +
                         seen(lost));
-            s.db.reopen(finance::limits());
+            s.db.restart(finance::limits());
             s.recorded(ports, "E3a", item, 20000, 100000, 100000);
             AwardPorts restored;
             restored.arm(s.award("E3a", item, 120000), all_grants, std::nullopt);

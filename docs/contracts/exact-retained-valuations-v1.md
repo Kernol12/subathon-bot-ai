@@ -1,6 +1,6 @@
 # Exact retained valuations — logical bridge revision 1
 
-Task: [RATECONTRACT-001](../tasks/EPIC-017/RATECONTRACT-001.md).
+Task: [RATECONTRACT-001](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-017/RATECONTRACT-001.md).
 Authority: specification v0.45 [§3.5](../specification.md#35-numerical-precision-and-validation)
 and [§9](../specification.md#9-currency-conversion-and-reporting), NUM-04, FX-03/06.
 This is a new logical contract and proposed examples, not an amended existing ABI,

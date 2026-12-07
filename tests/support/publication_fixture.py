@@ -49,9 +49,9 @@ class PublicationFixture:
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target, follow_symlinks=False)
-        # A valid repository control must precede every STATUS mutation. Never copy
+        # A valid repository control must precede every README version mutation. Never copy
         # the real canonical bundle into a synthetic Git/source fixture.
-        status = self.root/'docs/STATUS.md'
+        status = self.root/'README.md'
         version = re.search(r'^Version: (\S+)',
                             (self.root/'docs/specification.md').read_text(encoding='utf-8'), re.M)
         if version is None:

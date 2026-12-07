@@ -1,0 +1,64 @@
+{
+  "admin": {"disabled": true, "config": {"persist": false}},
+  "logging": {"sink": {"writer": {"output": "discard"}}, "logs": {"default": {"writer": {"output": "discard"}}}},
+  "storage": {"module": "file_system", "root": "{env.SUBATHON_EDGE_PRIVATE}/storage"},
+  "apps": {
+    "http": {"servers": {"account": {
+      "listen": ["{env.SUBATHON_EDGE_BIND}:{env.SUBATHON_EDGE_PORT}"],
+      "protocols": ["h1"],
+      "listen_protocols": [["h1", "h2"]],
+      "automatic_https": {"disable": true},
+      "max_header_bytes": 32768,
+      "read_header_timeout": "10s", "read_timeout": "15s", "write_timeout": "15s", "idle_timeout": "30s",
+      "tls_connection_policies": [{
+        "match": {"sni": ["{env.SUBATHON_EDGE_AUTHORITY}"]},
+        "certificate_selection": {"any_tag": ["cert0"]},
+        "alpn": ["http/1.1"]
+      }],
+      "routes": [
+        {"match": [{"expression": "{http.request.proto} != 'HTTP/1.1' || {http.request.scheme} != 'https'"}],
+         "handle": [{"handler": "static_response", "status_code": 400, "headers": {"Cache-Control": ["no-store"]}, "body": "", "close": true}],
+         "terminal": true},
+        {"match": [{"expression": "!({http.request.orig_uri}.startsWith('/') && {http.request.orig_uri} == {http.request.uri})"}],
+         "handle": [{"handler": "static_response", "status_code": 400, "headers": {"Cache-Control": ["no-store"]}, "body": "", "close": true}],
+         "terminal": true},
+        {"match": [{"expression": "!{http.request.hostport}.matches(r'^[\\x21-\\x24\\x26-\\x39\\x3b-\\x7e]+(:443)?$')"}],
+         "handle": [{"handler": "static_response", "status_code": 400, "headers": {"Cache-Control": ["no-store"]}, "body": "", "close": true}],
+         "terminal": true},
+        {"match": [{"header_regexp": {"Transfer-Encoding": {"pattern": "(?s).*"}}},
+                   {"header_regexp": {"Upgrade": {"pattern": "(?s).*"}}},
+                   {"header_regexp": {"Trailer": {"pattern": "(?s).*"}}},
+                   {"header_regexp": {"TE": {"pattern": "(?s).*"}}},
+                   {"header_regexp": {"Proxy-Connection": {"pattern": "(?s).*"}}},
+                   {"header_regexp": {"Expect": {"pattern": "(?s).*"}}}],
+         "handle": [{"handler": "static_response", "status_code": 400, "headers": {"Cache-Control": ["no-store"]}, "body": "", "close": true}],
+         "terminal": true},
+        {"match": [{"expression": "!{http.request.header.Connection}.matches(r'(?i)^[ \\t]*(?:(?:close|keep-alive)[ \\t]*(?:,[ \\t]*(?:close|keep-alive)[ \\t]*)*)?$')"}],
+         "handle": [{"handler": "static_response", "status_code": 400, "headers": {"Cache-Control": ["no-store"]}, "body": "", "close": true}],
+         "terminal": true},
+        {"match": [{"host": ["{env.SUBATHON_EDGE_AUTHORITY}"]}],
+         "handle": [
+           {"handler": "headers", "request": {"delete": ["Forwarded", "X-Forwarded-*"]}},
+           {"handler": "request_body", "max_size": 4096},
+           {"handler": "reverse_proxy",
+            "upstreams": [{"dial": "{env.SUBATHON_EDGE_UPSTREAM}"}],
+            "transport": {"protocol": "http", "versions": ["1.1"], "compression": false,
+                          "dial_timeout": "3s", "response_header_timeout": "15s",
+                          "read_buffer_size": 4096, "write_buffer_size": 4096,
+                          "max_conns_per_host": 64, "read_timeout": "15s", "write_timeout": "15s",
+                          "max_response_header_size": 2048}}],
+         "terminal": true},
+        {"handle": [{"handler": "static_response", "status_code": 400, "headers": {"Cache-Control": ["no-store"]}, "body": "", "close": true}],
+         "terminal": true}
+      ]
+    }}},
+    "tls": {
+      "certificates": {"load_files": [
+        {"certificate": "{env.SUBATHON_EDGE_CERT}", "key": "{env.SUBATHON_EDGE_KEY}", "tags": ["cert0"]}
+      ]},
+      "session_tickets": {"disabled": true},
+      "disable_ocsp_stapling": true,
+      "disable_storage_clean": true
+    }
+  }
+}

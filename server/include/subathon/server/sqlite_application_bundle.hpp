@@ -350,7 +350,9 @@ class SqliteApplicationBundleStore final {
     explicit SqliteApplicationBundleStore(SqliteWorkSession session,
                                           SqliteBundleLimits limits = {});
     // Options, count, then snapshot shape preflight; no input mutation/SQL cleanup.
-    // Only empty head+snapshot namespace initializes. Current exact equality is
+    // On a governing catalog head (22, 23 or a successor), empty or occupied, it then
+    // throws SqliteWorkFailure(invalid_statement) before reading state or writing.
+    // Otherwise only empty head+snapshot namespace initializes. Current exact equality is
     // already_present; otherwise conflict without reset/repoint or own writes.
     [[nodiscard]] SqliteBundleInitialDisposition
     retain_initial_state(const ApplicationStateSnapshot &snapshot) const;

@@ -9,15 +9,26 @@ native profile's exact correction patches are tracked. System tools are not redi
 | GoogleTest >=1.17 | Native acceptance tests | System/local source, or opt-in v1.18.0 commit fetch |
 | Drogon / Trantor | HTTP/webhooks/WebSockets | Reviewed corrected native profile and distinct SDK/consumer build; native acceptance and production host remain pending |
 | Boost.Multiprecision | Exact arithmetic | Bounded numeric primitives use installed headers; local1.92.0 and pinned Ubuntu1.83.0 CI tested; Boost Software License1.0; no sources/binaries bundled |
+| libglvnd (libgl-dev, libglx-dev, libopengl-dev, libegl1) | OpenGL/EGL link libraries for Qt Gui in the CI `qt` job | Pinned Ubuntu noble Release-pocket 1.7.0-1build1 CI tested; MIT (Ubuntu copyright file lists per-file exceptions); no sources/binaries bundled |
 | libsodium | Passwords/credentials/backups | Selected; not integrated |
 | QtKeychain | Linux remembered login | Selected; not integrated |
 | SQLite via Qt SQL | Durable state | SQLite ≥3.43.0 (`octet_length`, STORAGE-025); bounded Qt SQL writer/reader tested with disposable files; application schema/recovery remain pending |
 | React/TypeScript/Vite | Browser management/viewer | Selected; manifests await frontend foundation task |
 | Vitest/Playwright | Browser tests | Selected; not installed/bundled |
 | Noto Sans | Default fonts | Selected; no font files bundled yet |
-| Caddy | Default deployment HTTPS | Selected; no deployment configuration yet |
+| Caddy | Default deployment HTTPS | 2.10.2 official release binary admitted for the account edge (`deploy/caddy/`, pins below); Apache License 2.0; not bundled |
+| Python 3 >=3.12 | Edge-host runtime of `deploy/caddy/launch` and `ready` | Standard library only; system interpreter, not bundled (owner PP = A) |
 
 GoogleTest optional source pin: 063de7e9578f82b369302001269680b4b1553359 (v1.18.0).
+
+Caddy account-edge admission (DEPLOYMENT-007): the official release asset
+https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz,
+sha256 `5c218bc34c9197369263da7e9317a83acdbd80ef45d94dca5eff76e727c67cdd` (its sha512
+matches upstream `caddy_2.10.2_checksums.txt`). The `caddy` binary inside has sha256
+`4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6`; its build info is
+`go1.25.0`, `vcs.revision=551f793700fe1550845c824470b623fd1aa03d36`, `vcs.modified=false`.
+The archive's `LICENSE` is the Apache License 2.0. Stock modules only. Any other version,
+build, module or configuration needs a new admission.
 Source: https://github.com/google/googletest/releases/tag/v1.18.0
 A release license/source manifest is still required; this table is an initial inventory.
 
@@ -41,9 +52,9 @@ source identity; its configuration manifest is not ABI, native or distribution p
 
 [Ubuntu baseline inputs](tools/native_websocket_ubuntu.json) record the exact eight
 JsonCpp/OpenSSL/UUID/zlib development/runtime archives, hashes, declared dependencies
-and full installed copyright-file hashes. The workflow verifies archives before
-installation and retains the package copyright files. The runner's libc/compiler
-runtime remains a recorded host dependency. Local Arch loaded-library evidence and
+and full installed copyright-file hashes. The workflow verifies archives from a fixed
+Ubuntu snapshot before installation and retains the package copyright files. The
+runner's libc/compiler runtime remains a recorded host dependency. Local Arch loaded-library evidence and
 Ubuntu CI are different proof levels; neither establishes release packaging,
 all provider modules, complete ABI compatibility or license/source obligations for
 future distribution.
