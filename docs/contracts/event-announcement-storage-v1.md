@@ -38,7 +38,7 @@ and the migration (S10). Traced main is `3887b432`; source cites below are at C0
 | L1 operation entry | Key: installation and operation ID. Bound: command kind (cancel or resume), the canonical exact intent (S2), the echoed owner-observation reference, actor and authority custody (the authority decision reference the grants were evaluated under), and the retained result. | Written once, only with an applied effect. Never rewritten. |
 | L2 effect | Cancel: the exact removed head identity and the Hold result (new Hold with its reference, same Hold kept, or Hold cleared). Resume: the exact Hold reference cleared. Bound to its L1 entry. | Written in the same unit as L1. |
 | L3 audit | Installation, operation key (`event.announcement.management.cancel` or `.resume`, trace l.196–198), operation ID, actor and authority custody, target (head identity or Hold reference), after-cancel choice, and the applied outcome. Non-secret references only. | Written in the same unit as L1. |
-| L4 Hold state | Per installation: no Hold, or the exact current Hold reference. Changed only by an L2 effect. | Current value; L2 keeps the history. |
+| L4 Hold state | Per installation: no Hold, or the exact current Hold reference; and the order position of the last committed L2 unit (none when there is none). Changed only by an L2 effect. | Current value; L2 keeps the history. |
 | L5 initialization proof | Per installation: the committed fact that announcement management began empty with no Hold. | Written once at first start or new installation. |
 
 Only an applied command writes. A refusal, an unavailable result, a stale result
@@ -236,12 +236,12 @@ replay also needs a complete journal read (step 5).
   issues a new one (`event_announcement_producer.cpp:255–268` at C0). A resume L2
   clears the L1's exact expected Hold reference. Any disagreement makes recovery
   unauthenticated, as above; C2 chooses the proof.
-- **Known fresh initialization** is only a first start or a new installation,
-  proved by L5 (trace l.273–274, l.283): empty, no Hold, no speculative recovery
-  Hold. After a later process loss, the history from L5 must be provably complete: C2
-  gives the committed L2 records a gap-free order from L5, or an equivalent proof of
-  completeness. A gap, or a history not proved complete, makes recovery unauthenticated,
-  as above. In a proved history, no L4 Hold means no Hold, and the queue comes from the
+- **Known fresh initialization** is only a first start or a new installation, proved by L5
+  (trace l.273–274, l.283): empty, no Hold, no speculative recovery Hold. After a later
+  process loss, the L2 history from L5 to the last unit, which L4 names, must be provably
+  complete: C2 gives it a gap-free order between both ends, or an equivalent proof. A gap,
+  an L2 outside it, or a history not proved complete, makes recovery unauthenticated, as
+  above. In a proved history, no L4 Hold means no Hold, and the queue comes from the
   filtered arrivals. Neither "L5 and no L4 Hold" nor missing records is a fresh start.
 - Recovered state adopts the exact stored Hold reference. Requests that echo a
   pre-loss owner-observation reference are Stale when #294 issues a different
@@ -288,7 +288,7 @@ This contract does not decide any of these:
    L5 is written for a new installation or first start.
 6. Foreign-key binding to the installation, immutability of L1–L3 after commit,
    and corruption handling (fail closed).
-7. Retention or pruning of L1–L3, if any, keeping the history from L5 provably complete.
+7. Retention or pruning of L1–L3, if any, keeping the L2 history from L5 to the last unit provably complete.
 8. The migration step, catalog version and any existing-reader upgrade, in the
    migration queue under advisor 832.34 item 4.
 

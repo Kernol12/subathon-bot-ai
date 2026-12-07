@@ -8,7 +8,7 @@ Examples of [event-announcement-storage-v1.md](event-announcement-storage-v1.md)
 "Basis" means the exact head, Hold and owner-observation reference checks of S3
 step 6. Heads H1, H2, Hold reference K1, operation IDs O1, O2, O3. The table has 32 rows.
 
-Unless a row states otherwise: a well-formed command; an admitted owner with current authority; the owner unfenced and recovered; the journal lookup completes; retained disclosure is granted; size metadata is valid; fresh checks pass; and the checked completion equals the preview.
+Unless a row states otherwise: a well-formed command; an admitted owner with current authority; the owner unfenced and recovered; after a process loss, the L2 history from L5 to the last unit, which L4 names, proved complete; the journal lookup completes; retained disclosure is granted; size metadata is valid; fresh checks pass; and the checked completion equals the preview.
 
 | ID | Inputs | Outcome | Storage effect | Audit | Cite |
 | --- | --- | --- | --- | --- | --- |
@@ -43,4 +43,4 @@ Unless a row states otherwise: a well-formed command; an admitted owner with cur
 | E20d | Journal has an L3 for O3 and no L1 (no L2 for O3); exact retry of O3, both grants | Unavailable for O3 only (a partial unit), at S3 step 5; no producer call; recovery and progression unaffected | None; nothing written | None | S3.5, S7; l.181–183 |
 | E20e | Process loss; L5, L4 and arrivals readable; an L2 for O2 bound to its L1, whose removed head differs from O2's expected head | As E20 | None | None | S2, S7; l.270–273 |
 | E20f | Process loss; L5, L4 and arrivals readable; a cancel L1 for O2 with `continue_queue` whose L2 records a new Hold | As E20 | None | None | S7; l.270–273 |
-| E20g | Process loss; L5, L4 (no Hold) and arrivals H1, H2 readable, every remaining record agreeing; O1's committed Cancel H1 `continue_queue` unit is missing from the L2 history | As E20; no head restored | None | None | S7; l.270–273 |
+| E20g | Process loss; L5, L4 (no Hold; it names O1's unit as the last) and arrivals H1, H2 readable, every remaining record agreeing; O1's committed Cancel H1 `continue_queue` unit, the only one since L5, is missing from the L2 history | As E20; no head restored | None | None | S7; l.270–273 |
