@@ -198,6 +198,11 @@ SqliteApplicationBundleStore::SqliteApplicationBundleStore(SqliteWorkSession ses
 SqliteBundleInitialDisposition
 SqliteApplicationBundleStore::retain_initial_state(const ApplicationStateSnapshot &s) const {
     bundle_detail::validate_initial(s, limits_);
+    // #1005 (bundle-v1 l.239 as corrected): on any governing head, empty or occupied, this
+    // unadapted entry refuses before current() and before any write; only head-0 catalogs
+    // keep the l.239 behaviour below.
+    if (detail::CatalogWriterAccess::governing(session_))
+        throw SqliteWorkFailure(WorkError::invalid_statement);
     Access a(session_, limits_);
     return a.guarded([&] { return a.initial(s); });
 }

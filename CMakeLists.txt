@@ -26,7 +26,6 @@ option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (milestones s
 option(SUBATHON_BUILD_RATES_009_STAGE1 "Build the RATES-009 T1 and T1b exact valuation suites (needs the rule-simulator suite)" OFF)
 option(SUBATHON_BUILD_STORAGE_021_STAGE1 "Build the inert STORAGE-021 private interface link target" OFF)
 option(SUBATHON_BUILD_STORAGE_027_STAGE1 "Build the STORAGE-027 reviewed acceptance suites" OFF)
-option(SUBATHON_BUILD_STORAGE_032_STAGE1 "Build the STORAGE-032 #1005 T1 rows (red until the implementation)" OFF)
 option(SUBATHON_BUILD_RATES_012_STAGE1 "Build the reviewed RATES-012 acceptance suite" OFF)
 option(SUBATHON_BUILD_RULES_004_STAGE1 "Build the reviewed RULES-004 acceptance suite" OFF)
 option(SUBATHON_BUILD_RULES_005_STAGE1 "Build the reviewed RULES-005 acceptance suite" OFF)

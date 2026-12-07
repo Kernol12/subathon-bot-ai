@@ -568,7 +568,7 @@ jobs:
               "storage-003-w1-admission-supplement.suite": "4",
               "storage-003-w2-w4.suite": "14",
               "storage-003-w2-w4-probes.suite": "10",
-              "storage-003-head-writers.suite": "35",
+              "storage-003-head-writers.suite": "52",
               "storage-033-stage1.suite": "53",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/storage-003-w1-results.xml").getroot()
