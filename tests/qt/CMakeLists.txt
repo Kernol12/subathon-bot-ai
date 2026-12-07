@@ -715,3 +715,12 @@ if(SUBATHON_BUILD_TWITCH_001_STAGE1)
     endif()
     add_subdirectory(twitch_001)
 endif()
+# TWITCH-001b (#965) tests stage T1 (default OFF): app-token suites, intentional red against a
+# test-only stub, kept out of the qt CI job until the implementation stage enrols them.
+option(SUBATHON_BUILD_TWITCH_001B_T1 "Build the TWITCH-001b T1 suites (intentional red)" OFF)
+if(SUBATHON_BUILD_TWITCH_001B_T1)
+    if(NOT SUBATHON_BUILD_TWITCH_001_STAGE1)
+        message(FATAL_ERROR "TWITCH-001b T1 requires SUBATHON_BUILD_TWITCH_001_STAGE1")
+    endif()
+    add_subdirectory(twitch_001b)
+endif()
