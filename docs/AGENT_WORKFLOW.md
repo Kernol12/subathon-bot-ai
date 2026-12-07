@@ -459,12 +459,11 @@ cleanup.
   source, local commits and uncommitted edits. An expected rebuild is no reason
   to keep build output. Record each clean on the folder list.
 - **A round's build output goes with the round** (owner decision of 7 December
-  2026). After a fix round's required re-checks or a review finish, clean the
-  build output for that round or review in the same turn, even while the task
-  keeps running. If the task meets the idle rule, clean every eligible tree.
-  Otherwise, carry forward from that round or review only the tree for the exact
-  commit currently under review or awaiting required CI. Apply "Save first" and
-  "How" to both rules.
+  2026). When a fix round or a review finishes, clean its build output in that
+  turn, even while the task keeps running. If the idle rule applies, clean every
+  eligible build tree. Otherwise, keep only the finished round's or review's
+  build tree for the exact commit under review or waiting for CI, if there is
+  one. Apply "Save first" and "How" to both rules.
 - **Save first.** `git worktree remove` deletes ignored files without a warning.
   Save and verify required records before any cleanup command. For each
   save, use a fresh private directory under
@@ -511,8 +510,11 @@ cleanup.
   clean, preview its exact targets and verify each is a regenerable build product
   inside that tree and that configuration and records will survive. Leave build
   output untouched for security-blocked tasks and tasks on the advisor's Claude
-  track. Also leave it untouched if a running session needs it, or if the
-  checkpoint, coordination page, or an open escalation requires it to be kept. A
+  track. Leave build output untouched if the checkpoint, coordination page or an
+  open escalation requires it to be kept. For a clean due under the idle or round
+  rule, arrange for any session using the tree to finish using it before the
+  clean that turn. For other build cleans, leave output that a running session
+  needs untouched. A
   pending stage or an open or parked PR keeps the worktree, not its build output.
   Never delete a folder or files in it with `rm` or a similar command.
 - **What stays.** Keep folders with nested worktrees and any folder needed by a
@@ -553,8 +555,8 @@ cleanup.
   refused one follows the cleanup provision in "Refused steps" in
   [the coordination page](COORDINATION.md) and is excluded from
   "Plain second attempt".
-- **Checked.** Every advisor turn, check actual folder paths against the issue
-  lists for every finished task and for newly finished sessions. Every digest
+- **Checked.** Every advisor turn, perform the cleanup check in step 5 of
+  "Advisor loop" in the coordination page. Every digest
   gives free space, the count of all registered task folders still on disk and
   each kept path with its reason.
 
