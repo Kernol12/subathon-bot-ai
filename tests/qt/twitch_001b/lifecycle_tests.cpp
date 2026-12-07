@@ -254,8 +254,8 @@ class TwitchAppLifecycle : public QObject {
     }
     // Pins 2 and 3 (R965C4-1; V965C4-2's fresh-acquisition half; App l.144): g 1's margin renewal
     // is `stale`; the reload shows a usable `02`@5 above the watermark, validated in that turn
-    // outside the 2-request budget; an acquisition after the turn gets 5. (The waiter half of pin 3
-    // is a reported stop; see the README.)
+    // outside the 2-request budget; an acquisition after the turn gets 5.
+    // pin 3 waiter half: T2, after erratum 965.15.
     void P2_stale_reconciles_above_watermark() {
         bool replaced = false;
         AppHarness h;

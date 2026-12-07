@@ -78,6 +78,7 @@ class TwitchAppIsolation : public QObject {
         QTest::newRow("digest_matching") << 0;
         QTest::newRow("digest_mismatched") << 1;
         QTest::newRow("slot_unreadable") << 2;
+        QTest::newRow("slot_unreadable_with_consumer") << 3;
     }
     void A32_collision_revoke() {
         QFETCH(int, variant);
@@ -90,10 +91,10 @@ class TwitchAppIsolation : public QObject {
             QCOMPARE(b.http.count(Endpoint::revoke), 1);
             baseline = b.http.seen[first_request(b, Endpoint::revoke)].request;
         }
-        AppHarness h(variant == 0);
+        AppHarness h(variant == 0 || variant == 3);
         h.store.values[Slot::application] =
             application_bytes("cid-A", variant == 1 ? "sec-2" : "sec-1");
-        if (variant == 2)
+        if (variant >= 2)
             h.store.unreadable.insert(Slot::app_token);
         else
             h.stored_app(1, "app-1");
