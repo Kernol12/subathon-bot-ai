@@ -502,7 +502,14 @@ cleanup.
 - **Write-protected content.** Before removing a worktree or cleaning a build
   tree, check it for write-protected files or directories. If any are present,
   skip the removal or clean, list the protected paths on the task issue, and
-  report them to the owner. Do not change permissions.
+  report them to the owner. Do not change permissions. Read-only files that Git
+  itself writes under `<build tree>/_deps/*-src/.git/objects/` in a FetchContent
+  source checkout do not count as write-protected content (owner decision of
+  7 December 2026). List them on the folder line, then run the removal or clean
+  as usual, with no force option and no permission change. If the removal or
+  clean fails, record and report the exact error or refusal. Do not retry with
+  force. For a refused cleanup command, follow "Refusal" below. Read-only files
+  anywhere else remain write-protected content.
 - **How.** Remove a worktree with `git worktree remove` and its exact path, one
   per command, with no glob and no force option. Clean build output in a worktree
   that stays with the build tool's own clean command, for example
