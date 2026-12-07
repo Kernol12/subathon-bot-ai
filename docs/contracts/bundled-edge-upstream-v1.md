@@ -122,8 +122,8 @@ request to the upstream. B = base template; (a) = D1; (b) = no keep-alive, for c
 | 7 | Stall before the head | row 4 and the applicable row 5 or 6 | row 4 | rows 4 and 6 |
 | 8 | Gap between body reads after the head | 15 s per read | **none at the edge** | 15 s per read |
 | 9 | Body stalled after the head | a blocked upstream body read has a 15 s deadline from that read's start (HT:788–798) | no upstream body-read deadline. A downstream write error can end the copy when a write is attempted. A silent upstream can hold the read until request cancellation (U10), upstream closure or process exit. Graceful shutdown alone supplies no cutoff (CA:119–125, 685–715; GS:3159–3165) | as B |
-| 10 | Idle pooled connection | the pending idle read has a 15 s deadline and Go closes when it handles the failure (GT:2278–2279) | the idle timer is configured for 2 min (`IdleConnTimeout`, HT:209) and Go also rejects aged entries at reuse; at most 32 retained idle per host (HT:210; GT:1120–1140, 1165–1197); or upstream close | no idle pooling |
-| 11 | Edge server side | `read_header_timeout` 10 s; `read_timeout` 15 s until the request body ends (U11); `write_timeout` from `T_hdr` (U12); `idle_timeout` 30 s | same | same |
+| 10 | Idle pooled connection | the pending idle read has a 15 s deadline and Go closes when it handles the failure (GT:2278–2279) | the idle timer is configured for 2 min (`IdleConnTimeout`, HT:209) and Go also rejects aged entries at reuse; at most 32 retained idle per host (HT:210; GT:1115–1117, 1131–1140, 1165–1197); or upstream close | no idle pooling |
+| 11 | Edge server side | `read_header_timeout` 10 s; `read_timeout` 15 s until successful request-body EOF (U11); `write_timeout` from `T_hdr` (U12); `idle_timeout` 30 s | same | same |
 | 12 | Replay of a replayable request (§2, §8) | yes, also on Finding-2 timeouts | yes on other first-read failures of a reused connection (e.g. an upstream close racing reuse) | never (GT:822–831) |
 
 Under (a), connection and storage stay finite (ST l.255): at most 64 upstream connections per
@@ -187,19 +187,22 @@ the row overrides it. The client's request carries no `Idempotency-Key` or
 `X-Idempotency-Key` header; "head at `W + x`" means the head and body are sent `x` s after
 `W`; "idle `t`" means the previous exchange on the same upstream connection ended `t` s
 before this request is forwarded. `W` is per attempt. For E01–E09 and E13, establish the
-first `W` within 0.1 s of the server arming its write deadline. For an asserted B reuse,
+first `W` within 0.1 s of the server arming its write deadline. For a pooled B row,
 establish the pending read's P within 0.1 s of `W − idle`; for a fresh B connection,
 establish P within 0.1 s of W. For E10–E12, establish that the next body read starts within
 0.1 s of the preceding scripted bytes. The client reads promptly. Outcomes: client status,
 dispatches seen by the upstream, and same or new upstream connection. Exact timer equality
-has no oracle; margins are ≥ 0.8 s.
+has no oracle: each scripted event is at least 0.8 s from the timer it is compared with, and
+a timer bound in an oracle (E09 D1) is checked with that slack. The client outcomes of E08
+and E09 D1 follow from source order, not from a margin: the server arms its write deadline
+before the handler dials or writes upstream (GS:1029–1032, 2108–2109; D3).
 
 | ID | Case | D1 oracle | B oracle (base) | Source |
 | --- | --- | --- | --- | --- |
 | E01 | Pooled, idle 0, POST, head at `W + 14` | 200; 1 dispatch; same connection | same (control) | §2; row 4 |
 | E02 | Pooled, idle 14, POST, head at `W + 2` | 200; 1 dispatch; same connection | 504 (the read deadline at `P + 15 s` selects it); 1 dispatch; connection closed | §2; HT:789 |
 | E03 | Bodyless GET. The only pooled socket has been idle for 14 s. The upstream reads the complete request on each attempt and sends the scripted head and body 2 s after that attempt's W. In B, no other idle socket is available, so Go dials a fresh connection for the second dispatch. That write completes within 0.2 s of the first-read failure. | 200; 1 dispatch; same connection | 200 after a replay: 2 dispatches of the same request, the second on a new connection | GT:808–844; GR:1534–1548; RP:662–663 (a bodyless request is sent with `Body = nil`) |
-| E04 | Pooled, idle 14, POST, head at `W + 0.2` | 200; 1 dispatch | same (control) | §2 |
+| E04 | Pooled, idle 14, POST, head at `W + 0.1` | 200; 1 dispatch | same (control) | §2 |
 | E05 | Pooled, idle 15, POST, head at `W + 14` | 200; 1 dispatch; same connection | not an oracle (closure races reuse) | HT:209; GT:1180–1197 |
 | E06 | Pooled, idle 29, POST, head at `W + 14` (B: the pooled connection's 15 s idle read has timed out, so B dials a new connection) | 200; 1 dispatch; same connection | 200; 1 dispatch; new connection (idle read timed out at 15 s) | GT:2278–2279 |
 | E07 | Fresh connection, POST, head at `W + 14` | 200; 1 dispatch | same | row 6 |
@@ -227,7 +230,7 @@ has no oracle; margins are ≥ 0.8 s.
 | U7 | Keep-alive defaults with no `keep_alive` member: 2 min idle, 32 idle per host | Observed: HT:206–212, HT:444–449; GT:1131–1140 |
 | U8 | No keep-alive adds `Connection: close` and never reuses | Observed: GT:2788–2792, GT:1052–1054, GT:1148–1151 |
 | U9 | Replay and nothing-written retry rule for a failed request on a reused connection, sent on another connection from the pool or by dialing; a bodyless forwarded request has `Body = nil` | Observed: GT:685–696, GT:716–740, GT:808–852, GT:1514–1516, GT:2213–2229, GT:2288–2294; GR:1534–1548; RP:662–663 |
-| U10 | After the request body has been consumed, an observed downstream disconnect cancels the upstream exchange and closes its connection, with no propagation-time guarantee | Observed: GS:687–699, GS:701–737, GS:769–775; CS:877–892 (values only); `requestbody.go`, `headers/headers.go`, `routes.go` pass the request on unchanged; RP:1275–1277, RP:865; GT:646, GT:2395–2411, GT:2871–2881, GT:2914–2928 |
+| U10 | After successful request-body EOF, an observed downstream disconnect cancels the upstream exchange and closes its connection, with no propagation-time guarantee | Observed: GS:687–699, GS:701–737, GS:769–775; CS:877–892 (values only); `requestbody.go`, `headers/headers.go`, `routes.go` pass the request on unchanged; RP:1275–1277, RP:865; GT:646, GT:2395–2411, GT:2871–2881, GT:2914–2928 |
 | U11 | After successful request-body EOF, the server `read_timeout` stops applying: the background read clears the deadline | Observed: GS:1012–1032, GS:1085–1087, GS:687–699, GS:2095–2099 |
 | U12 | The server write deadline is `T_hdr + write_timeout`, cleared after the handler; it bounds downstream socket writes, and its expiry alone does not cancel a handler blocked on an upstream read | Observed: GS:1029–1032, GS:2117; CA:459–463; GS:4058–4070 |
 | U13 | For ordinary, non-SSE, known-length HTTP/1.1 responses with `flush_interval` unset, the body copy initiates no flush timer and passes bytes to the downstream response writer as it reads them | Observed: SG:235–256, SG:275–313, SG:317–360; GS:1700–1710; what Go's response buffering sends to the client then is not traced: §6 makes no wire-status or body-delivery assertion for E10–E12 |
