@@ -235,7 +235,8 @@ class TwitchAppRenewal : public QObject {
     //   so later turns add zero loads, stages and provider requests, and leases still refuse.
     //   Slice-1 callbacks and management calls refuse `store_failed` (State l.133, l.250 step 3)
     //   and guidance reports the store unavailable (C333-UNLOADED (1)); disconnect refuses too,
-    //   with no audit fact and zero loads, stages or requests (State l.133-134, l.151).
+    //   with no audit fact and zero loads, stages or requests (State l.133-134, l.143-144, l.151,
+    //   l.250-251).
     void A12_reload_load_failed_data() {
         QTest::addColumn<int>("failure");
         QTest::newRow("load_failed") << int(LoadFailure::load_failed);
@@ -306,7 +307,8 @@ class TwitchAppRenewal : public QObject {
     // Before the restart, slice-1 callbacks and management calls refuse `store_failed` (State
     // l.133, l.250 step 3) and guidance reports the store unavailable (C333-UNLOADED (1));
     // disconnect refuses too, a g 1 leasable at the failure leaves the app token uncertain, and
-    // there is no audit fact and zero loads, stages or requests (State l.133-134, l.151).
+    // there is no audit fact and zero loads, stages or requests (State l.133-134, l.143-144, l.151,
+    // l.250-251).
     void A13_terminal_then_restart_data() {
         QTest::addColumn<int>(
             "from"); // 0: g 1; 1: after A12; 2: after A12 mismatched; 3: after A31
@@ -393,6 +395,49 @@ class TwitchAppRenewal : public QObject {
         QCOMPARE(tokens_since(h, at), 0);
         QCOMPARE(h.auth->app_token_state(), AppTokenState::healthy);
         QVERIFY(h.leases(k, held));
+    }
+    // A12/A13 with a leasable slice-1 grant (State l.133; App l.145 'every leasable owner'): an
+    // app-token writer failure, at the renewal unit or at its `stale` reload, ends broadcaster g 1,
+    // which becomes `uncertain` and is no longer current.
+    void A12_A13_slice1_grant_ended_data() {
+        QTest::addColumn<bool>("reload");
+        QTest::addColumn<int>("result");
+        QTest::newRow("stage_terminal") << false << int(StageResult::writer_terminal);
+        QTest::newRow("stage_unavailable") << false << int(StageResult::writer_unavailable);
+        QTest::newRow("reload_terminal") << true << int(LoadFailure::writer_terminal);
+        QTest::newRow("reload_unavailable") << true << int(LoadFailure::writer_unavailable);
+    }
+    void A12_A13_slice1_grant_ended() {
+        QFETCH(bool, reload);
+        QFETCH(int, result);
+        bool replaced = false, failed = false;
+        AppHarness h;
+        h.stored_application();
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        h.stored_app(reload ? 3 : 1, reload ? "app-3" : "app-1", "400");
+        h.auth->start();
+        h.auth->maintain();
+        margin_due(h);
+        QVERIFY(h.auth->lease_current(GrantRole::broadcaster, 1));
+        QVERIFY(h.observer.ended_calls.empty());
+        h.renewal_ok("app-c");
+        if (reload) {
+            replace_on_entry(h, replaced, app_bytes(2, d1_hex, "app-x"));
+            const auto failure = LoadFailure(result);
+            h.store.load_hook = [&replaced, &failed, failure]() -> std::optional<LoadFailure> {
+                if (replaced && !std::exchange(failed, true))
+                    return failure;
+                return std::nullopt;
+            };
+        } else {
+            h.store.stage_script.push_back({StageResult(result), false});
+        }
+        h.auth->maintain();
+        QVERIFY(!reload || failed);
+        QCOMPARE(h.app.ended_calls, Gens{reload ? 3u : 1u});
+        QVERIFY(ended(h, 1, GrantRole::broadcaster));
+        QCOMPARE(h.auth->health(GrantRole::broadcaster).state, GrantState::uncertain);
+        QVERIFY(!h.auth->lease_current(GrantRole::broadcaster, 1));
     }
     // A10 timing cell (L3): g 1's confirmed expiry passes 1000 ms after its margin renewal starts
     // and g 2 commits 2000 ms after: app_token_current(1) is false afterwards, exactly one
