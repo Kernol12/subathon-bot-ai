@@ -73,6 +73,12 @@ class AuthStage {
     virtual void denied(Failure) noexcept = 0;
     virtual void released_locked() noexcept = 0;
 };
+// API-013 (#600; T600I-39, V600P-1): the calling thread's nonreusable identity for the auth
+// elapsed readers. A process-wide serial, taken on the thread's first call and kept in
+// thread-local storage. Unlike std::thread::id, which the runtime may give to a new thread once
+// the old one has exited, a serial is never given out twice: the counter does not wrap. 0 means
+// none (counter exhausted): such a thread matches no reader.
+std::uint64_t thread_serial() noexcept;
 // The auth host's sweep, run by the Engine on the Qt owner at the top of every owner turn,
 // outside the host lock.
 class AuthTurn {
@@ -89,13 +95,17 @@ class AuthEngine {
   public:
     virtual std::mutex &host_mutex() noexcept = 0;
     virtual std::thread::id owner_thread() const noexcept = 0;
+    // The Qt owner's thread_serial(), taken when the Engine was built on it (V600P-1).
+    virtual std::uint64_t owner_thread_serial() const noexcept = 0;
     virtual const Options &host_options() const noexcept = 0;
     virtual std::shared_ptr<const native_ws::ElapsedSource> elapsed_locked() noexcept = 0;
     virtual bool host_stopping() const noexcept = 0;
     virtual bool storage_active_locked() const noexcept = 0;
     virtual void host_wake() noexcept = 0;
     virtual bool peer_live(const PeerRef &) const noexcept = 0;
-    virtual std::optional<std::thread::id> peer_owner(const PeerRef &) const noexcept = 0;
+    // The peer's IO owner's thread_serial(), taken in Ingress::connected on that owner
+    // (V600P-1); 0 when there is no peer.
+    virtual std::uint64_t peer_owner_serial(const PeerRef &) const noexcept = 0;
     virtual void release_association_locked(const PeerRef &) noexcept = 0;
     // C:78: AuthLimits::control_bytes per live request or stage record, charged to
     // Inspection::control_charge and released with the record's slot.

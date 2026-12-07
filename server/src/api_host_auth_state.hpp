@@ -42,19 +42,61 @@ struct Purpose {
 };
 struct Request;
 struct State;
+struct ElapsedControl;
+// One worker thread's nonregression floor for one job (600.27 F7). It lives in that worker's
+// own thread storage (api_host_auth.cpp), not in the job's control, so the control stays one
+// fixed record whatever the number of workers (C:78, V600P-2). It is linked into its job's
+// control from the worker's first read; the worker's exit unlinks it, and the job's
+// retirement clears and unlinks it. `control` is fixed at creation and keeps the control, and
+// so its mutex, alive while the floor exists; every other field is guarded by control->mutex.
+struct WorkerFloor {
+    std::shared_ptr<ElapsedControl> control;
+    std::optional<U64> last;
+    bool linked = false;
+    WorkerFloor *prev = nullptr, *next = nullptr;
+};
+// The worker floors linked to one control: an intrusive list, so the control holds two fields
+// whatever the number of workers. Guarded by the control's mutex.
+class WorkerFloors {
+  public:
+    void link(WorkerFloor &f) noexcept {
+        f.prev = nullptr;
+        f.next = head_;
+        if (head_)
+            head_->prev = &f;
+        head_ = &f;
+        f.linked = true;
+        ++count_;
+    }
+    void unlink(WorkerFloor &f) noexcept {
+        (f.prev ? f.prev->next : head_) = f.next;
+        if (f.next)
+            f.next->prev = f.prev;
+        f.prev = f.next = nullptr;
+        f.linked = false;
+        --count_;
+    }
+    WorkerFloor *front() const noexcept { return head_; }
+    std::size_t size() const noexcept { return count_; } // the linked floors
+  private:
+    WorkerFloor *head_ = nullptr;
+    std::size_t count_ = 0;
+};
 // The admitted job's scheduling facade control (C:422-431, 600.15). Readers (600.24, 600.27):
 // the host's Qt owner and the peer's IO owner, fixed here before Q is admitted, and the
-// worker thread that obtained a facade, while that facade's borrow is live. Nonregression is
-// kept per reader-owner thread of this job (C:427-428, 600.27 F7): one Qt and one IO floor,
-// and one floor per worker thread, keyed by its thread serial (never reused, T600I-39).
+// worker thread that obtained a facade, while that facade's borrow is live. Every reader is
+// matched by its thread serial, never reused (T600I-39, V600P-1), so a thread that only
+// carries a retired owner's std::thread::id is no reader. Nonregression is kept per
+// reader-owner thread of this job (C:427-428, 600.27 F7): one Qt and one IO floor here, and
+// one floor per worker thread in that worker's storage, linked below while the job lives.
 struct ElapsedControl {
     std::weak_ptr<State> state;
     std::weak_ptr<Request> request;
-    std::thread::id qt, io;
+    U64 qt = 0, io = 0;                     // the owners' thread serials; 0 matches no thread
     std::mutex mutex;                       // guards the floors below only
     std::array<std::optional<U64>, 2> last; // Qt owner, IO owner
-    // Worker thread serial -> its floor; an entry is added when that thread obtains a facade.
-    std::map<U64, std::optional<U64>> workers;
+    WorkerFloors workers;                   // the job's worker floors (F7)
+    bool retired = false; // the job was freed: its worker floors are gone and none links again
 };
 // One job borrow (one AuthJob), shared with the facades obtained from it: their obtainer reads
 // only while it is live (600.24). A move of the AuthJob keeps it live (600.27 MB).
@@ -90,7 +132,9 @@ struct Request {
     std::optional<AuthFailure> revoke; // a cancellation an off-Qt reader asked for
     std::shared_ptr<ElapsedControl> elapsed;
     explicit Request(PeerLease l) : lease(std::move(l)) {}
-    ~Request(); // wipes and frees a job still held when the host itself goes away
+    // Wipes and frees a job still held when the host itself goes away, and retires the job's
+    // worker floors.
+    ~Request();
 };
 struct State final : api_host::detail::AuthTurn, std::enable_shared_from_this<State> {
     std::weak_ptr<Engine> engine;

@@ -12,9 +12,9 @@
 #include "session_clock_host_internal.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cstring>
 #include <limits>
+#include <list>
 #include <sodium.h>
 
 namespace subathon::server::api_host::auth {
@@ -57,20 +57,73 @@ bool same(const DirectoryEntry &a, const DirectoryEntry &b) {
            a.revision_ref == b.revision_ref;
 }
 bool on(std::thread::id t) { return std::this_thread::get_id() == t; }
-// T600I-39: the calling thread's worker-reader identity. A process-wide serial, taken on the
-// thread's first call and kept in thread-local storage. Unlike std::thread::id, which the
-// runtime may give to a new thread once the old one has exited, a serial is never given out
-// twice: the counter does not wrap. 0 means none (counter exhausted): such a thread is never a
-// worker reader.
-U64 thread_serial() noexcept {
-    static std::atomic<U64> next{0};
-    thread_local const U64 serial = [] {
-        U64 n = next.load();
-        while (n != never && !next.compare_exchange_weak(n, n + 1)) {
+// The elapsed readers' identity (T600I-39, V600P-1): see api_host_internal.hpp.
+using api_host::detail::thread_serial;
+// The calling worker thread's floors, one per job it has read (600.27 F7), kept in its own
+// thread storage (V600P-2). At the thread's exit each floor still linked leaves its job.
+struct ThreadFloors {
+    std::list<WorkerFloor> floors;
+    ThreadFloors() = default;
+    ThreadFloors(const ThreadFloors &) = delete;
+    ThreadFloors &operator=(const ThreadFloors &) = delete;
+    ~ThreadFloors() {
+        for (auto &f : floors) {
+            std::lock_guard lock(f.control->mutex);
+            if (f.linked)
+                f.control->workers.unlink(f);
         }
-        return n == never ? U64{0} : n + 1;
-    }();
-    return serial;
+        // The list itself goes after every lock is released: a floor may hold the last
+        // reference to its control.
+    }
+};
+std::list<WorkerFloor> &thread_floors() {
+    thread_local ThreadFloors mine;
+    return mine.floors;
+}
+// The calling worker's floor for the job of `c`, linked into c on the worker's first read of
+// that job and kept across all its facades and borrows of it (F7). Before a new floor is
+// made, this thread's floors of retired jobs are dropped, so a thread keeps only its floors of
+// live jobs plus those retired since its last new floor. Takes c's floor lock (and, when
+// pruning, each of this thread's other floor locks, one at a time); the caller holds no lock.
+// nullptr: the job was retired (no worker floor links again) or no memory.
+WorkerFloor *worker_floor(const std::shared_ptr<ElapsedControl> &c) noexcept {
+    auto &mine = thread_floors();
+    auto it = std::find_if(mine.begin(), mine.end(),
+                           [&](const WorkerFloor &f) { return f.control == c; });
+    if (it == mine.end()) {
+        for (auto f = mine.begin(); f != mine.end();) {
+            bool gone;
+            {
+                std::lock_guard lock(f->control->mutex);
+                gone = !f->linked;
+            }
+            f = gone ? mine.erase(f) : std::next(f);
+        }
+        try {
+            it = mine.emplace(mine.end());
+        } catch (...) {
+            return nullptr;
+        }
+        it->control = c;
+    }
+    std::lock_guard lock(c->mutex);
+    if (!it->linked) {
+        if (c->retired)
+            return nullptr;
+        c->workers.link(*it);
+    }
+    return &*it;
+}
+// The job of `c` was freed (C:329-332): every worker floor of it is cleared and leaves it, and
+// none links again (V600P-2). Each floor's own memory stays with its worker until that worker
+// next makes a floor or exits. Takes c's floor lock; never called with it held.
+void retire_floors(ElapsedControl &c) noexcept {
+    std::lock_guard lock(c.mutex);
+    c.retired = true;
+    while (auto *f = c.workers.front()) {
+        f->last.reset();
+        c.workers.unlink(*f);
+    }
 }
 // [host lock] Q's terminal transition, once: revokes its facades and its pipeline, ends its
 // password work and releases its Pin (R600C-8). Charged resources drain in State::turn.
@@ -127,10 +180,12 @@ std::optional<AuthFailure> gates_locked(State &s, Engine &e, Request &q, bool cu
         end_locked(q, f);
     return f;
 }
-// A job allocation leaving its request: wiped whole, observed (test-only), then freed.
+// A job allocation leaving its request: wiped whole, observed (test-only), then freed; then
+// the job's worker floors are retired (V600P-2).
 struct Freed {
     unsigned char *bytes;
     std::size_t capacity;
+    std::shared_ptr<ElapsedControl> control;
 };
 // [host lock] C:329-332: the permit and the job stay until the password work ended (or Q
 // ended) AND the last borrow returned; then the permit is released exactly once.
@@ -141,7 +196,7 @@ void release_work_locked(State &s, Request &q, std::vector<Freed> &freed) {
     s.permit = false;
     ++s.permit_releases;
     if (q.job) {
-        freed.push_back({q.job, std::max<std::size_t>(q.job_length, 1)});
+        freed.push_back({q.job, std::max<std::size_t>(q.job_length, 1), q.elapsed});
         q.job = nullptr;
         --s.jobs;
     }
@@ -164,7 +219,7 @@ bool release_request_locked(State &s, Engine &e, Request &q) {
     return true;
 }
 // E28 (C:486, C:519-521): the whole allocation is zero before it is freed; the observer
-// (advisor 600.13 Q4, test-only, empty in production) only reads it.
+// (advisor 600.13 Q4, test-only, empty in production) only reads it. Outside the host lock.
 void free_jobs(State &s, const std::vector<Freed> &freed) {
     for (const auto &f : freed) {
         sodium_memzero(f.bytes, f.capacity);
@@ -174,6 +229,8 @@ void free_jobs(State &s, const std::vector<Freed> &freed) {
             } catch (...) {
             }
         sodium_free(f.bytes);
+        if (f.control)
+            retire_floors(*f.control);
     }
 }
 // [Qt] Consumer cancellation or handle drop: Q ends with no cause; work and permit drain.
@@ -706,6 +763,8 @@ detail::Request::~Request() {
     if (job) {
         sodium_memzero(job, std::max<std::size_t>(job_length, 1));
         sodium_free(job);
+        if (elapsed)
+            retire_floors(*elapsed);
     }
 }
 void detail::State::turn() noexcept {
@@ -846,8 +905,8 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
         auto c = std::make_shared<ElapsedControl>();
         c->state = s;
         c->request = q;
-        c->qt = s->owner;
-        c->io = e->peer_owner(q->peer).value_or(std::thread::id{});
+        c->qt = e->owner_thread_serial();
+        c->io = e->peer_owner_serial(q->peer);
         q->elapsed = std::move(c);
     }
     s->live.reserve(s->live.size() + 1);
@@ -1031,32 +1090,32 @@ AuthResult<AuthElapsed> AuthJob::elapsed() const {
         facade->control = q.elapsed;
     }
     facade->borrow = impl_->borrow;
-    auto &c = *facade->control;
-    if (!on(c.qt) && !on(c.io)) {
-        // A worker obtains: it becomes this facade's reader, with its floor for this job,
-        // kept across all its facades and borrows of the job (600.27 F7).
-        facade->obtainer = thread_serial();
-        std::lock_guard lock(c.mutex);
-        (void)c.workers.try_emplace(facade->obtainer);
-    }
+    const auto &c = *facade->control;
+    // A worker (by serial, neither owner) obtains: it becomes this facade's reader. Its floor
+    // for this job is made at its first read and kept across its facades and borrows (F7).
+    if (const auto self = thread_serial(); self && self != c.qt && self != c.io)
+        facade->obtainer = self;
     return AuthElapsed(std::move(facade));
 }
 // C:422-431: one checked observation of the host's one source for a reader (600.24): the Qt
 // owner, the peer's IO owner, or the facade's obtaining thread while the borrow it was
-// obtained from is live. Before the source is sampled, under the host lock, Q must be live and
-// not revoked and its job not freed. A refused read observes no time and revokes nothing.
-// Unavailability or a same-reader regression cancels Q (C:437-438).
+// obtained from is live, each matched by thread serial (V600P-1). Before the source is
+// sampled, under the host lock, Q must be live and not revoked and its job not freed. A
+// refused read observes no time and revokes nothing. Unavailability or a same-reader
+// regression cancels Q (C:437-438).
 AuthResult<std::uint64_t> AuthElapsed::read() const {
     if (!impl_ || !impl_->control)
         return AuthFailure::elapsed_unavailable;
     auto &c = *impl_->control; // qt and io are fixed before Q is admitted
-    const auto self = std::this_thread::get_id();
+    const auto self = thread_serial();
     std::size_t reader;
+    if (!self) // serials exhausted: no reader
+        return AuthFailure::elapsed_unavailable;
     if (self == c.qt)
         reader = 0;
     else if (self == c.io)
         reader = 1;
-    else if (impl_->obtainer && thread_serial() == impl_->obtainer)
+    else if (self == impl_->obtainer)
         reader = 2; // the facade's obtaining worker
     else
         return AuthFailure::elapsed_unavailable;
@@ -1073,21 +1132,31 @@ AuthResult<std::uint64_t> AuthElapsed::read() const {
             return AuthFailure::elapsed_unavailable;
         source = e->elapsed_locked();
     }
+    // The worker's own floor for this job, linked before the sample. nullptr: the job was
+    // freed after the check above, or no memory; refused like the check, before any sample.
+    WorkerFloor *mine = nullptr;
+    if (reader == 2 && !(mine = worker_floor(impl_->control)))
+        return AuthFailure::elapsed_unavailable;
     std::optional<U64> value;
+    bool retired = false;
     if (source) {
         const auto sample = source->sample();
         if (const auto *n = std::get_if<native_ws::ElapsedInstant>(&sample)) {
             // Per-reader nonregression; no order is claimed across readers (C:427-428).
             std::lock_guard lock(c.mutex);
-            auto &last = reader == 2 ? c.workers.at(impl_->obtainer) : c.last[reader];
-            if (!last || n->nanoseconds >= *last) {
-                last = n->nanoseconds;
+            auto *last = !mine ? &c.last[reader] : mine->linked ? &mine->last : nullptr;
+            if (!last)
+                retired = true; // the job was freed while this read sampled: no floor remains
+            else if (!*last || n->nanoseconds >= **last) {
+                *last = n->nanoseconds;
                 value = n->nanoseconds;
             }
         }
     }
     if (value)
         return *value;
+    if (retired) // no reader remains for a freed job; nothing to revoke
+        return AuthFailure::elapsed_unavailable;
     {
         std::lock_guard lock(e->host_mutex());
         if (q->state == RequestState::live && !q->revoke)

@@ -23,6 +23,17 @@
 #include <utility>
 
 namespace subathon::server::api_host {
+std::uint64_t detail::thread_serial() noexcept {
+    constexpr auto last = std::numeric_limits<std::uint64_t>::max();
+    static std::atomic<std::uint64_t> next{0};
+    thread_local const std::uint64_t serial = [] {
+        auto n = next.load();
+        while (n != last && !next.compare_exchange_weak(n, n + 1)) {
+        }
+        return n == last ? std::uint64_t{0} : n + 1;
+    }();
+    return serial;
+}
 namespace {
 using U64 = std::uint64_t;
 namespace obs = testing;
@@ -61,6 +72,7 @@ constexpr std::uint32_t fatal_present = 0x10000;
 struct Peer {
     std::atomic<bool> live{true};
     std::thread::id owner;
+    U64 owner_serial = 0; // the owner's detail::thread_serial(), for API-013's IO reader
     U64 associations = 0;
     std::array<std::byte, 1024> control{};
     // Under Engine::mutex. A submission or an auth admission happened (RC10): the peer
@@ -112,6 +124,7 @@ struct Response {
 struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
     QObject context;
     const std::thread::id owner = std::this_thread::get_id();
+    const U64 owner_serial = detail::thread_serial(); // the same Qt owner (API-013, V600P-1)
     Options options;
     // Declared before transport so the relay target outlives transport threads.
     std::atomic<std::uint32_t> fatal_word{0};
@@ -164,6 +177,7 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
     // ---- detail::AuthEngine (API-013). See api_host_internal.hpp. ----
     std::mutex &host_mutex() noexcept override { return mutex; }
     std::thread::id owner_thread() const noexcept override { return owner; }
+    U64 owner_thread_serial() const noexcept override { return owner_serial; }
     const Options &host_options() const noexcept override { return options; }
     std::shared_ptr<const native_ws::ElapsedSource> elapsed_locked() noexcept override {
         return elapsed;
@@ -178,11 +192,9 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
         const auto peer = auth_peer_of(p);
         return peer && peer->live.load();
     }
-    std::optional<std::thread::id> peer_owner(const detail::PeerRef &p) const noexcept override {
+    U64 peer_owner_serial(const detail::PeerRef &p) const noexcept override {
         const auto peer = auth_peer_of(p);
-        if (!peer)
-            return std::nullopt;
-        return peer->owner;
+        return peer ? peer->owner_serial : 0;
     }
     // C:78: auth control bytes join the host's control charge (in addition to its own).
     void charge_control_locked(U64 bytes) noexcept override { snapshot.control_charge += bytes; }
@@ -1839,6 +1851,7 @@ Result<PeerLease> Ingress::connected() {
         try {
             peer = std::make_shared<Peer>();
             peer->owner = std::this_thread::get_id();
+            peer->owner_serial = detail::thread_serial();
             lease = std::make_unique<PeerLease::Impl>(PeerLease::Impl{e.weak_from_this(), peer});
         } catch (...) {
             return Failure::resource_limit;
