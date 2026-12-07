@@ -212,7 +212,8 @@ to the thread listed as coordinator under "Current coordinator and advisor threa
 in `progress/coordinator-checkpoint.md` on the `main` branch of
 `Kernol12/subathon-bot-ai`. Every condition of that section applies unchanged: what
 must be saved is saved and checked first, nothing that a running session, a pending
-stage or an open or parked PR needs is removed, and nothing is ever forced. The
+stage or an open or parked PR needs is removed, except build output that the
+section says to clean (owner decision, 2026-12-07), and nothing is ever forced. The
 `main` branch, the primary checkout, the coordinator's own worktree and the cache
 folder are never removed. Any other deletion still needs my own request, and this
 grants nothing else.

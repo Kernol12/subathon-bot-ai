@@ -453,20 +453,24 @@ cleanup.
 - **Idle tasks keep no build output** (owner decision of 7 December 2026). When a
   task moves to Blocked or Parked, or otherwise has no running session and no
   stage that starts in the same turn, clean the build output of every folder on
-  its folder list in that turn. The worktrees stay, with their source, local
-  commits and uncommitted edits. "Save first" applies unchanged: save and verify
-  the records inside a build tree before the clean. Build output is cheap to make
-  again from the compiler cache, so an expected rebuild is no reason to keep it.
-  Record each clean on the folder list. When the task resumes, its sessions build
-  fresh.
+  its folder list in that turn. Check live session state and actual stage starts
+  in the coordinator's current turn. An issue assignment, a pending gate or a
+  retained slot alone does not count as either. The worktrees stay, with their
+  source, local commits and uncommitted edits. An expected rebuild is no reason
+  to keep build output. Record each clean on the folder list.
 - **A round's build output goes with the round** (owner decision of 7 December
-  2026). When a fix round or a review finishes, clean its build tree in that
-  turn, even while the task keeps running. Keep only the build tree of the commit
-  that is under review or waiting for CI.
+  2026). After a fix round's required re-checks or a review finish, clean the
+  build output for that round or review in the same turn, even while the task
+  keeps running. If the task meets the idle rule, clean every eligible tree.
+  Otherwise, carry forward from that round or review only the tree for the exact
+  commit currently under review or awaiting required CI. Apply "Save first" and
+  "How" to both rules.
 - **Save first.** `git worktree remove` deletes ignored files without a warning.
-  Save and verify required records before any cleanup command. Use a fresh
-  private evidence directory: `build/evidence/TASK-ID/<worktree directory name>/`
-  in the primary checkout, which is ignored and never committed. Keep every record
+  Save and verify required records before any cleanup command. For each
+  save, use a fresh private directory under
+  `build/evidence/TASK-ID/<worktree directory name>/` in the primary checkout,
+  which is ignored and never committed. Later handoffs and reviews locate the
+  saved records through that directory's manifest. Keep every record
   required by the workflow, checkpoint, coordination page or an open escalation. When
   a handoff, receipt or review names a directory, preserve its records with their
   relative paths. Save a manifest of original paths, SHA-256 hashes and
@@ -510,8 +514,7 @@ cleanup.
   track. Also leave it untouched if a running session needs it, or if the
   checkpoint, coordination page, or an open escalation requires it to be kept. A
   pending stage or an open or parked PR keeps the worktree, not its build output.
-  Never delete
-  a folder or files in it with `rm` or a similar command.
+  Never delete a folder or files in it with `rm` or a similar command.
 - **What stays.** Keep folders with nested worktrees and any folder needed by a
   session, pending stage, or open or parked PR. Build output in such a folder
   still follows "Idle tasks keep no build output" and "A round's build output

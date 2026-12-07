@@ -136,14 +136,12 @@ reason.
    slot, apply "Holding it" in "Fourth slot" under "Standing owner rules" instead: verify
    that its current stage is still eligible and that the issue records what
    accounts for the slot.
-5. Check the cleanup. Every advisor turn, check actual folder paths against the
-   issue lists for every finished task and for newly finished sessions
-   ("Temporary files" in [the workflow](AGENT_WORKFLOW.md)). Also compare the
-   folder list of every In progress, Parked and Blocked task with what is on
-   disk. Send each of these cases back to the coordinator in the same turn and
-   name it in the next digest: a finished session's folder that is still there,
-   a finished round's build tree, build output of a task without a running
-   session, and a task without a folder list.
+5. Check the cleanup. Every advisor turn, compare the folder lists for finished
+   tasks, newly finished sessions and every In progress, Parked and Blocked task
+   with what is on disk. Apply "Temporary files" in
+   [the workflow](AGENT_WORKFLOW.md) to check which folders and build output
+   were due for cleanup. Send each discrepancy, including a missing folder list,
+   to the coordinator that turn and name it in the next digest.
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
