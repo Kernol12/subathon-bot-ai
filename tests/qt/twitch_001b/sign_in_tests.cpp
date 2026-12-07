@@ -207,6 +207,11 @@ class TwitchSignIn : public QObject {
         row("unavailable_before_application", 0, 6, true, 1, int(Refusal::sign_in_unavailable));
         row("callback_before_application", 1, 6, false, 1, int(Refusal::callback_unconfigured));
         row("callback_before_unreadable", 1, 6, false, 2, int(Refusal::callback_unconfigured));
+        row("callback_before_unknown", 1, 6, false, 3, int(Refusal::callback_unconfigured));
+        row("callback_before_store_unavailable", 1, 6, false, 4,
+            int(Refusal::callback_unconfigured));
+        row("unavailable_before_unknown", 0, 6, true, 3, int(Refusal::sign_in_unavailable));
+        row("bounds_before_store_unavailable", 1, 65, true, 4, int(Refusal::resource_limit));
     }
     void BEGIN_refusal_sweep() {
         QFETCH(int, availability);
@@ -254,6 +259,8 @@ class TwitchSignIn : public QObject {
         const auto out = h.auth->begin_sign_in(bytes_of("bind-1"), context());
         const auto *url = std::get_if<std::string>(&out);
         QVERIFY(url && url->find('?') != std::string::npos);
+        QCOMPARE(url->substr(0, url->find('?')),
+                 std::string("https://id.twitch.tv/oauth2/authorize"));
         const auto query = url->substr(url->find('?') + 1);
         auto params = decode_params(query);
         std::ranges::sort(params);
@@ -271,6 +278,28 @@ class TwitchSignIn : public QObject {
         sign_in_ok(h);
         QVERIFY(identity(complete(h, with_state(state_fe_url))));
     }
+    // App l.170-173: the application step precedes the pending limit. With 32 attempts pending,
+    // a credential change ends `stale` and its reload fails, so the application is unknown: the
+    // next begin_sign_in refuses store_failed, not resource_limit.
+    void PENDING_limit_after_application() {
+        SignInHarness h;
+        h.stored_application();
+        h.auth->start();
+        for (int i = 0; i < 32; ++i)
+            QVERIFY(!sign_in(h).empty());
+        h.http.reply(Endpoint::token, 200, json({{"access_token", "\"probe-1\""}}));
+        h.http.validate_by_token["probe-1"] = HttpResponse{200, {}, app_body()};
+        h.store.stage_script.push_back({StageResult::stale});
+        h.store.load_hook = [&h]() -> std::optional<LoadFailure> {
+            if (h.store.staged.empty())
+                return std::nullopt;
+            return LoadFailure::load_failed;
+        };
+        h.auth->submit_application(binding(), "cid-A", bytes_of("sec-2"), context());
+        QCOMPARE(h.store.staged.size(), 1u);
+        QVERIFY(refused_with(h.auth->begin_sign_in(bytes_of("bind-1"), context()),
+                             Refusal::store_failed));
+    }
     // A21 (l.339; App l.183-193): with its binding, the callback exchanges once with the recorded
     // redirect_uri and code, validates sg-1 once and returns u-500/viewer; zero authority calls,
     // zero stage calls, no audit. Its cleanup is CLEANUP's A21 row.
@@ -283,9 +312,14 @@ class TwitchSignIn : public QObject {
         QVERIFY(identity(complete(h, with_state(state))));
         QCOMPARE(h.http.seen.size(), 2u);
         QCOMPARE(h.http.seen[0].endpoint, Endpoint::token);
-        QCOMPARE(param(h.http.seen[0].form, "redirect_uri"),
-                 std::optional<std::string>(callback_url));
-        QCOMPARE(param(h.http.seen[0].form, "code"), std::optional<std::string>("c-1"));
+        auto form = h.http.seen[0].form;
+        std::ranges::sort(form);
+        QVERIFY(form == (Params{{"client_id", "cid-A"},
+                                {"client_secret", "sec-1"},
+                                {"code", "c-1"},
+                                {"grant_type", "authorization_code"},
+                                {"redirect_uri", callback_url}}));
+        QCOMPARE(h.http.seen[0].request.method, std::string("POST"));
         QCOMPARE(validations(h, "sg-1"), 1);
         QCOMPARE(h.authority.current_calls + h.authority.unit_calls, 0);
         QVERIFY(h.store.staged.empty() && h.audit.facts.empty());
@@ -386,6 +420,8 @@ class TwitchSignIn : public QObject {
         row("A25_cleanup_load_failed", 5, "sg-1", 0);
         row("A26_distinct", 6, "at-7", 1);
         row("A29_held_unit", 2, "sg-1", -1);
+        row("grant_slot_unreadable", 7, "sg-1", 0);
+        row("stored_grant_refresh_token", 8, "rt-8", 0);
     }
     void CLEANUP_blockers() {
         QFETCH(int, setup);
@@ -394,19 +430,25 @@ class TwitchSignIn : public QObject {
         const auto text = token.toStdString();
         bool failed = false;
         SignInHarness h;
-        if (setup == 1 || setup == 6) {
+        if (setup == 1 || setup == 6 || setup == 8) {
             auto broadcaster = broadcaster_u100;
             broadcaster.access = setup == 1 ? "at-1" : "at-0";
+            if (setup == 8)
+                broadcaster.refresh = "rt-8";
             h.start_healthy(Slot::broadcaster, broadcaster);
         }
         if (setup == 3 || setup == 6)
             h.stored_app(1, "app-1");
         if (setup == 4)
             h.store.unreadable.insert(Slot::app_token);
+        if (setup == 7)
+            h.store.unreadable.insert(Slot::bot);
         if (setup == 2) { // EX23a: a held refresh result writing at-2
             near_margin(h);
             refresh_ok(h, "at-2", "rt-2");
-            h.store.stage_script = {{StageResult::committed, true}, {StageResult::rolled_back}};
+            h.store.stage_script = {{StageResult::committed, true}, {StageResult::rolled_back},
+                                    {StageResult::rolled_back},     {StageResult::rolled_back},
+                                    {StageResult::rolled_back},     {StageResult::rolled_back}};
             turns_until(h, [&h] { return h.store.staged.size() >= 2; });
             QCOMPARE(h.store.staged.size(), 2u);
         } else {
@@ -430,6 +472,8 @@ class TwitchSignIn : public QObject {
         for (auto k = loads; k < std::size_t(h.store.loads); ++k)
             cleanup = cleanup || load_set(h, k) == cleanup_slots;
         QVERIFY(cleanup);
+        if (setup == 2) // the unit is still held after the cleanup turns (965.3 N3)
+            QCOMPARE(h.store.staged.back().outcome.result, StageResult::rolled_back);
         QVERIFY(setup != 5 || failed);
         if (revokes >= 0)
             QCOMPARE(revokes_of(h, text), revokes);
