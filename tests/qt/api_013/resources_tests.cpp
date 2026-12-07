@@ -1379,7 +1379,13 @@ class Api013ResourcesTests final : public QObject {
     //   floor 1000 ms+100, source at +99): refused, no source sample, and Q's revocation is
     //   unchanged, so the stop ends Q with stopping (C:215, as B08).
     // - obtain: it obtains its own facade from live borrow A and reads at +99, below the IO
-    //   floor: it is that facade's reader with its own floor (600.24, 600.27 F7): +99, 1 sample.
+    //   floor. The window lies after the consumed stop (api_host.cpp:918) and before the sweep:
+    //   the stop cancels Q (C:530-532) and the facade checks cancellation (C:426-427, C:430),
+    //   so the contract serves or refuses this read (advisor 600.55 Q1; neither is pinned).
+    //   Exactly one holds: served under its own floor (600.24, 600.27 F7): +99, 1 sample; or
+    //   refused, at the obtain or the read: elapsed_unavailable (C:423, 600.15 C3), 0 samples.
+    //   Never judged against the retired IO owner's floor (a sampled refusal), and nothing is
+    //   revoked: Q ends stopping.
     void C30_retired_io_data() {
         QTest::addColumn<int>("variant");
         QTest::newRow("value") << 0;
@@ -1428,10 +1434,16 @@ class Api013ResourcesTests final : public QObject {
                             return;
                         seen.matched = true;
                         std::optional<auth::AuthElapsed> own;
-                        if (variant == 3)
-                            obtain(*a, own);
+                        auto why = AuthFailure::unavailable; // the obtain's own refusal, if any
+                        if (variant == 3) {
+                            auto got = a->elapsed();
+                            if (auto *e = std::get_if<auth::AuthElapsed>(&got))
+                                own = *e;
+                            else if (auto *x = std::get_if<AuthFailure>(&got))
+                                why = *x;
+                        }
                         const auto &g = variant == 3 ? own : f;
-                        seen.got = g ? g->read() : Read{AuthFailure::unavailable};
+                        seen.got = g ? g->read() : Read{why};
                     }).join();
                 seen.samples = r.elapsed->reads.load() - before;
                 r.elapsed->available = true;
@@ -1440,10 +1452,14 @@ class Api013ResourcesTests final : public QObject {
             r.wait([&] { return seen.ran && q.status().state == auth::RequestState::ended; },
                    "The stop retires the IO owner, then ends Q");
             require(seen.matched && seen.live, "A recycled IO id reads while Q is still live");
-            if (variant == 3) {
-                require(ok(*seen.got, "It reads its own facade") == 1000 * ms + 99,
-                        "Its own floor, not the IO owner's");
-                require(seen.samples == 1, "One source sample");
+            if (variant == 3) { // 600.55 Q1: exactly one branch holds
+                const auto *value = std::get_if<std::uint64_t>(&*seen.got);
+                const auto *why = std::get_if<AuthFailure>(&*seen.got);
+                const bool served = value && *value == 1000 * ms + 99 && seen.samples == 1;
+                const bool denied =
+                    why && *why == AuthFailure::elapsed_unavailable && seen.samples == 0;
+                require(served != denied, "Its own floor (+99, 1 sample) or refused "
+                                          "(elapsed_unavailable, 0 samples)");
             } else {
                 refused(*seen.got, AuthFailure::elapsed_unavailable,
                         "A recycled IO id is no reader");
