@@ -169,7 +169,8 @@ and is untouched.
 
 Independent document oracles, not tests. **Defaults:** template D1 unless "B" is named; one
 client request at a time over the admitted TLS path; the upstream answers with a complete head
-`Content-Length: 4` and 4 body bytes and keeps its connection open; "head at `W + x`" means the
+`Content-Length: 4` and 4 body bytes and keeps its connection open; the client's request
+carries no `Idempotency-Key` or `X-Idempotency-Key` header; "head at `W + x`" means the
 head and body are sent `x` s after `W`; "idle `t`" means the previous exchange on the same
 upstream connection ended `t` s before this request is forwarded. Outcomes: client status,
 dispatches seen by the upstream, and same or new upstream connection. Equality with a timer
@@ -228,8 +229,8 @@ Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 3 unknown (U15, U17, U1
 - Pre-existing, not fixed here: Go's replay of a replayable request (U9, §4 row 12). D1 removes
   its Finding-2 trigger; an upstream close racing reuse remains one.
 - Reading relied on: ST l.254 'no … retries' as read by #593 (V-no-retries: no
-  `load_balancing`), which does not cover Go's transport replay. Whether it should is a
-  separate question for the advisor; (b) would remove the replay but conflicts with ST §1.1.
+  `load_balancing`), which does not cover Go's transport replay. Whether it should is the
+  question of #1221 (advisor 1206.2); (b) would remove the replay but conflicts with ST §1.1.
 - Stated limit (advisor 1206.2; follow-up #1221): Go's transport replay is not excluded. On a
   reused upstream connection, Go 1.25.0 re-sends a request on a new connection when nothing
   was written and the body can be rewound, or after a first-byte read failure or a closed
@@ -240,10 +241,15 @@ Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 3 unknown (U15, U17, U1
   The application may then receive such a request twice. Whether Caddy's proxied request
   carries `GetBody` under `request_buffers` 0 is unknown (U15), so a request with a body is
   not claimed replay-free. No test derived from this contract asserts that replay is absent.
+  The dispatch counts and E11's "no replay" in §6 are not such assertions: each case has no
+  trigger above (a fresh connection, l.822–830; or a reused connection that the upstream keeps
+  open, on which no write fails and no first-byte read fails; E09's `response_header_timeout`
+  error is not retried, l.852) or sends a request that is not replayable under the §6 defaults
+  (the B cells of E02, E09 and E13).
 - For M, without editing it: U11 traces M K10 (the server `read_timeout` no longer applies
   after the body); U9 traces Go's replay rule for M K9. A login POST with a body is replayed
   only with `GetBody` (U15, unknown) and a client-sent `Idempotency-Key` or
-  `X-Idempotency-Key` header, so K9 stays unknown. M l.169 describes the base template; for
+  `X-Idempotency-Key` header, so K9 stays unknown. M l.170 describes the base template; for
   the D1 template id, D3 replaces it.
 - No change under `tools/` or `.github/`. Tests and implementation are separate tier A stages
   of #1206; the tests stage writes the case table from §5–§6. #606 then registers the
