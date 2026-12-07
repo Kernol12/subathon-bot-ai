@@ -252,4 +252,41 @@ TEST_F(ServiceTest, C0_246_ResumeWithoutFactsReusesNoStoredNonzeroSample) {
     EXPECT_EQ(playing(10ms), "none");
 }
 
+TEST_F(ServiceTest, ProbeP1_SamplelessCaptureAfterRestartThenResumeWithFacts) {
+    recover({kept(H1)}, K1);
+    k.facts = {{H1, ActionAuthority::current}};
+    capture(k.facts, 5ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H1)});
+    life = "fixture lifetime two";
+    capture(k.facts);
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, ProbeP2_FormerSampleDoesNotBlockALowerNewLifetimeSample) {
+    recover({kept(H1)}, K1);
+    capture({}, 5ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H1)});
+    life = "fixture lifetime two";
+    k.facts.clear();
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    capture({{H1, ActionAuthority::current}}, 3ms);
+    EXPECT_EQ(playing(3ms), "H1");
+}
+
+TEST_F(ServiceTest, ProbeP3_AsP2WithASamplelessCaptureAfterRestart) {
+    recover({kept(H1)}, K1);
+    capture({}, 5ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H1)});
+    life = "fixture lifetime two";
+    capture({});
+    k.facts.clear();
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    capture({{H1, ActionAuthority::current}}, 3ms);
+    EXPECT_EQ(playing(3ms), "H1");
+}
+
 } // namespace
