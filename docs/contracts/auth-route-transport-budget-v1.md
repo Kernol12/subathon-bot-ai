@@ -5,7 +5,7 @@ SESSIONCONTRACT-007 (#604, mvp part), contract stage C1; identity
 AUTH-01/08/10/11/12, SERVER-01, DEP-04/05/06, TEST-04/05; owner decision **AK = D**
 (#604 comment 7476664138, on advisor 604.3, comment 7474884844). Base main
 `cb3496fe22662caacbf531783308e6dda8f3840c`; `C:<line>` cites
-[host-auth-continuations-v1.md](host-auth-continuations-v1.md) (blob `03803460`),
+[host-auth-continuations-v1.md](host-auth-continuations-v1.md) (lines as at blob `03803460`),
 `R:<line>` its [rebase](host-auth-continuations-v1-rebase.md). DOCUMENT ONLY: no header,
 test, runtime, route, deployment change or capability is supplied. SESSION-012 (#606)
 implements it after its own tests stage. Scope: the **bundled-proxy edge only** (pinned
@@ -27,8 +27,8 @@ edge admission, PR #1171, merge `eb2187bc`: `launch`, `ready`, `caddy.json`, tem
 sha256 `fe400a33…` pinned at `edge_admission.py:35`); #588 (umbrella of SESSION-010
 slices #891–#894: policy, ingress binding, composition). This file reassigns no obligation
 of those contracts or tasks and changes none of their edges. The one amendment it carries
-is §7, which the owner ordered (AK); it is stated here and host-auth-continuations-v1.md
-stays byte-identical.
+is Correction AK, which the owner ordered (AK): it is the final section of
+host-auth-continuations-v1.md (§7), whose existing lines keep their numbers.
 
 ## 2. The best-effort budget producer (AK = D)
 
@@ -243,36 +243,10 @@ That reachability is this table's dependency; it places no new obligation on tho
 ## 7. Correction entry for host-auth-continuations-v1 l.107–130 (owner AK = D)
 
 Applies to the **bundled-proxy edge**. For the alternative edge the old text stands until
-#1068 decides. Every other sentence of l.107–131 is unchanged, including "A configured
-timeout alone is NOT a trustworthy remaining budget" (C:111; §2 uses it only with the host
-anchor and the admitted identity) and "Early actual edge closure always cancels, retains
-committed truth and cannot trigger retry" (C:130–131).
-
-**AK-1. Old** (C:116–120): "That new slice owns the AUTH-route earlier edge anchor,
-conservative host-elapsed conversion, transit/body/admission delay and uncertainty for BOTH
-bundled and alternative edges, and the additive binding to the actual010 scope/policy. No
-client header, cross-process clock equality or guessed maximum delay supplies it."
-**New:** "For the bundled edge that new slice owns a best-effort AUTH-route budget anchored
-at the host's own first byte of the request, its host-elapsed conversion, the body, transit
-and admission delay measured on the host after that byte, its uncertainty, and the additive
-binding to the actual010 scope/policy. The delay before the host's first byte is not
-bounded (owner decision AK = D). No client header, cross-process clock equality or guessed
-maximum delay supplies it."
-
-**AK-2. Old** (C:126–130): "Given a proven remaining15000ms at reservation, the12000ms local
-lease leaves 3000ms, exceeding the2000ms required transport margin; the10000ms pipeline
-leaves 2000ms within that lease for lifecycle/handoff. Shorter proven budgets clip BOTH
-lease and pipeline; <=2000ms refuses. Recheck the conservative transport deadline at every
-delayed IO handoff."
-**New:** "Given a remaining 15000 ms of the best-effort budget at reservation, the 12000 ms
-local lease leaves 3000 ms, exceeding the 2000 ms required transport margin; the 10000 ms
-pipeline leaves 2000 ms within that lease for lifecycle/handoff. Shorter budgets clip BOTH
-lease and pipeline; <=2000 ms refuses. Recheck the best-effort transport deadline at every
-delayed IO handoff. The budget is not a proven remaining edge budget: an edge that ends
-earlier is an early actual edge closure."
-
-**Reading, no text change.** C:81 "Missing trustworthy transport budget refuses admission"
-means, for the bundled edge, a missing or unknown `D` from the registered producer of §2.
+#1068 decides. The entry (AK-1, AK-2 and the reading of C:81) is the final section
+"Correction AK (owner decision AK = D, 7 Dec 2026)" of
+[host-auth-continuations-v1.md](host-auth-continuations-v1.md), moved there unchanged
+(advisor 604.5); C:8 points to it.
 
 ## 8. Examples
 
