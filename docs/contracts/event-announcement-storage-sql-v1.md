@@ -91,9 +91,11 @@ CREATE TRIGGER subathon_announcement_state_no_replace BEFORE INSERT ON subathon_
 ```
 
 - **Immutability.** L1, L2, L3 and L5 accept no UPDATE or DELETE, and L4 accepts no DELETE. REPLACE conflict
-  resolution deletes without a DELETE trigger, so each `_no_replace` trigger refuses any insert whose key already
-  exists: no `INSERT OR REPLACE` or `REPLACE` rewrites or removes a row of L1–L5. W1–W3, `…_new_installation` and
-  §10 insert new keys only.
+  resolution deletes without a DELETE trigger, so each `_no_replace` trigger refuses an insert whose primary key
+  exists; L1's second key contains it, and L3–L5 have no other. L2's second key (installation, position) is outside
+  `effects_no_replace`: `effects_order` refuses an insert at any position up to L4. At L4 + 1, which §4 never leaves
+  filled, a REPLACE leaves the removed L2's L1 without its L2, so COMMIT fails on the deferred key L1→L2 unless the
+  work advances L4 and inserts that L2 again. W1–W3, `…_new_installation` and §10 insert new keys only.
 - **Order.** An L2 insert takes position L4 + 1. An L4 update keeps its installation, advances by exactly one and
   carries the Hold of the L2 at its new position.
 - **Initialization.** L5 and the empty L4 row commit with the installation row. That table is a singleton that is
@@ -127,7 +129,7 @@ CREATE TRIGGER subathon_announcement_state_no_replace BEFORE INSERT ON subathon_
 - **Writer limits** (`server/include/subathon/server/sqlite_writer.hpp:48–55`; writer-transactions-v1 l.218–225).
   With an installation of at most 4096 bytes (`server/include/subathon/server/sqlite_account_sessions.hpp:34`), Q1
   and W1–W4 bind at most 266,820 value bytes (a maximal cancel) in 5 statements. Q1 returns one row of at most 4,313
-  value bytes. Recovery's limits are in §6 (§12 evidence).
+  value bytes. Recovery's limits are in §7 P9 of the proofs file (§12 evidence).
 
 ## §4 The writer unit (S5)
 
@@ -238,8 +240,9 @@ and each work stays within every per-work limit at any history length or arrival
 
 - **Foreign keys.** L5 references `subathon_account_installation`. L1 and L4 reference L5, and L2 and L3 reference
   L1. Foreign keys are on (sqlite-writer-v1 l.17–18).
-- **Immutability.** L1–L3 and L5 are immutable after commit, and L4 is never deleted: the UPDATE, DELETE and
-  `_no_replace` triggers of §2. No statement in §4–§6 updates or deletes them.
+- **Immutability.** L1–L3 and L5 are immutable after commit, and L4 is never deleted: the UPDATE and DELETE
+  triggers of §2, and against REPLACE its `_no_replace` triggers and, for L2's position key, `effects_order` and the
+  deferred key L1→L2 (§2). No statement in §4–§6 updates or deletes them.
 - **Fail closed.** Constraints act only on writes, so the reads check again against a file changed outside the
   writer. Every returned cell is typeof- and length-checked before use, as in the sibling's guarded projection
   (`server/src/sqlite_milestone_interruption_detail.hpp:30–46`). `CASE … ELSE 1` and `IS` make a NULL comparison
@@ -247,7 +250,8 @@ and each work stays within every per-work limit at any history length or arrival
 
 ## §9 Retention (S10 item 7; carry item 6)
 
-**None in v1.** No statement deletes, and the triggers forbid deletion. Carry item 6 would allow pruning only of whole
+**None in v1.** No statement deletes. The DELETE triggers forbid deletion, and a REPLACE is refused or fails COMMIT
+as §2 states (`_no_replace`, `effects_order`, the deferred key L1→L2). Carry item 6 would allow pruning only of whole
 units, and only after the arrivals port can no longer supply the removed head. That port's supplier (#1194) has no
 contract, so the condition cannot be proved. A later retention contract must keep P3–P6 and the Hold in force at the
 prune boundary. Without pruning, the Hold in force before position q is q − 1's `hold_after`, or no Hold at L5, so

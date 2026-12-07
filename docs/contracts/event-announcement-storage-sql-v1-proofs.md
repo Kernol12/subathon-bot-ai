@@ -16,22 +16,26 @@ L1–L5, Q1, W1–W4 and R1–R3 are the main file's.
 | P6 L4 agrees with the last L2 (l.226–228) | `state_advance`, `state_no_replace`; L4 key to L2 | R1: last, and the P = 0 rule |
 | P7 per ID, no L2 or L3 without its L1 (S10 item 5) | Agreement keys L2→L1 and L3→L1 | Q1: n1 = 0 with n2 + n3 > 0 is Unavailable (E20d) |
 | P8 L5 is a fresh start, not missing records (l.239–245) | `new_installation`; migration rows; L5 no-delete and no-replace; L1 and L4 keys to L5 | R1: c_init = c_state = 1 |
-| P9 the chunked R2 equals the single exact committed read (l.214; S10 item 5) | L2 UPDATE, DELETE and REPLACE triggers; `UNIQUE(installation,position)`; producer fence (l.88–90) | R2 binds R1's P; R3 equals R1's p, `hold`, n and v |
+| P9 the chunked R2 equals the single exact committed read (l.214; S10 item 5) | L2 UPDATE, DELETE and REPLACE triggers; `effects_order` (an insert, REPLACE included, takes only L4 + 1 > P); producer fence (l.88–90) | R2 binds R1's P; R3 equals R1's p, `hold`, n and v |
 
 The examples map as follows: E20 → mis, E20b → orphan1, E20c → last, E20d → P7, E20e and E20f → mis, E20g → n ≠ P.
 R832C7-1's cases are not detected (§11).
 
 **P9 in detail** (advisor 832.47 Q1, items 1–4):
 1. Every chunk binds R1's P, and R2 reads only L2 rows at positions ≤ P (`e.position<=?`).
-2. Those rows do not change after R1 commits. L2 refuses UPDATE, DELETE and REPLACE (`effects_no_update`,
-   `effects_no_delete`, `effects_no_replace`), and its positions are unique. While recovery is unauthenticated, the
-   installation's producer is fenced (C1 l.88–90, l.216–219), so no announcement unit commits.
+2. Those rows do not change after R1 commits. L2 refuses UPDATE, DELETE and a REPLACE by operation
+   (`effects_no_update`, `effects_no_delete`, `effects_no_replace`). A REPLACE by position is an insert at that
+   position, and `effects_order` admits an insert, REPLACE included, only at L4 + 1, which stays above P because L4
+   only advances (item 3). While recovery is unauthenticated, the installation's producer is fenced (C1 l.88–90,
+   l.216–219), so no announcement unit commits.
 3. R3, in the last chunk's work, re-reads p, `hold` and the L2 count. p only advances, by one (`state_advance`,
-   `state_no_replace`), and no L2 is ever removed. So equal p and an equal count mean that no unit was added after
-   R1, and an equal `hold` re-checks L4. An equal v means that no other connection committed to the file in between:
-   SQLite's `data_version` changes on another connection's commit, not on the writer's own. So every chunk read R1's
-   committed image, and the union of the chunks' ordinals is what one R2 over all arrivals returns in R1's work. A
-   difference, or a chunk work that does not commit, leaves recovery unauthenticated (§6).
+   `state_no_replace`), so with an equal p L4 stayed at P and every insert after R1 took P + 1 (`effects_order`).
+   The rows up to P stayed fixed (item 2), so an equal count means that no L2 was added. So equal p and an equal
+   count mean that no unit was added after R1, and an equal `hold` re-checks L4. An equal v means that no other
+   connection committed to the file in between: SQLite's `data_version` changes on another connection's commit, not
+   on the writer's own. So every chunk read R1's committed image, and the union of the chunks' ordinals is what one
+   R2 over all arrivals returns in R1's work. A difference, or a chunk work that does not commit, leaves recovery
+   unauthenticated (§6).
 4. Each work stays within every per-work limit (writer-transactions-v1 l.218–225). Measured at the worst case, with a
    4096-byte installation and a 4096-byte Hold (§12 evidence):
 
