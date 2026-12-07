@@ -289,4 +289,234 @@ TEST_F(ServiceTest, ProbeP3_AsP2WithASamplelessCaptureAfterRestart) {
     EXPECT_EQ(playing(3ms), "H1");
 }
 
+TEST_F(ServiceTest, C0_127_FirstCommandResumeOverALiveHeadReusesNoStoredSample) {
+    recover({}, K1);
+    admit(H2);
+    k.facts = {{H2, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    resume("O1", {.stage = "fixture result O1"}, {K1, H2});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_246_FirstCommandResumeOverALiveHeadWithoutFactsStartsNothing) {
+    recover({}, K1);
+    admit(H2);
+    k.facts = {{H2, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    k.facts.clear();
+    resume("O1", {.stage = "fixture result O1"}, {K1, H2});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_ZeroSampleThenSamplelessCaptureReusesNoStoredSample) {
+    recover({kept(H1)}, K1);
+    k.facts = {{H1, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    capture(k.facts);
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_246_SamplelessCaptureFactsAreNotReusedWithAStoredZeroSample) {
+    recover({kept(H1)}, K1);
+    capture({}, 0ms);
+    capture({{H1, ActionAuthority::current}});
+    k.facts.clear();
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_LiveHoldZeroSampleResumeReusesNoStoredSample) {
+    recover({kept(H1)});
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn}, {H2, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    cancel("O1", {.stage = "fixture result O1"});
+    expect_reply(Out::applied, "fixture result O1");
+    ASSERT_EQ(store.staged.size(), 1u);
+    ASSERT_TRUE(store.staged[0].hold_after);
+    capture(k.facts, 0ms);
+    resume("O2", {.stage = "fixture result O2"}, {*store.staged[0].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O2");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_LiveHoldSamplelessCaptureInOneLifetimeReusesNoStoredSample) {
+    recover({kept(H1)});
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn}, {H2, ActionAuthority::current}};
+    capture(k.facts, 5ms);
+    cancel("O1", {.stage = "fixture result O1"});
+    expect_reply(Out::applied, "fixture result O1");
+    ASSERT_EQ(store.staged.size(), 1u);
+    ASSERT_TRUE(store.staged[0].hold_after);
+    capture(k.facts);
+    resume("O2", {.stage = "fixture result O2"}, {*store.staged[0].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O2");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_246_LiveHoldZeroSampleThenSamplelessCaptureStartsNothing) {
+    recover({kept(H1)});
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn}, {H2, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    cancel("O1", {.stage = "fixture result O1"});
+    expect_reply(Out::applied, "fixture result O1");
+    ASSERT_EQ(store.staged.size(), 1u);
+    ASSERT_TRUE(store.staged[0].hold_after);
+    capture(k.facts, 0ms);
+    capture(k.facts);
+    k.facts.clear();
+    resume("O2", {.stage = "fixture result O2"}, {*store.staged[0].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O2");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_LiveHoldAfterAContinuedRecoveredHoldReusesNoStoredSample) {
+    const auto H3 = action("h3");
+    recover({kept(H1), kept(H2)}, K1);
+    admit(H3);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn},
+               {H2, ActionAuthority::grant_withdrawn},
+               {H3, ActionAuthority::current}};
+    capture(k.facts, 5ms);
+    cancel("O1", {.stage = "fixture result O1"}, {H1, Choice::continue_queue});
+    expect_reply(Out::applied, "fixture result O1");
+    capture(k.facts, 5ms);
+    cancel("O2", {.stage = "fixture result O2"}, {H2});
+    expect_reply(Out::applied, "fixture result O2");
+    ASSERT_EQ(store.staged.size(), 2u);
+    ASSERT_TRUE(store.staged[1].hold_after);
+    capture(k.facts, 5ms);
+    resume("O3", {.stage = "fixture result O3"}, {*store.staged[1].hold_after, H3});
+    expect_reply(Out::applied, "fixture result O3");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_LiveHoldAfterAContinuedRecoveredHoldAcrossARestartReusesNoSample) {
+    const auto H3 = action("h3");
+    recover({kept(H1), kept(H3)}, K1);
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn},
+               {H3, ActionAuthority::grant_withdrawn},
+               {H2, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    cancel("O1", {.stage = "fixture result O1"}, {H1, Choice::continue_queue});
+    expect_reply(Out::applied, "fixture result O1");
+    capture(k.facts, 0ms);
+    cancel("O2", {.stage = "fixture result O2"}, {H3});
+    expect_reply(Out::applied, "fixture result O2");
+    ASSERT_EQ(store.staged.size(), 2u);
+    ASSERT_TRUE(store.staged[1].hold_after);
+    capture(k.facts, 0ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H2)});
+    life = "fixture lifetime two";
+    capture(k.facts);
+    resume("O3", {.stage = "fixture result O3"}, {*store.staged[1].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O3");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_AsTheLastRowWithoutACaptureAfterTheRestart) {
+    const auto H3 = action("h3");
+    recover({kept(H1), kept(H3)}, K1);
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn},
+               {H3, ActionAuthority::grant_withdrawn},
+               {H2, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    cancel("O1", {.stage = "fixture result O1"}, {H1, Choice::continue_queue});
+    expect_reply(Out::applied, "fixture result O1");
+    capture(k.facts, 0ms);
+    cancel("O2", {.stage = "fixture result O2"}, {H3});
+    expect_reply(Out::applied, "fixture result O2");
+    ASSERT_EQ(store.staged.size(), 2u);
+    ASSERT_TRUE(store.staged[1].hold_after);
+    capture(k.facts, 0ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H2)});
+    life = "fixture lifetime two";
+    resume("O3", {.stage = "fixture result O3"}, {*store.staged[1].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O3");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_246_LiveHoldAfterAContinuedRecoveredHoldAcrossARestartStartsNothing) {
+    const auto H3 = action("h3");
+    recover({kept(H1), kept(H3)}, K1);
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn},
+               {H3, ActionAuthority::grant_withdrawn},
+               {H2, ActionAuthority::current}};
+    capture(k.facts, 0ms);
+    cancel("O1", {.stage = "fixture result O1"}, {H1, Choice::continue_queue});
+    expect_reply(Out::applied, "fixture result O1");
+    capture(k.facts, 0ms);
+    cancel("O2", {.stage = "fixture result O2"}, {H3});
+    expect_reply(Out::applied, "fixture result O2");
+    ASSERT_EQ(store.staged.size(), 2u);
+    ASSERT_TRUE(store.staged[1].hold_after);
+    capture(k.facts, 0ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H2)});
+    life = "fixture lifetime two";
+    capture(k.facts);
+    k.facts.clear();
+    resume("O3", {.stage = "fixture result O3"}, {*store.staged[1].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O3");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_LiveHoldSamplelessCaptureAfterARestartReusesNoFormerSample) {
+    recover({kept(H1)});
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn}, {H2, ActionAuthority::current}};
+    capture(k.facts, 5ms);
+    cancel("O1", {.stage = "fixture result O1"});
+    expect_reply(Out::applied, "fixture result O1");
+    ASSERT_EQ(store.staged.size(), 1u);
+    ASSERT_TRUE(store.staged[0].hold_after);
+    capture(k.facts, 5ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H2)});
+    life = "fixture lifetime two";
+    capture(k.facts);
+    resume("O2", {.stage = "fixture result O2"}, {*store.staged[0].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O2");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
+TEST_F(ServiceTest, C0_127_LiveHoldFormerSampleDoesNotBlockALowerNewLifetimeSample) {
+    recover({kept(H1)});
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::grant_withdrawn}, {H2, ActionAuthority::current}};
+    cancel("O1", {.stage = "fixture result O1"});
+    expect_reply(Out::applied, "fixture result O1");
+    ASSERT_EQ(store.staged.size(), 1u);
+    ASSERT_TRUE(store.staged[0].hold_after);
+    capture({}, 5ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H2)});
+    life = "fixture lifetime two";
+    k.facts.clear();
+    resume("O2", {.stage = "fixture result O2"}, {*store.staged[0].hold_after, H2});
+    expect_reply(Out::applied, "fixture result O2");
+    capture({{H2, ActionAuthority::current}}, 3ms);
+    EXPECT_EQ(playing(3ms), "H2");
+}
+
+TEST_F(ServiceTest, C0_127_ReadyFormerSampleDoesNotBlockALowerNewLifetimeSample) {
+    recover({kept(H1)}, K1);
+    capture({{H1, ActionAuthority::current}}, 5ms);
+    svc.restart("fixture lifetime two", std::vector{kept(H1)});
+    life = "fixture lifetime two";
+    capture({});
+    k.facts.clear();
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    capture({{H1, ActionAuthority::current}}, 3ms);
+    EXPECT_EQ(playing(3ms), "H1");
+}
+
 } // namespace
