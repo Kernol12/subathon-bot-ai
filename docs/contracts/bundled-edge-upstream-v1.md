@@ -183,7 +183,7 @@ dispatches seen by the upstream, and same or new upstream connection. Equality w
 | E03 | Pooled, idle 14, GET, head at `W + 2` | 200; 1 dispatch; same connection | 200 after a replay: 2 dispatches of the same request, the second on a new connection | GT:808–844; GR:1534–1548; RP:662–663 (a bodyless request is sent with `Body = nil`) |
 | E04 | Pooled, idle 14, POST, head at `W + 0.2` | 200; 1 dispatch | same (control) | §2 |
 | E05 | Pooled, idle 15, POST, head at `W + 14` | 200; 1 dispatch; same connection | not an oracle (closure races reuse) | HT:209; GT:1180–1197 |
-| E06 | Pooled, idle 29, POST, head at `W + 14` | 200; 1 dispatch; same connection | 200; 1 dispatch; new connection (idle read timed out at 15 s) | GT:2278–2279 |
+| E06 | Pooled, idle 29, POST, head at `W + 14` (B: the pooled connection's 15 s idle read has timed out, so B dials a new connection) | 200; 1 dispatch; same connection | 200; 1 dispatch; new connection (idle read timed out at 15 s) | GT:2278–2279 |
 | E07 | Fresh connection, POST, head at `W + 14` | 200; 1 dispatch | same | row 6 |
 | E08 | Fresh connection, POST, head at `W + 16` | 504, not before `W + 14`; 1 dispatch; upstream connection closed by the edge | 504; 1 dispatch | GT:2863–2868; RP:1372–1375 |
 | E09 | Pooled, idle 14, POST; upstream reads the request and never answers | 504, not before `W + 14`; 1 dispatch; connection closed by the edge | 504 at about `W + 1` | rows 4, 7 |
@@ -241,11 +241,12 @@ Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 3 unknown (U15, U17, U1
   The application may then receive such a request twice. Whether Caddy's proxied request
   carries `GetBody` under `request_buffers` 0 is unknown (U15), so a request with a body is
   not claimed replay-free. No test derived from this contract asserts that replay is absent.
-  The dispatch counts and E11's "no replay" in §6 are not such assertions: each case has no
-  trigger above (a fresh connection, l.822–830; or a reused connection that the upstream keeps
-  open, on which no write fails and no first-byte read fails; E09's `response_header_timeout`
-  error is not retried, l.852) or sends a request that is not replayable under the §6 defaults
-  (the B cells of E02, E09 and E13).
+  The dispatch counts and E11's "no replay" in §6 are not such assertions. E03's B cell asserts
+  a replay; its second dispatch is on a fresh connection and is not re-sent (l.822–830). Every
+  other case has no trigger above (a fresh connection, l.822–830; or a reused connection that
+  the upstream keeps open, on which no write fails and no first-byte read fails; E09's POST is
+  not replayable and is not retried, l.837) or sends a request that is not replayable under the
+  §6 defaults (the B cells of E02, E09 and E13).
 - For M, without editing it: U11 traces M K10 (the server `read_timeout` no longer applies
   after the body); U9 traces Go's replay rule for M K9. A login POST with a body is replayed
   only with `GetBody` (U15, unknown) and a client-sent `Idempotency-Key` or
