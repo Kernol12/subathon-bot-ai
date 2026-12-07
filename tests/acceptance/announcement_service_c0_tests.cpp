@@ -180,7 +180,7 @@ TEST_F(ServiceTest, C0_244_WithdrawnGrantOrUnresolvedDispositionAppliesDefaultHo
 
 TEST_F(ServiceTest, C0_246_ResumeNonemptyHoldWithoutFactsStartsOnlyOnALaterQualifiedTurn) {
     recover({kept(H1)}, K1);
-    capture({{H1, ActionAuthority::current}}, 5ms);
+    capture({{H1, ActionAuthority::current}}, 0ms);
     k.facts.clear();
     resume("O1", {.stage = "fixture result O1"}, {K1, H1});
     expect_reply(Out::applied, "fixture result O1");
