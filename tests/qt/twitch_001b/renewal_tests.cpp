@@ -117,15 +117,17 @@ class TwitchAppRenewal : public QObject {
         h.clock.utc = t0 + 400000; // g 1's confirmed expiry
         QVERIFY(!h.auth->app_token_current(1));
     }
-    // A14 (App §3 steps 1-2, l.147-148): a failed renewal stages nothing; one client-credentials
-    // request, plus a validate only when step 1 admitted a token; g 1 stays leased with no
-    // ended; the next turn retries.
+    // A14 (App §3 steps 1-2, l.131-132, l.147-148): a failed renewal stages nothing; one
+    // client-credentials request, plus a validate only when step 1 admitted a token; g 1 stays
+    // leased with no ended; the next turn retries. Step 1 fails by a 401, by either
+    // TransportFailure value ("anything else fails the renewal") or by a 4097-byte token.
     void A14_failed_renewal_data() {
         QTest::addColumn<int>("variant");
         QTest::newRow("client_credentials_401") << 0;
         QTest::newRow("not_sent") << 1;
         QTest::newRow("token_4097_bytes") << 2;
         QTest::newRow("validate_cid_B") << 3;
+        QTest::newRow("outcome_unknown") << 4;
     }
     void A14_failed_renewal() {
         QFETCH(int, variant);
@@ -136,6 +138,8 @@ class TwitchAppRenewal : public QObject {
             h.http.reply(Endpoint::token, 401, "{}");
         else if (variant == 1)
             h.http.fail(Endpoint::token, TransportFailure::not_sent);
+        else if (variant == 4)
+            h.http.fail(Endpoint::token, TransportFailure::outcome_unknown);
         else
             h.renewal_ok(variant == 2 ? std::string(4097, 'a') : "app-2");
         if (variant == 3)
@@ -222,20 +226,31 @@ class TwitchAppRenewal : public QObject {
         QVERIFY(h.auth->app_token_current(std::uint64_t(next)));
         QCOMPARE(h.app.ended_calls, Gens{std::uint64_t(g)});
     }
-    // A12's load_failed cell (App l.144): the reload after `stale` fails: ended(3), uncertain,
-    // the waiter and a later call get grant_unavailable, slice-1 admission is unaffected
-    // (begin_authorization returns a URL); the next turn retries exactly one reload, of the
-    // application and app-token slots only (not slice-1's start load).
+    // A12's reload cells, one per LoadFailure value: the reload after `stale` fails: ended(3),
+    // uncertain, the waiter and a later call get grant_unavailable.
+    // - load_failed (App l.144): slice-1 admission is unaffected (begin_authorization returns a
+    //   URL); the next turn retries exactly one reload, of the application and app-token slots
+    //   only (not slice-1's start load).
+    // - writer_unavailable, writer_terminal (State l.79, l.132-134; App l.145): store-unavailable,
+    //   so later turns add zero loads, stages and provider requests, and leases still refuse.
+    void A12_reload_load_failed_data() {
+        QTest::addColumn<int>("failure");
+        QTest::newRow("load_failed") << int(LoadFailure::load_failed);
+        QTest::newRow("writer_unavailable") << int(LoadFailure::writer_unavailable);
+        QTest::newRow("writer_terminal") << int(LoadFailure::writer_terminal);
+    }
     void A12_reload_load_failed() {
+        QFETCH(int, failure);
+        const auto reload = LoadFailure(failure);
         bool replaced = false, failed = false;
         Waiter waiter;
         AppHarness h;
         healthy_at(h, 3);
         h.renewal_ok("app-c");
         replace_on_entry(h, replaced, app_bytes(2, d1_hex, "app-x"));
-        h.store.load_hook = [&replaced, &failed]() -> std::optional<LoadFailure> {
+        h.store.load_hook = [&replaced, &failed, reload]() -> std::optional<LoadFailure> {
             if (replaced && !std::exchange(failed, true))
-                return LoadFailure::load_failed;
+                return reload;
             return std::nullopt;
         };
         waiter.arm(h);
@@ -248,6 +263,16 @@ class TwitchAppRenewal : public QObject {
         QCOMPARE(h.auth->app_token_state(), AppTokenState::uncertain);
         QVERIFY(waiter.refused());
         QVERIFY(refused_with(h.auth->acquire_app_token(), Refusal::grant_unavailable));
+        if (reload != LoadFailure::load_failed) { // store-unavailable: no reload, retry or request
+            const auto loads = h.store.loads;
+            const auto stages = h.store.staged.size(), requests = h.http.seen.size();
+            settle(h);
+            QCOMPARE(h.store.loads, loads);
+            QCOMPARE(h.store.staged.size(), stages);
+            QCOMPARE(h.http.seen.size(), requests);
+            QVERIFY(refused_with(h.auth->acquire_app_token(), Refusal::grant_unavailable));
+            return;
+        }
         QVERIFY(!begin(h, GrantRole::broadcaster).empty());
         const auto loads = h.store.loads;
         h.auth->maintain();
