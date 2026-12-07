@@ -129,6 +129,16 @@ TEST_F(ServiceTest, C0_124_ResumeWithArrivalsBehindProgressesOnCurrentFacts) {
     EXPECT_EQ(playing(20ms), "H1");
 }
 
+TEST_F(ServiceTest, C0_124_ResumeTurnWithoutElapsedStartsNothingAfterAZeroSample) {
+    recover({kept(H1)}, K1);
+    capture(k.facts, 0ms);
+    admit(H2);
+    k.facts = {{H1, ActionAuthority::current}};
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
+}
+
 TEST_F(ServiceTest, C0_213_InPlaceRestartKeepsTheHoldAndHeadForCommands) {
     recover({kept(H1)}, K1);
     svc.restart("fixture lifetime two", std::vector{kept(H1)});
@@ -187,6 +197,15 @@ TEST_F(ServiceTest, C0_246_ResumeNonemptyHoldWithoutFactsStartsOnlyOnALaterQuali
     EXPECT_EQ(playing(10ms), "none");
     capture({{H1, ActionAuthority::current}}, 10ms);
     EXPECT_EQ(playing(10ms), "H1");
+}
+
+TEST_F(ServiceTest, C0_246_ResumeWithoutFactsReusesNoStoredNonzeroSample) {
+    recover({kept(H1)}, K1);
+    capture({{H1, ActionAuthority::current}}, 5ms);
+    k.facts.clear();
+    resume("O1", {.stage = "fixture result O1"}, {K1, H1});
+    expect_reply(Out::applied, "fixture result O1");
+    EXPECT_EQ(playing(10ms), "none");
 }
 
 } // namespace
