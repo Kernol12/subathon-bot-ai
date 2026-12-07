@@ -221,7 +221,8 @@ Totals: 3 contracted (K1, K13, K17), 6 observed (K2–K6, K14), 8 unknown (K7–
 ## 6. Lost-answer table (AK)
 
 Moved verbatim to the companion [auth-route-lost-answers-v1.md](auth-route-lost-answers-v1.md)
-(advisor 604.15). Every §6 reference in this file points to the table there.
+(advisor 604.15) and corrected there under advisor 604.17 and advisor 604.20. Every §6
+reference in this file points to the table there.
 
 ## 7. Correction entry for host-auth-continuations-v1 l.107–130 (owner AK = D)
 
@@ -237,9 +238,10 @@ Independent document oracles, not tests. **Defaults for every row:** millisecond
 host elapsed domain (×1000000 for stored ns); snapshot `g1` with `mode = proxied`, stock
 Caddy grammar and the registered post-#1206 edge pair, so `E = 15000`; route `sign_in`;
 producer registered; Q's first byte read at `A = 1000` by a positive read; SESSION-010
-release on IO at 1300; `try_begin_auth` on Qt at 1500 with every other gate passing; no
-earlier host network deadline, exposed or not, than `D` (so `request_ms` ≥ 15000; the
-shipped 5000 is TB22); no stop. Hence `D = 16000`, `T = 16000`, lease
+release on IO at 1300; `try_begin_auth` on Qt at 1500 with every other gate passing there and
+at every later check; no earlier host network deadline, exposed or not, than `D` (so
+`request_ms` ≥ 15000; the shipped 5000 is TB22); no stop, peer end or final completion of Q
+other than one the row states or its `R` or `H` forces (§4). Hence `D = 16000`, `T = 16000`, lease
 `min(13500, 14000) = 13500`, pipeline `min(11500, 13500) = 11500`, first-stage entry
 deadline `min(6500, 11500, 13500) = 6500`.
 
@@ -259,7 +261,7 @@ deadline `min(6500, 11500, 13500) = 6500`.
 | TB12 Pre-admission delay | `try_begin_auth` at 13999 | Remaining 2001: admitted; lease `min(25999, 14000)` = 14000; pipeline 14000; entry deadline 14000. |
 | TB13 Equality | (a) `try_begin_auth` at 14000. (b) Final completion at 9000; final handoff at 13499 and at 13500 | (a) Remaining 2000: refuses, nothing reserved. (b) Handoff deadline `min(13500, 14000, 14000, none)` = 13500: 13499 eligible; 13500 expired (equality expires, C:81). |
 | TB14 Shorter transport deadline | (a) The peer's request deadline `R` is 9000 (`request_ms` 8000). (b) `R` is 3500 (`request_ms` 2500) | (a) `T` 9000; lease `min(13500, 7000)` = 7000; pipeline 7000. (b) Remaining 2000: refuses. |
-| TB15 Early edge closure | Upgrade commits at 6000; simulated edge: it closes the upstream connection during the next helper call, and Q's IO owner observes that close at 7000 | Q cancelled at 7000; results suppressed; permit and buffers held until the call returns and drains; the committed upgrade stays; no retry or new issuance. |
+| TB15 Early edge closure | Upgrade commits at 6000; the next helper call starts at 6200 and returns at 9000; simulated edge: it closes the upstream connection, and Q's IO owner observes that close at 7000, while that call is running | Q cancelled at 7000; results suppressed; permit and buffers held until the call returns (9000) and drains; the committed upgrade stays; no retry or new issuance. |
 | TB16 Policy reload | Same running host and registered edge pair; an origin change publishes `g2` (AI l.309) at 5000 while Q's (`g1`) first stage, which entered the worker at 2000 (before its 6500 entry deadline, which then no longer applies, C:226–227), is running; Q's connection stays open; Q's next check is that stage's completion check at 7000 (current policy checked, C:223–225), inside pipeline 11500 and lease 13500 | Q ends unavailable at that check (`g1` not current, R:161–170), not `disconnected`; `D` and `T` are not re-derived or carried. A fresh request under `g2` that starts on a new positive read gets a new anchor and `D` from the same registered pair. |
 | TB17 Stop | Stop consumed at 6000 | Q cancelled; no new admission; `D` does not extend the 5000 ms stop drain; the producer is inert and destroyed after the barriers. |
 | TB18 Native work outlives deadlines | A helper call starts at 11000 and returns at 60000 | Pipeline 11500, lease 13500 and `D` 16000 all pass; result suppressed; permit and buffers held until 60000 and drain; no renewal; no delivery claim. |

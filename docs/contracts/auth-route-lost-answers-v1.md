@@ -1,7 +1,8 @@
 # Authentication-route lost answers, bundled-proxy edge — proposal v1
 
 Section 6 of [auth-route-transport-budget-v1.md](auth-route-transport-budget-v1.md) (#604), moved
-here verbatim (advisor 604.15; owner decision AK = D, #604 comment 7476664138); cites read as there.
+here verbatim (advisor 604.15) and corrected under advisor 604.17 (R604C-14, R604C-16, R604C-17)
+and advisor 604.20 (R604C-20); owner decision AK = D, #604 comment 7476664138; cites read as there.
 
 ## 6. Lost-answer table (AK)
 
@@ -30,10 +31,10 @@ request. `GE l.` cites [guarded-enrollment-recovery-v1.md](guarded-enrollment-re
 | Console setup-code or owner-reset-offer issuance (`issue_setup`, `issue_console_reset`; GE l.180, l.183) | Local console sink, no edge (GE l.104–105, l.349): the edge budget does not apply | Not an edge loss | A fresh console issuance replaces the code (l.351; GE l.69) | Yes; edge budget does not apply |
 | Twitch sign-in, linking or Twitch-only invitation registration (l.339; AUTH-01) | Outside this producer (no `AuthPurpose`); the invitation route is also outside API-014 (GE l.461) | Not established here | Recovery not established here; owned by the Twitch sign-in/linking and enrollment contracts (#977 CONTRACT-006e, with #251 ACCESS-004) | Not established here |
 
-Token-only rotation (session-lifecycle-v1 l.466–471, l.479), logout and own or administrative
-session revocation (l.347), and the ownership-transfer offer and acceptance (l.341, l.353; GE
-l.461–462) are outside this producer too: none has an `AuthPurpose` or joins through API-014,
-and no recovery is claimed for them here.
+Token-only rotation (session-lifecycle-v1 l.466–471, l.479), logout (session-lifecycle-v1 l.483)
+and own or administrative session revocation (l.347), and the ownership-transfer offer and
+acceptance (l.341, l.353; GE l.461–462) are outside this producer too: none has an `AuthPurpose`
+or joins through API-014, and no recovery is claimed for them here.
 
 A K9 replay that reaches the host is a new request with its own `A` (§2); what the client sees
 of it is not established, and no reply to it is claimed. Every route inside this producer's
