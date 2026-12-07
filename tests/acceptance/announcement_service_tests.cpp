@@ -23,7 +23,9 @@ enum Input : unsigned {
     eligible = 1U << 11U,
     other_next = 1U << 12U,
     other_hold = 1U << 13U,
-    continue_queue = 1U << 14U
+    continue_queue = 1U << 14U,
+    empty_echo = 1U << 15U,
+    empty_hold = 1U << 16U
 };
 void apply(unsigned input, Knobs &k) {
     const auto on = [input](Input flag) { return (input & flag) != 0U; };
@@ -37,10 +39,10 @@ void apply(unsigned input, Knobs &k) {
                                       : k.disclosure;
     k.choice = on(malformed) ? bad_choice : on(continue_queue) ? Choice::continue_queue : k.choice;
     k.discloses = !on(hidden);
-    k.echo = on(former) ? "fixture former owner" : k.echo;
+    k.echo = on(former) ? "fixture former owner" : on(empty_echo) ? "" : k.echo;
     k.head = on(other_head) ? H2 : k.head;
     k.next = on(other_next) ? H2 : k.next;
-    k.hold = on(other_hold) ? "fixture hold K2" : k.hold;
+    k.hold = on(other_hold) ? "fixture hold K2" : on(empty_hold) ? "" : k.hold;
     if (on(no_facts)) {
         k.facts.clear();
     }
@@ -72,6 +74,9 @@ const SweepRow sweep_rows[] = {
     {"MalformedChoice", malformed, unused, Out::invalid_input, 0},
     {"MalformedUnknownCommand", malformed | command_unknown, unused, Out::unavailable, 0},
     {"MalformedDeniedRead", malformed | read_denied, unused, Out::denied, 0},
+    {"EmptyEcho", empty_echo, unused, Out::invalid_input, 0},
+    {"ResumeEmptyEcho", resume | empty_echo, unused, Out::invalid_input, 0},
+    {"ResumeEmptyHold", resume | empty_hold, unused, Out::invalid_input, 0},
     {"JournalUnreadable", as_is, JournalUnreadable{}, Out::unavailable, 1},
     {"JournalReadThrows", as_is, std::nullopt, Out::unavailable, 1, UnitOutcome::known_rollback},
     {"UsedBoundsUnproved", as_is, used(JournalMatch::bounds_unproved), Out::unavailable, 1},
@@ -183,6 +188,9 @@ TEST_F(ServiceTest, E05b_CommittedWithErrorAppliesWithoutPayloadAndRetryReplays)
 
 TEST_F(ServiceTest, E06_UnknownOutcomeFencesQueuedUnitsLaterCommandsReadsAndProgression) {
     recover({kept(H1)});
+    capture(k.facts);
+    EXPECT_EQ(seen(), std::string{owner_ref} + ": stuck H1");
+    const auto untouched = state();
     cancel("O2", {.stage = "fixture result O2", .end = UnitOutcome::outcome_unknown}, {H1}, false);
     resume("O3", {.end = UnitOutcome::known_rollback, .body = false}, {K1, std::nullopt}, false);
     EXPECT_EQ(store.submitted, 2);
@@ -193,12 +201,15 @@ TEST_F(ServiceTest, E06_UnknownOutcomeFencesQueuedUnitsLaterCommandsReadsAndProg
         EXPECT_FALSE(result.retained_result);
     }
     replies.clear();
+    EXPECT_EQ(state(), untouched);
     EXPECT_EQ(store.staged.size(), 1u);
     cancel("O2", {.admission = WorkAdmission::rejected});
     expect_reply(Out::unavailable);
     EXPECT_EQ(store.lookups.size(), 1u);
     EXPECT_EQ(turns, 1);
     expect_fenced();
+    svc.resolve(H1, RecoveryDisposition::shown);
+    EXPECT_EQ(state(), untouched);
 }
 
 TEST_F(ServiceTest, E07_RecoveredStateAdoptedAndExactRetryReplays) {
@@ -241,8 +252,12 @@ TEST_F(ServiceTest, E09_StagingFailureWithKnownRollbackKeepsTheIdUnused) {
 
 TEST_F(ServiceTest, E09_StagingFailureWithUnknownOutcomeTakesTheFence) {
     recover({kept(H1)});
+    capture(k.facts);
+    EXPECT_EQ(seen(), std::string{owner_ref} + ": stuck H1");
+    const auto untouched = state();
     cancel("O2", {.end = UnitOutcome::outcome_unknown});
     expect_reply(Out::unavailable);
+    EXPECT_EQ(state(), untouched);
     EXPECT_EQ(store.staged.size(), 1u);
     cancel("O3", {.admission = WorkAdmission::rejected});
     expect_reply(Out::unavailable);
@@ -271,7 +286,10 @@ TEST_P(RecoveryFailureTest,
     if (failure != RecoveryFailure::no_arrivals) {
         EXPECT_EQ(store.recovery_reads, (Reads{{H1, H2}}));
     }
+    management.advance_and_capture({{first_life, std::nullopt}, {}});
+    ASSERT_EQ(describe(management.read(Grant::current).view), "no stuck");
     EXPECT_EQ(seen(Grant::withdrawn), ": undisclosed");
+    EXPECT_EQ(seen(Grant::unavailable), ": undisclosed");
     EXPECT_EQ(seen(), ": unavailable");
     cancel("O1", {});
     expect_reply(Out::unavailable);
@@ -285,8 +303,14 @@ TEST_P(RecoveryFailureTest,
     expect_reply(Out::invalid_input);
     EXPECT_EQ(turns, 4);
     EXPECT_TRUE(store.lookups.empty());
+    admit(H2);
+    EXPECT_EQ(state(), "no stuck");
+    svc.restart("fixture lifetime two", std::vector{kept(H2, RecoveryDisposition::uncertain)});
+    EXPECT_EQ(state(), "no stuck");
     const auto one = arrival(H1);
     producer.admit(std::span{&one, 1});
+    svc.resolve(H1, RecoveryDisposition::shown);
+    EXPECT_EQ(state(), "stuck H1");
     for (const char *each : {first_life, next_life}) {
         life = each;
         capture({{H1, ActionAuthority::current}}, 10ms);
@@ -339,10 +363,38 @@ TEST_F(ServiceTest, E18_CompletionMismatchEntersTheUnrecoveredState) {
     };
     cancel("O2", unit);
     expect_reply(Out::unavailable);
+    management.advance_and_capture({{life, std::nullopt}, {}});
+    ASSERT_NE(describe(management.read(Grant::current).view), "unavailable");
     EXPECT_EQ(seen(Grant::withdrawn), ": undisclosed");
+    EXPECT_EQ(seen(Grant::unavailable), ": undisclosed");
     EXPECT_EQ(seen(), ": unavailable");
     k.facts = {{H2, ActionAuthority::current}};
     capture(k.facts, 10ms);
+    EXPECT_EQ(playing(10ms), "none");
+    cancel("O2", {});
+    expect_reply(Out::unavailable);
+    EXPECT_EQ(turns, 2);
+    EXPECT_EQ(store.lookups.size(), 1u);
+    svc.resolve(H2, RecoveryDisposition::shown);
+    EXPECT_EQ(state(), "stuck H2");
+}
+
+TEST_F(ServiceTest, E18_CompletionHoldMismatchEntersTheUnrecoveredState) {
+    recover({kept(H1)}, K1);
+    cancel("O2", {.stage = "fixture result O2", .before_completion = [&] {
+                      producer.resume({K1, H1}, {Grant::current,
+                                                 ApplicationCompletion::committed,
+                                                 {{life, {}}, k.facts}});
+                  }});
+    ASSERT_EQ(store.staged.size(), 1u);
+    EXPECT_EQ(store.staged[0].hold_after, std::optional<std::string>{K1});
+    expect_reply(Out::unavailable);
+    management.advance_and_capture({{life, std::nullopt}, {}});
+    ASSERT_NE(describe(management.read(Grant::current).view), "unavailable");
+    EXPECT_EQ(seen(Grant::withdrawn), ": undisclosed");
+    EXPECT_EQ(seen(Grant::unavailable), ": undisclosed");
+    EXPECT_EQ(seen(), ": unavailable");
+    capture({{H1, ActionAuthority::current}}, 10ms);
     EXPECT_EQ(playing(10ms), "none");
     cancel("O2", {});
     expect_reply(Out::unavailable);
@@ -371,6 +423,10 @@ TEST_F(ServiceTest, E20g_UnauthenticatedRecoveryRestoresNoHead) {
     svc.recover(life);
     store.drain();
     EXPECT_EQ(store.recovery_reads, (Reads{{H1, H2}}));
+    management.advance_and_capture({{first_life, std::nullopt}, {}});
+    ASSERT_EQ(describe(management.read(Grant::current).view), "no stuck");
+    EXPECT_EQ(seen(Grant::withdrawn), ": undisclosed");
+    EXPECT_EQ(seen(Grant::unavailable), ": undisclosed");
     EXPECT_EQ(seen(), ": unavailable");
     EXPECT_EQ(state(), "no stuck");
 }

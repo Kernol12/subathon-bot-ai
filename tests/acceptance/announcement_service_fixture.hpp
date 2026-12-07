@@ -281,10 +281,11 @@ class ServiceTest : public testing::Test {
     static std::string held(const std::string &hold, std::string_view rest = "empty") {
         return std::string{owner_ref} + ": held " + hold + " " + std::string{rest};
     }
-    // S6 fence (E06 fix text, V832C3B-5): denial is Undisclosed before the fence; an authorized
-    // read is Unavailable; a qualified advance with a head that could otherwise start starts none.
+    // S6 fence (E06 fix text, V832C3B-5): denied or unestablished disclosure is Undisclosed before
+    // the fence; an authorized read is Unavailable; a qualified advance starts no startable head.
     void expect_fenced() {
         EXPECT_EQ(seen(Grant::withdrawn), ": undisclosed");
+        EXPECT_EQ(seen(Grant::unavailable), ": undisclosed");
         EXPECT_EQ(seen(), ": unavailable");
         capture({{H1, ActionAuthority::current}, {H2, ActionAuthority::current}}, 10ms);
         EXPECT_EQ(playing(10ms), "none");
