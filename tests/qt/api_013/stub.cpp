@@ -37,7 +37,8 @@ testing::AuthInspection testing::AuthAccess::inspect(const AuthHost &h) {
                        s.permit_releases, s.stage_copy_bytes, s.permit};
     // 600.53 Q1: the per-worker floors are each admitted request's ElapsedControl::workers.
     // Lock order host mutex (held above) -> floor mutex; the product takes the floor mutex only
-    // after leaving the host mutex (api_host_auth.cpp elapsed() and read()), never the reverse.
+    // after leaving the host mutex (api_host_auth.cpp read(), worker_floor(), retire_floors() and
+    // ~ThreadFloors), never the reverse.
     for (const auto &q : s.live)
         if (q->elapsed) {
             std::lock_guard floors(q->elapsed->mutex);

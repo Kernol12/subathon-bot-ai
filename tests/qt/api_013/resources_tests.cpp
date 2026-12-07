@@ -78,6 +78,21 @@ void obtain(auth::AuthJob &j, std::optional<auth::AuthElapsed> &out) {
 bool q_live(const auth::AuthRequestHandle &q) {
     return q.status().state == auth::RequestState::live && !q.status().cause;
 }
+// C32: one thread_local per thread that runs `at_exit` from its destructor at thread exit.
+// Thread-storage objects are destroyed in reverse order of construction ([basic.start.term]),
+// so when a thread builds it before its first AuthElapsed::read(), it is destroyed after any
+// per-thread storage that read creates.
+struct ExitRead {
+    std::function<void()> at_exit;
+    ~ExitRead() {
+        if (at_exit)
+            at_exit();
+    }
+};
+ExitRead &exit_read() {
+    thread_local ExitRead late;
+    return late;
+}
 // A pending revocation shows in status() only after the next owner turn. try_stage runs Q's
 // owner-side gates at once, the revocation first (C:223-225), so an accepted stage that
 // completes shows nothing was revoked without waiting for a turn.
@@ -1572,6 +1587,61 @@ class Api013ResourcesTests final : public QObject {
                    "The regression ends Q");
             require(q.status().cause == AuthFailure::elapsed_unavailable,
                     "Q ends with elapsed_unavailable");
+        });
+    }
+    // T600A-1 (advisor 600.59 Q2; an2-tests lifetime.md L1): worker W builds its ExitRead, then
+    // obtains f from live borrow A and reads it once (its floor storage now exists). At W's
+    // exit that storage is destroyed first, then ExitRead reads f, with A and Q's job still
+    // live: refused with exactly elapsed_unavailable, 0 samples, no value (C:422-423; 600.24 a
+    // worker reads only while it lives; 600.57 Q1 token). Revocation is not pinned (C:438, as
+    // 600.55): Q's state is only logged, after a bounded drain.
+    void C32_thread_exit_read() {
+        scenario([] {
+            using Read = auth::AuthResult<std::uint64_t>;
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a;
+            a.emplace(ok(q.job(), "Borrow A"));
+            r.elapsed->now = 1000 * ms + 100;
+            std::optional<auth::AuthElapsed> f;
+            Read first{AuthFailure::unavailable};
+            struct {
+                bool ran = false;
+                std::optional<Read> got;
+                std::uint64_t samples = 0;
+            } seen;
+            {
+                Lane w;
+                w.run([&] {
+                    exit_read().at_exit = [&] { // built before W's first read
+                        const auto before = r.elapsed->reads.load();
+                        seen.got = f->read();
+                        seen.samples = r.elapsed->reads.load() - before;
+                        seen.ran = true;
+                    };
+                    obtain(*a, f);
+                    if (f)
+                        first = f->read();
+                });
+                require(ok(first, "W reads f while it lives") == 1000 * ms + 100, "W's value");
+            } // W exits and is joined: its floor storage goes, then ExitRead reads f
+            if (seen.got) { // logged first: a later teardown crash would hide the assertion
+                const auto *v = std::get_if<std::uint64_t>(&*seen.got);
+                const auto *x = std::get_if<AuthFailure>(&*seen.got);
+                qInfo("C32 exit read: value=%lld token=%d samples=%llu", v ? (long long)*v : -1LL,
+                      x ? int(*x) : -1, (unsigned long long)seen.samples);
+            }
+            require(seen.ran && seen.got.has_value(), "W read f from its exit");
+            refused(*seen.got, AuthFailure::elapsed_unavailable,
+                    "A read after W's floor storage is gone is refused");
+            require(seen.samples == 0, "Refused before the source was sampled");
+            QTest::qWait(200); // bounded drain: a pending revocation would show here
+            const auto s = q.status();
+            qInfo("C32 observed: Q state=%d cause=%d", int(s.state), s.cause ? int(*s.cause) : -1);
+            f.reset();
+            a.reset();
         });
     }
     // Borrow count (T600I-19, advisor 600.23): job() lends several borrows at once, so a worker
