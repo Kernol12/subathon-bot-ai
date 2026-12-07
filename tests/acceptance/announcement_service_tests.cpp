@@ -364,7 +364,7 @@ TEST_F(ServiceTest, E18_CompletionMismatchEntersTheUnrecoveredState) {
     cancel("O2", unit);
     expect_reply(Out::unavailable);
     management.advance_and_capture({{life, std::nullopt}, {}});
-    ASSERT_NE(describe(management.read(Grant::current).view), "unavailable");
+    EXPECT_NE(describe(management.read(Grant::current).view), "unavailable");
     EXPECT_EQ(seen(Grant::withdrawn), ": undisclosed");
     EXPECT_EQ(seen(Grant::unavailable), ": undisclosed");
     EXPECT_EQ(seen(), ": unavailable");
@@ -390,7 +390,7 @@ TEST_F(ServiceTest, E18_CompletionHoldMismatchEntersTheUnrecoveredState) {
     EXPECT_EQ(store.staged[0].hold_after, std::optional<std::string>{K1});
     expect_reply(Out::unavailable);
     management.advance_and_capture({{life, std::nullopt}, {}});
-    ASSERT_NE(describe(management.read(Grant::current).view), "unavailable");
+    EXPECT_NE(describe(management.read(Grant::current).view), "unavailable");
     EXPECT_EQ(seen(Grant::withdrawn), ": undisclosed");
     EXPECT_EQ(seen(Grant::unavailable), ": undisclosed");
     EXPECT_EQ(seen(), ": unavailable");
