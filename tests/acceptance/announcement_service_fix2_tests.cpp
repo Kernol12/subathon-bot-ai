@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <new>
+#include <ostream>
 
 namespace {
 // V832I-3 fault: while armed, every allocation function of this executable fails (the throwing
@@ -71,24 +72,57 @@ void operator delete[](void *block, std::align_val_t, const std::nothrow_t &) no
     std::free(block);
 }
 
+namespace subathon::server {
+namespace {
+void print_key(const core::RuleActionKey &key, std::ostream &out) {
+    out << key.rule_ref << '/' << key.rule_version << '/' << key.action_ref << '/'
+        << key.action_version << '/' << key.position;
+}
+} // namespace
+
+// T832IF2R-3: GoogleTest prints an exact action by its fields instead of raw bytes.
+void PrintTo(const EventAnnouncementAction &head, std::ostream *out) {
+    *out << '{' << head.event.event_ref << ' ' << head.event.parent_ref.value_or("-") << ' '
+         << head.event.root_ref << ' ';
+    if (head.event.cause) {
+        print_key(*head.event.cause, *out);
+    } else {
+        *out << '-';
+    }
+    *out << " | ";
+    print_key(head.action, *out);
+    *out << " | " << head.presentation_version_ref << '}';
+}
+} // namespace subathon::server
+
 namespace {
 using namespace announcement_service_t1;
 
-// ---- V832I-1 (C1 S7 l.212–213, C1x E13b): recovery drops every arrival a committed L2
-// removed, "so a cancelled head is never restored". Recover [H1, H2] with removed {0} and K1.
-// H3, an arrival the producer has not seen, follows H1 in later arrivals (T832IF2-1), so a
-// filter that skips more than H1, or forgets H1 after one use, fails the row.
+// ---- V832I-1 (C1 S7 l.212–213, C1x E13b): "Recovery drops every arrival a committed L2
+// removed, so a cancelled head is never restored", on every later intake path. The rows offer
+// the removed heads again in later lists, leading, in the middle and trailing, over several
+// passes, beside arrivals that must stay: H3 (never seen), H4 (a sibling action of H1's event) and
+// H0 (shown before H1 became the head). Sweep: build/evidence/832/impl-fix2-tests3/02-sweep.md.
 //
-// The expected values come from the contracts, not from a run:
-// - H1 absent on every later path: C1 S7 l.212–213 (in-place restart keeps the owner and its
-//   Hold, l.208–209).
-// - H3 after H2: arrival order, kept by admit and restart (event_announcement_producer.hpp
-//   l.110–111, l.114–115; C0 l.60, a later arrival is "behind" the head).
-// - H3's stuck flag: a captured observation renders it (C0 l.50–51, l.89–95). Unchecked start
-//   facts never make a head stuck (C0 l.91–93), so each row captures with H3's grant withdrawn,
-//   a known withdrawn grant that establishes the stuck criteria (C0 l.232–233). The flag is then
-//   decided: stuck. The fixture renders H3 as "other", so the rows also compare its identity.
+// The expected values come from the contracts, not from a run (01-oracles.md there):
+// - Only exact removed actions are dropped: "A cancel L2 removes the L1's exact expected head"
+//   (C1 l.233–234; C0 l.56–57). EventAnnouncementAction compares every field, the action's
+//   position included (event_announcement.hpp l.17; rule_actions.hpp l.22), so H4 stays.
+// - The removed indices are taken over the port's arrivals (C1 l.210–213).
+// - A shown arrival is not restored: producer #792 (C0 l.3, l.138–139), pinned by
+//   RestartDropsCurrentAndStartsProvedWaitingFromZero (event_announcement_tests.cpp l.282–296).
+// - In-place restart keeps the owner and its Hold (C1 l.208–209), so K1 stays.
+// - The remaining arrivals keep arrival order (event_announcement_producer.hpp l.110–111,
+//   l.114–115; C0 l.60, a later arrival is "behind" the head): H2, H3, H4.
+// - Stuck flag: the captured observation renders it (C0 l.50–51, l.89–95). C0 l.91–93: "A newly
+//   admitted authorized head does not count as stuck merely because its start facts have yet to
+//   be checked", so each capture carries a withdrawn grant for every remaining head, "a known
+//   withdrawn action grant" that establishes the stuck criteria (C0 l.232–234). The flag is then
+//   decided: stuck. The fixture renders H3 and H4 as "other", so the rows also compare identity.
+const auto H0 = action("h0");
 const auto H3 = action("h3");
+const EventAnnouncementAction H4{H1.event, {"rule", "v2", "A", "2", 1}, "presentation"};
+const auto H5 = action("h5");
 
 // The exact next head of the captured observation, or nullopt.
 std::optional<EventAnnouncementAction> next_head(const AnnouncementService &service) {
@@ -100,40 +134,63 @@ std::optional<EventAnnouncementAction> next_head(const AnnouncementService &serv
     return held_view->next_head->action;
 }
 
-// (a) Oracle: two in-place restarts given [H1, H2, H3] keep H1 removed. The queue behind K1 is
-// H2, then H3: H2 is next; once H2 is resolved, H3 is next and stuck; once H3 is resolved, empty.
+// (a) E13b with an earlier shown arrival H0 and a second removed head H5. Recover
+// [H0 shown, H1, H5, H2] with removed {1, 2} and K1. Restart in place three times: H1 and H5 in
+// the middle; H1 leading (H0 omitted); H5 trailing (H2, H3, H4 omitted, so unproved and stuck,
+// C0 l.133–139). Then live admit [H5, H1]. Oracle: the queue behind K1 is H2, H3, H4, then empty.
 TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
-    recover({kept(H1), kept(H2)}, K1, {0});
-    const std::array again{kept(H1), kept(H2), kept(H3)};
+    recover({kept(H0, RecoveryDisposition::shown), kept(H1), kept(H5), kept(H2)}, K1, {1, 2});
+    const std::array again{
+        kept(H0, RecoveryDisposition::shown), kept(H1), kept(H5), kept(H2), kept(H3), kept(H4)};
     life = "fixture lifetime two";
     svc.restart(life, again);
+    const std::array leading{kept(H1), kept(H5), kept(H2), kept(H3), kept(H4)};
     life = "fixture lifetime three";
-    svc.restart(life, again);
-    capture({{H2, ActionAuthority::grant_withdrawn}, {H3, ActionAuthority::grant_withdrawn}});
+    svc.restart(life, leading);
+    const std::array trailing{kept(H0, RecoveryDisposition::shown), kept(H1), kept(H5)};
+    life = "fixture lifetime four";
+    svc.restart(life, trailing);
+    const std::array removed{arrival(H5), arrival(H1)};
+    svc.admit(removed);
+    capture({{H2, ActionAuthority::grant_withdrawn},
+             {H3, ActionAuthority::grant_withdrawn},
+             {H4, ActionAuthority::grant_withdrawn}});
     EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
     svc.resolve(H2, RecoveryDisposition::shown);
-    capture({{H3, ActionAuthority::grant_withdrawn}});
+    capture({{H3, ActionAuthority::grant_withdrawn}, {H4, ActionAuthority::grant_withdrawn}});
     EXPECT_EQ(seen(), held(K1, "next other stuck"));
     EXPECT_EQ(next_head(svc), std::optional{H3});
     svc.resolve(H3, RecoveryDisposition::shown);
+    capture({{H4, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next other stuck"));
+    EXPECT_EQ(next_head(svc), std::optional{H4});
+    svc.resolve(H4, RecoveryDisposition::shown);
     capture({});
     EXPECT_EQ(seen(), held(K1));
 }
 
-// (b) Oracle: a later live admit(H1), then admit [H1, H3], admit only H3. The queue behind K1 is
-// H2, then H3, then empty, as in (a).
+// (b) E13b: recover [H1, H2] with removed {0} and K1. Live admit [H1] (only element), then
+// [H3, H1, H4] (middle), then [H4, H1] (trailing). Oracle: as (a), H2, H3, H4, then empty.
 TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     recover({kept(H1), kept(H2)}, K1, {0});
     admit(H1);
-    const std::array both{arrival(H1), arrival(H3)};
-    svc.admit(both);
-    capture({{H2, ActionAuthority::grant_withdrawn}, {H3, ActionAuthority::grant_withdrawn}});
+    const std::array middle{arrival(H3), arrival(H1), arrival(H4)};
+    svc.admit(middle);
+    const std::array trailing{arrival(H4), arrival(H1)};
+    svc.admit(trailing);
+    capture({{H2, ActionAuthority::grant_withdrawn},
+             {H3, ActionAuthority::grant_withdrawn},
+             {H4, ActionAuthority::grant_withdrawn}});
     EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
     svc.resolve(H2, RecoveryDisposition::shown);
-    capture({{H3, ActionAuthority::grant_withdrawn}});
+    capture({{H3, ActionAuthority::grant_withdrawn}, {H4, ActionAuthority::grant_withdrawn}});
     EXPECT_EQ(seen(), held(K1, "next other stuck"));
     EXPECT_EQ(next_head(svc), std::optional{H3});
     svc.resolve(H3, RecoveryDisposition::shown);
+    capture({{H4, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next other stuck"));
+    EXPECT_EQ(next_head(svc), std::optional{H4});
+    svc.resolve(H4, RecoveryDisposition::shown);
     capture({});
     EXPECT_EQ(seen(), held(K1));
 }
