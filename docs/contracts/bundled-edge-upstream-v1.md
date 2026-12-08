@@ -16,10 +16,10 @@ guards them. No existing contract owns those keys:
 [session transport v1 R2](session-transport-v1.md) (ST) assigns the exact configuration to
 DEPLOYMENT-007 (ST l.157–162) and lists the server timeouts and upstream buffers, not the
 upstream timeouts (ST l.254); DEPLOYMENT-007 (#593) kept its case table as build evidence and
-its rules in `deploy/caddy/README.md`, with no file under `docs/contracts`. This file changes
-no line of ST, [account ingress v1](account-ingress-v1.md) (AI),
-[host-auth-continuations v1](host-auth-continuations-v1.md) or
-[auth-route transport budget v1](auth-route-transport-budget-v1.md) (M).
+its rules in `deploy/caddy/README.md`, with no file under `docs/contracts`. The correction also
+updates [auth-route transport budget v1](auth-route-transport-budget-v1.md) (M). ST,
+[account ingress v1](account-ingress-v1.md) (AI), and
+[host-auth-continuations v1](host-auth-continuations-v1.md) retain their existing text.
 The Caddy configuration inside `tests/session_010/edge_capture_driver.py`
 l.136–188 (`edge_config`; transport l.164–168) is a
 SESSION-010 test fixture, not an admitted profile, and stays unchanged.
@@ -49,11 +49,11 @@ SESSION-010 test fixture, not an admitted profile, and stays unchanged.
   deadline set before a Read applies to "any currently-blocked Read call" (GN:170–172).
 - Reuse checks only `isBroken` and `IdleConnTimeout` (GT:1180–1197); nothing re-arms the read.
   Let `P` be the start of the pending wrapped socket read. In B its deadline is `P + 15 s`,
-  leaving `P + 15 s − W` after the write if the read is still pending. A fresh connection's P
-  is the initial `Peek` socket read after dialing (GT:1940–1946, 2273–2283). A failed first
-  read becomes `transportReadFromServerError` (GT:2288–2293). After bytes have been written
-  upstream, Go returns this timeout for a non-replayable request (GT:716–731, 832–844,
-  2218–2223). Caddy selects 504 for this timeout and calls `WriteHeader`
+  leaving `P + 15 s − W` after the write if the read is still pending. On a fresh connection,
+  the first-response `P` is the initial `Peek` socket read after dialing (GT:1940–1946,
+  2273–2283). A failed first read becomes `transportReadFromServerError` (GT:2288–2293). After
+  bytes have been written upstream, Go returns this timeout for a non-replayable request
+  (GT:716–731, 832–844, 2218–2223). Caddy selects 504 for this timeout and calls `WriteHeader`
   (RP:481, RP:1368–1375; CS:449), with no error routes (CS:400, CL:196–199). Once Go enforces
   the downstream HTTP/1.1 write deadline, the socket cannot send the selected status
   (GS:1029–1032, 1700–1710, 2116–2117; GN:149–160). A replayable request (GET, HEAD, OPTIONS,
@@ -95,19 +95,17 @@ identity remains unavailable.
 1. (a) removes the cause. With `read_timeout` absent, `ReadTimeout` is 0, and `Read` sets no
    deadline (`if c.readTimeout > 0`, HT:789); HT:790 is the only read-deadline call in HT and
    RP. The wrapper remains for the write timeout (HT:349) and does not affect reads.
-2. (b) changes the forwarded request. With `DisableKeepAlives`, Go adds `Connection: close`
-   to every forwarded request (GT:2788–2792). ST §1.1 admits only the transformations its
-   table enumerates; the one added field is `Via`, counted occurrence by occurrence
-   (ST l.171–172). An added `Connection` occurrence would need an ST revision, new
-   SESSION-010 counts and a new expected head in every `tests/deployment_007` forwarding row
-   (`edge_harness.py` l.42–43, l.586–589). That is a change to a merged contract, outside
-   this task.
-3. (b) also costs one upstream dial per request (≤ 3 s, HT:216–221) and one application
-   accept per request, with no reuse (GT:1052–1054, GT:1148–1151).
-4. (a) costs the edge's per-read bound on the upstream response body (§4 rows 8–9).
-   The connection count stays bounded (64, `max_conns_per_host`), and the only admitted
-   upstream is the application (README l.43), whose own deadlines end a stalled exchange
-   (§7 U16).
+2. (b) changes the forwarded request. With `DisableKeepAlives`, Go adds `Connection: close` to
+   every forwarded request (GT:2788–2792). ST §1.1 admits only the transformations its table
+   enumerates; the one added field is `Via`, counted occurrence by occurrence (ST l.171–172).
+   An added `Connection` occurrence would need an ST revision, new SESSION-010 counts and a new
+   expected head in every `tests/deployment_007` forwarding row (`edge_harness.py` l.42–43,
+   l.586–589). That is a change to a merged contract, outside this task.
+3. (b) also costs one upstream dial per request (`dial_timeout` configured to 3 s, HT:216–221)
+   and one application accept per request, with no reuse (GT:1052–1054, GT:1148–1151).
+4. (a) costs the edge's per-read bound on the upstream response body (§4 rows 8–9). The
+   connection count stays bounded (64, `max_conns_per_host`), and the only admitted upstream is
+   the application (README l.43), whose own deadlines end a stalled exchange (§7 U16).
 
 **Third option, rejected.** Keeping a read timeout longer than `IdleConnTimeout + 15 s`
 would rely on the idle timer firing on time (GT:1131–1140, an `AfterFunc`) and on the wall
@@ -116,8 +114,9 @@ property.
 
 ## 4. What stays bounded
 
-`T_hdr`: the edge has read the client's request headers. `W`: Caddy finished writing the
-request to the upstream. B = base template; (a) = D1; (b) = no keep-alive, for comparison.
+`T_hdr`: the time Go samples to arm the server write deadline when `readRequest` returns. `W`:
+Caddy finished writing the request to the upstream. B = base template; (a) = D1; (b) = no
+keep-alive, for comparison.
 
 | # | Phase | B (base) | (a) chosen | (b) |
 | --- | --- | --- | --- | --- |
@@ -196,18 +195,19 @@ the row overrides it. The client's request carries no `Idempotency-Key` or
 `W`; "idle `t`" means the previous exchange on the same upstream connection ended `t` s before
 this request is forwarded. `W` is per attempt. For E01–E09 and E13, establish the first `W`
 within 0.1 s of the server arming its write deadline. For a pooled B row, establish the pending
-read's P within 0.1 s of `W − idle`; for a fresh B connection, establish P within 0.1 s of W.
-For E10–E12, establish that the next body read starts within 0.1 s of the preceding scripted
-bytes. The client reads promptly. Outcomes: client status, dispatches seen by the upstream, and
-same or new upstream connection. Exact timer equality has no oracle: each scripted event is at
-least 0.8 s from the timer it is compared with, and a timer bound in an oracle (E09 D1) is
-checked with that slack. For E08 and E09 D1, the configured response-header timer is due at
-least 1 s after the configured server write deadline: the server arms its write deadline
-`T_hdr + 15 s` before the handler dials or writes upstream (GS:1029–1032, 2031, 2108–2109), the
-header timer starts only on the successful upstream write notification (GT:2600–2621,
-2834–2849; HT:384; D3), and Caddy calls `WriteHeader(504)` only after Go handles that timer's
-expiry (GT:2863–2868; RP:481, 1368–1375; CS:449; GS:1700–1710, 2116). The no-final-status
-oracle also depends on U20. The AY probe checks whether a 504 reaches the client (1206.24).
+first-response read's `P` within 0.1 s of `W − idle`. For a fresh B connection, establish its
+initial `Peek` read's `P` within 0.1 s of `W`. Each E10–E12 body read has its own `P`.
+Establish the next body read's `P` within 0.1 s of the preceding scripted bytes. The client
+reads promptly. Outcomes: client status, dispatches seen by the upstream, and same or new
+upstream connection. Exact timer equality has no oracle: each scripted event is at least 0.8 s
+from the timer it is compared with, and a timer bound in an oracle (E09 D1) is checked with
+that slack. For E08 and E09 D1, the configured response-header timer is due at least 1 s after
+the configured server write deadline: the server arms its write deadline `T_hdr + 15 s` before
+the handler dials or writes upstream (GS:1029–1032, 2031, 2108–2109), the header timer starts
+only on the successful upstream write notification (GT:2600–2621, 2834–2849; HT:384; D3), and
+Caddy calls `WriteHeader(504)` only after Go handles that timer's expiry (GT:2863–2868; RP:481,
+1368–1375; CS:449; GS:1700–1710, 2116). The no-final-status oracle also depends on U20. The AY
+probe checks whether a 504 reaches the client (1206.24).
 
 | ID | Case | D1 oracle | B oracle (base) | Source |
 | --- | --- | --- | --- | --- |
@@ -286,9 +286,9 @@ Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 5 unknown (U15, U17, U1
   the upstream keeps open, on which no write fails and no first-byte read fails; E09's fully
   written POST is not replayable and is not retried, l.837) or sends a fully written request
   that is not replayable under the §6 defaults (the B cells of E02, E09 and E13).
-- For M, without editing it: U11 traces M K10 (the server `read_timeout` no longer applies
-  after successful body EOF); U9 traces Go's replay rule for M K9. After bytes have been
-  written upstream, a login POST with a body is replayed
+- For M's other edge capabilities: U11 traces M K10 (the server `read_timeout` no longer
+  applies after successful body EOF); U9 traces Go's replay rule for M K9. After bytes have
+  been written upstream, a login POST with a body is replayed
   only with `GetBody` (U15, unknown) and a client-sent `Idempotency-Key` or
   `X-Idempotency-Key` header, so K9 stays unknown. M l.170–171 describe the base template;
   for the D1 template id, D3 replaces them.
