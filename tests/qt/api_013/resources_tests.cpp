@@ -1687,6 +1687,121 @@ class Api013ResourcesTests final : public QObject {
             }
         });
     }
+    // #1225 (V1225-1; C:79, C:329-332): W's prune keys on the floor being unlinked, not on the
+    // request being gone. Each earlier Q is kept: it ends its password work and returns its
+    // borrow, so its job is freed while Q stays live and in scope (as A13_permit_exclusion:live).
+    // W reads the next job after `kept` such requests; then, with W idle, the kept requests are
+    // cancelled, dropped and drained. W pruned their floors at its later new floors, so their
+    // controls expire: one kept request pins a 1-shell, two a 2-shell retention.
+    void C34_kept_request_data() {
+        QTest::addColumn<int>("kept");
+        QTest::newRow("one") << 1;
+        QTest::newRow("two") << 2;
+    }
+    void C34_kept_request() {
+        QFETCH(int, kept);
+        scenario([kept] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            r.elapsed->now = 1000 * ms + 100;
+            Lane w; // W, the same thread for every job
+            std::vector<std::weak_ptr<const void>> controls;
+            std::deque<auth::AuthRequestHandle> held; // the kept requests
+            std::optional<auth::AuthRequestHandle> q;
+            std::optional<auth::AuthJob> a;
+            for (int k = 0; k <= kept; ++k) {
+                q.emplace(r.admit(p, false));
+                a.emplace(ok(q->job(), "Borrow"));
+                controls.push_back(AuthAccess::elapsed_control(*q));
+                auth::AuthResult<std::uint64_t> got{AuthFailure::unavailable};
+                w.run([&] {
+                    std::optional<auth::AuthElapsed> f;
+                    obtain(*a, f);
+                    if (f)
+                        got = f->read();
+                });
+                require(ok(got, "W reads the job") == 1000 * ms + 100, "W's value");
+                require(!controls.back().expired(), "The live job's control is observed");
+                if (k == kept)
+                    break; // the current job stays live, with its borrow held
+                q->end_password_work();
+                a.reset();
+                r.wait([&] { return r.inspect_auth().jobs == 0 && !r.inspect_auth().permit_held; },
+                       "The job is freed while Q stays");
+                require(q_live(*q), "The kept Q stays live after its job was freed");
+                held.push_back(std::move(*q));
+                q.reset();
+            }
+            for (auto &h : held)
+                h.cancel();
+            held.clear();
+            r.wait([&] { return r.inspect_auth().requests == 1; }, "The kept requests drain");
+            for (int k = 0; k < kept; ++k)
+                require(controls[k].expired(), "A drained, kept request leaves no control alive");
+            std::size_t alive = 0;
+            for (const auto &c : controls)
+                alive += c.expired() ? 0 : 1;
+            require(!controls.back().expired() && alive == 1, "Only the live job's control lives");
+            a.reset();
+            q.reset();
+            r.wait([&] { return r.inspect_auth().requests == 0; }, "The current Q drains");
+        });
+    }
+    // #1225 (V1225-2; C:437-439): the prune is tied to floor creation, not to a successful
+    // sample. W reads three jobs with a value, each freed and drained in turn (as C33). Then W
+    // reads job 4 while the source is unavailable: refused. With job 4's borrow held and before
+    // any other W read, the linked floors show whether that read made W's floor. If it did, the
+    // prune ran before it, so no earlier job's control is alive.
+    void C35_unavailable_floor() {
+        scenario([] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            r.elapsed->now = 1000 * ms + 100;
+            Lane w; // W, the same thread for every job
+            std::vector<std::weak_ptr<const void>> controls;
+            for (int k = 0; k < 4; ++k) {
+                const bool last = k == 3;
+                std::optional<auth::AuthRequestHandle> q;
+                q.emplace(r.admit(p, false));
+                std::optional<auth::AuthJob> a;
+                a.emplace(ok(q->job(), "Borrow"));
+                controls.push_back(AuthAccess::elapsed_control(*q));
+                auth::AuthResult<std::uint64_t> got{AuthFailure::unavailable};
+                r.elapsed->available = !last;
+                w.run([&] {
+                    std::optional<auth::AuthElapsed> f;
+                    obtain(*a, f);
+                    if (f)
+                        got = f->read();
+                });
+                r.elapsed->available = true;
+                if (!last) {
+                    require(ok(got, "W reads the job") == 1000 * ms + 100, "W's value");
+                } else {
+                    refused(got, AuthFailure::elapsed_unavailable, "W's read: the source failed");
+                    const auto floors = r.inspect_auth().worker_floors;
+                    qInfo("C35 linked floors after the unavailable read: %llu",
+                          (unsigned long long)floors);
+                    require(floors <= 1, "At most W's own floor for job 4");
+                    require(!controls.back().expired(), "The live job's control is observed");
+                    if (floors == 1)
+                        for (int i = 0; i < 3; ++i)
+                            require(controls[i].expired(),
+                                    "W's new floor pruned every floor of an earlier, freed job");
+                }
+                a.reset();
+                q.reset();
+                r.wait(
+                    [&] {
+                        const auto i = r.inspect_auth();
+                        return i.requests == 0 && i.jobs == 0 && !i.permit_held;
+                    },
+                    "The job is freed and Q drains");
+            }
+        });
+    }
     // Borrow count (T600I-19, advisor 600.23): job() lends several borrows at once, so a worker
     // reader is bound to ITS borrow, not to "Q has some borrow". Borrow A's worker obtains its
     // facade (two for second_facades), a second borrow B stays out on the Qt owner (_qt) or on a
