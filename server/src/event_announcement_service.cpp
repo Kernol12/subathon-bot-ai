@@ -102,8 +102,10 @@ struct Recorded {
 } // namespace
 
 // The service's state. Only the service owns it (state_). A unit body, completion or recovery
-// completion that the store runs later holds a weak_ptr and locks it only for the duration of
-// that call, so nothing keeps it alive after the service once that call returns.
+// completion that the store runs later holds a weak_ptr and locks it only for its own work: a
+// completion releases its lock before it replies, and recover locks again after retained().
+// So a reply or a port callback may destroy the service, and nothing keeps the state alive
+// after the service once that work returns.
 // If the service is gone, a body returns Unavailable without staging, and a completion makes no
 // producer call and runs its reply once, with Unavailable and no success payload (C1 l.72,
 // l.112). Deferred owner operations live inside the state and die with it.
@@ -121,6 +123,23 @@ struct AnnouncementService::State {
     bool previewing{false};
     // Owner operations that arrived during the S5 fence, in order.
     std::vector<std::function<void()>> deferred;
+    // The arrivals an authenticated recovery proved removed (C1 l.212–213); never re-admitted.
+    // Kept for the life of this state: no capture, resolve, admit or restart clears it.
+    std::vector<EventAnnouncementAction> removed;
+
+    // The one removal filter of both intake paths, the live admit and the in-place restart.
+    // It drops every row whose full action key (EventAnnouncementAction::operator==) is in
+    // removed and keeps every other row in order; a match is skipped, never a stop.
+    template <typename Row>
+    [[nodiscard]] std::vector<Row> unremoved(const std::vector<Row> &rows) const {
+        std::vector<Row> kept;
+        for (const auto &row : rows) {
+            if (std::ranges::find(removed, row.action) == removed.end()) {
+                kept.push_back(row);
+            }
+        }
+        return kept;
+    }
 
     [[nodiscard]] bool ready() const { return phase == Phase::ready; }
 
@@ -259,13 +278,13 @@ struct AnnouncementService::State {
         case UnitOutcome::committed:
             if (unit.value) {
                 if (unit.value->outcome != Outcome::applied) {
-                    return *unit.value;
+                    return std::move(*unit.value);
                 }
                 if (!applied_preview) { // an applied value without its preview: fail closed
                     phase = Phase::fenced;
                     return refusal(Outcome::unavailable);
                 }
-                return apply(*record) ? *unit.value : refusal(Outcome::unavailable);
+                return apply(*record) ? std::move(*unit.value) : refusal(Outcome::unavailable);
             }
             break;
         case UnitOutcome::committed_with_error:
@@ -278,10 +297,27 @@ struct AnnouncementService::State {
         return refusal(Outcome::unavailable);
     }
 
-    void run(std::shared_ptr<State> self, std::string operation, std::string observed_owner,
+    // complete and the fence drain. A fault leaves the producer unproved: fence, drop the
+    // buffered work and reply Unavailable.
+    DurableManagementResult finish(const std::optional<Recorded> &record, UnitResult unit) {
+        try {
+            auto result = complete(record, std::move(unit));
+            if (record) {
+                end_fence();
+            }
+            return result;
+        } catch (...) {
+            phase = Phase::fenced;
+            previewing = false;
+            deferred.clear();
+            return refusal(Outcome::unavailable);
+        }
+    }
+
+    // this may be destroyed by reply; nothing here touches it after run_unit returns.
+    void run(const std::weak_ptr<State> &weak, std::string operation, std::string observed_owner,
              Command command, std::function<DurableManagementTurn()> current_turn,
              std::function<void(DurableManagementResult)> reply) {
-        const std::weak_ptr<State> weak = self;
         auto record = std::make_shared<std::optional<Recorded>>();
         auto body_fn = [weak, record, operation = std::move(operation),
                         observed_owner = std::move(observed_owner), command = std::move(command),
@@ -293,15 +329,11 @@ struct AnnouncementService::State {
             return state->body(session, operation, observed_owner, command, current_turn, *record);
         };
         auto completion = [weak, record, reply](UnitResult unit) {
-            const auto state = weak.lock();
-            if (!state) {
-                reply(refusal(Outcome::unavailable));
-                return;
-            }
-            auto result = state->complete(*record, std::move(unit));
-            if (*record) {
-                state->end_fence();
-            }
+            auto result = [&] {
+                const auto state = weak.lock();
+                return state ? state->finish(*record, std::move(unit))
+                             : refusal(Outcome::unavailable);
+            }(); // the temporary owner ends here, before reply
             reply(std::move(result));
         };
         if (store.run_unit(std::move(body_fn), std::move(completion)) == WorkAdmission::rejected) {
@@ -346,8 +378,10 @@ void AnnouncementService::recover(std::string new_lifetime) {
         return;
     }
     state.phase = State::Phase::fenced; // until the read authenticates
+    const std::weak_ptr<State> weak = state_;
     auto retained = state.arrivals.retained();
-    if (!retained) {
+    const auto alive = weak.lock(); // retained() may have destroyed this service
+    if (!alive || !retained) {
         return;
     }
     std::vector<EventAnnouncementAction> actions;
@@ -355,9 +389,8 @@ void AnnouncementService::recover(std::string new_lifetime) {
     for (const auto &row : *retained) {
         actions.push_back(row.action);
     }
-    const std::weak_ptr<State> weak = state_;
     // A rejected read leaves the owner fenced: unauthenticated.
-    (void)state.store.read_recovery(
+    (void)alive->store.read_recovery(
         std::move(actions), [weak, retained = std::move(*retained),
                              lifetime = std::move(new_lifetime)](RecoveryRead read) {
             const auto owner = weak.lock();
@@ -382,13 +415,19 @@ void AnnouncementService::recover(std::string new_lifetime) {
             // A refused restart (an empty or former lifetime) adopted nothing.
             if (owns(owner->producer, lifetime)) {
                 owner->phase = State::Phase::ready;
+                for (std::size_t index = 0; index < retained.size(); ++index) {
+                    if (removed[index]) {
+                        owner->removed.push_back(retained[index].action);
+                    }
+                }
             }
         });
 }
 
 void AnnouncementService::admit(std::span<const Admission> arrivals) {
     auto owned = std::make_shared<const OwnedArrivals>(arrivals);
-    state_->owner_operation([state = state_.get(), owned] { state->producer.admit(owned->items); });
+    state_->owner_operation(
+        [state = state_.get(), owned] { state->producer.admit(state->unremoved(owned->items)); });
 }
 
 void AnnouncementService::advance_and_capture(OwnerTurn turn) {
@@ -402,7 +441,7 @@ void AnnouncementService::restart(std::string_view new_lifetime,
     state_->owner_operation(
         [state = state_.get(), lifetime = std::string{new_lifetime},
          owned = std::vector<RetainedAnnouncement>(arrivals.begin(), arrivals.end())] {
-            state->producer.restart(lifetime, owned);
+            state->producer.restart(lifetime, state->unremoved(owned));
         });
 }
 

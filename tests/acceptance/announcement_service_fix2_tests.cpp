@@ -101,13 +101,14 @@ using namespace announcement_service_t1;
 // ---- V832I-1 (C1 S7 l.212–213, C1x E13b): "Recovery drops every arrival a committed L2
 // removed, so a cancelled head is never restored", on every later intake path. The rows offer
 // the removed heads again in later lists, leading, in the middle and trailing, over several
-// passes, beside arrivals that must stay: H3 (never seen), H4 (a sibling action of H1's event) and
-// H0 (shown before H1 became the head). Sweep: build/evidence/832/impl-fix2-tests3/02-sweep.md.
+// passes, beside arrivals that must stay, H3 (never seen) and H4 (a sibling action of H1's event),
+// and beside H0 (shown before H1 became the head), which must stay absent.
+// Sweep: build/evidence/832/impl-fix2-tests3/02-sweep.md.
 //
 // The expected values come from the contracts, not from a run (01-oracles.md there):
 // - Only exact removed actions are dropped: "A cancel L2 removes the L1's exact expected head"
 //   (C1 l.233–234; C0 l.56–57). EventAnnouncementAction compares every field, the action's
-//   position included (event_announcement.hpp l.17; rule_actions.hpp l.22), so H4 stays.
+//   position included (event_announcement.hpp l.18; rule_actions.hpp l.22), so H4 stays.
 // - The removed indices are taken over the port's arrivals (C1 l.210–213).
 // - A shown arrival is not restored: producer #792 (C0 l.3, l.138–139), pinned by
 //   RestartDropsCurrentAndStartsProvedWaitingFromZero (event_announcement_tests.cpp l.282–296).
@@ -171,7 +172,10 @@ TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
 
 // (b) E13b: recover [H1, H2] with removed {0} and K1. Live admit [H1] (only element), then
 // [H3, H1, H4] (middle), then [H3, H1] (trailing). H4 is offered only after H1, so a filter that
-// stops at a removed arrival loses it (d7a). Oracle: as (a), H2, H3, H4, then empty.
+// stops at a removed arrival loses it (d7a). Re-offering the admitted H3 adds nothing: a retry
+// creates no new occurrence, producer #792 (C0 l.3), pinned by
+// RetriesAndConflictsCannotCreateNewOccurrence (event_announcement_tests.cpp l.186–212).
+// Oracle: as (a), H2, H3, H4, then empty.
 TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     recover({kept(H1), kept(H2)}, K1, {0});
     admit(H1);
