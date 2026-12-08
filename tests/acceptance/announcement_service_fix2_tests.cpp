@@ -76,27 +76,66 @@ using namespace announcement_service_t1;
 
 // ---- V832I-1 (C1 S7 l.212–213, C1x E13b): recovery drops every arrival a committed L2
 // removed, "so a cancelled head is never restored". Recover [H1, H2] with removed {0} and K1.
+// H3, an arrival the producer has not seen, follows H1 in later arrivals (T832IF2-1), so a
+// filter that skips more than H1, or forgets H1 after one use, fails the row.
+//
+// The expected values come from the contracts, not from a run:
+// - H1 absent on every later path: C1 S7 l.212–213 (in-place restart keeps the owner and its
+//   Hold, l.208–209).
+// - H3 after H2: arrival order, kept by admit and restart (event_announcement_producer.hpp
+//   l.110–111, l.114–115; C0 l.60, a later arrival is "behind" the head).
+// - H3's stuck flag: a captured observation renders it (C0 l.50–51, l.89–95). Unchecked start
+//   facts never make a head stuck (C0 l.91–93), so each row captures with H3's grant withdrawn,
+//   a known withdrawn grant that establishes the stuck criteria (C0 l.232–233). The flag is then
+//   decided: stuck. The fixture renders H3 as "other", so the rows also compare its identity.
+const auto H3 = action("h3");
 
-// (a) Oracle: an in-place restart given the same retained arrivals keeps H1 removed, so the
-// queue behind K1 is H2 only: H2 is next, and once H2 is resolved as shown it is empty.
-TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
-    recover({kept(H1), kept(H2)}, K1, {0});
-    life = "fixture lifetime two";
-    const std::array again{kept(H1), kept(H2)};
-    svc.restart(life, again);
-    capture({{H2, ActionAuthority::grant_withdrawn}});
-    EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
-    svc.resolve(H2, RecoveryDisposition::shown);
-    EXPECT_EQ(state(), "held fixture hold K1 empty");
+// The exact next head of the captured observation, or nullopt.
+std::optional<EventAnnouncementAction> next_head(const AnnouncementService &service) {
+    const auto observed = service.read(Grant::current);
+    const auto *held_view = std::get_if<HeldEventAnnouncementQueue>(&observed.view);
+    if (held_view == nullptr || !held_view->next_head) {
+        return std::nullopt;
+    }
+    return held_view->next_head->action;
 }
 
-// (b) Oracle: a later live admit(H1) does not admit H1: after H2 is resolved the queue is empty.
+// (a) Oracle: two in-place restarts given [H1, H2, H3] keep H1 removed. The queue behind K1 is
+// H2, then H3: H2 is next; once H2 is resolved, H3 is next and stuck; once H3 is resolved, empty.
+TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
+    recover({kept(H1), kept(H2)}, K1, {0});
+    const std::array again{kept(H1), kept(H2), kept(H3)};
+    life = "fixture lifetime two";
+    svc.restart(life, again);
+    life = "fixture lifetime three";
+    svc.restart(life, again);
+    capture({{H2, ActionAuthority::grant_withdrawn}, {H3, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
+    svc.resolve(H2, RecoveryDisposition::shown);
+    capture({{H3, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next other stuck"));
+    EXPECT_EQ(next_head(svc), std::optional{H3});
+    svc.resolve(H3, RecoveryDisposition::shown);
+    capture({});
+    EXPECT_EQ(seen(), held(K1));
+}
+
+// (b) Oracle: a later live admit(H1), then admit [H1, H3], admit only H3. The queue behind K1 is
+// H2, then H3, then empty, as in (a).
 TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     recover({kept(H1), kept(H2)}, K1, {0});
     admit(H1);
-    EXPECT_EQ(state(), "held fixture hold K1 next H2 stuck");
+    const std::array both{arrival(H1), arrival(H3)};
+    svc.admit(both);
+    capture({{H2, ActionAuthority::grant_withdrawn}, {H3, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
     svc.resolve(H2, RecoveryDisposition::shown);
-    EXPECT_EQ(state(), "held fixture hold K1 empty");
+    capture({{H3, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next other stuck"));
+    EXPECT_EQ(next_head(svc), std::optional{H3});
+    svc.resolve(H3, RecoveryDisposition::shown);
+    capture({});
+    EXPECT_EQ(seen(), held(K1));
 }
 
 // ---- V832I-2 (C1 l.72, l.112; header l.201–203): a reply that destroys the service. The
@@ -195,8 +234,8 @@ TEST_F(ReentryTest, V832I_2c_RecoveryWithTheServiceDestroyedInsideRetained) {
     EXPECT_EQ(state(), "no stuck");
 }
 
-// ---- V832I-3 (header l.201 "reply runs once"; C1 l.72, l.112; S6 l.168–173): a fault inside
-// the completion. The shipped writer contains an exception from a completion
+// ---- V832I-3 (header l.201 "reply runs once"; C1 l.72, l.112; S5 Mismatch l.168–173): a fault
+// inside the completion. The shipped writer contains an exception from a completion
 // (sqlite_writer.cpp l.704–710), which drain_like_writer models. Oracle of (a) and (c): exactly
 // one reply, Unavailable without a payload; then the service is fenced, so a later command is
 // Unavailable at S3 step 4 with no journal lookup. (b) has its own oracle below.
