@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -238,6 +239,11 @@ class AnnouncementService {
     void advance_and_capture(OwnerTurn turn);
     void restart(std::string_view new_lifetime, std::span<const RetainedAnnouncement> arrivals);
     void resolve(const EventAnnouncementAction &action, RecoveryDisposition evidence);
+
+  private:
+    struct State;
+    // Owned only here; unit bodies and completions hold it weakly (event_announcement_service.cpp).
+    std::shared_ptr<State> state_;
 };
 
 } // namespace subathon::server::event_announcement_owner
