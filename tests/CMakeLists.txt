@@ -70,6 +70,16 @@ if(SUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1)
     subathon_target_options(server_announcement_service_t1)
     subathon_discover_gtests(server_announcement_service_t1
         LABELS "announcement-service;acceptance;server" TIMEOUT 30)
+    # Fix round 2 (advisor 832.86): its own executable, because it replaces the global
+    # operator new and delete for its fault rows.
+    add_executable(server_announcement_service_fix2 acceptance/announcement_service_fix2_tests.cpp)
+    target_include_directories(server_announcement_service_fix2 PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src")
+    target_link_libraries(server_announcement_service_fix2 PRIVATE
+        subathon_event_announcements GTest::gtest_main)
+    subathon_target_options(server_announcement_service_fix2)
+    subathon_discover_gtests(server_announcement_service_fix2
+        LABELS "announcement-service-fix2;acceptance;server" TIMEOUT 30)
 endif()
 
 if(SUBATHON_BUILD_MODIFIER_CLOCK_BASELINE OR SUBATHON_BUILD_MODIFIER_CLOCK_TESTS)
