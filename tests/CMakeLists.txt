@@ -58,17 +58,15 @@ if(SUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1)
         LABELS "announcement-management;acceptance;server" TIMEOUT 30)
 endif()
 
-# #832 T1: the service tests above the storage port, linked with their test-only stub until
-# the implementation stage replaces it. Not run in CI until that stage enrols the suite.
+# #832 T1: the service tests above the storage port, against the production owner.
 if(SUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1)
     add_executable(server_announcement_service_t1
         acceptance/announcement_service_tests.cpp
-        acceptance/announcement_service_c0_tests.cpp
-        acceptance/announcement_service_stub.cpp
-        "${PROJECT_SOURCE_DIR}/server/src/event_announcement_producer.cpp")
+        acceptance/announcement_service_c0_tests.cpp)
     target_include_directories(server_announcement_service_t1 PRIVATE
-        "${PROJECT_SOURCE_DIR}/server/include" "${PROJECT_SOURCE_DIR}/server/src")
-    target_link_libraries(server_announcement_service_t1 PRIVATE subathon_core GTest::gtest_main)
+        "${PROJECT_SOURCE_DIR}/server/src")
+    target_link_libraries(server_announcement_service_t1 PRIVATE
+        subathon_event_announcements GTest::gtest_main)
     subathon_target_options(server_announcement_service_t1)
     subathon_discover_gtests(server_announcement_service_t1
         LABELS "announcement-service;acceptance;server" TIMEOUT 30)
