@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #832 implementation fix round 2 (advisor 832.85, 832.86): rows for Codex findings V832I-1..3
-// on 95ee5d8c. Each cell names its contract line and oracle. Synthetic data only. This file is
-// its own executable because it replaces the global allocation functions (832.86 point 2).
+// #832 implementation fix rounds 2–4: rows for the Codex findings V832I-1..3 on 95ee5d8c (round
+// 2, advisor 832.85, 832.86), the re-check findings R832IF2-1..3 (round 3, 832.91) and the Codex
+// findings V832I2-1, V832I2-2 on 509729b4 (round 4, 832.94). Each cell names its contract line
+// and oracle. Synthetic data only. This file is its own executable because it replaces the
+// global allocation functions (832.86 point 2).
 #include "announcement_service_fixture.hpp"
 
 #include <cstddef>

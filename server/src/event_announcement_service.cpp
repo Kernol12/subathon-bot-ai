@@ -126,6 +126,7 @@ struct AnnouncementService::State {
     std::vector<std::function<void()>> deferred;
     // The arrivals an authenticated recovery proved removed (C1 l.212–213); never re-admitted.
     // Kept for the life of this state: no capture, resolve, admit or restart clears or trims it.
+    // The recovery completion installs it whole, by a non-throwing swap, just before ready.
     std::vector<EventAnnouncementAction> removed;
 
     // The producer's submission identity (SubmissionLess, event_announcement_producer.cpp
@@ -421,21 +422,22 @@ void AnnouncementService::recover(std::string new_lifetime) {
                 }
                 removed[index] = true;
             }
+            // Both lists are built before the restart: after adoption nothing can fail, so the
+            // owner is ready only with every removal installed (V832I2-1).
             std::vector<RetainedAnnouncement> remaining;
+            std::vector<EventAnnouncementAction> gone;
             for (std::size_t index = 0; index < retained.size(); ++index) {
-                if (!removed[index]) {
+                if (removed[index]) {
+                    gone.push_back(retained[index].action);
+                } else {
                     remaining.push_back(retained[index]);
                 }
             }
             owner->producer.restart(lifetime, remaining, recovered->hold);
             // A refused restart (an empty or former lifetime) adopted nothing.
             if (owns(owner->producer, lifetime)) {
+                owner->removed.swap(gone);
                 owner->phase = State::Phase::ready;
-                for (std::size_t index = 0; index < retained.size(); ++index) {
-                    if (removed[index]) {
-                        owner->removed.push_back(retained[index].action);
-                    }
-                }
             }
         });
 }
