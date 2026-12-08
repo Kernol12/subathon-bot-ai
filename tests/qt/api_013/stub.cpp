@@ -55,4 +55,13 @@ testing::AuthAccess::original_facts(const AuthRequestHandle &q) {
         lock = std::unique_lock(e->host_mutex());
     return q.impl_->request->facts;
 }
+// #1225: Request::elapsed is fixed before Q is admitted; read under the host lock as above.
+std::weak_ptr<const void> testing::AuthAccess::elapsed_control(const AuthRequestHandle &q) {
+    const auto s = q.impl_->state.lock();
+    const auto e = s ? s->engine.lock() : nullptr;
+    std::unique_lock<std::mutex> lock;
+    if (e)
+        lock = std::unique_lock(e->host_mutex());
+    return q.impl_->request->elapsed;
+}
 } // namespace subathon::server::api_host::auth
