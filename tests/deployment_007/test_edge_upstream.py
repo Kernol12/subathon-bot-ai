@@ -6,12 +6,13 @@ SUBATHON_BUILD_DEPLOYMENT_1206_T1 (README). Slow: about four minutes.
 
 Times are time.monotonic() of this process. W is when the upstream holds the whole request, so
 never earlier than Caddy's W. Premises (§6 defaults, the fixture's own timing) fail a row with
-"fixture premise:"; they are not oracles, and a row never passes or reaches its behavioural
-assertion with one unmet (an E08/E09 closure before the open checkpoint is an outcome, so that
-checkpoint is checked after it). Premises and outcomes are read from one snapshot of the upstream's
-records. Stated limits assert nothing they leave open: no client final 200 or 504 (#1232); no
-E10 or E12, and of E11 only its dispatch count, without any closure (#1231, #1234); a dispatch
-count only where §8 names no replay trigger (#1221)."""
+"fixture premise:"; they are not oracles, and a premise gates only the facts it qualifies: a row
+never passes, or reaches an assertion on those facts, with one unmet (an E08/E09 status line
+before the client's end and a closure before the open checkpoint are outcomes, so the client-end
+and checkpoint premises are checked after them). Premises and outcomes are read from one
+snapshot of the upstream's records. Stated limits assert nothing they leave open: no client
+final 200 or 504 (#1232); no E10 or E12, and of E11 only its dispatch count, without any closure
+(#1231, #1234); a dispatch count only where §8 names no replay trigger (#1221)."""
 import fcntl
 import os
 import re
@@ -45,6 +46,7 @@ SLACK = 0.8  # §6: each scripted event at least 0.8 s from its timer; E09 D1's 
 TIMER = 15.0
 BOUND = 45.0  # s after W that a row waits for a closure or the client's end: a harness bound, no oracle
 SETTLE = 2.5  # E11: s the fixture's handler keeps watching after the client close: a harness bound
+RECORD = 2.0  # s a primed row waits for the fixture's record of the priming send: a harness bound
 
 
 def late(offset):
@@ -302,7 +304,13 @@ class Rows(unittest.TestCase):
         if primed:  # one idle upstream socket; the priming client stays connected (#1234)
             starts[0], raw, client, why, done = converse(edge, GET, moment, 5, True)
             self.addCleanup(client.close)
-            first = upstream.snapshot()
+            first, until = upstream.snapshot(), time.monotonic() + RECORD
+            while 0 not in first['sent'] and time.monotonic() < until:  # recorded after sendall() returns
+                time.sleep(0.01)
+                first = upstream.snapshot()
+            self.premise(0 in first['sent'], f'the priming send recorded within {RECORD} s')
+            self.premise(first['sent'][0] <= done + TOLERANCE,  # keeps the idle anchor (§6 l.191-194)
+                         'the priming send recorded at most 0.1 s after the client saw the exchange end')
             self.premise((why, final(raw), first['peers'], list(first['sent']), first['closed'])
                          == ('complete', (b'HTTP/1.1 200 OK', BODY, b''), 1, [0], {}),
                          'one primed idle upstream connection; its exchange the complete synthetic 200')
@@ -369,12 +377,13 @@ class Rows(unittest.TestCase):
     def silent(self, facts, bound):
         """E08 and E09 D1: no status line before the client connection ends (EOF, a reset, or the
         identified TLS reset), and the edge closes the upstream connection after it was seen open
-        at W + `bound` or later. A closure seen before W + `bound` fails the row; any other missing
-        checkpoint, and any other client end, is a fixture failure."""
+        at W + `bound` or later. A status line, however the read ended, and a closure seen before
+        W + `bound` fail the row; any other client end, and any other missing checkpoint, is a
+        fixture failure."""
         closed, opened = facts['closed'], facts['open at']
+        self.assertIsNone(facts['line'], 'a status line reached the client')  # an outcome, however the read ended
         self.premise(facts['end'].split(':')[0] in ('eof', 'reset', 'tls-reset'),
                      'the client connection ended (EOF, reset or TLS reset)')
-        self.assertIsNone(facts['line'], 'a status line reached the client')
         # The checkpoint premise follows: an early closure leaves no checkpoint and is an outcome.
         self.assertFalse(closed is not None and opened is None and closed < bound, f'closed before W + {bound}')
         self.premise(opened is not None and opened >= bound, f'the open checkpoint at W + {bound}')
