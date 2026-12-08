@@ -83,6 +83,22 @@ def admitted_tree():
     return json.loads(CONFIG.read_text())
 
 
+# bundled-edge-upstream-v1 D1: the one edit of caddy.json l.48, and the sha256 of the base
+# template (E14) and of the D1 template (D1), both stated in the contract.
+BASE_LINE = b'"max_conns_per_host": 64, "read_timeout": "15s", "write_timeout": "15s",'
+D1_LINE = b'"max_conns_per_host": 64, "write_timeout": "15s",'
+BASE_SHA256 = 'fe400a33d0d777791c8e6136ecba873806bcd56e124d0eb446f87a47dc086590'
+D1_SHA256 = 'eede3b88de4e2767fcd662acc1cfe41d077655b918729e2bd8062a736fc44e24'
+
+
+def d1_tree():
+    """The shipped template as a tree with D1 applied (its transport without `read_timeout`);
+    once the shipped template is D1 the edit changes nothing."""
+    tree = admitted_tree()
+    handlers(tree, 'reverse_proxy')[0][1]['transport'].pop('read_timeout', None)
+    return tree
+
+
 def server(tree):
     return tree['apps']['http']['servers']['account']
 

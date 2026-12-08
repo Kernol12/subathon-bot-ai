@@ -15,7 +15,7 @@ import threading
 import time
 import unittest
 
-from edge_harness import ADDRESS, BEARER, HOST, Edge, accept_ping, request, tcp_sockets
+from edge_harness import ADDRESS, BEARER, HOST, T1206, Edge, accept_ping, request, tcp_sockets
 from edge_seams import (Pin, admitted_tree, edge_line, gate_line, handlers, replace_copy, restart,
                         rewrite_record, server, shipped)
 from test_edge_ready import GRACE, stopped
@@ -244,6 +244,29 @@ for key in ('max_header_bytes', 'read_header_timeout', 'read_timeout', 'write_ti
     FACTS['F-C1-C5-' + key] = ((lambda k: lambda t: server(t).pop(k))(key), refused('C1-C5'))
 
 
+def d1(change):
+    """#1206 E16: `change` on the D1 transport (bundled-edge-upstream-v1 D1: no `read_timeout`)."""
+    def apply(tree):
+        transport = handlers(tree, 'reverse_proxy')[0][1]['transport']
+        transport.pop('read_timeout', None)
+        change(transport, tree)
+    return apply
+
+
+def four(transport, tree):  # C6, C7, C12 and C1-C5 fail together: the §5 line order
+    transport.pop('max_conns_per_host')
+    transport.update(read_timeout='15s')
+    handlers(tree, 'request_body')[0][1].pop('max_size')
+    server(tree).pop('read_timeout')
+
+
+if T1206:  # C12 (§5): each E16 change alone, and C12 directly after C7 in the fixed line
+    FACTS.update({
+        'F-C12-rt-15s': (d1(lambda p, t: p.update(read_timeout='15s')), refused('C12')),
+        'F-C12-keep-alive': (d1(lambda p, t: p.update(keep_alive={'enabled': False})), refused('C12')),
+        'F-C12-order': (d1(four), refused('C6', 'C7', 'C12', 'C1-C5'))})
+
+
 class Facts(unittest.TestCase):
     """Q5 config facts and the closed admin and logging profile (SC Q5, Verdict, P1-P3, P5;
     ST l.250-254, l.285-288), each decided by the gate alone through S-pin."""
@@ -279,6 +302,9 @@ class Facts(unittest.TestCase):
             with self.subTest(prefix):
                 self.check(prefix)
 
+    def test_f_c12(self):  # #1206 E16; its `"0s"` change is E17 at `_facts` only (stated limit #1235)
+        self.check('F-C12')
+
     def test_f_c9_normalized(self):  # F-C9 (S-exec): the launcher refuses this template (L-C9)
         edge = edge_for(self)
         control = edge_line(edge)
@@ -290,6 +316,10 @@ class Facts(unittest.TestCase):
         replace_copy(edge.private, shipped(pin.root).render(pin.template.read_bytes(), edge.env))
         self.assertEqual((control, restart(edge, args[1:], process_state, gate=pin.ready)),
                          (READY, refused('C9')))
+
+
+if not T1206:
+    del Facts.test_f_c12
 
 
 if __name__ == '__main__':

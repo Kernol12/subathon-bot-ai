@@ -6,6 +6,7 @@ refusal comes before mkdir. Expected lines and values are derived from the table
 sources, never from a run. The ancestor rule is 593.23 item 3 with 593.24 items 2 and 3:
 PRIVATE canonical, and every canonical ancestor up to / a directory owned by root or the euid,
 with no group or other write unless sticky; gid decides nothing."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -15,8 +16,9 @@ import sys
 import tempfile
 import unittest
 
-from edge_harness import ADDRESS, CONFIG, DECLARED, HOST, LAUNCHER, Edge, chain_refusal
-from edge_seams import Pin, admitted_tree, edge_line, shipped
+from edge_harness import ADDRESS, CONFIG, DECLARED, HOST, LAUNCHER, T1206, UPSTREAM_KEYS, Edge, chain_refusal
+from edge_seams import (BASE_LINE, BASE_SHA256, D1_LINE, D1_SHA256, Pin, admitted_tree, d1_tree, edge_line,
+                        handlers, server, shipped)
 
 READY = (0, b'')
 ALLOWED = ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME')
@@ -445,6 +447,56 @@ class Environment(Launcher):
         result = edge_line(edge)
         environ = self.environ(edge)
         self.assertEqual((result, {name: environ.get(name) for name in ALLOWED}), (READY, self.wanted(edge)))
+
+
+class UpstreamAdmission(Launcher):
+    """#1206 (bundled-edge-upstream-v1 §5; §6 E15-E17): D1 is the admitted template, the base
+    template no longer launches, and C12 on the shipped `_facts` (pure; U17: Caddy's own key
+    matching is not traced, so the near-miss keys are not loaded)."""
+
+    def test_e15_d1_ready(self):  # E15: `launch` with the D1 caddy.json, then `ready`
+        self.assertEqual((hashlib.sha256(CONFIG.read_bytes()).hexdigest(), shipped().TEMPLATE_SHA256,
+                          edge_line(self.edge())), (D1_SHA256, D1_SHA256, READY))
+
+    def test_e16_base_config(self):  # E16: the base caddy.json (l.48 with `read_timeout`) as CONFIG
+        work = self.work()
+        base = work / 'base.json'
+        base.write_bytes(CONFIG.read_bytes().replace(D1_LINE, BASE_LINE))
+        self.assertEqual((hashlib.sha256(base.read_bytes()).hexdigest(), self.launch(self.env(work), [caddy(), str(base)])),
+                         (BASE_SHA256, line('config-unadmitted')))
+
+    def test_e17_c12_keys(self):  # E17: one transport key set per row; the whole failed-check list
+        facts = shipped()._facts
+
+        def run(change):
+            tree = d1_tree()
+            change(handlers(tree, 'reverse_proxy')[0][1]['transport'], tree)
+            return facts(tree, '{env.SUBATHON_EDGE_PRIVATE}')  # unrendered, so C9's storage root is inside
+
+        def second(transport, tree):  # a second reverse_proxy, the first one clean
+            proxy = {'handler': 'reverse_proxy', 'upstreams': [{'dial': '127.0.0.1:9'}],
+                     'transport': {**transport, 'read_timeout': '15s'}}
+            server(tree)['routes'].insert(-1, {'handle': [proxy], 'terminal': True})
+
+        rows = {'exact': (lambda p, t: None, [])}
+        for key in UPSTREAM_KEYS:  # each 9-key subset; a missing max_conns_per_host is C6's (§5)
+            rows['minus ' + key] = ((lambda k: lambda p, t: p.pop(k))(key), ['C6'] if key == 'max_conns_per_host' else [])
+        # §5 near-miss keys, then other keys: case and trailing-space variants of an admitted key
+        # (no folding or trimming on the allowlist side) and a Caddy transport key outside it.
+        for key in ('Read_Timeout', 'READ_TIMEOUT', 'read_timeout ', 'read-timeout', 'readtimeout',
+                    'Write_Timeout', 'write_timeout ', 'dial_fallback_delay'):
+            rows['plus ' + repr(key)] = ((lambda k: lambda p, t: p.update({k: '15s'}))(key), ['C12'])
+        for name, value in (('15s', '15s'), ('0s', '0s'), ('number 0', 0)):
+            rows['read_timeout ' + name] = ((lambda v: lambda p, t: p.update(read_timeout=v))(value), ['C12'])
+        rows['keep_alive'] = (lambda p, t: p.update(keep_alive={'enabled': False}), ['C12'])
+        rows['second proxy'] = (second, ['C12'])
+        rows['no transport'] = (lambda p, t: handlers(t, 'reverse_proxy')[0][1].pop('transport'), ['C6'])
+        self.assertEqual({name: run(change) for name, (change, _) in rows.items()},
+                         {name: wanted for name, (_, wanted) in rows.items()})
+
+
+if not T1206:
+    del UpstreamAdmission
 
 
 if __name__ == '__main__':
