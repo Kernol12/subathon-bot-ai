@@ -111,6 +111,7 @@ jobs:
           -DSUBATHON_BUILD_SCHEDULE_846_F3=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_001_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1=ON
+          -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1=ON
           -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
           -DSUBATHON_BUILD_RATES_009_STAGE1=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
@@ -215,6 +216,7 @@ jobs:
               "schedule-f3": ({"acceptance", "server"}, 30),
               "schedule-command": ({"acceptance", "server"}, 30),
               "announcement-management": ({"acceptance", "server"}, 30),
+              "announcement-service": ({"acceptance", "server"}, 30),
               "downtime-recovery": ({"acceptance", "core"}, 30),
               "finished-timer": ({"acceptance", "core"}, 30),
               "application-plan": ({"acceptance", "core"}, None),
@@ -290,6 +292,9 @@ jobs:
               raise SystemExit(f"Expected 35 schedule command cases, got {found['schedule-command']}")
           if found["announcement-management"] != 18:
               raise SystemExit(f"Expected 18 announcement management cases, got {found['announcement-management']}")
+          # #832 T1a 57 and T1b 35 durable management service cases.
+          if found["announcement-service"] != 92:
+              raise SystemExit(f"Expected 92 announcement service cases, got {found['announcement-service']}")
           if found["downtime-recovery"] != 152:
               raise SystemExit(f"Expected 152 downtime recovery cases, got {found['downtime-recovery']}")
           if found["finished-timer"] != 22:
