@@ -550,6 +550,9 @@ cleanup.
   - **Clean.** Check for staged and unstaged edits and list ignored and other
     untracked files, for example with
     `git status --porcelain=v1 --untracked-files=all --ignored --ignore-submodules=none`.
+    Check for `assume-unchanged` and `skip-worktree` entries, for example with
+    `git ls-files -v`. Verify independently that those entries hide no local
+    edits. If that cannot be verified, keep and report the worktree.
     The worktree is clean when it has no staged or unstaged edits and every
     untracked or ignored path is output of a build in a build tree of that
     worktree. `git worktree remove` deletes ignored files without warning, so
@@ -570,7 +573,8 @@ cleanup.
     option. If a check cannot be completed or Git refuses either command, keep
     and report what remains and follow "Refusal" below.
 
-  For every other unregistered worktree, find every PR in this
+  For every other unregistered worktree, keep and report it if its HEAD is on
+  the first-parent history of local `main`. Otherwise, find every PR in this
   repository whose head branch matches the checked-out branch or whose commits
   include the detached HEAD. Remove only after exactly one same-repository PR
   matches, its merge has been verified on GitHub, and its task issue is still
@@ -578,8 +582,10 @@ cleanup.
   reused or any check is
   uncertain. Apply the same save, use and removal checks as for a registered
   worktree. Keep and report the worktree unless its
-  current HEAD is an ancestor of `origin/main`. In the turn a task closes, apply
-  these checks and the branch checks below to one more closed task from the
+  current HEAD is an ancestor of `origin/main`.
+
+  In the turn a task closes, apply the unregistered-worktree rules above and any
+  applicable merged-PR branch checks below to one more closed task from the
   backlog, until the backlog is clear.
 - **Branches.** After reading back a merge, the coordinator deletes the pull
   request's remote head branch and its local branch. Before each deletion it
