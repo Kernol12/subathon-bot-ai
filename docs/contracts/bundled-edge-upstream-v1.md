@@ -84,12 +84,12 @@ admitted set, so a `read_timeout` or `keep_alive` member cannot reach READY.
 **D3. Auth-budget admission record.** D1 arms no upstream socket read deadline. The 16 s
 response-header timer begins after the successful upstream write notification, which follows
 the server arming its downstream write deadline (GT:2600–2621, 2834–2849; GS:1029–1032,
-2031, 2108–2109; M §5 K2), so it never ends before `T_hdr + 16 s`, at least 1 s after the
-configured server write deadline `T_hdr + 15 s` (§6). Dial, slot wait and upstream write retain
-the separate behavior in §4. This proves M §3's first-byte admission condition (l.113–120). The
-D1 template identity is eligible for registration by #606 after #1206's implementation and new
-admission merge, subject to M §3's remaining requirements. The base identity remains
-unavailable.
+2031, 2108–2109; M §5 K2), so its expiry is due no earlier than `T_hdr + 16 s`, at least 1 s
+after the configured server write deadline `T_hdr + 15 s` (§6). Dial, slot wait and upstream
+write retain the separate behavior in §4. This proves M §3's first-byte admission condition
+(l.113–120). The D1 template identity is eligible for registration by #606 after #1206's
+implementation and new admission merge, subject to M §3's remaining requirements. The base
+identity remains unavailable.
 
 **Reasons.**
 1. (a) removes the cause. With `read_timeout` absent, `ReadTimeout` is 0, and `Read` sets no
@@ -193,21 +193,21 @@ upstream sends one final 200 with `Content-Type: application/octet-stream`, the 
 `Content-Length` and the stated body (by default `Content-Length: 4` and 4 body bytes), unless
 the row overrides it. The client's request carries no `Idempotency-Key` or
 `X-Idempotency-Key` header; "head at `W + x`" means the head and body are sent `x` s after
-`W`; "idle `t`" means the previous exchange on the same upstream connection ended `t` s
-before this request is forwarded. `W` is per attempt. For E01–E09 and E13, establish the
-first `W` within 0.1 s of the server arming its write deadline. For a pooled B row,
-establish the pending read's P within 0.1 s of `W − idle`; for a fresh B connection, establish
-P within 0.1 s of W. For E10–E12, establish that the next body read starts within 0.1 s of the
-preceding scripted bytes. The client reads promptly. Outcomes: client status, dispatches seen
-by the upstream, and same or new upstream connection. Exact timer equality has no oracle: each
-scripted event is at least 0.8 s from the timer it is compared with, and a timer bound in an
-oracle (E09 D1) is checked with that slack. For E08 and E09 D1, the configured response-header
-timer is due at least 1 s after the configured server write deadline: the server arms its write
-deadline `T_hdr + 15 s` before the handler dials or writes upstream (GS:1029–1032, 2031,
-2108–2109), the header timer starts only on the successful upstream write notification
-(GT:2600–2621, 2834–2849; HT:384; D3), and Caddy writes its 504 only after that timer expires
-(GT:2863–2868; RP:481, 1368–1375; CS:449; GS:1700–1710, 2116). The no-final-status oracle also
-depends on U20. The AY probe checks whether a 504 reaches the client (1206.24).
+`W`; "idle `t`" means the previous exchange on the same upstream connection ended `t` s before
+this request is forwarded. `W` is per attempt. For E01–E09 and E13, establish the first `W`
+within 0.1 s of the server arming its write deadline. For a pooled B row, establish the pending
+read's P within 0.1 s of `W − idle`; for a fresh B connection, establish P within 0.1 s of W.
+For E10–E12, establish that the next body read starts within 0.1 s of the preceding scripted
+bytes. The client reads promptly. Outcomes: client status, dispatches seen by the upstream, and
+same or new upstream connection. Exact timer equality has no oracle: each scripted event is at
+least 0.8 s from the timer it is compared with, and a timer bound in an oracle (E09 D1) is
+checked with that slack. For E08 and E09 D1, the configured response-header timer is due at
+least 1 s after the configured server write deadline: the server arms its write deadline
+`T_hdr + 15 s` before the handler dials or writes upstream (GS:1029–1032, 2031, 2108–2109), the
+header timer starts only on the successful upstream write notification (GT:2600–2621,
+2834–2849; HT:384; D3), and Caddy calls `WriteHeader(504)` only after Go handles that timer's
+expiry (GT:2863–2868; RP:481, 1368–1375; CS:449; GS:1700–1710, 2116). The no-final-status
+oracle also depends on U20. The AY probe checks whether a 504 reaches the client (1206.24).
 
 | ID | Case | D1 oracle | B oracle (base) | Source |
 | --- | --- | --- | --- | --- |
@@ -216,13 +216,13 @@ depends on U20. The AY probe checks whether a 504 reaches the client (1206.24).
 | E03 | Bodyless GET. The only pooled socket has been idle for 14 s. The upstream reads the complete request on each attempt and sends the scripted head and body 2 s after that attempt's W. In B, no other idle socket is available, so Go dials a fresh connection for the second dispatch. That write completes within 0.2 s of the first-read failure. | 200; 1 dispatch; same connection | 200 after a replay: 2 dispatches of the same request, the second on a new connection | GT:808–844; GR:1534–1548; RP:662–663 (a bodyless request is sent with `Body = nil`) |
 | E04 | Pooled, idle 14, POST, head at `W + 0.1` | 200; 1 dispatch | same (control) | §2 |
 | E05 | Pooled, idle 15, POST, head at `W + 14` | 200; 1 dispatch; same connection | not an oracle (closure races reuse) | HT:209; GT:1180–1197 |
-| E06 | Pooled, idle 29, POST, head at `W + 14` (B: the pooled connection's 15 s idle read has timed out, so B dials a new connection) | 200; 1 dispatch; same connection | 200; 1 dispatch; new connection (idle read timed out at 15 s) | GT:2278–2279 |
+| E06 | Pooled, idle 29, POST, head at `W + 14` (B: the pooled connection's 15 s idle read has timed out, so B dials a new connection) | 200; 1 dispatch; same connection | 200; 1 dispatch; new connection (idle read timed out before reuse under its configured 15 s deadline) | GT:2278–2279 |
 | E07 | Fresh connection, POST, head at `W + 14` | 200; 1 dispatch | same | row 6 |
 | E08 | Fresh connection, POST. The upstream reads the complete request and sends no response. | Fresh upstream connection closed by the edge after one dispatch, not before `W + 14`. The client receives no final HTTP status: no status line is received before the client connection ends | The edge closes the fresh upstream connection after one dispatch when it handles an applicable timeout. Client status: unknown (U21). | GT:2863–2868; RP:1372–1375; §2 |
 | E09 | Pooled, idle 14, POST; upstream reads the request and never answers | Reused upstream connection closed by the edge after one dispatch; the response-header timer expires no earlier than `W + 15 s`. The client receives no final HTTP status: no status line is received before the client connection ends | 504 (the read deadline at `P + 15 s` selects it) | rows 4, 7; §2 |
-| E10 | Fresh connection, bodyless GET. The client stays connected. Head `Content-Length: 8` and 4 body bytes at `W + 1`, then silence | upstream connection still open at `W + 20` (no edge read deadline) | The stalled body read times out at its configured `P + 15 s` deadline. The edge closes the upstream connection after handling that read error. | rows 8–9 |
+| E10 | Fresh connection, bodyless GET. The client stays connected. Head `Content-Length: 8` and 4 body bytes at `W + 1`, then silence | upstream connection still open at `W + 20` (no edge read deadline) | The stalled body read has a configured deadline of `P + 15 s`. The edge closes the upstream connection after handling the read timeout. | rows 8–9 |
 | E11 | As E10, using a bodyless GET with no pipelined successor. The server has no request body remaining at handler entry (GS:2095–2099, 2298–2307). The client closes its connection at `W + 5`. | the edge then closes the upstream connection; 1 dispatch, no replay; no duration is contracted | The edge closes the upstream connection after handling the observed client disconnect or the stalled body-read timeout. One dispatch, no replay, and no closure duration is contracted. | U10 |
-| E12 | Fresh connection, bodyless GET. The client stays connected. Head with `Content-Length: 3` at `W + 1`; body bytes at `W + 2`, `W + 19`, `W + 20` | the edge does not close the upstream connection during the 17 s gap; the client outcome is not an oracle (U13) | The stalled body read times out at its configured `P + 15 s` deadline. The edge closes the upstream connection after handling that read error. | rows 8, 11 |
+| E12 | Fresh connection, bodyless GET. The client stays connected. Head with `Content-Length: 3` at `W + 1`; body bytes at `W + 2`, `W + 19`, `W + 20` | the edge does not close the upstream connection during the 17 s gap; the client outcome is not an oracle (U13) | If the pending body read returns a timeout from its `P + 15 s` deadline, the edge closes the upstream connection after handling that error. Whether the late bytes arrive before enforcement is unknown. | rows 8, 11 |
 | E13 | AUTH `sign_in` POST, pooled idle 14, a test upstream standing in for the host answers at `W + 3` | The test upstream's scripted status reaches the client; one dispatch | 504 (the read deadline at `P + 15 s` selects it); the upstream's answer is lost at the edge ([lost answers](auth-route-lost-answers-v1.md)) | D3; M §3 |
 | E14 | Producer registration (M §3) | D1 template identity: eligible for registration by #606 after #1206's implementation and new admission merge, subject to M §3's remaining requirements | base `fe400a33…`: unknown; remains unavailable (M TB09 (i)) | D3 |
 | E15 | `launch` with the D1 `caddy.json`, then `ready` | READY (exit 0) | — | §5 |
@@ -253,7 +253,7 @@ depends on U20. The AY probe checks whether a 504 reaches the client (1206.24).
 | U18 | The admitted binary is built from the pinned sources | Contracted: `THIRD_PARTY_NOTICES.md` l.24–29; `edge_admission.py:34` |
 | U19 | Timer outcome at exact equality | Unknown; never an oracle |
 | U20 | Go has enforced the server write deadline by the time a downstream socket write is attempted at least 1 s after the configured deadline (E08, E09 D1) | Unknown by source: the pinned files give no upper bound on runtime handling delay. The AY probe checks for a client-visible 504 in E08 and E09 D1 (1206.24) |
-| U21 | Whether a final status reaches the client in E08 B, where both upstream cutoffs (`P + 15 s`, `H + 15 s`) are due only just after the downstream write deadline | Unknown by source: the pinned files do not order their handling (advisor 1206.21); not measured; no test asserts it (B is not admitted once D1 is, §5) |
+| U21 | Whether a final status reaches the client in E08 B, where the first upstream cutoff may be due just after the configured downstream write deadline (§4 rows 4 and 6). | Unknown by source: the pinned files do not order their handling (advisor 1206.21); not measured; no test asserts it (B is not admitted once D1 is, §5) |
 
 Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 5 unknown (U15, U17, U19, U20, U21).
 
