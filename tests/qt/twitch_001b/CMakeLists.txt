@@ -13,3 +13,8 @@ twitch_001b_suite(server_twitch_001b_lifecycle twitch-001b.lifecycle lifecycle_t
     LABELS intentional-red)
 twitch_001b_suite(server_twitch_001b_isolation twitch-001b.isolation isolation_tests.cpp
     LABELS intentional-red)
+# Tests stage T2, same option and stub.
+twitch_001b_suite(server_twitch_001b_renewal twitch-001b.renewal renewal_tests.cpp
+    LABELS intentional-red)
+twitch_001b_suite(server_twitch_001b_identity twitch-001b.identity identity_tests.cpp
+    LABELS intentional-red)
