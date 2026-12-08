@@ -454,6 +454,8 @@ class UpstreamAdmission(Launcher):
     template no longer launches, and C12 on the shipped `_facts` (pure; U17: Caddy's own key
     matching is not traced, so the near-miss keys are not loaded)."""
 
+    maxDiff = None
+
     def test_e15_d1_ready(self):  # E15: `launch` with the D1 caddy.json, then `ready`
         self.assertEqual((hashlib.sha256(CONFIG.read_bytes()).hexdigest(), shipped().TEMPLATE_SHA256,
                           edge_line(self.edge())), (D1_SHA256, D1_SHA256, READY))
@@ -473,9 +475,9 @@ class UpstreamAdmission(Launcher):
             change(handlers(tree, 'reverse_proxy')[0][1]['transport'], tree)
             return facts(tree, '{env.SUBATHON_EDGE_PRIVATE}')  # unrendered, so C9's storage root is inside
 
-        def second(transport, tree):  # a second reverse_proxy, the first one clean
+        def second(transport, tree, extra=(('read_timeout', '15s'),)):  # a second reverse_proxy
             proxy = {'handler': 'reverse_proxy', 'upstreams': [{'dial': '127.0.0.1:9'}],
-                     'transport': {**transport, 'read_timeout': '15s'}}
+                     'transport': {**transport, **dict(extra)}}
             server(tree)['routes'].insert(-1, {'handle': [proxy], 'terminal': True})
 
         rows = {'exact': (lambda p, t: None, [])}
@@ -490,6 +492,10 @@ class UpstreamAdmission(Launcher):
             rows['read_timeout ' + name] = ((lambda v: lambda p, t: p.update(read_timeout=v))(value), ['C12'])
         rows['keep_alive'] = (lambda p, t: p.update(keep_alive={'enabled': False}), ['C12'])
         rows['second proxy'] = (second, ['C12'])
+        rows['first proxy'] = (lambda p, t: (second(p, t, ()), p.update(read_timeout='15s')), ['C12'])
+        # §5 order: C12 directly after C7, so before `servers` (the proxy kept outside `servers`)
+        rows['order'] = (lambda p, t: (p.update(read_timeout='15s'), t.update(moved=t['apps']['http'].pop('servers')),
+                                       t['apps']['http'].update(servers={})), ['C12', 'servers'])
         rows['no transport'] = (lambda p, t: handlers(t, 'reverse_proxy')[0][1].pop('transport'), ['C6'])
         self.assertEqual({name: run(change) for name, (change, _) in rows.items()},
                          {name: wanted for name, (_, wanted) in rows.items()})
