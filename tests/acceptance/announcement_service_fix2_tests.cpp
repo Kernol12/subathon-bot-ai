@@ -170,13 +170,14 @@ TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
 }
 
 // (b) E13b: recover [H1, H2] with removed {0} and K1. Live admit [H1] (only element), then
-// [H3, H1, H4] (middle), then [H4, H1] (trailing). Oracle: as (a), H2, H3, H4, then empty.
+// [H3, H1, H4] (middle), then [H3, H1] (trailing). H4 is offered only after H1, so a filter that
+// stops at a removed arrival loses it (d7a). Oracle: as (a), H2, H3, H4, then empty.
 TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     recover({kept(H1), kept(H2)}, K1, {0});
     admit(H1);
     const std::array middle{arrival(H3), arrival(H1), arrival(H4)};
     svc.admit(middle);
-    const std::array trailing{arrival(H4), arrival(H1)};
+    const std::array trailing{arrival(H3), arrival(H1)};
     svc.admit(trailing);
     capture({{H2, ActionAuthority::grant_withdrawn},
              {H3, ActionAuthority::grant_withdrawn},
