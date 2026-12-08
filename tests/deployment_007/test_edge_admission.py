@@ -484,15 +484,31 @@ class UpstreamAdmission(Launcher):
         for key in UPSTREAM_KEYS:  # each 9-key subset; a missing max_conns_per_host is C6's (§5)
             rows['minus ' + key] = ((lambda k: lambda p, t: p.pop(k))(key), ['C6'] if key == 'max_conns_per_host' else [])
         # §5 near-miss keys, then other keys: case and trailing-space variants of an admitted key
-        # (no folding or trimming on the allowlist side) and a Caddy transport key outside it.
+        # (no folding or trimming on the allowlist side), a prefix of one (whole strings, l.147)
+        # and a Caddy transport key outside it.
         for key in ('Read_Timeout', 'READ_TIMEOUT', 'read_timeout ', 'read-timeout', 'readtimeout',
-                    'Write_Timeout', 'write_timeout ', 'dial_fallback_delay'):
+                    'Write_Timeout', 'write_timeout ', 'write_time', 'dial_fallback_delay'):
             rows['plus ' + repr(key)] = ((lambda k: lambda p, t: p.update({k: '15s'}))(key), ['C12'])
         for name, value in (('15s', '15s'), ('0s', '0s'), ('number 0', 0)):
             rows['read_timeout ' + name] = ((lambda v: lambda p, t: p.update(read_timeout=v))(value), ['C12'])
         rows['keep_alive'] = (lambda p, t: p.update(keep_alive={'enabled': False}), ['C12'])
+        rows['keep_alive enabled'] = (lambda p, t: p.update(keep_alive={'enabled': True}), ['C12'])  # l.152-153
+        # C12 reads keys only (l.146-148): an admitted key with another value, or alone, holds (l.150)
+        rows['write_timeout 5s'] = (lambda p, t: p.update(write_timeout='5s'), [])
+        rows['only max_conns_per_host'] = (lambda p, t: [p.pop(k) for k in list(p) if k != 'max_conns_per_host'], [])
         rows['second proxy'] = (second, ['C12'])
         rows['first proxy'] = (lambda p, t: (second(p, t, ()), p.update(read_timeout='15s')), ['C12'])
+        # every proxy (l.146): clean, dirty, clean in walk order; a proxy without transport has no
+        # keys (l.148) but leaves C6 failing (l.150-151), and C6 comes before C12 (l.156-157)
+        rows['middle of three'] = (lambda p, t: (second(p, t), second(p, t, ())), ['C12'])
+        rows['transportless first'] = (lambda p, t: (second(p, t), handlers(t, 'reverse_proxy')[0][1].pop('transport')),
+                                       ['C6', 'C12'])
+        rows['transportless second'] = (lambda p, t: (second(p, t, ()), p.update(read_timeout='15s'),
+                                                      handlers(t, 'reverse_proxy')[1][1].pop('transport')),
+                                        ['C6', 'C12'])
+        # only `reverse_proxy` handlers count (l.146): a `transport` on another handler is not read
+        rows['non-proxy transport'] = (lambda p, t: server(t)['routes'].insert(-1, {'handle': [
+            {'handler': 'static_response', 'transport': {'read_timeout': '15s'}}]}), [])
         # §5 order: C12 directly after C7, so before `servers` (the proxy kept outside `servers`)
         rows['order'] = (lambda p, t: (p.update(read_timeout='15s'), t.update(moved=t['apps']['http'].pop('servers')),
                                        t['apps']['http'].update(servers={})), ['C12', 'servers'])

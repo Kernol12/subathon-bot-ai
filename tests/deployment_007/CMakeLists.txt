@@ -14,9 +14,11 @@ set(sbt_d007_modules test_edge_forwarding test_edge_refusals test_edge_limits
     test_edge_logs test_edge_reload test_edge_ready test_edge_gate test_edge_admission test_edge_profile)
 # #1206 tests stage T1 (default OFF): ON passes SUBATHON_DEPLOYMENT_1206_T1=1 to every module, which
 # swaps in the new and revised rows, and adds test_edge_upstream. OFF registers exactly the nine
-# modules above, unchanged. The implementation stage removes the option and the old expectations.
+# modules above, unchanged, and passes SUBATHON_DEPLOYMENT_1206_T1=0, so a value inherited from the
+# calling environment never switches the rows on. The implementation stage removes the option and
+# the old expectations.
 option(SUBATHON_BUILD_DEPLOYMENT_1206_T1 "Run the #1206 bundled-edge-upstream-v1 test rows" OFF)
-set(sbt_d007_t1 "")
+set(sbt_d007_t1 ";SUBATHON_DEPLOYMENT_1206_T1=0")
 if(SUBATHON_BUILD_DEPLOYMENT_1206_T1)
     list(APPEND sbt_d007_modules test_edge_upstream)
     set(sbt_d007_t1 ";SUBATHON_DEPLOYMENT_1206_T1=1")

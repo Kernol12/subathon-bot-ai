@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""#1206 tests stage T1: the upstream read-deadline rows E01-E09 and E13 of
+"""#1206 tests stage T1: the upstream read-deadline rows E01-E09, E11 and E13 of
 docs/contracts/bundled-edge-upstream-v1.md §6, D1 oracles only, each row on its own edge and
 test upstream, against the shipped template. Registered only with the default-OFF option
 SUBATHON_BUILD_DEPLOYMENT_1206_T1 (README). Slow: about four minutes.
 
 Times are time.monotonic() of this process. W is when the upstream holds the whole request, so
-never earlier than Caddy's W. Premises (§6 defaults) fail a row with "premise:"; they are not
-oracles. Stated limits assert nothing they leave open: no client final 200 or 504 (#1232); no
-E10-E12 (#1231, #1234); a dispatch count only where §8 names no replay trigger (#1221)."""
+never earlier than Caddy's W. Premises (§6 defaults) fail a row with "premise:"; they are
+fixture failures, not oracles. Stated limits assert nothing they leave open: no client final
+200 or 504 (#1232); no E10 or E12, and of E11 only its dispatch count, without any closure
+(#1231, #1234); a dispatch count only where §8 names no replay trigger (#1221)."""
+import os
 import re
 import select
 import socket
@@ -15,17 +17,24 @@ import sys
 import threading
 import time
 import unittest
+from pathlib import Path
 
-from edge_harness import ADDRESS, Edge, request
+from edge_harness import ADDRESS, Edge, request, tcp_sockets
 
 ANSWER = (b'HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\n\r\n'
           b'\x00\x01\x02\x03')  # §6 default: one final 200 with 4 body bytes
+PARTIAL = (b'HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 8\r\n\r\n'
+           b'\x00\x01\x02\x03')  # E11 (as E10): the head with Content-Length 8 and 4 body bytes, then silence
 POST = request(b'Content-Type: application/octet-stream', b'Content-Length: 4', method=b'POST', body=b'data')
 GET = request()  # bodyless: no Content-Length, no Transfer-Encoding, no body bytes
 SIGN_IN = request(b'Content-Type: application/json', b'Content-Length: 2', method=b'POST',
                   target=b'/api/account/v1/sign-in', body=b'{}')  # synthetic AUTH sign_in stand-in
 TOLERANCE = 0.1  # §6: W within 0.1 s of the server arming its write deadline; idle within 0.1 s
-SLACK = 0.8  # §6: a timer bound in an oracle (E09 D1) is checked with this slack
+SLACK = 0.8  # §6: each scripted event at least 0.8 s from its timer; E09 D1's timer bound uses it too
+# D1 timers that an upstream send is compared with: the response-header timer (15 s after the
+# request write) and the server write deadline (header read + 15 s). Both start no earlier than
+# the client's send, so a send at most TIMER - SLACK after the client's send keeps the margin.
+TIMER = 15.0
 BOUND = 45.0  # s after W that a row waits for a closure or the client's end: a harness bound, no oracle
 
 
@@ -49,14 +58,34 @@ def rest(data):
     return body[int(size.group(1)) if size else 0:]
 
 
+def queued(pid, local, remote, column):
+    """tx_queue (column 0: bytes sent, not yet acknowledged) or rx_queue (column 1: bytes
+    received, not yet read by the process) of the established TCP socket (local, remote) that
+    `pid` owns, from the /proc tables edge_harness.tcp_sockets reads; None when it has none."""
+    if (local, remote) not in tcp_sockets(pid, '01'):
+        return None
+    for table in ('net/tcp', 'net/tcp6'):
+        for line in (Path('/proc') / str(pid) / table).read_text().splitlines()[1:]:
+            fields = line.split()
+            ports = (int(fields[1].split(':')[1], 16), int(fields[2].split(':')[1], 16))
+            if ports == (local, remote) and fields[3] == '01':
+                return int(fields[4].split(':')[column], 16)
+    return None
+
+
 class Upstream:
     """Test-only upstream on loopback: keeps every connection open, answers the n-th whole
-    request `plan[n]` s after its W (None: never) and records each request's (connection, W),
-    each answer's send time and the time the edge closed each connection (accept order)."""
+    request with `answer` `plan[n]` s after its W (None: never) and records each request's
+    (connection, W), each answer's send time and the time the edge closed each connection
+    (accept order). For a silent request with `check`, it records the time at or after
+    W + `check` at which it saw that connection still open. With `pid` (the edge) it records
+    when the edge had read every byte of an answer (the edge's kernel acknowledged them here,
+    then the edge's socket held none unread)."""
 
-    def __init__(self, plan):
-        self.plan, self.lock = plan, threading.Lock()
+    def __init__(self, plan, answer=ANSWER, check=None):
+        self.plan, self.answer, self.check, self.pid, self.lock = plan, answer, check, None, threading.Lock()
         self.requests, self.sent, self.closed, self.peers = [], {}, {}, []
+        self.opened, self.consumed = {}, {}
         self.listener = socket.create_server((ADDRESS, 0))
         self.port = self.listener.getsockname()[1]
         threading.Thread(target=self._accept, daemon=True).start()
@@ -90,6 +119,22 @@ class Upstream:
                 self.closed[number] = time.monotonic()
         return chunk
 
+    def _open(self, peer, number, checkpoint):
+        """Records `now` when `now` >= `checkpoint` and `peer` is then still open (nothing readable)."""
+        now = time.monotonic()
+        if now >= checkpoint and not select.select([peer], [], [], 0)[0]:
+            with self.lock:
+                self.opened[number] = now
+
+    def _consumed(self, peer, index, until):
+        pair = (peer.getsockname()[1], peer.getpeername()[1])  # (this upstream's port, the edge's port)
+        while time.monotonic() < until:
+            if queued(os.getpid(), *pair, 0) == 0 and queued(self.pid, pair[1], pair[0], 1) == 0:
+                with self.lock:
+                    self.consumed[index] = time.monotonic()
+                return
+            time.sleep(0.01)
+
     def _serve(self, peer, number):
         buffer = b''
         try:
@@ -105,22 +150,32 @@ class Upstream:
                     self.requests.append((number, w))
                 delay = self.plan[index] if index < len(self.plan) else None
                 moment = w + (BOUND if delay is None else delay)
-                while (chunk := self._until(peer, number, moment)) is not None:  # the edge may close first
-                    if not chunk:
-                        return
-                    buffer += chunk
+                checks = (w + self.check,) if delay is None and self.check is not None else ()
+                for until in (*checks, moment):
+                    while (chunk := self._until(peer, number, until)) is not None:  # the edge may close first
+                        if not chunk:
+                            return
+                        buffer += chunk
+                    if until != moment:
+                        self._open(peer, number, until)
                 if delay is None:
                     return
-                peer.sendall(ANSWER)
+                peer.sendall(self.answer)
                 with self.lock:
                     self.sent[index] = time.monotonic()
+                if self.pid is not None:
+                    self._consumed(peer, index, time.monotonic() + 2.5)
         except (OSError, ValueError):  # closed by close() at the end of the row
             return
 
 
 def converse(edge, data, moment, end, answer):
     """A TLS client connected just before `moment` sends `data` at `moment`, then reads until its
-    connection ends, `end`, or (with `answer`) one whole response: (send time, bytes, socket)."""
+    connection ends, `end`, or (with `answer`) one whole response: (send time, bytes, socket,
+    why the read stopped, when). Why: 'complete' (one whole response), 'eof' (the edge closed
+    the connection), 'reset' (the edge reset it; or 'reset: ...', a TLS read error after the
+    edge ended the TCP connection, since this side never closes it while reading), 'timeout'
+    (`end` passed) or 'error: ...' (any other read error, TCP still established)."""
     time.sleep(max(0.0, moment - 0.5 - time.monotonic()))  # read_header_timeout 10 s: connect late
     client = edge.connect()
     time.sleep(max(0.0, moment - time.monotonic()))
@@ -131,42 +186,59 @@ def converse(edge, data, moment, end, answer):
             client.settimeout(max(0.01, end - time.monotonic()))
             chunk = client.recv(65536)
             if not chunk:
+                why = 'eof'
                 break
             raw += chunk
-    except (socket.timeout, OSError):
-        pass
-    return sent, raw, client
+        else:
+            why = 'complete' if answer and whole(raw) else 'timeout'
+    except socket.timeout:
+        why = 'timeout'
+    except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+        why = 'reset'
+    except OSError as error:  # e.g. OpenSSL 3.5's RECORD_LAYER_FAILURE when the edge resets
+        state = client.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 1)[0]  # tcpi_state; 1: ESTABLISHED
+        why = f"{'error' if state == 1 else 'reset'}: {error!r} (TCP state {state})"
+    return sent, raw, client, why, time.monotonic()
 
 
 class Rows(unittest.TestCase):
     def setUp(self):
         self.started, self.facts = time.monotonic(), None
 
-    def tearDown(self):  # the duration of each slow row, and its observations (the client's line unasserted)
+    def tearDown(self):  # the duration of each slow row and its observations (the client's line is
+        # asserted only in the silent rows E08 and E09; `slack` is TIMER - SLACK minus the send delay)
         sys.stderr.write(f'{self.id()}: {time.monotonic() - self.started:.1f} s {self.facts}\n')
 
-    def row(self, data, idle, delay):
+    def row(self, data, idle, delay, check=None, answer=ANSWER, close=None):
         """One §6 row. `idle` None: a fresh upstream connection; else one primed pooled connection
         whose exchange ends `idle` s before the row's request is forwarded. The upstream sends
-        the head and body `delay` s after each attempt's W (None: never)."""
-        upstream = Upstream([0.0] * (idle is not None) + [delay, delay])
+        `answer` `delay` s after each attempt's W (None: never; then `check` is the open checkpoint
+        after W). With `close`, the client closes its connection `close` s after its send."""
+        upstream = Upstream([0.0] * (idle is not None) + [delay, delay], answer, check)
         self.addCleanup(upstream.close)
         edge = Edge(upstream=f'{ADDRESS}:{upstream.port}')
         self.addCleanup(edge.close)
+        upstream.pid = edge.caddy.pid if close is not None else None
         primed = int(idle is not None)
-        moment = time.monotonic() + 0.5
+        moment, starts = time.monotonic() + 0.5, {}
         if primed:  # one idle upstream socket; the priming client stays connected (#1234)
-            _, _, client = converse(edge, GET, moment, moment + 5, True)
+            starts[0], _, client, why, done = converse(edge, GET, moment, moment + 5, True)
             self.addCleanup(client.close)
-            done = time.monotonic()
-            self.assertEqual((len(upstream.peers), list(upstream.sent), upstream.closed), (1, [0], {}),
-                             'premise: one primed idle upstream connection')
-            moment = max(upstream.sent[0] + idle, done + 0.05)  # 0.05: the edge pools it after body EOF
-        sent, raw, client = converse(edge, data, moment, moment + BOUND, delay is not None)
-        self.addCleanup(client.close)
+            self.assertEqual((why, len(upstream.peers), list(upstream.sent), upstream.closed),
+                             ('complete', 1, [0], {}), 'premise: one primed idle upstream connection')
+            moment = max(upstream.sent[0] + idle, done)  # the priming exchange seen complete
+        end = moment + (BOUND if close is None else close)
+        sent, raw, client, why, ended = converse(edge, data, moment, end, delay is not None and close is None)
+        closing = time.monotonic()
+        if close is None:
+            self.addCleanup(client.close)
+        else:
+            client.close()
+        starts[primed] = sent
         deadline = time.monotonic() + (2.5 if delay is not None else BOUND)
         while time.monotonic() < deadline and not (  # the row's upstream outcome, or a replay, settles
-                primed in upstream.sent or upstream.closed.keys() & {n for n, _ in upstream.requests[primed:]}):
+                (close is None and primed in upstream.sent)
+                or upstream.closed.keys() & {n for n, _ in upstream.requests[primed:]}):
             time.sleep(0.05)
         time.sleep(0.5)
         requests = upstream.requests[primed:]
@@ -174,12 +246,36 @@ class Rows(unittest.TestCase):
         if requests:
             self.assertLessEqual(w - sent, TOLERANCE, 'premise: W within 0.1 s of the write deadline (§6)')
         if requests and primed:
-            self.assertLessEqual(abs(w - upstream.sent[0] - idle), TOLERANCE, f'premise: idle {idle} s (§6)')
-        closed = upstream.closed.get(connection)
+            self.assertLessEqual(max(abs(w - upstream.sent[0] - idle), abs(w - done - idle)), TOLERANCE,
+                                 f'premise: idle {idle} s (§6)')
+        for index, start in starts.items():  # each actual send, against the D1 timers (§6)
+            if index in upstream.sent:
+                self.assertLessEqual(upstream.sent[index] - start, TIMER - SLACK,
+                                     f'premise: send {index} at least {SLACK} s before the D1 timers')
+        closed, opened = upstream.closed.get(connection), upstream.opened.get(connection)
+        consumed = upstream.consumed.get(primed)
         self.facts = {'dispatches': len(requests), 'connection': connection, 'open': primed in upstream.sent,
-                      'closed': None if closed is None else round(closed - w, 2),
-                      'line': raw.split(b'\r\n', 1)[0] if b'\r\n' in raw else None}
+                      'closed': None if closed is None else closed - w,
+                      'open at': None if opened is None else opened - w,
+                      'slack': TIMER - SLACK - (upstream.sent[primed] - sent) if primed in upstream.sent else None,
+                      'line': raw.split(b'\r\n', 1)[0] if b'\r\n' in raw else None, 'end': why,
+                      'ended': ended - sent, 'consumed': None if consumed is None else consumed - sent,
+                      'closing': closing - sent}  # s after the client's send
         return self.facts
+
+    def silent(self, facts, bound):
+        """E08 and E09 D1: no status line before the client connection ends (EOF or a reset), and the
+        edge closes the upstream connection after it was seen open at W + `bound` or later. A
+        client read that only timed out or failed otherwise, or a closure first seen at or after
+        W + `bound` without that open checkpoint, is a fixture failure."""
+        closed, opened = facts['closed'], facts['open at']
+        self.assertIsNone(facts['line'], 'a status line reached the client')
+        self.assertFalse(closed is not None and opened is None and closed < bound, f'closed before W + {bound}')
+        self.assertIn(facts['end'].split(':')[0], ('eof', 'reset'),
+                      'premise: the client connection ended (EOF or reset)')
+        self.assertFalse(closed is not None and opened is None, f'premise: the open checkpoint at W + {bound}')
+        self.assertTrue(opened is not None and opened >= bound and closed is not None and closed > opened,
+                        f'the edge closed the upstream connection after W + {bound}')
 
     # Head at W + x: one dispatch; pooled rows on the primed connection (0); the head sent while
     # that connection is open (§4 (a) rows 5-7: only the 15 s response-header timer from W).
@@ -215,18 +311,28 @@ class Rows(unittest.TestCase):
         facts = self.row(SIGN_IN, 14, 3)
         self.assertEqual((facts['dispatches'], facts['open']), (1, True))
 
-    # A silent upstream: the edge closes the row's connection after one dispatch, no earlier than
-    # the stated time after W, and no status line reaches the client before its connection ends.
+    # A silent upstream: one dispatch, then the checks of `silent` (E08: W + 14; E09: the 15 s
+    # response-header timer with the 0.8 s slack). The client outcome follows source order (§6).
     def test_e08_fresh_silent(self):  # E08 (GT:2863-2868; RP:1372-1375): not before W + 14
-        facts = self.row(POST, None, None)
-        self.assertEqual((facts['dispatches'], facts['closed'] is not None and facts['closed'] >= 14,
-                          facts['line']), (1, True, None))
+        facts = self.row(POST, None, None, check=14)
+        self.assertEqual(facts['dispatches'], 1)
+        self.silent(facts, 14)
 
     def test_e09_pooled_idle_14_silent(self):  # E09 (rows 4, 7): header timer no earlier than W + 15 s
-        facts = self.row(POST, 14, None)
-        self.assertEqual((facts['dispatches'], facts['connection'],
-                          facts['closed'] is not None and facts['closed'] >= 15 - SLACK, facts['line']),
-                         (1, 0, True, None))
+        facts = self.row(POST, 14, None, check=15 - SLACK)
+        self.assertEqual((facts['dispatches'], facts['connection']), (1, 0))
+        self.silent(facts, 15 - SLACK)
+
+    # E11, its dispatch count only: a fresh connection never replays (GT:822-830, advisor 1206.6).
+    # Checkpoint: the edge read the whole partial answer before the client closed, so the round
+    # trip had its response head; Go replays only a round trip that failed (U9). No closure, closure
+    # time or client status is asserted (#1231, #1234; §6 E11 contracts no duration).
+    def test_e11_fresh_get_partial_client_close(self):  # E11 (U10): the client closes at W + 5
+        facts = self.row(GET, None, 1, answer=PARTIAL, close=5)
+        self.assertLessEqual(facts['dispatches'], 1, 'a replay')  # seen at any time, it fails the row
+        self.assertTrue(facts['consumed'] is not None and facts['consumed'] < facts['closing'],
+                        'premise: the edge read the whole partial answer before the client closed')
+        self.assertEqual((facts['dispatches'], facts['connection']), (1, 0))
 
 
 if __name__ == '__main__':
