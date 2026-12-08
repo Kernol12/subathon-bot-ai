@@ -63,6 +63,7 @@ endif()
 if(SUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1)
     add_executable(server_announcement_service_t1
         acceptance/announcement_service_tests.cpp
+        acceptance/announcement_service_c0_tests.cpp
         acceptance/announcement_service_stub.cpp
         "${PROJECT_SOURCE_DIR}/server/src/event_announcement_producer.cpp")
     target_include_directories(server_announcement_service_t1 PRIVATE
