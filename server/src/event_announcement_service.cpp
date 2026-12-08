@@ -101,8 +101,9 @@ struct Recorded {
 
 } // namespace
 
-// The service's state. Only the service owns it (state_). A unit body or completion that the
-// store runs later holds it through a weak_ptr, so nothing keeps it alive beyond the service.
+// The service's state. Only the service owns it (state_). A unit body, completion or recovery
+// completion that the store runs later holds a weak_ptr and locks it only for the duration of
+// that call, so nothing keeps it alive after the service once that call returns.
 // If the service is gone, a body returns Unavailable without staging, and a completion makes no
 // producer call and runs its reply once, with Unavailable and no success payload (C1 l.72,
 // l.112). Deferred owner operations live inside the state and die with it.
