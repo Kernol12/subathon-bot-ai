@@ -296,9 +296,9 @@ jobs:
           # #832 T1a 57 and T1b 35 durable management service cases.
           if found["announcement-service"] != 92:
               raise SystemExit(f"Expected 92 announcement service cases, got {found['announcement-service']}")
-          # #832 fix round 2 V832I-1..3 cases, in their own executable (advisor 832.86).
-          if found["announcement-service-fix2"] != 12:
-              raise SystemExit(f"Expected 12 announcement service fix round 2 cases, got {found['announcement-service-fix2']}")
+          # #832 fix rounds 2–4 V832I-1..3 and V832I2-1 cases, in their own executable (advisor 832.86).
+          if found["announcement-service-fix2"] != 13:
+              raise SystemExit(f"Expected 13 announcement service fix round cases, got {found['announcement-service-fix2']}")
           if found["downtime-recovery"] != 152:
               raise SystemExit(f"Expected 152 downtime recovery cases, got {found['downtime-recovery']}")
           if found["finished-timer"] != 22:

@@ -17,9 +17,14 @@ namespace {
 // forwards to std::malloc (std::aligned_alloc when over-aligned), and every delete form to
 // std::free, so no new/delete pair is mismatched.
 bool allocation_fault = false;
+// V832I2-1 fault: while counting, allocations are numbered from 1 in counted, and the one
+// numbered fail_at fails like the V832I-3 fault (fail_at 0: none fails).
+bool counting = false;
+std::size_t counted = 0;
+std::size_t fail_at = 0;
 
 void *allocate(std::size_t size, std::size_t alignment) noexcept {
-    if (allocation_fault) {
+    if (allocation_fault || (counting && ++counted == fail_at)) {
         return nullptr;
     }
     size = size == 0 ? 1 : size;
@@ -124,6 +129,10 @@ const auto H0 = action("h0");
 const auto H3 = action("h3");
 const EventAnnouncementAction H4{H1.event, {"rule", "v2", "A", "2", 1}, "presentation"};
 const auto H5 = action("h5");
+// Fix round 4 (V832I2-2): H6 and H7 are each offered once, in a batch or restart that begins
+// (H6) or ends (H7) with a removed head. Oracles: build/evidence/832/impl-fix4-tests/03-oracles.md.
+const auto H6 = action("h6");
+const auto H7 = action("h7");
 
 // The exact next head of the captured observation, or nullopt.
 std::optional<EventAnnouncementAction> next_head(const AnnouncementService &service) {
@@ -138,7 +147,10 @@ std::optional<EventAnnouncementAction> next_head(const AnnouncementService &serv
 // (a) E13b with an earlier shown arrival H0 and a second removed head H5. Recover
 // [H0 shown, H1, H5, H2] with removed {1, 2} and K1. Restart in place three times: H1 and H5 in
 // the middle; H1 leading (H0 omitted); H5 trailing (H2, H3, H4 omitted, so unproved and stuck,
-// C0 l.133–139). Then live admit [H5, H1]. Oracle: the queue behind K1 is H2, H3, H4, then empty.
+// C0 l.133–139). Fix round 4 (V832I2-2, gaps G1 and G2): two more in place, [H1, H6] (H1
+// leading) and [H7, H5] (H5 trailing); each fresh head is offered only there and is imported
+// behind the waiting items (event_announcement_producer.cpp l.229). Then live admit [H5, H1].
+// Oracle: the queue behind K1 is H2, H3, H4, H6, H7, then empty.
 TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
     recover({kept(H0, RecoveryDisposition::shown), kept(H1), kept(H5), kept(H2)}, K1, {1, 2});
     const std::array again{
@@ -151,6 +163,12 @@ TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
     const std::array trailing{kept(H0, RecoveryDisposition::shown), kept(H1), kept(H5)};
     life = "fixture lifetime four";
     svc.restart(life, trailing);
+    const std::array fresh_leading{kept(H1), kept(H6)};
+    life = "fixture lifetime five";
+    svc.restart(life, fresh_leading);
+    const std::array fresh_trailing{kept(H7), kept(H5)};
+    life = "fixture lifetime six";
+    svc.restart(life, fresh_trailing);
     const std::array removed{arrival(H5), arrival(H1)};
     svc.admit(removed);
     capture({{H2, ActionAuthority::grant_withdrawn},
@@ -166,6 +184,14 @@ TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
     EXPECT_EQ(seen(), held(K1, "next other stuck"));
     EXPECT_EQ(next_head(svc), std::optional{H4});
     svc.resolve(H4, RecoveryDisposition::shown);
+    capture({{H6, ActionAuthority::grant_withdrawn}, {H7, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next other stuck"));
+    EXPECT_EQ(next_head(svc), std::optional{H6});
+    svc.resolve(H6, RecoveryDisposition::shown);
+    capture({{H7, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next other stuck"));
+    EXPECT_EQ(next_head(svc), std::optional{H7});
+    svc.resolve(H7, RecoveryDisposition::shown);
     capture({});
     EXPECT_EQ(seen(), held(K1));
 }
@@ -176,7 +202,9 @@ TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
 // creates no new occurrence, producer #792 (C0 l.3), pinned by
 // RetriesAndConflictsCannotCreateNewOccurrence (event_announcement_tests.cpp l.186–212); for a
 // waiting H3, by the producer's submission check (event_announcement_producer.cpp l.94, l.104).
-// Oracle: as (a), H2, H3, H4, then empty.
+// Fix round 4 (V832I2-2, gaps G3 and G4): then [H1, H6] (leading) and [H7, H1] (trailing); each
+// fresh head is offered only there and admitted in batch order (l.105). Oracle: as (a), H2, H3,
+// H4, H6, H7, then empty.
 TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     recover({kept(H1), kept(H2)}, K1, {0});
     admit(H1);
@@ -184,6 +212,10 @@ TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     svc.admit(middle);
     const std::array trailing{arrival(H3), arrival(H1)};
     svc.admit(trailing);
+    const std::array leading{arrival(H1), arrival(H6)};
+    svc.admit(leading);
+    const std::array fresh_trailing{arrival(H7), arrival(H1)};
+    svc.admit(fresh_trailing);
     capture({{H2, ActionAuthority::grant_withdrawn},
              {H3, ActionAuthority::grant_withdrawn},
              {H4, ActionAuthority::grant_withdrawn}});
@@ -197,6 +229,14 @@ TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     EXPECT_EQ(seen(), held(K1, "next other stuck"));
     EXPECT_EQ(next_head(svc), std::optional{H4});
     svc.resolve(H4, RecoveryDisposition::shown);
+    capture({{H6, ActionAuthority::grant_withdrawn}, {H7, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next other stuck"));
+    EXPECT_EQ(next_head(svc), std::optional{H6});
+    svc.resolve(H6, RecoveryDisposition::shown);
+    capture({{H7, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next other stuck"));
+    EXPECT_EQ(next_head(svc), std::optional{H7});
+    svc.resolve(H7, RecoveryDisposition::shown);
     capture({});
     EXPECT_EQ(seen(), held(K1));
 }
@@ -490,6 +530,106 @@ TEST_F(FaultTest, V832I_3c_FaultWhileDrainingBufferedArrivalsRepliesOnceAndFence
                 }},
            {H1, Choice::hold});
     expect_fenced_after_fault(1);
+}
+
+// ---- Fix round 4, V832I2-1 (C1 l.212–219; 832.85 (c); oracles:
+// build/evidence/832/impl-fix4-tests/03-oracles.md): a fault inside the recovery completion. The
+// writer contains it (sqlite_writer.cpp l.704–711), so what the completion published before the
+// fault stays. Recover [H1, H5, H2] with removed {0, 1} and K1. A clean run counts the N
+// allocations made while the store runs the completion (its copy of the read included, fixture
+// l.142); each run k = 1..N fails the k-th, on a fresh owner, for each intake path. Oracle: the
+// owner stays fenced, so a Cancel is Unavailable at S3 step 4 with no lookup (as V832I-3), and the
+// producer's queue is empty (fault before adoption) or exactly [H2]: no removed head, and not the
+// fresh H3 of the dropped intake. The run k = N+1 counts N again and is ready with both removals
+// installed: the queue is H2, H3.
+class RecoveryFault final : public FaultTest {
+  public:
+    enum class Intake { admit, restart };
+    void TestBody() override {}
+
+    // Fails the nth allocation (0: none); returns the allocations counted while the store ran the
+    // recovery completion.
+    std::size_t recover_failing(std::size_t nth) {
+        arrivals.value = std::vector{kept(H1), kept(H5), kept(H2)};
+        store.recoveries.emplace_back(WorkAdmission::admitted, RecoveredState{K1, {0, 1}});
+        svc.recover(life);
+        counted = 0;
+        fail_at = nth;
+        counting = true;
+        try {
+            store.drain();
+        } catch (...) { // as the writer's complete()
+        }
+        counting = false;
+        return counted;
+    }
+    // Offers both removed heads and the fresh H3 on one intake path.
+    void offer(Intake intake) {
+        if (intake == Intake::admit) {
+            const std::array batch{arrival(H1), arrival(H5), arrival(H3)};
+            svc.admit(batch);
+            return;
+        }
+        const std::array list{kept(H1), kept(H5), kept(H2), kept(H3)};
+        life = "fixture lifetime two";
+        svc.restart(life, list);
+    }
+    // The producer's whole queue, read past the service: the front head under the Hold (or a
+    // stuck head), resolved as shown, until no head is left.
+    std::vector<EventAnnouncementAction> queue() {
+        std::vector<EventAnnouncementAction> heads;
+        while (heads.size() < 8) {
+            const auto view = producer.management(Disclosure::allowed);
+            const auto *held_view = std::get_if<HeldEventAnnouncementQueue>(&view);
+            const auto *stuck = std::get_if<StuckEventAnnouncement>(&view);
+            if (held_view != nullptr && held_view->next_head) {
+                heads.push_back(held_view->next_head->action);
+            } else if (stuck != nullptr) {
+                heads.push_back(stuck->head);
+            } else {
+                break;
+            }
+            producer.resolve(heads.back(), RecoveryDisposition::shown);
+        }
+        return heads;
+    }
+    void expect_fenced_after(Intake intake) {
+        offer(intake);
+        cancel("O9", {.stage = "result O9"}, {H1, Choice::continue_queue});
+        expect_reply(Out::unavailable);
+        EXPECT_TRUE(store.lookups.empty());
+        expect_fenced();
+        // Empty if the fault came before adoption, else the recovered remaining H2 alone.
+        const auto left = queue();
+        if (!left.empty()) {
+            EXPECT_EQ(left, std::vector{H2});
+        }
+    }
+    void expect_ready_after(Intake intake) {
+        offer(intake);
+        capture({{H2, ActionAuthority::grant_withdrawn}, {H3, ActionAuthority::grant_withdrawn}});
+        EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
+        EXPECT_EQ(queue(), (std::vector{H2, H3}));
+    }
+};
+
+TEST_F(FaultTest, V832I2_1_FaultInTheRecoveryCompletionKeepsTheOwnerFenced) {
+    const auto n = RecoveryFault{}.recover_failing(0);
+    ASSERT_GE(n, 1u);
+    RecordProperty("recovery_completion_allocations", static_cast<int>(n));
+    for (const auto intake : {RecoveryFault::Intake::admit, RecoveryFault::Intake::restart}) {
+        for (std::size_t nth = 1; nth <= n; ++nth) {
+            SCOPED_TRACE(testing::Message()
+                         << (intake == RecoveryFault::Intake::admit ? "admit" : "restart")
+                         << ", fault at allocation " << nth << " of " << n);
+            RecoveryFault run;
+            EXPECT_GE(run.recover_failing(nth), nth);
+            run.expect_fenced_after(intake);
+        }
+        RecoveryFault run;
+        EXPECT_EQ(run.recover_failing(n + 1), n);
+        run.expect_ready_after(intake);
+    }
 }
 
 } // namespace
