@@ -3,6 +3,7 @@
 
 #include "contribution_review_writer_access.hpp"
 #include "intake_recovery_writer_access.hpp"
+#include "keyed_recovery_writer_access.hpp"
 #include "sqlite_connection.hpp"
 #include "sqlite_guarded_projection.hpp"
 #include "sqlite_migration_inspection.hpp"
@@ -1759,6 +1760,13 @@ StorageLimits detail::IntakeRecoveryWriterAccess::limits(const SqliteWorkSession
 detail::IntakeRecoveryRemaining
 detail::IntakeRecoveryWriterAccess::remaining(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->intake_recovery_remaining();
+}
+
+// #1252 tests-stage stub: refuses every work until the implementation stage admits it.
+StorageError detail::KeyedRecoveryWriterAccess::enqueue(SqliteWriter &, RecoveryWorkIncrement,
+                                                        SqliteWriter::Work,
+                                                        SqliteWriter::WorkCompletion) {
+    return StorageError::feature_not_implemented;
 }
 
 StorageLimits detail::ContributionReviewWriterAccess::limits(const SqliteWriter &writer) {
