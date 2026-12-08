@@ -72,9 +72,10 @@ checks are not completion: name the remaining work or the concrete blocker.
   merge hold and create no pin for a test run. The coordinator writes the shared CI edit
   that adds a suite to its existing job in the implementation PR. Routine suite
   enrolment needs no separate owner decision.
-- When the
-  next step requires restricted material, or a provider's safeguard, approval
+- When a provider's safeguard, approval
   review or permission check refuses a step, follow "Security-blocked tasks" in
+  [the advisor part](#advisor).
+- When a task touches restricted material, follow "Restricted material" in
   [the advisor part](#advisor).
 - After a restart, verify the checkout, branch and PR head before running anything.
 
@@ -266,8 +267,49 @@ point 2 gives the reason.
 - Open escalations reach the owner through the digests, as described under
   "Decision log" above.
 - A task with malformed-input tests or HTTP, SDK or ELF material is selected at any
-  hour like any other task. "Security-blocked tasks" below applies when its own
-  conditions are met.
+  hour like any other task. "Restricted material" below applies to it, and
+  "Security-blocked tasks" below applies when its own conditions are met.
+
+### Restricted material
+
+Restricted material is the pinned bounded-HTTP SDK, its patches and internals,
+malformed-HTTP or other malformed-input test material, ELF or binary attestation
+material, and session-ingress edge capture. This definition applies wherever
+this page uses the term.
+
+A task that touches restricted material runs through the coordinator like any
+other task, unless a provider has refused a step of it (owner decision,
+8 December 2026, "BH: B"). It is selected under the selection rules and counts
+against the slot and module limits in [AGENTS.md](../AGENTS.md). It is not
+parked for the material, and the advisor starts no Claude track for it. The
+advisor's former Claude-track tasks #684, #812, #922, #1021, #1118, #1120 and
+#1127 run this way.
+
+- **Who decides.** Before a task's first stage starts, the coordinator records
+  on the issue whether the task touches restricted material. When in doubt, it
+  does. A task without that record is treated as touching it until the record
+  says otherwise.
+- **Protections.** Every brief for a stage or review of such a task states
+  these protections, and every session follows them:
+  - The restricted source is read-only. A change to the SDK or its patches
+    still needs the owner's admission.
+  - At most 3 lines of restricted source are quoted in any brief, report,
+    receipt, PR or issue text.
+  - No SDK path, source or patch appears in a review receipt, PR text or issue
+    comment.
+  - A run on restricted material reports pass or fail and checksums only. Raw
+    listings stay private.
+  - Codex reviews only path-free text summaries of restricted material.
+  - Claude sessions may build and run the material locally, and CI runs it as
+    before. Codex authors and helpers stay excluded, as "Which stages qualify"
+    in "Codex authors and helpers" says.
+- **Refusals.** When any provider's safeguard, approval review or permission
+  check refuses a step, the task stops as "Security-blocked tasks" below and
+  "Refused steps" under "Standing owner rules" say. Nothing in this section
+  allows a retry, a rewording or another provider for a refused step.
+- **Label.** `security-blocked` stays for a refused step. The advisor removes
+  the label from a task that carries it only for restricted material and has
+  no open refused step, and records that on the issue.
 
 ### Security-blocked tasks
 
@@ -297,13 +339,11 @@ every review replaced under "Claude review after a filter-refused Codex review"
 and every takeover under "Codex authors and helpers"
 in the owner's next digest, including when the task continues without the refused
 action. For restricted material that no
-provider has refused, follow steps 1 and 2, including the evidence limits in
-step 2. If the advisor determines that the step cannot proceed within the Claude
-track's safeguards, keep the stop in force, apply the board disposition under step 1 and escalate it as a gap
-under item 1 of "Escalated to the owner".
+provider has refused, follow "Restricted material" above; steps 1 and 2 do not
+apply to it.
 
 1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
-   an otherwise authorized step, or the next step requires restricted material,
+   an otherwise authorized step,
    the coordinator parks the task (or holds it In progress when the Parked limit is
    reached, as [AGENTS.md](../AGENTS.md) says; for a task in the fourth slot, "Leaving the slot" under "Standing owner rules" decides) and records the exact step in a numbered
    question for the advisor. Use `security-blocked` for a safeguard refusal.
@@ -575,9 +615,7 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   a refused step, apart from the one Claude review that item allows and the one
   Claude takeover that "Codex authors and helpers" allows. For
   restricted material that no provider has refused, follow
-  the pre-refusal procedure in "Security-blocked tasks" in the advisor part,
-  including the evidence limits in step 2 and escalation to the owner if the
-  Claude track's safeguards prevent the step from proceeding.
+  "Restricted material" in the advisor part.
 - **Plain second attempt (owner decision, 2026-11-29, "perm rule yes").** This
   item applies only when the permission check of a Claude session's runner refuses
   a command, either its automatic check or its built-in command guard. It never
