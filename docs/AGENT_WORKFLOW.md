@@ -537,26 +537,48 @@ cleanup.
   failed, or when it holds write-protected content. The folder list gives the
   reason. The coordinator's own worktree, the primary checkout and the cache
   folder are never removed.
-- **Unregistered worktrees.** For an unregistered worktree, find every PR in this
+- **Unregistered worktrees.** After fetching `origin`, apply the first-parent
+  rule first (owner decision of 8 December 2026). Remove an unregistered
+  worktree and its checked-out local branch when all of these hold: a local
+  branch other than `main` is checked out; HEAD and that branch tip name the
+  same commit on the first-parent history of `origin/main`; the worktree is
+  clean as described below; no T3 thread bound to it has a running session; its
+  path and branch were not reused; and no check is uncertain. This rule applies
+  regardless of historical PR matches. A worktree on that first-parent history
+  to which the rule does not apply, for example one with a detached HEAD, is
+  kept and reported.
+  - **Clean.** Check for staged and unstaged edits and list ignored and other
+    untracked files, for example with
+    `git status --porcelain=v1 --untracked-files=all --ignored --ignore-submodules=none`.
+    The worktree is clean when it has no staged or unstaged edits and every
+    untracked or ignored path is output of a build in a build tree of that
+    worktree. `git worktree remove` deletes ignored files without warning, so
+    if any path fails that check or its purpose is uncertain, keep and report
+    the worktree.
+  - **Checks.** Apply every general cleanup check of this section, including
+    "When a folder goes", "Save first", "Write-protected content", "How" and
+    "What stays". If the path is missing from the folder list, verify the exact
+    worktree, task and session from the available T3 and task records, then add
+    the path and its disposition to the task's folder list. If ownership cannot
+    be verified, keep and report the worktree.
+  - **Removal.** Recheck the worktree's identity, clean state and live session
+    use immediately before the removal, and arrange that no new session uses it
+    during the cleanup. After removing the worktree, verify that the local
+    branch still points to the same first-parent commit and that no worktree,
+    session, open or parked PR or pending stage uses it. Exclude concurrent ref
+    writers from that final tip check through `git branch -d`. Use no force
+    option. If a check cannot be completed or Git refuses either command, keep
+    and report what remains and follow "Refusal" below.
+
+  For every other unregistered worktree, find every PR in this
   repository whose head branch matches the checked-out branch or whose commits
   include the detached HEAD. Remove only after exactly one same-repository PR
   matches, its merge has been verified on GitHub, and its task issue is still
   closed. Otherwise keep and report the worktree. Keep and report the worktree if its path or branch was
-  reused, its HEAD is on the first-parent history of `main`, or any check is
+  reused or any check is
   uncertain. Apply the same save, use and removal checks as for a registered
-  worktree. After fetching `origin`, keep and report the worktree unless its
-  current HEAD is an ancestor of `origin/main`. One exception applies (owner
-  decision of 8 December 2026). An unregistered worktree that no PR matches and
-  whose HEAD is on the first-parent history of `origin/main` is removed, with
-  its local branch if it has one, when all of these hold after fetching
-  `origin`: it has no staged or unstaged edits and no untracked files other than
-  ignored build output; its HEAD and the tip of its checked-out branch, if any,
-  are that same commit, so it holds no local commits; no T3 thread bound to it
-  has a running session; its path and branch were not reused; and no check is
-  uncertain. Apply "Save first", "Write-protected content", "How" and "What
-  stays" as for a registered worktree. Remove the worktree first, then its
-  local branch with `git branch -d`, each without a force option. If Git
-  refuses either command, keep and report what is left. In the turn a task closes, apply
+  worktree. Keep and report the worktree unless its
+  current HEAD is an ancestor of `origin/main`. In the turn a task closes, apply
   these checks and the branch checks below to one more closed task from the
   backlog, until the backlog is clear.
 - **Branches.** After reading back a merge, the coordinator deletes the pull
