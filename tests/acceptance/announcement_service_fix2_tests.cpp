@@ -174,7 +174,8 @@ TEST_F(ServiceTest, V832I_1a_InPlaceRestartKeepsTheRecoveredRemoval) {
 // [H3, H1, H4] (middle), then [H3, H1] (trailing). H4 is offered only after H1, so a filter that
 // stops at a removed arrival loses it (d7a). Re-offering the admitted H3 adds nothing: a retry
 // creates no new occurrence, producer #792 (C0 l.3), pinned by
-// RetriesAndConflictsCannotCreateNewOccurrence (event_announcement_tests.cpp l.186–212).
+// RetriesAndConflictsCannotCreateNewOccurrence (event_announcement_tests.cpp l.186–212); for a
+// waiting H3, by the producer's submission check (event_announcement_producer.cpp l.94, l.104).
 // Oracle: as (a), H2, H3, H4, then empty.
 TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     recover({kept(H1), kept(H2)}, K1, {0});
@@ -200,7 +201,80 @@ TEST_F(ServiceTest, V832I_1b_LiveAdmitDoesNotRestoreTheRecoveredRemoval) {
     EXPECT_EQ(seen(), held(K1));
 }
 
-// ---- V832I-2 (C1 l.72, l.112; header l.201–203): a reply that destroys the service. The
+// ---- Fix round 3 (advisor 832.91; oracles: build/evidence/832/impl-fix3-tests/01-oracles.md).
+// R832IF2-1, live-owner parity (832.85 (a)): a recovered owner refuses what a live owner that
+// cancelled H1 refuses. The producer's submission identity is SubmissionLess, the event_ref plus
+// the RuleActionKey (event_announcement_producer.cpp l.72–80); admit skips a known submission
+// (l.94) and restart imports none (l.224), and a cancel keeps H1 a submission. So a re-delivery
+// of the removed H1 that differs only in presentation version (1a) or only in lineage (1b) adds
+// nothing (C1 l.212–213). Each row offers it in an in-place restart first (C1 l.208–209: K1
+// stays), then as a live admit. Oracle: H2, then empty, after each path.
+const EventAnnouncementAction H1_other_version{H1.event, H1.action, "presentation-2"};
+const EventAnnouncementAction H1_other_lineage{
+    {"h1", "parent", "root", H2.action}, H1.action, "presentation"};
+
+TEST_F(ServiceTest, R832IF2_1a_RedeliveryWithAnotherPresentationVersionStaysRemoved) {
+    recover({kept(H1), kept(H2)}, K1, {0});
+    life = "fixture lifetime two";
+    const std::array again{kept(H1_other_version), kept(H2)};
+    svc.restart(life, again);
+    capture({{H2, ActionAuthority::grant_withdrawn},
+             {H1_other_version, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
+    svc.resolve(H2, RecoveryDisposition::shown);
+    capture({{H1_other_version, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1));
+    admit(H1_other_version);
+    capture({{H1_other_version, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1));
+}
+
+TEST_F(ServiceTest, R832IF2_1b_RedeliveryWithAnotherLineageStaysRemoved) {
+    recover({kept(H1), kept(H2)}, K1, {0});
+    life = "fixture lifetime two";
+    const std::array again{kept(H1_other_lineage), kept(H2)};
+    svc.restart(life, again);
+    capture({{H2, ActionAuthority::grant_withdrawn},
+             {H1_other_lineage, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
+    svc.resolve(H2, RecoveryDisposition::shown);
+    capture({{H1_other_lineage, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1));
+    admit(H1_other_lineage);
+    capture({{H1_other_lineage, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1));
+}
+
+// R832IF2-3 (re-check probe Y1, byte for byte; kills n4): a recovery whose last cancel was
+// continue_queue has removed heads but no Hold (C1 l.235, l.226–227). The removal still filters a
+// later live admit (C1 l.212–213; a live owner keeps H1 a submission, 832.85 (a)). Without a Hold
+// the view is "stuck H2", then "no stuck" (C0 l.232–234: the withdrawn grant makes it stuck).
+TEST_F(ServiceTest, R832IF2_3_RemovalWithoutAHoldStillFilters) {
+    recover({kept(H1), kept(H2)}, std::nullopt, {0});
+    admit(H1);
+    capture({{H2, ActionAuthority::grant_withdrawn}, {H1, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), std::string{owner_ref} + ": stuck H2");
+    svc.resolve(H2, RecoveryDisposition::shown);
+    capture({{H1, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), std::string{owner_ref} + ": no stuck");
+}
+
+// R832IF2-2 (re-check probe Y2, byte for byte; kills n3): an arrival buffered during a unit's S5
+// owner fence is admitted after the unit (C1 l.141–144) through the same removal filter. The
+// cancel names H3, which is not the head, so its preview is not applied and no S6 fence follows.
+// Oracle: as without the admit, H2, then empty.
+TEST_F(ServiceTest, R832IF2_2_BufferedAdmitIsFiltered) {
+    recover({kept(H1), kept(H2)}, K1, {0});
+    cancel("O9", {.before_completion = [this] { admit(H1); }}, {H3});
+    ASSERT_EQ(replies.size(), 1u);
+    capture({{H2, ActionAuthority::grant_withdrawn}, {H1, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1, "next H2 stuck"));
+    svc.resolve(H2, RecoveryDisposition::shown);
+    capture({{H1, ActionAuthority::grant_withdrawn}});
+    EXPECT_EQ(seen(), held(K1));
+}
+
+// ---- V832I-2(C1 l.72, l.112; header l.201–203): a reply that destroys the service. The
 // ScriptedStore pops each unit before running it, so the next dispatch is already queued when a
 // completion runs (sqlite_writer.cpp l.1515–1519). The reply then runs that queued dispatch on
 // the owner thread, as a nested event loop would. Oracle: the queued command gets exactly one
