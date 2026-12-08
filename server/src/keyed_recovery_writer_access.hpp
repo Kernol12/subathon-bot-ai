@@ -2,7 +2,7 @@
 #pragma once
 
 // #1252: separately admitted atomic recovery work limits (STORAGE-003 r3 l.241-242, advisor
-// rulings 1252.1 and 1252.2). The contract is this header plus the case table in the #1252 PR.
+// rulings 1252.1 to 1252.3). The contract is this header plus the case table in the #1252 PR.
 
 #include <subathon/server/sqlite_writer.hpp>
 
@@ -27,10 +27,13 @@ struct RecoveryWorkIncrement {
 // input (8,388,608 bytes) as 97 kind-7 page rows plus one kind-1 episode row, each inserted and
 // read back once. Readback selectors are assumed to bind nothing; #835 charges its actual
 // selectors and framing within these caps. Cells are charged through the 8-byte per-value
-// charge of the byte counters; there is no separate cell counter. SQL text is bounded per
-// statement by the open() width and in total by attempts times width; there is no separate
-// cumulative text counter. #835 computes its exact increment from its sealed layout and must
-// stay within these caps; a layout needing more is a change to this header.
+// charge of the byte counters; there is no separate cell counter. Text (advisor 1252.3): each
+// work statement that passes the meter is subject to the open() accounted UTF-8 width. The sum
+// of those accounted widths is bounded by the effective attempt limit times that width. Guard
+// overhead and framework transaction controls follow the existing writer rules. There is no
+// separate cumulative text limit for ordinary work, and the increment adds none. #835 computes
+// its exact increment from its sealed layout and must stay within these caps; a layout needing
+// more is a change to this header.
 inline constexpr RecoveryWorkIncrement recovery_work_increment_caps{196, 27'459'668, 98,
                                                                     27'459'668};
 
@@ -52,8 +55,9 @@ class KeyedRecoveryWriterAccess final {
     // rows, result bytes). After a confirmed rollback the outcome is rolled_back; a rollback
     // that cannot be confirmed gives outcome_unknown with uncertain_outcome and fail-closes the
     // writer (writer-transactions-v1.md, completion outcome matrix), as for any work.
-    // For #835: meter_review clamps a work's remaining counters to the Review ceilings, so a
-    // work that also enters the contribution Review meter cannot use its increment there.
+    // For #835: meter_review clamps each remaining counter independently to its Review ceiling
+    // and applies the existing Review-specific allowances. #835 accounts for the resulting
+    // counters if it enters that meter.
     static StorageError enqueue(SqliteWriter &, RecoveryWorkIncrement, SqliteWriter::Work,
                                 SqliteWriter::WorkCompletion);
     friend class testing::KeyedRecoveryWriterFixture;
