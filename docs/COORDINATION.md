@@ -274,9 +274,11 @@ point 2 gives the reason.
 ### Restricted material
 
 Restricted material is the pinned bounded-HTTP SDK, its patches and internals,
-malformed-HTTP or other malformed-input test material, ELF or binary attestation
-material, and session-ingress edge capture. This definition applies wherever
-this page uses the term.
+raw malformed-HTTP request material for the bounded-HTTP host (malformed
+request bytes and parser-attack inputs), ELF or binary attestation material,
+and session-ingress edge capture. Other malformed-input tests, such as invalid
+enum values, refused headers or bad SQL or configuration input, are not
+restricted material. This definition applies wherever this page uses the term.
 
 Under the owner's 8 December 2026 decision BH ("BH: B"), the coordinator
 selects and runs tasks that touch restricted material in the normal order,
