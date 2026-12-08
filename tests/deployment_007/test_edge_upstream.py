@@ -126,7 +126,7 @@ class Upstream:
     With `pid` (the edge) it records when the edge had read every byte of an answer (the edge's
     kernel acknowledged them here, then the edge's socket held none unread). With `hold` (E11),
     a handler that sent its answer waits for `hold`, then watches its connection until SETTLE s
-    after `closing` and returns."""
+    after `closing`, records any further request on that connection as a dispatch, and returns."""
 
     def __init__(self, plan, answer=ANSWER, check=None, hold=None):
         self.plan, self.answer, self.check, self.hold = plan, answer, check, hold
@@ -190,12 +190,19 @@ class Upstream:
                 return
             time.sleep(0.01)
 
-    def _linger(self, peer, number):
+    def _linger(self, peer, number, buffer):
         """E11: after the client close, watch `peer` (a closure is recorded, never required) until
-        SETTLE s after that close."""
+        SETTLE s after that close, recording each further whole request in `buffer` or read from
+        `peer` as a dispatch, as `_serve` does; none is answered."""
         until = self.closing + SETTLE
-        while self._until(peer, number, until):
-            pass
+        while True:
+            while whole(buffer):
+                buffer = rest(buffer)
+                with self.lock:
+                    self.requests.append((number, time.monotonic()))
+            if not (chunk := self._until(peer, number, until)):
+                break
+            buffer += chunk
         time.sleep(max(0.0, until - time.monotonic()))
 
     def _serve(self, peer, number):
@@ -229,7 +236,7 @@ class Upstream:
                 if self.hold is not None:
                     self._consumed(peer, index, time.monotonic() + SETTLE)
                     if self.hold.wait(BOUND):
-                        self._linger(peer, number)
+                        self._linger(peer, number, buffer)
                     return
         except (OSError, ValueError):  # closed by close() at the end of the row
             return
