@@ -54,14 +54,14 @@ deadline in elapsed nanoseconds, or nullopt when unknown",
   (`caddy.json:12`; ST l.254), which starts after the edge has read the request headers
   (C:108–110). `E` is a fact of the admitted edge identity (§3), never read from a request.
 
-The edge's own deadline is no later than `T_hdr + 15000 ms` (K1) and possibly earlier: the
-effect of the server `read_timeout` after the body (K10) and Caddy's cancellation (K8) are
-unknown. `T_hdr` lies in Caddy's process before `A`. The delay from `T_hdr` to `A` (Caddy
-routing, the wait behind `max_conns_per_host`, the Caddy-to-application path, kernel
-queueing) is **not measured and not bounded**, so `D` can be later than the edge's real
-deadline. **`D` is not a proven remaining edge budget.** Under AK every earlier edge end is
-accepted; the protection is unchanged: early actual edge closure cancels and committed
-truth is retained (C:130–131, C:459–461), with the §6 table.
+The edge's configured write deadline is `T_hdr + 15000 ms` (K1); when Go enforces it on a downstream
+write is unknown ([bundled edge upstream v1](bundled-edge-upstream-v1.md) U12, U20). The edge can end
+earlier: the effect of the server `read_timeout` after the body (K10) and Caddy's cancellation (K8) are
+unknown. `T_hdr` lies in Caddy's process before `A`. The delay from `T_hdr` to `A` (Caddy routing, the
+wait behind `max_conns_per_host`, the Caddy-to-application path, kernel queueing) is **not measured and
+not bounded**, so `D` can be later than the edge's real deadline. **`D` is not a proven remaining edge
+budget.** Under AK every earlier edge end is accepted; the protection is unchanged: early actual edge
+closure cancels and committed truth is retained (C:130–131, C:459–461), with the §6 table.
 
 **Delays it measures on the host.** Because `D` and `T` are absolute, every delay after `A`
 is measured by the host and charged against `T` without extra arithmetic: body receipt and
@@ -163,13 +163,13 @@ IO handoff" checks against this fixed `T`.
 
 | Deadline | Owner | Relation to `D` and the host lease/pipeline |
 | --- | --- | --- |
-| Edge `read_header_timeout` 10 s, `idle_timeout` 30 s | Caddy server (`caddy.json:12`) | End before `T_hdr` or between requests; never an input. |
+| Edge `read_header_timeout` 10 s, `idle_timeout` 30 s | Caddy server (`caddy.json:12`) | `read_header_timeout` applies to reading request headers. `idle_timeout` applies while waiting for the next request. Neither is an input to `D`. |
 | Edge `read_timeout` 15 s | Caddy server | Effect after the body is read is unknown (§5 K10); may end the edge earlier, with the §6 consequence; not relied on. |
-| Edge `write_timeout` 15 s from `T_hdr` | Caddy server | Source of `E`; Caddy's write cutoff is no later than `T_hdr + 15 s` in Caddy's own clock (K1); its position against `D`, the actual connection closure and when the host observes it are unknown (K8, K15, K16; §6). |
+| Edge `write_timeout` 15 s from `T_hdr` | Caddy server | Source of `E`; Caddy's configured write deadline is `T_hdr + 15 s` in Caddy's own clock (K1), and when Go enforces it is unknown (bundled-edge-upstream-v1 U12, U20); its position against `D`, the actual connection closure and when the host observes it are unknown (K8, K15, K16; §6). |
 | Upstream `dial_timeout` 3 s; slot wait at `max_conns_per_host` 64 | Caddy transport (`:46–48`) | Before `A`; unmeasured (§5 K5, K7). |
 | Upstream per-read `read_timeout` 15 s on pooled connections | Caddy transport (`:48`) | Finding 2; the producer is unregistered until #1206 (§3). |
-| Upstream `response_header_timeout` 15 s | Caddy transport (`:46`) | Starts after the upstream write, so never earlier than `T_hdr + 15 s` (§5 K4). |
-| Upstream `write_timeout` 15 s per write | Caddy transport (`:48`) | Bounds Caddy's write of Q to the host; what follows a failed write, and what the host observes, is not traced (K6 traces only a pooled read failure); not relied on. |
+| Upstream `response_header_timeout` 15 s | Caddy transport (`:46`) | Go arms the 15 s timer after receiving the successful upstream write notification (§5 K4). Its expiry is due no earlier than `T_hdr + 15 s`. |
+| Upstream `write_timeout` 15 s per write | Caddy transport (`:48`) | Caddy sets a 15 s deadline per upstream socket write. When Go enforces it is unknown. What follows a failed write and what the host observes are untraced here (K6 traces only a pooled read failure). The host does not rely on this deadline. |
 | Foundation request deadline `R`, `request_ms` observed 5000 | Host IO owner (LS l.271–277; BH l.1006) | Unchanged; same anchor as `A`; in `T`; Q expired from `R` and ended at its IO owner's first sample at or after `R`, unless the reply is committed earlier. |
 | Foundation accept, idle, output deadlines | Host IO owner (LS l.271–277) | Unchanged; accept and idle end before `A`; output starts at reply commit (`:1440`), after the final handoff; an earlier one exposed at admission is `H`. |
 | Original lease, pipeline | Host (C:80–81) | Unchanged formulas with `T`. |
@@ -204,7 +204,7 @@ capability: no rule here depends on an unknown row for safety, only for the budg
 
 | # | Behaviour relied on or excluded | Status and source |
 | --- | --- | --- |
-| K1 | Caddy server `write_timeout` 15 s armed at the end of the request-header read | Contracted: C:108–110; ST l.254; `caddy.json:12` |
+| K1 | Caddy server `write_timeout` 15 s, anchored at the time Go samples to arm the server write deadline when `readRequest` returns | Contracted: C:108–110; ST l.254; `caddy.json:12` |
 | K2 | Caddy runs the handler, hence forwards Q, only after reading Q's headers (`T_hdr` before `A`) | Observed: Go `server.go` readRequest at `6e676ab2`, quoted in `build/evidence/604/c1-author/README.md` Finding 1 |
 | K3 | Pooled upstream connection keeps a read pending whose deadline was armed at idle start | Observed: research-f2 `findings.md` §1–§2 (Caddy `551f7937`, Go `6e676ab2`); fix #1206 |
 | K4 | `response_header_timeout` starts after the upstream write | Observed: `findings.md` §2, "Bounds that follow" |
