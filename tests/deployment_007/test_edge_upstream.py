@@ -8,9 +8,10 @@ Times are time.monotonic() of this process. W is when the upstream holds the who
 never earlier than Caddy's W. Premises (§6 defaults, the fixture's own timing) fail a row with
 "fixture premise:"; they are not oracles, and a premise gates only the facts it qualifies: a row
 never passes, or reaches an assertion on those facts, with one unmet (an E08/E09 status line
-before the client's end and a closure before the open checkpoint are outcomes, so the client-end
-and checkpoint premises are checked after them). Premises and outcomes are read from one
-snapshot of the upstream's records. Stated limits assert nothing they leave open: no client
+before the client's end, a closure before the open checkpoint and an E11 replay are outcomes,
+so the client-end, checkpoint and E11 completion premises are checked after them). A row's
+premises and outcomes are read from one snapshot taken at its end; the priming premises read one
+taken after the priming send is recorded. Stated limits assert nothing they leave open: no client
 final 200 or 504 (#1232); no E10 or E12, and of E11 only its dispatch count, without any closure
 (#1231, #1234); a dispatch count only where §8 names no replay trigger (#1221)."""
 import fcntl
@@ -365,6 +366,8 @@ class Rows(unittest.TestCase):
                              and at - start <= TIMER - SLACK,
                              f'send {index} at W + {offset}, at most {late(offset):.3f} s late and '
                              f'{SLACK} s before the D1 timers')
+        if close is not None:  # E11: an outcome seen at any time; the completion premises do not qualify it
+            self.assertLessEqual(len(requests), 1, 'a replay')
         if close is not None and requests:  # E11's close and its completion checkpoint
             self.premise(why == 'timeout' and 0 <= closing - sent - close <= late(close),
                          f'the client read ran to its close {close} s after its send, at most {late(close)} s late')
@@ -439,8 +442,9 @@ class Rows(unittest.TestCase):
     # E11, its dispatch count only: a fresh connection never replays (GT:822-830, advisor 1206.6).
     # Completion: the fixture read the whole request and wrote the whole partial answer, the edge
     # read every byte of it, the client closed, and the fixture's handler returned SETTLE s later;
-    # the count is read from the snapshot taken after that (row premises). No closure, closure
-    # time or client status is asserted (#1231, #1234; §6 E11 contracts no duration).
+    # the count is read from the snapshot taken after that (row premises). A replay is an outcome
+    # seen at any time: `row` asserts it before the completion premises, which do not qualify it.
+    # No closure, closure time or client status is asserted (#1231, #1234; §6 E11 contracts no duration).
     def test_e11_fresh_get_partial_client_close(self):  # E11 (U10): the client closes at W + 5
         facts = self.row(GET, None, 1, answer=PARTIAL, close=5)
         self.assertEqual((facts['dispatches'], facts['connection']), (1, 0))
