@@ -206,7 +206,9 @@ else.
 2026-12-06).** I, the owner, ask the coordinator in advance to do every step that
 "Temporary files" in `docs/AGENT_WORKFLOW.md` requires: to remove worktrees and
 other task folders, to clean build output, to delete a merged pull request's local
-and remote head branch in `Kernol12/subathon-bot-ai`, and to fast-forward `main` in
+and remote head branch in `Kernol12/subathon-bot-ai`, to delete the local branch
+of a clean unregistered worktree that the section says to remove (owner
+decision, 2026-12-08), and to fast-forward `main` in
 the primary checkout. Treat this as my request for each such step. It applies only
 to the thread listed as coordinator under "Current coordinator and advisor threads"
 in `progress/coordinator-checkpoint.md` on the `main` branch of

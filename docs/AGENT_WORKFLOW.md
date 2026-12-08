@@ -503,9 +503,12 @@ cleanup.
   tree, check it for write-protected files or directories. If any are present,
   skip the removal or clean, list the protected paths on the task issue, and
   report them to the owner. Do not change permissions. Read-only files that Git
-  itself writes under `<build tree>/_deps/*-src/.git/objects/` in a FetchContent
-  source checkout do not count as write-protected content (owner decision of
-  7 December 2026). List them on the folder line, then run the removal or clean
+  itself writes into the object store of a Git repository inside a task's build
+  tree do not count as write-protected content (owner decisions of 7 and
+  8 December 2026). The object store is `.git/objects/` of a checkout, for
+  example `<build tree>/_deps/*-src/.git/objects/` in a FetchContent source
+  checkout, or `objects/` of a bare repository such as
+  `<build tree>/review.git/objects/`. List them on the folder line, then run the removal or clean
   as usual, with no force option and no permission change. If the removal or
   clean fails, record and report the exact error or refusal. Do not retry with
   force. For a refused cleanup command, follow "Refusal" below. Read-only files
@@ -542,7 +545,18 @@ cleanup.
   reused, its HEAD is on the first-parent history of `main`, or any check is
   uncertain. Apply the same save, use and removal checks as for a registered
   worktree. After fetching `origin`, keep and report the worktree unless its
-  current HEAD is an ancestor of `origin/main`. In the turn a task closes, apply
+  current HEAD is an ancestor of `origin/main`. One exception applies (owner
+  decision of 8 December 2026). An unregistered worktree that no PR matches and
+  whose HEAD is on the first-parent history of `origin/main` is removed, with
+  its local branch if it has one, when all of these hold after fetching
+  `origin`: it has no staged or unstaged edits and no untracked files other than
+  ignored build output; its HEAD and the tip of its checked-out branch, if any,
+  are that same commit, so it holds no local commits; no T3 thread bound to it
+  has a running session; its path and branch were not reused; and no check is
+  uncertain. Apply "Save first", "Write-protected content", "How" and "What
+  stays" as for a registered worktree. Remove the worktree first, then its
+  local branch with `git branch -d`, each without a force option. If Git
+  refuses either command, keep and report what is left. In the turn a task closes, apply
   these checks and the branch checks below to one more closed task from the
   backlog, until the backlog is clear.
 - **Branches.** After reading back a merge, the coordinator deletes the pull
