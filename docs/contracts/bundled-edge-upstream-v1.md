@@ -10,8 +10,9 @@ or runtime change is made here; the tests and implementation stages of #1206 fol
 
 ## 1. Scope and placement
 
-This contract fixes one key of the admitted bundled-edge template `deploy/caddy/caddy.json`
-and the readiness check that guards it. No existing contract owns that key:
+This contract fixes two keys of the admitted bundled-edge template `deploy/caddy/caddy.json`,
+the upstream `read_timeout` and `response_header_timeout`, and the readiness check that
+guards them. No existing contract owns those keys:
 [session transport v1 R2](session-transport-v1.md) (ST) assigns the exact configuration to
 DEPLOYMENT-007 (ST l.157–162) and lists the server timeouts and upstream buffers, not the
 upstream timeouts (ST l.254); DEPLOYMENT-007 (#593) kept its case table as build evidence and
@@ -64,11 +65,15 @@ SESSION-010 test fixture, not an admitted profile, and stays unchanged.
 ## 3. Decision: option (a), no upstream `read_timeout`
 
 **D1. Template.** The `reverse_proxy` transport of the admitted template has no `read_timeout`
-member. Nothing else changes: keep-alive stays at Caddy's default (no `keep_alive` member) and
-every other member and value stays as at the base. The edit is exactly `caddy.json` l.48:
-old `"max_conns_per_host": 64, "read_timeout": "15s", "write_timeout": "15s",`, new
-`"max_conns_per_host": 64, "write_timeout": "15s",`. With that edit and no other byte changed,
-the template's sha256 is `eede3b88de4e2767fcd662acc1cfe41d077655b918729e2bd8062a736fc44e24`
+member, and its `response_header_timeout` is 16 s, 1 s above the server `write_timeout` (§6).
+Nothing else changes: keep-alive stays at Caddy's default (no `keep_alive` member) and every
+other member and value stays as at the base. The edit is exactly two lines of `caddy.json`.
+l.46: old `"dial_timeout": "3s", "response_header_timeout": "15s",`, new
+`"dial_timeout": "3s", "response_header_timeout": "16s",`. l.48: old
+`"max_conns_per_host": 64, "read_timeout": "15s", "write_timeout": "15s",`, new
+`"max_conns_per_host": 64, "write_timeout": "15s",`. With those edits and no other byte
+changed, the template's sha256 is
+`e0f06e6e1d0a49bb9bc1564d576063ebf91a7f91c7a1a5f0c82ac19a3188fcad`
 (computed from the stated bytes, not from a Caddy run); `TEMPLATE_SHA256` at
 `edge_admission.py:35` takes the sha256 of the committed bytes. This is a new admission
 (ST l.162; `deploy/caddy/README.md` l.13).
@@ -76,10 +81,11 @@ the template's sha256 is `eede3b88de4e2767fcd662acc1cfe41d077655b918729e2bd8062a
 **D2. Readiness check C12** (§5) refuses any loaded upstream transport member outside the
 admitted set, so a `read_timeout` or `keep_alive` member cannot reach READY.
 
-**D3. Auth-budget admission record.** D1 arms no upstream socket read deadline. The 15 s
+**D3. Auth-budget admission record.** D1 arms no upstream socket read deadline. The 16 s
 response-header timer begins after the successful upstream write notification, which follows
-the server arming its downstream write deadline (GT:2834–2849; GS:1029–1032, 2108–2109; M §5
-K2), so it never ends before `T_hdr + 15 s`. Dial, slot wait and upstream write retain the
+the server arming its downstream write deadline (GT:2600–2621, 2834–2849; GS:1029–1032,
+2031, 2108–2109; M §5 K2), so it never ends before `T_hdr + 16 s`, more than 1 s after the
+server write deadline `T_hdr + 15 s` (§6). Dial, slot wait and upstream write retain the
 separate behavior in §4. This proves M §3's first-byte admission condition (l.113–120). The
 D1 template identity is eligible for registration by #606 after #1206's implementation and new
 admission merge, subject to M §3's remaining requirements. The base identity remains
@@ -118,7 +124,7 @@ request to the upstream. B = base template; (a) = D1; (b) = no keep-alive, for c
 | 1 | Dial | 3 s (`dial_timeout`, HT:216–221) | same | same, every request |
 | 2 | Wait for a slot at `max_conns_per_host` 64 | request context only (GT:1540–1556, GT:1562–1589; M K5) | same | same |
 | 3 | Write to upstream | 15 s per write (HT:800–810) | same | same |
-| 4 | Response head after `W` | 15 s from receipt of the successful write notification (`response_header_timeout`, GT:2834–2849); when Go handles the header timer's expiry, Go closes the upstream and Caddy selects 504 (GT:2863–2868; RP:1368–1375) | same | same |
+| 4 | Response head after `W` | 15 s from receipt of the successful write notification (`response_header_timeout`, GT:2834–2849); when Go handles the header timer's expiry, Go closes the upstream and Caddy selects 504 (GT:2863–2868; RP:1368–1375) | as B with 16 s (D1; HT:384): it expires more than 1 s after the server write deadline `T_hdr + 15 s` (§6) | as B |
 | 5 | First byte, reused connection idle `t` | `P + 15 s`, leaving `P + 15 s − W` after the write (§2) | row 4 only | no reuse |
 | 6 | First byte, fresh connection | `P + 15 s`, P the initial `Peek` read after dialing (§2), and row 4 | row 4 only | `P + 15 s`, P after the dial made for this request after `T_hdr` (GT:1607–1626), and row 4 |
 | 7 | Stall before the head | row 4 and the applicable row 5 or 6 | row 4 | rows 4 and 6 |
@@ -196,8 +202,12 @@ establish P within 0.1 s of W. For E10–E12, establish that the next body read 
 dispatches seen by the upstream, and same or new upstream connection. Exact timer equality
 has no oracle: each scripted event is at least 0.8 s from the timer it is compared with, and
 a timer bound in an oracle (E09 D1) is checked with that slack. The client outcomes of E08
-and E09 D1 follow from source order, not from a margin: the server arms its write deadline
-before the handler dials or writes upstream (GS:1029–1032, 2108–2109; D3).
+and E09 D1 follow from a margin of more than 1 s, set by D1's 16 s `response_header_timeout`:
+the server arms its write deadline `T_hdr + 15 s` before the handler dials or writes upstream
+(GS:1029–1032, 2031, 2108–2109), the header timer starts only on the successful upstream write
+notification (GT:2600–2621, 2834–2849; HT:384; D3), and Caddy writes its 504 only after that
+timer expires (GT:2863–2868; RP:481, 1368–1375; CS:449; GS:1700–1710, 2116). Arming order
+alone gives no margin; Go does not order the handling of the two timers (advisor 1206.21).
 
 | ID | Case | D1 oracle | B oracle (base) | Source |
 | --- | --- | --- | --- | --- |
@@ -242,8 +252,9 @@ before the handler dials or writes upstream (GS:1029–1032, 2108–2109; D3).
 | U17 | Caddy's JSON key matching (exact or case-folded) | Unknown; C12's exact allowlist does not need it |
 | U18 | The admitted binary is built from the pinned sources | Contracted: `THIRD_PARTY_NOTICES.md` l.24–29; `edge_admission.py:34` |
 | U19 | Timer outcome at exact equality | Unknown; never an oracle |
+| U20 | Go applies an expired server write deadline to a write made more than 1 s after its time (E08, E09 D1) | Unknown by source: the pinned files do not bound when the runtime handles a deadline timer (advisor 1206.21); measured by the AY probe (1206.24) |
 
-Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 3 unknown (U15, U17, U19).
+Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 4 unknown (U15, U17, U19, U20).
 
 ## 8. Limits, observations and gates
 
@@ -278,8 +289,8 @@ Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 3 unknown (U15, U17, U1
   after successful body EOF); U9 traces Go's replay rule for M K9. After bytes have been
   written upstream, a login POST with a body is replayed
   only with `GetBody` (U15, unknown) and a client-sent `Idempotency-Key` or
-  `X-Idempotency-Key` header, so K9 stays unknown. M l.170 describes the base template; for
-  the D1 template id, D3 replaces it.
+  `X-Idempotency-Key` header, so K9 stays unknown. M l.170–171 describe the base template;
+  for the D1 template id, D3 replaces them.
 - No change under `tools/` or `.github/`. Tests and implementation are separate tier A stages
   of #1206; the tests stage writes the case table from §5–§6. #606 may then register the
   producer with the D1 identity, after #1206's implementation and new admission merge (D3),
