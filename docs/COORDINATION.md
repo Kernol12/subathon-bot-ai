@@ -980,8 +980,11 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   authors and helpers", including the removal of the fourth-slot rule and every
   pointer to it. It also lists the coordinator the owner then names. The
   three paragraphs above apply again. Before removing the trial
-  paragraph, carry forward the stop in each still-open escalation for a step
-  refused during the trial. Keep the exact refused step stopped across sessions,
+  paragraph, replace the references to "Refused steps" in "Restricted material"
+  and in Step 1 and the paragraph before Step 2 of "Security-blocked tasks" with
+  the applicable standing rules for parking and escalation. Keep the cleanup
+  exception and BH's routing for restricted material. Carry forward the stop in
+  each still-open escalation for a step refused during the trial. Keep the exact refused step stopped across sessions,
   providers, Claude tracks and Junie runs. Record the owner's disposition before
   returning a task to Ready, and resume only work that can proceed without
   repeating or working around the refused step. Before removing the trial
