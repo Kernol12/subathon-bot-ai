@@ -102,6 +102,10 @@ were caused by the procedure.
    Until the evening of 30 November 2026 the owner allowed five In progress and
    fifteen Parked. That allowance has ended. The current In progress and
    Parked limits are in `AGENTS.md`.
+   The Claude-track provisions above record the November procedure. From the BH
+   decision of 8 December 2026, follow "Restricted material" and
+   "Security-blocked tasks" in `docs/COORDINATION.md` for current task routing
+   and refusal handling.
 3. **Fewer and larger tasks.**
    - A prerequisite found during a task becomes its own issue only when it can
      merge on its own and either blocks more than one task or is larger than about
