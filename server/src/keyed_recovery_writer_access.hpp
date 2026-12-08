@@ -27,13 +27,17 @@ struct RecoveryWorkIncrement {
 // input (8,388,608 bytes) as 97 kind-7 page rows plus one kind-1 episode row, each inserted and
 // read back once. Readback selectors are assumed to bind nothing; #835 charges its actual
 // selectors and framing within these caps. Cells are charged through the 8-byte per-value
-// charge of the byte counters; there is no separate cell counter. Text (advisor 1252.3): each
-// work statement that passes the meter is subject to the open() accounted UTF-8 width. The sum
-// of those accounted widths is bounded by the effective attempt limit times that width. Guard
-// overhead and framework transaction controls follow the existing writer rules. There is no
-// separate cumulative text limit for ordinary work, and the increment adds none. #835 computes
-// its exact increment from its sealed layout and must stay within these caps; a layout needing
-// more is a change to this header.
+// charge of the byte counters; there is no separate cell counter. #835 computes its exact
+// increment from its sealed layout and must stay within these caps; a layout needing more is a
+// change to this header.
+//
+// Text (advisor 1252.3):
+// Each work statement that passes the meter is subject to the `open()` accounted UTF-8 width.
+// The sum of those accounted widths is bounded by the effective attempt limit times that width.
+// Guard overhead and framework transaction controls follow the existing writer rules. There is
+// no separate cumulative text limit for ordinary work.
+// A guarded statement's own guard text is excluded from its accounted width, and framework
+// BEGIN, COMMIT and ROLLBACK are excluded from the attempt count.
 inline constexpr RecoveryWorkIncrement recovery_work_increment_caps{196, 27'459'668, 98,
                                                                     27'459'668};
 
