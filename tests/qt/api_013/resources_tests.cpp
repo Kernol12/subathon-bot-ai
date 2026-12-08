@@ -1754,9 +1754,13 @@ class Api013ResourcesTests final : public QObject {
     // reads job 4 while the source is unavailable: refused. With job 4's borrow held and before
     // any other W read, the linked floors show whether that read made W's floor. If it did, the
     // prune ran before it, so no earlier job's control is alive.
-    // R1225TR-1: a failing read may leave no linked floor, which skips that check. So job 5,
-    // read unavailable after job 4 was freed and drained, also asserts #1225's bound without
-    // any condition: the current control and at most one earlier one live (<= 2 controls).
+    // R1225TR-1, R1225TR2-1 (1225.1): a failing read may leave no linked floor, which skips
+    // that check, and a prune that waits for a recent success escapes a short outage. So jobs
+    // 5-8 are read unavailable in turn, each after the one before was freed and drained, and
+    // each also asserts #1225's bound without any condition: the current control and at most
+    // one earlier one live (<= 2 controls). A prune deferred by d new floors after the last
+    // success, with the failing read's floor retired, keeps 3 controls at job 5+d: the loop
+    // catches d <= 3; no finite loop catches every d.
     void C35_unavailable_floor() {
         scenario([] {
             AuthRig r;
@@ -1804,44 +1808,48 @@ class Api013ResourcesTests final : public QObject {
                     },
                     "The job is freed and Q drains");
             }
-            // Job 5: read with the source unavailable again; its borrow stays held below.
-            std::optional<auth::AuthRequestHandle> q;
-            q.emplace(r.admit(p, false));
-            std::optional<auth::AuthJob> a;
-            a.emplace(ok(q->job(), "Borrow"));
-            controls.push_back(AuthAccess::elapsed_control(*q));
-            auth::AuthResult<std::uint64_t> got{AuthFailure::unavailable};
-            r.elapsed->available = false;
-            w.run([&] {
-                std::optional<auth::AuthElapsed> f;
-                obtain(*a, f);
-                if (f)
-                    got = f->read();
-            });
-            r.elapsed->available = true;
-            refused(got, AuthFailure::elapsed_unavailable, "W's read of job 5: the source failed");
-            const auto floors = r.inspect_auth().worker_floors;
-            qInfo("C35 linked floors after the second unavailable read: %llu",
-                  (unsigned long long)floors);
-            require(floors <= 1, "At most W's own floor for job 5");
-            require(!controls.back().expired(), "The live job's control is observed");
-            if (floors == 1)
-                for (int i = 0; i < 4; ++i)
-                    require(controls[i].expired(),
-                            "Job 5's new floor pruned every floor of an earlier, freed job");
-            std::size_t alive = 0;
-            for (const auto &c : controls)
-                alive += c.expired() ? 0 : 1;
-            require(!controls.back().expired() && alive <= 2,
-                    "W keeps at most one earlier job's control beside the live one");
-            a.reset();
-            q.reset();
-            r.wait(
-                [&] {
-                    const auto i = r.inspect_auth();
-                    return i.requests == 0 && i.jobs == 0 && !i.permit_held;
-                },
-                "The job is freed and Q drains");
+            // Jobs 5-8 (k = 4..7): read with the source unavailable again, each with its borrow
+            // held through the checks, then freed and drained before the next.
+            for (int k = 4; k < 8; ++k) {
+                std::optional<auth::AuthRequestHandle> q;
+                q.emplace(r.admit(p, false));
+                std::optional<auth::AuthJob> a;
+                a.emplace(ok(q->job(), "Borrow"));
+                controls.push_back(AuthAccess::elapsed_control(*q));
+                auth::AuthResult<std::uint64_t> got{AuthFailure::unavailable};
+                r.elapsed->available = false;
+                w.run([&] {
+                    std::optional<auth::AuthElapsed> f;
+                    obtain(*a, f);
+                    if (f)
+                        got = f->read();
+                });
+                r.elapsed->available = true;
+                refused(got, AuthFailure::elapsed_unavailable,
+                        "W's read in the outage: the source failed");
+                const auto floors = r.inspect_auth().worker_floors;
+                qInfo("C35 job %d: linked floors after the unavailable read: %llu", k + 1,
+                      (unsigned long long)floors);
+                require(floors <= 1, "At most W's own floor for the outage job");
+                require(!controls.back().expired(), "The live job's control is observed");
+                if (floors == 1)
+                    for (int i = 0; i < k; ++i)
+                        require(controls[i].expired(),
+                                "The new floor pruned every floor of an earlier, freed job");
+                std::size_t alive = 0;
+                for (const auto &c : controls)
+                    alive += c.expired() ? 0 : 1;
+                require(!controls.back().expired() && alive <= 2,
+                        "W keeps at most one earlier job's control beside the live one");
+                a.reset();
+                q.reset();
+                r.wait(
+                    [&] {
+                        const auto i = r.inspect_auth();
+                        return i.requests == 0 && i.jobs == 0 && !i.permit_held;
+                    },
+                    "The job is freed and Q drains");
+            }
         });
     }
     // Borrow count (T600I-19, advisor 600.23): job() lends several borrows at once, so a worker
