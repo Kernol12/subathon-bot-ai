@@ -7,7 +7,8 @@ SUBATHON_BUILD_DEPLOYMENT_1206_T1 (README). Slow: about four minutes.
 Times are time.monotonic() of this process. W is when the upstream holds the whole request, so
 never earlier than Caddy's W. Premises (§6 defaults, the fixture's own timing) fail a row with
 "fixture premise:"; they are not oracles, and a row never passes or reaches its behavioural
-assertion with one unmet. Premises and outcomes are read from one snapshot of the upstream's
+assertion with one unmet (an E08/E09 closure before the open checkpoint is an outcome, so that
+checkpoint is checked after it). Premises and outcomes are read from one snapshot of the upstream's
 records. Stated limits assert nothing they leave open: no client final 200 or 504 (#1232); no
 E10 or E12, and of E11 only its dispatch count, without any closure (#1231, #1234); a dispatch
 count only where §8 names no replay trigger (#1221)."""
@@ -371,10 +372,11 @@ class Rows(unittest.TestCase):
         at W + `bound` or later. A closure seen before W + `bound` fails the row; any other missing
         checkpoint, and any other client end, is a fixture failure."""
         closed, opened = facts['closed'], facts['open at']
-        self.assertIsNone(facts['line'], 'a status line reached the client')
-        self.assertFalse(closed is not None and opened is None and closed < bound, f'closed before W + {bound}')
         self.premise(facts['end'].split(':')[0] in ('eof', 'reset', 'tls-reset'),
                      'the client connection ended (EOF, reset or TLS reset)')
+        self.assertIsNone(facts['line'], 'a status line reached the client')
+        # The checkpoint premise follows: an early closure leaves no checkpoint and is an outcome.
+        self.assertFalse(closed is not None and opened is None and closed < bound, f'closed before W + {bound}')
         self.premise(opened is not None and opened >= bound, f'the open checkpoint at W + {bound}')
         self.assertTrue(closed is not None and closed > opened,
                         f'the edge closed the upstream connection after W + {bound}')
