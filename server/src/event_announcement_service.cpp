@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <list>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -124,17 +125,32 @@ struct AnnouncementService::State {
     // Owner operations that arrived during the S5 fence, in order.
     std::vector<std::function<void()>> deferred;
     // The arrivals an authenticated recovery proved removed (C1 l.212–213); never re-admitted.
-    // Kept for the life of this state: no capture, resolve, admit or restart clears it.
+    // Kept for the life of this state: no capture, resolve, admit or restart clears or trims it.
     std::vector<EventAnnouncementAction> removed;
 
+    // The producer's submission identity (SubmissionLess, event_announcement_producer.cpp
+    // l.72–80): exactly these six fields. Presentation and the rest of the lineage are not
+    // part of it (advisor 832.91, live-owner parity).
+    [[nodiscard]] static bool same_submission(const EventAnnouncementAction &left,
+                                              const EventAnnouncementAction &right) {
+        const auto key = [](const EventAnnouncementAction &entry) {
+            const auto &action = entry.action;
+            return std::tie(entry.event.event_ref, action.rule_ref, action.rule_version,
+                            action.action_ref, action.action_version, action.position);
+        };
+        return key(left) == key(right);
+    }
+
     // The one removal filter of both intake paths, the live admit and the in-place restart.
-    // It drops every row whose full action key (EventAnnouncementAction::operator==) is in
-    // removed and keeps every other row in order; a match is skipped, never a stop.
+    // It drops every row that is the same submission as an entry of removed and keeps every
+    // other row in order; a match is skipped, never a stop.
     template <typename Row>
     [[nodiscard]] std::vector<Row> unremoved(const std::vector<Row> &rows) const {
         std::vector<Row> kept;
         for (const auto &row : rows) {
-            if (std::ranges::find(removed, row.action) == removed.end()) {
+            if (std::ranges::none_of(removed, [&](const EventAnnouncementAction &gone) {
+                    return same_submission(gone, row.action);
+                })) {
                 kept.push_back(row);
             }
         }

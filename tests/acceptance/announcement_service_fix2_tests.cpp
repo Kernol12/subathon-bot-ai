@@ -106,9 +106,9 @@ using namespace announcement_service_t1;
 // Sweep: build/evidence/832/impl-fix2-tests3/02-sweep.md.
 //
 // The expected values come from the contracts, not from a run (01-oracles.md there):
-// - Only exact removed actions are dropped: "A cancel L2 removes the L1's exact expected head"
-//   (C1 l.233–234; C0 l.56–57). EventAnnouncementAction compares every field, the action's
-//   position included (event_announcement.hpp l.18; rule_actions.hpp l.22), so H4 stays.
+// - Only the removed submission is dropped (832.91, live-owner parity): the identity is the
+//   producer's SubmissionLess, the event_ref and the RuleActionKey with its position
+//   (event_announcement_producer.cpp l.76–77; rule_actions.hpp l.22), so H4 stays.
 // - The removed indices are taken over the port's arrivals (C1 l.210–213).
 // - A shown arrival is not restored: producer #792 (C0 l.3, l.138–139), pinned by
 //   RestartDropsCurrentAndStartsProvedWaitingFromZero (event_announcement_tests.cpp l.282–296).
@@ -274,7 +274,7 @@ TEST_F(ServiceTest, R832IF2_2_BufferedAdmitIsFiltered) {
     EXPECT_EQ(seen(), held(K1));
 }
 
-// ---- V832I-2(C1 l.72, l.112; header l.201–203): a reply that destroys the service. The
+// ---- V832I-2 (C1 l.72, l.112; header l.201–203): a reply that destroys the service. The
 // ScriptedStore pops each unit before running it, so the next dispatch is already queued when a
 // completion runs (sqlite_writer.cpp l.1515–1519). The reply then runs that queued dispatch on
 // the owner thread, as a nested event loop would. Oracle: the queued command gets exactly one
