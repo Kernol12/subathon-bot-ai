@@ -154,7 +154,7 @@ transport members, `UPSTREAM_KEYS`, exactly these ten JSON keys: `protocol`, `ve
   `READ_TIMEOUT`, `read_timeout ` (trailing space), `read-timeout`, `readtimeout`; any other
   key; and a second `reverse_proxy` whose transport has such a key while the first is clean.
 - Order: C12 is placed directly after `C7` in the `checks` dict, so the fixed failure line
-  order becomes `… C6, C7, C12, servers, C1-C5, C11, h1` (README l.98–99 updated with it).
+  order becomes `… C6, C7, C12, servers, C1-C5, C11, h1` (README l.122–123 updated with it).
 - Unchanged: C6, C7, C1–C5 (the server `read_timeout` 15 s stays), K1–K6, A1, V1, L1–L3.
 
 **Tests the next stage writes or revises** (rows in §6):
