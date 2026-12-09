@@ -28,6 +28,7 @@
 #include <deque>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -390,6 +391,37 @@ bool valid_limits(const StorageLimits &limits) {
     return limits.pending_batches > 0 && limits.statements_per_batch > 0 &&
            limits.statement_utf8_bytes > 0 && limits.bound_value_bytes > 0 &&
            limits.result_rows > 0 && limits.result_value_bytes > 0;
+}
+
+// #1252: one open() limit plus its own increment field. Empty when the field is negative, above
+// its cap, or the sum exceeds the qsizetype maximum (refused, never saturated).
+std::optional<qsizetype> add_increment(qsizetype limit, qsizetype increment, qsizetype cap) {
+    if (increment < 0 || increment > cap ||
+        limit > std::numeric_limits<qsizetype>::max() - increment)
+        return std::nullopt;
+    return limit + increment;
+}
+
+// #1252: the limits of one keyed-recovery work, sized as the open() limits plus the increment,
+// each counter with its own field (keyed_recovery_writer_access.hpp). Pending-work count and
+// statement width stay at the open() limits. Empty when any field is refused.
+std::optional<StorageLimits> keyed_recovery_limits(StorageLimits limits,
+                                                   const detail::RecoveryWorkIncrement &increment) {
+    const auto &caps = detail::recovery_work_increment_caps;
+    const auto statements =
+        add_increment(limits.statements_per_batch, increment.statements, caps.statements);
+    const auto bound = add_increment(limits.bound_value_bytes, increment.bound_value_bytes,
+                                     caps.bound_value_bytes);
+    const auto rows = add_increment(limits.result_rows, increment.result_rows, caps.result_rows);
+    const auto result = add_increment(limits.result_value_bytes, increment.result_value_bytes,
+                                      caps.result_value_bytes);
+    if (!statements || !bound || !rows || !result)
+        return std::nullopt;
+    limits.statements_per_batch = *statements;
+    limits.bound_value_bytes = *bound;
+    limits.result_rows = *rows;
+    limits.result_value_bytes = *result;
+    return limits;
 }
 
 bool valid_batch(const WriteBatch &batch, const StorageLimits &limits, bool governing) {
@@ -1225,8 +1257,11 @@ class SqliteWriter::Impl {
         schedule();
         return StorageError::none;
     }
+    // `increment` is set only by KeyedRecoveryWriterAccess::enqueue (#1252). Its check belongs to
+    // the request validation, so a refused increment gives invalid_work before queue_full.
     StorageError enqueue_work(Work work, WorkCompletion completion, bool inspect = false,
-                              detail::CatalogWriterAccess::DequeueCheck migration_check = {}) {
+                              detail::CatalogWriterAccess::DequeueCheck migration_check = {},
+                              const detail::RecoveryWorkIncrement *increment = nullptr) {
         if (!on_owner())
             return StorageError::wrong_thread;
         if (fenced())
@@ -1237,11 +1272,18 @@ class SqliteWriter::Impl {
             return StorageError::not_open;
         if ((!inspect && catalog_.refusal != MigrationReason::none) || !work || !completion)
             return StorageError::invalid_work;
+        std::optional<StorageLimits> keyed_limits;
+        if (increment) {
+            keyed_limits = keyed_recovery_limits(limits_, *increment);
+            if (!keyed_limits)
+                return StorageError::invalid_work;
+        }
         const auto outstanding = static_cast<qsizetype>(queue_.size()) + (active_ ? 1 : 0);
         if (outstanding >= limits_.pending_batches)
             return StorageError::queue_full;
-        queue_.push_back(
-            {{}, {}, std::move(work), std::move(completion), std::move(migration_check)});
+        Pending pending{{}, {}, std::move(work), std::move(completion), std::move(migration_check)};
+        pending.keyed_limits = keyed_limits;
+        queue_.push_back(std::move(pending));
         schedule();
         return StorageError::none;
     }
@@ -1310,6 +1352,9 @@ class SqliteWriter::Impl {
         std::shared_ptr<const SuccessorFence> successor_fence{};
         qint32 successor_head{};
         StorageLimits successor_limits{};
+        // Keyed recovery work (#1252): the limits captured on admission. They size only this
+        // entry's own SqliteWorkState; every other entry keeps the open() limits.
+        std::optional<StorageLimits> keyed_limits{};
     };
     // The fenced job's only view of the owned connection.
     class V23Port final : public detail::V23OwnerConnection {
@@ -1425,11 +1470,14 @@ class SqliteWriter::Impl {
             control_fault_.reset();
         return {StorageError::none, !lose_ack};
     }
-    SqliteWorkResult execute_work(const Work &work, const Pending *successor = nullptr) {
+    // The work's own meter is the successor allowance, a keyed work's captured limits (#1252)
+    // or, for every other work, the open() limits.
+    SqliteWorkResult execute_work(const Work &work, const Pending *successor = nullptr,
+                                  const std::optional<StorageLimits> &keyed_limits = {}) {
         if (!connection_.is_open())
             return {TransactionOutcome::not_started, WorkError::writer_unavailable, std::nullopt};
         auto state = std::make_shared<detail::SqliteWorkState>(
-            connection_, successor ? successor->successor_limits : limits_,
+            connection_, successor ? successor->successor_limits : keyed_limits.value_or(limits_),
             [this](detail::WorkControl operation) { return work_control(operation); },
             [this] {
                 stopping_ = true;
@@ -1510,7 +1558,7 @@ class SqliteWriter::Impl {
                     else
                         result = execute_work(pending.work, &pending);
                 } else if (!pending.migration_check || pending.migration_check(catalog_.head)) {
-                    result = execute_work(pending.work);
+                    result = execute_work(pending.work, nullptr, pending.keyed_limits);
                 }
                 active_ = false;
                 if (!queue_.empty() || (stopping_ && !shutdown_completions_.empty()))
@@ -1762,11 +1810,14 @@ detail::IntakeRecoveryWriterAccess::remaining(const SqliteWorkSession &session) 
     return live_work_state(session.state_)->intake_recovery_remaining();
 }
 
-// #1252 tests-stage stub: refuses every work until the implementation stage admits it.
-StorageError detail::KeyedRecoveryWriterAccess::enqueue(SqliteWriter &, RecoveryWorkIncrement,
-                                                        SqliteWriter::Work,
-                                                        SqliteWriter::WorkCompletion) {
-    return StorageError::feature_not_implemented;
+// #1252: admitted through the ordinary work admission, so the refusals, the shared FIFO, the
+// dispatch and the completion timing are those of enqueue_work. Only the captured limits differ.
+StorageError detail::KeyedRecoveryWriterAccess::enqueue(SqliteWriter &writer,
+                                                        RecoveryWorkIncrement increment,
+                                                        SqliteWriter::Work work,
+                                                        SqliteWriter::WorkCompletion completion) {
+    return writer.impl_->enqueue_work(std::move(work), std::move(completion), false, {},
+                                      &increment);
 }
 
 StorageLimits detail::ContributionReviewWriterAccess::limits(const SqliteWriter &writer) {
