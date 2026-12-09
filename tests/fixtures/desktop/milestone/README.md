@@ -48,6 +48,8 @@ positional arrays are private to that fake. The eventual contract issues (#980,
   separately. They project the unstarted chat as cancelled and preserve already
   applied effects. An interruption hold and B's refund-review hold are distinct.
 - Refund previews show the pending groups under Continue, Review and Skip.
-  The Review fixture puts C behind B and retains A's performed effects throughout.
+  Under Review, B and C each get their own review hold, C waits behind B,
+  and A's performed effects are retained (advisor 1179.2). The snapshot
+  after B's Continue retains C's hold and shows B presenting.
 - A nonascending target edit and a scripted 403 provide explicit rejected
   feedback examples. Other submissions return the same synthetic Accepted reply.

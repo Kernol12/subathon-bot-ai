@@ -274,11 +274,16 @@ class FixturePreviews {
 class ScriptedCommands : public MilestoneCommandSource {
   public:
     ScriptedCommands(MilestoneCommandPreview preview, MilestoneCommandResult response)
-        : preview_(std::move(preview)), response_(std::move(response)) {}
+        : ScriptedCommands(QList{std::move(preview)}, std::move(response)) {}
+
+    ScriptedCommands(QList<MilestoneCommandPreview> replies, MilestoneCommandResult response)
+        : replies_(std::move(replies)), response_(std::move(response)) {}
 
     MilestoneCommandPreview preview(const MilestoneCommandRequest &request) override {
         previews.append(request);
-        return preview_;
+        if (replies_.isEmpty())
+            return {};
+        return replies_.takeFirst();
     }
 
     MilestoneCommandResult result(const MilestoneCommandRequest &request) override {
@@ -290,7 +295,7 @@ class ScriptedCommands : public MilestoneCommandSource {
     QList<MilestoneCommandRequest> submissions;
 
   private:
-    MilestoneCommandPreview preview_;
+    QList<MilestoneCommandPreview> replies_;
     MilestoneCommandResult response_;
 };
 
@@ -349,6 +354,9 @@ class DesktopMilestoneTests : public QObject {
         observationRow("independent-holds", {{"crossed-three", "pause-held"},
                                              {"crossed-three", "resume-held"},
                                              {"crossed-three", "review-still-held"}});
+        observationRow("refund-review-resolve-b",
+                       {{"refund-shortfall", "refund-review-held"},
+                        {"refund-shortfall", "refund-review-b-resolved"}});
         observationRow("interrupted-playback",
                        {{"crossed-three", "first-a"}, {"crossed-three", "interrupted"}});
     }
@@ -475,6 +483,49 @@ class DesktopMilestoneTests : public QObject {
             QCOMPARE(track.view(), std::optional{nextTrack});
             QCOMPARE(timeline.view(), std::optional{nextTimeline});
         }
+    }
+
+    void previewReplacement_data() {
+        QTest::addColumn<bool>("submitFirst");
+        QTest::newRow("latest-preview") << false;
+        QTest::newRow("preview-clears-result") << true;
+    }
+
+    void previewReplacement() {
+        QFETCH(bool, submitFirst);
+        const FixturePreviews script;
+        const auto noChoiceReply = script.preview("target-edit", QStringLiteral("edit-preview"));
+        const auto runReply = script.preview("target-edit", QStringLiteral("edit-run"));
+        const auto accepted = script.feedback(QStringLiteral("accepted"));
+        const MilestoneCommandRequest noChoice{QStringLiteral("demo/ Edit preview"), 17,
+                                               EditMilestoneTarget{"b", "1450.125", {}}};
+        const MilestoneCommandRequest run{
+            QStringLiteral("demo/ Edit run"), 19,
+            EditMilestoneTarget{"b", "1450.125", MilestoneRelease::Run}};
+        const auto &first = submitFirst ? run : noChoice;
+        const auto &second = submitFirst ? noChoice : run;
+        QList replies{noChoiceReply, runReply};
+        if (submitFirst)
+            replies.swapItemsAt(0, 1);
+        const auto expectedPreview = replies.back();
+        ScriptedCommands fake(std::move(replies), accepted);
+        MilestoneCommandPreviewModel model(fake);
+
+        model.showPreview(first);
+        if (submitFirst)
+            model.requestResult();
+        const auto firstResult = model.result();
+        model.showPreview(second);
+        const auto afterReplacement = model.result();
+        if (!submitFirst)
+            model.requestResult();
+
+        using Result = std::optional<MilestoneCommandResult>;
+        QCOMPARE(firstResult, submitFirst ? Result{accepted} : Result{});
+        QCOMPARE(afterReplacement, Result{});
+        QCOMPARE(model.preview(), std::optional{expectedPreview});
+        QCOMPARE(fake.previews, (QList{first, second}));
+        QCOMPARE(fake.submissions, QList{run});
     }
 };
 

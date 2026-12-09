@@ -53,13 +53,13 @@
   },
   "stop": {
     "stop-preview": ["both-held", null],
-    "stop-continue": ["review-held", "Continue"],
+    "stop-continue": ["review-b-only", "Continue"],
     "stop-hold": ["both-held", "Hold"]
   },
   "stopDetails": {"current": "a-playing", "proposed": "a-stop-projected", "playback": [["animation-a", "Requested"], ["audio-a", "Unsupported"]], "choices": ["Continue", "Hold"], "default": "Hold"},
   "refund": {
     "refund-continue": ["Continue", "running", ["a-performed", "b-queued", "c-queued"]],
-    "refund-review": ["Review", "review-held", ["a-performed", "b-held", "c-queued"]],
+    "refund-review": ["Review", "review-held", ["a-performed", "b-held", "c-held"]],
     "refund-skip": ["Skip", "running", ["a-performed", "b-skipped", "c-skipped"]]
   },
   "refundDetails": {"progress": "refund-shortfall", "current": ["a-performed", "b-queued", "c-queued"], "choices": ["Continue", "Review", "Skip"], "default": "Review"},

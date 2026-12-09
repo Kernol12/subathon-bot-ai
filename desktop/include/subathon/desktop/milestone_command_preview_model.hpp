@@ -187,6 +187,8 @@ struct MilestoneCommandResult {
     bool operator==(const MilestoneCommandResult &) const = default;
 };
 
+// Fixture seam. The in-process fake supplies both replies. A result supplies feedback
+// and never changes milestone or queue state.
 class MilestoneCommandSource {
   public:
     virtual ~MilestoneCommandSource() = default;
@@ -202,8 +204,11 @@ class MilestoneCommandPreviewModel : public QObject {
                                           QObject *parent = nullptr);
 
     // Show the injected reply for this request. Only explicit submission asks for a result.
+    // Replace the shown preview and its request together, clearing any earlier result.
     void showPreview(const MilestoneCommandRequest &request);
     std::optional<MilestoneCommandPreview> preview() const;
+    // Ask the fake for feedback on the shown request, with its original operation ID and
+    // revision. No automatic replay or refresh follows a rejected result.
     void requestResult();
     std::optional<MilestoneCommandResult> result() const;
 

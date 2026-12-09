@@ -21,7 +21,7 @@
     "before-first": ["250", [], "a", "0", "25"],
     "before-edit": ["1500.125", ["a"], "b", "0", "50"],
     "full": ["4000.25", ["a", "b", "c", "d"], null, "0", "100"],
-    "before-refund-a": ["1100", ["a"], "b", "0", "9.9975"],
+    "before-refund-a": ["1100", ["a"], "b", "0", "9.9975006"],
     "refunded-a": ["800", ["a"], "b", "200", "0"],
     "corrected-a": ["1100", ["a"], "b", "0", "18.1776869"],
     "crossed-three": ["3200.25", ["a", "b", "c"], "d", "0", "20"],
@@ -56,6 +56,7 @@
     "b-performed": ["gb", "b", "Performed", [["chat-b", "Completed"]], "b"],
     "b-deferred": ["gb", "b", "Deferred", [["chat-b", "Unstarted"]], null],
     "b-held": ["gb", "b", "Held", [["chat-b", "Unstarted"]], null],
+    "c-held": ["gc", "c", "Held", [["modifier", "Unstarted"]], null],
     "b-skipped": ["gb", "b", "Skipped", [["chat-b", "Cancelled"]], null],
     "c-queued": ["gc", "c", "Queued", [["modifier", "Unstarted"]], null],
     "c-playing": ["gc", "c", "Queued", [["modifier", "Started"]], null],
@@ -68,8 +69,10 @@
     "countdown-followed": [false, true, true, null, [], []],
     "both-held-paused": [true, false, false, "ga", [["refund-b", "gb"]], ["gc"]],
     "both-held": [false, false, false, "ga", [["refund-b", "gb"]], ["gc"]],
-    "review-held": [false, false, false, null, [["refund-b", "gb"]], ["gc"]],
-    "review-held-paused": [true, false, false, null, [["refund-b", "gb"]], ["gc"]]
+    "review-b-only": [false, false, false, null, [["refund-b", "gb"]], ["gc"]],
+    "review-held": [false, false, false, null, [["refund-b", "gb"], ["refund-c", "gc"]], ["gc"]],
+    "review-held-paused": [true, false, false, null, [["refund-b", "gb"], ["refund-c", "gc"]], ["gc"]],
+    "review-c-only": [false, false, false, null, [["refund-c", "gc"]], []]
   },
   "timing": {
     "regular": [[10000, 1000], [["b", [8000, 2500]]]],
@@ -89,7 +92,9 @@
     "countdown-followed": [3000, "a", "regular", "countdown-followed", ["a-playing", "b-queued", "c-queued"]],
     "pause-held": [46000, null, "regular", "both-held-paused", ["a-interrupted", "b-held", "c-queued"]],
     "resume-held": [50000, null, "regular", "both-held", ["a-interrupted", "b-held", "c-queued"]],
-    "review-still-held": [51000, null, "regular", "review-held", ["a-interrupted", "b-held", "c-queued"]],
+    "review-still-held": [51000, null, "regular", "review-b-only", ["a-interrupted", "b-held", "c-queued"]],
+    "refund-review-held": [50000, null, "regular", "review-held", ["a-performed", "b-held", "c-held"]],
+    "refund-review-b-resolved": [51000, "b", "regular", "review-c-only", ["a-performed", "b-playing", "c-held"]],
     "interrupted": [4000, "b", "regular", "running", ["a-interrupted", "b-playing", "c-queued"]],
     "manual-next-defer": [15000, null, "regular", "running", ["a-performed", "b-deferred"]],
     "manual-next-skip": [15000, null, "regular", "running", ["a-performed", "b-skipped"]]
