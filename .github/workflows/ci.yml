@@ -474,6 +474,7 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_027_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_036_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_035_STAGE1=ON
+          -DSUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
           -DSUBATHON_BUILD_RATES_016_STAGE1=ON
           -DSUBATHON_BUILD_RULES_007_STAGE1=ON
@@ -601,6 +602,34 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+      - name: Run and verify the keyed recovery writer allowance acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^keyed-recovery-writer$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/keyed-recovery-writer-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #1252: the keyed recovery suite exactly once, with its reviewed totals (160 reviewed
+          # invocations plus both Qt hooks) and no Qt warning. Its rows A17, A23a, A24 and A26
+          # run in the storage-035 step above.
+          expected = {"keyed-recovery-writer.suite": "162"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/keyed-recovery-writer-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"Keyed recovery ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every reviewed invocation and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run STORAGE-025 guarded shared-reader acceptance
         # Every storage-025 suite is implemented since I3, so none keeps intentional-red
         # and the step no longer excludes it (advisor 750.47 Q4).
