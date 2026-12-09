@@ -14,6 +14,7 @@ positional arrays are private to that fake. The eventual contract issues (#980,
 - A progress tuple contains actual score, completed IDs in order, next ID or
   null, deficit and display percentage. Decimal strings carry exact supplied
   display values, including decimal thresholds, without numeric conversion.
+  The server supplies the display text and precision, and the client shows them as supplied.
 - Definitions contain action ID, kind, a supplied value and a sender selection
   for chat. A captured group has its own ID, milestone ID, delivery state,
   ordered definition/state pairs, and a reference to performed effects. A's

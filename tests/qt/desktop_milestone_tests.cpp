@@ -341,6 +341,7 @@ class DesktopMilestoneTests : public QObject {
         observationRow("refund-deficit-recovery", {{"before-refund-a", "only-a-performed"},
                                                    {"refunded-a", "only-a-performed"},
                                                    {"before-refund-a", "only-a-later"}});
+        observationRow("supplied-text", {{"refunded-a-server-text", "only-a-performed"}});
         observationRow("corrected-history",
                        {{"before-refund-a", "only-a-performed"}, {"corrected-a", "only-a-later"}});
         observationRow("sequential-releases", {{"crossed-three", "first-a"},
