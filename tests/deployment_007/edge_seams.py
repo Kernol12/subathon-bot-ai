@@ -95,8 +95,8 @@ D1_SHA256 = 'e0f06e6e1d0a49bb9bc1564d576063ebf91a7f91c7a1a5f0c82ac19a3188fcad'
 
 
 def d1_tree():
-    """The shipped template as a tree with D1 applied (its transport without `read_timeout`);
-    once the shipped template is D1 the edit changes nothing."""
+    """The shipped template's tree without `read_timeout` (D1's transport key set; C12 reads keys
+    only, so the l.46 value is not set); once the shipped template is D1 the edit changes nothing."""
     tree = admitted_tree()
     handlers(tree, 'reverse_proxy')[0][1]['transport'].pop('read_timeout', None)
     return tree

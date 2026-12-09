@@ -32,5 +32,5 @@ foreach(sbt_d007_module IN LISTS sbt_d007_modules)
         ENVIRONMENT "SUBATHON_SESSION010_CADDY=${SUBATHON_SESSION010_CADDY};TMPDIR=${sbt_d007_tmp};PYTHONDONTWRITEBYTECODE=1${sbt_d007_t1}")
 endforeach()
 if(SUBATHON_BUILD_DEPLOYMENT_1206_T1)
-    set_tests_properties(deployment-007.test_edge_upstream PROPERTIES TIMEOUT 900)  # rows of about 15-47 s each
+    set_tests_properties(deployment-007.test_edge_upstream PROPERTIES TIMEOUT 900)  # rows of about 8-47 s each
 endif()

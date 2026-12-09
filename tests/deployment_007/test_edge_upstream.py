@@ -41,9 +41,10 @@ SIGN_IN = request(b'Content-Type: application/json', b'Content-Length: 2', metho
                   target=b'/api/account/v1/sign-in', body=b'{}')  # synthetic AUTH sign_in stand-in
 TOLERANCE = 0.1  # §6: W within 0.1 s of the server arming its write deadline; idle within 0.1 s
 SLACK = 0.8  # §6: each scripted event at least 0.8 s from its timer; E09 D1's timer bound uses it too
-# D1 timers that an upstream send is compared with: the response-header timer (15 s after the
-# request write) and the server write deadline (header read + 15 s). Both start no earlier than
-# the client's send, so a send at most TIMER - SLACK after the client's send keeps the margin.
+# D1 timers that an upstream send is compared with: the response-header timer (16 s after the
+# request write, §3 D1) and the server write deadline (header read + 15 s, the earlier of the
+# two). Both start no earlier than the client's send, so a send at most TIMER - SLACK after the
+# client's send keeps the margin.
 TIMER = 15.0
 BOUND = 45.0  # s after W that a row waits for a closure or the client's end: a harness bound, no oracle
 SETTLE = 2.5  # E11: s the fixture's handler keeps watching after the client close: a harness bound
@@ -408,7 +409,7 @@ class Rows(unittest.TestCase):
                         f'the edge closed the upstream connection after W + {bound}')
 
     # Head at W + x: one dispatch; pooled rows on the primed connection (0); the head sent while
-    # that connection is open (§4 (a) rows 5-7: only the 15 s response-header timer from W).
+    # that connection is open (§4 (a) rows 5-7: only the 16 s response-header timer from W).
     def test_e01_pooled_idle_0_head_14(self):  # E01 (§2; row 4): control
         facts = self.row(POST, 0, 14)
         self.assertEqual((facts['dispatches'], facts['connection'], facts['open']), (1, 0, True))
@@ -441,8 +442,9 @@ class Rows(unittest.TestCase):
         facts = self.row(SIGN_IN, 14, 3)
         self.assertEqual((facts['dispatches'], facts['open']), (1, True))
 
-    # A silent upstream: one dispatch, then the checks of `silent` (E08: W + 14; E09: the 15 s
-    # response-header timer with the 0.8 s slack). The client outcome follows source order (§6).
+    # A silent upstream: one dispatch, then the checks of `silent` (E08: W + 14; E09: the
+    # response-header timer, due no earlier than W + 15 s (§6 E09), with the 0.8 s slack). The
+    # client outcome follows source order (§6).
     def test_e08_fresh_silent(self):  # E08 (GT:2863-2868; RP:1372-1375): not before W + 14
         facts = self.row(POST, None, None, check=14)
         self.assertEqual(facts['dispatches'], 1)

@@ -245,7 +245,8 @@ for key in ('max_header_bytes', 'read_header_timeout', 'read_timeout', 'write_ti
 
 
 def d1(change):
-    """#1206 E16: `change` on the D1 transport (bundled-edge-upstream-v1 D1: no `read_timeout`)."""
+    """#1206 E16: `change` on the shipped template's tree without `read_timeout` (D1's transport
+    key set; C12 reads keys only, so the l.46 value is not set)."""
     def apply(tree):
         transport = handlers(tree, 'reverse_proxy')[0][1]['transport']
         transport.pop('read_timeout', None)
