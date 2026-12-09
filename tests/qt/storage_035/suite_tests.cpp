@@ -648,6 +648,7 @@ class Storage035SuiteTests final : public QObject {
                         r->work.error == WorkError::writer_unavailable &&
                         r->reason == MigrationReason::writer_unavailable && !r->report,
                     "Skipped: {not_started, writer_unavailable}, reason writer_unavailable");
+            require(!r->work.value, "A23a: the skipped successor has no work value (V1252T-2)");
             require(probe->body == 0 && probe->done == 0,
                     "The probe's body and completion ran 0 times");
             SqliteWriter fresh;

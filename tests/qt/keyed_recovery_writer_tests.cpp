@@ -5,12 +5,14 @@
 // storage_035 executables (advisor 1252.14). Expected figures are the table's literals. The
 // tests-stage stub refuses every keyed work, so every runtime case is red; Q1 is green by
 // design (a compile-time access check). CK is a setup precondition, never red evidence.
+// Table corrections 1-4 add the rows E19, N8, A18c and A30 (each in its own evidence file).
 #include "support/keyed_recovery_writer_fixture.hpp"
 #include "support/sqlite_test_support.hpp"
 
 #include "intake_recovery_writer_access.hpp"
 #include "sqlite_v23_rebuild.hpp"
 
+#include <QMap>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlRecord>
@@ -194,6 +196,19 @@ QList<SqlStatement> with_z(QList<SqlStatement> head, qsizetype z) {
     return head + QList<SqlStatement>(z, Z);
 }
 SqlRow counter(qint64 k) { return {k, 10 * k}; } // the committed row of W(k)
+// Expected result sets (V1252T-3): K(k) returns 1..k; R(n) and a zeroblob(n) readback return one
+// n-byte zero blob per row; a projection of n nulls returns one row of n null cells.
+SqlRows ints(qint64 k) {
+    SqlRows out;
+    for (qint64 x = 1; x <= k; ++x)
+        out.append(SqlRow{x});
+    return out;
+}
+SqlRows zeros(qsizetype n, qsizetype rows = 1) {
+    return SqlRows(rows, SqlRow{QByteArray(n, '\0')});
+}
+SqlRows nulls(qsizetype n) { return {SqlRow(n)}; }
+using Sets = QList<std::pair<int, SqlRows>>; // (step, the complete result set of that step)
 // E13: the bound speculative write; E14d/e and CK12: one INSERT of n tuples, then the scan.
 const SqlStatement bound_put{"INSERT INTO counters(id, amount) VALUES (?, ?)",
                              {qint64(1), qint64(10)}};
@@ -265,6 +280,7 @@ struct Run {
     std::optional<StorageLimits> limits;
     std::optional<Left> left;
     QList<Left> marks;
+    QMap<int, SqlRows> sets; // each successful execute's returned rows, by step (V1252T-3)
 };
 using RunPtr = std::shared_ptr<Run>;
 using Body = std::function<void(const SqliteWorkSession &, Run &)>;
@@ -272,7 +288,9 @@ RunPtr fresh() { return std::make_shared<Run>(); }
 
 SqlRows exec(const SqliteWorkSession &s, Run &r, const SqlStatement &statement) {
     ++r.step;
-    return s.execute(statement);
+    auto rows = s.execute(statement);
+    r.sets.insert(r.step, rows); // kept, so seq() bodies and C10/C11 can assert them
+    return rows;
 }
 void preflight(const SqliteWorkSession &s, Run &r, qsizetype rows, qsizetype bytes) {
     ++r.step;
@@ -284,6 +302,14 @@ Body seq(QList<SqlStatement> list) {
     return [list](const SqliteWorkSession &s, Run &r) {
         for (const auto &statement : list)
             (void)exec(s, r, statement);
+    };
+}
+// FIFO (writer-transactions-v1 l.68, V1252T-1): the later admitted work's body first checks that
+// the earlier admitted work's completion has run, then runs `body`.
+Body after(RunPtr first, Body body) {
+    return [first, body](const SqliteWorkSession &s, Run &r) {
+        require(first->done == 1, "FIFO: the earlier admitted work completed before this body");
+        body(s, r);
     };
 }
 
@@ -343,6 +369,9 @@ void outcome(const Run &r, const QString &who, std::optional<WorkError> error = 
     expect(r.result.value.has_value(), !error, w + ": value present");
     if (!error)
         expect(r.result.value->toInt(), 1, w + ": value");
+    if (!error) // the whole value: metatype int, not only toInt() (V1252T-2)
+        require(r.result.value->metaType() == QMetaType::fromType<int>(),
+                w + ": value metatype is " + r.result.value->typeName() + ", expected int");
 }
 
 // CK (table "CK"): each check's statements, returned rows, charge delta and scratch writes.
@@ -471,6 +500,8 @@ constexpr Section sec_e{Ls, Is, {2, 7, 4096, 5096, 6, 5096}, {7, 5096, 6, 5096}}
 constexpr Section sec_s{Smax, caps, {64, M, 65536, M, M, M}, {M, M, M, M}};
 // E19 (table correction 1): bound 1,000 != result 500, so each increment reaches its own counter.
 constexpr Section sec_e19{Ls, {1, 1000, 2, 500}, {2, 5, 4096, 5096, 6, 4596}, {5, 5096, 6, 4596}};
+// A30 (table correction 4): zero fields beside a positive one are admitted, each on its own.
+constexpr Section sec_a30{Ls, {1, 0, 0, 0}, {2, 5, 4096, 4096, 4, 4096}, {5, 4096, 4, 4096}};
 
 // A meter row: one keyed recovery work; KW when `error` is empty, otherwise OW at `step`.
 struct Meter {
@@ -482,6 +513,7 @@ struct Meter {
     int step;
     QString table;
     SqlRows rows; // the observer's complete committed rows of `table`
+    Sets sets{};  // the named result sets of successful steps (V1252T-3)
 };
 const std::vector<Meter> &meter_cases() {
     static const std::vector<Meter> cases = [] {
@@ -508,7 +540,18 @@ const std::vector<Meter> &meter_cases() {
         SqlRows six;
         for (qint64 k = 1; k <= 6; ++k)
             six.append(counter(k));
+        const auto amounts = [](qint64 n) { // E14d: the scan's amounts 10..10n, as CK12
+            SqlRows out;
+            for (qint64 k = 1; k <= n; ++k)
+                out.append(SqlRow{10 * k});
+            return out;
+        };
         const QList<SqlStatement> big_b(27, B(1048568)), big_r(27, R(1048568));
+        Sets big_sets; // C7/C8: the 27 R(1,048,568) at steps 2-28
+        for (int step = 2; step <= 28; ++step)
+            big_sets.append({step, zeros(1048568)});
+        const auto twice = [](const SqlRows &rows) { return Sets{{2, rows}, {3, rows}}; };
+        const Sets readbacks{{3, zeros(2540)}, {4, zeros(2540)}}; // E14a/c: both readbacks
         return std::vector<Meter>{
             {"A1", sec_c, {}, seq({W(1)}), kw, 0, c, one},
             {"A10a", sec_a10, {}, seq(with_z({W(1)}, 3)), kw, 0, c, one},
@@ -517,10 +560,10 @@ const std::vector<Meter> &meter_cases() {
             {"E2", sec_e, {}, seq(with_z({W(1)}, 7)), rl, 8, c, none},
             {"E3", sec_e, {1}, seq({W(1), B(2540), B(2540)}), kw, 0, c, one},
             {"E4", sec_e, {1}, seq({W(1), B(2540), B(2541)}), rl, 3, c, none},
-            {"E5", sec_e, {6}, seq({W(1), K(3), K(3)}), kw, 0, c, one},
-            {"E6", sec_e, {6}, seq({W(1), K(3), K(4)}), xl, 3, c, none},
-            {"E7", sec_e, {2}, seq({W(1), R(2540), R(2540)}), kw, 0, c, one},
-            {"E8", sec_e, {2}, seq({W(1), R(2540), R(2541)}), xl, 3, c, none},
+            {"E5", sec_e, {6}, seq({W(1), K(3), K(3)}), kw, 0, c, one, twice(ints(3))},
+            {"E6", sec_e, {6}, seq({W(1), K(3), K(4)}), xl, 3, c, none, {{2, ints(3)}}},
+            {"E7", sec_e, {2}, seq({W(1), R(2540), R(2540)}), kw, 0, c, one, twice(zeros(2540))},
+            {"E8", sec_e, {2}, seq({W(1), R(2540), R(2541)}), xl, 3, c, none, {{2, zeros(2540)}}},
             {"E9", sec_e, {13}, seq({W(1), P(4096)}), kw, 0, c, one},
             {"E10", sec_e, {}, seq({W(1), P(4097)}), rl, 2, c, none},
             {"E11", sec_e, {}, pre(6, 5096), kw, 0, c, one},
@@ -528,8 +571,8 @@ const std::vector<Meter> &meter_cases() {
             {"E12b", sec_e, {}, pre(0, 5097), xl, 2, c, none},
             {"E13a", sec_e, {1, 11}, seq({bound_put, B(5072)}), kw, 0, c, one},
             {"E13b", sec_e, {11}, seq({bound_put, B(5073)}), rl, 2, c, none},
-            {"E14a", sec_e, {10}, seq(with_z(e14(2540), 3)), kw, 0, b, two_blobs},
-            {"E14b", sec_e, {10}, seq(e14(2541)), xl, 4, b, none},
+            {"E14a", sec_e, {10}, seq(with_z(e14(2540), 3)), kw, 0, b, two_blobs, readbacks},
+            {"E14b", sec_e, {10}, seq(e14(2541)), xl, 4, b, none, {{3, zeros(2540)}}},
             {"E14c",
              sec_e,
              {10},
@@ -537,22 +580,40 @@ const std::vector<Meter> &meter_cases() {
              rl,
              8,
              b,
-             none},
-            {"E14d", sec_e, {12}, seq({tuples(6), scan}), kw, 0, c, six},
+             none,
+             readbacks},
+            {"E14d", sec_e, {12}, seq({tuples(6), scan}), kw, 0, c, six, {{2, amounts(6)}}},
             {"E14e", sec_e, {12}, seq({tuples(7), scan}), xl, 2, c, none},
-            {"E15", sec_e, {4}, seq({W(1), placeholders(637)}), kw, 0, c, one},
+            {"E15", sec_e, {4}, seq({W(1), placeholders(637)}), kw, 0, c, one, {{2, nulls(637)}}},
             {"E16", sec_e, {}, seq({W(1), placeholders(638)}), rl, 2, c, none},
-            {"E17a", sec_e, {5}, seq({W(1), null_literals(637)}), kw, 0, c, one},
+            {"E17a", sec_e, {5}, seq({W(1), null_literals(637)}), kw, 0, c, one, {{2, nulls(637)}}},
             {"E17b", sec_e, {5}, seq({W(1), null_literals(638)}), xl, 2, c, none},
             {"E19", sec_e19, {}, seq({W(1)}), kw, 0, c, one},
+            {"A30", sec_a30, {}, seq({W(1)}), kw, 0, c, one},
             {"C1", sec_c, {}, seq(with_z({W(1)}, 259)), kw, 0, c, one},
             {"C2", sec_c, {}, seq(with_z({W(1)}, 260)), rl, 261, c, none},
             {"C3", sec_c, {1}, seq(QList{W(1)} + big_b + QList{B(196684)}), kw, 0, c, one},
             {"C4", sec_c, {1}, seq(QList{W(1)} + big_b + QList{B(196685)}), rl, 29, c, none},
-            {"C5", sec_c, {6}, seq({W(1), K(1122)}), kw, 0, c, one},
+            {"C5", sec_c, {6}, seq({W(1), K(1122)}), kw, 0, c, one, {{2, ints(1122)}}},
             {"C6", sec_c, {6}, seq({W(1), K(1123)}), xl, 2, c, none},
-            {"C7", sec_c, {2}, seq(QList{W(1)} + big_r + QList{R(196684)}), kw, 0, c, one},
-            {"C8", sec_c, {2}, seq(QList{W(1)} + big_r + QList{R(196685)}), xl, 29, c, none},
+            {"C7",
+             sec_c,
+             {2},
+             seq(QList{W(1)} + big_r + QList{R(196684)}),
+             kw,
+             0,
+             c,
+             one,
+             big_sets + Sets{{29, zeros(196684)}}},
+            {"C8",
+             sec_c,
+             {2},
+             seq(QList{W(1)} + big_r + QList{R(196685)}),
+             xl,
+             29,
+             c,
+             none,
+             big_sets},
             {"C9a", sec_c, {3}, seq({W(1), P(65536)}), kw, 0, c, one},
             {"C9b", sec_c, {}, seq({W(1), P(65537)}), rl, 2, c, none},
             {"S1", sec_s, {}, seq({W(1)}), kw, 0, c, one}};
@@ -671,7 +732,7 @@ class KeyedRecoveryWriterTests final : public QObject {
         run_case([n] { capability({n}); });
     }
 
-    // A1, A10, E1-E17, E19, C1-C9 and S1: one keyed recovery work, KW or OW.
+    // A1, A10, A30, E1-E17, E19, C1-C9 and S1: one keyed recovery work, KW or OW.
     void meter_data() {
         QTest::addColumn<int>("index");
         for (std::size_t i = 0; i < meter_cases().size(); ++i)
@@ -694,6 +755,8 @@ class KeyedRecoveryWriterTests final : public QObject {
             expect(*r->limits, c.section.readers, "limits(session)");
             expect(*r->left, c.section.left, "remaining(session)");
             expect_rows(s.table(c.table), c.rows, c.table + " for the observer");
+            for (const auto &[step, rows] : c.sets)
+                expect_rows(r->sets.value(step), rows, QString("Result set of step %1").arg(step));
         });
     }
 
@@ -712,13 +775,15 @@ class KeyedRecoveryWriterTests final : public QObject {
             const auto r = fresh();
             const qsizetype d_operand = over ? 1048569 : 1048568;
             admitted(recover(s.writer, caps, r,
-                             [d_operand](const SqliteWorkSession &w, Run &run) {
+                             [d_operand, over](const SqliteWorkSession &w, Run &run) {
                                  (void)exec(w, run, B(d_operand));
                                  (void)exec(w, run, d_rows);
                                  for (int i = 0; i < 62; ++i)
                                      (void)exec(w, run, Z);
                                  mark(w, run);
                                  for (qint64 k = 1; k <= 98; ++k) {
+                                     if (k == 98 && over) // C11: before the failing call
+                                         mark(w, run);
                                      (void)exec(w, run, insert(k));
                                      if (k == 98)
                                          mark(w, run);
@@ -730,8 +795,15 @@ class KeyedRecoveryWriterTests final : public QObject {
                      StorageError::none, "Keyed recovery admission");
             wait({r});
             SqlRows rows;
+            // The D part's recursion: 1,024 rows of one 1,016-byte zero blob (V1252T-3).
+            expect_rows(r->sets.value(2), zeros(1016, 1024), "D-part recursion result set");
             if (over) {
                 outcome(*r, "C11 work", WorkError::resource_limit, 259);
+                require(r->marks.size() == 2, "C11 read remaining(session) twice");
+                // B(1,048,569) takes one bound byte of the envelope; the 97 page rows then leave
+                // 2 / 286,887 / 1 / 286,888 before the episode INSERT.
+                expect(r->marks[0], Left{196, 27'459'667, 98, 27'459'668}, "After the D part");
+                expect(r->marks[1], Left{2, 286'887, 1, 286'888}, "Before the episode INSERT");
             } else {
                 outcome(*r, "C10 work");
                 require(r->marks.size() == 3, "C10 read remaining(session) three times");
@@ -770,13 +842,15 @@ class KeyedRecoveryWriterTests final : public QObject {
                 s.open(c.limits);
             if (full) {
                 const auto o = fresh(), r = fresh();
+                // V1252T-1: the work admitted second runs after the first one's completion.
+                const bool keyed_first = c.setup == S::full_recovery_first;
                 if (c.setup == S::full_recovery_first)
                     admitted(recover(s.writer, Is, r, seq({W(2)})), StorageError::none,
                              "Setup: keyed recovery W(2) with I_s");
-                admitted(ordinary(s.writer, o, seq({W(1)})), StorageError::none,
-                         "Setup: ordinary W(1)");
+                admitted(ordinary(s.writer, o, keyed_first ? after(r, seq({W(1)})) : seq({W(1)})),
+                         StorageError::none, "Setup: ordinary W(1)");
                 if (c.setup != S::full_recovery_first)
-                    admitted(recover(s.writer, Is, r, seq({W(2)})), StorageError::none,
+                    admitted(recover(s.writer, Is, r, after(o, seq({W(2)}))), StorageError::none,
                              "Setup: keyed recovery W(2) with I_s");
                 setup = {o, r};
                 writes = {counter(1), counter(2)};
@@ -844,10 +918,11 @@ class KeyedRecoveryWriterTests final : public QObject {
             const auto error = std::make_shared<std::optional<StorageError>>();
             const qint64 id = control ? 3 : 901;
             admitted(ordinary(writer, o1,
-                              [&writer, p, error, id](const SqliteWorkSession &w, Run &r) {
+                              [&writer, o1, p, error, id](const SqliteWorkSession &w, Run &r) {
                                   (void)exec(w, r, W(1));
-                                  *error =
-                                      Fixture::enqueue(writer, Is, work(p, seq({W(id)})), done(p));
+                                  // V1252T-1: an admitted W(3) runs after O1's completion.
+                                  *error = Fixture::enqueue(
+                                      writer, Is, work(p, after(o1, seq({W(id)}))), done(p));
                               }),
                      StorageError::none, "Setup: ordinary O1");
             if (!control)
@@ -866,6 +941,59 @@ class KeyedRecoveryWriterTests final : public QObject {
                 expect(p->done, 0, "Refused completion calls");
             }
             expect_rows(s.table("counters"), {counter(1), counter(control ? 3 : 2)}, "counters");
+        });
+    }
+
+    // A18c (table correction 3): the capacity counts a legacy batch. D with pending 1 holds a
+    // literal W(1) batch, so the keyed probe W(901) (I = caps) before dispatch is queue_full.
+    void a18c_legacy_batch_counts() {
+        run_case([] {
+            Store s;
+            auto limits = D;
+            limits.pending_batches = 1;
+            s.open(limits);
+            const auto batches = std::make_shared<QList<WriteResult>>();
+            admitted(s.writer.enqueue({W(1)}, [batches](WriteResult r) { batches->append(r); }),
+                     StorageError::none, "Setup: legacy batch W(1)");
+            const auto p = fresh();
+            admitted(recover(s.writer, caps, p, seq({W(901)})), StorageError::queue_full,
+                     "Keyed recovery probe W(901)");
+            require(QTest::qWaitFor([batches] { return !batches->isEmpty(); }, 10000),
+                    "The batch completion runs");
+            QCoreApplication::processEvents();
+            expect(batches->size(), qsizetype(1), "Batch completion calls");
+            expect(batches->front().error, StorageError::none, "Batch error");
+            expect(batches->front().rows.size(), qsizetype(1), "Batch result sets");
+            expect_rows(batches->front().rows.front(), {}, "W(1)'s result set");
+            expect(p->body, 0, "Refused body calls");
+            expect(p->done, 0, "Refused completion calls");
+            expect_rows(s.table("counters"), {counter(1)}, "counters: only id 1");
+        });
+    }
+
+    // N8 (table correction 2): two keyed works outstanding at once, W(1) with I_s and W(2) with
+    // I_t, admitted in one owner turn on L_s; each keeps the limits captured on its admission.
+    void n8_two_pending_keyed_works() {
+        run_case([] {
+            Store s;
+            s.open(Ls);
+            const auto first = fresh(), second = fresh();
+            admitted(recover(s.writer, Is, first, seq({W(1)})), StorageError::none,
+                     "Keyed W(1) with I_s");
+            admitted(recover(s.writer, It, second, after(first, seq({W(2)}))), StorageError::none,
+                     "Keyed W(2) with I_t");
+            wait({first, second});
+            outcome(*first, "Keyed W(1)");
+            outcome(*second, "Keyed W(2)");
+            require(first->limits && first->left && second->limits && second->left,
+                    "The readers ran right after begin()");
+            expect(*first->limits, StorageLimits{2, 7, 4096, 5096, 6, 5096},
+                   "W(1) limits(session)");
+            expect(*first->left, Left{7, 5096, 6, 5096}, "W(1) remaining(session)");
+            expect(*second->limits, StorageLimits{2, 5, 4096, 4596, 5, 4596},
+                   "W(2) limits(session)");
+            expect(*second->left, Left{5, 4596, 5, 4596}, "W(2) remaining(session)");
+            expect_rows(s.table("counters"), {counter(1), counter(2)}, "counters");
         });
     }
 
@@ -896,6 +1024,8 @@ class KeyedRecoveryWriterTests final : public QObject {
             expect(r->result.transaction, TransactionOutcome::outcome_unknown, "Outcome");
             expect(r->result.error, WorkError::uncertain_outcome, "Work error");
             expect(r->result.value.has_value(), false, "Value present");
+            if (rows) // E18b's K(3) at step 2 succeeded before the overage (V1252T-3)
+                expect_rows(r->sets.value(2), ints(3), "K(3) result set");
             admitted(recover(s.writer, Is, p, seq({W(901)})), StorageError::shutting_down,
                      "Keyed recovery probe after the fail-close");
             admitted(ordinary(s.writer, q, seq({W(902)})), StorageError::shutting_down,
@@ -936,15 +1066,22 @@ class KeyedRecoveryWriterTests final : public QObject {
             const auto pre = fresh(), next = fresh();
             const auto error = dim < 2 ? WorkError::resource_limit : WorkError::result_limit;
             const int step = dim == 0 ? (with_it ? 6 : 5) : 2;
+            // U_s's R(5,048) at step 3 and K(5) at step 4 (V1252T-3).
+            const auto u_s_sets = [](const Run &r) {
+                expect_rows(r.sets.value(3), zeros(5048), "U_s R(5,048) result set");
+                expect_rows(r.sets.value(4), ints(5), "U_s K(5) result set");
+            };
             if (n == 7) {
                 admitted(ordinary(s.writer, next, seq(follower(dim, false, true))),
                          StorageError::none, "Ordinary work admission");
-                admitted(recover(s.writer, Is, pre, seq(u_s)), StorageError::none,
+                // V1252T-1: U_s runs only after the ordinary work admitted first has completed.
+                admitted(recover(s.writer, Is, pre, after(next, seq(u_s))), StorageError::none,
                          "Keyed recovery admission");
                 wait({next, pre});
                 outcome(*next, "Ordinary over probe", error, step);
                 expect(*next->limits, Ls, "Ordinary limits(session)");
                 outcome(*pre, "Keyed U_s work");
+                u_s_sets(*pre);
                 expect_rows(s.table("counters"), {counter(1)}, "counters");
                 return;
             }
@@ -965,6 +1102,7 @@ class KeyedRecoveryWriterTests final : public QObject {
             } else {
                 outcome(*pre, "P_f", WorkError::resource_limit, 8);
             }
+            u_s_sets(*pre);
             const SqlRows before = complete ? SqlRows{counter(1)} : SqlRows{};
             expect_rows(s.table("counters"), before, "counters after the predecessor");
             const auto body = seq(follower(dim, with_it, over));
@@ -979,6 +1117,10 @@ class KeyedRecoveryWriterTests final : public QObject {
             outcome(*next, "Follower", over ? std::optional{error} : std::nullopt, step, !idle);
             expect(*next->limits, with_it ? StorageLimits{2, 5, 4096, 4596, 5, 4596} : Ls,
                    "Follower limits(session)");
+            if (!over && dim >= 2) // an exact K or R follower's result set (V1252T-3)
+                expect_rows(next->sets.value(2),
+                            dim == 2 ? ints(with_it ? 5 : 4) : zeros(with_it ? 4588 : 4088),
+                            "Follower result set");
             expect_rows(s.table("counters"), over ? before : before + SqlRows{counter(2)},
                         "counters after the follower");
         });
