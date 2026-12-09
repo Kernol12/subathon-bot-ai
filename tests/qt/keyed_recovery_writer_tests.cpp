@@ -469,6 +469,8 @@ constexpr Section sec_c{D,
 constexpr Section sec_a10{Ls, {0, 0, 0, 0}, Ls, {4, 4096, 4, 4096}};
 constexpr Section sec_e{Ls, Is, {2, 7, 4096, 5096, 6, 5096}, {7, 5096, 6, 5096}};
 constexpr Section sec_s{Smax, caps, {64, M, 65536, M, M, M}, {M, M, M, M}};
+// E19 (table correction 1): bound 1,000 != result 500, so each increment reaches its own counter.
+constexpr Section sec_e19{Ls, {1, 1000, 2, 500}, {2, 5, 4096, 5096, 6, 4596}, {5, 5096, 6, 4596}};
 
 // A meter row: one keyed recovery work; KW when `error` is empty, otherwise OW at `step`.
 struct Meter {
@@ -542,6 +544,7 @@ const std::vector<Meter> &meter_cases() {
             {"E16", sec_e, {}, seq({W(1), placeholders(638)}), rl, 2, c, none},
             {"E17a", sec_e, {5}, seq({W(1), null_literals(637)}), kw, 0, c, one},
             {"E17b", sec_e, {5}, seq({W(1), null_literals(638)}), xl, 2, c, none},
+            {"E19", sec_e19, {}, seq({W(1)}), kw, 0, c, one},
             {"C1", sec_c, {}, seq(with_z({W(1)}, 259)), kw, 0, c, one},
             {"C2", sec_c, {}, seq(with_z({W(1)}, 260)), rl, 261, c, none},
             {"C3", sec_c, {1}, seq(QList{W(1)} + big_b + QList{B(196684)}), kw, 0, c, one},
@@ -668,7 +671,7 @@ class KeyedRecoveryWriterTests final : public QObject {
         run_case([n] { capability({n}); });
     }
 
-    // A1, A10, E1-E17, C1-C9 and S1: one keyed recovery work, KW or OW.
+    // A1, A10, E1-E17, E19, C1-C9 and S1: one keyed recovery work, KW or OW.
     void meter_data() {
         QTest::addColumn<int>("index");
         for (std::size_t i = 0; i < meter_cases().size(); ++i)
@@ -743,7 +746,7 @@ class KeyedRecoveryWriterTests final : public QObject {
         });
     }
 
-    // A2-A9, A11-A16, A18a, A19-A23b, A25, A27, A28 and S2-S6, with RW.
+    // A2-A9, A11-A16, A18a, A19-A22, A23b, A25, A27, A28 and S2-S6, with RW.
     void refusals_data() {
         QTest::addColumn<int>("index");
         for (std::size_t i = 0; i < refusal_cases().size(); ++i)

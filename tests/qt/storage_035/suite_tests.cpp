@@ -580,6 +580,11 @@ class Storage035SuiteTests final : public QObject {
                 query.addBindValue(
                     QByteArray::fromHex(literal(sd::rules007_fixture_vn_identity.step_sha256_hex)));
                 require(query.exec(), "Seed the forged v25 history row");
+                require(query.exec("SELECT typeof(content_sha256),length(content_sha256) FROM "
+                                   "subathon_migration_history WHERE version=25") &&
+                            query.next() && query.value(0).toString() == "blob" &&
+                            query.value(1).toInt() == 32,
+                        "The seeded digest is a 32-byte BLOB");
             }
             QSqlDatabase::removeDatabase("a17_fixture_vn_row");
             SqliteWriter writer;
