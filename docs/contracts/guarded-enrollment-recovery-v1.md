@@ -1,16 +1,16 @@
-# Guarded enrollment and recovery host — proposal v1, revision 1
+# Guarded enrollment and recovery host — proposal v1, revision 2
 
 APICONTRACT-003; identity `subathon.guarded-enrollment-recovery.v1`.
 Authority: specification v0.45 §10, AUTH-01/02/08/10, SERVER-01, TEST-04/05.
-Source base main `55913bc49f67753acdffa642b521db4ff6e5994c`; claim `2b58197`.
+Source base main `3af39aa4beac805a8311fe8ba7360ef9a9a31a89` (#603 rebase; revision 1: `55913bc4`, claim `2b58197`).
 DOCUMENT ONLY: additive internal port obligations and independent examples.
 No executable API, schema, route, policy producer, tests or runtime approval follows.
 
 ## 1. Imports and actual operation audit
 
-Import the COMPLETE [host lifecycle](api-host-lifecycle-v1.md),
+Import the COMPLETE [host lifecycle](api-host-lifecycle-v1.md) with its corrections ([1](api-host-lifecycle-v1-corrections.md), [2](api-host-lifecycle-v1-corrections-2.md)),
 [host boundary](api-host-lifecycle-boundary-v1.md),
-[host-auth continuations](host-auth-continuations-v1.md),
+[host-auth continuations](host-auth-continuations-v1.md) with its Correction AK, its [rebase](host-auth-continuations-v1-rebase.md) and rebase corrections ([1](host-auth-continuations-v1-rebase-corrections.md), [2](host-auth-continuations-v1-rebase-corrections-2.md), [3](host-auth-continuations-v1-rebase-corrections-3.md)),
 [account ingress R2](account-ingress-v1.md),
 [transport R2](session-transport-v1.md),
 [writer](sqlite-writer-v1.md), [writer work](writer-transactions-v1.md),
@@ -22,25 +22,25 @@ and [local-login authority](local-login-authority-v1.md) unchanged. Their failur
 secret/resource, revocation, real-outcome and platform limits remain mandatory.
 API-014 extends API-013; it does not extend the lifetime of an API-001 execution.
 
-Host reference update: the COMPLETE host import above now points to
+Host reference update: the COMPLETE host import above points to
 [consumer boundary revision 2](api-host-lifecycle-boundary-v1.md), §1 for
 activation/epoch checks and §2 for prepared units and host reply eligibility.
-The host execution/generation/UTC facades in §§1–3/5, inherited installation
-finalization/precommit read in §§3–4, host source/publication settlement in §4,
-and accepted-wrapper/envelope references in ER20/ER22 target the historical
-host boundary used by this proposal, not surfaces present in revision 2.
-API-014 and its API-013 prerequisite own their rebase. These pointer changes
-leave this file's port rules, settlement rows, deadlines and ER examples unchanged;
-other imported contracts retain their own rules.
+API-013's rebase onto revision 2 has merged: host-auth rebase R0–R8 with RC1–RC20
+(#600, PRs #1131 and #1151). The host execution/generation/UTC facades in §§1–3/5,
+inherited installation finalization/precommit read in §§3–4, host source/publication
+settlement in §4, and accepted-wrapper/envelope references in ER20/ER22 still target
+the historical host boundary, not surfaces present on main; API-014 owns their rebase.
+These pointer changes leave this file's port rules, settlement rows, deadlines and ER
+examples unchanged; other imported contracts retain their own rules.
 
-The following observations are from actual source at the source base:
+The following observations are from actual source at the source base `3af39aa4`:
 
 | Source | Actual surface / missing capability |
 | --- | --- |
-| `server/include/subathon/server/api_host.hpp`, `server/src/api_host.cpp` | Host/transaction/elapsed readiness remain explicit unimplemented boundaries. The guarded account facade exposes installation read/epoch replacement only; no enrollment or recovery ports exist. |
-| `server/include/subathon/server/sqlite_account_sessions.hpp`, `server/src/sqlite_account_sessions.cpp` | `SqliteAccountSessionUnit` has installation/account/local-credential reads and account insert/full replacement/local-credential replacement; one borrowed writer session, no commit. Schema8 has no username, protected-owner, invitation, setup/reset, recovery-code, permissions or security-audit relations. |
-| `server/include/subathon/server/password_hashing.hpp`, `server/src/password_hashing.cpp` | Exactly three synchronous raw primitives; create/verify each has one expensive call, upgrade can have two. Protected helper copy/lock/wipe exists; neither permit acquisition nor workflow authorization exists. |
-| `server/` producer inventory and ACCESS-001/005 briefs | No actual indexed directory, bootstrap/owner singleton, invitation/recovery record, console entitlement or current workflow authorization producer is present. A reference, enum or absent registration cannot supply one. |
+| `server/include/subathon/server/api_host.hpp`, `server/src/api_host.cpp`; API-013 `server/src/api_host_auth.hpp`, `server/src/api_host_auth.cpp`, `server/src/api_host_auth_state.hpp` | The host is implemented on boundary revision 2: `CommandHandle` input/forward/finish (`api_host.hpp:226–290`) replaces the historical Execution/Transaction/AccountSessions facades (B:63–65); elapsed is one Linux `CLOCK_MONOTONIC` source (`api_host_elapsed_linux.cpp:23`). API-013 adds `AuthHost::try_begin_auth` (`api_host_auth.hpp:244`), purposes `sign_in`/`reauthentication` only (`:59`), six stage kinds (`:61–68`), `AuthExecution` with `directory()`/`credentials()`/`clock()` only (`:112–121`), `read_bound_local_credential` plus `replace_bound_password_upgrade` as its only mutation (`:94–105`), the abstract `DirectoryPort` (`:78–82`), a job holding one password (`:168–184`; `ProducedInput{selection,password}`, `api_host_auth_state.hpp:33–35`), one permit (`api_host_auth_state.hpp:157`; acquired `api_host_auth.cpp:752–770`) and `AuthLimits` (`api_host.hpp:107–113`). Production has no password producer and refuses `unavailable` (`api_host_auth.cpp:889–890`; #1129); no production composition constructs `AuthHost`. No enrollment or recovery port, purpose, code/token input or console entry exists. |
+| `server/include/subathon/server/sqlite_account_sessions.hpp`, `server/src/sqlite_account_sessions.cpp`, `server/src/sqlite_v22_catalog.cpp`; ACCESS-010 `server/include/subathon/server/sqlite_permission_graph.hpp` | `SqliteAccountSessionUnit` (`sqlite_account_sessions.hpp:85–128`) has installation/account/local-credential reads (`:93–96`), account insert/full replacement/four-argument local-credential replacement (`:107–112`) and the login-only `replace_password_upgrade` (`:113`), besides installation and session operations; one borrowed writer session, no commit (`:84`). The compiled head (22 steps, `sqlite_v22_catalog.hpp:26`) has no username/directory, invitation, setup/reset, recovery-code or security-audit relation; `subathon_app_audit` (`sqlite_v22_catalog.cpp:428–429`) is the application operation audit. ACCESS-010 (#646) persists the permission graph: `subathon_permission_head` with `owner_ref`, roles and accounts (`sqlite_v22_catalog.cpp:961–966`), `SqlitePermissionGraphUnit::load`/`bootstrap` (`sqlite_permission_graph.hpp:116–130`); it holds no bootstrap/registration control, setup code or invitation. |
+| `server/include/subathon/server/password_hashing.hpp`, `server/src/password_hashing.cpp` | Exactly three synchronous raw primitives (`password_hashing.hpp:114`, `:116`, `:120`); create/verify each has one expensive call, upgrade can have two. Protected helper copy/lock/wipe exists (`password_hashing.cpp:192–218`). Neither permit acquisition nor workflow authorization exists there; the one permit is API-013's (row above). |
+| `server/`, `core/` producer inventory and ACCESS-001/005 issues #245/#253 | No actual indexed directory (API-013's `DirectoryPort` is abstract; unbound answers `unavailable`, `api_host_auth.cpp:587–588`), bootstrap/owner control, invitation/recovery record, console entitlement or current workflow authorization producer is present. ACCESS-003 (#249) ships the pure delegation evaluator; a helper-reset proposal targeting the owner is denied (`core/include/subathon/core/delegated_permissions.hpp:66–70`). A reference, enum or absent registration cannot supply a producer. |
 
 ACCESS-001 owns actual directory, owner/bootstrap/invitation and initial access
 facts plus INITIAL recovery-set/control creation and separately reviewed logical/
@@ -76,7 +76,7 @@ A dispatcher/producer is trusted compiled application composition, not client da
 
 Network originals use the SAME actual guarded RequestIngressScope, immutable policy
 producer/snapshot, route-specific browser/native guard and typed secret admission
-as host-auth §§2/3/6. Neither a setup code nor an old cookie bypasses the route guard.
+as host-auth §§2/3/6 (rebased: host-auth rebase R4–R5 and its interim S1). Neither a setup code nor an old cookie bypasses the route guard.
 Actual AUTH budget/edge admission remains SESSION-012 and DEPLOYMENT-007/008;
 unknown route grammar, producer or budget refuses. Setup/reset code syntax, username
 normalization, invitation roles, recovery entropy/format and abuse limits remain
@@ -122,7 +122,7 @@ The reference stage registration is finite:
 | Replace own recovery codes | `select_recovery_set` committed read; bounded replacement batch; `commit_recovery_set`; final response. Actual current account/required fresh authentication and policy remain consumer-owned. |
 
 Only ONE writer stage is outstanding per original. At most TWO accepted stages or
-admission attempts per original, each using the inherited16-credit ceiling without
+admission attempts per original, each using the inherited16-credit ceiling (`AuthLimits::stage_attempts`, `api_host.hpp:108`) without
 expanding it. ANY refusal/failure, including known rollback, terminally ends this
 original and wipes its candidates after actual drain. No same-original resubmission,
 repeated native work or candidate replay; retry requires a fresh guarded request
@@ -146,12 +146,12 @@ no scan, cached success, separate connection or network/worker call is allowed.
 
 | Proposed operation | Exact obligation |
 | --- | --- |
-| `read_bound_account()` | Forward `read_account(installation, account)` unchanged after original target is privately resolved. Preserve healthy absence versus invalid/resource/unavailable; no directory lookup is inferred. |
-| `read_bound_local_credential()` | Forward API-013's existing bound full credential read unchanged, including complete account/install closure, metadata-first preflight, exact verifier and full expected facts. Known missing credential is distinct from missing producer or corrupt closure. |
-| `insert_bound_account(new_account)` | Forward STORAGE-020 `insert_account(const StoredAccountFacts&)` unchanged; only current enrollment authority, newly reserved original identity and same transaction. Collision never adopts an existing account. |
-| `replace_bound_account(expected, replacement)` | Forward `replace_account(expected,replacement)` unchanged: immutable installation/account keys, full access/epoch/revision CAS and new revision. Reset preserves enabled/access facts, changes account epoch/revision, and cannot rewrite permissions/owner. |
-| `replace_bound_local_credential(expected_optional,new_local,expected_account,expected_installation)` | Forward `replace_local_credential` unchanged with all FOUR actual arguments. Compare full old revision/verifier and current account/install fences; absence may insert only if still absent. New credential revision differs. If account changed earlier in the same transaction, supply its exact newly staged facts, not a stale pre-write account. No replacement can create accepted login or rehash lineage. |
-| `read_original_binding()` | Forward API-013 `resolve_original_username()` unchanged for the privately bound original username, returning exact key/binding/account/revision or known absence. The compiled ACCESS-001 producer must establish actual indexed absence; unbound producer returns unavailable before lookup. No account-keyed reverse lookup is implied. |
+| `read_bound_account()` | Forward `read_account(installation, account)` (`sqlite_account_sessions.hpp:94`) unchanged after original target is privately resolved. Preserve healthy absence versus invalid/resource/unavailable; no directory lookup is inferred. |
+| `read_bound_local_credential()` | Forward API-013's existing bound full credential read (`api_host_auth.hpp:97`) unchanged, including complete account/install closure, metadata-first preflight, exact verifier and full expected facts. Known missing credential is distinct from missing producer or corrupt closure. |
+| `insert_bound_account(new_account)` | Forward STORAGE-020 `insert_account(const StoredAccountFacts&)` (`sqlite_account_sessions.hpp:107`) unchanged; only current enrollment authority, newly reserved original identity and same transaction. Collision never adopts an existing account. |
+| `replace_bound_account(expected, replacement)` | Forward `replace_account(expected,replacement)` (`sqlite_account_sessions.hpp:108`) unchanged: immutable installation/account keys, full access/epoch/revision CAS and new revision. Reset preserves enabled/access facts, changes account epoch/revision, and cannot rewrite permissions/owner. |
+| `replace_bound_local_credential(expected_optional,new_local,expected_account,expected_installation)` | Forward `replace_local_credential` (`sqlite_account_sessions.hpp:109–112`) unchanged with all FOUR actual arguments. Compare full old revision/verifier and current account/install fences; absence may insert only if still absent. New credential revision differs. If account changed earlier in the same transaction, supply its exact newly staged facts, not a stale pre-write account. No replacement can create accepted login or rehash lineage. |
+| `read_original_binding()` | Forward API-013 `resolve_original_username()` (`api_host_auth.hpp:89`; answer `DirectoryEntry` or `AccountSessionReadFailure`, `:74–77`) unchanged for the privately bound original username, returning exact key/binding/account/revision or known absence. The compiled ACCESS-001 producer must establish actual indexed absence; unbound producer returns unavailable before lookup. No account-keyed reverse lookup is implied. |
 | `compare_exchange_original_binding(expected_optional,replacement)` | New bounded directory port: compare ALL original key/normalization-version/binding/account/revision facts and uniqueness in this transaction; insert only on healthy absence, replace only on exact current match/new revision. Preserve installation/key and permitted enrollment semantics; no arbitrary username reassignment. |
 | `read_enrollment_control()` | New ACCESS-001 port: one exact installation-scoped bootstrap/protected-owner/registration control record, current setup-code selection or invitation record, full revisions/status/deadline/digest/roles/delegation source and original target. Healthy no-owner is an actual singleton fact, not an empty account lookup. Return complete closure or typed absence/invalid/resource/unavailable. |
 | `compare_exchange_enrollment_control(expected,transition)` | Named transitions only: issue/replace setup code while no owner; issue/revoke invitation under current delegation; consume original live code/invitation; atomically install the initial protected owner AND close bootstrap. Full singleton/code/invitation CAS; setup replacement invalidates old code in same commit. No generic owner-transfer or ordinary role edit operation. |
@@ -303,7 +303,7 @@ never turns committed into rolled_back or releases a native borrow early.
 
 ## 5. Finite work, deadlines and secret copies
 
-Use the SAME single installation-wide PasswordWorkPermit from API-013, including
+Use the SAME single installation-wide PasswordWorkPermit from API-013 (the `AuthHost` permit, `api_host_auth_state.hpp:157`), including
 setup, invitation, code/reset issuance/redemption and code replacement. Zero waiting
 password jobs; no extra worker/permit per consumer and no out-of-process password
 path. No expensive call runs on Qt/IO. Creation/verification use unchanged primitives,
@@ -341,7 +341,7 @@ All8 replacement records must be valid before atomic staging; no partial code se
 At most one expensive call at a time, max268435456 admitted Argon bytes per unchanged
 helper rules, never a product of10. Scalar admitted_memory_bytes is not the permit.
 
-Import ALL host-auth deadlines unchanged for network originals: remaining edge
+Import ALL host-auth deadlines unchanged (`AuthLimits`, `api_host.hpp:107–113`; Correction AK for the bundled edge) for network originals: remaining edge
 budget must be actually known; original lease is
 `min(admission+12000ms, transport_deadline-2000ms)`; pipeline cutoff is
 `min(admission+10000ms, original_lease)`; queue-entry bound5000ms clipped to both;
@@ -354,7 +354,7 @@ hardware/profile benchmark plus admitted bundled AND alternative AUTH-edge budge
 must prove practical completion before public enablement, or keep this route
 unavailable/pursue a separately reviewed profile; never silently extend frozen caps.
 
-Use EXACTLY the host's API-001/native ElapsedSource instance for these scheduling
+Use EXACTLY the host's API-001/native ElapsedSource instance (API-013 `AuthElapsed`, `api_host_auth.hpp:185–206`) for these scheduling
 checks and the SAME current session UTC facade for expiry/freshness/publication.
 Missing/regressing/overflow elapsed cancels/closes affected IO; failed UTC refuses
 operation-specific authority. Neither source replaces the other. A code lifetime
@@ -368,7 +368,7 @@ to the SAME host input/response pools (no independent pool per profile):
 
 | Owner | Maximum live semantic capacity / last-use obligation |
 | --- | --- |
-| Earlier network receive/capture/body/decoder | EXACT host-auth §6 owners/caps/whole-capacity wipes and zero generic host copies. The route's4096 raw-body reference cap includes code/password and needs actual grammar/complete-request admission; it is not automatically inherited from another route. Console has no raw-password input. |
+| Earlier network receive/capture/body/decoder | EXACT host-auth §6 owners/caps/whole-capacity wipes (IO-side raw owners: #1127, host-auth rebase R8 G5) and zero generic host copies. The route's4096 raw-body reference cap includes code/password and needs actual grammar/complete-request admission; it is not automatically inherited from another route. Console has no raw-password input. |
 | Job input | ONE checked guarded/locked password allocation<=1024 plus ONE checked guarded/locked code/token allocation<=256; lock BEFORE direct decode/copy. No ordinary string/DOM, raw secret in queue payload or decoded intermediate. Empty password uses one-byte allocation, length0. Keep through final synchronous borrower return. |
 | Generated recovery/issuer output | ONE guarded/locked fixed4096-byte arena, at most8*256=2048 raw recovery bytes or one<=256 issuer token plus fixed lengths/offsets. No growing vector/string/secret lambda; no duplicate batch while preparing verifiers. Wipe entire arena on rejection/error or after actual output borrow drains. |
 | Password helper | ONE additional guarded allocation<=1024 per call, unchanged helper whole-allocation wipe; code-hash calls borrow one<=256 slice from arena. Record/native/decode scratch retains upstream separate cleanup. |
