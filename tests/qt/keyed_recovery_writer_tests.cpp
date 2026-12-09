@@ -8,6 +8,7 @@
 // Table corrections 1-4 add the rows E19, N8, A18c and A30 (each in its own evidence file).
 // Table correction 5 adds the row A31 (its own evidence file).
 // Table correction 6 adds the rows A32, A33 and A34 (its own evidence file).
+// Table correction 7 adds the rows A35 and A36 (its own evidence file).
 #include "support/keyed_recovery_writer_fixture.hpp"
 #include "support/sqlite_test_support.hpp"
 
@@ -283,6 +284,7 @@ struct Run {
     std::optional<Left> left;
     QList<Left> marks;
     QMap<int, SqlRows> sets; // each successful execute's returned rows, by step (V1252T-3)
+    QList<int> preflights;   // the steps that were preflight_result() calls
 };
 using RunPtr = std::shared_ptr<Run>;
 using Body = std::function<void(const SqliteWorkSession &, Run &)>;
@@ -296,6 +298,7 @@ SqlRows exec(const SqliteWorkSession &s, Run &r, const SqlStatement &statement) 
 }
 void preflight(const SqliteWorkSession &s, Run &r, qsizetype rows, qsizetype bytes) {
     ++r.step;
+    r.preflights.append(r.step);
     s.preflight_result(rows, bytes);
 }
 Left remaining(const SqliteWorkSession &s) { return sd::IntakeRecoveryWriterAccess::remaining(s); }
@@ -374,6 +377,17 @@ void outcome(const Run &r, const QString &who, std::optional<WorkError> error = 
     if (!error) // the whole value: metatype int, not only toInt() (V1252T-2)
         require(r.result.value->metaType() == QMetaType::fromType<int>(),
                 w + ": value metatype is " + r.result.value->typeName() + ", expected int");
+}
+// V1252T2-1: each successful execute, except the steps in `rows` (sets checked with their rows),
+// returned a recorded, empty result set: W, Z, B, P and the INSERTs return no row (body rule).
+// The successful steps run up to the last one, less a throwing step and preflight steps.
+void empty_sets(const Run &r, const QString &who, const QList<int> &rows = {}) {
+    for (int step = 1; step <= r.step - (r.thrown ? 1 : 0); ++step) {
+        if (rows.contains(step) || r.preflights.contains(step))
+            continue;
+        require(r.sets.contains(step), who + QString(": step %1 recorded no result set").arg(step));
+        expect_rows(r.sets.value(step), {}, who + QString(": result set of step %1").arg(step));
+    }
 }
 
 // CK (table "CK"): each check's statements, returned rows, charge delta and scratch writes.
@@ -773,6 +787,10 @@ class KeyedRecoveryWriterTests final : public QObject {
             expect_rows(s.table(c.table), c.rows, c.table + " for the observer");
             for (const auto &[step, rows] : c.sets)
                 expect_rows(r->sets.value(step), rows, QString("Result set of step %1").arg(step));
+            QList<int> named; // V1252T2-1: every other successful step returned an empty set
+            for (const auto &set : c.sets)
+                named.append(set.first);
+            empty_sets(*r, "Keyed recovery work", named);
         });
     }
 
@@ -830,6 +848,11 @@ class KeyedRecoveryWriterTests final : public QObject {
                 for (qint64 k = 1; k <= 98; ++k)
                     rows.append(envelope_row(k));
             }
+            // V1252T2-1: only the D part (step 2) and the readbacks (steps 64 + 2k) return rows.
+            QList<int> named{2};
+            for (int k = 1; k <= 98; ++k)
+                named.append(64 + 2 * k);
+            empty_sets(*r, over ? "C11 work" : "C10 work", named);
             expect_rows(s.table("evidence_shape"), rows, "evidence_shape for the observer");
         });
     }
@@ -909,6 +932,8 @@ class KeyedRecoveryWriterTests final : public QObject {
             expect(*stopped, stops ? 1 : 0, "Shutdown completion calls");
             for (const auto &r : setup)
                 outcome(*r, "Admitted setup work");
+            for (const auto &r : setup) // V1252T2-1
+                empty_sets(*r, "Admitted setup work");
             for (const auto &r : {control, p, q}) {
                 expect(r->body, 0, "Refused body calls");
                 expect(r->done, 0, "Refused completion calls");
@@ -952,6 +977,8 @@ class KeyedRecoveryWriterTests final : public QObject {
             QCoreApplication::processEvents();
             outcome(*o1, "O1");
             outcome(control ? *p : *o2, control ? "Keyed recovery W(3)" : "O2");
+            empty_sets(*o1, "O1"); // V1252T2-1
+            empty_sets(control ? *p : *o2, control ? "Keyed recovery W(3)" : "O2");
             if (!control) {
                 expect(p->body, 0, "Refused body calls");
                 expect(p->done, 0, "Refused completion calls");
@@ -987,6 +1014,59 @@ class KeyedRecoveryWriterTests final : public QObject {
         });
     }
 
+    // A35 and A36 (table correction 7): legacy batches and keyed work share one FIFO in admission
+    // order. On L_s, a literal W(1) batch and a keyed W(2) with I_s are admitted in one owner
+    // turn: A35 the batch first, A36 the keyed work first.
+    void a35_a36_batch_and_keyed_fifo_data() {
+        QTest::addColumn<bool>("keyed_first");
+        QTest::newRow("A35") << false;
+        QTest::newRow("A36") << true;
+    }
+    void a35_a36_batch_and_keyed_fifo() {
+        QFETCH(bool, keyed_first);
+        run_case([keyed_first] {
+            Store s;
+            s.open(Ls);
+            const auto r = fresh();
+            const auto batches = std::make_shared<QList<WriteResult>>();
+            const auto keyed_done = std::make_shared<int>(-1); // r->done when the batch completes
+            const auto batch = [&s, r, batches, keyed_done] {
+                admitted(s.writer.enqueue({W(1)},
+                                          [r, batches, keyed_done](WriteResult w) {
+                                              *keyed_done = r->done;
+                                              batches->append(w);
+                                          }),
+                         StorageError::none, "Legacy batch W(1)");
+            };
+            if (!keyed_first)
+                batch();
+            // The keyed body first checks the batch deliveries so far: A35 one, A36 none.
+            const Body body = [batches, keyed_first](const SqliteWorkSession &w, Run &run) {
+                require(batches->size() == (keyed_first ? 0 : 1),
+                        "FIFO: the batch deliveries before the keyed body");
+                seq({W(2)})(w, run);
+            };
+            admitted(recover(s.writer, Is, r, body), StorageError::none, "Keyed W(2) with I_s");
+            if (keyed_first)
+                batch();
+            wait({r});
+            require(QTest::qWaitFor([batches] { return !batches->isEmpty(); }, 10000),
+                    "The batch completion runs");
+            QCoreApplication::processEvents();
+            expect(batches->size(), qsizetype(1), "Batch completion calls");
+            expect(batches->front().error, StorageError::none, "Batch error");
+            expect(batches->front().rows.size(), qsizetype(1), "Batch result sets");
+            expect_rows(batches->front().rows.front(), {}, "W(1)'s result set");
+            expect(*keyed_done, keyed_first ? 1 : 0, "FIFO: keyed completions before the batch's");
+            outcome(*r, "Keyed W(2)");
+            require(r->limits && r->left, "The readers ran right after begin()");
+            expect(*r->limits, StorageLimits{2, 7, 4096, 5096, 6, 5096}, "W(2) limits(session)");
+            expect(*r->left, Left{7, 5096, 6, 5096}, "W(2) remaining(session)");
+            empty_sets(*r, "Keyed W(2)");
+            expect_rows(s.table("counters"), {counter(1), counter(2)}, "counters: ids 1 and 2");
+        });
+    }
+
     // N8 (table correction 2): two keyed works outstanding at once, W(1) with I_s and W(2) with
     // I_t, admitted in one owner turn on L_s; each keeps the limits captured on its admission.
     void n8_two_pending_keyed_works() {
@@ -1009,6 +1089,8 @@ class KeyedRecoveryWriterTests final : public QObject {
             expect(*second->limits, StorageLimits{2, 5, 4096, 4596, 5, 4596},
                    "W(2) limits(session)");
             expect(*second->left, Left{5, 4596, 5, 4596}, "W(2) remaining(session)");
+            empty_sets(*first, "Keyed W(1)"); // V1252T2-1
+            empty_sets(*second, "Keyed W(2)");
             expect_rows(s.table("counters"), {counter(1), counter(2)}, "counters");
         });
     }
@@ -1042,6 +1124,7 @@ class KeyedRecoveryWriterTests final : public QObject {
             expect(r->result.value.has_value(), false, "Value present");
             if (rows) // E18b's K(3) at step 2 succeeded before the overage (V1252T-3)
                 expect_rows(r->sets.value(2), ints(3), "K(3) result set");
+            empty_sets(*r, "Keyed recovery work", rows ? QList<int>{2} : QList<int>{}); // V1252T2-1
             admitted(recover(s.writer, Is, p, seq({W(901)})), StorageError::shutting_down,
                      "Keyed recovery probe after the fail-close");
             admitted(ordinary(s.writer, q, seq({W(902)})), StorageError::shutting_down,
@@ -1086,6 +1169,7 @@ class KeyedRecoveryWriterTests final : public QObject {
             const auto u_s_sets = [](const Run &r) {
                 expect_rows(r.sets.value(3), zeros(5048), "U_s R(5,048) result set");
                 expect_rows(r.sets.value(4), ints(5), "U_s K(5) result set");
+                empty_sets(r, "U_s", {3, 4}); // V1252T2-1: steps 1, 2 and 5-7
             };
             if (n == 7) {
                 admitted(ordinary(s.writer, next, seq(follower(dim, false, true))),
@@ -1096,6 +1180,7 @@ class KeyedRecoveryWriterTests final : public QObject {
                 wait({next, pre});
                 outcome(*next, "Ordinary over probe", error, step);
                 expect(*next->limits, Ls, "Ordinary limits(session)");
+                empty_sets(*next, "Ordinary over probe"); // V1252T2-1
                 outcome(*pre, "Keyed U_s work");
                 u_s_sets(*pre);
                 expect_rows(s.table("counters"), {counter(1)}, "counters");
@@ -1131,6 +1216,7 @@ class KeyedRecoveryWriterTests final : public QObject {
                 wait({next});
             }
             outcome(*next, "Follower", over ? std::optional{error} : std::nullopt, step, !idle);
+            empty_sets(*next, "Follower", !over && dim >= 2 ? QList<int>{2} : QList<int>{});
             expect(*next->limits, with_it ? StorageLimits{2, 5, 4096, 4596, 5, 4596} : Ls,
                    "Follower limits(session)");
             if (!over && dim >= 2) // an exact K or R follower's result set (V1252T-3)
