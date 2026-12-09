@@ -1005,9 +1005,11 @@ TEST(SceneDocumentT1, L22_L23_AggregateBytes) {
 
 // ==== Tests stage T2 (advisor 433.10): phase 3, check order and SceneDrafts ====
 // Row ids are those of sections 5-8 of the case table of record (t1-e40fcc69) and of
-// case-table correction 3 (evidence folder t2-398032a8). Validator rows reuse the T1
-// helpers and keep one fault per input, except the order rows of section 7, which carry
-// two faults in different phases and expect the earlier one (val:194-200). Draft rows
+// case-table corrections 3 and 4 (evidence folders t2-398032a8, t2-fix1-55bd995e).
+// Validator rows reuse the T1 helpers. Each input has one fault, or a second reading in
+// the same phase whose fault the contract's example names (P04, P08, P09: doc:425-426);
+// the order rows of section 7 carry two faults in different phases and expect the
+// earlier one (val:194-200). Draft rows
 // make one call on a FakeSceneDraftRepository seeded with the state the row's setup
 // leaves, and compare the whole result and the whole store after the call.
 
@@ -1150,9 +1152,14 @@ TEST(SceneDocumentT2, Y01_MissingStyle) {
             F::missing_style);
 }
 
-// Y02: S with a second style b"paint", a GroupStyle (doc:48-49).
+// Y02 (correction 4): S with a second RectangleStyle b"paint" of opacity "0.5", which A
+// fits as well, so the duplicate identity is the only fault (doc:48-49; 433.21).
 TEST(SceneDocumentT2, Y02_DuplicateStyleId) {
-    refused({{"Y02", with(s(), [](auto &c) { c.styles.push_back(style("paint", GroupStyle{})); })}},
+    refused({{"Y02", with(s(),
+                          [](auto &c) {
+                              c.styles.push_back(paint_style());
+                              c.styles.back().opacity = dec("0.5");
+                          })}},
             F::duplicate_style_id);
 }
 
@@ -1512,8 +1519,8 @@ TEST(SceneDocumentT2, D08_CreateReusesRevisionIdOtherContent) {
                    refusal(DF::revision_id_reused));
 }
 
-// D09: the same with equal content: a first head is fresh, and r1 belongs to D, so this
-// is no replay (433.11 N-9, N-3).
+// D09: the same with equal content: a first head is fresh (433.11 N-9), and draft E does
+// not exist, so no committed create of E can replay (N-3; correction 4).
 TEST(SceneDocumentT2, D09_CreateReusesRevisionIdEqualContent) {
     expect_refusal(d01(), create("S", "E", KnownNoLive{}, at("S", "r1")),
                    refusal(DF::revision_id_reused));
@@ -1566,11 +1573,12 @@ TEST(SceneDocumentT2, D16_EditReusesHeadId) {
                    refusal(DF::revision_id_reused));
 }
 
-// D17: with D01 and draft T/D at T@r1 (whose id repeats S's r1 bytes in scene T), an
-// edit of T/D to T@r2 is accepted: the revision namespace is per scene (doc:30, doc:37).
+// D17: with S/D at r2 and draft T/D at T@r1, an edit of T/D to T@r2 is accepted, though
+// T@r1 and T@r2 repeat the bytes of S's r1 and r2 (seed per correction 4, T433T2-5): the
+// revision namespace is per scene (doc:30, doc:37).
 TEST(SceneDocumentT2, D17_RevisionIdsPerScene) {
     const auto before =
-        plus(d01(), revision_record(at("T", "r1"), "D"), draft_record("T", "D", "r1"));
+        plus(d_at_r2(), revision_record(at("T", "r1"), "D"), draft_record("T", "D", "r1"));
     expect_call(before, edit("T", "D", "r1", at("T", "r2", "two")),
                 accepted(draft_record("T", "D", "r2")),
                 plus(before, revision_record(at("T", "r2", "two"), "D", "r1"),
@@ -1719,5 +1727,107 @@ TEST(SceneDocumentT2, N5b_DraftExistsBeforeReused) {
 // draft_not_found (433.11 N-5).
 TEST(SceneDocumentT2, N5d_SceneMismatchBeforeNotFound) {
     expect_refusal({}, edit("S", "D", "r1", at("T", "r2", "two")), refusal(DF::scene_mismatch));
+}
+
+// Q1-Q7 (correction 4, advisor 433.21): replay legs and N-5 steps that no earlier row
+// decides (scene_drafts.hpp l.126-134).
+
+// Q1: D01 plus E at S@r2; D01's create made for E: r1 belongs to D, so no replay, and
+// draft_exists (l.128-132).
+TEST(SceneDocumentT2, Q1_ReplayNeedsSameDraftCreate) {
+    expect_refusal(
+        plus(d01(), revision_record(at("S", "r2", "two"), "E"), draft_record("S", "E", "r2")),
+        create("S", "E", KnownNoLive{}, at("S", "r1")), refusal(DF::draft_exists));
+}
+
+// Q2: D at r2 plus E at S@r9; D's r1 -> r2 edit made for E: r2 belongs to D, so no
+// replay, and E's head r9 is not r1 (l.128-133).
+TEST(SceneDocumentT2, Q2_ReplayNeedsSameDraftEdit) {
+    expect_refusal(
+        plus(d_at_r2(), revision_record(at("S", "r9", "nine"), "E"), draft_record("S", "E", "r9")),
+        edit("S", "E", "r1", at("S", "r2", "two")), refusal(DF::stale_head));
+}
+
+// Q3: D at r2; a create with r2's content: r2 has parent r1, so no create replay
+// (l.129-130), and draft_exists.
+TEST(SceneDocumentT2, Q3_CreateReplayNeedsNoParent) {
+    expect_refusal(d_at_r2(), create("S", "D", KnownNoLive{}, at("S", "r2", "two")),
+                   refusal(DF::draft_exists));
+}
+
+// Q4: D01's create sent for scene T: scene_mismatch before a replay in the content's
+// scene (l.126-127).
+TEST(SceneDocumentT2, Q4_SceneMismatchBeforeCreateReplay) {
+    expect_refusal(d01(), create("T", "D", KnownNoLive{}, at("S", "r1")),
+                   refusal(DF::scene_mismatch));
+}
+
+// Q5: D at r2; its r1 -> r2 edit sent for scene T: scene_mismatch before a replay in the
+// content's scene (l.126-127).
+TEST(SceneDocumentT2, Q5_SceneMismatchBeforeEditReplay) {
+    expect_refusal(d_at_r2(), edit("T", "D", "r1", at("S", "r2", "two")),
+                   refusal(DF::scene_mismatch));
+}
+
+// Q6: D01 plus T/D at T@r1; a create of T/D with content of S: scene_mismatch before
+// draft_exists (l.126, l.132).
+TEST(SceneDocumentT2, Q6_SceneMismatchBeforeDraftExists) {
+    expect_refusal(plus(d01(), revision_record(at("T", "r1"), "D"), draft_record("T", "D", "r1")),
+                   create("T", "D", KnownNoLive{}, at("S", "r2", "two")),
+                   refusal(DF::scene_mismatch));
+}
+
+// Q7: D01; an edit of the missing E with D's id r1: draft_not_found before
+// revision_id_reused (l.132, l.134).
+TEST(SceneDocumentT2, Q7_NotFoundBeforeReused) {
+    expect_refusal(d01(), edit("S", "E", "r1", at("S", "r1", "other")),
+                   refusal(DF::draft_not_found));
+}
+
+// Q8-Q13 (correction 4b, advisor 433.22; sweep candidates c1, c2, c4-c7): validation
+// precedes every operation refusal (l.101-102, l.124-125), and scene_mismatch precedes
+// stale_head and revision_id_reused found under the request scene (l.126, l.133-134).
+
+// Q8 (c1): a create for scene T with invalid content of S: validation before
+// scene_mismatch.
+TEST(SceneDocumentT2, Q8_ValidationBeforeCreateMismatch) {
+    expect_refusal({}, create("T", "D", KnownNoLive{}, with(at("S", "r1"), frame_x_100)),
+                   SceneContentRefusal{F::invalid_geometry});
+}
+
+// Q9 (c2): an edit of the missing T/D with invalid content of S: validation before
+// scene_mismatch and draft_not_found.
+TEST(SceneDocumentT2, Q9_ValidationBeforeEditMismatchAndNotFound) {
+    expect_refusal({}, edit("T", "D", "r1", with(at("S", "r2", "two"), frame_x_100)),
+                   SceneContentRefusal{F::invalid_geometry});
+}
+
+// Q10 (c4): D01; a create of E with D's id r1 and invalid content: validation before
+// revision_id_reused.
+TEST(SceneDocumentT2, Q10_ValidationBeforeCreateReused) {
+    expect_refusal(d01(),
+                   create("S", "E", KnownNoLive{}, with(at("S", "r1", "other"), frame_x_100)),
+                   SceneContentRefusal{F::invalid_geometry});
+}
+
+// Q11 (c5): D01; an edit of D with its own head id r1 and invalid content: validation
+// before revision_id_reused.
+TEST(SceneDocumentT2, Q11_ValidationBeforeEditReused) {
+    expect_refusal(d01(), edit("S", "D", "r1", with(at("S", "r1", "changed"), frame_x_100)),
+                   SceneContentRefusal{F::invalid_geometry});
+}
+
+// Q12 (c6): D at r3; an edit expecting r2 with T@r1: scene_mismatch before stale_head and
+// before revision_id_reused of S's r1.
+TEST(SceneDocumentT2, Q12_SceneMismatchBeforeStaleAndReused) {
+    expect_refusal(d_at_r3(), edit("S", "D", "r2", at("T", "r1", "four")),
+                   refusal(DF::scene_mismatch));
+}
+
+// Q13 (c7): D01; a create of E with T@r1: scene_mismatch before revision_id_reused of S's
+// r1.
+TEST(SceneDocumentT2, Q13_SceneMismatchBeforeCreateReused) {
+    expect_refusal(d01(), create("S", "E", KnownNoLive{}, at("T", "r1")),
+                   refusal(DF::scene_mismatch));
 }
 } // namespace
