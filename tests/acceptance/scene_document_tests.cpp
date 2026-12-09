@@ -7,6 +7,8 @@
 // makes one call on one changed control. S1 freezes no fault order inside a phase
 // (advisor 433.11, N-8), so every refused input has exactly one phase-2 fault. All
 // data is synthetic.
+// Case-table correction 1 (evidence folder t1-fix1-a298902a) adds the rows of advisor
+// 433.15.
 #include "../fixtures/scene_document_fixtures.hpp"
 #include <gtest/gtest.h>
 #include <optional>
@@ -262,6 +264,16 @@ TEST(SceneDocumentT1, C14_AnnouncementV2WithoutFeature) {
                  })}});
 }
 
+// C14b: the v2 content kind milestone is as well formed as event (bindings:96).
+TEST(SceneDocumentT1, C14b_AnnouncementV2Milestone) {
+    admissible({{"C14b", with(fam(Fam::announcement_v1), [](auto &c) {
+                     change_ref(c, announcement_binding(c), [](auto &r) {
+                         r.version = scene_announcement_binding_v2_version;
+                         r.content_kind = AnnouncementContentKind::milestone;
+                     });
+                 })}});
+}
+
 // C15: StyleId and NodeId are separate namespaces (doc:439 SD19, doc:32, doc:37).
 TEST(SceneDocumentT1, C15_StyleIdEqualsNodeId) {
     admissible(
@@ -320,6 +332,43 @@ TEST(SceneDocumentT1, C22_ZeroFrameZeroRadius) {
                  })}});
 }
 
+// C23: a rectangle fill may be explicitly none (schema:72-74, doc:148-149).
+TEST(SceneDocumentT1, C23_NoFill) {
+    admissible({{"C23", with(s(), [](auto &c) { body0<RectangleStyle>(c).fill = NoFill{}; })}});
+}
+
+// C24: every declared enum value without a rule of its own, spread over three nodes:
+// canvas fit crop; X italic primary, oblique fallback, center/center, no wrapping,
+// visible overflow; Y end/bottom; I visual fit stretch (doc:101, schema:31,
+// assets:1889, bindings:1000-1011).
+TEST(SceneDocumentT1, C24_UnruledEnumValues) {
+    admissible({{"C24", with(fam(Fam::text_literal), [](auto &c) {
+                     c.canvas.fit = SceneFit::crop;
+                     auto &x = body0<TextStyle>(c);
+                     x.horizontal = TextHorizontalAlignment::center;
+                     x.vertical = TextVerticalAlignment::center;
+                     x.wrapping = TextWrapping::none;
+                     x.overflow = TextOverflow::visible;
+                     x.primary_font.slant = FontSlant::italic;
+                     x.fallback_font = body_font();
+                     x.fallback_font->slant = FontSlant::oblique;
+                     auto y_style = text_base();
+                     y_style.horizontal = TextHorizontalAlignment::end;
+                     y_style.vertical = TextVerticalAlignment::bottom;
+                     c.styles.push_back(style("TextEnd", y_style));
+                     auto y = node0(c);
+                     y.id = NodeId{"Y"};
+                     y.style = StyleId{"TextEnd"};
+                     c.nodes.push_back(y);
+                     auto image = fam(Fam::image);
+                     body0<VisualStyle>(image).fit = SceneFit::stretch;
+                     c.nodes.push_back(image.nodes[0]);
+                     c.styles.push_back(image.styles[0]);
+                     c.external_references.push_back(image.external_references[0]);
+                     c.roots = {NodeId{"X"}, NodeId{"Y"}, NodeId{"I"}};
+                 })}});
+}
+
 // A01-A03: static-hidden, Condition visibility, and ordered animations with a lock
 // (doc:67-68, doc:85-89, schema:90-110, schema:148-152).
 TEST(SceneDocumentT1, A01_StaticHidden) {
@@ -368,6 +417,21 @@ TEST(SceneDocumentT1, I01_EmptyIdentity) {
                   with(f3(), [](auto &c) { c.nodes[3].content = GroupContent{{NodeId{}}}; }),
                   with(fam(Fam::timer), clear_resource), with(fam(Fam::timer), clear_definition)}),
         F::empty_identity);
+}
+
+// I01j-k: the same rule at a style-body slot and a common slot: an empty FontRef
+// resource and an empty animation definition (doc:20, val:54-55).
+TEST(SceneDocumentT1, I01j_I01k_EmptyIdentityInOtherSlots) {
+    refused({{"I01j", with(fam(Fam::text_literal),
+                           [](auto &c) {
+                               change_ref(c, body0<TextStyle>(c).primary_font.font,
+                                          [](auto &r) { r.resource_id.clear(); });
+                           })},
+             {"I01k", with(s(),
+                           [](auto &c) {
+                               node0(c).animations = {indexed(c, ref(Kind::animation, "fade", ""))};
+                           })}},
+            F::empty_identity);
 }
 
 // T01a-c and T02a-b: Text must be well-formed UTF-8 scalar values (wp:134-136).
@@ -439,8 +503,8 @@ TEST(SceneDocumentT1, G02_EveryGeometryField) {
     refused(lettered("G02", contents), F::invalid_geometry);
 }
 
-// R01a-o: positive, nonnegative and [0,1] fields, each side (doc:99, doc:106-108,
-// doc:430 SD10, val:92).
+// R01a-o: positive, nonnegative and [0,1] fields, each on its refusing side, opacity on
+// both (doc:99, doc:106-108, doc:430 SD10, val:92). R01p-q add two more fields.
 TEST(SceneDocumentT1, R01_GeometryOutOfRange) {
     const auto text = [] { return fam(Fam::text_literal); };
     const auto image = [] { return fam(Fam::image); };
@@ -465,7 +529,17 @@ TEST(SceneDocumentT1, R01_GeometryOutOfRange) {
         F::geometry_out_of_range);
 }
 
-// K01a-d: colour channels are 0..255 in every Rgba field (doc:142-144).
+// R01p-q: visual align_x below 0, and a negative line stroke width (doc:106-107).
+TEST(SceneDocumentT1, R01p_R01q_GeometryOutOfRange) {
+    refused({{"R01p",
+              with(fam(Fam::image), [](auto &c) { body0<VisualStyle>(c).align_x = dec("-0.5"); })},
+             {"R01q",
+              with(fam(Fam::line), [](auto &c) { body0<LineStyle>(c).stroke.width = dec("-1"); })}},
+            F::geometry_out_of_range);
+}
+
+// K01a-d: colour channels are 0..255 in the rectangle fill and stroke and the text
+// foreground (doc:142-144). K01e adds the ellipse fill.
 TEST(SceneDocumentT1, K01_InvalidColor) {
     refused(
         lettered(
@@ -476,6 +550,13 @@ TEST(SceneDocumentT1, K01_InvalidColor) {
              with(fam(Fam::text_literal),
                   [](auto &c) { body0<TextStyle>(c).foreground.blue = -1; })}),
         F::invalid_color);
+}
+
+// K01e: the same channel range in an ellipse fill (doc:142-144).
+TEST(SceneDocumentT1, K01e_EllipseFillColor) {
+    refused({{"K01e", with(fam(Fam::ellipse),
+                           [](auto &c) { body0<EllipseStyle>(c).fill = Rgba{256, 0, 0, 255}; })}},
+            F::invalid_color);
 }
 
 // K02a-d: face is 0 and weight 1..1000, primary and fallback (assets:1883-1895).
@@ -650,6 +731,17 @@ TEST(SceneDocumentT1, X02_X08_UnknownReferenceVersion) {
         F::unknown_reference_version);
 }
 
+// X09: a PresentationLayoutRef with the assets version, at a style-body slot
+// (val:51-54, bindings:154).
+TEST(SceneDocumentT1, X09_LayoutWithAssetsVersion) {
+    refused({{"X09", with(fam(Fam::progress),
+                          [](auto &c) {
+                              change_ref(c, body0<ProgressStyle>(c).layout,
+                                         [](auto &r) { r.version = scene_assets_version; });
+                          })}},
+            F::unknown_reference_version);
+}
+
 // --- 4. Phase 2: scene-structure.v1 limits (doc:317-328, val:165, SD24, SD25) ---
 
 // L01-L02: 4096 nodes fit; 4097 refuse. L02 places only 4096 so the placement budget
@@ -702,6 +794,38 @@ TEST(SceneDocumentT1, L10_L11_StyleAndAnimationReferences) {
             F::too_many_references);
 }
 
+// L24a-c: one over L10's 32768 by a use kind L10 does not carry: n0's ElementBindings
+// attachment (doc:349-350); n0's Condition visibility (schema:690); n0 replaced by the
+// timer T with 6 animations, its binding and its own TextBase FontRef, 4095 x 8 +
+// (1 + 6 + 1) + 1 (schema:690). TextBase is used by T alone.
+TEST(SceneDocumentT1, L24_OtherReferenceUses) {
+    const auto timer = [](auto &c) {
+        auto t = fam(Fam::timer);
+        auto node = node0(t);
+        node.animations = node0(c).animations;
+        node.animations.pop_back();
+        node0(c) = node;
+        c.roots[0] = node.id;
+        c.styles.push_back(t.styles[0]);
+        for (const auto &r : t.external_references) {
+            c.external_references.push_back(r);
+        }
+    };
+    refused(lettered("L24", {with(animated_shapes(),
+                                  [](auto &c) {
+                                      node0(c).attachment =
+                                          indexed(c, ref(Kind::element_bindings, "appearance",
+                                                         "binding-r1"));
+                                  }),
+                             with(animated_shapes(),
+                                  [](auto &c) {
+                                      node0(c).visibility =
+                                          indexed(c, ref(Kind::condition, "live", "cond-r1"));
+                                  }),
+                             with(animated_shapes(), timer)}),
+            F::too_many_references);
+}
+
 // L12-L13: 256 required features fit; 257 refuse (doc:323).
 TEST(SceneDocumentT1, L12_L13_Features) {
     admissible({{"L12", features(256)}});
@@ -731,6 +855,17 @@ TEST(SceneDocumentT1, L14_L15_IdentityBytes) {
     };
     admissible(lettered("L14", sized(65536)));
     refused(lettered("L15", sized(65537)), F::identity_too_long);
+}
+
+// L15g: the same bound on a media attachment resource (val:168).
+TEST(SceneDocumentT1, L15g_MediaResourceBytes) {
+    refused({{"L15g", with(s(),
+                           [](auto &c) {
+                               c.media_attachments = {
+                                   ref(Kind::media_attachment, std::string(65537, 'm'), "r1")};
+                               c.external_references = c.media_attachments;
+                           })}},
+            F::identity_too_long);
 }
 
 // L16a-b and L17a-c: labels fit at 65536 UTF-8 bytes; one byte more refuses, counted
