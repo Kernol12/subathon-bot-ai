@@ -1443,6 +1443,11 @@ SceneDraftStore plus(SceneDraftStore store, const SceneRevisionRecord &revision,
     store.put(draft);
     return store;
 }
+SceneDraftStore d11_store() { // D01 on base p1, then the edit r1 -> r2 (row D11)
+    const SceneDraftBase p1 = PublicationId{"p1"};
+    return plus(d01(p1), revision_record(at("S", "r2", "two"), "D", "r1"),
+                draft_record("S", "D", "r2", p1));
+}
 
 SceneDraftResult run(SceneDrafts &drafts, const CreateSceneDraft &request) {
     return drafts.create(request);
@@ -1829,5 +1834,29 @@ TEST(SceneDocumentT2, Q12_SceneMismatchBeforeStaleAndReused) {
 TEST(SceneDocumentT2, Q13_SceneMismatchBeforeCreateReused) {
     expect_refusal(d01(), create("S", "E", KnownNoLive{}, at("T", "r1")),
                    refusal(DF::scene_mismatch));
+}
+
+// Q14-Q16 (correction 4c, advisor 433.24): the edit's parent leg with a parent present,
+// and the original outcome a replay returns (scene_drafts.hpp l.25-26, l.93-94, l.127-131).
+
+// Q14: D at r3; an edit expecting r1 with r3's content: r3 is D's, but its parent r2 is
+// not r1, so no replay, and stale_head (l.35-36, l.130-131, l.133).
+TEST(SceneDocumentT2, Q14_EditReplayNeedsExpectedParent) {
+    expect_refusal(d_at_r3(), edit("S", "D", "r1", at("S", "r3", "three")),
+                   refusal(DF::stale_head));
+}
+
+// Q15: D11's store; D's create again replays its original outcome, head r1 on p1, not
+// the current head r2 (l.93-94, l.129-130; doc:276-278).
+TEST(SceneDocumentT2, Q15_CreateReplayReturnsOriginalOutcome) {
+    expect_call(d11_store(), create("S", "D", PublicationId{"p1"}, at("S", "r1")),
+                accepted(draft_record("S", "D", "r1", PublicationId{"p1"}), true), d11_store());
+}
+
+// Q16: D11's store; D11's edit again replays head r2 on the base p1 fixed at creation
+// (l.25-26, l.93-94, l.130-131).
+TEST(SceneDocumentT2, Q16_EditReplayKeepsLiveBase) {
+    expect_call(d11_store(), edit("S", "D", "r1", at("S", "r2", "two")),
+                accepted(draft_record("S", "D", "r2", PublicationId{"p1"}), true), d11_store());
 }
 } // namespace
