@@ -10,11 +10,17 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/language_model.hpp
     include/subathon/desktop/timer_status_model.hpp
     include/subathon/desktop/timer_command_preview_model.hpp
+    include/subathon/desktop/milestone_track_model.hpp
+    include/subathon/desktop/milestone_command_preview_model.hpp
+    include/subathon/desktop/milestone_action_queue_model.hpp
     src/negotiate_client.cpp
     src/connection_model.cpp
     src/appearance_model.cpp
     src/language_model.cpp
     src/timer_status_model.cpp
+    src/milestone_track_model.cpp
+    src/milestone_command_preview_model.cpp
+    src/milestone_action_queue_model.cpp
     src/timer_command_preview_model.cpp)
 set_target_properties(subathon_desktop_client PROPERTIES AUTOMOC ON)
 target_include_directories(subathon_desktop_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

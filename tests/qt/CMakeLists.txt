@@ -38,6 +38,17 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LABELS "desktop-timer;acceptance;qt;desktop")
     target_compile_definitions(desktop_timer_tests PRIVATE
         SUBATHON_DESKTOP_TIMER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/timer")
+
+    option(SUBATHON_BUILD_DESKTOP_MILESTONE_BASELINE
+        "Build the fixture-backed desktop milestone tests baseline" OFF)
+    if(SUBATHON_BUILD_DESKTOP_MILESTONE_BASELINE)
+        subathon_add_qt_suite(desktop_milestone_tests
+            NAME desktop-milestone.models SOURCES desktop_milestone_tests.cpp
+            LIBRARIES subathon_desktop_client
+            LABELS "desktop-milestone;intentional-red;acceptance;qt;desktop")
+        target_compile_definitions(desktop_milestone_tests PRIVATE
+            SUBATHON_DESKTOP_MILESTONE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/milestone")
+    endif()
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
