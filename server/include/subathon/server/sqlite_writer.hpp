@@ -118,6 +118,7 @@ struct ClockStatementLedger;
 class ContributionReviewWriterAccess;
 class V23RebuildAccess;
 class IntakeRecoveryWriterAccess;
+class KeyedRecoveryWriterAccess;
 class SuccessorAdvanceAccess;
 } // namespace detail
 namespace testing {
@@ -200,6 +201,7 @@ class SqliteWriter final : public QObject {
     friend class detail::CatalogWriterAccess;
     friend class detail::ContributionReviewWriterAccess;
     friend class detail::IntakeRecoveryWriterAccess;
+    friend class detail::KeyedRecoveryWriterAccess;
     friend class detail::SuccessorAdvanceAccess;
 };
 

@@ -99,7 +99,7 @@ class TwitchAppIsolation : public QObject {
         else
             h.stored_app(1, "app-1");
         h.auth->start();
-        h.auth->maintain(); // with the consumer: V2 validated, healthy g 1
+        h.auth->maintain(); // variant 0: V2 validated, healthy g 1; variant 3: `uncertain` (l.64)
         h.http.validate_by_token.erase("app-1");
         const auto state = h.auth->app_token_state();
         if (variant == 0)

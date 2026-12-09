@@ -72,9 +72,10 @@ checks are not completion: name the remaining work or the concrete blocker.
   merge hold and create no pin for a test run. The coordinator writes the shared CI edit
   that adds a suite to its existing job in the implementation PR. Routine suite
   enrolment needs no separate owner decision.
-- When the
-  next step requires restricted material, or a provider's safeguard, approval
+- When a provider's safeguard, approval
   review or permission check refuses a step, follow "Security-blocked tasks" in
+  [the advisor part](#advisor).
+- When a task touches restricted material, follow "Restricted material" in
   [the advisor part](#advisor).
 - After a restart, verify the checkout, branch and PR head before running anything.
 
@@ -266,8 +267,70 @@ point 2 gives the reason.
 - Open escalations reach the owner through the digests, as described under
   "Decision log" above.
 - A task with malformed-input tests or HTTP, SDK or ELF material is selected at any
-  hour like any other task. "Security-blocked tasks" below applies when its own
-  conditions are met.
+  hour like any other task. Apply "Restricted material" below to tasks within
+  its definition at any hour. Apply "Security-blocked tasks" when its conditions
+  are met.
+
+### Restricted material
+
+Restricted material is the pinned bounded-HTTP SDK, its patches and internals,
+raw malformed-HTTP request material for the bounded-HTTP host (malformed
+request bytes and parser-attack inputs), ELF or binary attestation material,
+and session-ingress edge capture. Tests of invalid enum values, rejected record
+or file headers, or bad SQL or configuration input fall outside this definition
+when they contain none of the material listed above. This definition applies
+wherever this page uses the term.
+
+Under the owner's 8 December 2026 decision BH ("BH: B"), the coordinator
+selects and runs tasks that touch restricted material in the normal order,
+subject to any open refusal or other applicable stop. Each uses one of the
+three ordinary In progress slots and follows the one-task-per-module limit and
+the other standing limits in [AGENTS.md](../AGENTS.md). Restricted material
+alone gives no reason to park a task or start an advisor Claude track. This
+applies to former track issues #684, #812, #922, #1021, #1118, #1120 and #1127
+when they are otherwise eligible.
+
+- **Who decides.** The coordinator applies the restricted-material protections
+  whenever the classification is missing or uncertain. Proceed under those
+  protections when the task is otherwise eligible. Record the classification
+  when claiming the issue, or on the next assignment for work already started,
+  and reassess it when the scope changes. No separate classification check or
+  approval is required to select the task.
+- **Protections.** Every brief for a stage or review of such a task states
+  these protections, and every session follows them:
+  - The restricted source is read-only. A change to the SDK or its patches
+    still needs the owner's admission.
+  - Quote at most three lines of restricted material in any brief, report, PR
+    text or issue text. Review receipts contain no paths to restricted material
+    and no restricted source. PR text and issue comments contain no SDK path,
+    source or patch.
+  - For runs on restricted material, report pass or fail and checksums as the
+    run output. Keep raw listings and restricted details of commands and
+    failure summaries in the private run record. The public record still
+    identifies the reviewed commit and records the required gate and proof
+    level. For intended red, the private record must show that the specified
+    assertion failed. The review packet carries the permitted plain-text
+    summary of that result. The existing intended-red, recorded-local-run and
+    required CI gates still apply.
+  - Codex reviews restricted material only through a plain-text summary. Give
+    the reviewer the exact commit and a summary without paths to restricted
+    material, restricted source or raw output. The ordinary review-packet and
+    worktree rules do not authorize the reviewer to inspect restricted material
+    through a checkout, diff, log, link or artifact.
+  - Claude sessions may build and run the material locally, and CI runs it as
+    before. Codex authors and helpers stay excluded, as "Which stages qualify"
+    in "Codex authors and helpers" says.
+- **Refusals.** Handle every refusal under "Security-blocked tasks" below and
+  "Refused steps" under "Roles and providers — Claude default". The stop,
+  cleanup and exception rules there govern the refused step. This section
+  grants no retry, rewording, workaround or reassignment.
+- **Label.** Apply `security-blocked` under "Security-blocked tasks". The
+  coordinator leaves any Ready issue carrying that label out of selection. When
+  BH takes effect, the advisor checks the historical stop on #684 before the
+  next selection pass. If no refused step or owner stop remains open, the
+  advisor removes the stale label and records the reason on the issue. Apply
+  the same disposition to any other former track issue with a stale label.
+  Preserve the refusal history and every open stop.
 
 ### Security-blocked tasks
 
@@ -296,19 +359,20 @@ track or Junie run. List every refusal covered by "Plain second attempt" and
 every review replaced under "Claude review after a filter-refused Codex review"
 and every takeover under "Codex authors and helpers"
 in the owner's next digest, including when the task continues without the refused
-action. For restricted material that no
-provider has refused, follow steps 1 and 2, including the evidence limits in
-step 2. If the advisor determines that the step cannot proceed within the Claude
-track's safeguards, keep the stop in force, apply the board disposition under step 1 and escalate it as a gap
-under item 1 of "Escalated to the owner".
+action. For restricted material, follow "Restricted material" above. Preserve
+every open refusal and apply the refusal rules to the refused step.
 
-1. **Record and park.** If OpenAI's filter or the Codex approval review refuses
-   an otherwise authorized step, or the next step requires restricted material,
+1. **Record and park.** When a refusal remains blocked under "Refused steps"
+   and the cleanup provision does not apply,
    the coordinator parks the task (or holds it In progress when the Parked limit is
    reached, as [AGENTS.md](../AGENTS.md) says; for a task in the fourth slot, "Leaving the slot" under "Standing owner rules" decides) and records the exact step in a numbered
    question for the advisor. Use `security-blocked` for a safeguard refusal.
    Preserve the evidence. The coordinator makes no retry or rewording and sends
    no execution request to another provider.
+
+   Under the current refusal rules and BH, steps 2 to 4 give no authority to
+   route a task or to assign a refused step. The advisor tracks open refusal
+   escalations and brings them to the owner as "Refused steps" directs.
 2. **Claude track.** The advisor starts a Claude track without another
    owner decision for the same authorized step if the work is permitted within
    the track's safeguards. Run at most two tracks at a time, and two only when
@@ -574,10 +638,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   the advisor starts a Claude track: no Claude track and no Junie run is assigned
   a refused step, apart from the one Claude review that item allows and the one
   Claude takeover that "Codex authors and helpers" allows. For
-  restricted material that no provider has refused, follow
-  the pre-refusal procedure in "Security-blocked tasks" in the advisor part,
-  including the evidence limits in step 2 and escalation to the owner if the
-  Claude track's safeguards prevent the step from proceeding.
+  restricted material, follow "Restricted material" in the advisor part.
+  Preserve every open refusal and apply the refusal rules to the refused step.
 - **Plain second attempt (owner decision, 2026-11-29, "perm rule yes").** This
   item applies only when the permission check of a Claude session's runner refuses
   a command, either its automatic check or its built-in command guard. It never
@@ -901,7 +963,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
     refused step resumes only after the owner's disposition. Removing this item also removes its pointers in
     "Roles" and "Refused steps" above, in "Roles" of
     [the workflow](AGENT_WORKFLOW.md), in "Security-blocked tasks" in
-    [the advisor part](#advisor) and in point 2 of ADR-0014, and every
+    [the advisor part](#advisor) and in point 2 of ADR-0014, the reference to
+    "Which stages qualify" in "Restricted material" in the Advisor part, and every
     pointer to "Fourth slot": in the slot rule and the Parked rule of
     [AGENTS.md](../AGENTS.md), in "Task sequence" of the workflow, and in the
     turn check, "Day and night", "Security-blocked tasks" and "Provider usage
@@ -920,8 +983,11 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   authors and helpers", including the removal of the fourth-slot rule and every
   pointer to it. It also lists the coordinator the owner then names. The
   three paragraphs above apply again. Before removing the trial
-  paragraph, carry forward the stop in each still-open escalation for a step
-  refused during the trial. Keep the exact refused step stopped across sessions,
+  paragraph, replace the references to "Refused steps" in "Restricted material"
+  and in Step 1 and the paragraph before Step 2 of "Security-blocked tasks" with
+  the applicable standing rules for parking and escalation. Keep the cleanup
+  exception and BH's routing for restricted material. Carry forward the stop in
+  each still-open escalation for a step refused during the trial. Keep the exact refused step stopped across sessions,
   providers, Claude tracks and Junie runs. Record the owner's disposition before
   returning a task to Ready, and resume only work that can proceed without
   repeating or working around the refused step. Before removing the trial

@@ -9,6 +9,13 @@ target_include_directories(subathon_contribution_evidence PUBLIC "${CMAKE_CURREN
 target_link_libraries(subathon_contribution_evidence PUBLIC subathon_contribution)
 subathon_target_options(subathon_contribution_evidence)
 
+# #832: the event announcement producer and its durable management owner above the storage port.
+add_library(subathon_event_announcements STATIC
+    src/event_announcement_producer.cpp src/event_announcement_service.cpp)
+target_include_directories(subathon_event_announcements PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_event_announcements PUBLIC subathon_core)
+subathon_target_options(subathon_event_announcements)
+
 add_library(subathon_connector_lifecycle STATIC src/connector_lifecycle.cpp)
 target_include_directories(subathon_connector_lifecycle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(subathon_connector_lifecycle PUBLIC subathon_contribution)
