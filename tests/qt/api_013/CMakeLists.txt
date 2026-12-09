@@ -108,6 +108,7 @@ endforeach()
 list(APPEND api_013_resources_cases C33_worker_prune) # #1225
 list(APPEND api_013_resources_cases C34_kept_request:one C34_kept_request:two
      C35_unavailable_floor) # #1225 V1225-1, V1225-2
+list(APPEND api_013_resources_cases C36_worker_order) # #1225 V1225R-1
 foreach(api_013_case IN ITEMS host_gone job_freed own_returned foreign cancelled revoked_pending
         host_destroyed_live)
     list(APPEND api_013_resources_cases "C19_before_forwarding:${api_013_case}")

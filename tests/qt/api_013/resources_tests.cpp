@@ -1852,6 +1852,69 @@ class Api013ResourcesTests final : public QObject {
             }
         });
     }
+    // #1225 (V1225R-1, advisor 1225.3; 600.27 F7): W's prune keys on W's own floors, not on the
+    // job's other workers. As C33, long-lived W reads three jobs in turn, each freed and drained
+    // before the next. On job k, k other workers X (fresh threads, each on its own borrow) read
+    // first and stay alive through W's read, so W's first read of a job is never the job's
+    // first worker read, and 1, 2, then 3 floors are already linked at it. After every floor is
+    // seen linked and the X threads are joined, only job k's control may live. A prune that runs
+    // only while at most N floors are linked before W's (N = 0: W is the job's first worker)
+    // first keeps an earlier control alive at job max(2, N + 1): the loop catches N <= 2.
+    void C36_worker_order() {
+        scenario([] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            r.elapsed->now = 1000 * ms + 100;
+            Lane w; // W, the same thread for every job
+            std::vector<std::weak_ptr<const void>> controls;
+            for (int k = 1; k <= 3; ++k) {
+                std::optional<auth::AuthRequestHandle> q;
+                q.emplace(r.admit(p, false));
+                std::optional<auth::AuthJob> a;
+                a.emplace(ok(q->job(), "Borrow"));
+                std::deque<auth::AuthJob> xb; // one borrow per X
+                for (int i = 0; i < k; ++i)
+                    xb.push_back(ok(q->job(), "X's borrow"));
+                controls.push_back(AuthAccess::elapsed_control(*q));
+                std::deque<Lane> x; // the X threads, alive through W's read
+                for (auto &b : xb) {
+                    auth::AuthResult<std::uint64_t> got{AuthFailure::unavailable};
+                    x.emplace_back().run([&] {
+                        std::optional<auth::AuthElapsed> f;
+                        obtain(b, f);
+                        if (f)
+                            got = f->read();
+                    });
+                    require(ok(got, "X reads the job before W") == 1000 * ms + 100, "X's value");
+                }
+                auth::AuthResult<std::uint64_t> got{AuthFailure::unavailable};
+                w.run([&] {
+                    std::optional<auth::AuthElapsed> f;
+                    obtain(*a, f);
+                    if (f)
+                        got = f->read();
+                });
+                require(ok(got, "W reads the job after X") == 1000 * ms + 100, "W's value");
+                require(r.inspect_auth().worker_floors == xb.size() + 1,
+                        "Every X floor and W's floor are linked");
+                x.clear(); // the X threads exit and are joined
+                require(!controls.back().expired(), "The live job's control is observed");
+                for (int i = 0; i + 1 < k; ++i)
+                    require(controls[i].expired(),
+                            "W keeps no floor of an earlier job read after X");
+                a.reset();
+                xb.clear();
+                q.reset();
+                r.wait(
+                    [&] {
+                        const auto i = r.inspect_auth();
+                        return i.requests == 0 && i.jobs == 0 && !i.permit_held;
+                    },
+                    "The job is freed and Q drains");
+            }
+        });
+    }
     // Borrow count (T600I-19, advisor 600.23): job() lends several borrows at once, so a worker
     // reader is bound to ITS borrow, not to "Q has some borrow". Borrow A's worker obtains its
     // facade (two for second_facades), a second borrow B stays out on the Qt owner (_qt) or on a
