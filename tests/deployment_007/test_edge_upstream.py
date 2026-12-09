@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """#1206 tests stage T1: the upstream read-deadline rows E01-E09, E11 and E13 of
 docs/contracts/bundled-edge-upstream-v1.md §6, D1 oracles only, each row on its own edge and
-test upstream, against the shipped template. Registered only with the default-OFF option
-SUBATHON_BUILD_DEPLOYMENT_1206_T1 (README). Slow: about four minutes.
+test upstream, against the shipped template. The tenth deployment-007 module (README). Slow:
+about four minutes.
 
 Times are time.monotonic() of this process. W is when the upstream holds the whole request, so
 never earlier than Caddy's W. Premises (§6 defaults, the fixture's own timing) fail a row with
