@@ -5,10 +5,12 @@
 // Row ids are those of the T1 case table (evidence folder t1-e40fcc69). Expected
 // results come from the contracts, never from the implementation. Each refusal case
 // makes one call on one changed control. S1 freezes no fault order inside a phase
-// (advisor 433.11, N-8), so every refused input has exactly one phase-2 fault. All
+// (advisor 433.11, N-8), so every refused input has exactly one fault: a phase-2 fault,
+// except L07's too_deep, which the header declares in phase 3 (l.363, l.370). All
 // data is synthetic.
 // Case-table correction 1 (evidence folder t1-fix1-a298902a) adds the rows of advisor
 // 433.15.
+// Case-table correction 2 (evidence folder t1-fix2-377e43fc) adds those of advisor 433.17.
 #include "../fixtures/scene_document_fixtures.hpp"
 #include <gtest/gtest.h>
 #include <optional>
@@ -215,6 +217,12 @@ TEST(SceneDocumentT1, C07_LiteralText) {
     admissible(
         lettered("C07", {with(s(), [](auto &c) { c.label = "\xc3\xa9"; }),
                          with(fam(Fam::text_literal), [](auto &c) { literal(c) = "<b>&"; })}));
+}
+
+// C07c: S's label "e" + U+0301 (65 CC 81) is admitted as it is: a combining sequence,
+// not NFC, and never normalized (doc:434 SD14, wp:134-136).
+TEST(SceneDocumentT1, C07c_CombiningSequence) {
+    admissible({{"C07c", with(s(), [](auto &c) { c.label = "e\xcc\x81"; })}});
 }
 
 // C08a-b: zero width with zero scale, and negative scale, are valid (doc:430 SD10).
@@ -503,6 +511,19 @@ TEST(SceneDocumentT1, G02_EveryGeometryField) {
     refused(lettered("G02", contents), F::invalid_geometry);
 }
 
+// G02x-y: the same "1.0" in the ellipse stroke width (the ellipse gains S+stroke's stroke
+// with that width) and in the line stroke width (doc:105, doc:144, wp:76-79).
+TEST(SceneDocumentT1, G02x_G02y_StrokeWidthSpelling) {
+    refused({{"G02x", with(fam(Fam::ellipse),
+                           [](auto &c) {
+                               body0<EllipseStyle>(c).stroke =
+                                   SceneStroke{Rgba{0, 0, 0, 255}, dec("1.0")};
+                           })},
+             {"G02y", with(fam(Fam::line),
+                           [](auto &c) { body0<LineStyle>(c).stroke.width = dec("1.0"); })}},
+            F::invalid_geometry);
+}
+
 // R01a-o: positive, nonnegative and [0,1] fields, each on its refusing side, opacity on
 // both (doc:99, doc:106-108, doc:430 SD10, val:92). R01p-q add two more fields.
 TEST(SceneDocumentT1, R01_GeometryOutOfRange) {
@@ -536,6 +557,15 @@ TEST(SceneDocumentT1, R01p_R01q_GeometryOutOfRange) {
              {"R01q",
               with(fam(Fam::line), [](auto &c) { body0<LineStyle>(c).stroke.width = dec("-1"); })}},
             F::geometry_out_of_range);
+}
+
+// R01r: opacity "1.000000000000000001" is canonical and 20 bytes, and exceeds 1 by
+// 10^-18. Ranges compare exactly; a binary float would round it to 1 (doc:107, doc:111,
+// val:92, val:196-198).
+TEST(SceneDocumentT1, R01r_OpacityJustAboveOne) {
+    refused(
+        {{"R01r", with(s(), [](auto &c) { c.styles[0].opacity = dec("1.000000000000000001"); })}},
+        F::geometry_out_of_range);
 }
 
 // K01a-d: colour channels are 0..255 in the rectangle fill and stroke and the text
@@ -742,7 +772,8 @@ TEST(SceneDocumentT1, X09_LayoutWithAssetsVersion) {
             F::unknown_reference_version);
 }
 
-// --- 4. Phase 2: scene-structure.v1 limits (doc:317-328, val:165, SD24, SD25) ---
+// --- 4. scene-structure.v1 limits (doc:317-328, val:165, SD24, SD25): phase 2, except
+// depth (L06-L07), which the header checks in phase 3 (l.363, l.370) ---
 
 // L01-L02: 4096 nodes fit; 4097 refuse. L02 places only 4096 so the placement budget
 // is not crossed too (its unplaced node is a later phase-3 orphan).
@@ -771,6 +802,7 @@ TEST(SceneDocumentT1, L05_Placements) {
 }
 
 // L06-L07: depth 64 fits; 65 refuses without truncation (doc:320, doc:444 SD24).
+// too_deep is a phase-3 fault (header l.370) and L07's only fault.
 TEST(SceneDocumentT1, L06_L07_Depth) {
     admissible({{"L06", chain(64)}});
     refused({{"L07", chain(65)}}, F::too_deep);
@@ -823,6 +855,59 @@ TEST(SceneDocumentT1, L24_OtherReferenceUses) {
                                           indexed(c, ref(Kind::condition, "live", "cond-r1"));
                                   }),
                              with(animated_shapes(), timer)}),
+            F::too_many_references);
+}
+
+// L24d: on L10, n1 drops fade6, and n0 and n1 attach one shared ElementBindings
+// reference, indexed once: 32768 - 1 + 2 = 32769. Each use counts, not each distinct
+// reference (doc:349-350, doc:447 SD27).
+TEST(SceneDocumentT1, L24d_SharedAttachmentUses) {
+    refused({{"L24d", with(animated_shapes(),
+                           [](auto &c) {
+                               c.nodes[1].animations.pop_back();
+                               node0(c).attachment = c.nodes[1].attachment = indexed(
+                                   c, ref(Kind::element_bindings, "appearance", "binding-r1"));
+                           })}},
+            F::too_many_references);
+}
+
+// L10 with n0 (and its root entry) replaced by Fam(family)'s node, which keeps the first
+// `kept` of n0's animations, plus Fam(family)'s style, used by that node alone, and
+// Fam(family)'s index entries. fade{kept..6} stay in use by the other 4095 nodes.
+SceneContent l10_with(Fam family, std::size_t kept) {
+    auto c = animated_shapes();
+    const auto f = fam(family);
+    auto node = f.nodes[0];
+    node.animations = node0(c).animations;
+    node.animations.resize(kept);
+    node0(c) = node;
+    c.roots[0] = node.id;
+    c.styles.push_back(f.styles[0]);
+    for (const auto &r : f.external_references) {
+        c.external_references.push_back(r);
+    }
+    return c;
+}
+
+// L24e-j: one over L10 by a slot that L10-L11 and L24a-d do not count, each 4095 x 8 + 9:
+// text binding X (1 style + 6 animations + binding + primary FontRef); progress P and
+// recent support R and announcement N (1 + 6 + binding + PresentationLayoutRef); image I
+// (1 + 7 + VisualAsset); literal X with a fallback FontRef (1 + 6 + primary + fallback).
+// Each Fam style has one user, so no row depends on whether a shared style's reference
+// counts per definition or per use (doc:322, schema:690; advisor 433.15, 433.17).
+TEST(SceneDocumentT1, L24e_L24j_ContentAndStyleBodyUses) {
+    refused({{"L24e", l10_with(Fam::text_binding, 6)},
+             {"L24f", l10_with(Fam::progress, 6)},
+             {"L24g", l10_with(Fam::image, 7)},
+             {"L24h", l10_with(Fam::recent_support, 6)},
+             {"L24i", l10_with(Fam::announcement_v1, 6)},
+             {"L24j", with(l10_with(Fam::text_literal, 6),
+                           [](auto &c) {
+                               std::get<TextStyle>(c.styles.back().body).fallback_font =
+                                   SceneFontSelection{
+                                       indexed(c, ref(Kind::font, "accent", "font-r1")), 0,
+                                       FontSlant::upright, 400};
+                           })}},
             F::too_many_references);
 }
 
