@@ -110,11 +110,18 @@ def relative(moment, base):
     return None if moment is None or base is None else moment - base
 
 
+def fionread(owned):
+    """Bytes the kernel holds received and not yet read on the socket `owned` (FIONREAD)."""
+    return struct.unpack('i', fcntl.ioctl(owned.fileno(), termios.FIONREAD, b'\0' * 4))[0]
+
+
 def ending(client):
     """(tcpi_state, unread bytes) of the client's socket: 1 ESTABLISHED, 7 CLOSE, 8 CLOSE_WAIT;
-    unread counts the kernel receive queue (FIONREAD) and TLS bytes already decrypted."""
+    unread counts the kernel receive queue (FIONREAD) and TLS bytes already decrypted. converse()
+    takes 7 and 8, the states this never-closing reader reaches only by the edge's end, as the
+    identified terminal states."""
     state = client.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 1)[0]
-    unread = struct.unpack('i', fcntl.ioctl(client.fileno(), termios.FIONREAD, b'\0' * 4))[0]
+    unread = fionread(client)
     return state, unread + client.pending()
 
 
@@ -127,13 +134,15 @@ class Upstream:
     With `pid` (the edge) it records when the edge had read every byte of an answer (the edge's
     kernel acknowledged them here, then the edge's socket held none unread). With `hold` (E11),
     a handler that sent its answer waits for `hold`, then watches its connection until SETTLE s
-    after `closing`, records any further request on that connection as a dispatch, and returns."""
+    after `closing`, records any further request on that connection as a dispatch, and returns.
+    A handler that ends its observation (the edge's close, its last request, or the end of that
+    watch) records the bytes it read and left unparsed; one that aborts records only its return."""
 
     def __init__(self, plan, answer=ANSWER, check=None, hold=None):
         self.plan, self.answer, self.check, self.hold = plan, answer, check, hold
         self.pid, self.closing, self.lock = None, None, threading.Lock()
         self.requests, self.sent, self.closed, self.peers = [], {}, {}, []
-        self.opened, self.consumed, self.returned, self.threads = {}, {}, {}, []
+        self.opened, self.consumed, self.returned, self.threads, self.ended = {}, {}, {}, [], {}
         self.listener = socket.create_server((ADDRESS, 0))
         self.port = self.listener.getsockname()[1]
         threading.Thread(target=self._accept, daemon=True).start()
@@ -143,11 +152,14 @@ class Upstream:
             owned.close()
 
     def snapshot(self):
-        """One copy of every record, taken under the lock."""
+        """One copy of every record, taken under the lock, with the bytes the kernel holds unread on
+        each accepted connection and whether a connection waits to be accepted."""
         with self.lock:
             return {'requests': list(self.requests), 'sent': dict(self.sent), 'closed': dict(self.closed),
                     'opened': dict(self.opened), 'consumed': dict(self.consumed),
-                    'returned': dict(self.returned), 'peers': len(self.peers)}
+                    'returned': dict(self.returned), 'peers': len(self.peers), 'ended': dict(self.ended),
+                    'unread': [fionread(peer) for peer in self.peers],
+                    'waiting': bool(select.select([self.listener], [], [], 0)[0])}
 
     def _accept(self):
         while True:
@@ -182,6 +194,11 @@ class Upstream:
             with self.lock:
                 self.opened[number] = now
 
+    def _end(self, number, buffer):
+        """Records that handler `number` ended its observation, with `buffer` read and unparsed."""
+        with self.lock:
+            self.ended[number] = len(buffer)
+
     def _consumed(self, peer, index, until):
         pair = (peer.getsockname()[1], peer.getpeername()[1])  # (this upstream's port, the edge's port)
         while time.monotonic() < until:
@@ -205,6 +222,7 @@ class Upstream:
                 break
             buffer += chunk
         time.sleep(max(0.0, until - time.monotonic()))
+        self._end(number, buffer)
 
     def _serve(self, peer, number):
         buffer = b''
@@ -213,7 +231,7 @@ class Upstream:
                 while not whole(buffer):
                     chunk = self._until(peer, number, time.monotonic() + 4 * BOUND)
                     if not chunk:
-                        return
+                        return self._end(number, buffer)
                     buffer += chunk
                 buffer, w = rest(buffer), time.monotonic()
                 with self.lock:
@@ -225,12 +243,12 @@ class Upstream:
                 for until in (*checks, moment):
                     while (chunk := self._until(peer, number, until)) is not None:  # the edge may close first
                         if not chunk:
-                            return
+                            return self._end(number, buffer)
                         buffer += chunk
                     if until != moment:
                         self._open(peer, number, until)
                 if delay is None:
-                    return
+                    return self._end(number, buffer)
                 peer.sendall(self.answer)
                 with self.lock:
                     self.sent[index] = time.monotonic()
@@ -251,12 +269,14 @@ def converse(edge, data, moment, span, answer):
     connection ends, `span` s after its actual send, or (with `answer`) one whole final response:
     (send time, bytes, socket, why the read stopped, when). Why: 'complete' (one whole final
     response), 'timeout' (the span passed), 'eof' (the edge closed the connection), 'reset' (recv
-    saw the edge's reset), 'tls-reset: ...' (OpenSSL's RECORD_LAYER_FAILURE while TCP has left
-    ESTABLISHED and is not CLOSE_WAIT with unread bytes: the edge ended the connection; this side
-    never closes it while reading) or 'error: ...' (anything else, including an aborted
-    connection or broken pipe). On RECORD_LAYER_FAILURE in ESTABLISHED the TCP state is re-read
-    every 0.01 s for at most SETTLE_END s, since the kernel may not yet have left it; the last
-    reading classifies, and the wait is in the reason."""
+    saw the edge's reset), 'tls-reset: ...' (OpenSSL's RECORD_LAYER_FAILURE in an identified
+    terminal state, CLOSE or CLOSE_WAIT, with no byte unread: the edge ended the connection and
+    the client read everything before its end; this side never closes it while reading) or
+    'error: ...' (anything else, including an aborted connection, a broken pipe, and that TLS
+    error in another state or with bytes unread, which silent() fails as a fixture premise). On
+    RECORD_LAYER_FAILURE in ESTABLISHED the TCP state is re-read every 0.01 s for at most
+    SETTLE_END s, since the kernel may not yet have left it; the last reading classifies, and the
+    wait is in the reason."""
     time.sleep(max(0.0, moment - 0.5 - time.monotonic()))  # read_header_timeout 10 s: connect late
     client = edge.connect()
     time.sleep(max(0.0, moment - time.monotonic()))
@@ -282,7 +302,7 @@ def converse(edge, data, moment, span, answer):
         while error.reason == 'RECORD_LAYER_FAILURE' and state == 1 and time.monotonic() - first < SETTLE_END:
             time.sleep(0.01)
             state, unread = ending(client)
-        terminal = error.reason == 'RECORD_LAYER_FAILURE' and state != 1 and not (state == 8 and unread)
+        terminal = error.reason == 'RECORD_LAYER_FAILURE' and state in (7, 8) and not unread
         why = (f"{'tls-reset' if terminal else 'error'}: {error!r} (TCP state {state}, {unread} unread, "
                f'after {time.monotonic() - first:.3f} s)')
     except OSError as error:
@@ -308,7 +328,7 @@ class Rows(unittest.TestCase):
         """One §6 row. `idle` None: a fresh upstream connection; else one primed pooled connection
         whose exchange ends `idle` s before the row's request is forwarded. The upstream sends
         `answer` `delay` s after each attempt's W (None: never; then `check` is the open checkpoint
-        after W). With `close`, the client closes its connection `close` s after its actual send."""
+        after W). With `close`, the client closes its connection at the recorded W + `close`."""
         hold = None if close is None else threading.Event()
         upstream = Upstream([0.0] * (idle is not None) + [delay, delay], answer, check, hold)
         self.addCleanup(upstream.close)
@@ -343,9 +363,13 @@ class Rows(unittest.TestCase):
                     break
                 time.sleep(0.05)
             time.sleep(0.5)
-        else:  # E11: the close, then the count after the fixture's handler has returned
-            closing = time.monotonic()
+        else:  # E11: the close at the recorded W + close (1206.40), then the count after the handler returned
+            recorded = upstream.snapshot()['requests']  # no request yet: no W, so the send anchors the close
+            due = (recorded[0][1] if recorded else sent) + close
+            quiet = not select.select([client], [], [], max(0.0, due - time.monotonic()))[0]  # still open, silent
+            closing = time.monotonic()  # the stamps before and after the close
             client.close()
+            shut = time.monotonic()
             upstream.closing = closing
             hold.set()
             if upstream.threads:
@@ -362,7 +386,8 @@ class Rows(unittest.TestCase):
                       'late': None if send is None else send - w - delay,
                       'line': raw.split(b'\r\n', 1)[0] if b'\r\n' in raw else None, 'end': why,
                       'ended': ended - sent, 'consumed': relative(consumed, sent),
-                      'closing': relative(closing, sent), 'returned': relative(returned, sent)}
+                      'closing': relative(closing, sent), 'returned': relative(returned, sent),
+                      'close after W': relative(closing, w)}
         if requests:
             self.premise(w - sent <= TOLERANCE, 'W within 0.1 s of the write deadline (§6)')
         if requests and primed:
@@ -384,20 +409,27 @@ class Rows(unittest.TestCase):
         if close is not None:  # E11: an outcome seen at any time; the completion premises do not qualify it
             self.assertLessEqual(len(requests), 1, 'a replay')
         if close is not None and requests:  # E11's close and its completion checkpoint
+            self.premise(quiet and closing >= w + close and shut <= w + close + late(close),
+                         f'the client closed its open connection at W + {close}, at most {late(close)} s late')
             self.premise(why == 'timeout' and 0 <= closing - sent - close <= late(close),
                          f'the client read ran to its close {close} s after its send, at most {late(close)} s late')
             self.premise(consumed is not None and consumed < closing,
                          'the edge read the whole partial answer before the client closed')
             self.premise(returned is not None and returned >= closing + SETTLE,
                          f"the count is read after the fixture's handler returned, {SETTLE} s after the close")
+            # the observation checkpoint: every accepted connection's handler ended its observation (an
+            # abort records no end) with nothing unparsed, none holds unread bytes, none waits for accept
+            self.premise(sorted(snap['ended']) == list(range(snap['peers'])) and not any(snap['ended'].values())
+                         and not any(snap['unread']) and not snap['waiting'],
+                         'every accepted upstream connection observed to its end, nothing pending')
         return self.facts
 
     def silent(self, facts, bound):
         """E08 and E09 D1: no status line before the client connection ends (EOF, a reset, or the
-        identified TLS reset), and the edge closes the upstream connection after it was seen open
-        at W + `bound` or later. A status line, however the read ended, and a closure seen before
-        W + `bound` fail the row; any other client end, and any other missing checkpoint, is a
-        fixture failure."""
+        identified TLS reset: CLOSE or CLOSE_WAIT with nothing unread), and the edge closes the
+        upstream connection after it was seen open at W + `bound` or later. A status line, however
+        the read ended, and a closure seen before W + `bound` fail the row; any other client end,
+        and any other missing checkpoint, is a fixture failure."""
         closed, opened = facts['closed'], facts['open at']
         self.assertIsNone(facts['line'], 'a status line reached the client')  # an outcome, however the read ended
         self.premise(facts['end'].split(':')[0] in ('eof', 'reset', 'tls-reset'),
@@ -457,9 +489,11 @@ class Rows(unittest.TestCase):
 
     # E11, its dispatch count only: a fresh connection never replays (GT:822-830, advisor 1206.6).
     # Completion: the fixture read the whole request and wrote the whole partial answer, the edge
-    # read every byte of it, the client closed, and the fixture's handler returned SETTLE s later;
-    # the count is read from the snapshot taken after that (row premises). A replay is an outcome
-    # seen at any time: `row` asserts it before the completion premises, which do not qualify it.
+    # read every byte of it, the client closed its open connection at the recorded W + 5 (stamps
+    # before and after the close, 1206.40), and the fixture's handler returned SETTLE s later; the
+    # count is read from the snapshot taken after that, once every accepted connection's handler
+    # ended its observation (no abort) with no request bytes pending (row premises). A replay is an
+    # outcome seen at any time: `row` asserts it before the completion premises, which do not qualify it.
     # No closure, closure time or client status is asserted (#1231, #1234; §6 E11 contracts no duration).
     def test_e11_fresh_get_partial_client_close(self):  # E11 (U10): the client closes at W + 5
         facts = self.row(GET, None, 1, answer=PARTIAL, close=5)

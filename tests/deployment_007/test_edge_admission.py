@@ -495,6 +495,8 @@ class UpstreamAdmission(Launcher):
             rows['read_timeout ' + name] = ((lambda v: lambda p, t: p.update(read_timeout=v))(value), ['C12'])
         rows['keep_alive'] = (lambda p, t: p.update(keep_alive={'enabled': False}), ['C12'])
         rows['keep_alive enabled'] = (lambda p, t: p.update(keep_alive={'enabled': True}), ['C12'])  # l.157-158
+        rows['keep_alive, no protocol'] = (lambda p, t: (p.pop('protocol'), p.update(keep_alive={'enabled': False})),
+                                           ['C12'])  # every proxy (l.151), whatever its `protocol`
         # C12 reads keys only (l.151-153): an admitted key with another value, or alone, holds (l.155)
         rows['write_timeout 5s'] = (lambda p, t: p.update(write_timeout='5s'), [])
         rows['only max_conns_per_host'] = (lambda p, t: [p.pop(k) for k in list(p) if k != 'max_conns_per_host'], [])
