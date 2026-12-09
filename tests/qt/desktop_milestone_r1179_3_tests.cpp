@@ -56,6 +56,44 @@ class DesktopMilestoneR11793Tests : public QObject {
         QCOMPARE(change.original, QStringLiteral("950"));
         QCOMPARE(change.revised, QStringLiteral("1000"));
     }
+
+    void preservesSuppliedFormatting() {
+        // Leading zeros disappear even when a number round trip uses the supplied precision.
+        // Authored text keeps its surrounding spaces, and progress text remains server-supplied.
+        const MilestoneTrackSnapshot sample{
+            {{"a",
+              "01000.00",
+              " Paper stars ",
+              {{"chat-a", MilestoneActionKind::Chat, QStringLiteral(" Merci pour les étoiles ! "),
+                MilestoneSender::Bot}}},
+             {"b", "02000.250", " Second landmark ", {}}},
+            {"01100.0", {"a"}, QStringLiteral("b"), "17", "12"},
+            {{"a", "0950.000", "01000.000"}},
+        };
+        MilestoneTrackModel model;
+        model.acceptSnapshot(sample);
+        const auto view = model.view();
+        QVERIFY(view.has_value());
+
+        QCOMPARE(view->progress.actualScore, QStringLiteral("01100.0"));
+        QCOMPARE(view->progress.deficit, QStringLiteral("17"));
+        QCOMPARE(view->progress.displayPercent, QStringLiteral("12"));
+
+        QCOMPARE(view->targets.size(), 2);
+        const auto &first = view->targets[0];
+        const auto &second = view->targets[1];
+        QCOMPARE(first.threshold, QStringLiteral("01000.00"));
+        QCOMPARE(first.text, QStringLiteral(" Paper stars "));
+        QCOMPARE(second.threshold, QStringLiteral("02000.250"));
+        QCOMPARE(second.text, QStringLiteral(" Second landmark "));
+        QCOMPARE(first.actions.size(), 1);
+        QCOMPARE(first.actions[0].value, QStringLiteral(" Merci pour les étoiles ! "));
+
+        QCOMPARE(view->targetHistory.size(), 1);
+        const auto &change = view->targetHistory[0];
+        QCOMPARE(change.original, QStringLiteral("0950.000"));
+        QCOMPARE(change.revised, QStringLiteral("01000.000"));
+    }
 };
 
 QTEST_GUILESS_MAIN(DesktopMilestoneR11793Tests)
