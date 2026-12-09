@@ -1353,7 +1353,7 @@ class SqliteWriter::Impl {
         qint32 successor_head{};
         StorageLimits successor_limits{};
         // Keyed recovery work (#1252): the limits captured on admission. They size only this
-        // entry's own SqliteWorkState; every other entry keeps the open() limits.
+        // entry's own SqliteWorkState; ordinary work keeps the open() limits.
         std::optional<StorageLimits> keyed_limits{};
     };
     // The fenced job's only view of the owned connection.
