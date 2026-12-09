@@ -1,0 +1,779 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// #433 SCENE-001 S1, tests stage T1 (advisor 433.10): validate_scene_content.
+// Contracts: scene-document-v1.md ("doc"), scene-schema-validation-v1.md ("val"),
+// wire-primitives-v1.md ("wp") and schemas/scene/v1 ("schema", "assets", "bindings").
+// Row ids are those of the T1 case table (evidence folder t1-e40fcc69). Expected
+// results come from the contracts, never from the implementation. Each refusal case
+// makes one call on one changed control. S1 freezes no fault order inside a phase
+// (advisor 433.11, N-8), so every refused input has exactly one phase-2 fault. All
+// data is synthetic.
+#include "../fixtures/scene_document_fixtures.hpp"
+#include <gtest/gtest.h>
+#include <optional>
+#include <ostream>
+#include <string>
+#include <vector>
+
+namespace subathon::server {
+// Readable failure output: the fault as its declared number.
+void PrintTo(const SceneContentRefusal &refusal, std::ostream *os) {
+    *os << "fault " << static_cast<int>(refusal.fault);
+}
+} // namespace subathon::server
+
+namespace {
+using namespace subathon::tests::scene;
+using F = SceneContentFault;
+
+template <class Edit> SceneContent with(SceneContent c, Edit edit) {
+    edit(c);
+    return c;
+}
+struct Case {
+    std::string row;
+    SceneContent content;
+};
+void admissible(const std::vector<Case> &cases) {
+    for (const auto &item : cases) {
+        SCOPED_TRACE(item.row);
+        EXPECT_EQ(validate_scene_content(item.content), std::nullopt);
+    }
+}
+void refused(const std::vector<Case> &cases, F fault) {
+    for (const auto &item : cases) {
+        SCOPED_TRACE(item.row);
+        EXPECT_EQ(validate_scene_content(item.content), std::optional{SceneContentRefusal{fault}});
+    }
+}
+
+SceneNode &node0(SceneContent &c) { return c.nodes[0]; }
+template <class Body> Body &body0(SceneContent &c) { return std::get<Body>(c.styles[0].body); }
+SceneContent s_stroke() {
+    return with(s(), [](auto &c) { body0<RectangleStyle>(c).stroke = black_stroke(); });
+}
+SceneContent empty_scene() { // SD02 (doc:422)
+    return with(s(), [](auto &c) {
+        c.roots.clear();
+        c.nodes.clear();
+        c.styles.clear();
+        c.required_features.clear();
+    });
+}
+// Changes one reference value at its slot and at its index entry, so the index
+// stays exact (schema:690).
+template <class Edit> void change_ref(SceneContent &c, SceneReference &slot, Edit edit) {
+    auto now = slot;
+    edit(now);
+    for (auto &entry : c.external_references) {
+        if (entry == slot) {
+            entry = now;
+        }
+    }
+    slot = now;
+}
+auto to_kind(Kind kind) {
+    return [kind](SceneReference &r) { r = ref(kind, r.resource_id, r.definition_id); };
+}
+// Adds a new reference use to the index and returns it for its slot.
+SceneReference indexed(SceneContent &c, SceneReference value) {
+    c.external_references.push_back(value);
+    return value;
+}
+SceneReference &timer_binding(SceneContent &c) {
+    return std::get<TimerContent>(node0(c).content).binding;
+}
+SceneReference &announcement_binding(SceneContent &c) {
+    return std::get<AnnouncementContent>(node0(c).content).binding;
+}
+std::string &literal(SceneContent &c) {
+    return std::get<LiteralText>(std::get<TextContent>(node0(c).content).content).text;
+}
+
+// Shape roots n0..n{count-1} sharing style "paint".
+SceneContent many_shapes(std::size_t count) {
+    auto c = s();
+    c.roots.clear();
+    c.nodes.clear();
+    for (std::size_t i = 0; i < count; ++i) {
+        c.nodes.push_back(shape_node(numbered("n", i)));
+        c.roots.push_back(c.nodes.back().id);
+    }
+    return c;
+}
+SceneContent extra_styles(std::size_t count) { // S plus count unused rectangle styles
+    auto c = s();
+    for (std::size_t i = 0; i < count; ++i) {
+        c.styles.push_back(paint_style(numbered("st", i)));
+    }
+    return c;
+}
+SceneContent chain(std::size_t depth) { // nested groups g0 (root, depth 1) ... g{depth-1}
+    auto c = s();
+    c.nodes.clear();
+    c.styles = {style("grp", GroupStyle{})};
+    c.roots = {NodeId{"g0"}};
+    for (std::size_t i = 0; i < depth; ++i) {
+        std::vector<NodeId> children;
+        if (i + 1 < depth) {
+            children.push_back(NodeId{numbered("g", i + 1)});
+        }
+        c.nodes.push_back(group_node(numbered("g", i), children));
+    }
+    return c;
+}
+SceneContent media(std::size_t distinct) { // SD02 plus distinct indexed media attachments
+    auto c = empty_scene();
+    for (std::size_t i = 0; i < distinct; ++i) {
+        c.media_attachments.push_back(ref(Kind::media_attachment, numbered("m", i), "r1"));
+    }
+    c.external_references = c.media_attachments;
+    return c;
+}
+SceneContent animated_shapes() { // 4096 nodes x (1 style ref + 7 animations) = 32768
+    auto c = many_shapes(4096);
+    std::vector<SceneReference> animations;
+    for (std::size_t k = 0; k < 7; ++k) {
+        animations.push_back(ref(Kind::animation, numbered("fade", k), "a-r1"));
+    }
+    for (auto &node : c.nodes) {
+        node.animations = animations;
+    }
+    c.external_references = animations;
+    return c;
+}
+SceneContent features(std::size_t count) {
+    return with(s(), [count](auto &c) {
+        c.required_features.clear();
+        for (std::size_t i = 0; i < count; ++i) {
+            c.required_features.push_back(numbered("example.f", i));
+        }
+    });
+}
+SceneContent mib_texts(std::size_t count) { // count literal texts of 1 MiB each
+    auto c = fam(Fam::text_literal);
+    literal(c) = std::string(SceneStructureLimits::literal_text_bytes, 'a');
+    const auto text_node = node0(c);
+    c.nodes.clear();
+    c.roots.clear();
+    for (std::size_t i = 0; i < count; ++i) {
+        c.nodes.push_back(text_node);
+        c.nodes.back().id = NodeId{numbered("x", i)};
+        c.roots.push_back(c.nodes.back().id);
+    }
+    return c;
+}
+std::vector<Case> lettered(const std::string &row, const std::vector<SceneContent> &contents) {
+    std::vector<Case> cases;
+    for (std::size_t i = 0; i < contents.size(); ++i) {
+        cases.push_back({row + static_cast<char>('a' + i), contents[i]});
+    }
+    return cases;
+}
+
+// --- 1. Valid controls ---
+
+// C01: S as specified is admissible (doc:421 SD01).
+TEST(SceneDocumentT1, C01_S) { admissible({{"C01", s()}}); }
+
+// C02: empty roots, nodes, styles, features, index and media (doc:422 SD02, val:277-289).
+TEST(SceneDocumentT1, C02_EmptyScene) { admissible({{"C02", empty_scene()}}); }
+
+// C03: nested forest SD03 (doc:423).
+TEST(SceneDocumentT1, C03_NestedForest) { admissible({{"C03", f3()}}); }
+
+// C04a-k: every family/variant with its style role (doc:169-177, doc:404-412, SD15).
+// C10 (unresolved VisualAsset) is C04e and C13 (legacy announcement v1) is C04k.
+TEST(SceneDocumentT1, C04_EveryFamily) {
+    std::vector<SceneContent> contents;
+    for (const auto family : all_families) {
+        contents.push_back(fam(family));
+    }
+    admissible(lettered("C04", contents));
+}
+
+// C05: NUL and high bytes are opaque identity (doc:432 SD12, doc:20-24).
+TEST(SceneDocumentT1, C05_OpaqueNodeIds) {
+    admissible({{"C05", with(s(), [](auto &c) {
+                     for (auto id : {std::string("\x00\x80\xff", 3), std::string(1, '\0')}) {
+                         c.nodes.push_back(shape_node(id));
+                         c.roots.push_back(NodeId{id});
+                     }
+                 })}});
+}
+
+// C06: a 4097-byte NodeId of 0x4c fits (doc:433 SD13).
+TEST(SceneDocumentT1, C06_LongNodeId) {
+    admissible({{"C06", with(s(), [](auto &c) {
+                     node0(c).id = c.roots[0] = NodeId{std::string(4097, '\x4c')};
+                 })}});
+}
+
+// C07a-b: Text is literal and not normalized (doc:434 SD14, wp:134-136, doc:50).
+TEST(SceneDocumentT1, C07_LiteralText) {
+    admissible(
+        lettered("C07", {with(s(), [](auto &c) { c.label = "\xc3\xa9"; }),
+                         with(fam(Fam::text_literal), [](auto &c) { literal(c) = "<b>&"; })}));
+}
+
+// C08a-b: zero width with zero scale, and negative scale, are valid (doc:430 SD10).
+TEST(SceneDocumentT1, C08_DegenerateGeometry) {
+    admissible(lettered("C08", {with(s(),
+                                     [](auto &c) {
+                                         node0(c).frame.width = dec("0");
+                                         node0(c).frame.scale_x = dec("0");
+                                     }),
+                                with(s(), [](auto &c) { node0(c).frame.scale_x = dec("-1"); })}));
+}
+
+// C09: canonical signed values "0.5" and "-0.25" (doc:431 SD11).
+TEST(SceneDocumentT1, C09_SignedDecimals) {
+    admissible({{"C09", with(s(), [](auto &c) {
+                     node0(c).frame.x = dec("0.5");
+                     node0(c).frame.y = dec("-0.25");
+                 })}});
+}
+
+// C11: an unknown well-formed feature stays a draft issue (doc:227-228 SD18).
+TEST(SceneDocumentT1, C11_UnknownFeature) {
+    admissible(
+        {{"C11", with(s(), [](auto &c) { c.required_features.push_back("example.spark.v1"); })}});
+}
+
+// C12: SD27, G and A share one ElementBindings reference, indexed once (doc:447).
+TEST(SceneDocumentT1, C12_SharedAttachment) {
+    admissible({{"C12", with(s(), [](auto &c) {
+                     const auto bindings = ref(Kind::element_bindings, "appearance", "binding-r1");
+                     c.nodes.push_back(group_node("G", {NodeId{"A"}}, "GroupBase"));
+                     c.styles.push_back(style("GroupBase", GroupStyle{}));
+                     c.roots = {NodeId{"G"}};
+                     node0(c).attachment = c.nodes[1].attachment = bindings;
+                     c.external_references = {bindings};
+                 })}});
+}
+
+// C14: an announcement v2 binding without its feature refuses only publication
+// (doc:234-239).
+TEST(SceneDocumentT1, C14_AnnouncementV2WithoutFeature) {
+    admissible({{"C14", with(fam(Fam::announcement_v1), [](auto &c) {
+                     change_ref(c, announcement_binding(c), [](auto &r) {
+                         r.version = scene_announcement_binding_v2_version;
+                         r.content_kind = AnnouncementContentKind::event;
+                     });
+                 })}});
+}
+
+// C15: StyleId and NodeId are separate namespaces (doc:439 SD19, doc:32, doc:37).
+TEST(SceneDocumentT1, C15_StyleIdEqualsNodeId) {
+    admissible(
+        {{"C15", with(s(), [](auto &c) { c.styles[0].id = node0(c).style = StyleId{"A"}; })}});
+}
+
+// C16: radius "20" is exactly half of the 40 height and fits (doc:149-150, val:103).
+TEST(SceneDocumentT1, C16_RadiusAtHalfExtent) {
+    admissible(
+        {{"C16", with(s(), [](auto &c) { body0<RectangleStyle>(c).corner_radius = dec("20"); })}});
+}
+
+// C17: [0,1] is inclusive for opacity and alignment (doc:107).
+TEST(SceneDocumentT1, C17_UnitIntervalEndpoints) {
+    admissible({{"C17", with(s(), [](auto &c) {
+                     c.styles[0].opacity = dec("0");
+                     c.canvas.align_x = dec("0");
+                     c.canvas.align_y = dec("1");
+                 })}});
+}
+
+// C18a-c: colour and font weight range endpoints (doc:142-144, assets:1883-1895).
+TEST(SceneDocumentT1, C18_RangeEndpoints) {
+    admissible(lettered(
+        "C18",
+        {with(s(), [](auto &c) { body0<RectangleStyle>(c).fill = Rgba{0, 255, 0, 255}; }),
+         with(fam(Fam::text_literal), [](auto &c) { body0<TextStyle>(c).primary_font.weight = 1; }),
+         with(fam(Fam::text_literal),
+              [](auto &c) { body0<TextStyle>(c).primary_font.weight = 1000; })}));
+}
+
+// C19: a 64-byte feature identifier is the grammar maximum (wp:192, wp:208).
+TEST(SceneDocumentT1, C19_LongestFeature) {
+    admissible({{"C19", with(s(), [](auto &c) {
+                     c.required_features.push_back("a" + std::string(63, 'b'));
+                 })}});
+}
+
+// C20: one intended output suffices (schema:651-658).
+TEST(SceneDocumentT1, C20_BrowserOnly) {
+    admissible({{"C20", with(s(), [](auto &c) { c.intended_outputs = {SceneOutput::browser}; })}});
+}
+
+// C21: node labels may repeat (doc:48-49).
+TEST(SceneDocumentT1, C21_RepeatedLabels) {
+    admissible({{"C21", with(s(), [](auto &c) {
+                     c.nodes.push_back(shape_node("A2"));
+                     c.roots.push_back(NodeId{"A2"});
+                 })}});
+}
+
+// C22: zero frame with radius "0" fits, since half of 0 is 0 (doc:108-110, doc:149-150).
+TEST(SceneDocumentT1, C22_ZeroFrameZeroRadius) {
+    admissible({{"C22", with(s(), [](auto &c) {
+                     node0(c).frame.width = node0(c).frame.height = dec("0");
+                 })}});
+}
+
+// A01-A03: static-hidden, Condition visibility, and ordered animations with a lock
+// (doc:67-68, doc:85-89, schema:90-110, schema:148-152).
+TEST(SceneDocumentT1, A01_StaticHidden) {
+    admissible({{"A01", with(s(), [](auto &c) { node0(c).visibility = StaticHidden{}; })}});
+}
+TEST(SceneDocumentT1, A02_ConditionVisibility) {
+    admissible({{"A02", with(s(), [](auto &c) {
+                     node0(c).visibility = indexed(c, ref(Kind::condition, "live", "cond-r1"));
+                 })}});
+}
+TEST(SceneDocumentT1, A03_AnimationsAndLock) {
+    admissible({{"A03", with(s(), [](auto &c) {
+                     node0(c).animations = {ref(Kind::animation, "fade", "a-r1"),
+                                            ref(Kind::animation, "move", "a-r1")};
+                     c.external_references = node0(c).animations;
+                     node0(c).locked = true;
+                 })}});
+}
+
+// --- 2. Phase 2: model version, primitives and ranges ---
+
+// M01-M02: only the exact model version is read (val:50, val:194, schema:642).
+TEST(SceneDocumentT1, M01_M02_UnknownModelVersion) {
+    refused({{"M01", with(s(), [](auto &c) { c.model_version = "subathon.scene-document.v2"; })},
+             {"M02", with(s(), [](auto &c) { c.model_version.clear(); })}},
+            F::unknown_model_version);
+}
+
+// I01a-i: every identity is nonempty (doc:20, wp:118). One member per case; any
+// forest fault it causes is phase 3 and comes later (val:194-200).
+TEST(SceneDocumentT1, I01_EmptyIdentity) {
+    const auto clear_resource = [](auto &c) {
+        change_ref(c, timer_binding(c), [](auto &r) { r.resource_id.clear(); });
+    };
+    const auto clear_definition = [](auto &c) {
+        change_ref(c, timer_binding(c), [](auto &r) { r.definition_id.clear(); });
+    };
+    refused(
+        lettered("I01",
+                 {with(s(), [](auto &c) { c.scene.bytes.clear(); }),
+                  with(s(), [](auto &c) { c.revision.bytes.clear(); }),
+                  with(s(), [](auto &c) { node0(c).id.bytes.clear(); }),
+                  with(s(), [](auto &c) { c.styles[0].id.bytes.clear(); }),
+                  with(s(), [](auto &c) { node0(c).style.bytes.clear(); }),
+                  with(s(), [](auto &c) { c.roots[0].bytes.clear(); }),
+                  with(f3(), [](auto &c) { c.nodes[3].content = GroupContent{{NodeId{}}}; }),
+                  with(fam(Fam::timer), clear_resource), with(fam(Fam::timer), clear_definition)}),
+        F::empty_identity);
+}
+
+// T01a-c and T02a-b: Text must be well-formed UTF-8 scalar values (wp:134-136).
+TEST(SceneDocumentT1, T01_T02_InvalidText) {
+    const std::string surrogate = "\xed\xa0\x80";
+    auto cases =
+        lettered("T01", {with(s(), [&](auto &c) { c.label = surrogate; }),
+                         with(s(), [&](auto &c) { node0(c).label = surrogate; }),
+                         with(fam(Fam::text_literal), [&](auto &c) { literal(c) = surrogate; })});
+    for (auto &item : lettered("T02", {with(s(), [](auto &c) { c.label = "\xc0\x80"; }),
+                                       with(s(), [](auto &c) { c.label = "\xe2\x82"; })})) {
+        cases.push_back(item);
+    }
+    refused(cases, F::invalid_text);
+}
+
+// G01a-l: only canonical FiniteDecimal spellings (doc:111-112 SD11, wp:76-79).
+TEST(SceneDocumentT1, G01_NonCanonicalSpelling) {
+    std::vector<SceneContent> contents;
+    for (const char *spelling :
+         {"-0", "1.00", "1e3", "NaN", "inf", "+1", "01", ".5", "1.", "", " 1", "0.10"}) {
+        contents.push_back(with(s(), [&](auto &c) { node0(c).frame.x = dec(spelling); }));
+    }
+    refused(lettered("G01", contents), F::invalid_geometry);
+}
+
+// G02a-w: each geometry field is checked: "1.0" has a trailing fractional zero
+// (doc:105, schema geometry refs).
+TEST(SceneDocumentT1, G02_EveryGeometryField) {
+    using Field = SceneDecimal &(*)(SceneContent &);
+    const std::vector<std::pair<SceneContent (*)(), Field>> fields = {
+        {s, [](SceneContent &c) -> SceneDecimal & { return c.canvas.width; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return c.canvas.height; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return c.canvas.align_x; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return c.canvas.align_y; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.x; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.y; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.width; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.height; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.pivot_x; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.pivot_y; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.scale_x; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.scale_y; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return node0(c).frame.rotation; }},
+        {s, [](SceneContent &c) -> SceneDecimal & { return c.styles[0].opacity; }},
+        {s,
+         [](SceneContent &c) -> SceneDecimal & { return body0<RectangleStyle>(c).corner_radius; }},
+        {s_stroke,
+         [](SceneContent &c) -> SceneDecimal & { return body0<RectangleStyle>(c).stroke->width; }},
+        {[] { return fam(Fam::text_literal); },
+         [](SceneContent &c) -> SceneDecimal & { return body0<TextStyle>(c).size; }},
+        {[] { return fam(Fam::image); },
+         [](SceneContent &c) -> SceneDecimal & { return body0<VisualStyle>(c).align_x; }},
+        {[] { return fam(Fam::image); },
+         [](SceneContent &c) -> SceneDecimal & { return body0<VisualStyle>(c).align_y; }},
+        {[] { return fam(Fam::line); },
+         [](SceneContent &c) -> SceneDecimal & { return body0<LineStyle>(c).from_x; }},
+        {[] { return fam(Fam::line); },
+         [](SceneContent &c) -> SceneDecimal & { return body0<LineStyle>(c).from_y; }},
+        {[] { return fam(Fam::line); },
+         [](SceneContent &c) -> SceneDecimal & { return body0<LineStyle>(c).to_x; }},
+        {[] { return fam(Fam::line); },
+         [](SceneContent &c) -> SceneDecimal & { return body0<LineStyle>(c).to_y; }},
+    };
+    std::vector<SceneContent> contents;
+    for (const auto &[base, field] : fields) {
+        contents.push_back(with(base(), [&](auto &c) { field(c) = dec("1.0"); }));
+    }
+    refused(lettered("G02", contents), F::invalid_geometry);
+}
+
+// R01a-o: positive, nonnegative and [0,1] fields, each side (doc:99, doc:106-108,
+// doc:430 SD10, val:92).
+TEST(SceneDocumentT1, R01_GeometryOutOfRange) {
+    const auto text = [] { return fam(Fam::text_literal); };
+    const auto image = [] { return fam(Fam::image); };
+    refused(
+        lettered(
+            "R01",
+            {with(s(), [](auto &c) { c.canvas.width = dec("0"); }),
+             with(s(), [](auto &c) { c.canvas.height = dec("0"); }),
+             with(s(), [](auto &c) { c.canvas.width = dec("-1"); }),
+             with(s(), [](auto &c) { node0(c).frame.width = dec("-1"); }),
+             with(s(), [](auto &c) { node0(c).frame.height = dec("-1"); }),
+             with(s_stroke(), [](auto &c) { body0<RectangleStyle>(c).stroke->width = dec("-1"); }),
+             with(s(), [](auto &c) { body0<RectangleStyle>(c).corner_radius = dec("-1"); }),
+             with(text(), [](auto &c) { body0<TextStyle>(c).size = dec("0"); }),
+             with(text(), [](auto &c) { body0<TextStyle>(c).size = dec("-1"); }),
+             with(s(), [](auto &c) { c.styles[0].opacity = dec("1.1"); }),
+             with(s(), [](auto &c) { c.styles[0].opacity = dec("-0.5"); }),
+             with(s(), [](auto &c) { c.canvas.align_x = dec("1.5"); }),
+             with(s(), [](auto &c) { c.canvas.align_y = dec("-0.1"); }),
+             with(image(), [](auto &c) { body0<VisualStyle>(c).align_x = dec("1.1"); }),
+             with(image(), [](auto &c) { body0<VisualStyle>(c).align_y = dec("2"); })}),
+        F::geometry_out_of_range);
+}
+
+// K01a-d: colour channels are 0..255 in every Rgba field (doc:142-144).
+TEST(SceneDocumentT1, K01_InvalidColor) {
+    refused(
+        lettered(
+            "K01",
+            {with(s(), [](auto &c) { body0<RectangleStyle>(c).fill = Rgba{256, 0, 0, 255}; }),
+             with(s(), [](auto &c) { body0<RectangleStyle>(c).fill = Rgba{0, 0, 0, -1}; }),
+             with(s_stroke(), [](auto &c) { body0<RectangleStyle>(c).stroke->color.green = 256; }),
+             with(fam(Fam::text_literal),
+                  [](auto &c) { body0<TextStyle>(c).foreground.blue = -1; })}),
+        F::invalid_color);
+}
+
+// K02a-d: face is 0 and weight 1..1000, primary and fallback (assets:1883-1895).
+TEST(SceneDocumentT1, K02_InvalidFontSelection) {
+    const auto text = [](auto edit) {
+        return with(fam(Fam::text_literal), [&](auto &c) { edit(body0<TextStyle>(c)); });
+    };
+    refused(lettered("K02", {text([](TextStyle &t) { t.primary_font.face = 1; }),
+                             text([](TextStyle &t) { t.primary_font.weight = 0; }),
+                             text([](TextStyle &t) { t.primary_font.weight = 1001; }),
+                             text([](TextStyle &t) {
+                                 t.fallback_font = body_font();
+                                 t.fallback_font->weight = 0;
+                             })}),
+            F::invalid_font_selection);
+}
+
+// F01a-e: required features use the identifier grammar (wp:192, wp:208, doc:214-215).
+TEST(SceneDocumentT1, F01_InvalidCapabilityIdentifier) {
+    std::vector<SceneContent> contents;
+    for (const auto &feature : {std::string("Example.x"), std::string("1abc"),
+                                "a" + std::string(64, 'b'), std::string(), std::string("a b")}) {
+        contents.push_back(with(s(), [&](auto &c) { c.required_features.push_back(feature); }));
+    }
+    refused(lettered("F01", contents), F::invalid_capability_identifier);
+}
+
+// F02: required features are unique (doc:213-214, schema:666).
+TEST(SceneDocumentT1, F02_DuplicateFeature) {
+    refused({{"F02",
+              with(s(), [](auto &c) { c.required_features.push_back("example.rectangle.v1"); })}},
+            F::duplicate_required_feature);
+}
+
+// F03a-b: one or two distinct intended outputs (doc:214, schema:651-658).
+TEST(SceneDocumentT1, F03_InvalidIntendedOutputs) {
+    refused(lettered("F03", {with(s(), [](auto &c) { c.intended_outputs.clear(); }),
+                             with(s(),
+                                  [](auto &c) {
+                                      c.intended_outputs = {SceneOutput::native,
+                                                            SceneOutput::native};
+                                  })}),
+            F::invalid_intended_outputs);
+}
+
+// --- 3. Phase 2: reference form ---
+
+// X01a-o: each slot holds one typed kind; the index follows the change
+// (doc:198, doc:437 SD17, val:270).
+TEST(SceneDocumentT1, X01_WrongReferenceKind) {
+    const auto slot_kind = [](Fam family, auto slot, Kind kind) {
+        return with(fam(family), [&](auto &c) { change_ref(c, slot(c), to_kind(kind)); });
+    };
+    const auto added = [](SceneContent base, auto slot, Kind kind) {
+        return with(std::move(base),
+                    [&](auto &c) { slot(c) = indexed(c, ref(kind, "x", "x-r1")); });
+    };
+    const auto text_slot = [](SceneContent &c) -> SceneReference & {
+        return std::get<SceneReference>(std::get<TextContent>(node0(c).content).content);
+    };
+    refused(lettered("X01",
+                     {slot_kind(Fam::timer, timer_binding, Kind::text_binding),
+                      slot_kind(Fam::text_binding, text_slot, Kind::timer_binding),
+                      slot_kind(
+                          Fam::progress,
+                          [](SceneContent &c) -> SceneReference & {
+                              return std::get<ProgressContent>(node0(c).content).binding;
+                          },
+                          Kind::recent_support_binding),
+                      slot_kind(
+                          Fam::image,
+                          [](SceneContent &c) -> SceneReference & {
+                              return std::get<ImageContent>(node0(c).content).asset;
+                          },
+                          Kind::font),
+                      slot_kind(
+                          Fam::recent_support,
+                          [](SceneContent &c) -> SceneReference & {
+                              return std::get<RecentSupportContent>(node0(c).content).binding;
+                          },
+                          Kind::progress_binding),
+                      slot_kind(Fam::announcement_v1, announcement_binding, Kind::timer_binding),
+                      with(s(),
+                           [](auto &c) {
+                               node0(c).attachment = indexed(c, ref(Kind::condition, "x", "x-r1"));
+                           }),
+                      with(s(),
+                           [](auto &c) {
+                               node0(c).visibility = indexed(c, ref(Kind::animation, "x", "x-r1"));
+                           }),
+                      added(
+                          s(),
+                          [](SceneContent &c) -> SceneReference & {
+                              return node0(c).animations.emplace_back();
+                          },
+                          Kind::condition),
+                      slot_kind(
+                          Fam::text_literal,
+                          [](SceneContent &c) -> SceneReference & {
+                              return body0<TextStyle>(c).primary_font.font;
+                          },
+                          Kind::visual_asset),
+                      added(
+                          fam(Fam::text_literal),
+                          [](SceneContent &c) -> SceneReference & {
+                              auto &t = body0<TextStyle>(c);
+                              t.fallback_font = body_font();
+                              return t.fallback_font->font;
+                          },
+                          Kind::visual_asset),
+                      slot_kind(
+                          Fam::progress,
+                          [](SceneContent &c) -> SceneReference & {
+                              return body0<ProgressStyle>(c).layout;
+                          },
+                          Kind::formatting),
+                      slot_kind(
+                          Fam::recent_support,
+                          [](SceneContent &c) -> SceneReference & {
+                              return body0<RecentSupportStyle>(c).layout;
+                          },
+                          Kind::formatting),
+                      slot_kind(
+                          Fam::announcement_v1,
+                          [](SceneContent &c) -> SceneReference & {
+                              return body0<AnnouncementStyle>(c).layout;
+                          },
+                          Kind::formatting),
+                      added(
+                          s(),
+                          [](SceneContent &c) -> SceneReference & {
+                              return c.media_attachments.emplace_back();
+                          },
+                          Kind::visual_asset)}),
+            F::wrong_reference_kind);
+}
+
+// X02-X08: the version and content kind must fit the reference kind
+// (val:51-58, val:79-80, doc:249-250, bindings:79-101).
+TEST(SceneDocumentT1, X02_X08_UnknownReferenceVersion) {
+    const auto version = [](Fam family, auto slot, std::string_view value,
+                            std::optional<AnnouncementContentKind> content) {
+        return with(fam(family), [&](auto &c) {
+            change_ref(c, slot(c), [&](auto &r) {
+                r.version = value;
+                r.content_kind = content;
+            });
+        });
+    };
+    const auto progress = [](SceneContent &c) -> SceneReference & {
+        return std::get<ProgressContent>(node0(c).content).binding;
+    };
+    const auto image = [](SceneContent &c) -> SceneReference & {
+        return std::get<ImageContent>(node0(c).content).asset;
+    };
+    const auto event = AnnouncementContentKind::event;
+    refused(
+        {{"X02", version(Fam::progress, progress, scene_assets_version, {})},
+         {"X03", version(Fam::image, image, scene_bindings_version, {})},
+         {"X04", with(s(),
+                      [](auto &c) {
+                          auto value = ref(Kind::condition, "live", "cond-r1");
+                          value.version = "subathon.scene-bindings-conditions-timeline.v2";
+                          node0(c).visibility = indexed(c, value);
+                      })},
+         {"X05", version(Fam::announcement_v1, announcement_binding,
+                         scene_announcement_binding_v2_version, {})},
+         {"X06",
+          version(Fam::announcement_v1, announcement_binding, scene_bindings_version, event)},
+         {"X07", version(Fam::timer, timer_binding, scene_bindings_version, event)},
+         {"X08", version(Fam::timer, timer_binding, scene_announcement_binding_v2_version, {})}},
+        F::unknown_reference_version);
+}
+
+// --- 4. Phase 2: scene-structure.v1 limits (doc:317-328, val:165, SD24, SD25) ---
+
+// L01-L02: 4096 nodes fit; 4097 refuse. L02 places only 4096 so the placement budget
+// is not crossed too (its unplaced node is a later phase-3 orphan).
+TEST(SceneDocumentT1, L01_L02_Nodes) {
+    admissible({{"L01", many_shapes(4096)}});
+    refused({{"L02", with(many_shapes(4097), [](auto &c) { c.roots.pop_back(); })}},
+            F::too_many_nodes);
+}
+
+// L03-L04: 4096 style definitions fit; 4097 refuse. Unused styles carry no rule.
+TEST(SceneDocumentT1, L03_L04_Styles) {
+    admissible({{"L03", extra_styles(4095)}});
+    refused({{"L04", extra_styles(4096)}}, F::too_many_styles);
+}
+
+// L05: 4097 placements refuse as a budget (phase 2), before the duplicate placement
+// that any 4097th placement of at most 4096 nodes implies (val:194-199).
+TEST(SceneDocumentT1, L05_Placements) {
+    refused({{"L05", with(many_shapes(4095),
+                          [](auto &c) {
+                              c.nodes.push_back(group_node("G", {NodeId{"n0"}}));
+                              c.styles.push_back(style("grp", GroupStyle{}));
+                              c.roots.insert(c.roots.begin(), NodeId{"G"});
+                          })}},
+            F::too_many_placements);
+}
+
+// L06-L07: depth 64 fits; 65 refuses without truncation (doc:320, doc:444 SD24).
+TEST(SceneDocumentT1, L06_L07_Depth) {
+    admissible({{"L06", chain(64)}});
+    refused({{"L07", chain(65)}}, F::too_deep);
+}
+
+// L08-L09: media uses are reference occurrences; the 32769th is a repeat, so the
+// index (still 32768 distinct) cannot be the cause (doc:322, doc:343-345, val:165).
+TEST(SceneDocumentT1, L08_L09_MediaReferences) {
+    admissible({{"L08", media(32768)}});
+    refused({{"L09", with(media(32768),
+                          [](auto &c) { c.media_attachments.push_back(c.media_attachments[0]); })}},
+            F::too_many_references);
+}
+
+// L10-L11: style refs and animation refs count, placements and index entries do not
+// (val:167, doc:322).
+TEST(SceneDocumentT1, L10_L11_StyleAndAnimationReferences) {
+    admissible({{"L10", animated_shapes()}});
+    refused({{"L11", with(animated_shapes(),
+                          [](auto &c) { node0(c).animations.push_back(node0(c).animations[0]); })}},
+            F::too_many_references);
+}
+
+// L12-L13: 256 required features fit; 257 refuse (doc:323).
+TEST(SceneDocumentT1, L12_L13_Features) {
+    admissible({{"L12", features(256)}});
+    refused({{"L13", features(257)}}, F::too_many_required_features);
+}
+
+// L14a-f and L15a-f: each identity field fits at 65536 bytes and refuses at 65537
+// (doc:324, doc:445 SD25, val:165, val:167-168).
+TEST(SceneDocumentT1, L14_L15_IdentityBytes) {
+    const auto sized = [](std::size_t bytes) {
+        const std::string big(bytes, 'i');
+        const auto resource = [&](auto &c) {
+            change_ref(c, std::get<ImageContent>(node0(c).content).asset,
+                       [&](auto &r) { r.resource_id = big; });
+        };
+        const auto definition = [&](auto &c) {
+            change_ref(c, std::get<ImageContent>(node0(c).content).asset,
+                       [&](auto &r) { r.definition_id = big; });
+        };
+        return std::vector<SceneContent>{
+            with(s(), [&](auto &c) { c.scene.bytes = big; }),
+            with(s(), [&](auto &c) { c.revision.bytes = big; }),
+            with(s(), [&](auto &c) { node0(c).id = c.roots[0] = NodeId{big}; }),
+            with(s(), [&](auto &c) { c.styles[0].id = node0(c).style = StyleId{big}; }),
+            with(fam(Fam::image), resource),
+            with(fam(Fam::image), definition)};
+    };
+    admissible(lettered("L14", sized(65536)));
+    refused(lettered("L15", sized(65537)), F::identity_too_long);
+}
+
+// L16a-b and L17a-c: labels fit at 65536 UTF-8 bytes; one byte more refuses, counted
+// in bytes, not scalars (doc:325).
+TEST(SceneDocumentT1, L16_L17_LabelBytes) {
+    const std::string fits(65536, 'l');
+    const std::string over(65537, 'l');
+    std::string euros;
+    for (int i = 0; i < 21846; ++i) {
+        euros += "\xe2\x82\xac"; // 21846 scalars, 65538 bytes
+    }
+    admissible(lettered("L16", {with(s(), [&](auto &c) { c.label = fits; }),
+                                with(s(), [&](auto &c) { node0(c).label = fits; })}));
+    refused(lettered("L17", {with(s(), [&](auto &c) { c.label = over; }),
+                             with(s(), [&](auto &c) { node0(c).label = over; }),
+                             with(s(), [&](auto &c) { node0(c).label = euros; })}),
+            F::label_too_long);
+}
+
+// L18-L19: one literal text fits at 1048576 bytes; 1048577 refuses (doc:326).
+TEST(SceneDocumentT1, L18_L19_LiteralTextBytes) {
+    const auto text = [](std::size_t bytes) {
+        return with(fam(Fam::text_literal), [&](auto &c) { literal(c) = std::string(bytes, 't'); });
+    };
+    admissible({{"L18", text(1048576)}});
+    refused({{"L19", text(1048577)}}, F::literal_text_too_long);
+}
+
+// L20-L21: a canonical spelling fits at 256 bytes; at 257 it refuses as too long, not
+// as invalid grammar (doc:327).
+TEST(SceneDocumentT1, L20_L21_GeometryBytes) {
+    admissible(
+        {{"L20", with(s(), [](auto &c) { node0(c).frame.x = dec("1" + std::string(255, '0')); })}});
+    refused(
+        {{"L21", with(s(), [](auto &c) { node0(c).frame.x = dec("1" + std::string(256, '0')); })}},
+        F::geometry_too_long);
+}
+
+// L22-L23: the aggregate bound with one row well under and one clearly over it.
+// 15 MiB of literal text leaves about 1 MiB for the few other owned bytes; 17 MiB of
+// literal text alone exceeds 16777216 (doc:328, doc:343-345; advisor 433.11, N-6 = C).
+TEST(SceneDocumentT1, L22_L23_AggregateBytes) {
+    admissible({{"L22", mib_texts(15)}});
+    refused({{"L23", mib_texts(17)}}, F::aggregate_too_large);
+}
+} // namespace
