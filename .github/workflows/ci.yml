@@ -1248,7 +1248,9 @@ jobs:
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    # 90: about 75 min measured on main (runs 48005978743, 47951085000), plus the four-minute
+    # DEPLOYMENT-007 test_edge_upstream module (#1206).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1457,7 +1459,7 @@ jobs:
               "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^deployment-007$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 9 || { echo "Expected exactly 9 DEPLOYMENT-007 test modules, found $count"; exit 1; }
+          test "$count" = 10 || { echo "Expected exactly 10 DEPLOYMENT-007 test modules, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run existing infrastructure and tooling
         run: ctest --test-dir build/bounded-http-foundation-debug -L '^scaffold$' --no-tests=error --verbose
