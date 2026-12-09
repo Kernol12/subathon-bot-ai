@@ -5,8 +5,14 @@ namespace subathon::desktop {
 
 MilestoneTrackModel::MilestoneTrackModel(QObject *parent) : QObject(parent) {}
 
-void MilestoneTrackModel::acceptSnapshot(const MilestoneTrackSnapshot &) {}
+// Keep the whole server observation, including the supplied progress strings.
+void MilestoneTrackModel::acceptSnapshot(const MilestoneTrackSnapshot &sample) {
+    if (view_ == sample)
+        return;
+    view_ = sample;
+    emit changed();
+}
 
-std::optional<MilestoneTrackSnapshot> MilestoneTrackModel::view() const { return std::nullopt; }
+std::optional<MilestoneTrackSnapshot> MilestoneTrackModel::view() const { return view_; }
 
 } // namespace subathon::desktop

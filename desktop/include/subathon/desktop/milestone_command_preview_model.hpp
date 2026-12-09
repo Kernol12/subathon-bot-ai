@@ -214,6 +214,16 @@ class MilestoneCommandPreviewModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    struct ShownPreview {
+        MilestoneCommandRequest request;
+        MilestoneCommandPreview reply;
+    };
+
+    MilestoneCommandSource &source_;
+    std::optional<ShownPreview> shown_;
+    std::optional<MilestoneCommandResult> result_;
 };
 
 } // namespace subathon::desktop

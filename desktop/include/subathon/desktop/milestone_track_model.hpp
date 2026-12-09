@@ -48,6 +48,9 @@ class MilestoneTrackModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    std::optional<MilestoneTrackSnapshot> view_;
 };
 
 } // namespace subathon::desktop

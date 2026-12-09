@@ -103,6 +103,9 @@ class MilestoneActionQueueModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    std::optional<MilestoneTimelineSnapshot> view_;
 };
 
 } // namespace subathon::desktop

@@ -5,10 +5,13 @@ namespace subathon::desktop {
 
 MilestoneActionQueueModel::MilestoneActionQueueModel(QObject *parent) : QObject(parent) {}
 
-void MilestoneActionQueueModel::acceptSnapshot(const MilestoneTimelineSnapshot &) {}
-
-std::optional<MilestoneTimelineSnapshot> MilestoneActionQueueModel::view() const {
-    return std::nullopt;
+void MilestoneActionQueueModel::acceptSnapshot(const MilestoneTimelineSnapshot &sample) {
+    if (view_ == sample)
+        return;
+    view_ = sample;
+    emit changed();
 }
+
+std::optional<MilestoneTimelineSnapshot> MilestoneActionQueueModel::view() const { return view_; }
 
 } // namespace subathon::desktop
