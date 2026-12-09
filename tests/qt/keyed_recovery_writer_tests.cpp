@@ -7,6 +7,7 @@
 // design (a compile-time access check). CK is a setup precondition, never red evidence.
 // Table corrections 1-4 add the rows E19, N8, A18c and A30 (each in its own evidence file).
 // Table correction 5 adds the row A31 (its own evidence file).
+// Table correction 6 adds the rows A32, A33 and A34 (its own evidence file).
 #include "support/keyed_recovery_writer_fixture.hpp"
 #include "support/sqlite_test_support.hpp"
 
@@ -505,6 +506,12 @@ constexpr Section sec_e19{Ls, {1, 1000, 2, 500}, {2, 5, 4096, 5096, 6, 4596}, {5
 constexpr Section sec_a30{Ls, {1, 0, 0, 0}, {2, 5, 4096, 4096, 4, 4096}, {5, 4096, 4, 4096}};
 // A31 (table correction 5): statements 0 beside positive bound, rows and result is admitted.
 constexpr Section sec_a31{Ls, {0, 1000, 2, 500}, {2, 4, 4096, 5096, 6, 4596}, {4, 5096, 6, 4596}};
+// A32 (table correction 6): rows 0 and result 0 beside a positive bound are admitted.
+constexpr Section sec_a32{Ls, {1, 1000, 0, 0}, {2, 5, 4096, 5096, 4, 4096}, {5, 5096, 4, 4096}};
+// A33 (table correction 6): bound 0 and result 0 beside positive rows are admitted.
+constexpr Section sec_a33{Ls, {1, 0, 2, 0}, {2, 5, 4096, 4096, 6, 4096}, {5, 4096, 6, 4096}};
+// A34 (table correction 6): bound 0 and rows 0 beside a positive result are admitted.
+constexpr Section sec_a34{Ls, {1, 0, 0, 500}, {2, 5, 4096, 4096, 4, 4596}, {5, 4096, 4, 4596}};
 
 // A meter row: one keyed recovery work; KW when `error` is empty, otherwise OW at `step`.
 struct Meter {
@@ -594,6 +601,9 @@ const std::vector<Meter> &meter_cases() {
             {"E19", sec_e19, {}, seq({W(1)}), kw, 0, c, one},
             {"A30", sec_a30, {}, seq({W(1)}), kw, 0, c, one},
             {"A31", sec_a31, {}, seq({W(1)}), kw, 0, c, one},
+            {"A32", sec_a32, {}, seq({W(1)}), kw, 0, c, one},
+            {"A33", sec_a33, {}, seq({W(1)}), kw, 0, c, one},
+            {"A34", sec_a34, {}, seq({W(1)}), kw, 0, c, one},
             {"C1", sec_c, {}, seq(with_z({W(1)}, 259)), kw, 0, c, one},
             {"C2", sec_c, {}, seq(with_z({W(1)}, 260)), rl, 261, c, none},
             {"C3", sec_c, {1}, seq(QList{W(1)} + big_b + QList{B(196684)}), kw, 0, c, one},
@@ -738,6 +748,7 @@ class KeyedRecoveryWriterTests final : public QObject {
 
     // A1, A10, A30, E1-E17, E19, C1-C9 and S1: one keyed recovery work, KW or OW.
     // A31 (table correction 5) is a meter row as well.
+    // A32, A33 and A34 (table correction 6) are meter rows as well.
     void meter_data() {
         QTest::addColumn<int>("index");
         for (std::size_t i = 0; i < meter_cases().size(); ++i)
