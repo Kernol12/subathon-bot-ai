@@ -32,7 +32,11 @@ inline constexpr std::string_view scene_assets_version = "subathon.scene-assets-
 // before any copy; a crossing is an explicit refusal, never truncation (doc:354-356).
 // Reference occurrences count each node's style reference and each direct external
 // reference use, repeats included; placements and index entries are not counted
-// (doc:343-351, val:167, schema:690). The aggregate byte charge is pending N-6.
+// (doc:343-351, val:167, schema:690). The aggregate charge counts only the
+// unambiguous owned variable bytes: identities, reference bytes, Text and geometry
+// spellings (doc:328, doc:343-345). Representation, tag and framing costs are 012's
+// to budget (doc:352); the exact 16777216 boundary is an S3 obligation (advisor
+// 433.11, N-6 = C).
 struct SceneStructureLimits {
     static constexpr std::size_t nodes = 4096;
     static constexpr std::size_t styles = 4096;
@@ -327,25 +331,11 @@ struct SceneContent {
     bool operator==(const SceneContent &) const = default;
 };
 
-// Family/variant of a node; the identity kind that N-1 (pending advisor) fixes per
-// NodeId within a scene.
-enum class SceneNodeKind : std::uint8_t {
-    timer,
-    text,
-    progress_bar,
-    image,
-    shape,
-    group,
-    recent_support,
-    announcement_area,
-};
-[[nodiscard]] SceneNodeKind scene_node_kind(const SceneNode &node) noexcept;
-
 // Structural refusals in check order (val:187-207). Phase 2: model version first,
 // then shapes, grammar, ranges and budgets. Phase 3: unique identities and local
 // forest, then external typed index, then cross-field relations. A fault in an
-// earlier phase is reported before any later-phase fault. Order inside one phase
-// is pending advisor (N-8).
+// earlier phase is reported before any later-phase fault. No order among faults
+// inside one phase is frozen in S1 (val:209-211; advisor 433.11, N-8 = B).
 enum class SceneContentFault : std::uint8_t {
     // Phase 2.
     unknown_model_version,

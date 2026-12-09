@@ -14,8 +14,9 @@ namespace subathon::server {
 
 // The live state a draft was based on: a known PublicationId or an explicit known
 // absence (doc:254-256). There is no "unknown" alternative: an unknown current
-// publication is not known-no-live. The server-side caller supplies the value; S1
-// cannot check it against a live head (N-10, pending advisor).
+// publication is not known-no-live. The server-side caller supplies the value. S1
+// records it as given and does not verify it against a live head; #445 verifies it
+// at create (doc:279-282; advisor 433.11, N-10).
 struct KnownNoLive {
     bool operator==(const KnownNoLive &) const = default;
 };
@@ -33,7 +34,7 @@ struct SceneDraftRecord {
 
 // One immutable stored revision (doc:254). draft and parent record how it was made:
 // parent is the head the accepted edit expected, nullopt for a draft's first revision.
-// They serve replay recognition (N-3, pending advisor).
+// They serve replay recognition (advisor 433.11, N-3; see SceneDrafts).
 struct SceneRevisionRecord {
     SceneContent content;
     DraftId draft;
@@ -47,8 +48,9 @@ class SceneDraftStorageError : public std::runtime_error {
 };
 
 // One writer-owned transaction over a primitive store. It classifies nothing:
-// SceneDrafts decides every outcome. Destruction without commit rolls back; a known
-// uncommitted failure throws SceneDraftStorageError without partial writes (N-4).
+// SceneDrafts decides every outcome. Destruction without commit rolls back. A known
+// uncommitted failure throws SceneDraftStorageError: nothing is committed and no
+// accepted result is returned (advisor 433.11, N-4; receipt_intake.hpp l.14-16).
 class SceneDraftTransaction {
   public:
     virtual ~SceneDraftTransaction() = default;
@@ -57,12 +59,7 @@ class SceneDraftTransaction {
     // Revisions are scoped by scene: equal revision bytes in another scene are unrelated.
     [[nodiscard]] virtual std::optional<SceneRevisionRecord>
     find_revision(const SceneId &scene, const SceneRevisionId &revision) = 0;
-    // Family/variant first recorded for a NodeId anywhere in this scene's history
-    // (N-1, pending advisor).
-    [[nodiscard]] virtual std::optional<SceneNodeKind> find_node_kind(const SceneId &scene,
-                                                                      const NodeId &node) = 0;
     virtual void insert_revision(const SceneRevisionRecord &revision) = 0;
-    virtual void record_node_kind(const SceneId &scene, const NodeId &node, SceneNodeKind kind) = 0;
     // Inserts a new draft or replaces the head of an existing one.
     virtual void put_draft(const SceneDraftRecord &draft) = 0;
     virtual void commit() = 0;
@@ -74,7 +71,9 @@ class SceneDraftRepository {
     [[nodiscard]] virtual std::unique_ptr<SceneDraftTransaction> begin() = 0;
 };
 
-// Creates a draft whose first head is the fresh revision content.revision.
+// Creates a draft whose first head is the fresh revision content.revision. The create
+// always stores a new revision: a revision id already used in the scene is
+// revision_id_reused, even with equal content (advisor 433.11, N-9).
 struct CreateSceneDraft {
     SceneId scene;
     DraftId draft;
@@ -91,8 +90,8 @@ struct EditSceneDraft {
     SceneContent content;
 };
 
-// replayed is true when an identical earlier request is recognised and its stored
-// outcome is returned without a new write (N-3, pending advisor).
+// replayed is true when an identical committed request is recognised and its original
+// outcome is returned without a new write (advisor 433.11, N-3; doc:276-278).
 struct SceneDraftAccepted {
     SceneDraftRecord draft;
     bool replayed;
@@ -100,14 +99,13 @@ struct SceneDraftAccepted {
 };
 
 // Operation refusals, checked after content validation (val:204-207 in
-// scene-schema-validation-v1.md). Order among them is pending advisor (N-5).
+// scene-schema-validation-v1.md), in the order given on SceneDrafts.
 enum class SceneDraftFault : std::uint8_t {
-    scene_mismatch,         // content.scene differs from the request scene (doc:30)
-    draft_exists,           // create names a DraftId already used in the scene
-    draft_not_found,        // edit names no draft of the scene
-    stale_head,             // expected head is not the current head (doc:268-271)
-    revision_id_reused,     // revision bytes already used in the scene (doc:38, doc:258)
-    node_identity_conflict, // NodeId reused for a different node (doc:39-40; N-1)
+    scene_mismatch,     // content.scene differs from the request scene (doc:30)
+    draft_exists,       // create names a DraftId already used in the scene
+    draft_not_found,    // edit names no draft of the scene
+    stale_head,         // expected head is not the current head (doc:268-271)
+    revision_id_reused, // revision bytes already used in the scene (doc:38, doc:258)
 };
 
 struct SceneDraftRefusal {
@@ -122,6 +120,22 @@ using SceneDraftResult = std::variant<SceneDraftAccepted, SceneContentRefusal, S
 // Called by the authoritative writer with owned values and caller-supplied fresh
 // identities; it generates no IDs (doc:43, advisor 433.3). Each call runs in one
 // transaction and returns only after commit. Live selection is never changed here.
+//
+// Each call first validates the content (validate_scene_content). Operation refusals
+// then apply in this order (advisor 433.11, N-5):
+//   1. scene_mismatch: content.scene differs from the request scene;
+//   2. replay: an identical committed request returns its original outcome with
+//      replayed = true and writes nothing. In both cases the stored revision
+//      content.revision belongs to this draft and its content is byte-equal. For a
+//      create it has no parent and the draft's base equals the request base; for an
+//      edit its parent is expected_head (N-3);
+//   3. draft_exists (create) or draft_not_found (edit);
+//   4. stale_head (edit): expected_head is not the current head;
+//   5. revision_id_reused: content.revision is already used in the scene.
+//
+// Stated limit (advisor 433.11, N-1 = D): cross-revision NodeId reuse is not detected.
+// Not reusing a retired NodeId for a different node (doc:39-40) is an obligation of
+// the downstream ID generator (doc:43).
 class SceneDrafts final {
   public:
     explicit SceneDrafts(SceneDraftRepository &repository) : repository_(repository) {}
