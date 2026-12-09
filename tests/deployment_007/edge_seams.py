@@ -83,12 +83,15 @@ def admitted_tree():
     return json.loads(CONFIG.read_text())
 
 
-# bundled-edge-upstream-v1 D1: the one edit of caddy.json l.48, and the sha256 of the base
-# template (E14) and of the D1 template (D1), both stated in the contract.
-BASE_LINE = b'"max_conns_per_host": 64, "read_timeout": "15s", "write_timeout": "15s",'
-D1_LINE = b'"max_conns_per_host": 64, "write_timeout": "15s",'
+# bundled-edge-upstream-v1 §3 D1: the two edits of caddy.json, as (l.46, l.48) line pairs
+# (l.46 `response_header_timeout` 15s -> 16s; l.48 drops `read_timeout`), and the sha256 of
+# the base template (E14) and of the D1 template (D1), both stated in the contract.
+BASE_LINE = (b'"dial_timeout": "3s", "response_header_timeout": "15s",',
+             b'"max_conns_per_host": 64, "read_timeout": "15s", "write_timeout": "15s",')
+D1_LINE = (b'"dial_timeout": "3s", "response_header_timeout": "16s",',
+           b'"max_conns_per_host": 64, "write_timeout": "15s",')
 BASE_SHA256 = 'fe400a33d0d777791c8e6136ecba873806bcd56e124d0eb446f87a47dc086590'
-D1_SHA256 = 'eede3b88de4e2767fcd662acc1cfe41d077655b918729e2bd8062a736fc44e24'
+D1_SHA256 = 'e0f06e6e1d0a49bb9bc1564d576063ebf91a7f91c7a1a5f0c82ac19a3188fcad'
 
 
 def d1_tree():

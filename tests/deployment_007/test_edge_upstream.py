@@ -52,11 +52,11 @@ SETTLE_END = 0.5  # s a TLS reset waits for TCP to leave ESTABLISHED: a harness 
 
 
 def late(offset):
-    """The fixture lateness allowed for a scripted event `offset` s after its anchor. §6 l.192-195
-    establish anchors within TOLERANCE, and l.196-198 keep each scripted event at least SLACK
+    """The fixture lateness allowed for a scripted event `offset` s after its anchor. §6 l.196-200
+    establish anchors within TOLERANCE, and l.202-204 keep each scripted event at least SLACK
     from the timer it is compared with. The D1 timers here (response header, U5; server write
     deadline, U12) start at or after the client's send, which is at least W - TOLERANCE
-    (l.192-193), so they expire no earlier than W + TIMER - TOLERANCE. An event at
+    (l.196-197), so they expire no earlier than W + TIMER - TOLERANCE. An event at
     W + offset + late keeps SLACK while offset + late <= TIMER - TOLERANCE - SLACK: 0.1 s for a
     head at W + 14, and TOLERANCE, the anchor tolerance itself, for every earlier event."""
     return min(TOLERANCE, TIMER - TOLERANCE - SLACK - offset)
@@ -324,7 +324,7 @@ class Rows(unittest.TestCase):
                 time.sleep(0.01)
                 first = upstream.snapshot()
             self.premise(0 in first['sent'], f'the priming send recorded within {RECORD} s')
-            self.premise(first['sent'][0] <= done + TOLERANCE,  # keeps the idle anchor (§6 l.191-194)
+            self.premise(first['sent'][0] <= done + TOLERANCE,  # keeps the idle anchor (§6 l.196-199)
                          'the priming send recorded at most 0.1 s after the client saw the exchange end')
             self.premise((why, final(raw), first['peers'], list(first['sent']), first['closed'])
                          == ('complete', (b'HTTP/1.1 200 OK', BODY, b''), 1, [0], {}),
@@ -369,7 +369,7 @@ class Rows(unittest.TestCase):
                          f'idle {idle} s (§6)')
         events = ([(0, starts[0], snap['requests'][0][1], 0.0)] if primed else []) + (
             [(primed, sent, w, delay)] if requests and delay is not None else [])
-        for index, start, anchor, offset in events:  # each scripted send, at its anchor (§6 l.196-198)
+        for index, start, anchor, offset in events:  # each scripted send, at its anchor (§6 l.202-204)
             at = snap['sent'].get(index)
             if at is None:  # behavioural only when the edge was seen closing before the scheduled send
                 gone = snap['closed'].get(snap['requests'][index][0])

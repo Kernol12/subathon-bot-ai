@@ -460,10 +460,12 @@ class UpstreamAdmission(Launcher):
         self.assertEqual((hashlib.sha256(CONFIG.read_bytes()).hexdigest(), shipped().TEMPLATE_SHA256,
                           edge_line(self.edge())), (D1_SHA256, D1_SHA256, READY))
 
-    def test_e16_base_config(self):  # E16: the base caddy.json (l.48 with `read_timeout`) as CONFIG
+    def test_e16_base_config(self):  # E16: the base caddy.json (D1's l.46 and l.48 edits undone) as CONFIG
         work = self.work()
-        base = work / 'base.json'
-        base.write_bytes(CONFIG.read_bytes().replace(D1_LINE, BASE_LINE))
+        base, text = work / 'base.json', CONFIG.read_bytes()
+        for d1, original in zip(D1_LINE, BASE_LINE):
+            text = text.replace(d1, original)
+        base.write_bytes(text)
         self.assertEqual((hashlib.sha256(base.read_bytes()).hexdigest(), self.launch(self.env(work), [caddy(), str(base)])),
                          (BASE_SHA256, line('config-unadmitted')))
 
