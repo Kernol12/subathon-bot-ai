@@ -48,6 +48,10 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
             LABELS "desktop-milestone;intentional-red;acceptance;qt;desktop")
         target_compile_definitions(desktop_milestone_tests PRIVATE
             SUBATHON_DESKTOP_MILESTONE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/milestone")
+        subathon_add_qt_suite(desktop_milestone_r1179_3_tests
+            NAME desktop-milestone.r1179-3 SOURCES desktop_milestone_r1179_3_tests.cpp
+            LIBRARIES subathon_desktop_client
+            LABELS "desktop-milestone;intentional-red;acceptance;qt;desktop")
     endif()
 endif()
 
