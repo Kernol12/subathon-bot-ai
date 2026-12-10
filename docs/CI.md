@@ -43,6 +43,10 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   retains its separately prepared API-012 candidate4 SDK and unchanged loader. A
   step afterwards rehashes that candidate4 SDK against its seal to prove the host
   build only read it.
+- The `native` job runs the 17825 API-013 cases with `ctest -j4`, one process per
+  case; cases whose checks rest on wall-clock windows carry `RUN_SERIAL` and run
+  alone. It runs the tooling check (`^scaffold$`) once, in the first build tree,
+  because every later tree registers the same scaffold tests (#1273).
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
   and libsodium archives by SHA-256, Boost 1.83 headers by package version, and the
   `qt` job's libglvnd packages (libgl-dev, libglx-dev, libopengl-dev, libegl1) by

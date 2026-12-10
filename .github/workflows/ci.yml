@@ -1305,6 +1305,7 @@ jobs:
             LD_LIBRARY_PATH="$RUNNER_TEMP/native-ws-candidate4/sdk/lib" \
             "$ctest_command" --preset native-websocket-profile-debug -L '^native-websocket-cutoff$' --no-tests=error --verbose
       - name: Run existing infrastructure and tooling
+        # Once in native (#1273): the later build trees register the same four scaffold tests.
         run: ctest --preset native-websocket-profile-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Prepare and seal the bounded HTTP successor SDK
         # The artifact/recipe/gate remain part of the tier A source review packet.
@@ -1470,8 +1471,6 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 9 || { echo "Expected exactly 9 DEPLOYMENT-007 test modules, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
-      - name: Run existing infrastructure and tooling
-        run: ctest --test-dir build/bounded-http-foundation-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |
           echo "QT_PREFIX=$RUNNER_TEMP/qt-6.12.0" >> "$GITHUB_ENV"
@@ -1564,6 +1563,8 @@ jobs:
           test "$count" = 128 || { echo "Expected exactly 128 API-040 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-013 host auth continuation acceptance
+        # -j4: the runner's four cores (#1273); still one process per case. Cases that rest on
+        # wall-clock windows carry RUN_SERIAL in tests/qt/api_013/CMakeLists.txt.
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_ctest() {
@@ -1573,7 +1574,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 17825 || { echo "Expected exactly 17825 API-013 tests, found $count"; exit 1; }
-          run_ctest --no-tests=error --output-on-failure
+          run_ctest -j4 --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
           python3 - <<'PYTHON'
@@ -1655,8 +1656,6 @@ jobs:
                  for case in results):
               raise SystemExit("Startup custody requires 28 passes with zero skips")
           PYTHON
-      - name: Check existing infrastructure and tooling
-        run: ctest --preset api-host-native-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Admit the exact native Host probe
         run: >-
           python3 tools/native_websocket_ci.py gate --profile bounded-http-foundation
