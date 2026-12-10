@@ -165,45 +165,71 @@ Owner decision, 10 December 2026. A long session costs more at every step, becau
 each step reads the whole session again. The advisor therefore keeps the
 coordinator's session small, and its own.
 
-**Size.** The size of a session is the input of its newest step: in the newest
-usage record of the session log, the sum of the input tokens, the tokens read from
-the cache and the tokens written to the cache. The advisor's handoff file
-(`build/advisor/handoff.md`) names the folder that holds the coordinator's session
-logs and how to recognise the current one, so that a fresh advisor reads the size
-without searching. Update that entry after every fresh start of the coordinator.
+**Size.** The size of a session at a step is that step's input: in the step's usage
+record in the session log, the sum of the input tokens, the tokens read from the
+cache and the tokens written to the cache. The size of the session is the size at
+its newest step. The advisor's handoff file (`build/advisor/handoff.md`) names the
+folder that holds the coordinator's session logs and how to recognise the current
+one, so that a fresh advisor reads the size without searching. Update that entry
+after every fresh start of the coordinator.
 
 **Limits.**
 
-- **Soft limit, 150,000 tokens.** Ask the coordinator for a fresh start the next
-  time it ends a turn.
-- **Hard limit, 220,000 tokens, or two hours after the advisor first measured a
-  size above the soft limit, whichever comes first.** The fresh start happens at
-  the coordinator's very next turn end, also while helpers are running.
+- **Soft limit: 150,000 tokens or more.** The session reached it at the time of the
+  first step in its log with that size. Read that time from the log, not from the
+  advisor's clock, and record it in the advisor's handoff file in the same run, so
+  that it survives the advisor's own fresh starts.
+- **Hard limit: 220,000 tokens or more, or two hours after the recorded time,
+  whichever comes first.**
 
-Only two things delay a fresh start: a merge or a deletion that is under way, until
-it is finished and read back, and a checkpoint that fails the check below, until
-the coordinator has corrected it.
+**The fresh-start note.** The committed
+[checkpoint](../progress/coordinator-checkpoint.md) changes only through a PR, so it
+cannot carry the state of one moment. The coordinator writes that state into one
+file, `build/coordinator/fresh-start-note.md`, which is ignored and never
+committed. Each note replaces the one before. The note alone holds the complete
+inventory; nothing of it is left to another file:
 
-**Before the fresh start.** The coordinator brings
-[the checkpoint](../progress/coordinator-checkpoint.md) and its handoff notes up to
-date. The advisor checks them against the board and GitHub before it sends
-anything. They must hold:
-
+- the time it was written;
 - every In progress and Parked task with its stage and next step, every open PR,
   and every owner answer that is still awaited;
 - every running helper with its task id, title, task and stage, and what to do when
   its report arrives. A report reaches the thread after a fresh start, but the
   fresh session can place it only through this entry;
-- every PR the coordinator watches and every other background wait.
+- every PR the thread watches and every other background wait.
 
-Only helpers started with the T3 delegate tool may be running. A helper started
-with the session's built-in agent tool lives inside the session and finishes first.
+**Sequence.**
+
+1. In the run in which the advisor measures the soft limit, it tells the coordinator
+   so in that run. A run that the coordinator's turn end started sends this before
+   anything else.
+2. The coordinator's next turn finishes the step it is in, starts no new stage and
+   no new helper, writes the note and ends, saying that the note is ready. Under
+   the soft limit it may instead name one reason to continue first, such as a
+   stage hand-over under way or a report that is due within minutes. The advisor
+   then asks again at every turn end. From the hard limit on, no reason counts.
+3. In the run that this turn end starts, the advisor checks the note. It compares
+   it with the board and GitHub, with the coordinator's thread as T3 shows it (its
+   running delegated tasks and its watched PRs) and with the open owner items in
+   the advisor's handoff file. If the note is wrong or incomplete, the advisor
+   names the gap and the coordinator's next turn only corrects the note.
+4. When the note passes, the advisor sends the fresh start in that same run, before
+   the coordinator gets any other message.
+
+Only two things delay step 4: a merge or a deletion that is under way, until it is
+finished and read back, and a note that fails the check, until it is corrected.
+Running helpers do not delay it. Only helpers started with the T3 delegate tool may
+be running. A helper started with the session's built-in agent tool lives inside
+the session and finishes first.
 
 **The fresh start.** The advisor sends the coordinator's thread one message with
 the fresh-context option. The message holds the "Continuation prompt" above and
-names the checkpoint and the handoff notes. The thread stays the same, so every rule
-that names the coordinator's thread still applies. The fresh coordinator verifies
-state as "Run mechanics" says before it runs anything.
+names the note. The thread stays the same, so every rule that names the
+coordinator's thread still applies. The fresh coordinator reads the note, the
+checkpoint and the board first and verifies state as "Run mechanics" says. Before
+it starts anything it reconciles two things. It reads the thread's messages that
+arrived after the time in the note and places every helper report among them
+through the note. It compares the PRs that the thread watches with the note and
+keeps the existing watches; it creates no second watch for a PR.
 
 **Authority.** The owner allows this one kind of restart in advance. Every other
 restart, replacement or takeover of the coordinator still needs the owner's own
@@ -219,10 +245,15 @@ it may change the run time of the watchdog task, and nothing else. Every other
 creation, change or deletion of a scheduled task needs the owner's word; pausing
 and resuming on the owner's word stay as they are.
 
-**Reporting.** Every digest gives the hours between the coordinator's fresh starts
-since the last digest and the three largest reads in its session. The advisor
-reports each of the first three fresh starts to the owner in the next digest, with
-anything that was lost or had to be asked again.
+**Reporting.** Directly before it sends a fresh start, the advisor records in its
+handoff file: the time, the size of the ending session, how many hours that session
+lasted since the fresh start before it (or since the session began, when there was
+none), and the three largest reads of that session, each with what was read and its
+size. Every digest lists these records for each coordinator session that ended
+with a fresh start since the previous digest, and says so when there was none. The
+handoff file also keeps the time of the latest fresh start and the number of fresh
+starts already reported to the owner. For each of the first three, the digest also
+says what was lost or had to be asked again.
 
 ### Not the advisor's
 
