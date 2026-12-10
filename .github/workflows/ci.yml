@@ -1257,15 +1257,17 @@ jobs:
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    # 90: about 75 min measured on main (runs 48005978743, 47951085000), plus the four-minute
+    # DEPLOYMENT-007 test_edge_upstream module (#1206).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Prepare authenticated Ubuntu package acquisition
         run: python3 tools/prepare_ubuntu_apt.py
-      - name: Acquire the exact Ubuntu SDK inputs from the fixed snapshot
-        # One private signed apt update and one download, no retry (ci-setup-gates-v1 §7).
+      - name: Acquire the exact Ubuntu SDK inputs
+        # The fixed snapshot, else one release-mirror fallback; no retry (ci-setup-gates-v1 §§7–7.1).
         run: python3 tools/ubuntu_pins.py acquire
       - name: Verify exact Ubuntu SDK inputs before installation, then install them
         run: python3 tools/ubuntu_pins.py admit

@@ -154,9 +154,12 @@ writes one private deb822 `snapshot.sources` file for `https://snapshot.ubuntu.c
 into a fresh private apt directory. It runs `apt-get update` and `apt-get download` once each,
 both with `-o Acquire::Retries=0` and the update with `--error-on=any`, and checks each pin's
 index stanza before the download. `admit` checks the archives and installed copyright files as
-before. Any failure, including an HTTP 503 from the snapshot service, fails the job with no
-retry; persistent 503s are an owner item. The contract is
-[ci-setup-gates-v1 §7](contracts/ci-setup-gates-v1.md).
+before. If either apt-get call exits nonzero, for example on an HTTP 503 from the snapshot
+service, the same step instead fetches the eight files once from this repository's
+`ubuntu-pins-<ID>` pre-release, checks each file's size, sha256 and `dpkg-deb` fields, and hands
+only those files to `admit`. Any other failure, or a failed fallback, fails the job with no
+retry; both sources failing is an owner item. The contract is
+[ci-setup-gates-v1 §7 and §7.1](contracts/ci-setup-gates-v1.md#71-fallback-the-release-mirror-1163).
 
 The step itself never retries, but a failed `native` job may be re-run by hand (owner
 decision 1125.8, on every PR and `main` push) only when its log shows a 5xx from
