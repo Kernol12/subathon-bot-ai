@@ -1,19 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""CI-PIN-002 (#1126) examples for tools/ubuntu_pins.py; contract ci-setup-gates-v1 §7.
+"""CI-PIN-002 (#1126, #1163) examples for tools/ubuntu_pins.py; contract ci-setup-gates-v1 §7, §7.1.
 
 Offline and synthetic: fake apt/dpkg runners, invented package names, no network and no
 real .deb files. Expected values are written out here, not taken from the module.
+The #1163 rows (release-mirror fallback) are listed in its tests-stage case table.
 """
 from contextlib import redirect_stderr, redirect_stdout
 import copy
 import hashlib
-from io import StringIO
+import http.client
+from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -133,9 +139,10 @@ def assert_only_private_source(argv, files, uri=SNAPSHOT_URI):
 class FakeApt:
     """apt-get seam: records (argv, cwd); writes synthetic .deb files on download."""
 
-    def __init__(self, update_rc=0, download_rc=0, index_text=None):
-        self.calls, self.update_rc, self.download_rc = [], update_rc, download_rc
+    def __init__(self, update_rc=0, download_rc=0, index_text=None, partial=False):
+        self.calls, self.update_rc, self.download_rc, self.partial = [], update_rc, download_rc, partial
         self.index_text, self.index_dirs, self.sources_seen = index_text or indexes(), [], []
+        self.index_reads_at = []  # #1163: number of apt calls made before each index read
 
     def __call__(self, argv, cwd):
         argv = list(argv)
@@ -150,10 +157,13 @@ class FakeApt:
         if self.download_rc == 0:
             for name, *_ in PINS:
                 (Path(cwd) / f"{name}.deb").write_bytes(deb_bytes(name))
+        elif self.partial:  # #1163: a failed download leaves a truncated archive behind
+            (Path(cwd) / "alpha1.deb").write_bytes(deb_bytes("alpha1")[:9])
         return subprocess.CompletedProcess(argv, self.download_rc, "", "")
 
     def read_indexes(self, lists_dir):
         self.index_dirs.append(Path(lists_dir))
+        self.index_reads_at.append(len(self.calls))
         return self.index_text
 
 
@@ -229,6 +239,130 @@ def bad_notice(system):
     system.files[Path("/usr/share/doc/alpha1/copyright")] = b"other bytes"
 
 
+# #1163 (§7.1): the release mirror, written out here rather than taken from the module.
+RELEASE = "https://github.com/Kernol12/subathon-bot-ai/releases/download/ubuntu-pins-{}/{}"
+POOL = {filename: name for name, _, filename, _ in PINS}  # pool file name -> package
+ASSET_HOST = "https://release-assets.githubusercontent.com/"  # the one allowed redirect host
+# T1163-1: opaque asset paths with a synthetic query; never derivable from the pool file name.
+LOCATION = {filename: f"{ASSET_HOST}github-production-release-asset/1163{i}?sp=r&sv=synthetic&rscd=attachment"
+            for i, filename in enumerate(sorted(POOL))}
+TARGET = {location: filename for filename, location in LOCATION.items()}
+SECOND_HOP = f"{ASSET_HOST}github-production-release-asset/second-hop?sp=r&sv=synthetic"  # T1163-2
+TOKEN = "synthetic-token-1163"  # planted in the environment; must never be sent
+
+
+def release_urls(snapshot=SNAPSHOT):
+    return sorted(RELEASE.format(snapshot, filename) for filename in POOL)
+
+
+def first_hops(urls):
+    """The Location answered to each release request in urls[0::2], whole and unchanged."""
+    return [LOCATION.get(url.rsplit("/", 1)[-1], "no such release file") for url in urls[0::2]]
+
+
+class FakeHttp:
+    """HTTP seam: one call is one GET; records (url, headers, timeout).
+
+    A github.com URL answers 302 to LOCATION[pool file name] (200 with the bytes when
+    redirect=False); that Location, requested unchanged, answers 200 with the pool file's
+    bytes, and any other URL answers 200 with b"unknown". answers[n]
+    replaces the n-th answer (0-based); an exception instance is raised instead.
+    bodies[pool file name] replaces served bytes. stdout_at_first is the captured stdout
+    when the first request is made.
+    """
+
+    def __init__(self, redirect=True, answers=None, bodies=None):
+        self.requests, self.redirect = [], redirect
+        self.answers, self.bodies = answers or {}, bodies or {}
+        self.stdout = self.stdout_at_first = None
+
+    def __call__(self, url, headers, timeout):
+        n = len(self.requests)
+        self.requests.append((url, dict(headers), timeout))
+        if n == 0 and self.stdout is not None:
+            self.stdout_at_first = self.stdout.getvalue()
+        if n in self.answers:
+            if isinstance(self.answers[n], BaseException):
+                raise self.answers[n]
+            return self.answers[n]
+        filename = url.rsplit("/", 1)[-1]
+        if url.startswith("https://github.com/") and self.redirect:
+            return 302, LOCATION.get(filename, ASSET_HOST + "unknown"), b""
+        filename = TARGET.get(url, filename)
+        body = deb_bytes(POOL[filename]) if filename in POOL else b"unknown"
+        return 200, None, self.bodies.get(filename, body)
+
+    def urls(self):
+        return [url for url, _, _ in self.requests]
+
+
+class FakeDiskSystem(FakeSystem):
+    """FakeSystem whose dpkg-deb and file reads use real files; fields are looked up by bytes.
+
+    show[name] = (returncode, stdout) replaces dpkg-deb's answer for that package's bytes;
+    unknown bytes answer exit 2. installed_files records {path: bytes} and the listing of
+    each archive directory at the install call.
+    """
+
+    def __init__(self, m, show=None):
+        super().__init__(m)
+        self.by_bytes = {deb_bytes(p["name"]): p for p in m["packages"]}
+        self.show, self.shown, self.installed_files, self.install_dirs = show or {}, [], {}, {}
+
+    def run(self, argv):
+        argv = list(argv)
+        if argv[:3] == ["dpkg-deb", "--show", SHOW] and len(argv) == 4:
+            self.calls.append(argv)
+            self.shown.append(Path(argv[3]).name)
+            pin = self.by_bytes.get(Path(argv[3]).read_bytes())
+            if pin is None:
+                return subprocess.CompletedProcess(argv, 2, "", "not a debian archive")
+            rc, out = self.show.get(pin["name"], (0, f'{pin["name"]}\n{pin["version"]}\namd64\n'))
+            return subprocess.CompletedProcess(argv, rc, out, "")
+        if argv[:3] == ["sudo", "dpkg", "--install"]:
+            self.installed_files = {Path(a): Path(a).read_bytes() for a in argv[3:]}
+            self.install_dirs = {Path(a).parent: sorted(os.listdir(Path(a).parent)) for a in argv[3:]}
+        return super().run(argv)
+
+    def read_bytes(self, path):
+        return self.files[Path(path)] if Path(path) in self.files else Path(path).read_bytes()
+
+
+def mirror_with(http, m=None, system=None):
+    """Runs acquire_mirror in a work dir holding a snapshot leftover; returns (names, listing, bytes)."""
+    m = m or manifest()
+    system = mirror_with.last = system or FakeDiskSystem(m)
+    with tempfile.TemporaryDirectory() as tmp:
+        workdir = Path(tmp).resolve()
+        (workdir / "debs").mkdir()
+        (workdir / "debs" / "alpha1.deb").write_bytes(deb_bytes("alpha1")[:9])
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": TOKEN, "GH_TOKEN": TOKEN}):
+            paths = pins.acquire_mirror(m, workdir, fetch=http, run=system.run)
+        listing = {str(p.parent.relative_to(workdir)): sorted(os.listdir(p.parent)) for p in paths}
+        return [p.name for p in paths], listing, {p.name: p.read_bytes() for p in paths}
+
+
+def cli_steps(steps, m=None, apt=None, http=None, system=None, read_indexes=None):
+    """Runs CLI steps in one work dir with the fakes; returns [(rc, stdout lines, stderr lines)]."""
+    http = cli_steps.http = http or FakeHttp()
+    system = cli_steps.system = system or FakeDiskSystem(manifest())
+    results = []
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp).resolve()
+        (tmp / "manifest.json").write_text(json.dumps(m or manifest()), encoding="utf-8")
+        if apt is not None:
+            apt.workdir = tmp / "work"
+        for step in steps:
+            out, err = StringIO(), StringIO()
+            http.stdout = out
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = pins.main([step, "--manifest", str(tmp / "manifest.json"), "--workdir", str(tmp / "work")],
+                               run_apt=apt, read_indexes=read_indexes or (apt and apt.read_indexes), fetch=http,
+                               run=system.run, read_bytes=system.read_bytes)
+            results.append((rc, out.getvalue().splitlines(), err.getvalue().splitlines()))
+    return results
+
+
 m_bad_size, m_bad_sha = with_package("bytes", len(deb_bytes("alpha1")) + 1), with_package("sha256", "aa" * 32)
 m_dup = manifest()
 m_dup["packages"][1] = copy.deepcopy(m_dup["packages"][0])
@@ -268,6 +402,7 @@ SWEEP = {
         lambda s: s.installed.__setitem__("alpha1", ["deinstall ok config-files", "1.0-1", "amd64"])),
     "copyright-missing": lambda: admit_with(drop_notice),
     "copyright-sha256": lambda: admit_with(bad_notice),
+    "mirror-download": lambda: mirror_with(FakeHttp(answers={0: (404, None, b"")})),  # #1163 K2
 }
 BEFORE_INSTALL = {"host-arch", "deb-unexpected", "version", "architecture", "size", "sha256",
                   "incomplete-set"}
@@ -554,6 +689,350 @@ class CliTests(unittest.TestCase):
         rc, err = self.run_cli(m_extra)
         self.assertEqual(rc, 1)
         self.assertEqual(err.splitlines()[0].split()[:2], ["ubuntu_pins:", "source-metadata"])
+
+
+# #1163: refusals that must not start the fallback; one changed input each, as in SWEEP.
+MANIFEST_REFUSALS = {
+    "schema": with_package("bytes", "42"),
+    "snapshot-format": {**manifest(), "snapshot": "20261203T06000Z"},
+    "package-count": {**manifest(), "packages": manifest()["packages"][:7]},
+    "duplicate-package": m_dup,
+    "url-filename": with_package(
+        "url", "https://archive.ubuntu.com/ubuntu/pool/main/s/synthetic/alpha1_1.0-2_amd64.deb"),
+    "unknown-suite": with_package("ubuntu_suites", ["noble-backports"]),
+    "source-metadata": m_extra,
+}
+INDEX_REFUSALS = {
+    "index-missing": indexes(drop=[("alpha1", "noble")]),
+    "index-suite": indexes(drop=[("alpha1", "noble")],
+                           extra=[("noble-updates", stanza("alpha1", "1.0-1", *A1))]),
+    "index-size": indexes(m_bad_size),
+    "index-sha256": indexes(m_bad_sha),
+    "index-duplicate": indexes(extra=[("noble", stanza("alpha1", "1.0-1", *A1))]),
+}
+CREDENTIAL_HEADERS = ("authorization", "proxy-authorization", "cookie")
+ALPHA1_FILE = "alpha1_1.0-1_amd64.deb"
+
+
+def marker(reason):
+    return f"ubuntu_pins: fallback after {reason}"
+
+
+def fallback_lines(lines):
+    return [line for line in lines if line.startswith("ubuntu_pins: fallback")]
+
+
+class MirrorDownloadTests(unittest.TestCase):
+    """#1163 rows D, E, F: one anonymous GET per pin, at most one allowed redirect, no retry."""
+
+    def assert_refused(self, http, requests):
+        with self.assertRaises(pins.PinError) as caught:
+            mirror_with(http)
+        self.assertEqual(caught.exception.reason, "mirror-download")
+        urls = http.urls()
+        self.assertEqual(len(urls), requests)
+        self.assertEqual(len(set(urls)), requests)  # no request repeated
+        self.assertTrue(set(urls[0::2]) <= set(release_urls()), urls)
+        self.assertEqual(urls[1::2], first_hops(urls)[:len(urls[1::2])])
+        self.assertEqual(mirror_with.last.installs(), [])
+
+    def test_exact_anonymous_request_per_pin(self):
+        http = FakeHttp()
+        names, _, _ = mirror_with(http, {**manifest(), "snapshot": OTHER_SNAPSHOT})
+        urls = http.urls()
+        self.assertEqual(sorted(urls[0::2]), release_urls(OTHER_SNAPSHOT))  # D1
+        self.assertIn("https://github.com/Kernol12/subathon-bot-ai/releases/download/"
+                      "ubuntu-pins-20250101T000000Z/delta4_4.0-1ubuntu1_amd64.deb", urls)  # D2
+        self.assertEqual(urls[1::2], first_hops(urls))  # D3, E1: each Location whole, query kept
+        for url, headers, timeout in http.requests:  # D4, D5
+            self.assertEqual([h for h in headers if h.lower() in CREDENTIAL_HEADERS], [])
+            self.assertEqual([v for v in [url, *headers.values()] if TOKEN in v], [])
+            self.assertEqual(timeout, 120)
+        self.assertEqual(sorted(names), sorted(POOL))
+
+    def test_direct_answer_without_redirect_is_accepted(self):
+        http = FakeHttp(redirect=False)
+        names, _, _ = mirror_with(http)
+        self.assertEqual(sorted(http.urls()), release_urls())
+        self.assertEqual(sorted(names), sorted(POOL))
+
+    def test_refused_redirects_stop_before_the_target(self):
+        host = "release-assets.githubusercontent.com"
+        credentials = "user:" + "synthetic"  # a placeholder password, not a secret
+        for location in [f"https://example.org/synthetic/{ALPHA1_FILE}",
+                         f"https://objects.githubusercontent.com/synthetic/{ALPHA1_FILE}",
+                         f"https://{host}.example/synthetic/{ALPHA1_FILE}",
+                         f"https://x{host}/synthetic/{ALPHA1_FILE}",
+                         f"https://evil.{host}/synthetic/{ALPHA1_FILE}",
+                         f"http://{host}/synthetic/{ALPHA1_FILE}",
+                         f"https://user@{host}/synthetic/{ALPHA1_FILE}",
+                         f"https://{credentials}@{host}/synthetic/{ALPHA1_FILE}",
+                         f"/synthetic/{ALPHA1_FILE}", None]:
+            with self.subTest(location=location):
+                self.assert_refused(FakeHttp(answers={0: (302, location, b"")}), 1)
+        with self.subTest("second redirect"):
+            self.assertNotIn(SECOND_HOP, LOCATION.values())
+            http = FakeHttp(answers={1: (302, SECOND_HOP, b"")})
+            self.assert_refused(http, 2)
+            self.assertNotIn(SECOND_HOP, http.urls())
+
+    def test_failed_answers_refuse_without_repeat_or_later_pin(self):
+        for label, answers, requests in [
+                ("404", {0: (404, None, b"")}, 1), ("503", {0: (503, None, b"")}, 1),
+                ("target 500", {1: (500, None, b"")}, 2),
+                ("network error", {0: urllib.error.URLError("synthetic")}, 1),
+                ("target network error", {1: urllib.error.URLError("synthetic")}, 2),
+                ("timeout", {0: TimeoutError("synthetic")}, 1),
+                ("target timeout", {1: TimeoutError("synthetic")}, 2),
+                ("third pin 404", {4: (404, None, b"")}, 5)]:
+            with self.subTest(label):
+                self.assert_refused(FakeHttp(answers=answers), requests)
+
+
+class MirrorCheckTests(unittest.TestCase):
+    """#1163 rows G, H, I1: size and sha256 before dpkg-deb, then the control fields; no install."""
+
+    def assert_refused(self, reason, http=None, m=None, show=None):
+        system = FakeDiskSystem(manifest(), show)
+        with self.assertRaises(pins.PinError) as caught:
+            mirror_with(http or FakeHttp(), m, system)
+        self.assertEqual(caught.exception.reason, reason)
+        self.assertEqual(system.installs(), [])
+        return system
+
+    def test_files_saved_under_pool_names_in_fresh_directory(self):
+        names, listing, data = mirror_with(FakeHttp())
+        self.assertEqual(sorted(names), sorted(POOL))
+        self.assertEqual(list(listing.values()), [sorted(POOL)])  # one directory holding only them
+        self.assertEqual(data, {filename: deb_bytes(name) for filename, name in POOL.items()})
+        self.assertEqual(sorted(mirror_with.last.shown), sorted(POOL))
+        self.assertEqual(mirror_with.last.installs(), [])
+
+    def test_second_acquisition_writes_a_new_directory(self):  # T1163-7, row I3
+        system = FakeDiskSystem(manifest())
+        with tempfile.TemporaryDirectory() as tmp:
+            workdir = Path(tmp).resolve()
+            first = pins.acquire_mirror(manifest(), workdir, fetch=FakeHttp(), run=system.run)
+            self.assertEqual(sorted(p.name for p in first), sorted(POOL))
+            (first[0].parent / "stale.deb").write_bytes(deb_bytes("alpha1"))  # a populated destination
+            before = {d for d in workdir.rglob("*") if d.is_dir()}
+            second = pins.acquire_mirror(manifest(), workdir, fetch=FakeHttp(), run=system.run)
+            directories = {p.parent for p in second}
+            self.assertEqual(len(directories), 1)
+            directory = directories.pop()
+            self.assertNotIn(directory, before)
+            self.assertEqual(sorted(os.listdir(directory)), sorted(POOL))
+            self.assertEqual({p.name: p.read_bytes() for p in second},
+                             {filename: deb_bytes(name) for filename, name in POOL.items()})
+
+    def test_wrong_size_refused_before_dpkg_deb(self):
+        system = self.assert_refused("size", m=m_bad_size)
+        self.assertNotIn(ALPHA1_FILE, system.shown)
+
+    def test_wrong_sha256_refused_before_dpkg_deb(self):
+        other = b"synthetic deb alphaZ"  # same length as alpha1's bytes; dpkg-deb would refuse it
+        self.assertEqual(len(other), len(deb_bytes("alpha1")))
+        system = self.assert_refused("sha256", http=FakeHttp(bodies={ALPHA1_FILE: other}))
+        self.assertNotIn(ALPHA1_FILE, system.shown)
+
+    def test_control_field_refusals(self):
+        for reason, label, show in [
+                ("deb-unexpected", "dpkg-deb fails", {"alpha1": (2, "alpha1\n1.0-1\namd64\n")}),  # T1163-3
+                ("deb-unexpected", "empty output", {"alpha1": (0, "")}),
+                ("deb-unexpected", "two lines", {"alpha1": (0, "alpha1\n1.0-1\n")}),
+                ("deb-unexpected", "four lines", {"alpha1": (0, "alpha1\n1.0-1\namd64\nx\n")}),
+                ("deb-unexpected", "another pin's Package", {"alpha1": (0, "alpha-dev\n1.0-1\namd64\n")}),
+                ("version", "other Version", {"alpha1": (0, "alpha1\n1.0-2\namd64\n")}),
+                ("version", "epoch dropped", {"delta4": (0, "delta4\n4.0-1ubuntu1\namd64\n")}),
+                ("architecture", "i386", {"alpha1": (0, "alpha1\n1.0-1\ni386\n")}),
+                ("architecture", "all", {"alpha1": (0, "alpha1\n1.0-1\nall\n")})]:
+            with self.subTest(reason=reason, row=label):
+                self.assert_refused(reason, show=show)
+
+
+class FallbackCliTests(unittest.TestCase):
+    """#1163 rows A, B, C, I2, J: when `acquire` falls back, what it prints, and the handoff."""
+
+    def test_snapshot_success_makes_no_mirror_request(self):
+        [(rc, out, err)] = cli_steps(["acquire"], apt=FakeApt())
+        self.assertEqual(rc, 0)
+        self.assertEqual(cli_steps.http.requests, [])
+        self.assertEqual(fallback_lines(out + err), [])
+
+    def test_apt_refusals_start_one_fallback(self):
+        for reason, apt, apt_calls, reads_at in [
+                ("apt-update", FakeApt(update_rc=100), ["update"], []),
+                ("apt-download", FakeApt(download_rc=100), ["update", "download"], [1])]:
+            with self.subTest(reason):
+                with mock.patch.object(pins, "check_index", wraps=pins.check_index) as checks:
+                    [(rc, out, err)] = cli_steps(["acquire"], apt=apt)
+                self.assertEqual(rc, 0)
+                # T1163-5: the mirror path reads and checks no index; the snapshot read one, before download
+                self.assertEqual(apt.index_reads_at, reads_at)
+                self.assertEqual(checks.call_count, len(reads_at))
+                self.assertEqual([("download" if "download" in argv else argv[-1]) for argv, _ in apt.calls],
+                                 apt_calls)  # no apt retry
+                urls = cli_steps.http.urls()
+                self.assertEqual(sorted(urls[0::2]), release_urls())  # each pin once
+                self.assertEqual(urls[1::2], first_hops(urls))
+                self.assertEqual(fallback_lines(out), [marker(reason)])  # B1, B2
+                self.assertIsNotNone(cli_steps.http.stdout_at_first)
+                self.assertIn(marker(reason), cli_steps.http.stdout_at_first.splitlines())
+                self.assertEqual(fallback_lines(err), [])
+
+    def test_other_refusals_make_no_mirror_request(self):
+        rows = ([(reason, m, FakeApt(), 0) for reason, m in MANIFEST_REFUSALS.items()]
+                + [(reason, manifest(), FakeApt(index_text=idx), 1) for reason, idx in INDEX_REFUSALS.items()])
+        for reason, m, apt, apt_calls in rows:
+            with self.subTest(reason):
+                [(rc, out, err)] = cli_steps(["acquire"], m=m, apt=apt)
+                self.assertEqual(rc, 1)
+                self.assertEqual(err[0].split()[:2], ["ubuntu_pins:", reason])
+                self.assertEqual(len(apt.calls), apt_calls)
+                self.assertEqual(cli_steps.http.requests, [])
+                self.assertEqual(fallback_lines(out + err), [])
+
+    def test_signature_failure_output_stays_visible(self):
+        apt_lines = ["W: GPG error: https://snapshot.ubuntu.com/ubuntu/20261203T060000Z noble InRelease: "
+                     "The following signatures were invalid: EXPKEYSIG 871920D1991BC93C",
+                     "E: The repository 'https://snapshot.ubuntu.com/ubuntu/20261203T060000Z noble InRelease' "
+                     "is not signed."]
+        calls = []
+
+        def apt_get(argv, **kwargs):  # the real apt-get writes to the inherited stderr
+            calls.append((list(argv), kwargs))
+            print("\n".join(apt_lines), file=sys.stderr)
+            return subprocess.CompletedProcess(argv, 100)
+        with mock.patch.object(pins.subprocess, "run", apt_get), \
+                mock.patch.object(pins.subprocess, "Popen", side_effect=AssertionError("unexpected process")):
+            [(rc, out, err)] = cli_steps(["acquire"])
+        self.assertEqual([argv[-1] for argv, _ in calls], ["update"])
+        self.assertEqual([k for k in ("capture_output", "stdout", "stderr") if calls[0][1].get(k)], [])
+        self.assertEqual(rc, 0)
+        self.assertEqual([line for line in err if line in apt_lines], apt_lines)
+        self.assertEqual(fallback_lines(out), [marker("apt-update")])
+
+    def test_download_failure_output_stays_on_its_streams(self):  # T1163-6, row C2
+        out_line = "Get:1 https://snapshot.ubuntu.com/ubuntu/20261203T060000Z noble/main amd64 alpha1 amd64 1.0-1"
+        err_line = ("E: Failed to fetch https://snapshot.ubuntu.com/ubuntu/20261203T060000Z/pool/main/s/"
+                    "synthetic/alpha1_1.0-1_amd64.deb  503  Service Unavailable")
+        calls = []
+
+        def apt_get(argv, **kwargs):  # the real apt-get writes to the inherited stdout and stderr
+            calls.append((list(argv), kwargs))
+            if "download" not in argv:
+                return subprocess.CompletedProcess(argv, 0)
+            print(out_line)
+            print(err_line, file=sys.stderr)
+            return subprocess.CompletedProcess(argv, 100)
+        with mock.patch.object(pins.subprocess, "run", apt_get), \
+                mock.patch.object(pins.subprocess, "Popen", side_effect=AssertionError("unexpected process")):
+            [(rc, out, err)] = cli_steps(["acquire"], read_indexes=FakeApt().read_indexes)
+        self.assertEqual([("download" if "download" in argv else argv[-1]) for argv, _ in calls],
+                         ["update", "download"])
+        self.assertEqual([k for k in ("capture_output", "stdout", "stderr") if calls[1][1].get(k)], [])
+        self.assertEqual(rc, 0)
+        self.assertEqual(([line for line in out if line == out_line], [line for line in err if line == out_line]),
+                         ([out_line], []))
+        self.assertEqual(([line for line in err if line == err_line], [line for line in out if line == err_line]),
+                         ([err_line], []))
+        self.assertEqual(fallback_lines(out), [marker("apt-download")])
+
+    def test_mirror_refusal_exit_and_first_stderr_line(self):
+        [(rc, out, err)] = cli_steps(["acquire"], apt=FakeApt(update_rc=100),
+                                     http=FakeHttp(answers={0: (404, None, b"")}))
+        self.assertEqual(rc, 1)
+        self.assertEqual(err[0].split()[:2], ["ubuntu_pins:", "mirror-download"])
+        self.assertEqual(len(cli_steps.http.requests), 1)
+        self.assertEqual(cli_steps.system.installs(), [])
+
+    def test_admit_receives_only_the_fresh_mirror_files(self):
+        apt = FakeApt(download_rc=100, partial=True)
+        admitted, real_admit = [], pins.admit
+
+        def admit_spy(m, debs, *args, **kwargs):  # T1163-4: wraps the real admit
+            debs = list(debs)
+            admitted.append([(str(Path(d)), Path(d).read_bytes()) for d in debs])
+            return real_admit(m, debs, *args, **kwargs)
+        with mock.patch.object(pins, "admit", admit_spy):
+            (rc_acquire, _, _), (rc_admit, _, _) = cli_steps(["acquire", "admit"], apt=apt)
+        system = cli_steps.system
+        self.assertEqual((rc_acquire, rc_admit), (0, 0))
+        self.assertEqual(len(system.installs()), 1)
+        self.assertEqual(len(admitted), 1)  # admit runs once over both steps
+        paths = [path for path, _ in admitted[0]]
+        self.assertEqual(len(set(paths)), 8)
+        self.assertEqual(sorted((Path(path).name, data) for path, data in admitted[0]),
+                         sorted((filename, deb_bytes(name)) for filename, name in POOL.items()))
+        self.assertEqual(sorted(system.installs()[0][3:]), sorted(paths))  # raw argv, multiplicity kept
+        self.assertEqual({path.name: data for path, data in system.installed_files.items()},
+                         {filename: deb_bytes(name) for filename, name in POOL.items()})
+        self.assertEqual(list(system.install_dirs.values()), [sorted(POOL)])  # no snapshot leftover
+
+
+class FakeTls:
+    """Below urllib (T1163-8): stands in for HTTPSConnection.request/getresponse; no socket.
+
+    The real constructor still runs, so `_context` is the TLS context the connection uses.
+    """
+    log, routes = [], {}
+
+    def request(conn, method, url, body=None, headers={}, **kwargs):
+        conn.sent = (method, f"https://{conn.host}{'' if conn.port == 443 else f':{conn.port}'}{url}")
+        FakeTls.log.append({
+            "method": method, "url": conn.sent[1], "timeout": conn.timeout, "headers": dict(headers),
+            "verified": (conn._context.verify_mode, conn._context.check_hostname) == (ssl.CERT_REQUIRED, True)})
+
+    def getresponse(conn):
+        status, location, body = FakeTls.routes.get(conn.sent[1], (404, None, b""))
+        head = f"HTTP/1.1 {status} Synthetic\r\nContent-Length: {len(body)}\r\n"
+        head += f"Location: {location}\r\n" if location else ""
+        response = http.client.HTTPResponse(FakeSocket(head.encode() + b"\r\n" + body), method=conn.sent[0])
+        response.begin()
+        return response
+
+
+class FakeSocket:
+    def __init__(self, raw):
+        self.raw = raw
+
+    def makefile(self, mode):
+        return BytesIO(self.raw)
+
+
+class DefaultTransportTests(unittest.TestCase):
+    """T1163-8, rows L1 and L2: the default fetch (no `fetch` seam), observed below urllib."""
+
+    def fetch_all(self, routes):
+        FakeTls.log, FakeTls.routes = [], routes
+        no_proxy = {name: "" for name in ("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY",
+                                          "all_proxy", "ALL_PROXY")}
+        with mock.patch.object(http.client.HTTPSConnection, "request", FakeTls.request), \
+                mock.patch.object(http.client.HTTPSConnection, "getresponse", FakeTls.getresponse), \
+                mock.patch.object(http.client.HTTPConnection, "connect", side_effect=AssertionError("socket")), \
+                mock.patch.dict(os.environ, no_proxy):
+            return mirror_with(None)
+
+    def test_default_fetch_is_a_verified_get_without_following_redirects(self):
+        routes = {url: (302, LOCATION[url.rsplit("/", 1)[-1]], b"") for url in release_urls()}
+        routes.update({location: (200, None, deb_bytes(POOL[filename])) for filename, location in LOCATION.items()})
+        names, _, _ = self.fetch_all(routes)
+        urls = [entry["url"] for entry in FakeTls.log]
+        self.assertEqual(sorted(urls[0::2]), release_urls())
+        self.assertEqual(urls[1::2], first_hops(urls))  # each Location requested whole, query kept
+        for entry in FakeTls.log:
+            self.assertEqual((entry["method"], entry["timeout"], entry["verified"]), ("GET", 120, True))
+            self.assertEqual([h for h in entry["headers"] if h.lower() in CREDENTIAL_HEADERS], [])
+            self.assertEqual([v for v in entry["headers"].values() if TOKEN in v], [])
+        self.assertEqual(sorted(names), sorted(POOL))
+
+    def test_refused_redirect_target_receives_no_request(self):
+        refused = "https://release-assets.githubusercontent.com.example/asset?sp=r&sv=synthetic"
+        with self.assertRaises(pins.PinError) as caught:
+            self.fetch_all({url: (302, refused, b"") for url in release_urls()})
+        self.assertEqual(caught.exception.reason, "mirror-download")
+        self.assertEqual(len(FakeTls.log), 1)
+        self.assertIn(FakeTls.log[0]["url"], release_urls())
 
 
 if __name__ == "__main__":

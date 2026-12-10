@@ -77,7 +77,14 @@ checks are not completion: name the remaining work or the concrete blocker.
   [the advisor part](#advisor).
 - When a task touches restricted material, follow "Restricted material" in
   [the advisor part](#advisor).
-- After a restart, verify the checkout, branch and PR head before running anything.
+- After a restart or a fresh start, verify the checkout, branch and PR head before
+  running anything. After a fresh start under "Fresh starts" in
+  [the advisor part](#advisor), do first what its paragraph "The fresh start" says.
+- Keep the coordinator's own session small (owner decision, 10 December 2026): every
+  step reads the whole session again. Put commands that do not depend on each other
+  into one step. Give anything expected to be longer than about 200 lines (a file, a
+  log, CI output) to a helper that reports a short result, or filter it down first.
+  Status notes to the owner stay as they are.
 
 ### Starting prompt
 
@@ -123,10 +130,17 @@ coordinator works under [AGENTS.md](../AGENTS.md) and
 
 ### Advisor loop
 
-Run whenever the coordinator ends a turn or asks a question, and every 30 minutes
-otherwise. The owner shortened this from once an hour on 26 November 2026;
-[ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2 gives the
-reason.
+Run whenever the coordinator ends a turn or asks a question. A watchdog covers the
+case that neither happens (owner decision, 10 December 2026): one scheduled task of
+the kind that runs once, set 60 minutes ahead. Every advisor run, whatever started
+it, sets that task's time to 60 minutes after the run. When the task fires, do the
+loop below and set it again. It replaces the timed run every 30 minutes that
+[ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2 introduced.
+"Fresh starts" below says who creates the task.
+
+Before the advisor sends the coordinator anything in a run, it reads the size of
+the coordinator's session and applies "Fresh starts" below. It still does every
+step below in every run.
 
 1. Read the coordinator's new messages.
 2. Find every question in dialogs and numbered messages.
@@ -148,6 +162,150 @@ Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
 evidence shows that the step ran. Never pass on the coordinator's recommendation
 unchecked.
+
+### Fresh starts
+
+Owner decisions, 10 December 2026. A long session costs more at every step, because
+each step reads the whole session again. The advisor therefore keeps the
+coordinator's session small, and its own.
+
+**Size.** The size of a session at a step is that step's input: in the step's usage
+record in the session log, the sum of the input tokens, the tokens read from the
+cache and the tokens written to the cache. The size of the session is the size at
+its newest step. The advisor's handoff file (`build/advisor/handoff.md`) names the
+folder that holds the coordinator's session logs and how to recognise the current
+one, so that a fresh advisor reads the size without searching. Update that entry
+after every fresh start of the coordinator.
+
+**Limits.**
+
+- **Soft limit: 150,000 tokens or more.** The session reached it at the time of the
+  first step in its log with that size. Read that time from the log, not from the
+  advisor's clock, and record it in the advisor's handoff file in the same run, so
+  that it survives the advisor's own fresh starts. From this limit on the sequence
+  below runs.
+- **Hard limit: 220,000 tokens or more, or two hours after the recorded time,
+  whichever comes first.** The fresh start should have happened before. When a
+  session reaches this limit without one, the advisor tells the owner in the next
+  digest which delay caused it.
+
+**The fresh-start note.** The committed
+[checkpoint](../progress/coordinator-checkpoint.md) changes only through a PR, so it
+cannot carry the state of one moment. The coordinator writes that state into one
+file, `build/coordinator/fresh-start-note.md`, which is ignored and never
+committed. The note alone holds the complete inventory; nothing of it is left to
+another file:
+
+- the time it was first written for this fresh start;
+- every In progress and Parked task with its stage and next step, every open PR,
+  and every owner answer that is still awaited;
+- every running helper with its task id, title, task and stage, and what to do when
+  its report arrives. A report reaches the thread after a fresh start, but the
+  fresh session can place it only through this entry;
+- every helper report that has arrived and is not yet handled, with the same
+  entries and the cleanup that is due for its session;
+- every PR the thread watches and every other background wait.
+
+The note does not replace step 5 of the "Coordinator loop": a change of scope,
+assignments or blockers still goes into the checkpoint through its PR.
+
+**Sequence.**
+
+1. In the first run in which the advisor measures the soft limit, it asks the
+   coordinator for the note, before any other message of that run. This holds for
+   every kind of run: one that a turn end started, one that a question started
+   and a watchdog run. Most often the turn that crossed the limit has already
+   ended and cannot carry the note. The owner decided that one note turn between
+   the measurement and the fresh start is right, and that the coordinator does
+   not keep a note ready at every turn end.
+2. The turn that this message starts is a note turn. When the message reaches a
+   turn that is running, as after a watchdog run, that turn finishes the step it
+   is in and becomes the note turn. A note turn writes the note and ends, saying
+   that the note is ready. It starts no stage and no helper and handles no report.
+3. From the request for the note until the fresh session has taken over, every
+   turn of the old session is a note turn, whatever started it: a helper's report,
+   a watched PR or any other wake. Such a turn only adds what arrived to the note
+   as not yet handled and ends. In that time the advisor sends the old session
+   only the messages of this sequence.
+4. In the run that the note turn's end starts, the advisor checks the note. It
+   compares it with the board and GitHub, with the coordinator's thread as T3
+   shows it (its running delegated tasks, their reports and its watched PRs) and
+   with the open owner items in the advisor's handoff file.
+5. When the note passes, the advisor sends the fresh start in that same run.
+
+Only two things delay this, under either limit:
+
+- A merge or a deletion that is under way. The note turn finishes it and reads it
+  back before it writes the note.
+- A note that fails the check. The advisor names the gap, and the next turn is
+  again a note turn that only corrects the note. A corrected note keeps the first
+  time and every helper entry of the note before it. It moves a helper whose
+  report has arrived to "not yet handled" and removes none.
+
+Running helpers do not delay it. Only helpers started with the T3 delegate tool may
+be running. A helper started with the session's built-in agent tool lives inside
+the session and would be lost. The coordinator therefore uses the built-in agent
+tool only for a helper that it waits for and that ends within the same step; every
+helper that runs on in the background is started with the delegate tool. So no
+built-in helper is alive when a note turn begins.
+
+**The fresh start.** The advisor sends the coordinator's thread one message with
+the fresh-context option. The message names the note and this paragraph first, says
+that they come before any other work, and then holds the "Continuation prompt"
+above. The thread stays the same, so every rule that names the
+coordinator's thread still applies. The fresh coordinator reads the note, the
+checkpoint and the board first and verifies state as "Run mechanics" says. Before
+it starts anything it reconciles two things. It handles every report that the note
+lists as not yet handled, and it reads the thread's messages that arrived after the
+note's time and places every helper report among them through the note. It
+compares the PRs that the thread watches with the note and keeps the existing
+watches; it creates no second watch for a PR.
+
+For a helper whose report waited in this way, the first turn of the fresh session
+counts as the turn in which its session finished: the coordinator does the cleanup
+that "Temporary files" in [the workflow](AGENT_WORKFLOW.md) requires for it in that
+turn, before any other task work and before it frees a slot. This is the one
+exception to cleaning up in the turn a session finishes, and it does not delay the
+fresh start.
+
+**Taking over, and cases this section does not decide.** The owner decided that
+the rare failures of this sequence are handled by the advisor's judgement and
+reported, not by further procedure. The advisor makes sure that the fresh session
+has taken over before it treats the fresh start as done. A decision or a
+discrepancy that it could not send during the sequence stays owed until the fresh
+session has it; this is the one exception to sending a discrepancy in the same
+turn (step 5 of the "Advisor loop"). Where this section does not decide a case, such as a message that
+was lost, a session that was replaced in between or a note that no longer fits,
+the advisor acts so that no state is lost and no work starts twice. When in doubt
+it holds the fresh start and measures again. It reports every such case to the
+owner in the next digest.
+
+**Authority.** The owner allows this one kind of restart in advance. Every other
+restart, replacement or takeover of the coordinator still needs the owner's own
+words in the coordinator's thread.
+
+**The advisor's own fresh starts.** The advisor starts fresh twice a day, at 13:30
+and at 21:45, from its handoff file. The second follows the evening digest.
+
+**Scheduled tasks.** After this rule is merged the advisor makes these changes
+itself, once: it creates the watchdog task of "Advisor loop", deletes the task that
+ran every 30 minutes, and creates the task for the 21:45 fresh start. From then on
+it may change the run time of the watchdog task, and nothing else. Every other
+creation, change or deletion of a scheduled task needs the owner's word; pausing
+and resuming on the owner's word stay as they are.
+
+**Reporting.** Every digest gives:
+
+- each fresh start of the coordinator that no digest has reported yet, with its
+  time and the hours since the fresh start before it, or the statement that there
+  is none. For the first fresh start of a thread, give the hours since its session
+  began;
+- the three largest reads of the coordinator since the previous digest, each with
+  what was read and its size.
+
+The advisor keeps what it needs for these two lines in its handoff file. For each
+of the first three fresh starts, the digest also says what was lost or had to be
+asked again.
 
 ### Not the advisor's
 
