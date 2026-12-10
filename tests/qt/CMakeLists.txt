@@ -50,15 +50,12 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LIBRARIES subathon_desktop_client
         LABELS "desktop-milestone;acceptance;qt;desktop")
 
-    option(SUBATHON_BUILD_DESKTOP_CONTRIBUTION_BASELINE "Build the fixture-backed desktop contribution tests baseline" OFF)
-    if(SUBATHON_BUILD_DESKTOP_CONTRIBUTION_BASELINE)
-        subathon_add_qt_suite(desktop_contribution_tests
-            NAME desktop-contribution.models SOURCES desktop_contribution_tests.cpp
-            LIBRARIES subathon_desktop_client
-            LABELS "desktop-contribution;intentional-red;acceptance;qt;desktop")
-        target_compile_definitions(desktop_contribution_tests PRIVATE
-            SUBATHON_DESKTOP_CONTRIBUTION_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/contribution")
-    endif()
+    subathon_add_qt_suite(desktop_contribution_tests
+        NAME desktop-contribution.models SOURCES desktop_contribution_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-contribution;acceptance;qt;desktop")
+    target_compile_definitions(desktop_contribution_tests PRIVATE
+        SUBATHON_DESKTOP_CONTRIBUTION_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/contribution")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
