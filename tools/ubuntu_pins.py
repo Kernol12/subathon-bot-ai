@@ -46,6 +46,7 @@ _SELECTION = re.compile(r"debs|mirror-[a-z0-9_]+")  # `debs` or a tempfile.mkdte
 MIRROR_BASE = "https://github.com/Kernol12/subathon-bot-ai/releases/download"
 MIRROR_ASSET_HOST = "release-assets.githubusercontent.com"  # the one allowed redirect target
 MIRROR_TIMEOUT = 120
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})  # any other non-200 is final
 FALLBACK_REASONS = ("apt-update", "apt-download")  # any nonzero apt-get exit
 SHOW_FORMAT = "--showformat=${Package}\n${Version}\n${Architecture}"
 QUERY_FORMAT = "--showformat=${Status}\n${Version}\n${Architecture}"
@@ -83,7 +84,8 @@ Runner = Callable[[Sequence[str]], subprocess.CompletedProcess]
 # read_bytes(path) returns a file's bytes (a .deb or an installed copyright file).
 ByteReader = Callable[[Path], bytes]
 # fetch(url, headers, timeout) sends one GET without following redirects and returns
-# (status, Location header or None, body); it raises OSError on a network error or timeout.
+# (status, Location header or None, body); it raises OSError on a network error or timeout
+# (the default transport may also raise http.client.HTTPException or ValueError).
 HttpFetch = Callable[[str, Mapping[str, str], float], tuple[int, str | None, bytes]]
 
 
@@ -289,9 +291,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _fetch(url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, str | None, bytes]:
-    """Default HTTP seam: one certificate-verified GET that never follows a redirect."""
+    """Default HTTP seam: one certificate-verified direct GET that never follows a redirect.
+
+    ProxyHandler({}) ignores proxy environment settings, so no proxy sees or authenticates it.
+    """
     opener = urllib.request.build_opener(
-        _NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+        urllib.request.ProxyHandler({}), _NoRedirect,
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -299,8 +305,6 @@ def _fetch(url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, s
     except urllib.error.HTTPError as error:  # every non-2xx answer, 3xx included
         error.close()
         return error.code, error.headers.get("Location"), b""
-    except (http.client.HTTPException, ValueError) as error:  # protocol or URL errors
-        raise OSError(f"{type(error).__name__}: {error}") from error
 
 
 def _allowed_redirect(location: str | None) -> bool:
@@ -313,10 +317,11 @@ def _allowed_redirect(location: str | None) -> bool:
 
 
 def _mirror_get(fetch: HttpFetch, url: str, label: str) -> tuple[int, str | None, bytes]:
+    """One GET; a transport failure refuses naming only its class (its text may hold the URL)."""
     try:
         return fetch(url, {}, MIRROR_TIMEOUT)  # no token, cookie or other credential
-    except OSError as error:
-        raise PinError("mirror-download", f"{label}: {error}") from None
+    except (OSError, http.client.HTTPException, ValueError) as error:
+        raise PinError("mirror-download", f"{label}: {type(error).__name__}") from None
 
 
 # §7.1 fallback: fetches the eight pins from the release mirror into a fresh directory
@@ -333,7 +338,7 @@ def acquire_mirror(manifest: Mapping, workdir: Path, fetch: HttpFetch | None = N
         filename = pin["url"].rsplit("/", 1)[-1]
         url = f'{MIRROR_BASE}/ubuntu-pins-{manifest["snapshot"]}/{filename}'
         status, location, body = _mirror_get(fetch, url, filename)
-        if 300 <= status < 400:  # the one allowed hop; its target is never echoed (signed query)
+        if status in REDIRECT_STATUSES:  # the one allowed hop; its target is never echoed
             _require(_allowed_redirect(location), "mirror-download",
                      f"{filename}: HTTP {status} redirect refused")
             status, location, body = _mirror_get(fetch, location, filename)
