@@ -1272,7 +1272,8 @@ class SqliteWriter::Impl {
             return StorageError::not_open;
         if (active_ || !queue_.empty() || control_fault_ ||
             (fault != testing::WorkControlFault::lose_next_commit_ack &&
-             fault != testing::WorkControlFault::lose_next_rollback_ack))
+             fault != testing::WorkControlFault::lose_next_rollback_ack &&
+             fault != testing::WorkControlFault::lose_next_batch_rollback_ack))
             return StorageError::invalid_options;
         control_fault_ = fault;
         return StorageError::none;
@@ -1394,7 +1395,15 @@ class SqliteWriter::Impl {
         if (error == StorageError::none)
             error = control(connection_, "COMMIT");
         if (error != StorageError::none) {
-            if (control(connection_, "ROLLBACK") != StorageError::none) {
+            auto rolled_back = control(connection_, "ROLLBACK");
+            // Test seam (sqlite_writer_work_faults.hpp): only an armed fault turns the
+            // real successful ROLLBACK into one that is not established.
+            if (rolled_back == StorageError::none && control_fault_ &&
+                *control_fault_ == testing::WorkControlFault::lose_next_batch_rollback_ack) {
+                control_fault_.reset();
+                rolled_back = StorageError::sql_failure;
+            }
+            if (rolled_back != StorageError::none) {
                 // Unknown transaction state cannot admit further writes. Already
                 // admitted batches still receive an error through normal dispatch.
                 stopping_ = true;
