@@ -49,7 +49,12 @@ reading 2).** For a Qt-step refusal, "reserving nothing" and "nothing reserved" 
 below mean: before `try_begin_auth` returns, the permit is free, the job is wiped and
 freed, the request and first-stage records are released, and there is no association or
 lease. Rows assert this with `inspect()` right after the return, as the S1 interim row
-does (advisor 1129.1 Q2, 1129.2 Q-C).
+does (advisor 1129.1 Q2, 1129.2 Q-C). Reading 2 covers Qt-step refusals only: off the Qt
+owner `try_begin_auth` returns `wrong_thread` (item 1 below), reads and changes no host
+state and does not touch the handle (`api_host_internal.hpp:59`), so the job stays in the
+handle, which wipes it and releases the reservation when the handoff drops (§R4 step 5,
+C:486), and a later call on the Qt owner with the same handoff proceeds normally (advisor
+1129.4).
 
 **Refusal precedence (route 1-A; advisor 1129.3 reading 1).** When more than one refusal
 applies, the first in this list wins. It is the shipped order of `try_begin_auth`
