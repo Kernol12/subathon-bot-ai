@@ -591,10 +591,10 @@ snapshot path is unchanged.
   refuses with `apt-update` or `apt-download` (a nonzero apt-get exit) does one fallback
   acquisition run in the same step; the failure is not classified further. Any other refusal,
   including an index refusal (the signed snapshot contradicts a pin), fails closed with no
-  fallback. The private APT calls inherit stdout and stderr, so APT’s original failure text
+  fallback. The private APT calls inherit stdout and stderr, so APT's original failure text
   remains visible even when the fallback succeeds. Before fetching any mirror asset, emit
   `ubuntu_pins: fallback after <reason>` on stdout with the original refusal reason. The §7
-  refusal line is the helper’s own stderr diagnostic.
+  refusal line is the helper's own stderr diagnostic.
 - **Source.** One pre-release (not "latest") of this repository on a tag at a `main` commit,
   titled as a CI input mirror for the snapshot pins. Its assets are the eight pinned `.deb`
   files unchanged, each named by its pool file name (the last segment of its `url`), and, for
@@ -603,8 +603,9 @@ snapshot path is unchanged.
   is `ubuntu-pins-<ID>` with the manifest's `snapshot` ID, so no key is added and a pin change
   (new ID, Refresh) needs a new release. No asset is ever replaced. After contract approval
   and licence confirmation, the coordinator publishes the release, downloads every asset
-  through the URL below, compares its size and sha256 with the manifest, and records the
-  release URL and read-back results in the PR.
+  through the URL below, compares each `.deb`'s size and sha256 with the manifest and each
+  source file's with its signed `Sources` stanza and `.dsc` (ci.12), and records the release
+  URL and read-back results in the PR.
 - **Download, no retry.** Per pin, one HTTPS GET of
   `https://github.com/Kernol12/subathon-bot-ai/releases/download/ubuntu-pins-<ID>/<pool file name>`
   with no token or credential (public repository) and a 120-second timeout; no request is
@@ -613,7 +614,7 @@ snapshot path is unchanged.
   as `mirror-download` before requesting its target. A non-200 final answer, network error or
   timeout refuses with the new reason `mirror-download`; no further pin is fetched.
 - **Checks before `admit`.** Each file is saved under its pool file name in a fresh directory.
-  For each file, verify its manifest size (`size`) and sha256 (`sha256`) before invoking
+  For each file, verify its manifest size (`bytes`) and sha256 (`sha256`) before invoking
   `dpkg-deb --show`. Refuse a failed parse or a Package mismatch as `deb-unexpected`, a
   Version mismatch as `version`, and an Architecture mismatch as `architecture`. Then run
   `admit` unchanged on only the eight verified mirror files, none from the snapshot attempt.
