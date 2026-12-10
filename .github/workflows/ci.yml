@@ -882,6 +882,8 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-client$' --no-tests=error
       - name: Run reviewed desktop timer acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-timer$' --no-tests=error
+      - name: Run reviewed desktop milestone acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-milestone$' --no-tests=error
       - name: Run reviewed initial-capture codec acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^reference-capture-values$' --no-tests=error
       - name: Run reviewed initial-capture SQL acceptance
