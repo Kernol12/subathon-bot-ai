@@ -89,15 +89,20 @@ class Storage047HostLatchTests final : public QObject {
     // Row 12: the lease is free and the Host starts (C6: only a latch refuses). Data: a fresh
     // store (S1), and a store whose plain writer opened and shut down first (S3a, sw l.127-128,
     // C5). The control of rows 6, 17 and 34: the same Rig construction, the hook runs, the
-    // transport starts.
+    // transport starts. Data `writer_after_host_stop`: the Host's own stop shuts down its writer
+    // (api-host-lifecycle-v1 l.254-256), so a plain writer then acquires the released lease
+    // (sw l.127; C5) and opens `none`.
     void lease_free_host_starts_data() {
         QTest::addColumn<bool>("writer_first");
-        QTest::newRow("fresh") << false;
-        QTest::newRow("after_writer_shutdown") << true;
+        QTest::addColumn<bool>("writer_after_stop");
+        QTest::newRow("fresh") << false << false;
+        QTest::newRow("after_writer_shutdown") << true << false;
+        QTest::newRow("writer_after_host_stop") << false << true;
     }
     void lease_free_host_starts() {
         QFETCH(bool, writer_first);
-        row([writer_first] {
+        QFETCH(bool, writer_after_stop);
+        row([writer_first, writer_after_stop] {
             Rig r;
             if (writer_first) {
                 SqliteWriter earlier;
@@ -114,6 +119,21 @@ class Storage047HostLatchTests final : public QObject {
                 QTest::qWaitFor([&] { return r.instance->inspect().state == host::State::serving; },
                                 wait_ms),
                 "The Host serves");
+            if (!writer_after_stop)
+                return;
+            r.instance->request_stop();
+            require(QTest::qWaitFor(
+                        [&] {
+                            const auto s = r.instance->inspect();
+                            return s.state == host::State::stopped && s.writer_barrier &&
+                                   s.network_barrier && s.owner_cleanup;
+                        },
+                        wait_ms),
+                    "The Host stops and passes its writer barrier");
+            const auto reopened =
+                storage_047_forms::attempt(r.store.path, account_sessions_fixture::limits());
+            require(reopened == StorageError::none,
+                    "A plain writer opens the store after the Host stopped");
         });
     }
 

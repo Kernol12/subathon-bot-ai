@@ -673,6 +673,7 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
             subathon_api_host Qt6::Test subathon_test_fixtures)
         subathon_target_options(server_storage_047_host_latch)
         foreach(host_case lease_free_host_starts:fresh lease_free_host_starts:after_writer_shutdown
+                lease_free_host_starts:writer_after_host_stop
                 s2_open_writer_refuses_host latched_store_refuses_host:L2
                 latched_store_refuses_host:batch plain_writer_latch_refuses_host)
             string(REPLACE ":" "." host_name "${host_case}")
