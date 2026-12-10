@@ -350,7 +350,7 @@ foreach(api_013_case IN LISTS api_013_resources_cases)
 endforeach()
 # The native job runs these cases with ctest -j4 (#1273). Rows whose checks rest on wall-clock
 # windows run alone: A18 and C10 spin with bounded waits, B16, B17 and C32 use a 200 ms drain.
-# No case shares a file, port or lock (isolation record in #1273's PR).
+# No case shares a writable file, port or lock (isolation record in #1273's PR).
 get_property(api_013_serial DIRECTORY PROPERTY TESTS)
 list(FILTER api_013_serial INCLUDE REGEX
      "^api-013\\.(A18_ordered_race|B16_record_pool_full_later_stage|B17_foreign_phase:.+|C10_worker_elapsed:.+|C32_thread_exit_read)$")
