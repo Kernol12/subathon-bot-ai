@@ -7,6 +7,7 @@
 #include "sqlite_guard_observation.hpp"
 
 #include <QTest>
+#include <stdexcept>
 #include <thread>
 
 using namespace storage_047;
@@ -291,6 +292,58 @@ class Storage047LatchTests final : public QObject {
         QCOMPARE(failed->error, StorageError::sql_failure);
         QCOMPARE(next->error, StorageError::none);
         QCOMPARE(writer.open(store.path), StorageError::writer_already_open);
+    }
+
+    // R1170T3-1 (anti-over-latching control): a known rollback does not latch. C2 "A normal
+    // close is any close that ends without one of the latching outcomes"; C3 "After known
+    // rollback, later admitted work can continue"; sw l.127, C5. Data: an old batch whose
+    // ROLLBACK is established, and work that ends rolled_back with its acknowledgement
+    // received (writer-transactions-v1 l.173-175). After stop(), A2 gets `none`.
+    void known_rollback_does_not_latch_data() {
+        QTest::addColumn<int>("route");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("batch rollback established") << 0 << int(WorkError::none);
+        QTest::newRow("work explicit rollback") << 1 << int(WorkError::not_committed);
+        QTest::newRow("work statement error") << 2 << int(WorkError::sql_failure);
+        QTest::newRow("work body exception") << 3 << int(WorkError::work_exception);
+        QTest::newRow("work returns uncommitted") << 4 << int(WorkError::uncommitted);
+    }
+    void known_rollback_does_not_latch() {
+        QFETCH(int, route);
+        QFETCH(int, expected);
+        const Store store;
+        SqliteWriter owner;
+        QCOMPARE(owner.open(store.path), StorageError::none);
+        if (route == 0) {
+            std::optional<WriteResult> failed;
+            QCOMPARE(owner.enqueue({put(1, 10), put(1, 20)}, [&](WriteResult r) { failed = r; }),
+                     StorageError::none);
+            QTRY_VERIFY(failed);
+            QCOMPARE(failed->error, StorageError::sql_failure);
+        } else {
+            const auto result = qt_test_support::run_work(
+                owner,
+                [route](SqliteWorkContext context) {
+                    auto session = context.begin();
+                    (void)session.execute(put(1, 10));
+                    if (route == 1)
+                        session.rollback();
+                    if (route == 2) {
+                        try {
+                            (void)session.execute(put(1, 20));
+                        } catch (const SqliteWorkFailure &) {
+                        }
+                    }
+                    if (route == 3)
+                        throw std::runtime_error("synthetic body failure");
+                    return QVariant();
+                },
+                10000);
+            QCOMPARE(result.transaction, TransactionOutcome::rolled_back);
+            QCOMPARE(result.error, WorkError(expected));
+        }
+        stop(owner);
+        QCOMPARE(attempt(store.path), StorageError::none);
     }
 
   private:
