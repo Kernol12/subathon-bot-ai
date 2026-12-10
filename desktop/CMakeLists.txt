@@ -6,6 +6,8 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/connection_state.hpp
     include/subathon/desktop/negotiate_client.hpp
     include/subathon/desktop/connection_model.hpp
+    include/subathon/desktop/contribution_list_model.hpp
+    include/subathon/desktop/contribution_command_preview_model.hpp
     include/subathon/desktop/appearance_model.hpp
     include/subathon/desktop/language_model.hpp
     include/subathon/desktop/timer_status_model.hpp
@@ -15,6 +17,8 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/milestone_action_queue_model.hpp
     src/negotiate_client.cpp
     src/connection_model.cpp
+    src/contribution_list_model.cpp
+    src/contribution_command_preview_model.cpp
     src/appearance_model.cpp
     src/language_model.cpp
     src/timer_status_model.cpp
