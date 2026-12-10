@@ -4,25 +4,34 @@
 
 `validate` checks tools/native_websocket_ubuntu.json, `acquire` fetches the pinned
 archives from one fixed snapshot.ubuntu.com ID through a private signed apt source, and
-`admit` checks and installs their bytes. Contract: docs/contracts/ci-setup-gates-v1.md §7.
+`admit` checks and installs their bytes. If an apt-get call of `acquire` fails, one fallback
+fetches the same files from this repository's release mirror and checks their size and sha256.
+Contract: docs/contracts/ci-setup-gates-v1.md §7 and §7.1.
 Standard library only. No step retries; every refusal fails closed.
 
 Usage: python3 tools/ubuntu_pins.py validate|acquire|admit [--manifest PATH] [--workdir DIR]
 `acquire` and `admit` share one work directory (default $RUNNER_TEMP/ubuntu-pins);
-`acquire` leaves the archives in its `debs` subdirectory for `admit`.
+`acquire` leaves the archives in its `debs` subdirectory for `admit`, or, after the
+fallback, in a fresh mirror directory whose name it writes to the `admit-from` file.
 """
 from __future__ import annotations
 
 import argparse
 from datetime import datetime
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
+import tempfile
 from typing import Callable, Mapping, Sequence
+import urllib.error
+import urllib.parse
+import urllib.request
 
 MANIFEST = Path(__file__).resolve().parent / "native_websocket_ubuntu.json"
 SNAPSHOT_BASE = "https://snapshot.ubuntu.com/ubuntu"
@@ -31,6 +40,11 @@ SUITES = ("noble", "noble-updates", "noble-security")
 PACKAGE_COUNT = 8
 HOST_ARCH = "amd64"
 DEBS_DIR = "debs"
+ADMIT_FROM = "admit-from"  # names the mirror directory for `admit` after the fallback
+MIRROR_BASE = "https://github.com/Kernol12/subathon-bot-ai/releases/download"
+MIRROR_ASSET_HOST = "release-assets.githubusercontent.com"  # the one allowed redirect target
+MIRROR_TIMEOUT = 120
+FALLBACK_REASONS = ("apt-update", "apt-download")  # any nonzero apt-get exit
 SHOW_FORMAT = "--showformat=${Package}\n${Version}\n${Architecture}"
 QUERY_FORMAT = "--showformat=${Status}\n${Version}\n${Architecture}"
 TOP_KEYS = frozenset({"schema_version", "scope", "upstream", "snapshot", "packages",
@@ -265,12 +279,77 @@ def acquire(manifest: Mapping, workdir: Path, run_apt: AptRunner | None = None,
     return sorted(debs.glob("*.deb"))
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Hands every 3xx answer back to the caller, which applies the one-hop policy."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _fetch(url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, str | None, bytes]:
+    """Default HTTP seam: one certificate-verified GET that never follows a redirect."""
+    opener = urllib.request.build_opener(
+        _NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    request = urllib.request.Request(url, headers=dict(headers), method="GET")
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return response.status, response.headers.get("Location"), response.read()
+    except urllib.error.HTTPError as error:  # every non-2xx answer, 3xx included
+        error.close()
+        return error.code, error.headers.get("Location"), b""
+    except (http.client.HTTPException, ValueError) as error:  # protocol or URL errors
+        raise OSError(f"{type(error).__name__}: {error}") from error
+
+
+def _allowed_redirect(location: str | None) -> bool:
+    """Only credential-free HTTPS on the release asset host, any path and query."""
+    try:
+        target = urllib.parse.urlsplit(location or "")
+    except ValueError:
+        return False
+    return target.scheme == "https" and target.netloc == MIRROR_ASSET_HOST
+
+
+def _mirror_get(fetch: HttpFetch, url: str, label: str) -> tuple[int, str | None, bytes]:
+    try:
+        return fetch(url, {}, MIRROR_TIMEOUT)  # no token, cookie or other credential
+    except OSError as error:
+        raise PinError("mirror-download", f"{label}: {error}") from None
+
+
 # §7.1 fallback: fetches the eight pins from the release mirror into a fresh directory
-# under workdir, checks each file's size, sha256 and dpkg-deb fields, and returns the
-# saved paths for `admit`. Stub (tests stage, #1163): not implemented; returns no files.
+# under workdir, checks each file's size and sha256, then its dpkg-deb fields, and returns
+# the saved paths for `admit`. One GET per pin and at most one redirect; no index is read.
 def acquire_mirror(manifest: Mapping, workdir: Path, fetch: HttpFetch | None = None,
                    run: Runner | None = None) -> list[Path]:
-    return []
+    validate(manifest)
+    fetch = fetch or _fetch
+    run = run or _run
+    directory = Path(tempfile.mkdtemp(prefix="mirror-", dir=workdir))
+    paths = []
+    for pin in manifest["packages"]:
+        filename = pin["url"].rsplit("/", 1)[-1]
+        url = f'{MIRROR_BASE}/ubuntu-pins-{manifest["snapshot"]}/{filename}'
+        status, location, body = _mirror_get(fetch, url, filename)
+        if 300 <= status < 400:  # the one allowed hop; its target is never echoed (signed query)
+            _require(_allowed_redirect(location), "mirror-download",
+                     f"{filename}: HTTP {status} redirect refused")
+            status, location, body = _mirror_get(fetch, location, filename)
+        _require(status == 200, "mirror-download", f"{filename}: HTTP {status}")
+        _require(len(body) == pin["bytes"], "size", f"{filename}: {len(body)}")
+        digest = hashlib.sha256(body).hexdigest()
+        _require(digest == pin["sha256"], "sha256", f"{filename}: {digest}")
+        path = directory / filename
+        path.write_bytes(body)
+        shown = run(["dpkg-deb", "--show", SHOW_FORMAT, str(path)])
+        fields = shown.stdout.splitlines() if shown.returncode == 0 else []
+        _require(len(fields) == 3 and fields[0] == pin["name"], "deb-unexpected",
+                 f"{filename}: {fields}")
+        _require(fields[1] == pin["version"], "version", f"{filename}: {fields[1]}")
+        _require(fields[2] == pin["architecture"], "architecture", f"{filename}: {fields[2]}")
+        print(f"mirror: {filename} {digest}")
+        paths.append(path)
+    return paths
 
 
 def _run(argv: Sequence[str]) -> subprocess.CompletedProcess:
@@ -363,10 +442,21 @@ def main(argv: Sequence[str] | None = None, *, run_apt: AptRunner | None = None,
             validate(manifest)
         elif args.step == "acquire":
             args.workdir.mkdir(parents=True, exist_ok=True)
-            debs = acquire(manifest, args.workdir, run_apt, read_indexes)
-            print(f"acquired {len(debs)} archives in {args.workdir / DEBS_DIR}")
+            try:
+                debs, where = acquire(manifest, args.workdir, run_apt, read_indexes), DEBS_DIR
+            except PinError as error:
+                if error.reason not in FALLBACK_REASONS:
+                    raise
+                print(f"ubuntu_pins: fallback after {error.reason}", flush=True)
+                debs = acquire_mirror(manifest, args.workdir, fetch, run)
+                where = debs[0].parent.name
+                (args.workdir / ADMIT_FROM).write_text(where, encoding="utf-8")
+            print(f"acquired {len(debs)} archives in {args.workdir / where}")
         else:
-            admit(manifest, sorted((args.workdir / DEBS_DIR).glob("*.deb")), run, read_bytes)
+            admit_from = args.workdir / ADMIT_FROM
+            source = (args.workdir / admit_from.read_text(encoding="utf-8") if admit_from.exists()
+                      else args.workdir / DEBS_DIR)
+            admit(manifest, sorted(source.glob("*.deb")), run, read_bytes)
     except PinError as error:
         print(f"ubuntu_pins: {error.reason} {error.detail}".rstrip(), file=sys.stderr)
         return 1
