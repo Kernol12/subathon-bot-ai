@@ -280,7 +280,10 @@ class CandidateKeyPort { public: virtual AuthResult<PortRead<CandidateAccountKey
 
 // Z1: the ACCESS-001/005 producer adapters of P7-P14 (G11). The host calls them only inside a
 // stage body, on its writer session, with the keys of G9 already filled or compared; they
-// cannot begin or commit. Unbound (null in GuardedPorts) answers unavailable before access.
+// cannot begin or commit. Each GuardedPurpose has its own binding (P12/P13 are purpose-bound:
+// ACCESS-001 for enrollment, ACCESS-005 for later recovery; M10, G5, G11). The host selects the
+// binding by the bound original's purpose and never calls another purpose's binding; an
+// unbound purpose answers unavailable before access.
 class GuardedProducers {
   public:
     virtual ~GuardedProducers() = default;
@@ -343,7 +346,8 @@ class GuardedStageDispatcher {
 // Z1: trusted composition (G1, G11), bound once when AuthHost is constructed.
 struct GuardedPorts {
     std::map<GuardedPurpose, std::shared_ptr<GuardedStageDispatcher>> dispatchers;
-    std::shared_ptr<GuardedProducers> producers;      // null: P7-P14 unavailable before access
+    // P7-P14 per purpose (M10); a missing or null entry: unavailable before access.
+    std::map<GuardedPurpose, std::shared_ptr<GuardedProducers>> producers;
     std::shared_ptr<CandidateKeyPort> candidate_keys; // P15; null: M1/M2 admission unavailable
 };
 class AuthElapsed;
