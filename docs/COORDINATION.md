@@ -216,7 +216,13 @@ assignments or blockers still goes into the checkpoint through its PR.
 
 1. In the first run in which the advisor measures the soft limit, it asks the
    coordinator for the note. This message goes before any other of that run.
-2. The turn that this message starts is a note turn. The coordinator writes the
+   The advisor measures when a coordinator turn has ended, so that turn cannot
+   carry the note. The owner decided on 10 December 2026 that one note turn
+   between the measurement and the fresh start is right, and that the coordinator
+   does not keep a note ready at every turn end.
+2. The turn that this message starts is a note turn. When the message reaches a
+   turn that is running, as after a watchdog run, that turn finishes the step it
+   is in and becomes the note turn. The coordinator writes the
    note and ends the turn, saying that the note is ready. It starts no stage and no
    helper and handles no report in that turn; a report that arrives goes into the
    note as not yet handled, with the cleanup that is due for its session.
