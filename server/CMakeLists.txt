@@ -4,6 +4,12 @@ target_include_directories(subathon_receipt_intake PUBLIC "${CMAKE_CURRENT_SOURC
 target_link_libraries(subathon_receipt_intake PUBLIC subathon_core)
 subathon_target_options(subathon_receipt_intake)
 
+# #433: std-only scene content model and structural validator.
+add_library(subathon_scene STATIC src/scene_document.cpp)
+target_include_directories(subathon_scene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_scene PUBLIC subathon_core)
+subathon_target_options(subathon_scene)
+
 add_library(subathon_contribution_evidence STATIC src/contribution_evidence.cpp)
 target_include_directories(subathon_contribution_evidence PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(subathon_contribution_evidence PUBLIC subathon_contribution)
