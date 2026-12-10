@@ -185,26 +185,48 @@ struct Producers final : auth::GuardedProducers {
     }
 };
 
+// P6 directory over the API-013 fake: `entry`, when set, replaces a found entry, so a later
+// stage can see the same account with another binding or revision (P6 `same()`, B09).
+struct EntryDirectory final : auth::DirectoryPort {
+    std::shared_ptr<Directory> base;
+    std::optional<auth::DirectoryEntry> entry;
+    explicit EntryDirectory(std::shared_ptr<Directory> b) : base(std::move(b)) {}
+    auth::DirectoryAnswer resolve(std::string_view i, std::string_view s) override {
+        auto a = base->resolve(i, s);
+        if (entry && std::holds_alternative<auth::DirectoryEntry>(a))
+            return *entry;
+        return a;
+    }
+};
+
 struct GuardedRig : AuthRig {
     using AuthRig::AuthRig;
     std::shared_ptr<GuardedConsumer> guarded = std::make_shared<GuardedConsumer>();
     std::shared_ptr<Producers> producers = std::make_shared<Producers>();
     std::shared_ptr<auth::testing::SimulatedCandidateKeys> keys =
         std::make_shared<auth::testing::SimulatedCandidateKeys>();
+    // Per-purpose bindings (M10): an entry here replaces `producers` for that purpose; a null
+    // entry leaves the purpose unbound.
+    std::map<GuardedPurpose, std::shared_ptr<Producers>> own;
+    std::shared_ptr<EntryDirectory> entries = std::make_shared<EntryDirectory>(directory);
     bool bind_keys = true, bind_producers = true, simulated_input = true;
+    // Distinct role values (R603T1R-5): actor B, selection target T, P12's M3 target A.
     auth::testing::SimulatedGuardedInput input{std::nullopt,      "c1", "synthetic-pw",
-                                               "synthetic-token", "A",  "A"};
+                                               "synthetic-token", "B",  "T"};
     std::vector<auth::testing::StorageCall> storage;
     void start_guarded() {
         start();
         at(1000);
-        auth::AuthPorts ap{{}, directory};
+        auth::AuthPorts ap{{}, entries};
         ap.dispatchers[auth::AuthPurpose::sign_in] = consumer; // login originals (permit rows)
         auth::GuardedPorts gp;
         for (const auto &p : purposes)
             gp.dispatchers[p.id] = guarded;
-        if (bind_producers)
-            gp.producers = producers;
+        for (const auto &p : purposes)
+            if (const auto f = own.find(p.id); f != own.end())
+                gp.producers[p.id] = f->second;
+            else if (bind_producers)
+                gp.producers[p.id] = producers;
         if (bind_keys)
             gp.candidate_keys = keys;
         auth_host =

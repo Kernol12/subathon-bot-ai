@@ -81,12 +81,23 @@ unsigned port_storage(const GuardedRig &r) {
 void refused_before_access(const Outcome &o, const GuardedRig &r, const char *where) {
     if (o.unimplemented)
         throw AssertionFailure(std::string("UNIMPLEMENTED API-014 guarded host: ") + where);
-    require(o.refusal.has_value() && r.producers->total() == 0 && port_storage(r) == 0, where);
+    require(o.refusal.has_value() && r.producers->total() == 0 && port_storage(r) == 0 &&
+                r.directory->calls == 0,
+            where);
+}
+// A row whose first guarded call is not implemented fails at the marker, not on its oracle.
+void implemented(const Outcome &o, const char *where) {
+    if (o.unimplemented)
+        throw AssertionFailure(std::string("UNIMPLEMENTED API-014 guarded host: ") + where);
 }
 std::optional<host::OwnedReply> envelope() { return reply("env"); }
 Body noop() {
     return [](auto &, auto) { return envelope(); };
 }
+// The original's bound target (G5) under the fixture's distinct role values (R603T1R-5): M3 the
+// account P12's fake names (A), M7/M8 the selection target (T), M9 the current account, which
+// is the actor (B). The actor is B wherever a purpose has one.
+std::string bound_target(const Purpose &p) { return p.m == 3 ? "A" : p.m == 9 ? "B" : "T"; }
 // The M1/M2 purposes by data tag.
 const Purpose &enrollment(const QString &tag) {
     return purpose(tag == "m1" ? "initial_owner" : "invitation_registration");
@@ -309,6 +320,53 @@ class Api014Tests : public QObject {
                     "No association taken");
         });
     }
+    // A09 (ER34 setup, R603T1R-7): ordinary requests hold 3 associations and no auth request is
+    // live; the console original takes one request slot and the permit and no association.
+    void A09_er34_held_associations() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            std::vector<host::PeerLease> peers;
+            for (int n = 0; n != 3; ++n) {
+                peers.push_back(r.peer());
+                success(r.submit(peers.back(), std::string(1, char('a' + n))), "Ordinary request");
+            }
+            require(r.instance->inspect().associations == 3 && r.inspect_auth().requests == 0,
+                    "Ordinary requests hold 3 associations; no auth request is live");
+            auto q = ok(r.begin_console(GuardedPurpose::issue_setup), "Console original");
+            require(r.inspect_auth().requests == 1 && r.inspect_auth().permit_held,
+                    "One request slot and the permit");
+            require(r.instance->inspect().associations == 3, "Associations stay 3");
+        });
+    }
+    // R01 (P15 "console admission only issues", G3, G4/ER26, G6 l.149): each route admits only
+    // its own purposes. Network admission of a console purpose and console admission of a
+    // network purpose refuse (R603T1-1: no value), reserve nothing and call no P15.
+    void R01_route_purpose_data() {
+        QTest::addColumn<QString>("route");
+        QTest::addColumn<QString>("name");
+        for (const auto *p : admitted_purposes()) {
+            const QString route = p->route == Route::console ? "network" : "console";
+            QTest::newRow(qPrintable(route + "_" + p->name)) << route << QString(p->name);
+        }
+    }
+    void R01_route_purpose() {
+        QFETCH(QString, route);
+        QFETCH(QString, name);
+        scenario([route, name] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto before = r.instance->inspect();
+            const auto id = purpose(name.toStdString()).id;
+            const auto o =
+                outcome(route == "network" ? r.begin_guarded(p, id) : r.begin_console(id));
+            implemented(o, "Wrong-route admission");
+            require(o.refusal.has_value(), "The wrong route refuses");
+            r.nothing_reserved(before, "Nothing reserved");
+            require(r.keys->calls == 0, "No P15 call");
+        });
+    }
 
     // S01 (G6, M10): a stage outside the purpose's select/final pair refuses before any
     // reservation or body (OQ-3).
@@ -387,6 +445,51 @@ class Api014Tests : public QObject {
             const auto o = outcome(q.try_guarded_stage(m.final, payload("s")));
             require(!o.unimplemented && o.refusal.has_value(), "Third stage refuses");
             require(r.guarded->bodies == 2, "No third body");
+        });
+    }
+    // S05/S06 (G6 "legal ordered stages", G7 "Only ONE writer stage is outstanding per
+    // original"; R603T1R-3): one tag per G6 pair.
+    void S05_select_twice_data() {
+        QTest::addColumn<QString>("name");
+        for (const char *n :
+             {"initial_owner", "recovery_code_reset", "issue_invitation", "replace_recovery_codes"})
+            QTest::newRow(n) << QString(n);
+    }
+    // S05: the selection posted again after it settled refuses; no second body.
+    void S05_select_twice() {
+        QFETCH(QString, name);
+        scenario([name] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose(name.toStdString());
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            r.wait_guarded([&] { return r.inspect_auth().stage_records == 0; },
+                           "Selection record released");
+            const auto o = outcome(q.try_guarded_stage(m.select, payload("again")));
+            require(!o.unimplemented && o.refusal.has_value(), "A second selection refuses");
+            require(r.guarded->bodies == 1, "No second body");
+        });
+    }
+    void S06_final_while_outstanding_data() { S05_select_twice_data(); }
+    // S06: the final posted while the selection is still outstanding refuses; only the
+    // selection's body runs.
+    void S06_final_while_outstanding() {
+        QFETCH(QString, name);
+        scenario([name] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose(name.toStdString());
+            auto q = r.admit(p, m);
+            r.guarded->body = noop();
+            (void)ok(q.try_guarded_stage(m.select, payload("s")), "Selection posted");
+            const auto o = outcome(q.try_guarded_stage(m.final, payload("f")));
+            require(!o.unimplemented && o.refusal.has_value(),
+                    "A final while the selection is outstanding refuses");
+            r.wait_guarded([&] { return r.guarded->settled.size() == 1; }, "Selection settles");
+            require(r.guarded->bodies == 1, "No final body");
         });
     }
 
@@ -537,7 +640,12 @@ class Api014Tests : public QObject {
                         std::get<LW>(*write) == LW::staged,
                     "P5 staged");
             const auto calls = r.storage_calls("replace_local_credential");
-            require(calls == 1 && r.storage.back().installation_ref == "I", "One storage call");
+            const auto c = std::find_if(r.storage.begin(), r.storage.end(), [](const auto &s) {
+                return s.operation == "replace_local_credential";
+            });
+            require(calls == 1 && c != r.storage.end() && c->installation_ref == "I" &&
+                        c->account_ref == "N",
+                    "One storage call, under I for N");
             require(r.credentials() == SqlRows{row("49", "41", "4C"), row("49", "4E", "4C31")},
                     "Credential of N stored under I");
         });
@@ -616,6 +724,12 @@ class Api014Tests : public QObject {
                         std::get<LW>(*write) == LW::staged,
                     "P5 staged");
             require(r.storage_calls("replace_local_credential") == 1, "Storage reached");
+            require(std::any_of(r.storage.begin(), r.storage.end(),
+                                [](const auto &s) {
+                                    return s.operation == "replace_local_credential" &&
+                                           s.account_ref == "A";
+                                }),
+                    "P5 targets r's account A, not the selection target T or actor B");
             require(r.credentials() == SqlRows{row("49", "41", "4C32")}, "A's credential replaced");
         });
     }
@@ -880,8 +994,11 @@ class Api014Tests : public QObject {
             const auto &m = purpose(name.toStdString());
             auto q = r.admit(p, m);
             committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
-            const auto pick = [&](const char *k) {
-                return key == k ? "X" : (std::string_view(k) == "installation" ? "I" : "A");
+            const auto pick = [&](const char *k) -> std::string {
+                const std::string_view v = k;
+                if (key == k)
+                    return "X";
+                return v == "installation" ? "I" : v == "actor" ? "B" : bound_target(m);
             };
             Outcome o;
             const char letter = port.toLatin1().at(0);
@@ -928,6 +1045,10 @@ class Api014Tests : public QObject {
         QTest::newRow("issue_invitation_E") << "issue_invitation" << "E";
         QTest::newRow("recovery_code_reset_R") << "recovery_code_reset" << "R";
         QTest::newRow("issue_helper_reset_L") << "issue_helper_reset" << "L";
+        // R603T1R-5: M7/M8 carry a target and an actor of their own (T and B).
+        QTest::newRow("issue_helper_reset_R") << "issue_helper_reset" << "R";
+        QTest::newRow("revoke_helper_reset_R") << "revoke_helper_reset" << "R";
+        QTest::newRow("revoke_helper_reset_L") << "revoke_helper_reset" << "L";
     }
     void K12_m3_m9_equal() {
         QFETCH(QString, name);
@@ -940,6 +1061,9 @@ class Api014Tests : public QObject {
             auto q = r.admit(p, m);
             committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
             const char letter = port.toLatin1().at(0);
+            // Bound roles (R603T1R-5): target per bound_target(), actor B in M5-M9.
+            const auto target = bound_target(m);
+            const std::string actor = m.m >= 5 ? "B" : "";
             committed(r.run(
                           q, m.final,
                           [&](auth::EnrollmentExecution &e, auto) {
@@ -947,19 +1071,19 @@ class Api014Tests : public QObject {
                                   (void)value(e.compare_exchange_enrollment_control(
                                                   std::get<auth::EnrollmentControl>(
                                                       value(e.read_enrollment_control(), "P8")),
-                                                  {"I", "", "A", "d"}),
+                                                  {"I", "", actor, "d"}),
                                               "P9");
                               if (letter == 'R')
                                   (void)value(e.compare_exchange_recovery_control(
                                                   std::get<auth::RecoveryControl>(
                                                       value(e.read_recovery_control(), "P12")),
-                                                  {"I", "A", "", "d"}),
+                                                  {"I", target, actor, "d"}),
                                               "P13");
                               if (letter == 'L') {
                                   (void)value(e.read_recovery_control(), "P12");
-                                  (void)value(
-                                      e.append_security_audit({"I", "A", "A", "", "", "", "d"}),
-                                      "P14");
+                                  (void)value(e.append_security_audit(
+                                                  {"I", target, actor, "", "", "", "d"}),
+                                              "P14");
                               }
                               return envelope();
                           },
@@ -968,16 +1092,17 @@ class Api014Tests : public QObject {
             const auto &f = *r.producers;
             if (letter == 'E')
                 require(f.control && f.control->installation_ref == "I" &&
-                            f.control->actor_account_ref == "A" && f.control->detail == "d",
+                            f.control->actor_account_ref == "B" && f.control->detail == "d",
                         "P9 receives the consumer's transition unchanged");
             if (letter == 'R')
                 require(f.recovery && f.recovery->installation_ref == "I" &&
-                            f.recovery->target_account_ref == "A" && f.recovery->detail == "d",
+                            f.recovery->target_account_ref == target &&
+                            f.recovery->actor_account_ref == actor && f.recovery->detail == "d",
                         "P13 receives the consumer's transition unchanged");
             if (letter == 'L')
                 require(f.audits.size() == 1 && f.audits[0].installation_ref == "I" &&
-                            f.audits[0].target_account_ref == "A" &&
-                            f.audits[0].actor_account_ref == "A" && f.audits[0].detail == "d",
+                            f.audits[0].target_account_ref == target &&
+                            f.audits[0].actor_account_ref == actor && f.audits[0].detail == "d",
                         "P14 receives the event unchanged");
         });
     }
@@ -1205,9 +1330,16 @@ class Api014Tests : public QObject {
             require(r.directory->calls == 1, "One indexed lookup");
         });
     }
-    // B09 (P6): a found entry must equal the first found entry exactly.
+    // B09 (P6): a found entry must equal the first found entry exactly: account, binding or
+    // revision (R603T1R-8).
+    void B09_p6_changed_entry_data() {
+        QTest::addColumn<QString>("field");
+        for (const char *f : {"account", "binding", "revision"})
+            QTest::newRow(f) << QString(f);
+    }
     void B09_p6_changed_entry() {
-        scenario([] {
+        QFETCH(QString, field);
+        scenario([field] {
             GuardedRig r;
             r.input.username = "alice";
             r.start_guarded();
@@ -1220,7 +1352,11 @@ class Api014Tests : public QObject {
                 return envelope();
             };
             committed(r.run(q, m.select, reads, "Selection"), "Selection commits");
-            r.directory->accounts["alice"] = "B";
+            if (field == "account")
+                r.directory->accounts["alice"] = "B";
+            else
+                r.entries->entry = field == "binding" ? auth::DirectoryEntry{"A", "b2", "r1"}
+                                                      : auth::DirectoryEntry{"A", "b1", "r2"};
             not_committed(r.run(q, m.final, reads, "Final"), "Nothing commits");
             ended_unavailable(q, "Changed entry: unavailable");
         });
@@ -1253,17 +1389,19 @@ class Api014Tests : public QObject {
                     const auto audit = [&] {
                         auth::AuditEvent a;
                         a.installation_ref = "I";
-                        a.actor_account_ref = "A";
+                        a.actor_account_ref = "B";
                         a.subject_ref = subject;
                         o = outcome(e.append_security_audit(a));
                     };
-                    if (variant == "before_p9")
-                        audit();
+                    if (variant == "before_p9") {
+                        audit(); // R603T1R-6: no port call after the terminal refusal (G7)
+                        return envelope();
+                    }
                     const auto c =
                         std::get<auth::EnrollmentControl>(value(e.read_enrollment_control(), "P8"));
                     (void)value(e.read_bound_access(), "P10 actor");
                     const auto w = value(
-                        e.compare_exchange_enrollment_control(c, {"I", "", "A", "issue"}), "P9");
+                        e.compare_exchange_enrollment_control(c, {"I", "", "B", "issue"}), "P9");
                     require(w.staged_ref == "inv-1", "P9 carries the staged invitation");
                     if (variant != "before_p9")
                         audit();
@@ -1284,6 +1422,68 @@ class Api014Tests : public QObject {
         });
     }
 
+    // M01 (M10 l.130, P12/P13 "purpose-bound", G5, G11; R603T1R-1): within a shared row the
+    // purpose stays exact. Host part: P12 and P13 reach only the binding of the original's own
+    // purpose; with that binding absent they refuse (R603T1-1: no value) and the other
+    // purpose's binding is still never called. The consumer part (a helper never targets the
+    // owner, a console reset never a helper, a code never consumes a reset offer) is a consumer
+    // baseline of ACCESS-005 (#253).
+    void M01_purpose_exact_data() {
+        QTest::addColumn<QString>("live");
+        QTest::addColumn<QString>("other");
+        QTest::addColumn<bool>("bound");
+        const auto add = [](const char *tag, const char *live, const char *other) {
+            QTest::newRow(qPrintable(QString(tag) + "_bound")) << live << other << true;
+            QTest::newRow(qPrintable(QString(tag) + "_unbound")) << live << other << false;
+        };
+        add("helper_owner", "helper_reset", "console_owner_reset");
+        add("console_helper", "console_owner_reset", "helper_reset");
+        add("code_offer", "recovery_code_reset", "helper_reset");
+    }
+    void M01_purpose_exact() {
+        QFETCH(QString, live);
+        QFETCH(QString, other);
+        QFETCH(bool, bound);
+        scenario([live, other, bound] {
+            GuardedRig r;
+            const auto &m = purpose(live.toStdString());
+            const auto mine = std::make_shared<Producers>();
+            const auto theirs = std::make_shared<Producers>();
+            r.own[m.id] = bound ? mine : nullptr;
+            r.own[purpose(other.toStdString()).id] = theirs;
+            r.start_guarded();
+            auto p = r.peer();
+            auto q = r.admit(p, m);
+            Outcome read;
+            (void)r.run(
+                q, m.select,
+                [&](auth::EnrollmentExecution &e, auto) {
+                    read = outcome(e.read_recovery_control());
+                    return envelope();
+                },
+                "Selection");
+            implemented(read, "P12 of a purpose-bound producer");
+            require(theirs->total() == 0 && r.producers->total() == 0,
+                    "No other purpose's binding is called");
+            if (!bound)
+                return require(read.refusal.has_value() && mine->total() == 0,
+                               "An unbound purpose refuses P12");
+            require(!read.refusal && mine->calls['r'] == 1, "P12 reaches the purpose's binding");
+            Outcome write;
+            (void)r.run(
+                q, m.final,
+                [&](auth::EnrollmentExecution &e, auto) {
+                    const auto c = std::get<auth::RecoveryControl>(
+                        value(e.read_recovery_control(), "P12 final"));
+                    write = outcome(e.compare_exchange_recovery_control(c, {"I", "A", "", "d"}));
+                    return envelope();
+                },
+                "Final");
+            require(!write.unimplemented && !write.refusal && mine->calls['R'] == 1 &&
+                        theirs->total() == 0 && r.producers->total() == 0,
+                    "P13 reaches only the purpose's binding");
+        });
+    }
     // O01 (ER07, ER10 host part; G9 "no cached success", S0 "checks repeat at final"): each
     // stage reads P10 afresh from its producer and forwards that stage's answer unchanged; the
     // selection's answer is not reused. The delegation/permission decision on those facts is

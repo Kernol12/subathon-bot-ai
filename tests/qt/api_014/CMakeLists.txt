@@ -24,10 +24,14 @@ set(api_014_stages select_enrollment commit_enrollment select_recovery commit_re
 set(api_014_letters a c I A C d D e E p P r R L)
 set(api_014_cases A02_purpose_value:13 A02_purpose_value:255 A05_p15_fresh_original
     A06_p15_refusal_first:busy A06_p15_refusal_first:resource_limit A08_console_association
+    A09_er34_held_associations
     S03_stage_value:8 S03_stage_value:255 S04_third_stage K06_p5_m3_from_p1
     K07_m3_other_account:p4 K07_m3_other_account:p5 K12_m3_m9_equal:issue_invitation_E
     K12_m3_m9_equal:recovery_code_reset_R K12_m3_m9_equal:issue_helper_reset_L
-    B02_p2_before_d B03_er35 B04_er38 B08_er06:absent B08_er06:missing B09_p6_changed_entry
+    K12_m3_m9_equal:issue_helper_reset_R K12_m3_m9_equal:revoke_helper_reset_R
+    K12_m3_m9_equal:revoke_helper_reset_L
+    B02_p2_before_d B03_er35 B04_er38 B08_er06:absent B08_er06:missing B09_p6_changed_entry:account
+    B09_p6_changed_entry:binding B09_p6_changed_entry:revision
     O01_fresh_p10_per_stage O02_competitor_busy:er03 O02_competitor_busy:er08
     O02_competitor_busy:er09)
 foreach(api_014_entry IN LISTS api_014_purposes)
@@ -38,6 +42,12 @@ foreach(api_014_entry IN LISTS api_014_purposes)
     list(GET api_014_fields 3 api_014_writes)
     list(APPEND api_014_cases "A01_production_admission:${api_014_name}"
          "S02_final_before_select:${api_014_name}")
+    # R01: the other route of each purpose (console: issue_setup, issue_console_reset).
+    if(api_014_name STREQUAL "issue_setup" OR api_014_name STREQUAL "issue_console_reset")
+        list(APPEND api_014_cases "R01_route_purpose:network_${api_014_name}")
+    else()
+        list(APPEND api_014_cases "R01_route_purpose:console_${api_014_name}")
+    endif()
     if(api_014_m GREATER 2)
         list(APPEND api_014_cases "A07_p15_not_called:${api_014_name}")
     endif()
@@ -110,6 +120,15 @@ foreach(api_014_row IN ITEMS
         revoke_helper_reset_L_actor replace_recovery_codes_L_installation
         replace_recovery_codes_L_target replace_recovery_codes_L_actor)
     list(APPEND api_014_cases "K11_m3_m9_compare:${api_014_row}")
+endforeach()
+foreach(api_014_name IN ITEMS initial_owner recovery_code_reset issue_invitation
+        replace_recovery_codes)
+    list(APPEND api_014_cases "S05_select_twice:${api_014_name}"
+         "S06_final_while_outstanding:${api_014_name}")
+endforeach()
+foreach(api_014_tag IN ITEMS helper_owner console_helper code_offer)
+    list(APPEND api_014_cases "M01_purpose_exact:${api_014_tag}_bound"
+         "M01_purpose_exact:${api_014_tag}_unbound")
 endforeach()
 foreach(api_014_port IN ITEMS a c p)
     list(APPEND api_014_cases "B01_before_bound:${api_014_port}")
