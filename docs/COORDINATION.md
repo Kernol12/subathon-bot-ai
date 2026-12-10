@@ -78,7 +78,8 @@ checks are not completion: name the remaining work or the concrete blocker.
 - When a task touches restricted material, follow "Restricted material" in
   [the advisor part](#advisor).
 - After a restart or a fresh start, verify the checkout, branch and PR head before
-  running anything.
+  running anything. After a fresh start under "Fresh starts" in
+  [the advisor part](#advisor), do first what its paragraph "The fresh start" says.
 - Keep the coordinator's own session small (owner decision, 10 December 2026): every
   step reads the whole session again. Put commands that do not depend on each other
   into one step. Give anything expected to be longer than about 200 lines (a file, a
@@ -211,11 +212,12 @@ assignments or blockers still goes into the checkpoint through its PR.
 **Sequence.**
 
 1. In the first run in which the advisor measures the soft limit, it asks the
-   coordinator for the note, before any other message of that run. The advisor
-   measures when a coordinator turn has ended, so that turn cannot carry the note.
-   The owner decided that one note turn between the measurement and the fresh
-   start is right, and that the coordinator does not keep a note ready at every
-   turn end.
+   coordinator for the note, before any other message of that run. This holds for
+   every kind of run: one that a turn end started, one that a question started
+   and a watchdog run. Most often the turn that crossed the limit has already
+   ended and cannot carry the note. The owner decided that one note turn between
+   the measurement and the fresh start is right, and that the coordinator does
+   not keep a note ready at every turn end.
 2. The turn that this message starts is a note turn. When the message reaches a
    turn that is running, as after a watchdog run, that turn finishes the step it
    is in and becomes the note turn. A note turn writes the note and ends, saying
@@ -242,11 +244,15 @@ Only two things delay this, under either limit:
 
 Running helpers do not delay it. Only helpers started with the T3 delegate tool may
 be running. A helper started with the session's built-in agent tool lives inside
-the session; the note turn waits for it before it writes the note.
+the session and would be lost. The coordinator therefore uses the built-in agent
+tool only for a helper that it waits for and that ends within the same step; every
+helper that runs on in the background is started with the delegate tool. So no
+built-in helper is alive when a note turn begins.
 
 **The fresh start.** The advisor sends the coordinator's thread one message with
-the fresh-context option. The message holds the "Continuation prompt" above and
-names the note. The thread stays the same, so every rule that names the
+the fresh-context option. The message names the note and this paragraph first, says
+that they come before any other work, and then holds the "Continuation prompt"
+above. The thread stays the same, so every rule that names the
 coordinator's thread still applies. The fresh coordinator reads the note, the
 checkpoint and the board first and verifies state as "Run mechanics" says. Before
 it starts anything it reconciles two things. It handles every report that the note
@@ -292,7 +298,8 @@ and resuming on the owner's word stay as they are.
 
 - each fresh start of the coordinator that no digest has reported yet, with its
   time and the hours since the fresh start before it, or the statement that there
-  is none;
+  is none. For the first fresh start of a thread, give the hours since its session
+  began;
 - the three largest reads of the coordinator since the previous digest, each with
   what was read and its size.
 
