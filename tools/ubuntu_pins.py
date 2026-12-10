@@ -480,13 +480,14 @@ def main(argv: Sequence[str] | None = None, *, run_apt: AptRunner | None = None,
     if args.step != "validate" and args.workdir is None:
         parser.error("--workdir is required when RUNNER_TEMP is not set")
     try:
+        if args.step == "acquire":  # withdraw first, so no later exit leaves an old selection
+            args.workdir.mkdir(parents=True, exist_ok=True)
+            withdraw = (args.workdir / ADMIT_FROM).unlink
+            _local_io("admit selection", lambda: withdraw(missing_ok=True))
         manifest = _load(args.manifest)
         if args.step == "validate":
             validate(manifest)
         elif args.step == "acquire":
-            args.workdir.mkdir(parents=True, exist_ok=True)
-            withdraw = (args.workdir / ADMIT_FROM).unlink
-            _local_io("admit selection", lambda: withdraw(missing_ok=True))
             try:
                 debs, where = acquire(manifest, args.workdir, run_apt, read_indexes), DEBS_DIR
             except PinError as error:
