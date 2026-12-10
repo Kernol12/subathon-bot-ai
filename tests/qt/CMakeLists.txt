@@ -625,6 +625,26 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
 endif()
 
+# #1252 tests stage (default OFF, in no CI job): intentional red against the keyed recovery
+# stub. Rows A17/A23a and A24/A26 compile into the two storage_035 executables (1252.14).
+if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
+    if(NOT TARGET subathon_sqlite_writer)
+        message(FATAL_ERROR "The #1252 tests need the Qt SQL writer (for example sqlite-writer-debug)")
+    endif()
+    subathon_add_qt_suite(server_keyed_recovery_writer
+        NAME keyed-recovery-writer SOURCES keyed_recovery_writer_tests.cpp
+        LIBRARIES subathon_sqlite_writer
+        LABELS "keyed-recovery-writer;intentional-red" TIMEOUT 500)
+    target_include_directories(server_keyed_recovery_writer PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src")
+    if(SUBATHON_BUILD_STORAGE_035_STAGE1)
+        target_compile_definitions(server_storage_035_suite PRIVATE
+            SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)
+        target_compile_definitions(server_storage_035_fixture PRIVATE
+            SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)
+    endif()
+endif()
+
 # RATES-015 (#872): the STORAGE-021 controls with the v24 controls (1)-(3), R1-R6 and R14
 # (SUBATHON_RATES_015_V24). The S24 reader cells (R7-R13) run in storage-036-readers and the
 # 872.18 rows in storage-035, which compile the v24 rows unconditionally.
