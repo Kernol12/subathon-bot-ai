@@ -346,6 +346,88 @@ class Storage047LatchTests final : public QObject {
         QCOMPARE(attempt(store.path), StorageError::none);
     }
 
+    // R1170TR1-1 (control): work that ends not_started does not latch (C2 normal close; C5).
+    // Tokens: writer-transactions-v1 l.170-172. "begin busy": a raw connection holds the write
+    // lock, so the writer's BEGIN IMMEDIATE is busy. After stop(), A2 gets `none`.
+    void not_started_does_not_latch_data() {
+        QTest::addColumn<int>("route");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("work never begins") << 0 << int(WorkError::missing_transaction);
+        QTest::newRow("work throws before begin") << 1 << int(WorkError::work_exception);
+        QTest::newRow("work begin busy") << 2 << int(WorkError::busy);
+    }
+    void not_started_does_not_latch() {
+        QFETCH(int, route);
+        QFETCH(int, expected);
+        const Store store;
+        SqliteWriter owner;
+        QCOMPARE(owner.open(store.path), StorageError::none);
+        const auto name = QUuid::createUuid().toString();
+        bool held = false;
+        SqliteWorkResult result;
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(store.path);
+            QSqlQuery hold(db);
+            if (route == 2)
+                held = db.open() && hold.exec("BEGIN IMMEDIATE");
+            result = qt_test_support::run_work(
+                owner,
+                [route](SqliteWorkContext context) {
+                    if (route == 1)
+                        throw std::runtime_error("synthetic failure before begin");
+                    if (route == 2) {
+                        try {
+                            (void)context.begin();
+                        } catch (const SqliteWorkFailure &) {
+                        }
+                    }
+                    return QVariant();
+                },
+                10000);
+            if (held)
+                hold.exec("ROLLBACK");
+            hold.finish();
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(name);
+        QCOMPARE(held, route == 2);
+        QCOMPARE(result.transaction, TransactionOutcome::not_started);
+        QCOMPARE(result.error, WorkError(expected));
+        stop(owner);
+        QCOMPARE(attempt(store.path), StorageError::none);
+    }
+
+    // R1170TR1-2 (control): a COMMIT that fails on a deferred foreign key, with its rollback
+    // established, ends rolled_back with the commit error (writer-transactions-v1 l.176) and does
+    // not latch (C2, C3, C5). After stop(), A2 gets `none`.
+    void failed_commit_does_not_latch() {
+        const Store store;
+        SqliteWriter owner;
+        QCOMPARE(owner.open(store.path), StorageError::none);
+        const auto result = qt_test_support::run_work(
+            owner,
+            [](SqliteWorkContext context) {
+                auto session = context.begin();
+                (void)session.execute({"CREATE TABLE parents(id INTEGER PRIMARY KEY)", {}});
+                (void)session.execute({"CREATE TABLE children(id INTEGER PRIMARY KEY, parent_id "
+                                       "INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY "
+                                       "DEFERRED)",
+                                       {}});
+                (void)session.execute({"INSERT INTO children VALUES (1, 404)", {}});
+                try {
+                    session.commit();
+                } catch (const SqliteWorkFailure &) {
+                }
+                return QVariant();
+            },
+            10000);
+        QCOMPARE(result.transaction, TransactionOutcome::rolled_back);
+        QCOMPARE(result.error, WorkError::sql_failure);
+        stop(owner);
+        QCOMPARE(attempt(store.path), StorageError::none);
+    }
+
   private:
     // S4 by L1 on a writer that is then destroyed: the latch outlives the object.
     static void latched(const Store &store) {
