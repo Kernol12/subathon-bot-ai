@@ -664,18 +664,21 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
         "${storage_021_donors}/v22-1024.sqlite")
     set_tests_properties(storage-047.v23-latch storage-047.v23-branch PROPERTIES
         FIXTURES_REQUIRED storage_021_donor LABELS "storage-047;intentional-red" TIMEOUT 300)
-    # The Host rows: one process per function, because the native profile installs once
-    # per process (as api_host_cases.cmake).
+    # The Host rows: one process per function and data row, because the native profile
+    # installs once per process (as api_host_cases.cmake).
     if(SUBATHON_BUILD_API_HOST_TESTS)
         add_executable(server_storage_047_host_latch storage_047/host_latch_tests.cpp)
         set_target_properties(server_storage_047_host_latch PROPERTIES AUTOMOC ON)
         target_link_libraries(server_storage_047_host_latch PRIVATE
             subathon_api_host Qt6::Test subathon_test_fixtures)
         subathon_target_options(server_storage_047_host_latch)
-        foreach(host_case lease_free_host_starts plain_writer_latch_refuses_host)
-            add_test(NAME "storage-047.host.${host_case}"
+        foreach(host_case lease_free_host_starts:fresh lease_free_host_starts:after_writer_shutdown
+                s2_open_writer_refuses_host latched_store_refuses_host:L2
+                latched_store_refuses_host:batch plain_writer_latch_refuses_host)
+            string(REPLACE ":" "." host_name "${host_case}")
+            add_test(NAME "storage-047.host.${host_name}"
                 COMMAND server_storage_047_host_latch "${host_case}")
-            set_tests_properties("storage-047.host.${host_case}" PROPERTIES
+            set_tests_properties("storage-047.host.${host_name}" PROPERTIES
                 LABELS "storage-047;acceptance;qt;server;intentional-red" TIMEOUT 180
                 ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
         endforeach()
