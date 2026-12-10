@@ -80,7 +80,9 @@ were caused by the procedure.
    ends a turn or asks, and every 30 minutes otherwise. (This record first said once
    an hour. The owner shortened it on 26 November 2026: in the first night the
    coordinator stopped after each step and waited about 3.5 of 6.5 hours for the next
-   hourly check.) The owner receives two digests a
+   hourly check. On 10 December 2026 the owner replaced the timed run with a
+   60-minute watchdog that every advisor run resets; "Advisor loop" in the
+   coordination page has the current rule.) The owner receives two digests a
    day. Up to two Claude tracks may run at once when their material is separate.
    The owner raised the standing In progress limit from two to three tasks in
    different modules on 26 November 2026 (`AGENTS.md` has the current limits): that

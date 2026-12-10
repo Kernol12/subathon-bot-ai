@@ -77,7 +77,13 @@ checks are not completion: name the remaining work or the concrete blocker.
   [the advisor part](#advisor).
 - When a task touches restricted material, follow "Restricted material" in
   [the advisor part](#advisor).
-- After a restart, verify the checkout, branch and PR head before running anything.
+- After a restart or a fresh start, verify the checkout, branch and PR head before
+  running anything.
+- Keep the coordinator's own session small (owner decision, 10 December 2026): every
+  step reads the whole session again. Put commands that do not depend on each other
+  into one step. Give anything expected to be longer than about 200 lines (a file, a
+  log, CI output) to a helper that reports a short result, or filter it down first.
+  Status notes to the owner stay as they are.
 
 ### Starting prompt
 
@@ -123,10 +129,13 @@ coordinator works under [AGENTS.md](../AGENTS.md) and
 
 ### Advisor loop
 
-Run whenever the coordinator ends a turn or asks a question, and every 30 minutes
-otherwise. The owner shortened this from once an hour on 26 November 2026;
-[ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2 gives the
-reason.
+Run whenever the coordinator ends a turn or asks a question. A watchdog covers the
+case that neither happens (owner decision, 10 December 2026): one scheduled task of
+the kind that runs once, set 60 minutes ahead. Every advisor run, whatever started
+it, sets that task's time to 60 minutes after the run. When the task fires, do the
+loop below and set it again. It replaces the timed run every 30 minutes that
+[ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2 introduced.
+"Fresh starts" below says who creates the task.
 
 1. Read the coordinator's new messages.
 2. Find every question in dialogs and numbered messages.
@@ -143,11 +152,77 @@ reason.
    [the workflow](AGENT_WORKFLOW.md) to check which folders and build output
    were due for cleanup. Send each discrepancy, including a missing folder list,
    to the coordinator that turn and name it in the next digest.
+6. Read the size of the coordinator's session and apply "Fresh starts" below.
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
 evidence shows that the step ran. Never pass on the coordinator's recommendation
 unchecked.
+
+### Fresh starts
+
+Owner decision, 10 December 2026. A long session costs more at every step, because
+each step reads the whole session again. The advisor therefore keeps the
+coordinator's session small, and its own.
+
+**Size.** The size of a session is the input of its newest step: in the newest
+usage record of the session log, the sum of the input tokens, the tokens read from
+the cache and the tokens written to the cache. The advisor's handoff file
+(`build/advisor/handoff.md`) names the folder that holds the coordinator's session
+logs and how to recognise the current one, so that a fresh advisor reads the size
+without searching. Update that entry after every fresh start of the coordinator.
+
+**Limits.**
+
+- **Soft limit, 150,000 tokens.** Ask the coordinator for a fresh start the next
+  time it ends a turn.
+- **Hard limit, 220,000 tokens, or two hours after the advisor first measured a
+  size above the soft limit, whichever comes first.** The fresh start happens at
+  the coordinator's very next turn end, also while helpers are running.
+
+Only two things delay a fresh start: a merge or a deletion that is under way, until
+it is finished and read back, and a checkpoint that fails the check below, until
+the coordinator has corrected it.
+
+**Before the fresh start.** The coordinator brings
+[the checkpoint](../progress/coordinator-checkpoint.md) and its handoff notes up to
+date. The advisor checks them against the board and GitHub before it sends
+anything. They must hold:
+
+- every In progress and Parked task with its stage and next step, every open PR,
+  and every owner answer that is still awaited;
+- every running helper with its task id, title, task and stage, and what to do when
+  its report arrives. A report reaches the thread after a fresh start, but the
+  fresh session can place it only through this entry;
+- every PR the coordinator watches and every other background wait.
+
+Only helpers started with the T3 delegate tool may be running. A helper started
+with the session's built-in agent tool lives inside the session and finishes first.
+
+**The fresh start.** The advisor sends the coordinator's thread one message with
+the fresh-context option. The message holds the "Continuation prompt" above and
+names the checkpoint and the handoff notes. The thread stays the same, so every rule
+that names the coordinator's thread still applies. The fresh coordinator verifies
+state as "Run mechanics" says before it runs anything.
+
+**Authority.** The owner allows this one kind of restart in advance. Every other
+restart, replacement or takeover of the coordinator still needs the owner's own
+words in the coordinator's thread.
+
+**The advisor's own fresh starts.** The advisor starts fresh twice a day, at 13:30
+and at 21:45, from its handoff file. The second follows the evening digest.
+
+**Scheduled tasks.** After this rule is merged the advisor makes these changes
+itself, once: it creates the watchdog task of "Advisor loop", deletes the task that
+ran every 30 minutes, and creates the task for the 21:45 fresh start. From then on
+it may change the run time of the watchdog task, and nothing else. Every other
+creation, change or deletion of a scheduled task needs the owner's word; pausing
+and resuming on the owner's word stay as they are.
+
+**Reporting.** Every digest gives the hours between the coordinator's fresh starts
+since the last digest and the three largest reads in its session. The advisor
+reports each of the first three fresh starts to the owner in the next digest, with
+anything that was lost or had to be asked again.
 
 ### Not the advisor's
 
