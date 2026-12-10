@@ -428,6 +428,27 @@ class Storage047LatchTests final : public QObject {
         QCOMPARE(attempt(store.path), StorageError::none);
     }
 
+    // Sweep (fix round 3): an old batch whose COMMIT fails on a deferred foreign key, with its
+    // ROLLBACK established (sqlite_writer.cpp batch COMMIT branch), does not latch (C2, C3, C5).
+    // After stop(), A2 gets `none`.
+    void failed_batch_commit_does_not_latch() {
+        const Store store;
+        SqliteWriter owner;
+        QCOMPARE(owner.open(store.path), StorageError::none);
+        std::optional<WriteResult> failed;
+        QCOMPARE(owner.enqueue({{"CREATE TABLE parents(id INTEGER PRIMARY KEY)", {}},
+                                {"CREATE TABLE children(id INTEGER PRIMARY KEY, parent_id INTEGER "
+                                 "REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED)",
+                                 {}},
+                                {"INSERT INTO children VALUES (1, 404)", {}}},
+                               [&](WriteResult r) { failed = r; }),
+                 StorageError::none);
+        QTRY_VERIFY(failed);
+        QCOMPARE(failed->error, StorageError::sql_failure);
+        stop(owner);
+        QCOMPARE(attempt(store.path), StorageError::none);
+    }
+
   private:
     // S4 by L1 on a writer that is then destroyed: the latch outlives the object.
     static void latched(const Store &store) {

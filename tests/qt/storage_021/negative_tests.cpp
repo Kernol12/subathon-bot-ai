@@ -349,6 +349,31 @@ void rolled_back_restore_failure_does_not_latch(const QString &donor) {
     require_forms_open(run.file);
 }
 
+// R1170TR2-1: a v23 COMMIT refused busy (sqlite_v23_rebuild.cpp l.330-331) with its rollback
+// established through roll_back(); restoration succeeds and the owner stays open. A later
+// shutdown is a normal close (C2, C8 last sentence), so every form opens.
+void busy_commit_rollback_does_not_latch(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::busy_commit);
+    const auto &sql = run.specimen.attempts;
+    require(run.specimen.contender_locked, "The reader held SHARED through the owner COMMIT");
+    require(run.result.work.transaction == TransactionOutcome::rolled_back &&
+                run.result.reason == MigrationReason::busy,
+            "rolled_back / busy");
+    require(sql.count("COMMIT") == 1 && sql.count("ROLLBACK") == 1, "One COMMIT, one ROLLBACK");
+    shutdown_writer(run.writer);
+    require_forms_open(run.file);
+}
+
+// Sweep (fix round 3): a v23 BEGIN refused busy (l.309-310, refuse()) restores and keeps the
+// owner open; a later shutdown is a normal close, so every form opens.
+void busy_begin_refusal_does_not_latch(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::busy_contender);
+    require(run.specimen.contender_locked, "The contender held RESERVED through the owner BEGIN");
+    require_not_started(run.result, MigrationReason::busy);
+    shutdown_writer(run.writer);
+    require_forms_open(run.file);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -388,5 +413,8 @@ int main(int argc, char **argv) {
         [](const QString &d) { known_outcome_retire_does_not_latch(d, true); });
     run("STORAGE-047 row 38: rolled-back retire does not latch",
         rolled_back_restore_failure_does_not_latch);
+    run("STORAGE-047 R1170TR2-1: busy COMMIT rollback does not latch",
+        busy_commit_rollback_does_not_latch);
+    run("STORAGE-047 sweep: busy BEGIN refusal does not latch", busy_begin_refusal_does_not_latch);
     return passed ? 0 : 1;
 }

@@ -72,6 +72,28 @@ ReadResult V23NegativeOwner::read(const QString &sql) {
 V23OwnerConnection::Control
 V23NegativeOwner::transaction(V23OwnerConnection::Transaction operation) {
     using Transaction = V23OwnerConnection::Transaction;
+    // STORAGE-047 (#1170, R1170TR2-1): a reader on its own connection holds SHARED through the
+    // owner COMMIT (journal DELETE inside the rebuild, busy_timeout 0), so the COMMIT is busy.
+    if (specimen_ && operation == Transaction::commit && specimen_->phase == Phase::busy_commit) {
+        const auto name = QStringLiteral("storage-047-busy-commit-reader");
+        V23OwnerConnection::Control control{};
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(specimen_->path);
+            QSqlQuery query(db);
+            specimen_->contender_locked = db.open() && query.exec("BEGIN") &&
+                                          query.exec("SELECT count(*) FROM sqlite_master") &&
+                                          query.next();
+            specimen_->attempts.append("COMMIT");
+            control = owner_.transaction(operation);
+            query.finish();
+            query.exec("ROLLBACK");
+            query.finish();
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(name);
+        return control;
+    }
     if (!specimen_ || operation != Transaction::begin ||
         specimen_->phase != Phase::busy_contender) {
         if (specimen_)
