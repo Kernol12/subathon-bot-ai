@@ -625,6 +625,63 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
 endif()
 
+# STORAGE-047 (#1170) tests stage: the path-lease latch rows of case table v6 (default OFF;
+# CI enables none of them in this stage). Every test carries intentional-red until the
+# implementation PR. Rows 10, 11, 27 (storage-035-fixture) and 30, 38 (storage-021.negative)
+# are passing controls in their existing suites.
+option(SUBATHON_BUILD_STORAGE_047_STAGE1 "Build the STORAGE-047 latch tests (intentional red)" OFF)
+if(SUBATHON_BUILD_STORAGE_047_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
+        message(FATAL_ERROR "STORAGE-047 requires the STORAGE-021 stage option (v22 donor)")
+    endif()
+    subathon_add_qt_suite(server_storage_047_latch
+        NAME storage-047-latch SOURCES storage_047/latch_tests.cpp
+        LIBRARIES subathon_sqlite_writer Qt6::Sql
+        LABELS "storage-047;acceptance;qt;server;intentional-red")
+    target_include_directories(server_storage_047_latch PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    # The v23 rows: plain main() runners with the donor argument, as storage-021.controls.
+    add_executable(server_storage_047_v23_latch storage_047/v23_latch_tests.cpp
+        storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp)
+    target_include_directories(server_storage_047_v23_latch PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_link_libraries(server_storage_047_v23_latch PRIVATE
+        subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql Qt6::Test)
+    subathon_target_options(server_storage_047_v23_latch)
+    # Row 37 (V1170C-5): built like server_storage_021_stage1_negative, its own executable.
+    add_executable(server_storage_047_v23_branch storage_047/v23_branch_tests.cpp
+        storage_021/v23_negative_fixture.cpp storage_021/fake_ops02_update_hold.cpp
+        storage_021/v23_inspection_fixture.cpp
+        "${PROJECT_SOURCE_DIR}/server/src/sqlite_v23_rebuild.cpp")
+    target_compile_definitions(server_storage_047_v23_branch PRIVATE SUBATHON_V23_NEGATIVE_FIXTURE)
+    target_include_directories(server_storage_047_v23_branch PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_link_libraries(server_storage_047_v23_branch PRIVATE
+        subathon_sqlite_v23_rebuild_support Qt6::Sql Qt6::Test)
+    subathon_target_options(server_storage_047_v23_branch)
+    add_test(NAME storage-047.v23-latch COMMAND server_storage_047_v23_latch
+        "${storage_021_donors}/v22-1024.sqlite")
+    add_test(NAME storage-047.v23-branch COMMAND server_storage_047_v23_branch
+        "${storage_021_donors}/v22-1024.sqlite")
+    set_tests_properties(storage-047.v23-latch storage-047.v23-branch PROPERTIES
+        FIXTURES_REQUIRED storage_021_donor LABELS "storage-047;intentional-red" TIMEOUT 300)
+    # The Host rows: one process per function, because the native profile installs once
+    # per process (as api_host_cases.cmake).
+    if(SUBATHON_BUILD_API_HOST_TESTS)
+        add_executable(server_storage_047_host_latch storage_047/host_latch_tests.cpp)
+        set_target_properties(server_storage_047_host_latch PROPERTIES AUTOMOC ON)
+        target_link_libraries(server_storage_047_host_latch PRIVATE
+            subathon_api_host Qt6::Test subathon_test_fixtures)
+        subathon_target_options(server_storage_047_host_latch)
+        foreach(host_case lease_free_host_starts plain_writer_latch_refuses_host)
+            add_test(NAME "storage-047.host.${host_case}"
+                COMMAND server_storage_047_host_latch "${host_case}")
+            set_tests_properties("storage-047.host.${host_case}" PROPERTIES
+                LABELS "storage-047;acceptance;qt;server;intentional-red" TIMEOUT 180
+                ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+        endforeach()
+    endif()
+endif()
+
 # RATES-015 (#872): the STORAGE-021 controls with the v24 controls (1)-(3), R1-R6 and R14
 # (SUBATHON_RATES_015_V24). The S24 reader cells (R7-R13) run in storage-036-readers and the
 # 872.18 rows in storage-035, which compile the v24 rows unconditionally.

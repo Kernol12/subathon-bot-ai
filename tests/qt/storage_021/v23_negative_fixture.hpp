@@ -21,6 +21,7 @@ struct V23NegativeSpecimen final {
         committed_restore,   // TEXT '1' for the first FK ON readback after COMMIT
         throw_rebuild,       // std::runtime_error instead of the copy INSERT, inside BEGIN
         throw_restore,       // std::runtime_error instead of the first FK ON after COMMIT
+        rolled_back_restore, // as mutate_copy, then TEXT '1' for the first FK ON after ROLLBACK
     };
 
     V23NegativeSpecimen(QString path, Phase phase);

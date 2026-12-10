@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../storage_047/path_forms.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "owner_checks.hpp"
 #include "v23_negative_fixture.hpp"
 
 #include <QCoreApplication>
+#include <QTemporaryDir>
 
 namespace {
 using namespace storage_003_fixture;
@@ -298,6 +300,55 @@ void restore_exception(const QString &donor) {
     expect_v23_inspection(run.file, MigrationReason::none);
 }
 
+// STORAGE-047 (#1170) rows 30 and 38: a v23 retire after a known outcome does not latch
+// (sqlite-writer-v1 correction 8, last sentence). A2, A3 (i, ii) and A4 each open.
+void require_forms_open(const DisposableFile &file) {
+    storage_047_forms::expect_each(storage_047_forms::same_file(file.path()), StorageError::none,
+                                   setup_profile);
+    QTemporaryDir other;
+    require(other.isValid() && storage_047_forms::attempt(other.filePath("other.sqlite"),
+                                                          setup_profile) == StorageError::none,
+            "A4: a different canonical file opens");
+}
+
+// Row 30: (n) a refusal before BEGIN whose restoration fails (as on_restore_failure); (c) a
+// confirmed commit whose restoration fails (as committed_restore_failure).
+void known_outcome_retire_does_not_latch(const QString &donor, bool committed) {
+    NegativeRun run(donor, committed ? V23NegativeSpecimen::Phase::committed_restore
+                                     : V23NegativeSpecimen::Phase::off_and_on_readback);
+    const auto &result = run.result;
+    if (committed)
+        require(result.reason == MigrationReason::committed_restore_failed &&
+                    result.work.transaction == TransactionOutcome::committed && !result.report &&
+                    !result.work.value,
+                "(c) committed / committed_restore_failed");
+    else
+        require_not_started(result, MigrationReason::sql_failure);
+    require_retired(run.writer);
+    require_forms_open(run.file);
+}
+
+// Row 38: a confirmed rollback whose restoration fails (roll_back(), sqlite_v23_rebuild.cpp
+// l.379-385). The run facts come first, so a fault that misses the after-ROLLBACK readback
+// fails the row instead of passing it.
+void rolled_back_restore_failure_does_not_latch(const QString &donor) {
+    NegativeRun run(donor, V23NegativeSpecimen::Phase::rolled_back_restore);
+    const auto &sql = run.specimen.attempts;
+    const auto &result = run.result;
+    const auto rollback = sql.indexOf("ROLLBACK");
+    const auto on = sql.indexOf("PRAGMA foreign_keys=ON", rollback);
+    require(result.work.transaction == TransactionOutcome::rolled_back &&
+                result.reason == MigrationReason::integrity_failed && !result.report &&
+                !result.work.value,
+            "rolled_back / integrity_failed without a report or value");
+    require(sql.count("ROLLBACK") == 1 && sql.count("COMMIT") == 0, "One ROLLBACK and no COMMIT");
+    require(rollback >= 0 && on > rollback && run.specimen.readback_faults == 1 &&
+                run.specimen.fault_at == on + 1 && sql.value(on + 1) == "PRAGMA foreign_keys",
+            "The fault is at the first FK ON readback after the ROLLBACK");
+    require_retired(run.writer);
+    require_forms_open(run.file);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -331,5 +382,11 @@ int main(int argc, char **argv) {
     run("committed restore failure", committed_restore_failure);
     run("rebuild exception", rebuild_exception);
     run("restore exception", restore_exception);
+    run("STORAGE-047 row 30 (n): not-started retire does not latch",
+        [](const QString &d) { known_outcome_retire_does_not_latch(d, false); });
+    run("STORAGE-047 row 30 (c): committed retire does not latch",
+        [](const QString &d) { known_outcome_retire_does_not_latch(d, true); });
+    run("STORAGE-047 row 38: rolled-back retire does not latch",
+        rolled_back_restore_failure_does_not_latch);
     return passed ? 0 : 1;
 }

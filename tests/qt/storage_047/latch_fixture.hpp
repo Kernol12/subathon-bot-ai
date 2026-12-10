@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// STORAGE-047 (#1170) tests stage: a small plain store and the three ways a plain writer
+// latches its path in case table v6: L1 a lost work COMMIT acknowledgement, L2 a lost work
+// ROLLBACK acknowledgement (S4), and an old batch whose ROLLBACK is not established (S6).
+#include "path_forms.hpp"
+
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QTemporaryDir>
+#include <QUuid>
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
+
+namespace storage_047 {
+using namespace subathon::server;
+using namespace storage_047_forms;
+using subathon::server::testing::SqliteWriterWorkAccess;
+using subathon::server::testing::WorkControlFault;
+
+// Creates `path` with one plain table through a raw connection outside any writer.
+inline void create_store(const QString &path) {
+    const auto name = QUuid::createUuid().toString();
+    {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+        db.setDatabaseName(path);
+        QSqlQuery query(db);
+        require(db.open() && query.exec("CREATE TABLE counters(id INTEGER PRIMARY KEY, amount "
+                                        "INTEGER)"),
+                "Create the disposable store");
+        query.finish();
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+}
+
+// A store in its own temporary directory, plus a different file (A4) in the same directory.
+class Store final {
+  public:
+    explicit Store(const QString &subdirectory = {}) {
+        require(directory_.isValid(), "Own a disposable directory");
+        const QString parent =
+            subdirectory.isEmpty() ? directory_.path() : directory_.filePath(subdirectory);
+        require(QDir().mkpath(parent), "Create the store directory");
+        path = QDir(parent).filePath("store.sqlite");
+        create_store(path);
+    }
+    QString path;
+    QString directory() const { return directory_.path(); }
+    // A4: a different canonical file, created on first use.
+    QString other() const {
+        const auto other = directory_.filePath("other.sqlite");
+        if (!QFileInfo::exists(other))
+            create_store(other);
+        return other;
+    }
+
+  private:
+    QTemporaryDir directory_;
+};
+
+inline SqlStatement put(qint64 id, qint64 amount) {
+    return {"INSERT INTO counters(id, amount) VALUES (?, ?)", {id, amount}};
+}
+
+// S4: one work item whose COMMIT (L1) or ROLLBACK (L2) acknowledgement is lost. The writer
+// fail-closes through its outcome-unknown path (sqlite_writer.cpp l.1433-1436).
+inline void latch_work(SqliteWriter &writer, WorkControlFault fault) {
+    require(SqliteWriterWorkAccess::inject_next_control_ack_loss(writer, fault) ==
+                StorageError::none,
+            "Arm one lost control acknowledgement on the idle writer");
+    const bool commit = fault == WorkControlFault::lose_next_commit_ack;
+    const auto result = qt_test_support::run_work(
+        writer,
+        [commit](SqliteWorkContext context) {
+            auto session = context.begin();
+            (void)session.execute(put(1, 10));
+            try {
+                commit ? session.commit() : session.rollback();
+            } catch (const SqliteWorkFailure &) {
+                // The uncertainty reaches the result below.
+            }
+            return QVariant();
+        },
+        10000);
+    require(result.transaction == TransactionOutcome::outcome_unknown &&
+                result.error == WorkError::uncertain_outcome,
+            "The lost acknowledgement gives outcome_unknown / uncertain_outcome");
+}
+
+// S6: an old batch with a statement error whose real ROLLBACK is reported as not established
+// by the test-only seam (sqlite-writer-v1 l.105-108, correction 3).
+inline void latch_batch(SqliteWriter &writer) {
+    require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                writer, WorkControlFault::lose_next_batch_rollback_ack) == StorageError::none,
+            "Arm the batch ROLLBACK fault on the idle writer");
+    const auto done = std::make_shared<std::optional<WriteResult>>();
+    require(writer.enqueue({put(1, 10), put(1, 20)}, [done](WriteResult r) { *done = r; }) ==
+                    StorageError::none &&
+                QTest::qWaitFor([done] { return done->has_value(); }, 10000),
+            "The failing batch completes");
+    require((*done)->error == StorageError::sql_failure && (*done)->rows.isEmpty(),
+            "The duplicate key fails the batch with sql_failure");
+    require(writer.enqueue({put(2, 20)}, [](WriteResult) {}) == StorageError::shutting_down,
+            "Admission is closed after the failed rollback");
+}
+
+enum class Latch { commit_ack, rollback_ack, batch_rollback };
+
+inline void latch(SqliteWriter &writer, Latch how) {
+    if (how == Latch::batch_rollback)
+        latch_batch(writer);
+    else
+        latch_work(writer, how == Latch::commit_ack ? WorkControlFault::lose_next_commit_ack
+                                                    : WorkControlFault::lose_next_rollback_ack);
+}
+
+} // namespace storage_047

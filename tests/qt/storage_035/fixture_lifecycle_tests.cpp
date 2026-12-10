@@ -5,6 +5,7 @@
 // written outside the writer, so setup needs no successor code.
 // The rows run through the real successor admission and the writer lifecycle. Expected
 // figures come from contract r5 and derive_b.py's per-head schedules (B5), never from a run.
+#include "../storage_047/path_forms.hpp"
 #include "contribution_review_writer_access.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "sqlite_clock_checkpoint.hpp"
@@ -16,6 +17,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QSqlRecord>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <functional>
 #include <map>
@@ -222,6 +224,15 @@ class Storage035FixtureLifecycleTests final : public QObject {
         }
         s->open();
         return s;
+    }
+
+    // STORAGE-047 A4: a different canonical file opens.
+    static void other_file_opens() {
+        QTemporaryDir other;
+        require(other.isValid() &&
+                    storage_047_forms::attempt(other.filePath("other.sqlite"), s3::setup_profile) ==
+                        StorageError::none,
+                "A4: a different canonical file opens");
     }
 
     // E12: the populated v23 store advanced through both entries.
@@ -640,6 +651,41 @@ class Storage035FixtureLifecycleTests final : public QObject {
                     "A new writer opens at head 25");
             s3::expect_rows(history(fresh), history_to(25), "History rows 24 and 25 persisted");
             s3::shutdown_writer(fresh);
+        });
+    }
+
+    // STORAGE-047 (#1170) rows 10, 11 and 27: the lease gap after an applied advance (S3c) and
+    // E39's stop-and-close (S7) release the lease for every path form (catalog l.136, l.145,
+    // l.216; sqlite-writer-v1 corrections 9 and 10).
+    void lease_gap_owner_reopens() {
+        row([this] {
+            const auto s = store();
+            applied(*s);
+            require(s->writer.open(s->path(), s3::setup_profile) == StorageError::none,
+                    "Row 10: the owner reopens after the applied advance");
+        });
+    }
+    void lease_gap_new_writer() {
+        row([this] {
+            const auto s = store();
+            applied(*s);
+            storage_047_forms::expect_each(storage_047_forms::same_file(s->path()),
+                                           StorageError::none, s3::setup_profile);
+            other_file_opens();
+        });
+    }
+    void e39_alias_and_other_file() {
+        row([this] {
+            const auto s = store();
+            const auto result =
+                advance(s->writer, {}, {{}, {}, [] { throw std::runtime_error("after_commit"); }});
+            require(result.work.transaction == TransactionOutcome::committed &&
+                        result.work.error == WorkError::work_exception,
+                    "E39: committed / work_exception");
+            require_stopped_closed(s->writer, s->path());
+            storage_047_forms::expect_each(storage_047_forms::aliases(s->path()),
+                                           StorageError::none, s3::setup_profile);
+            other_file_opens();
         });
     }
 
