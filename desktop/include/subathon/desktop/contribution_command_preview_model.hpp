@@ -135,7 +135,8 @@ class ContributionCommandPreviewModel : public QObject {
     explicit ContributionCommandPreviewModel(ContributionCommandSource &source,
                                              QObject *parent = nullptr);
 
-    // Show the scripted reply and retain its request for explicit submission.
+    // Show the server's preview reply and retain its request for explicit submission.
+    // Replace the shown preview and its request together, clearing any earlier result.
     void showPreview(const ContributionCommandRequest &request);
     std::optional<ContributionPreview> preview() const;
     // A result may carry a changed preview alongside the originally shown preview.

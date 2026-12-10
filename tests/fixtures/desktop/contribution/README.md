@@ -19,6 +19,8 @@ fixtures. The display model receives typed owned values.
   Present, Unknown or Hidden tag. Present includes its source text.
 - Calculation records capture arrival matches, exclusions, modifiers, rate and
   optional override references and intended effects. Applied effects are separate.
+  The `pending-planned` example keeps two requested-only intended effects while
+  the contribution remains Not applied and has an empty applied collection.
   Each effect includes ID, target, contribution, event, rule, action, version,
   requested value and optional actual value, cap, rounding and original-effect
   reference. Rates record snapshot, source, pair, fetched/effective rate,

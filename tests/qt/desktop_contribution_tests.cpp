@@ -308,8 +308,13 @@ class ScriptedSource final : public ContributionCommandSource {
     ScriptedSource(ContributionPreview shown, ContributionCommandResult reply)
         : shown_(std::move(shown)), reply_(std::move(reply)) {}
 
+    ScriptedSource(QList<ContributionPreview> previews, ContributionCommandResult reply)
+        : reply_(std::move(reply)), previews_(std::move(previews)) {}
+
     ContributionPreview preview(const ContributionCommandRequest &request) override {
         previewRequests.append(request);
+        if (!previews_.isEmpty())
+            return previews_.takeFirst();
         return shown_;
     }
 
@@ -324,6 +329,7 @@ class ScriptedSource final : public ContributionCommandSource {
   private:
     ContributionPreview shown_;
     ContributionCommandResult reply_;
+    QList<ContributionPreview> previews_;
 };
 
 class DesktopContributionTests : public QObject {
@@ -343,6 +349,7 @@ class DesktopContributionTests : public QObject {
         for (const auto *tag :
              {"applied", "pending", "accepted-held", "rejected", "partial", "full"})
             QTest::newRow(tag) << QString::fromLatin1(tag);
+        QTest::newRow("pending-planned") << u"pending-planned"_s;
     }
 
     void detailProjection() {
@@ -362,6 +369,39 @@ class DesktopContributionTests : public QObject {
     void commandProjection() {
         QFETCH(QString, commandTag);
         submit(commandTag, u"current"_s);
+    }
+
+    void previewReplacement_data() {
+        QTest::addColumn<bool>("submitBeforeReplacement");
+        QTest::newRow("latest-preview") << false;
+        QTest::newRow("preview-clears-result") << true;
+    }
+
+    void previewReplacement() {
+        QFETCH(bool, submitBeforeReplacement);
+        const auto first = fixtures_.command(u"batch-normal"_s);
+        const auto second = fixtures_.command(u"single-reject"_s);
+        const auto reply = submitBeforeReplacement ? fixtures_.result(u"stale"_s, first.current)
+                                                   : fixtures_.result(u"current"_s, second.current);
+        ScriptedSource source(QList{first.preview, second.preview}, reply);
+        ContributionCommandPreviewModel model(source);
+
+        model.showPreview(first.request);
+        if (submitBeforeReplacement) {
+            model.requestResult();
+            QCOMPARE(model.result(), std::optional(reply));
+        }
+        model.showPreview(second.request);
+        if (!submitBeforeReplacement)
+            model.requestResult();
+
+        const QList previewRequests{first.request, second.request};
+        const QList resultRequests{submitBeforeReplacement ? first.request : second.request};
+        QCOMPARE(source.previewRequests, previewRequests);
+        QCOMPARE(source.resultRequests, resultRequests);
+        QCOMPARE(model.preview(), std::optional(second.preview));
+        if (submitBeforeReplacement)
+            QCOMPARE(model.result(), std::nullopt);
     }
 
     void scriptedFailure_data() {

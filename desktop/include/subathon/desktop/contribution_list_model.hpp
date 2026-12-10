@@ -29,7 +29,7 @@ struct ContributionEvent {
     QString schemaVersion;
     QString origin;
     QString connection;
-    QStringList providerIds; // Scoped references supplied by the fixture source.
+    QStringList providerIds; // Scoped references supplied by the server.
     std::optional<QString> sourceTime;
     QString arrivalTime;
     std::optional<QString> sourceActor;

@@ -16,6 +16,8 @@
     "credited-count": ["effect-count", " contribution count ", "contrib-0001", "event-0001", " rule-a ", " count-a ", " rev-01 ", "+001", "+001"],
     "observed-partial": ["effect-past-partial", " timer main (ms) ", "contrib-0005", "event-refund-five", " rule-a ", " time-a ", " rev-01 ", "-075000.000", "-075000.000", " prior timer floor ", " Half-to-even at millisecond precision ", "effect-five-time"],
     "observed-full": ["effect-past-full", " contribution count ", "contrib-0006", "event-refund-six", " rule-a ", " count-a ", " rev-01 ", "-001", "-001", null, null, "effect-six-count"],
+    "planned-review-time": ["plan-review-time", " timer main (ms) ", "contrib-0007", "event-0007", " rule-b ", " time-b ", " rev-02 ", "+036000.000"],
+    "planned-review-score": ["plan-review-score", " score points ", "contrib-0007", "event-0007", " rule-b ", " score-b ", " rev-02 ", "+004.0000005"],
     "review-time": ["effect-review-time", " timer main (ms) ", "contrib-0007", "event-0007", " rule-b ", " time-b ", " rev-02 ", "+036000.000", "+030000.000", " cap +030000.000 ms "],
     "review-score": ["effect-review-score", " score points ", "contrib-0007", "event-0007", " rule-b ", " score-b ", " rev-02 ", "+004.0000005", "+004.000000", null, " Half-to-even at six decimal places "],
     "review-second": ["effect-review-second", " score points ", "contrib-0008", "event-0008", " rule-b ", " score-c ", " rev-02 ", "+003.250000", "+003.250000"],
@@ -82,11 +84,13 @@
       "applied": ["observed-full"]
     },
     {
+      "tag": "pending-planned",
       "id": "contrib-0007",
       "event": ["event-0007", " payment received ", " 01 ", " synthetic provider A ", " connection A ", [" A/connection A/payment seven "], null, " 2026-12-08T15:01:00Z ", " Supporter D ", null, null, [], " config-05 "],
       "source": [["Present", "004.2000"], ["Present", " EUR "], ["Present", " Supporter D "]],
       "states": ["Confirmed", "Ready", "Pending", "NotApplied", "None"],
-      "calculation": {"matched": [" rule-b "], "rate": "arrival"}
+      "calculation": {"matched": [" rule-b "], "rate": "arrival",
+                      "intended": ["planned-review-time", "planned-review-score"]}
     },
     {
       "id": "contrib-0008",
