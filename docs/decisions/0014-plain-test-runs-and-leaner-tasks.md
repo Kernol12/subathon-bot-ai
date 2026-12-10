@@ -76,11 +76,13 @@ were caused by the procedure.
    Follow "Merge conflicts" in the workflow for conflicts that go to the owner. The
    coordinator notes a choice in the PR when a reader needs it. A script for one
    task needs no approval when it is routine in this sense, stays in the task's
-   ignored build folder and is never committed or used by CI. The advisor runs when the coordinator
-   ends a turn or asks, and every 30 minutes otherwise. (This record first said once
+   ignored build folder and is never committed or used by CI. The advisor ran when the coordinator
+   ended a turn or asked, and every 30 minutes otherwise. (This record first said once
    an hour. The owner shortened it on 26 November 2026: in the first night the
    coordinator stopped after each step and waited about 3.5 of 6.5 hours for the next
-   hourly check.) The owner receives two digests a
+   hourly check. On 10 December 2026 the owner replaced the timed run with a
+   60-minute watchdog that every advisor run resets; "Advisor loop" in the
+   coordination page has the current rule.) The owner receives two digests a
    day. Up to two Claude tracks may run at once when their material is separate.
    The owner raised the standing In progress limit from two to three tasks in
    different modules on 26 November 2026 (`AGENTS.md` has the current limits): that
@@ -93,7 +95,8 @@ were caused by the procedure.
    for settled contracts at night, and the rule that kept malformed-input, HTTP, SDK
    and ELF material away from the Codex coordinator at night. The owner's reason: the
    coordinator and the advisor now work unattended well enough that the night rules
-   are no longer needed. The advisor runs every 30 minutes at any hour and starts a
+   are no longer needed. The advisor ran every 30 minutes at any hour until 10 December 2026
+   ("Advisor loop" in the coordination page has the current rule) and starts a
    Claude track for a security-blocked task itself. For a refused step, apply "Refused steps"
    under "Roles and providers — Claude default" in the coordination page, including the
    exceptions listed there. What depends on the owner being
@@ -102,6 +105,10 @@ were caused by the procedure.
    Until the evening of 30 November 2026 the owner allowed five In progress and
    fifteen Parked. That allowance has ended. The current In progress and
    Parked limits are in `AGENTS.md`.
+   The Claude-track provisions above record the November procedure. From the BH
+   decision of 8 December 2026, follow "Restricted material" and
+   "Security-blocked tasks" in `docs/COORDINATION.md` for current task routing
+   and refusal handling.
 3. **Fewer and larger tasks.**
    - A prerequisite found during a task becomes its own issue only when it can
      merge on its own and either blocks more than one task or is larger than about
