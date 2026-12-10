@@ -54,6 +54,8 @@ REASONS = frozenset({
     "host-arch", "deb-unexpected", "version", "architecture", "size", "sha256",
     "incomplete-set", "install-failed", "installed-state", "copyright-missing",
     "copyright-sha256",
+    # acquire: the §7.1 release-mirror fallback
+    "mirror-download",
 })
 
 # run_apt(argv, cwd) runs one apt-get command and returns its CompletedProcess.
@@ -64,6 +66,9 @@ IndexReader = Callable[[Path], Mapping[str, str]]
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess]
 # read_bytes(path) returns a file's bytes (a .deb or an installed copyright file).
 ByteReader = Callable[[Path], bytes]
+# fetch(url, headers, timeout) sends one GET without following redirects and returns
+# (status, Location header or None, body); it raises OSError on a network error or timeout.
+HttpFetch = Callable[[str, Mapping[str, str], float], tuple[int, str | None, bytes]]
 
 
 class PinError(Exception):
@@ -260,6 +265,14 @@ def acquire(manifest: Mapping, workdir: Path, run_apt: AptRunner | None = None,
     return sorted(debs.glob("*.deb"))
 
 
+# §7.1 fallback: fetches the eight pins from the release mirror into a fresh directory
+# under workdir, checks each file's size, sha256 and dpkg-deb fields, and returns the
+# saved paths for `admit`. Stub (tests stage, #1163): not implemented; returns no files.
+def acquire_mirror(manifest: Mapping, workdir: Path, fetch: HttpFetch | None = None,
+                   run: Runner | None = None) -> list[Path]:
+    return []
+
+
 def _run(argv: Sequence[str]) -> subprocess.CompletedProcess:
     """Default dpkg seam: captures stdout for parsing and echoes it to the job log."""
     result = subprocess.run(list(argv), check=False, capture_output=True, text=True,
@@ -333,7 +346,10 @@ def _default_workdir() -> Path | None:
 
 
 # CLI entry point: returns 0 on success, 1 on a PinError (reason printed to stderr).
-def main(argv: Sequence[str] | None = None) -> int:
+# The keyword seams (tests) replace apt, index, HTTP and dpkg access; None uses the real ones.
+def main(argv: Sequence[str] | None = None, *, run_apt: AptRunner | None = None,
+         read_indexes: IndexReader | None = None, fetch: HttpFetch | None = None,
+         run: Runner | None = None, read_bytes: ByteReader | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("step", choices=("validate", "acquire", "admit"))
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
@@ -347,10 +363,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             validate(manifest)
         elif args.step == "acquire":
             args.workdir.mkdir(parents=True, exist_ok=True)
-            debs = acquire(manifest, args.workdir)
+            debs = acquire(manifest, args.workdir, run_apt, read_indexes)
             print(f"acquired {len(debs)} archives in {args.workdir / DEBS_DIR}")
         else:
-            admit(manifest, sorted((args.workdir / DEBS_DIR).glob("*.deb")))
+            admit(manifest, sorted((args.workdir / DEBS_DIR).glob("*.deb")), run, read_bytes)
     except PinError as error:
         print(f"ubuntu_pins: {error.reason} {error.detail}".rstrip(), file=sys.stderr)
         return 1
