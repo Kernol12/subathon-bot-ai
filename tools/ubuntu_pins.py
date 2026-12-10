@@ -324,6 +324,20 @@ def _mirror_get(fetch: HttpFetch, url: str, label: str) -> tuple[int, str | None
         raise PinError("mirror-download", f"{label}: {type(error).__name__}") from None
 
 
+def _local_io(label: str, action: Callable[[], object]) -> object:
+    """Runs one mirror staging, archive or selection write; an OSError refuses (class only)."""
+    try:
+        return action()
+    except OSError as error:
+        raise PinError("mirror-download", f"{label}: {type(error).__name__}") from None
+
+
+def _run_quiet(argv: Sequence[str]) -> subprocess.CompletedProcess:
+    """Mirror dpkg-deb seam: captures output and echoes none, so a refusal line comes first."""
+    return subprocess.run(list(argv), check=False, capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL)
+
+
 # §7.1 fallback: fetches the eight pins from the release mirror into a fresh directory
 # under workdir, checks each file's size and sha256, then its dpkg-deb fields, and returns
 # the saved paths for `admit`. One GET per pin and at most one redirect; no index is read.
@@ -331,8 +345,9 @@ def acquire_mirror(manifest: Mapping, workdir: Path, fetch: HttpFetch | None = N
                    run: Runner | None = None) -> list[Path]:
     validate(manifest)
     fetch = fetch or _fetch
-    run = run or _run
-    directory = Path(tempfile.mkdtemp(prefix="mirror-", dir=workdir))
+    run = run or _run_quiet
+    directory = Path(_local_io("mirror directory",
+                               lambda: tempfile.mkdtemp(prefix="mirror-", dir=workdir)))
     paths = []
     for pin in manifest["packages"]:
         filename = pin["url"].rsplit("/", 1)[-1]
@@ -347,11 +362,14 @@ def acquire_mirror(manifest: Mapping, workdir: Path, fetch: HttpFetch | None = N
         digest = hashlib.sha256(body).hexdigest()
         _require(digest == pin["sha256"], "sha256", f"{filename}: {digest}")
         path = directory / filename
-        path.write_bytes(body)
-        shown = run(["dpkg-deb", "--show", SHOW_FORMAT, str(path)])
+        _local_io(filename, lambda: path.write_bytes(body))
+        try:
+            shown = run(["dpkg-deb", "--show", SHOW_FORMAT, str(path)])
+        except OSError as error:  # dpkg-deb could not run: no parse
+            raise PinError("deb-unexpected", f"{filename}: {type(error).__name__}") from None
         fields = shown.stdout.splitlines() if shown.returncode == 0 else []
         _require(len(fields) == 3 and fields[0] == pin["name"], "deb-unexpected",
-                 f"{filename}: {fields}")
+                 f"{filename}: exit {shown.returncode} {fields}")
         _require(fields[1] == pin["version"], "version", f"{filename}: {fields[1]}")
         _require(fields[2] == pin["architecture"], "architecture", f"{filename}: {fields[2]}")
         print(f"mirror: {filename} {digest}")
@@ -419,19 +437,11 @@ def admit(manifest: Mapping, debs: Sequence[Path], run: Runner | None = None,
         print(pin["copyright_path"], pin["copyright_sha256"])
 
 
-def _handoff(action: Callable[[], None]) -> None:
-    """Runs one selection write or withdrawal; a local I/O failure refuses (class name only)."""
-    try:
-        action()
-    except OSError as error:
-        raise PinError("mirror-download", f"admit selection: {type(error).__name__}") from None
-
-
 def _publish_selection(workdir: Path, name: str) -> None:
     """Atomically names the directory `admit` reads (a rename replaces the file whole)."""
     pending = workdir / f"{ADMIT_FROM}.new"
-    _handoff(lambda: pending.write_text(name, encoding="utf-8"))
-    _handoff(lambda: os.replace(pending, workdir / ADMIT_FROM))
+    _local_io("admit selection", lambda: pending.write_text(name, encoding="utf-8"))
+    _local_io("admit selection", lambda: os.replace(pending, workdir / ADMIT_FROM))
 
 
 # Returns the archives of the published selection; refuses when none is published or valid.
@@ -475,7 +485,8 @@ def main(argv: Sequence[str] | None = None, *, run_apt: AptRunner | None = None,
             validate(manifest)
         elif args.step == "acquire":
             args.workdir.mkdir(parents=True, exist_ok=True)
-            _handoff(lambda: (args.workdir / ADMIT_FROM).unlink(missing_ok=True))
+            withdraw = (args.workdir / ADMIT_FROM).unlink
+            _local_io("admit selection", lambda: withdraw(missing_ok=True))
             try:
                 debs, where = acquire(manifest, args.workdir, run_apt, read_indexes), DEBS_DIR
             except PinError as error:
