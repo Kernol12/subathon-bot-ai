@@ -589,25 +589,35 @@ snapshot path is unchanged.
 
 - **When.** The CLI step `acquire` runs the snapshot acquisition above unchanged. Only if it
   refuses with `apt-update` or `apt-download` (a nonzero apt-get exit) does one fallback
-  acquisition run in the same step, after `ubuntu_pins: fallback after <reason> …` on stdout;
-  the failure is not classified further. Any other refusal, including an index refusal (the
-  signed snapshot contradicts a pin), fails closed with no fallback.
+  acquisition run in the same step; the failure is not classified further. Any other refusal,
+  including an index refusal (the signed snapshot contradicts a pin), fails closed with no
+  fallback. The private APT calls inherit stdout and stderr, so APT’s original failure text
+  remains visible even when the fallback succeeds. Before fetching any mirror asset, emit
+  `ubuntu_pins: fallback after <reason>` on stdout with the original refusal reason. The §7
+  refusal line is the helper’s own stderr diagnostic.
 - **Source.** One pre-release (not "latest") of this repository on a tag at a `main` commit,
   titled as a CI input mirror for the snapshot pins. Its assets are the eight pinned `.deb`
-  files unchanged, each named by its pool file name (the last segment of its `url`). The tag
+  files unchanged, each named by its pool file name (the last segment of its `url`), and, for
+  source availability only, the Ubuntu source packages of their four sources at the pinned
+  versions (each `.dsc` and the files it lists, unchanged), which CI never fetches. The tag
   is `ubuntu-pins-<ID>` with the manifest's `snapshot` ID, so no key is added and a pin change
-  (new ID, Refresh) needs a new release. No asset is ever replaced. The coordinator publishes
-  it after this contract's review approves and reads back each asset through the URL below.
+  (new ID, Refresh) needs a new release. No asset is ever replaced. After contract approval
+  and licence confirmation, the coordinator publishes the release, downloads every asset
+  through the URL below, compares its size and sha256 with the manifest, and records the
+  release URL and read-back results in the PR.
 - **Download, no retry.** Per pin, one HTTPS GET of
   `https://github.com/Kernol12/subathon-bot-ai/releases/download/ubuntu-pins-<ID>/<pool file name>`
   with no token or credential (public repository) and a 120-second timeout; no request is
-  repeated and no other URL is built. GitHub's redirect to its asset storage is part of that
-  download. A non-200 final answer, network error or timeout refuses with the new reason
-  `mirror-download`; no further pin is fetched.
-- **Checks before `admit`.** Each file is saved under its pool file name in a fresh directory;
-  size and sha256 equal the manifest (`size`, `sha256`), and `dpkg-deb --show` gives the pin's
-  Package, Version and Architecture (`deb-unexpected`, `version`, `architecture`). `admit` then
-  runs unchanged on only these eight files, none from the snapshot attempt; a refusal installs nothing.
+  repeated and no other URL is built. Follow at most one redirect, from the release URL to
+  credential-free HTTPS on `release-assets.githubusercontent.com`. Refuse any other redirect
+  as `mirror-download` before requesting its target. A non-200 final answer, network error or
+  timeout refuses with the new reason `mirror-download`; no further pin is fetched.
+- **Checks before `admit`.** Each file is saved under its pool file name in a fresh directory.
+  For each file, verify its manifest size (`size`) and sha256 (`sha256`) before invoking
+  `dpkg-deb --show`. Refuse a failed parse or a Package mismatch as `deb-unexpected`, a
+  Version mismatch as `version`, and an Architecture mismatch as `architecture`. Then run
+  `admit` unchanged on only the eight verified mirror files, none from the snapshot attempt.
+  A refusal before the install call installs nothing.
 - **Trust.** No InRelease signature or Packages index is checked on this path. Each pin's size
   and sha256 came from the signed snapshot (InRelease → Packages → manifest) and are reviewed
   in Git, so a file matching both is the same bytes whatever served it; that check replaces them.
