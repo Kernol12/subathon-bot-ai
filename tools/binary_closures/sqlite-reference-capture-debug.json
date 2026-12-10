@@ -237,6 +237,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/server_contribution_review_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_credential_readiness_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_dev_server_acceptance": "qt-test",
+    "build/sqlite-reference-capture-debug/tests/qt/server_keyed_recovery_writer": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_milestone_group_decisions_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_milestone_group_restart_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_milestone_timeline_acceptance": "qt-test",

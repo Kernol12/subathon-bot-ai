@@ -636,8 +636,9 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
 endif()
 
-# #1252 tests stage (default OFF, in no CI job): intentional red against the keyed recovery
-# stub. Rows A17/A23a and A24/A26 compile into the two storage_035 executables (1252.14).
+# #1252 (default OFF; the CI reviewed SQL suites job turns it on): the keyed recovery writer
+# allowance suite. Rows A17/A23a and A24/A26 compile into the two storage_035 executables
+# (1252.14), so they need SUBATHON_BUILD_STORAGE_035_STAGE1 too.
 if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
     if(NOT TARGET subathon_sqlite_writer)
         message(FATAL_ERROR "The #1252 tests need the Qt SQL writer (for example sqlite-writer-debug)")
@@ -645,7 +646,7 @@ if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
     subathon_add_qt_suite(server_keyed_recovery_writer
         NAME keyed-recovery-writer SOURCES keyed_recovery_writer_tests.cpp
         LIBRARIES subathon_sqlite_writer
-        LABELS "keyed-recovery-writer;intentional-red" TIMEOUT 500)
+        LABELS "keyed-recovery-writer" TIMEOUT 500)
     target_include_directories(server_keyed_recovery_writer PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src")
     if(SUBATHON_BUILD_STORAGE_035_STAGE1)
