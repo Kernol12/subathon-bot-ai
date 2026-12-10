@@ -43,6 +43,13 @@ META = {b'x-forwarded-for': [b'127.0.0.1'], b'x-forwarded-proto': [b'https'],
         b'x-forwarded-host': [HOST.encode()], b'via': [b'1.1 Caddy']}
 HEAD_LIMIT = 1 << 17
 BODY_LIMIT = 1 << 16
+# #1206 tests stage T1 (bundled-edge-upstream-v1): its new and revised rows run only when the
+# default-OFF CMake option SUBATHON_BUILD_DEPLOYMENT_1206_T1 sets this variable (README).
+T1206 = os.environ.get('SUBATHON_DEPLOYMENT_1206_T1') == '1'
+# Its §5 UPSTREAM_KEYS: the admitted upstream transport members, exactly these ten JSON keys.
+UPSTREAM_KEYS = ('protocol', 'versions', 'compression', 'dial_timeout', 'response_header_timeout',
+                 'read_buffer_size', 'write_buffer_size', 'max_conns_per_host', 'write_timeout',
+                 'max_response_header_size')
 
 
 def chain_refusal(root=None):
