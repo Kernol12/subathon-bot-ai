@@ -6,7 +6,8 @@ citation conventions (`C:`, `B:`, `R:` at r3, `H:`) and base commit apply here u
 
 ## R5. Admission owner thread and header text (G3)
 
-Admission is two steps; neither waits for the other thread.
+Admission is the IO reservation inside the live scope (§R4, route 1-A) and one Qt step;
+neither waits for the other thread.
 
 ```cpp
 // api_host_auth.hpp (server-private: it names session_policy::Pin). Additive.
@@ -21,10 +22,13 @@ Result<AuthPeer> Ingress::auth_peer(const PeerLease &);
 // Qt owner thread only (the SESSION-010 policy owner). ONE synchronized step under
 // the host lock: peer live and NOT ordered (ordered_peer, R600C-4), pin current
 // (is_current && acquire()==pin), purpose from the compiled route table with a
-// registered dispatcher, simulated producer present (§R4), transport budget
-// registered (G4), auth request <= AuthLimits::requests within host
-// associations/per_peer, permit free (busy), request + first-stage records,
-// initial payload/response/control reserves. Any refusal reserves nothing.
+// registered dispatcher, a reserved job in the handoff (§R4; the simulated producer
+// in tests), transport budget registered (G4), auth request within host
+// associations/per_peer, initial payload/response/control reserves. The IO
+// reservation (§R4: permit, request + first-stage records, job) is adopted on
+// success; a refusal it recorded is returned in the place of the shipped check it
+// replaces. Any refusal wipes and frees the job, releases that reservation and
+// reserves nothing else.
 AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer, const session_ingress::Handoff &,
                                                        AuthPurpose);
 // Additive sink (R600C-7); session_host::HandoffSink stays unchanged.
@@ -34,12 +38,16 @@ using AuthHandoffSink = std::function<void(AuthPeer, session_ingress::Handoff, A
 **Purpose (R600C-7).** `AuthPurpose` comes only from the trusted compiled route table of
 host composition (C:50–51 "trusted compiled purpose") (RC3): the transport maps the
 request's bound route index to its compiled auth purpose on IO. No client field, handoff
-value or SESSION-010 purpose supplies it. Stock composition has no auth route, consistent
-with S1.
+value or SESSION-010 purpose supplies it; the AUTH hook (§R4) takes its AUTH routes from
+the same compiled table at its cold install. Stock composition has no auth route until
+#1280 (§R4).
 
 The transport calls `auth_peer` and SESSION-010 `release` on IO in the same request
-callback and posts the token, the handoff and the purpose to Qt through the additive
-`AuthHandoffSink`. **Ordered peers (R600C-4).** Login is HTTP; ordered peers are the
+callback and posts the token, the handoff with its inert job handle (§R4) and the purpose
+to Qt through the additive `AuthHandoffSink`. For a Qt-step refusal, "reserving nothing"
+and "nothing reserved" here and below mean: the refusal wipes the job and releases the IO
+reservation before it returns, and adds no other reservation (advisor 1129.1 Q2, 1129.2
+Q-C). **Ordered peers (R600C-4).** Login is HTTP; ordered peers are the
 push/WebSocket path of corrections §1.1. `try_begin_auth` refuses `ordered_peer` on a
 peer marked ordered, reserving nothing; T1a must contain a row proving it. C:485 stays:
 the auth body never passes through `Ingress::try_submit`, `CommandView` or `OwnedReply`.

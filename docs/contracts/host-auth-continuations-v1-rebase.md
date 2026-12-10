@@ -25,7 +25,7 @@ limit: this one (§R0–§R1), [part 2](host-auth-continuations-v1-rebase-part-2
 generation"), C:144–145 (stage-kind list, RC20), C:146–153 (execute/complete binding),
 C:196 ("policy/generation, installation/readiness"; the phase part under RC20),
 C:202–203 (`clock()`), C:211 and C:275–293 (admission owner
-and order; see §R4 for the open part), C:234–241 (execution binding and transaction
+and order; §R4–§R5, route 1-A), C:234–241 (execution binding and transaction
 ownership), C:258–264 (generation form only), C:309–313 (comparison mechanism only),
 C:348–354 ("host-owned transaction"; C:349 "alongside existing guarded installation
 operations" is removed, §R3), C:359 (bound read result, RC18), C:380–382 (finalization
@@ -36,8 +36,9 @@ Rule rows below map each one.
 
 **Fail-closed rule.** Each guarantee a removed facade carried survives through a shipped
 mechanism named here, or the operation refuses. No removed host facade is restored and no
-merged import changes; §R4 names the one point not possible today (S1, open limitation
-under advisor 600.2, follow-up #1129).
+merged import changes. §R4 names the one point that needed an additive SESSION-010 hook
+(S1, advisor 600.2); #1129 adds it under route 1-A (advisor 1129.1), and production stays
+`unavailable` until #1280 registers the AUTH route.
 
 ## R0. Rule map
 
@@ -56,7 +57,7 @@ under advisor 600.2, follow-up #1129).
 | C:196 host checks "policy/generation, installation/readiness" | B:36–37 activation; `Inspection::storage_active` | Policy: §R4. Installation: §R3. Readiness: storage active, else refuse `unavailable`. |
 | C:258–264 generation "`g`+canonical U64 decimal<=21 bytes … Same generation requires the SAME live producer/immutable snapshot" | `session_policy.cpp:102–104` `"g" + std::to_string(generation)`; `:278–284` | §R4: identical form; no change. |
 | C:309–313 "compare original snapshot/producer against the actual current producer" | `session_policy.cpp:303–305` `is_current`; precedent `session_host.cpp:76–81` | §R4. |
-| C:211, C:275–293 `try_begin_auth(scope, borrowed_input)` on IO "while the SAME scope is live" | `session_ingress.cpp:246–257` release retires raw bytes and revokes the scope before the handoff leaves IO; `session_policy.hpp:86–87` Qt-only policy | §R4–R5: admission on Qt with the carried Pin. Plaintext transfer: S1 (open limitation, #1129). |
+| C:211, C:275–293 `try_begin_auth(scope, borrowed_input)` on IO "while the SAME scope is live" | `session_ingress.cpp:246–257` release retires raw bytes and revokes the scope before the handoff leaves IO; `session_policy.hpp:86–87` Qt-only policy | §R4–R5 (route 1-A, #1129): the additive SESSION-010 AUTH hook reserves on IO and decodes in two passes inside the live scope; the Qt step admits with the carried Pin. S1 is resolved; production stays `unavailable` until #1280. |
 | C:348–354 facades "in its actual host-owned transaction, alongside existing guarded installation operations" | B:104 | §R1: the transaction belongs to the auth stage unit. §R3: no installation operation is exposed. |
 | C:416–417 "Ordinary schema8 startup remains API-001's inspect/read/acknowledgment chain" | B:25–37 catalog inspection then installation read on the current compiled head | Read "schema8" as the current compiled head; the chain is unchanged. |
 | C:444–448 "enters a FRESH synchronous publication scope" | B:72–75 response leases; `Transport::handoff(ResponseLease)` | §R1: `finish_auth` hands off a nonsecret reply through the shipped lease path; secret bearers refuse (C:449–450 already excludes them). |

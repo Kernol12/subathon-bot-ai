@@ -105,44 +105,103 @@ clears the latch (`:284–294`, `latched_ = false`) (RC19). Q holds a superseded
 most until its next check or its lease end (12000 ms), with at most 32 such requests;
 composition must size `retained_snapshots` for that.
 
-**Same scope live versus release.** Begin-before-release is not possible without
-changing SESSION-010: the only live-scope code is `Binding::visit` inside the exclusive
-capture callback (`account_capture.hpp` "an existing foreign hook is a conflict"), and
-`is_current` is Qt-only (`session_policy.hpp:86–87`). Carrying the Pin through the
-handoff works for the nonsecret admission facts: policy identity and peer provenance.
-The purpose comes from the trusted compiled route table (§R5). API-013 adopts this.
-C:12's import of account-ingress v1 R2 is unchanged.
+**Same scope live versus release (route 1-A; #1129, advisor 1129.1 and 1129.2).** The
+password is decoded on IO inside the live scope, after an IO reservation, and Q is admitted
+on Qt with the carried Pin. An additive AUTH hook of SESSION-010 makes this possible. It
+is installed cold on the one `Binding`, as a member of the binding, with no second
+`ac::install`, and it runs inside `Binding::visit` only for a route whose trusted compiled
+purpose is AUTH (R600C-7), after the existing registry, `bound` and guard checks. Its
+order is fixed:
 
-**S1: open limitation (advisor 600.2, option (a)).** The password plaintext cannot
-follow either option with SESSION-010 as shipped:
+1. **Pin check.** The scope's pin must be non-null and equal to the binding's current pin.
+   This catches a null, superseded or suspended pin, which covers stop. A request whose
+   scope is no longer live (disconnect) has no visit. Either refusal comes before any
+   reservation or decode.
+2. **Pass 1** of the compiled route decoder runs over borrowed body slices. It checks the
+   syntax and the decoded lengths and owns no plaintext (C:282–284, C:295). A malformed
+   body or trailing bytes refuse here and reserve nothing.
+3. **Host reservation port.** One short synchronized step under the host lock (C:284)
+   reserves the permit, the request record, the first-stage record and the one guarded,
+   locked job allocation of max(password length, 1) bytes (C:289, C:486). It refuses
+   `stopping`, a password over `AuthLimits::password_bytes` (`resource_limit`, before any
+   job exists), a busy permit (`busy`, C:285) and full records or a failed allocation
+   (`resource_limit`), and then reserves nothing. It touches only in-memory host admission
+   resources and writes nothing authoritative or persistent off Qt.
+4. **Pass 2** writes the decoded password straight into the job, with no intermediate
+   string (C:296, C:486). It also yields the original username selection as bounded
+   nonsecret metadata (C:485), whose grammar and bound belong to the decoder. A pass-2
+   failure wipes the whole job and releases the reservation (C:483).
+5. **Handle.** The hook records in the scope's handoff only an inert job handle. The handle
+   holds the reserved job, or the port's refusal when step 3 refused. `release` is
+   unchanged: retire, revoke, then the handoff and its handle leave only on a clean
+   disposition. When no handoff leaves (unclean, cancelled, stopped), the handle wipes the
+   job and releases the reservation (C:482, C:486).
 
-- `session_ingress.cpp:246–255`: `Binding::release` first calls
-  `const auto disposition = bh::ingress::retire(request);`, then
-  `scope->live = false; // revoke before any publication of the result` and
-  `scope->pin.reset();`. The raw request is gone before the handoff reaches Qt.
-- `session_ingress.hpp:47–50`: `struct Handoff { Outcome outcome; Provenance provenance; };`
-  has no password-bearing field. Shipped SESSION-010 also has no AUTH route purpose
-  (`session_transport.hpp:12`).
-- C:12 imports account ingress v1 R2 "unchanged", and C:19 keeps its "no raw-request
-  replay"; the bytes cannot be re-read after release.
-- C:289: "Only successful reservation permits the one guarded job allocation/decode".
-  The Qt reservation (§R5) therefore cannot precede a decode that has to run on IO before
-  release.
+On Qt, `try_begin_auth` runs the R5 step (§R5). It runs the full
+`is_current(pin) && acquire() == pin` check before any stage, lookup or effect (C:290;
+`account-ingress-v1.md:324–326`). On success it adopts the reserved job as Q's. On any
+refusal it wipes and frees the job and releases the permit and the records before any
+stage. A refusal recorded by the port is returned in the place of the shipped check it
+replaces, so the shipped refusal order holds. The binding's pin does not mirror a policy
+latch. So a latched but unsuspended policy gets the decode at IO, then the Qt refusal; the
+job is wiped and freed and the permit released before any stage. A suspended pin at IO
+gets no decode, no job and no permit.
 
-**Interim (binding).** Production `try_begin_auth` has no password producer. It answers
-`unavailable` and reserves and admits nothing: no association, no permit, no request or
-stage record, no job allocation, no lease. T1a must contain a row proving exactly this:
-with no producer registered, `try_begin_auth` returns `unavailable`, the permit stays free,
-no job exists and `inspect()` shows no new association or lease.
+The guarantees are unchanged. **No raw-request replay** (C:19): the bytes are read once,
+inside the live visit, and nothing reads them after retire. **Release order**
+(`session_ingress.cpp:250–261`): retire, revoke, then the handoff; the order is unchanged.
+**Capture exclusivity** (`account-capture-abi-v1.md:17`, `:128`): the hook belongs to the
+one installed binding. C:12's import of account-ingress v1 R2 is unchanged. The job is the
+separately owned typed authentication-secret command that `account-ingress-v1.md:197–199`
+requires, and C:470 places it at API-013's SESSION-010/011 adapter boundary. No reverse
+dependency is added (C:499): the host passes the reservation port to the binding in
+composition. The typed job transfer carries the password only. It does not foreclose a
+second secret kind.
 
-**Simulated producer (R600C-3).** The simulated producer in the `testing` namespace is
-the ONLY path to a successful `try_begin_auth`, for every admitted-path row, and it is
-the only way the job is filled (E28, E30). It is defined in a translation unit linked
-only into test targets. Production targets contain no registration entry point and no
-symbol for it; their producer slot is always empty. The test review checks this on the
-built production library by a symbol and link check. The PR body and the proof list
-every row that uses it with evidence level "simulated", never "integrated". #1129 owns
-converting those rows to real-producer rows.
+**Methods and bodies (advisor 1129.1 Q3).** POST with a raw body of at most 4096 bytes
+(C:299–300) is allowed only on a route whose trusted compiled purpose is AUTH. Every other
+route keeps today's GET-only and empty-body checks unchanged. POST or a body on a non-AUTH
+route still refuses.
 
-**Follow-up.** #1129 [API-013-PWD] "Password producer for host auth continuation" (Planned,
-tier A) decides between an additive SESSION-010 hook and the #1127 adapter; it blocks #585.
+**Route decoder (advisor 1129.2).** The route decoder is a compiled two-pass port with
+pass 1 and pass 2 as above (C:295–297). #1129 chooses no login wire format (C:279,
+`local-login-authority-v1.md:114–115`). Production has the port and no concrete decoder.
+Tests use a test-only grammar in the `testing` namespace, defined in a translation unit
+linked only into test targets, as for the simulated producer below.
+
+**S1: resolved by route 1-A; production stays unavailable (advisor 600.2, 1129.1).**
+Shipped SESSION-010 could not carry the password, for four reasons:
+
+- `release` retires the raw request before the handoff reaches Qt
+  (`session_ingress.cpp:250–261`).
+- `Handoff` had no secret field (`session_ingress.hpp:47–50`).
+- The bytes cannot be re-read after release (C:12, C:19).
+- C:289 forbids a decode before the reservation.
+
+The hook above respects all four: it decodes before release, inside the live scope, after
+the reservation, and it adds only the inert handle. Stock composition registers no AUTH
+route, no hook decoder and no concrete decoder, so production `try_begin_auth` stays
+`unavailable` until #1280 (below).
+
+**Interim (binding, until #1280).** Production `try_begin_auth` receives no reserved job
+in any handoff. It answers `unavailable` and reserves and admits nothing: no association,
+no permit, no request or stage record, no job allocation, no lease. T1a must contain a row
+proving exactly this. With no producer registered, `try_begin_auth` returns `unavailable`,
+the permit stays free, no job exists and `inspect()` shows no new association or lease.
+
+**Simulated producer (R600C-3).** The simulated producer in the `testing` namespace stays
+a test-only path into `try_begin_auth`. It is defined in a translation unit linked only into
+test targets. Production targets contain no registration entry point and no symbol for it,
+and their producer slot is always empty. The test review checks this on the built
+production library by a symbol and link check. Every row that uses it is listed with
+evidence level "simulated", never "integrated". #1129's case table converts the
+admitted-path rows (HC08–HC22, HC41, HC45, E28, E30 and every other row that needs a
+successful `try_begin_auth`) to rows through the hook, the reservation port and the
+test-only grammar. It names each row that stays simulated, with the reason.
+
+**Follow-up.** #1280 [API-013-REG] "Register the AUTH route, real producer and login body
+decoder in stock composition" registers them. Its concrete login body decoder follows
+#973's schema. It is blocked by #1129, #973 and #1127, and #1127's erasure rows (§R8 G5:
+HC31, the HC33 raw part, HC35, HC37 and HC40) must pass first. Real enablement still needs
+C:81's transport budget (SESSION-012, #606) and C:479's DEPLOYMENT-007/008 admission of the
+selected AUTH route and body profile.
