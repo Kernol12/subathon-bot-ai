@@ -10,9 +10,10 @@ Contract: docs/contracts/ci-setup-gates-v1.md §7 and §7.1.
 Standard library only. No step retries; every refusal fails closed.
 
 Usage: python3 tools/ubuntu_pins.py validate|acquire|admit [--manifest PATH] [--workdir DIR]
-`acquire` and `admit` share one work directory (default $RUNNER_TEMP/ubuntu-pins);
-`acquire` leaves the archives in its `debs` subdirectory for `admit`, or, after the
-fallback, in a fresh mirror directory whose name it writes to the `admit-from` file.
+`acquire` and `admit` share one work directory (default $RUNNER_TEMP/ubuntu-pins).
+`acquire` first withdraws any earlier selection; only after it succeeds does it publish,
+atomically in the `admit-from` file, the directory holding its archives: `debs`, or the
+fresh mirror directory after the fallback. `admit` refuses without a valid selection.
 """
 from __future__ import annotations
 
@@ -40,7 +41,8 @@ SUITES = ("noble", "noble-updates", "noble-security")
 PACKAGE_COUNT = 8
 HOST_ARCH = "amd64"
 DEBS_DIR = "debs"
-ADMIT_FROM = "admit-from"  # names the mirror directory for `admit` after the fallback
+ADMIT_FROM = "admit-from"  # the selection: names the directory `admit` reads
+_SELECTION = re.compile(r"debs|mirror-[a-z0-9_]+")  # `debs` or a tempfile.mkdtemp mirror name
 MIRROR_BASE = "https://github.com/Kernol12/subathon-bot-ai/releases/download"
 MIRROR_ASSET_HOST = "release-assets.githubusercontent.com"  # the one allowed redirect target
 MIRROR_TIMEOUT = 120
@@ -412,6 +414,32 @@ def admit(manifest: Mapping, debs: Sequence[Path], run: Runner | None = None,
         print(pin["copyright_path"], pin["copyright_sha256"])
 
 
+def _handoff(action: Callable[[], None]) -> None:
+    """Runs one selection write or withdrawal; a local I/O failure refuses (class name only)."""
+    try:
+        action()
+    except OSError as error:
+        raise PinError("mirror-download", f"admit selection: {type(error).__name__}") from None
+
+
+def _publish_selection(workdir: Path, name: str) -> None:
+    """Atomically names the directory `admit` reads (a rename replaces the file whole)."""
+    pending = workdir / f"{ADMIT_FROM}.new"
+    _handoff(lambda: pending.write_text(name, encoding="utf-8"))
+    _handoff(lambda: os.replace(pending, workdir / ADMIT_FROM))
+
+
+# Returns the archives of the published selection; refuses when none is published or valid.
+def _selected_archives(workdir: Path) -> list[Path]:
+    try:
+        name = (workdir / ADMIT_FROM).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        name = ""
+    _require(_SELECTION.fullmatch(name) is not None and (workdir / name).is_dir(),
+             "incomplete-set", "no valid acquisition selection; run `acquire` first")
+    return sorted((workdir / name).glob("*.deb"))
+
+
 def _load(path: Path) -> Mapping:
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -442,6 +470,7 @@ def main(argv: Sequence[str] | None = None, *, run_apt: AptRunner | None = None,
             validate(manifest)
         elif args.step == "acquire":
             args.workdir.mkdir(parents=True, exist_ok=True)
+            _handoff(lambda: (args.workdir / ADMIT_FROM).unlink(missing_ok=True))
             try:
                 debs, where = acquire(manifest, args.workdir, run_apt, read_indexes), DEBS_DIR
             except PinError as error:
@@ -450,13 +479,10 @@ def main(argv: Sequence[str] | None = None, *, run_apt: AptRunner | None = None,
                 print(f"ubuntu_pins: fallback after {error.reason}", flush=True)
                 debs = acquire_mirror(manifest, args.workdir, fetch, run)
                 where = debs[0].parent.name
-                (args.workdir / ADMIT_FROM).write_text(where, encoding="utf-8")
+            _publish_selection(args.workdir, where)
             print(f"acquired {len(debs)} archives in {args.workdir / where}")
         else:
-            admit_from = args.workdir / ADMIT_FROM
-            source = (args.workdir / admit_from.read_text(encoding="utf-8") if admit_from.exists()
-                      else args.workdir / DEBS_DIR)
-            admit(manifest, sorted(source.glob("*.deb")), run, read_bytes)
+            admit(manifest, _selected_archives(args.workdir), run, read_bytes)
     except PinError as error:
         print(f"ubuntu_pins: {error.reason} {error.detail}".rstrip(), file=sys.stderr)
         return 1
