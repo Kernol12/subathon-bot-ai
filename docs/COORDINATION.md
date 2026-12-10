@@ -179,12 +179,12 @@ after every fresh start of the coordinator.
 
 **Limits.**
 
-- **Soft limit: 150,000 tokens or more.** The session reached it at the time of the
+- **Soft limit: 250,000 tokens or more.** The session reached it at the time of the
   first step in its log with that size. Read that time from the log, not from the
   advisor's clock, and record it in the advisor's handoff file in the same run, so
   that it survives the advisor's own fresh starts. From this limit on the sequence
   below runs.
-- **Hard limit: 220,000 tokens or more, or two hours after the recorded time,
+- **Hard limit: 350,000 tokens or more, or two hours after the recorded time,
   whichever comes first.** The fresh start should have happened before. When a
   session reaches this limit without one, the advisor tells the owner in the next
   digest which delay caused it.
