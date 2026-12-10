@@ -1264,8 +1264,8 @@ jobs:
           persist-credentials: false
       - name: Prepare authenticated Ubuntu package acquisition
         run: python3 tools/prepare_ubuntu_apt.py
-      - name: Acquire the exact Ubuntu SDK inputs from the fixed snapshot
-        # One private signed apt update and one download, no retry (ci-setup-gates-v1 §7).
+      - name: Acquire the exact Ubuntu SDK inputs
+        # The fixed snapshot, else one release-mirror fallback; no retry (ci-setup-gates-v1 §§7–7.1).
         run: python3 tools/ubuntu_pins.py acquire
       - name: Verify exact Ubuntu SDK inputs before installation, then install them
         run: python3 tools/ubuntu_pins.py admit
