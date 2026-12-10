@@ -138,10 +138,12 @@ loop below and set it again. It replaces the timed run every 30 minutes that
 "Fresh starts" below says who creates the task.
 
 Before the advisor sends the coordinator anything in a run, it reads the size of
-the coordinator's session and applies "Fresh starts" below. A message that the
-sequence there requires goes first. Decisions and discrepancies of the same run
-follow it; when it was the fresh start itself, they go to the fresh session, each
-complete in itself, because that session does not remember the question.
+the coordinator's session and applies "Fresh starts" below. While the sequence there runs,
+the advisor sends the coordinator only the messages of that sequence. It still
+does every step below in every run, but it records each decision and each
+discrepancy that it would send in its handoff file as owed to the coordinator,
+instead of sending it. "Fresh starts" says when they are delivered. This is the one
+exception to sending a discrepancy in the same turn (step 5).
 
 1. Read the coordinator's new messages.
 2. Find every question in dialogs and numbered messages.
@@ -187,9 +189,8 @@ after every fresh start of the coordinator.
   below runs.
 - **Hard limit: 220,000 tokens or more, or two hours after the recorded time,
   whichever comes first.** The fresh start should have happened before. When a
-  session reaches this limit without one, the advisor sends the coordinator nothing
-  but the messages of the sequence until the fresh start is sent, and tells the
-  owner in the next digest which delay caused it.
+  session reaches this limit without one, the advisor tells the owner in the next
+  digest which delay caused it.
 
 **The fresh-start note.** The committed
 [checkpoint](../progress/coordinator-checkpoint.md) changes only through a PR, so it
@@ -218,7 +219,7 @@ assignments or blockers still goes into the checkpoint through its PR.
 2. The turn that this message starts is a note turn. The coordinator writes the
    note and ends the turn, saying that the note is ready. It starts no stage and no
    helper and handles no report in that turn; a report that arrives goes into the
-   note as not yet handled.
+   note as not yet handled, with the cleanup that is due for its session.
 3. In the run that this turn end starts, the advisor checks the note. It compares
    it with the board and GitHub, with the coordinator's thread as T3 shows it (its
    running delegated tasks, their reports and its watched PRs) and with the open
@@ -251,6 +252,18 @@ note's time and places every helper report among them through the note. It
 compares the PRs that the thread watches with the note and keeps the existing
 watches; it creates no second watch for a PR.
 
+For a helper whose report waited in this way, the first turn of the fresh session
+counts as the turn in which its session finished: the coordinator does the cleanup
+that "Temporary files" in [the workflow](AGENT_WORKFLOW.md) requires for it in that
+turn, before any other task work and before it frees a slot. This is the one
+exception to cleaning up in the turn a session finishes, and it does not delay the
+fresh start.
+
+Directly after the fresh start, in the same run, the advisor delivers what it
+recorded as owed to the coordinator and clears the record. Each item is complete in
+itself, because the fresh session does not remember the question. The record
+survives note corrections and the advisor's own fresh starts.
+
 **Authority.** The owner allows this one kind of restart in advance. Every other
 restart, replacement or takeover of the coordinator still needs the owner's own
 words in the coordinator's thread.
@@ -266,22 +279,24 @@ creation, change or deletion of a scheduled task needs the owner's word; pausing
 and resuming on the owner's word stay as they are.
 
 **Reporting.** Directly before it sends a fresh start, the advisor records in its
-handoff file the measurements of the ending session: its size and its three
-largest reads, each with what was read and its size. In its next run it confirms
-that the fresh session started: the newest step in the coordinator's session log is
-later than the message and smaller than the soft limit. Only then does it record
-the time of the fresh start, the hours since the fresh start before it (or since
-the session began, when there was none), and count it. Every digest gives, for the
-time since the previous digest:
+handoff file the ending session: its identifier, its log and its size. In its next
+run it confirms the fresh start: the coordinator's thread has a session with another
+identifier whose first step is later than the fresh-start message. The time of that
+first step is the time of the fresh start. Only then does the advisor record that
+time and the hours since the fresh start before it (or since the ended session
+began, when there was none), and count it. Until it is confirmed, the sequence has
+not ended. Every digest gives, for the time since the previous digest:
 
 - each confirmed fresh start of the coordinator with its time and those hours, or
   the statement that there was none;
-- the three largest reads of the coordinator in that time, taken from the records
-  of the sessions that ended and from the log of the current session.
+- the three largest reads of the coordinator among the steps dated in that time,
+  each with what was read and its size. They are taken from the logs of every
+  coordinator session that had a step in that time, ended or current.
 
-The handoff file keeps the time of the latest confirmed fresh start and the number
-already reported to the owner. For each of the first three, the digest also says
-what was lost or had to be asked again.
+The handoff file keeps the logs of the ended sessions since the previous digest,
+the time of the latest confirmed fresh start and the number already reported to
+the owner. For each of the first three, the digest also says what was lost or had
+to be asked again.
 
 ### Not the advisor's
 
