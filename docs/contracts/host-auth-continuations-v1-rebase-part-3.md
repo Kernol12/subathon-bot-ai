@@ -44,10 +44,45 @@ the same compiled table at its cold install. Stock composition has no auth route
 
 The transport calls `auth_peer` and SESSION-010 `release` on IO in the same request
 callback and posts the token, the handoff with its inert job handle (§R4) and the purpose
-to Qt through the additive `AuthHandoffSink`. For a Qt-step refusal, "reserving nothing"
-and "nothing reserved" here and below mean: the refusal wipes the job and releases the IO
-reservation before it returns, and adds no other reservation (advisor 1129.1 Q2, 1129.2
-Q-C). **Ordered peers (R600C-4).** Login is HTTP; ordered peers are the
+to Qt through the additive `AuthHandoffSink`. **Reserves nothing (advisor 1129.3
+reading 2).** For a Qt-step refusal, "reserving nothing" and "nothing reserved" here and
+below mean: before `try_begin_auth` returns, the permit is free, the job is wiped and
+freed, the request and first-stage records are released, and there is no association or
+lease. Rows assert this with `inspect()` right after the return, as the S1 interim row
+does (advisor 1129.1 Q2, 1129.2 Q-C).
+
+**Refusal precedence (route 1-A; advisor 1129.3 reading 1).** When more than one refusal
+applies, the first in this list wins. It is the shipped order of `try_begin_auth`
+(`api_host_auth.cpp:867–948` at the base of #1129): the check of a reserved job takes the
+place of the shipped producer check, and each refusal the reservation port recorded on IO
+(§R4) is returned at the place of the shipped check it replaces, so the precedence is
+unchanged.
+
+1. Off the Qt owner: `wrong_thread`.
+2. Host gone or an empty token: `unavailable`.
+3. No live peer for the token's lease: `disconnected`.
+4. Peer marked ordered, closed or not: `ordered_peer`.
+5. Peer closed: `disconnected`.
+6. Stop requested, or `stopping` recorded by the port: `stopping`.
+7. Pin not current or suspended (`is_current(pin) && acquire() == pin` fails): `unavailable`.
+8. No registered, unrevoked dispatcher for the purpose: `unavailable`.
+9. Neither a reserved job nor a port refusal in the handoff: `unavailable`. This covers a
+   route without the hook, every hook refusal before the reservation (pin at IO, malformed
+   body, trailing bytes, raw body over 4096 bytes) and, in tests, no simulated producer.
+10. No transport budget registered (G4): `unavailable`.
+11. Password over `AuthLimits::password_bytes`, recorded by the port: `resource_limit`.
+12. Edge budget unknown (C:81): `unavailable`.
+13. Elapsed source unavailable, or the margin overflows: `elapsed_unavailable`.
+14. Edge deadline within the margin (C:128–129): `expired`.
+15. Lease or pipeline deadline overflows: `elapsed_unavailable`.
+16. Storage not active: `unavailable`.
+17. No association room for the peer, auth requests at `AuthLimits::requests` (recorded by
+    the port) or the request counter exhausted: `resource_limit`.
+18. Permit held, recorded by the port: `busy`.
+19. Stage records full, recorded by the port: `resource_limit`.
+20. Job allocation failed, recorded by the port: `resource_limit`.
+
+**Ordered peers (R600C-4).** Login is HTTP; ordered peers are the
 push/WebSocket path of corrections §1.1. `try_begin_auth` refuses `ordered_peer` on a
 peer marked ordered, reserving nothing; T1a must contain a row proving it. C:485 stays:
 the auth body never passes through `Ingress::try_submit`, `CommandView` or `OwnedReply`.

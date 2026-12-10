@@ -179,9 +179,10 @@ Shipped SESSION-010 could not carry the password, for four reasons:
 - C:289 forbids a decode before the reservation.
 
 The hook above respects all four: it decodes before release, inside the live scope, after
-the reservation, and it adds only the inert handle. Stock composition registers no AUTH
-route, no hook decoder and no concrete decoder, so production `try_begin_auth` stays
-`unavailable` until #1280 (below).
+the reservation, and it adds only the inert handle. Production `try_begin_auth` still
+answers `unavailable` and reserves nothing until #1280 (below), because production has no
+concrete decoder and no registration: stock composition registers no AUTH route and no
+decoder.
 
 **Interim (binding, until #1280).** Production `try_begin_auth` receives no reserved job
 in any handoff. It answers `unavailable` and reserves and admits nothing: no association,
