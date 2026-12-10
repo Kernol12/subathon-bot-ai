@@ -28,7 +28,8 @@ set(api_014_cases A02_purpose_value:13 A02_purpose_value:255 A05_p15_fresh_origi
     K07_m3_other_account:p4 K07_m3_other_account:p5 K12_m3_m9_equal:issue_invitation_E
     K12_m3_m9_equal:recovery_code_reset_R K12_m3_m9_equal:issue_helper_reset_L
     B02_p2_before_d B03_er35 B04_er38 B08_er06:absent B08_er06:missing B09_p6_changed_entry
-    O01_fresh_p10_per_stage O02_competitor_busy:er08 O02_competitor_busy:er09)
+    O01_fresh_p10_per_stage O02_competitor_busy:er03 O02_competitor_busy:er08
+    O02_competitor_busy:er09)
 foreach(api_014_entry IN LISTS api_014_purposes)
     string(REPLACE "|" ";" api_014_fields "${api_014_entry}")
     list(GET api_014_fields 0 api_014_name)

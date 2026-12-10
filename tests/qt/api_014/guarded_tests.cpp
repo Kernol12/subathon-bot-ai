@@ -1317,12 +1317,14 @@ class Api014Tests : public QObject {
                     "Final gets the current answer unchanged");
         });
     }
-    // O02 (ER08, ER09 first part; ER34 "the permit, as a network original does"): while an
-    // admitted original holds the permit, a competing original's admission answers busy and
-    // creates nothing. The injected source mismatches of ER08/ER09 are T2 rows.
+    // O02 (ER03, ER08, ER09 first part; ER34 "the permit, as a network original does"): while
+    // an admitted original holds the permit, a competing original's admission answers busy
+    // before P15 and creates nothing. Their later parts (fresh original after drain, injected
+    // source mismatches) are T2 rows.
     void O02_competitor_busy_data() {
         QTest::addColumn<QString>("live");
         QTest::addColumn<QString>("competitor");
+        QTest::newRow("er03") << "initial_owner" << "initial_owner";
         QTest::newRow("er08") << "invitation_registration" << "revoke_invitation";
         QTest::newRow("er09") << "helper_reset" << "helper_reset";
     }
