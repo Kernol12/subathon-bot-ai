@@ -24,8 +24,9 @@ Result<AuthPeer> Ingress::auth_peer(const PeerLease &);
 // (is_current && acquire()==pin), purpose from the compiled route table with a
 // registered dispatcher, a reserved job in the handoff (§R4; the simulated producer
 // in tests), transport budget registered (G4), auth request within host
-// associations/per_peer, initial payload/response/control reserves. The IO
-// reservation (§R4: permit, request + first-stage records, job) is adopted on
+// associations/per_peer, initial payload/response reserves; it adds no control
+// charge for the two records (1129.5). The IO reservation (§R4: permit, request +
+// first-stage records with their control charge, job) is adopted on
 // success; a refusal it recorded is returned in the place of the shipped check it
 // replaces. Any refusal wipes and frees the job, releases that reservation and
 // reserves nothing else.
@@ -48,8 +49,13 @@ to Qt through the additive `AuthHandoffSink`. **Reserves nothing (advisor 1129.3
 reading 2).** For a Qt-step refusal, "reserving nothing" and "nothing reserved" here and
 below mean: before `try_begin_auth` returns, the permit is free, the job is wiped and
 freed, the request and first-stage records are released, and there is no association or
-lease. Rows assert this with `inspect()` right after the return, as the S1 interim row
-does (advisor 1129.1 Q2, 1129.2 Q-C). Reading 2 covers Qt-step refusals only: off the Qt
+lease. Counters record what happened and are not reset: relative to `inspect()` before the
+IO step, permit acquisitions and permit releases are each one higher, and requests, stage
+records, jobs, the control charge, stage copy bytes, associations and response capacity
+equal their values before. On an admitted path the permit is acquired once in total, on
+IO; adoption on Qt counts no second acquisition (advisor 1129.5). Rows assert this with
+`inspect()` right after the return, as the S1 interim row does (advisor 1129.1 Q2, 1129.2
+Q-C). Reading 2 covers Qt-step refusals only: off the Qt
 owner `try_begin_auth` returns `wrong_thread` (item 1 below), reads and changes no host
 state and does not touch the handle (`api_host_internal.hpp:59`), so the job stays in the
 handle, which wipes it and releases the reservation when the handoff drops (§R4 step 5,

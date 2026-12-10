@@ -105,7 +105,10 @@ host-facade calls, and made no failed comparison:
    facts match, and a failed comparison otherwise. Its facts are current in that
    transaction, so it counts as a successful comparison (R600C-15);
 2. a later `read_bound_local_credential` whose freshly read installation facts equal the
-   stored ones (the matching read; kept by ruling 600.6: without it a login with no
+   stored ones (the matching read; RC1 note: Ruling 600.5 names items 1 and 3. Item 2 is
+   r3's existing case (R:86, "a matching `read_bound_local_credential`"), which 600.5 does
+   not mention. It is equally fail-closed: the host compared fresh facts in the same
+   transaction. It is kept, as advisor ruling 600.6 confirms: without it a login with no
    upgrade could finish only in its storing stage, before verification);
 3. a `replace_bound_password_upgrade` that passed the host check (§R3) and whose storage
    call returned a staged mutation, not `stale`;

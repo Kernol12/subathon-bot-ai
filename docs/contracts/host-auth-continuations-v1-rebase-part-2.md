@@ -125,8 +125,11 @@ order is fixed:
    locked job allocation of max(password length, 1) bytes (C:289, C:486). It refuses
    `stopping`, a password over `AuthLimits::password_bytes` (`resource_limit`, before any
    job exists), a busy permit (`busy`, C:285) and full records or a failed allocation
-   (`resource_limit`), and then reserves nothing. It touches only in-memory host admission
-   resources and writes nothing authoritative or persistent off Qt.
+   (`resource_limit`), and then reserves nothing. With the two records it charges
+   `AuthLimits::control_bytes` each to the host's control charge (C:78,
+   `api_host_internal.hpp:110–111`), given back when the records are released; it adds no
+   control-room check (advisor 1129.5). It touches only in-memory host admission resources
+   and writes nothing authoritative or persistent off Qt.
 4. **Pass 2** writes the decoded password straight into the job, with no intermediate
    string (C:296, C:486). It also yields the original username selection as bounded
    nonsecret metadata (C:485), whose grammar and bound belong to the decoder. A pass-2
