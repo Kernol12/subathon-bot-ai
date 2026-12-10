@@ -243,6 +243,11 @@ Only two things delay this, under either limit:
   time and every helper entry of the note before it. It moves a helper whose
   report has arrived to "not yet handled" and removes none.
 
+From the request for the note until the fresh session has taken over, every turn
+of the old session is a note turn, whatever started it: a helper's report, a
+watched PR or any other wake. Such a turn starts nothing and handles nothing. It
+only adds what arrived to the note as not yet handled and ends.
+
 Running helpers do not delay it. Only helpers started with the T3 delegate tool may
 be running. A helper started with the session's built-in agent tool lives inside
 the session; the note turn waits for it before it writes the note.
@@ -265,10 +270,14 @@ turn, before any other task work and before it frees a slot. This is the one
 exception to cleaning up in the turn a session finishes, and it does not delay the
 fresh start.
 
-Directly after the fresh start, in the same run, the advisor delivers what it
-recorded as owed to the coordinator and clears the record. Each item is complete in
-itself, because the fresh session does not remember the question. The record
-survives note corrections and the advisor's own fresh starts.
+The advisor keeps what it recorded as owed to the coordinator in one file,
+`build/advisor/owed-to-coordinator.md`, and the fresh-start message names it. Each
+item is complete in itself, because the fresh session does not remember the
+question. The fresh coordinator reads the file while it reconciles and answers the
+advisor with the list of items it took over. The advisor removes an item only when
+that answer names it. An item recorded later, also after the fresh start was sent,
+stays in the file until an answer of the fresh session names it. The file survives
+note corrections and the advisor's own fresh starts.
 
 **Authority.** The owner allows this one kind of restart in advance. Every other
 restart, replacement or takeover of the coordinator still needs the owner's own
@@ -285,17 +294,21 @@ creation, change or deletion of a scheduled task needs the owner's word; pausing
 and resuming on the owner's word stay as they are.
 
 **Reporting.** Directly before it sends a fresh start, the advisor records in its
-handoff file the ending session: its identifier, its log and its size. In its next
-run it confirms the fresh start: the coordinator's thread has a session with another
-identifier whose first step is later than the fresh-start message. The time of that
-first step is the time of the fresh start. Only then does the advisor record that
-time and the hours since the fresh start before it (or since the ended session
-began, when there was none), and count it. Until it is confirmed, the sequence has
-not ended. Every digest gives, for the time since the previous digest:
+handoff file the ending session: its identifier, its log and its size, and the
+identifier of the fresh-start message. In a later run it confirms the fresh start:
+the coordinator's thread has a session with another identifier, and the first step
+of that session answers that very message. A new session that began in any other
+way does not confirm it. The time of that first step is the time of the fresh
+start. Only then does the advisor record that time and the hours since the fresh
+start before it (or since the ended session began, when there was none), and count
+it. Until it is confirmed, the sequence has not ended, and a message that failed
+is sent again. Every digest gives:
 
-- each confirmed fresh start of the coordinator with its time and those hours, or
-  the statement that there was none;
-- the three largest reads of the coordinator among the steps dated in that time,
+- each confirmed fresh start of the coordinator that no digest has reported yet,
+  with its time and those hours, or the statement that there is none. A fresh
+  start stays on this list until a digest has reported it, whenever it happened;
+- the three largest reads of the coordinator among the steps dated since the
+  previous digest,
   each with what was read and its size. They are taken from the logs of every
   coordinator session that had a step in that time, ended or current.
 
