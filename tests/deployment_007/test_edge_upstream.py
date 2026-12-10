@@ -50,6 +50,10 @@ BOUND = 45.0  # s after W that a row waits for a closure or the client's end: a 
 SETTLE = 2.5  # E11: s the fixture's handler keeps watching after the client close: a harness bound
 RECORD = 2.0  # s a primed row waits for the fixture's record of the priming send: a harness bound
 SETTLE_END = 0.5  # s a TLS reset waits for TCP to leave ESTABLISHED: a harness bound below SLACK, no oracle
+# The reasons, whole tokens, that OpenSSL gives the edge's end of converse()'s TLS connection:
+# RECORD_LAYER_FAILURE (OpenSSL 3.5) and DECRYPTION_FAILED_OR_BAD_RECORD_MAC (OpenSSL 3.0, the CI
+# runner; owner item BV, advisor 1206.49). Both are held to the same state and unread conditions.
+TLS_RESET = ('RECORD_LAYER_FAILURE', 'DECRYPTION_FAILED_OR_BAD_RECORD_MAC')
 
 
 def late(offset):
@@ -269,12 +273,12 @@ def converse(edge, data, moment, span, answer):
     connection ends, `span` s after its actual send, or (with `answer`) one whole final response:
     (send time, bytes, socket, why the read stopped, when). Why: 'complete' (one whole final
     response), 'timeout' (the span passed), 'eof' (the edge closed the connection), 'reset' (recv
-    saw the edge's reset), 'tls-reset: ...' (OpenSSL's RECORD_LAYER_FAILURE in an identified
+    saw the edge's reset), 'tls-reset: ...' (an SSLError whose reason is in TLS_RESET, in an identified
     terminal state, CLOSE or CLOSE_WAIT, with no byte unread: the edge ended the connection and
     the client read everything before its end; this side never closes it while reading) or
     'error: ...' (anything else, including an aborted connection, a broken pipe, and that TLS
     error in another state or with bytes unread, which silent() fails as a fixture premise). On
-    RECORD_LAYER_FAILURE in ESTABLISHED the TCP state is re-read every 0.01 s for at most
+    such an SSLError in ESTABLISHED the TCP state is re-read every 0.01 s for at most
     SETTLE_END s, since the kernel may not yet have left it; the last reading classifies, and the
     wait is in the reason."""
     time.sleep(max(0.0, moment - 0.5 - time.monotonic()))  # read_header_timeout 10 s: connect late
@@ -297,12 +301,12 @@ def converse(edge, data, moment, span, answer):
         why = 'timeout'
     except ConnectionResetError:
         why = 'reset'
-    except ssl.SSLError as error:  # OpenSSL 3.5 reports the edge's reset as RECORD_LAYER_FAILURE
+    except ssl.SSLError as error:  # OpenSSL 3.5 and 3.0 name the edge's reset differently (TLS_RESET)
         first, (state, unread) = time.monotonic(), ending(client)
-        while error.reason == 'RECORD_LAYER_FAILURE' and state == 1 and time.monotonic() - first < SETTLE_END:
+        while error.reason in TLS_RESET and state == 1 and time.monotonic() - first < SETTLE_END:
             time.sleep(0.01)
             state, unread = ending(client)
-        terminal = error.reason == 'RECORD_LAYER_FAILURE' and state in (7, 8) and not unread
+        terminal = error.reason in TLS_RESET and state in (7, 8) and not unread
         why = (f"{'tls-reset' if terminal else 'error'}: {error!r} (TCP state {state}, {unread} unread, "
                f'after {time.monotonic() - first:.3f} s)')
     except OSError as error:
