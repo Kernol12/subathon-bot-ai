@@ -6,6 +6,7 @@
 // Server-private: it names the SESSION-010 handoff. Implemented in api_host_auth.cpp
 // (library subathon_api_host_auth); testing::AuthAccess lives in test targets only.
 #pragma once
+#include "auth_budget.hpp"
 #include "session_ingress.hpp"
 
 #include <map>
@@ -21,6 +22,10 @@ namespace testing {
 class AuthAccess; // simulated producer/budget seams: test targets only (R4, R600C-3)
 }
 } // namespace auth
+// SESSION-012 (#606): its own simulated password producer seam, #606 test targets only.
+namespace auth::testing {
+class BudgetAccess;
+} // namespace auth::testing
 // R5: IO-issued, move-only, inert. Names one live peer association; no authority.
 class AuthPeer final {
   public:
@@ -242,11 +247,27 @@ class AuthHost final {
     // R5 with RC15: one synchronized step under the host lock. Any refusal reserves
     // nothing. Without a password producer it answers unavailable (R4 interim).
     AuthResult<AuthRequestHandle> try_begin_auth(AuthPeer, const si::Handoff &, AuthPurpose);
+    // SESSION-012 (#606), TB §3 and advisor 606.1 Q5: registers this host's one bundled-edge
+    // budget producer (auth_budget.hpp) with its admitted edge identity. Qt owner, cold:
+    // before Host::start, hence before listener registration. It refuses unavailable and
+    // changes nothing when a budget is already registered on this host (by this call or by
+    // the test-only simulated budget), when the host has started, or when an id is zero;
+    // wrong_thread off the owner. An earlier valid registration stays; with none, admission
+    // refuses unavailable (G4). try_begin_auth then fixes Q's T = min(D, H, R) once, at the
+    // G4 position after the password-size check: unknown D refuses unavailable, a failed Qt
+    // sample elapsed_unavailable, T - admission <= margin expired (606.1 Q8, 606.2).
+    AuthResult<BudgetRegistered> register_budget(EdgeIdentity);
+    // SESSION-012 (#606), TB §3: on the peer's IO owner, in the IO0 callback of Q's
+    // SESSION-010 release and before it returns, attaches Q's first-read observation to the
+    // inert token. It travels to Qt only in this host-private token state; try_begin_auth
+    // consumes it once. A token without one gives an unknown D (TB24).
+    static void attach_first_read(AuthPeer &, FirstRead) noexcept;
 
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     friend class testing::AuthAccess;
+    friend class testing::BudgetAccess;
 };
 // Additive sink (R5, R600C-7); session_host::HandoffSink stays unchanged.
 using AuthHandoffSink = std::function<void(AuthPeer, si::Handoff, AuthPurpose)>;

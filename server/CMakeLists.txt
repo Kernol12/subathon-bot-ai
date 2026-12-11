@@ -481,6 +481,7 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     # SESSION-010 policy. No test seam is compiled here (rebase R4, R600C-3).
     if(TARGET subathon_session_resolution AND TARGET Sodium::Sodium)
         add_library(subathon_api_host_auth STATIC src/api_host_auth.cpp)
+        target_sources(subathon_api_host_auth PRIVATE src/auth_budget.cpp) # SESSION-012 (#606)
         target_link_libraries(subathon_api_host_auth PUBLIC
             subathon_api_host subathon_session_clock subathon_session_resolution
             PRIVATE Sodium::Sodium)

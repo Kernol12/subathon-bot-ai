@@ -957,6 +957,10 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
     h->owner = s->owner;
     return AuthRequestHandle(std::move(h));
 }
+// SESSION-012 (#606) tests stage: interface stubs. Registration is accepted and has no effect,
+// and the observation is not kept, so admission keeps its current result (G4 unavailable).
+AuthResult<BudgetRegistered> AuthHost::register_budget(EdgeIdentity) { return BudgetRegistered{}; }
+void AuthHost::attach_first_read(AuthPeer &, FirstRead) noexcept {}
 
 struct AuthJob::Impl {
     std::weak_ptr<State> state;
