@@ -89,7 +89,7 @@ class Fixtures {
         std::optional<QStringList> history;
         if (!a.at(3).isUndefined())
             history = strings(a.at(3));
-        return {text(a.at(0)), text(a.at(1)), instances(a.at(2)), history, context(a.at(4))};
+        return {text(a.at(0)), text(a.at(1)), instances(a.at(2)), history, context(a.at(4), key)};
     }
 
     ModifierCommandRequest request(const QString &key) const {
@@ -168,18 +168,18 @@ class Fixtures {
         });
     }
 
-    ModifierContext context(const QJsonValue &credited = {}) const {
+    ModifierContext context(const QJsonValue &credited = {}, const QString &key = {}) const {
         const auto o = samples_.value("context").toObject();
         const auto a = o.value("pending").toArray();
         const auto c = a.at(4).toArray();
         const ModifierCalculation calculation{target(record("targets", c.at(0)).at(0)),
                                               strings(c.at(1)), text(c.at(2)), strings(c.at(3)),
                                               text(c.at(4))};
-        const ModifierArrival held{text(a.at(0)),
-                                   {text(a.at(1)), text(a.at(2))},
-                                   text(a.at(3)),
-                                   calculation,
-                                   text(a.at(5))};
+        const auto released = samples_.value("released").toObject().value(key);
+        if (!released.isUndefined())
+            return {{}, strings(released)};
+        const ModifierInstanceRef ref{text(a.at(1)), text(a.at(2))};
+        const ModifierArrival held{text(a.at(0)), ref, text(a.at(3)), calculation, text(a.at(5))};
         return {{held}, strings(credited.isArray() ? credited : o.value("credited"))};
     }
 

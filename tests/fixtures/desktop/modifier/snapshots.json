@@ -27,7 +27,7 @@
   "current": ["a2", "b2", "c1", "d1", "e1"],
   "revised": ["a3", "b2", "c1", "d1"],
   "context": {
-    "pending": [" held-gift ", " run-a ", " 10 ", " v01 ", ["time", [" A +02.000 ", " E +01.750 "], " +03.5000 ", [" double +03.5000 ", " extra +00.500 "], " +01.75000 "], " +0105.000 "],
+    "pending": [" held-gift ", " run-a ", " 10 ", " v01 ", ["time", [" A +02.000 ", " E +01.750 "], "+03.5000 ", [" double +03.5000 ", " extra +00.500 "], "+01.75000 "], "+0105.000 "],
     "credited": [" gift-one time +0090.000 ", " cheer-two score +003.500000 "]
   },
   "instances": {
@@ -61,6 +61,7 @@
     "newSetA": [" run-a ", " 15 ", "a2", "+0075.000", "Active", true],
     "newSetB": [" run-b ", " 25 ", "b2", "+0075.000", "Active", true]
   },
+  "released": {"resolved": [" gift-one time +0090.000 ", " cheer-two score +003.500000 ", " held-gift time +0105.000 "]},
   "samples": {
     "main": [" +0000.000 ", " Main ", ["A", "B", "C"], [" A 10 to 11 Extend "]],
     "hidden": [" +0000.000 ", " Main ", ["hidden", "B", "C"], [" A 10 to 11 Extend "]],

@@ -18,13 +18,13 @@ contracts #980 (configuration and edits), #985 (chat command) and #159
   b1. Each instance gives ID, instance revision, captured definition key,
   remaining seconds (null when unknown), state and display visibility.
   Samples give server observation text, clock situation, ordered instance
-  keys, optional update history and an optional replacement credit list.
-  The hidden sample changes visibility alone. Expiry omits C.
-- Context accompanies every observation and preview. A held contribution
-  keeps its arrival instance ID and revision, definition version, captured
-  target calculation and requested time. The calculation gives target rule
-  key, member terms, group factor, group terms and final factor. A separate
-  list preserves prior credits. Updated adds a third. No client calculation.
+  keys, optional history and optional credits. Hidden changes visibility alone. Expiry omits C.
+  Pause, finish, downtime, recovery and expiry are scripted samples.
+- Observations and previews preserve each pending gift's arrival instance ID and revision,
+  definition version, requested time and calculation (target rule key, member terms,
+  group factor, group terms and final factor). The client calculates nothing.
+  Updated keeps the gift pending and adds a separate credit. The released map supplies
+  all credits for resolved, including the held gift. Its pending list is empty.
 
 ## Commands
 
