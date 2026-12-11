@@ -667,8 +667,18 @@ MigrationAdmission V23RebuildAccess::enqueue(V22PreOpenWitness witness, Ops02Upd
     };
     auto shared = std::make_shared<Shared>();
     shared->hold = std::move(hold);
+    // An exception that escapes run() retires the owner like the writer's own catch. A retire
+    // whose result reports outcome_unknown latches; every other outcome keeps a normal close.
     auto job = [shared, compiled, budget, cancel = std::move(cancel)](V23OwnerConnection &owner) {
-        return V23Rebuild(owner, *compiled, budget, cancel, shared->result).run();
+        auto state = V23OwnerState::retire;
+        try {
+            state = V23Rebuild(owner, *compiled, budget, cancel, shared->result).run();
+        } catch (...) {
+        }
+        if (state == V23OwnerState::retire &&
+            shared->result.work.transaction == TransactionOutcome::outcome_unknown)
+            return V23OwnerState::retire_latched;
+        return state;
     };
     auto deliver = [shared, completion = std::move(completion)] {
         auto result = std::move(shared->result);

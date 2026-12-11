@@ -1568,10 +1568,16 @@ class SqliteWriter::Impl {
                         state = pending.v23_job(port);
                     } catch (...) {
                     }
+                    // A latched retire does not start shutting down (correction 8): this
+                    // object's own later open() reaches the lease check.
                     if (state == detail::V23OwnerState::committed_v23)
                         catalog_ = {23, MigrationReason::none};
                     else if (state == detail::V23OwnerState::retire)
                         close();
+                    else if (state == detail::V23OwnerState::retire_latched) {
+                        latch_writer_lease(lease_);
+                        close();
+                    }
                 }
                 pending.v23_fence.reset();
                 active_ = false;
