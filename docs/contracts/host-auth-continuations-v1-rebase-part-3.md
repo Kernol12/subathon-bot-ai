@@ -51,9 +51,10 @@ below mean: before `try_begin_auth` returns, the permit is free, the job is wipe
 freed, the request and first-stage records are released, and there is no association or
 lease. Counters record what happened and are not reset: relative to `inspect()` before the
 IO step, permit acquisitions and permit releases are each one higher, and requests, stage
-records, jobs, the control charge, stage copy bytes, associations and response capacity
-equal their values before. On an admitted path the permit is acquired once in total, on
-IO; adoption on Qt counts no second acquisition (advisor 1129.5). Rows assert this with
+records, jobs, the control charge, stage copy bytes, associations, the association charge
+and response capacity equal their values before (advisor 1129.7). On an admitted path the
+permit is acquired once in total, on IO; adoption on Qt counts no second acquisition
+(advisor 1129.5). Rows assert this with
 `inspect()` right after the return, as the S1 interim row does (advisor 1129.1 Q2, 1129.2
 Q-C). Reading 2 covers Qt-step refusals only: off the Qt
 owner `try_begin_auth` returns `wrong_thread` (item 1 below), reads and changes no host
