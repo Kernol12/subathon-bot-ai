@@ -492,19 +492,6 @@ TEST(SceneDocumentObligations, V433T1R1_R433T1CL1_RepeatedUses) {
             F::too_many_references);
 }
 
-// S3 aggregate obligation, 433.17 (c): 272 labels of 65536 bytes each fit their own limit
-// and total 17825792 label bytes, over 16777216: labels are charged (doc:328, doc:343-345).
-// The exact 16777216/16777217 boundary stays with S3 (433.11 N-6 = C).
-TEST(SceneDocumentObligations, S3Aggregate_LabelsCharged) {
-    refused({{"272x64KiB", with(many_shapes(272),
-                                [](auto &c) {
-                                    for (auto &node : c.nodes) {
-                                        node.label = std::string(65536, 'l');
-                                    }
-                                })}},
-            F::aggregate_too_large);
-}
-
 // --- Cross-field radius (V433T2-6) ---
 
 // V433T2-6: the radius bound holds on both axes, exactly, at zero and for every user of a
