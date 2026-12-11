@@ -10,6 +10,9 @@
 #include <cstdint>
 #include <optional>
 
+namespace subathon::server::api_host {
+class AuthPeer;
+}
 namespace subathon::server::api_host::auth {
 // TB l.53-55: E, the response budget of the admitted bundled edge (its server write_timeout).
 // A fact of the registered edge identity, never read from a request.
@@ -53,4 +56,13 @@ struct FirstRead {
 std::optional<std::uint64_t> edge_deadline(const EdgeIdentity &registered,
                                            const session_ingress::Handoff &handoff,
                                            const FirstRead &read) noexcept;
+
+// The producer step in the transport's IO0 request callback (TB §3; bounded-http-foundation
+// R4 correction 20; advisor 606.12 Q2): bounded_http::take_first_read(request); any non-value
+// result (unavailable, wrong_thread, NI) leaves the token with an unknown A; a value becomes
+// FirstRead{its key, anchor, request_deadline, no exposed H} and is attached with
+// AuthHost::attach_first_read. Call it on the peer's IO owner, inside the IO0 callback of Q's
+// SESSION-010 release, before that callback returns, once per token: an attach off the IO
+// owner, after the callback or a second time leaves D unknown (606.4 item 1).
+void attach_foundation_first_read(AuthPeer &token, bounded_http::Request &request) noexcept;
 } // namespace subathon::server::api_host::auth

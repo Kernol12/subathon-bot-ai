@@ -8,4 +8,6 @@ std::optional<std::uint64_t> edge_deadline(const EdgeIdentity &, const session_i
                                            const FirstRead &) noexcept {
     return std::nullopt;
 }
+// Fail closed (606.12 Q2): attaches nothing, so D stays unknown.
+void attach_foundation_first_read(AuthPeer &, bounded_http::Request &) noexcept {}
 } // namespace subathon::server::api_host::auth
