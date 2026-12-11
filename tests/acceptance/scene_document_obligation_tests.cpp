@@ -669,14 +669,29 @@ SceneContent empty() { // SD02 (doc:422): no roots, nodes, styles or features
         c.required_features.clear();
     });
 }
+SceneContent no_forest() { // S without roots and nodes (doc:58)
+    return with(s(), [](auto &c) {
+        c.roots.clear();
+        c.nodes.clear();
+    });
+}
+SceneContent empty_group() { // S with one empty group G on style "grp" (doc:58)
+    return with(s(), [](auto &c) {
+        c.styles.push_back(style("grp", GroupStyle{}));
+        c.nodes = {group_node("G", {})};
+        c.roots = {NodeId{"G"}};
+    });
+}
 
 // V433T2-6: a replay needs the whole content byte-equal (scene_drafts.hpp l.127-131).
 // Each change of another part makes the replayed create draft_exists and the replayed
 // r1 -> r2 edit on D at r3 stale_head; nothing is written. Each row varies exactly one part
-// of the V433T2-6 audit list: moving or repeating a use keeps the index equal, and reversing
-// the index changes only its order, so no row is decided by another part (R433OB-4,
-// R433OBR1-1). Every row also runs in reverse (the store holds the changed content), so each
-// none -> one row also checks one -> none (V433OB-2, table b).
+// of the V433T2-6 audit list, except the joined none -> one witnesses media.first,
+// forest.first, children.first and index.first, which add a use or node together with the
+// part that must list it (V433OB-2, R433OBR3-1, R433OBR3-2). Moving or repeating a use keeps
+// the index equal, and reversing the index changes only its order, so no other row is decided
+// by another part (R433OB-4, R433OBR1-1). Every row also runs in reverse (the store holds the
+// changed content), so each none -> one row also checks one -> none (V433OB-2, table b).
 TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
     const Changes changes = {
         {"frame.x", [](SceneContent &c) { node0(c).frame.x = dec("1"); }},
@@ -687,6 +702,10 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
         {"node.label", [](SceneContent &c) { node0(c).label = "other"; }},
         {"visibility", [](SceneContent &c) { node0(c).visibility = StaticHidden{}; }},
         {"opacity", [](SceneContent &c) { c.styles[0].opacity = dec("0.5"); }},
+        {"index.first",
+         [](SceneContent &c) {
+             c.media_attachments = {indexed(c, ref(Kind::media_attachment, "m", "r1"))};
+         }},
     };
     const Changes ab_changes = {
         {"roots", [](SceneContent &c) { c.roots = {NodeId{"B"}, NodeId{"A"}}; }},
@@ -717,6 +736,20 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
              c.media_attachments = {indexed(c, ref(Kind::media_attachment, "m", "r1"))};
          }},
     };
+    const Changes forest_changes = {
+        {"forest.first",
+         [](SceneContent &c) {
+             c.nodes = {shape_node("A")};
+             c.roots = {NodeId{"A"}};
+         }},
+    };
+    const Changes children_changes = {
+        {"children.first",
+         [](SceneContent &c) {
+             std::get<GroupContent>(node0(c).content).children = {NodeId{"A"}};
+             c.nodes.push_back(shape_node("A"));
+         }},
+    };
     const Changes empty_changes = {
         {"features.first", [](SceneContent &c) { c.required_features = {"example.more.v1"}; }},
         {"styles.first", [](SceneContent &c) { c.styles = {paint_style()}; }},
@@ -724,7 +757,8 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
     for (const auto &[base, table] :
          {std::pair{s(), changes}, std::pair{s_ab(), ab_changes},
           std::pair{text(), content_changes}, std::pair{s_ab(false), first_media},
-          std::pair{empty(), empty_changes}}) {
+          std::pair{empty(), empty_changes}, std::pair{no_forest(), forest_changes},
+          std::pair{empty_group(), children_changes}}) {
         for (const auto &[name, change] : table) {
             SCOPED_TRACE(name);
             const auto created = with(at("r1", "", base), change);
