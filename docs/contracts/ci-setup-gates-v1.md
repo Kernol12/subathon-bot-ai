@@ -47,6 +47,7 @@ pins and diagnostics retain their established requirements.
   a workflow/job rerun. Existing vendor download retry flags remain unchanged and
   are outside this helper's process-call bound. No cache, selective CI, hidden retry,
   continue-on-error, failure inversion, source relaxation or new dependency.
+  The §7.1 release-mirror fallback is a separate single acquisition, not a retry.
 
 This contract adds bounded evidence and required-check enforcement. It adds no process
 retry and does not promise that the incident layout will become accepted. Any layout expansion needs
@@ -547,7 +548,7 @@ Revision note, advisor 1125.2 and 1125.5. It adds one private acquisition; §§1
   fixed, admitted acquisition. It does not read, change or widen the system sources:
   `prepare_ubuntu_apt.py`, its admitted layout, its update call and the §2.2 refusal list
   (including `Snapshot`) stay unchanged, and a system source with any of those fields still refuses.
-- **Private source.** One deb822 stanza and no other source:
+- **Private source.** One deb822 stanza and no other source but the §7.1 mirror fallback:
   `Types: deb`, `URIs: https://snapshot.ubuntu.com/ubuntu/<ID>`,
   `Suites: noble noble-updates noble-security`, `Components: main`, `Architectures: amd64`,
   `Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg`. The ID is part of the URI;
@@ -556,7 +557,8 @@ Revision note, advisor 1125.2 and 1125.5. It adds one private acquisition; §§1
   APT checks the InRelease signatures against that keyring, without sudo.
 - **No retry (§3).** `acquire` runs `apt-get update` once and `apt-get download name=version`
   once, each with `-o Acquire::Retries=0`. Any nonzero exit, including an HTTP 503 from the
-  snapshot service, fails closed with no second call. Persistent 503s go to the owner.
+  snapshot service, refuses with no second apt call; only the §7.1 fallback may follow, once.
+  Both sources failing goes to the owner.
   This private update is outside §1's one-update-call bound, which belongs to
   `prepare_ubuntu_apt.py`. The private `-o Acquire::Retries=0` overrides the system
   `Acquire::Retries "1"` for this acquisition only; the system setting is unchanged.
@@ -579,3 +581,51 @@ Revision note, advisor 1125.2 and 1125.5. It adds one private acquisition; §§1
   `ubuntu_pins: <reason> …` as its first stderr line, or exits 0.
 - **Refresh.** The ID changes only when a pin must change (owner N, item 4): choose a new ID,
   take versions and hashes from that snapshot's indexes, check them independently.
+
+### 7.1 Fallback: the release mirror (#1163)
+
+Revision note, advisor ci.8 and ci.9: one fallback acquisition and a §1 cross-reference; the
+snapshot path is unchanged.
+
+- **When.** The CLI step `acquire` runs the snapshot acquisition above unchanged. Only if it
+  refuses with `apt-update` or `apt-download` (a nonzero apt-get exit) does one fallback
+  acquisition run in the same step; the failure is not classified further. Any other refusal,
+  including an index refusal (the signed snapshot contradicts a pin), fails closed with no
+  fallback. The private APT calls inherit stdout and stderr, so APT's original failure text
+  remains visible even when the fallback succeeds. Before fetching any mirror asset, emit
+  `ubuntu_pins: fallback after <reason>` on stdout with the original refusal reason. The §7
+  refusal line is the helper's own stderr diagnostic.
+- **Source.** One pre-release (not "latest") of this repository on a tag at a `main` commit,
+  titled as a CI input mirror for the snapshot pins. Its assets are the eight pinned `.deb`
+  files unchanged, each named by its pool file name (the last segment of its `url`), and, for
+  source availability only, the Ubuntu source packages of their four sources at the pinned
+  versions (each `.dsc` and the files it lists, unchanged), which CI never fetches. The tag
+  is `ubuntu-pins-<ID>` with the manifest's `snapshot` ID, so no key is added and a pin change
+  (new ID, Refresh) needs a new release. No asset is ever replaced. After contract approval
+  and licence confirmation, the coordinator publishes the release, downloads every asset
+  through the URL below, compares each `.deb`'s size and sha256 with the manifest and each
+  source file's with its signed `Sources` stanza and `.dsc` (ci.12), and records the release
+  URL and read-back results in the PR.
+- **Download, no retry.** Per pin, one HTTPS GET of
+  `https://github.com/Kernol12/subathon-bot-ai/releases/download/ubuntu-pins-<ID>/<pool file name>`
+  with no token or credential (public repository) and a 120-second timeout; no request is
+  repeated and no other URL is built. Follow at most one redirect, from the release URL to
+  credential-free HTTPS on `release-assets.githubusercontent.com`. Refuse any other redirect
+  as `mirror-download` before requesting its target. A non-200 final answer, network error or
+  timeout refuses with the new reason `mirror-download`; no further pin is fetched.
+- **Checks before `admit`.** Each file is saved under its pool file name in a fresh directory.
+  For each file, verify its manifest size (`bytes`) and sha256 (`sha256`) before invoking
+  `dpkg-deb --show`. Refuse a failed parse or a Package mismatch as `deb-unexpected`, a
+  Version mismatch as `version`, and an Architecture mismatch as `architecture`. Then run
+  `admit` unchanged on only the eight verified mirror files, none from the snapshot attempt.
+  A refusal before the install call installs nothing.
+- **Trust.** No InRelease signature or Packages index is checked on this path. Each pin's size
+  and sha256 came from the signed snapshot (InRelease → Packages → manifest) and are reviewed
+  in Git, so a file matching both is the same bytes whatever served it; that check replaces them.
+- **Escalation.** Both sources failing goes to the owner; the `docs/CI.md` re-run rule (1125.8) stays.
+- **Capabilities.** Contracted: Python `urllib` HTTPS with certificate verification and
+  redirects (standard library). Observed: a public GitHub release download answers 302 to
+  `https://release-assets.githubusercontent.com/…` (10 Dec 2026); `dpkg-deb --show` on the
+  runner (every passing `admit`). Unknown: that this release serves each asset unchanged
+  through that URL (not counted as working before the read-back), and limits on
+  unauthenticated downloads. Any failure refuses.
