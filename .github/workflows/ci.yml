@@ -474,6 +474,7 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_027_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_036_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_035_STAGE1=ON
+          -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON
           -DSUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
           -DSUBATHON_BUILD_RATES_016_STAGE1=ON
@@ -602,6 +603,9 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+      - name: Run STORAGE-047 path-lease latch acceptance
+        # The latch and v23 rows; the Host rows run in the API host job.
+        run: ctest --preset sqlite-reference-capture-debug -L '^storage-047$' --output-on-failure --no-tests=error
       - name: Run and verify the keyed recovery writer allowance acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^keyed-recovery-writer$' \
@@ -1548,6 +1552,8 @@ jobs:
             -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
             -DSUBATHON_BUILD_API_040_STAGE1=ON \
             -DSUBATHON_BUILD_API_013_STAGE1=ON \
+            -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
+            -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
             -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --parallel 2
       - name: Verify the shared SDK seal is unchanged after the host baseline build
@@ -1582,6 +1588,13 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 28 || { echo "Expected exactly 28 SESSION-010 S4 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success STORAGE-047 Host latch acceptance
+        # The seven Host rows of #1170, one process each. STORAGE-047 needs the STORAGE-021
+        # option, which also builds its suites here; they run in the qt job.
+        run: |
+          count="$(ctest --preset api-host-native-debug -N -R '^storage-047\.host\.' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 7 || { echo "Expected exactly 7 STORAGE-047 Host tests, found $count"; exit 1; }
+          ctest --preset api-host-native-debug -R '^storage-047\.host\.' --no-tests=error --output-on-failure
       - name: Run required-success API-023 Host fatal consumer acceptance
         run: ctest --preset api-host-native-debug -L '^api-023-host-consumer$' --no-tests=error --output-on-failure
       - name: Run required-success API-040 ordered-peer acceptance

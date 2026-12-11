@@ -664,11 +664,10 @@ if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
     endif()
 endif()
 
-# STORAGE-047 (#1170) tests stage: the path-lease latch rows of case table v6 (default OFF;
-# CI enables none of them in this stage). Every test carries intentional-red until the
-# implementation PR. Rows 10, 11, 27 (storage-035-fixture) and 30, 38 (storage-021.negative)
-# are passing controls in their existing suites.
-option(SUBATHON_BUILD_STORAGE_047_STAGE1 "Build the STORAGE-047 latch tests (intentional red)" OFF)
+# STORAGE-047 (#1170): the path-lease latch rows of case table v6 (default OFF). The qt CI job
+# runs the latch and v23 rows, and the API host CI job runs the Host rows. Rows 10, 11, 27
+# (storage-035-fixture) and 30, 38 (storage-021.negative) are controls in their existing suites.
+option(SUBATHON_BUILD_STORAGE_047_STAGE1 "Build the STORAGE-047 latch tests" OFF)
 if(SUBATHON_BUILD_STORAGE_047_STAGE1)
     if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
         message(FATAL_ERROR "STORAGE-047 requires the STORAGE-021 stage option (v22 donor)")
@@ -676,7 +675,7 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
     subathon_add_qt_suite(server_storage_047_latch
         NAME storage-047-latch SOURCES storage_047/latch_tests.cpp
         LIBRARIES subathon_sqlite_writer Qt6::Sql
-        LABELS "storage-047;acceptance;qt;server;intentional-red")
+        LABELS "storage-047;acceptance;qt;server")
     target_include_directories(server_storage_047_latch PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
     # The v23 rows: plain main() runners with the donor argument, as storage-021.controls.
     add_executable(server_storage_047_v23_latch storage_047/v23_latch_tests.cpp
@@ -702,7 +701,7 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
     add_test(NAME storage-047.v23-branch COMMAND server_storage_047_v23_branch
         "${storage_021_donors}/v22-1024.sqlite")
     set_tests_properties(storage-047.v23-latch storage-047.v23-branch PROPERTIES
-        FIXTURES_REQUIRED storage_021_donor LABELS "storage-047;intentional-red" TIMEOUT 300)
+        FIXTURES_REQUIRED storage_021_donor LABELS "storage-047" TIMEOUT 300)
     # The Host rows: one process per function and data row, because the native profile
     # installs once per process (as api_host_cases.cmake).
     if(SUBATHON_BUILD_API_HOST_TESTS)
@@ -719,7 +718,7 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
             add_test(NAME "storage-047.host.${host_name}"
                 COMMAND server_storage_047_host_latch "${host_case}")
             set_tests_properties("storage-047.host.${host_name}" PROPERTIES
-                LABELS "storage-047;acceptance;qt;server;intentional-red" TIMEOUT 180
+                LABELS "storage-047;acceptance;qt;server" TIMEOUT 180
                 ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
         endforeach()
     endif()
