@@ -14,6 +14,7 @@
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 
+#include <QFile>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -475,15 +476,28 @@ class Storage035FixtureLifecycleTests final : public QObject {
                     "outcome_unknown / uncertain_outcome");
             require_stopped_closed(s->writer, s->path());
             // #1170 revised baseline (advisor 1170.19 point 1): the uncertain outcome latches the
-            // path in this process (sqlite-writer-v1-corrections C2 (a), C6, C9), and the
-            // released connection is shown by another process opening the same path.
+            // path in this process (sqlite-writer-v1-corrections C2 (a), C6, C9). The latch is
+            // process-local and only a restart clears it (C2 l.74-75, l.78): a writer in another
+            // process opens the same path.
             SqliteWriter fresh;
             require(fresh.open(s->path(), s3::setup_profile) == StorageError::restart_required,
                     "The path lease is latched: a fresh writer in this process gets "
                     "restart_required");
             require(writer_open_probe::open_in_child(s->path()) ==
                         static_cast<int>(StorageError::none),
-                    "The connection is released: a writer in another process opens the path");
+                    "Only a process restart clears the latch: a writer in another process opens "
+                    "the path");
+            // R1170IT-1: the probe reports the child's own result. A file that is not a database
+            // is open_failed (sqlite-writer-v1 l.19-20, "failed PRAGMA setup are open_failed").
+            const QString not_a_database = s->path() + ".not-a-database";
+            QFile junk(not_a_database);
+            require(junk.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+                        junk.write(QByteArray(4096, 'x')) == 4096,
+                    "Write a file that is not a database");
+            junk.close();
+            require(writer_open_probe::open_in_child(not_a_database) ==
+                        static_cast<int>(StorageError::open_failed),
+                    "The child reports open_failed for a file that is not a database");
             s3::shutdown_writer(fresh);
         });
     }

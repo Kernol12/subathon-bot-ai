@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // A writer open() of one path in a child process. The path lease and its latch are
-// process-local (sqlite-writer-v1 l.29, corrections 2 and 6), so a child's open() of the same
-// path shows that the parent holds no connection or lock on the file, while the parent's own
-// open() still meets the latch. The child re-runs the test executable: its main() calls
-// child_main() first, and a test calls open_in_child().
+// process-local and only a process restart clears the latch (sqlite-writer-v1 l.29;
+// sqlite-writer-v1-corrections C2 l.74-75, l.78), so a writer in another process opens a path
+// that the parent's own open() still finds latched. The child re-runs the test executable:
+// its main() calls child_main() first, and a test calls open_in_child().
 #include <QCoreApplication>
 #include <QProcess>
 #include <QString>
