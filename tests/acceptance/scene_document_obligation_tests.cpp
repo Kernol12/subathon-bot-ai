@@ -267,16 +267,25 @@ TEST(SceneDocumentObligations, T433T1R1_RangeSides) {
 
 // T433T1R2-1/-2: ranges compare exactly, also beyond a wider binary float (doc:107,
 // doc:111, val:196-198). `over` is canonical, 256 bytes, value 1 + 10^-254, beyond long
-// double too, at every [0,1] upper side (R433OB-3).
+// double too, at every [0,1] upper side (R433OB-3). `short_over` (1 + 10^-18, 20 bytes) is
+// the short spelling at the same sides; R01r has it at opacity (V433OB-1).
 TEST(SceneDocumentObligations, T433T1R2_ExactRanges) {
     const std::string over = "1." + std::string(253, '0') + "1";
-    refused({{"P1", with(s(), [&](auto &c) { c.styles[0].opacity = dec(over); })},
-             {"P2", with(s(), [&](auto &c) { c.canvas.align_x = dec(over); })},
-             {"P3", with(image(), [&](auto &c) { body0<VisualStyle>(c).align_y = dec(over); })},
-             {"canvas.align_y", with(s(), [&](auto &c) { c.canvas.align_y = dec(over); })},
-             {"visual.align_x",
-              with(image(), [&](auto &c) { body0<VisualStyle>(c).align_x = dec(over); })}},
-            F::geometry_out_of_range);
+    const std::string short_over = "1.000000000000000001";
+    refused(
+        {{"P1", with(s(), [&](auto &c) { c.styles[0].opacity = dec(over); })},
+         {"P2", with(s(), [&](auto &c) { c.canvas.align_x = dec(over); })},
+         {"P3", with(image(), [&](auto &c) { body0<VisualStyle>(c).align_y = dec(over); })},
+         {"canvas.align_y", with(s(), [&](auto &c) { c.canvas.align_y = dec(over); })},
+         {"visual.align_x",
+          with(image(), [&](auto &c) { body0<VisualStyle>(c).align_x = dec(over); })},
+         {"P2.short", with(s(), [&](auto &c) { c.canvas.align_x = dec(short_over); })},
+         {"P3.short",
+          with(image(), [&](auto &c) { body0<VisualStyle>(c).align_y = dec(short_over); })},
+         {"canvas.align_y.short", with(s(), [&](auto &c) { c.canvas.align_y = dec(short_over); })},
+         {"visual.align_x.short",
+          with(image(), [&](auto &c) { body0<VisualStyle>(c).align_x = dec(short_over); })}},
+        F::geometry_out_of_range);
 }
 
 // V433T1-6: fallback face sign and weight sides (assets:1883-1895).
@@ -540,6 +549,9 @@ TEST(SceneDocumentObligations, R433T1CL1_RepeatedUseAtEverySlot) {
 // V433T2-6: the radius bound holds on both axes, exactly, at zero and for every user of a
 // shared style (doc:149-150, val:103). `over` (20 + 10^-253) and `forty` (2 x over), each 256
 // bytes, are beyond long double for the radius and the extent operand (R433OB-1, R433OB-2).
+// `short_over` (20 + 10^-18) and `short_forty` (2 x short_over) are the short spellings
+// (V433OB-1). `later` adds B as a later user of "paint" after A at (100, 100), so B alone
+// decides (V433OB-3).
 TEST(SceneDocumentObligations, V433T2_6_ExactRadius) {
     const auto frame = [](const char *width, const char *height, const char *radius) {
         return with(s(), [&](auto &c) {
@@ -550,9 +562,27 @@ TEST(SceneDocumentObligations, V433T2_6_ExactRadius) {
     };
     const std::string over = "20." + std::string(252, '0') + "1";
     const std::string forty = "40." + std::string(252, '0') + "2";
-    admissible({{"width-axis.equal", frame("40", "100", "20")},
-                {"height-axis.extent-exact", frame("100", forty.c_str(), over.c_str())},
-                {"width-axis.extent-exact", frame(forty.c_str(), "100", over.c_str())}});
+    const std::string short_over = "20.000000000000000001";
+    const std::string short_forty = "40.000000000000000002";
+    const auto later = [&](const std::string &width, const std::string &height,
+                           const std::string &radius) {
+        return with(frame("100", "100", radius.c_str()), [&](auto &c) {
+            c.nodes.push_back(shape_node("B"));
+            c.nodes.back().frame.width = dec(width);
+            c.nodes.back().frame.height = dec(height);
+            c.roots.push_back(NodeId{"B"});
+        });
+    };
+    admissible(
+        {{"width-axis.equal", frame("40", "100", "20")},
+         {"height-axis.extent-exact", frame("100", forty.c_str(), over.c_str())},
+         {"width-axis.extent-exact", frame(forty.c_str(), "100", over.c_str())},
+         {"height-axis.extent-exact.short", frame("100", short_forty.c_str(), short_over.c_str())},
+         {"width-axis.extent-exact.short", frame(short_forty.c_str(), "100", short_over.c_str())},
+         {"later.height-axis.extent-exact", later("100", forty, over)},
+         {"later.width-axis.extent-exact", later(forty, "100", over)},
+         {"later.height-axis.extent-exact.short", later("100", short_forty, short_over)},
+         {"later.width-axis.extent-exact.short", later(short_forty, "100", short_over)}});
     refused({{"width30", frame("30", "40", "20")},
              {"height-axis.exact", frame("100", "40", over.c_str())},
              {"width-axis.exact", frame("40", "100", over.c_str())},
@@ -562,7 +592,13 @@ TEST(SceneDocumentObligations, V433T2_6_ExactRadius) {
                                             c.nodes.push_back(shape_node("B"));
                                             c.nodes.back().frame.width = dec("30");
                                             c.roots.push_back(NodeId{"B"});
-                                        })}},
+                                        })},
+             {"height-axis.exact.short", frame("100", "40", short_over.c_str())},
+             {"width-axis.exact.short", frame("40", "100", short_over.c_str())},
+             {"later.height-axis.exact", later("100", "40", over)},
+             {"later.width-axis.exact", later("40", "100", over)},
+             {"later.height-axis.exact.short", later("100", "40", short_over)},
+             {"later.width-axis.exact.short", later("40", "100", short_over)}},
             F::corner_radius_too_large);
 }
 
@@ -611,16 +647,26 @@ void expect_store(const SceneDraftStore &before, Call call, const SceneDraftResu
 
 using Changes = std::vector<std::pair<std::string, void (*)(SceneContent &)>>;
 // S with a second root B, an unused rectangle style "paint2", on A an indexed animation and
-// an indexed ElementBindings attachment, and one indexed media attachment (R433OB-4,
-// R433OBR1-1).
-SceneContent s_ab() {
-    return with(s(), [](auto &c) {
+// an indexed ElementBindings attachment, and one indexed media attachment unless `media` is
+// false (R433OB-4, R433OBR1-1, V433OB-2).
+SceneContent s_ab(bool media = true) {
+    return with(s(), [&](auto &c) {
         c.nodes.push_back(shape_node("B"));
         c.roots.push_back(NodeId{"B"});
         c.styles.push_back(paint_style("paint2"));
         node0(c).animations = {indexed(c, ref(Kind::animation, "fade", "a-r1"))};
         node0(c).attachment = indexed(c, ref(Kind::element_bindings, "appearance", "binding-r1"));
-        c.media_attachments = {indexed(c, ref(Kind::media_attachment, "m", "r1"))};
+        if (media) {
+            c.media_attachments = {indexed(c, ref(Kind::media_attachment, "m", "r1"))};
+        }
+    });
+}
+SceneContent empty() { // SD02 (doc:422): no roots, nodes, styles or features
+    return with(s(), [](auto &c) {
+        c.roots.clear();
+        c.nodes.clear();
+        c.styles.clear();
+        c.required_features.clear();
     });
 }
 
@@ -629,7 +675,8 @@ SceneContent s_ab() {
 // r1 -> r2 edit on D at r3 stale_head; nothing is written. Each row varies exactly one part
 // of the V433T2-6 audit list: moving or repeating a use keeps the index equal, and reversing
 // the index changes only its order, so no row is decided by another part (R433OB-4,
-// R433OBR1-1).
+// R433OBR1-1). Every row also runs in reverse (the store holds the changed content), so each
+// none -> one row also checks one -> none (V433OB-2, table b).
 TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
     const Changes changes = {
         {"frame.x", [](SceneContent &c) { node0(c).frame.x = dec("1"); }},
@@ -653,6 +700,9 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
         {"attachment",
          [](SceneContent &c) { std::swap(node0(c).attachment, c.nodes[1].attachment); }},
         {"node.style", [](SceneContent &c) { node0(c).style = StyleId{"paint2"}; }},
+        {"animations.first", [](SceneContent &c) { c.nodes[1].animations = node0(c).animations; }},
+        {"animations.repeat",
+         [](SceneContent &c) { node0(c).animations.push_back(node0(c).animations[0]); }},
         {"style.body",
          [](SceneContent &c) {
              std::get<RectangleStyle>(c.styles[0].body).fill = Rgba{1, 0, 0, 255};
@@ -661,8 +711,20 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
     const Changes content_changes = {
         {"node.content", [](SceneContent &c) { literal(c) = "other"; }},
     };
-    for (const auto &[base, table] : {std::pair{s(), changes}, std::pair{s_ab(), ab_changes},
-                                      std::pair{text(), content_changes}}) {
+    const Changes first_media = {
+        {"media.first",
+         [](SceneContent &c) {
+             c.media_attachments = {indexed(c, ref(Kind::media_attachment, "m", "r1"))};
+         }},
+    };
+    const Changes empty_changes = {
+        {"features.first", [](SceneContent &c) { c.required_features = {"example.more.v1"}; }},
+        {"styles.first", [](SceneContent &c) { c.styles = {paint_style()}; }},
+    };
+    for (const auto &[base, table] :
+         {std::pair{s(), changes}, std::pair{s_ab(), ab_changes},
+          std::pair{text(), content_changes}, std::pair{s_ab(false), first_media},
+          std::pair{empty(), empty_changes}}) {
         for (const auto &[name, change] : table) {
             SCOPED_TRACE(name);
             const auto created = with(at("r1", "", base), change);
@@ -679,6 +741,22 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
                     return d.edit({SceneId{"S"}, DraftId{"D"}, SceneRevisionId{"r1"}, edited});
                 },
                 SceneDraftRefusal{DF::stale_head}, d_at_r3(base), false);
+            SCOPED_TRACE("reverse");
+            const auto changed = with(base, change);
+            const auto created_back = at("r1", "", base);
+            expect_store(
+                d01(changed),
+                [&](SceneDrafts &d) {
+                    return d.create({SceneId{"S"}, DraftId{"D"}, KnownNoLive{}, created_back});
+                },
+                SceneDraftRefusal{DF::draft_exists}, d01(changed), false);
+            const auto edited_back = at("r2", "two", base);
+            expect_store(
+                d_at_r3(changed),
+                [&](SceneDrafts &d) {
+                    return d.edit({SceneId{"S"}, DraftId{"D"}, SceneRevisionId{"r1"}, edited_back});
+                },
+                SceneDraftRefusal{DF::stale_head}, d_at_r3(changed), false);
         }
     }
 }
