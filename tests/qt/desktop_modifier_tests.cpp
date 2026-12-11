@@ -89,7 +89,7 @@ class Fixtures {
         std::optional<QStringList> history;
         if (!a.at(3).isUndefined())
             history = strings(a.at(3));
-        return {text(a.at(0)), text(a.at(1)), instances(a.at(2)), history, context()};
+        return {text(a.at(0)), text(a.at(1)), instances(a.at(2)), history, context(a.at(4))};
     }
 
     ModifierCommandRequest request(const QString &key) const {
@@ -168,7 +168,7 @@ class Fixtures {
         });
     }
 
-    ModifierContext context() const {
+    ModifierContext context(const QJsonValue &credited = {}) const {
         const auto o = samples_.value("context").toObject();
         const auto a = o.value("pending").toArray();
         const auto c = a.at(4).toArray();
@@ -180,7 +180,7 @@ class Fixtures {
                                    text(a.at(3)),
                                    calculation,
                                    text(a.at(5))};
-        return {{held}, strings(o.value("credited"))};
+        return {{held}, strings(credited.isArray() ? credited : o.value("credited"))};
     }
 
     const QJsonObject samples_ = fixture("snapshots.json");
