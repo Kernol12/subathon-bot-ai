@@ -6,6 +6,8 @@
 // ms enters by 6000 ms. Admitted-path rows use the test-only simulated producer (R4, R600C-3).
 #include "fixture.hpp"
 
+#include <thread>
+
 using namespace api013;
 namespace {
 // Q's job stays held, so the password pipeline (deadline 11000 ms) is live.
@@ -20,6 +22,20 @@ void read_body(AuthRig &r) {
     };
 }
 QString hex_sql(const char *sql) { return QString::fromLatin1(sql); }
+const host::OrderedWake no_wake{nullptr, [](void *) noexcept {}};
+// mark_ordered refused with the whole invalid_completion token (§1.2, RC10).
+void mark_refused(const host::Result<host::Admitted> &m, const char *where) {
+    require(std::holds_alternative<host::Failure>(m) &&
+                std::get<host::Failure>(m) == host::Failure::invalid_completion,
+            where);
+}
+// Every auth inspection field equal (A18 per-iteration delta, T600I-1).
+bool same_auth(const auth::testing::AuthInspection &a, const auth::testing::AuthInspection &b) {
+    return a.requests == b.requests && a.stage_records == b.stage_records && a.jobs == b.jobs &&
+           a.permit_acquisitions == b.permit_acquisitions &&
+           a.permit_releases == b.permit_releases && a.stage_copy_bytes == b.stage_copy_bytes &&
+           a.permit_held == b.permit_held;
+}
 } // namespace
 
 class Api013Tests final : public QObject {
@@ -72,6 +88,227 @@ class Api013Tests final : public QObject {
             const auto before = r.instance->inspect();
             refused(r.begin(p), AuthFailure::ordered_peer, "Ordered peer refuses ordered_peer");
             r.nothing_reserved(before, "Ordered-peer refusal reserves nothing");
+        });
+    }
+    // RC15 (corrections l.278-289; advisor 1020.25 Q1): the real try_begin_auth on Qt races
+    // mark_ordered on IO for one peer and exactly one succeeds. Admission first: Q holds its
+    // request and the mark refuses invalid_completion, permanently (RC10). Mark first:
+    // ordered_peer with nothing reserved (R:257-259). Which order occurs is unasserted.
+    void A18_ordered_race() {
+        scenario([] {
+            using clock = std::chrono::steady_clock;
+            AuthRig r([](host::Options &o) { o.ordered_close = host::CloseFrame{4500, "miss"}; });
+            r.start_auth();
+            const auto row_bound = clock::now() + std::chrono::seconds(120);
+            int admission_first = 0, mark_first = 0; // T600I-3: logged, never asserted
+            const auto base = r.instance->inspect(); // no auth request exists yet
+            for (int i = 0; i < 200; ++i) {
+                require(clock::now() < row_bound, "Row within 120 s");
+                auto p = r.peer();
+                auto token = r.transport->on_io(
+                    [&] { return success(r.transport->ingress->auth_peer(p), "IO auth token"); });
+                const auto h = r.handoff();
+                const auto before = r.instance->inspect();
+                const auto before_auth = r.inspect_auth();
+                std::atomic<bool> ready{false}, go{false};
+                std::optional<host::Result<host::Admitted>> marked;
+                std::thread helper([&] { // blocks in on_io; the IO task spins until go
+                    marked = r.transport->on_io([&] {
+                        ready = true;
+                        const auto until = clock::now() + std::chrono::seconds(2);
+                        while (!go.load() && clock::now() < until) {
+                        }
+                        return r.transport->ingress->mark_ordered(p, no_wake);
+                    });
+                });
+                const auto until = clock::now() + std::chrono::seconds(2);
+                while (!ready.load() && clock::now() < until) {
+                }
+                go = true;
+                auto begun =
+                    r.auth_host->try_begin_auth(std::move(token), h, auth::AuthPurpose::sign_in);
+                helper.join();
+                const bool mark_won = std::holds_alternative<host::Admitted>(*marked);
+                const bool auth_won = std::holds_alternative<auth::AuthRequestHandle>(begun);
+                require(mark_won != auth_won, "Exactly one side wins");
+                if (auth_won) {
+                    mark_refused(*marked, "Mark lost: invalid_completion");
+                    mark_refused(r.transport->on_io([&] {
+                        return r.transport->ingress->mark_ordered(p, no_wake);
+                    }),
+                                 "Mark lost: refused again, permanently (RC10)");
+                    // T600I-2: an ordered peer owns a diagnostic reserve (api-host-lifecycle-v1-
+                    // corrections.md §1.2 l.55-57).
+                    require(r.instance->inspect().diagnostic_reserves ==
+                                before.diagnostic_reserves,
+                            "Mark lost: P stays unordered, no diagnostic reserve");
+                    require(r.inspect_auth().requests == 1, "Admission won: Q holds its request");
+                    std::get<auth::AuthRequestHandle>(begun).cancel();
+                    ++admission_first;
+                } else {
+                    refused(begun, AuthFailure::ordered_peer, "Mark won: ordered_peer");
+                    // T600I-1: deltas against this iteration's snapshot; the permit counters
+                    // are lifetime counters that earlier admitted iterations advanced.
+                    const auto a = r.inspect_auth();
+                    const auto hh = r.instance->inspect();
+                    require(same_auth(a, before_auth) && a.requests == 0 && !a.permit_held &&
+                                hh.associations == before.associations &&
+                                hh.response.capacity == before.response.capacity,
+                            "Mark won: no auth reservation in this iteration");
+                    ++mark_first;
+                }
+                r.disconnect(p);
+                // Quiescent before the next iteration's snapshots (600.17 non-flakiness): a
+                // release the host completes in a later turn lands here, never after them.
+                r.wait(
+                    [&] {
+                        const auto a = r.inspect_auth();
+                        const auto hh = r.instance->inspect();
+                        return a.requests == 0 && !a.permit_held && a.stage_records == 0 &&
+                               a.jobs == 0 && a.stage_copy_bytes == 0 &&
+                               a.permit_acquisitions == a.permit_releases &&
+                               hh.diagnostic_reserves == 0 &&
+                               hh.associations == base.associations &&
+                               hh.response.capacity == base.response.capacity;
+                    },
+                    "Iteration cleanup ends Q and returns the reserve");
+            }
+            qInfo("A18 outcomes: admission_first=%d mark_first=%d", admission_first, mark_first);
+        });
+    }
+    // R600C-29 (RC10 l.204-205 "a successful try_begin_auth"; R:243 "Any refusal reserves
+    // nothing"): a refusal that comes after the ordered check of the one step (R:237-243: no
+    // producer, busy) sets no submitted latch, so the peer can still be marked ordered.
+    void A19_refusal_leaves_peer_markable_data() {
+        QTest::addColumn<bool>("busy");
+        QTest::newRow("no_producer") << false;
+        QTest::newRow("busy") << true;
+    }
+    void A19_refusal_leaves_peer_markable() {
+        QFETCH(bool, busy);
+        scenario([busy] {
+            AuthRig r([](host::Options &o) { o.ordered_close = host::CloseFrame{4500, "miss"}; });
+            r.producer = busy; // no_producer: never registered (A01)
+            r.start_auth();
+            auto p1 = r.peer();
+            auto p2 = r.peer();
+            std::optional<auth::AuthRequestHandle> q1;
+            if (busy)
+                q1 = admit_live(r, p1); // holds the permit (A13)
+            refused(r.begin(p2), busy ? AuthFailure::busy : AuthFailure::unavailable,
+                    "Refused after the ordered check");
+            success(r.transport->on_io(
+                        [&] { return r.transport->ingress->mark_ordered(p2, no_wake); }),
+                    "The refused peer can still be marked ordered");
+        });
+    }
+    // R600I-1 (C:211 "reserve ... whole command and possible reply capacity ... BEFORE
+    // posting/copying"; R:242-243 "initial payload/response/control reserves"; C:105-106): the
+    // finishing stage's reply draws on the reply capacity its stage already reserved. A04's
+    // two-stage success path finishes with one response slot (slots) or a response pool of
+    // exactly the 8-byte reservation (capacity). A 9-byte reply exceeds its reservation and the
+    // pool has no free room for the excess: still refused (excess, C:106 "Refuse exhaustion").
+    // The excess reply is 8 bytes long with an actual capacity of 9 (C:99-100, T600I-13).
+    void A20_reply_reservation_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("slots") << 0;
+        QTest::newRow("capacity") << 1;
+        QTest::newRow("excess") << 2;
+    }
+    void A20_reply_reservation() {
+        QFETCH(int, variant);
+        scenario([variant] {
+            AuthRig r([variant](host::Options &o) {
+                if (variant == 0)
+                    o.limits.response_slots = 1;
+                else {
+                    o.auth.stage_bytes = 8; // the reply reservation of each stage (C:211)
+                    o.limits.response_bytes = o.limits.response_capacity = variant == 1 ? 8 : 16;
+                }
+            });
+            r.start_auth();
+            auto p = r.peer();
+            auto q = r.admit(p);
+            read_body(r);
+            if (variant == 2) {
+                auto q2 = r.admit(p);
+                std::optional<auth::AuthResult<std::uint64_t>> other;
+                std::optional<auth::AuthResult<host::Admitted>> end;
+                r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &) {
+                    if (end)
+                        return;
+                    other = q2.try_stage(StageKind::initial_read, payload("x")); // pool now full
+                    // T600I-13 (C:99-100): length 8 fits the stage reply limit; its actual
+                    // capacity 9 exceeds the 8-byte reservation. Pool room is the only gap.
+                    auto big = reply("12345678");
+                    big.bytes.reserve(9);
+                    require(big.bytes.size() == 8 && big.bytes.capacity() == 9,
+                            "Reply of length 8 and capacity 9");
+                    end = c.finish_auth(ReplyKind::success, std::move(big));
+                };
+                (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Storing read");
+                r.wait([&] { return end.has_value(); }, "Completion reached finish_auth");
+                (void)ok(std::move(*other), "q2 reserves the pool's other 8 bytes");
+                refused(*end, AuthFailure::resource_limit, "Reply beyond its reservation refuses");
+                return require(r.transport->handoffs == 0, "No handoff for the refused reply");
+            }
+            std::optional<auth::AuthResult<host::Admitted>> end;
+            r.consumer->done = [&](auth::AuthCompletion &c, const auth::StageResultView &v) {
+                if (v.kind == StageKind::accept_verified)
+                    end = c.finish_auth(ReplyKind::success, reply("ok"));
+            };
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage 1");
+            r.wait([&] { return r.consumer->completions == 1; }, "Stage 1 completes");
+            (void)ok(q.try_stage(StageKind::accept_verified, payload("b")), "Stage 2");
+            r.wait([&] { return end.has_value(); }, "Stage 2 reached finish_auth");
+            (void)ok(std::move(*end), "The reply fits its own reservation");
+            r.wait([&] { return r.transport->takes == 1; }, "One reply handed off and taken");
+        });
+    }
+    // R600I-2 (C:78 "32 request records and 32 stage records, each charged 256 bytes in addition
+    // to inherited host overhead"; R:242-243 admission's "request + first-stage records ...
+    // control reserves", 600.12; C:66-67 terminal records stay charged until drained): with
+    // the default 256 bytes per record, Inspection::control_charge holds one charge per live
+    // request record and per stage record (admission's reserved first-stage record included),
+    // and each charge leaves with its slot.
+    void A21_control_charge() {
+        scenario([] {
+            AuthRig r;
+            r.start_auth();
+            auto p = r.peer();
+            const std::uint64_t base = r.instance->inspect().control_charge, cb = 256;
+            const auto charge = [&] { return r.instance->inspect().control_charge; };
+            auto q = r.admit(p);
+            require(charge() == base + 2 * cb, "Admission charges its request and first record");
+            read_body(r);
+            (void)ok(q.try_stage(StageKind::initial_read, payload("a")), "Stage 1");
+            require(charge() == base + 2 * cb, "Stage 1 uses the reserved first record");
+            // T600I-12 (c), R:243 "Any refusal reserves nothing": a second stage while one is
+            // open refuses and charges nothing.
+            refused(q.try_stage(StageKind::accept_verified, payload("x")),
+                    AuthFailure::resource_limit, "A second open stage refuses");
+            require(charge() == base + 2 * cb, "The refused stage charges nothing");
+            r.wait([&] { return r.inspect_auth().stage_records == 0; },
+                   "Stage 1's record released");
+            require(charge() == base + cb, "The first record's charge leaves with its slot");
+            (void)ok(q.try_stage(StageKind::accept_verified, payload("b")), "Stage 2");
+            require(charge() == base + 2 * cb, "A new stage record holds its charge");
+            r.wait([&] { return r.inspect_auth().stage_records == 0; },
+                   "Stage 2's record released");
+            require(charge() == base + cb, "Only the request's charge remains");
+            q.cancel();
+            r.wait([&] { return r.inspect_auth().requests == 0; }, "Q drains and releases");
+            require(charge() == base, "The request's charge leaves with its slot");
+            // T600I-12 (b), R:243: a refused admission (permit busy) charges nothing.
+            auto q3 = r.admit(p, false); // holds the permit (A13)
+            require(charge() == base + 2 * cb, "q3 holds its request and first record");
+            refused(r.begin(p), AuthFailure::busy, "Admission while the permit is busy refuses");
+            require(charge() == base + 2 * cb, "The refused admission charges nothing");
+            // T600I-12 (a), C:66-67: a request drained before it uses its first-stage record
+            // releases both charges.
+            q3.cancel();
+            r.wait([&] { return r.inspect_auth().requests == 0; }, "q3 drains unstaged");
+            require(charge() == base, "Request and unused first record both released");
         });
     }
     // HC01 (C:58-60, C:591; R:55-62): one original association across distinct stages.

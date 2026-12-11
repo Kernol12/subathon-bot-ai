@@ -27,4 +27,9 @@ struct BindingState {
     std::shared_ptr<ScopeState> scope;
     std::function<bool(const void *, std::uint64_t, ScopeKind)> eligible;
 };
+// API-013 rebase R2: HostClock::bind for an auth stage body, through the host's existing
+// binding (no second claim, so ordinary commands keep theirs). Null state or a context
+// that is not the running unit's: a nonnull inert unavailable clock.
+std::shared_ptr<CurrentSessionClock> bind_body(const std::shared_ptr<BindingState> &,
+                                               const SqliteWorkContext &);
 } // namespace subathon::server::session_clock::detail

@@ -43,6 +43,10 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   retains its separately prepared API-012 candidate4 SDK and unchanged loader. A
   step afterwards rehashes that candidate4 SDK against its seal to prove the host
   build only read it.
+- The `native` job runs the 17825 API-013 cases with `ctest -j4`, one process per
+  case; cases whose checks rest on wall-clock windows carry `RUN_SERIAL` and run
+  alone. It runs the tooling check (`^scaffold$`) once, in the first build tree,
+  because every later tree registers the same scaffold tests (#1273).
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
   and libsodium archives by SHA-256, Boost 1.83 headers by package version, and the
   `qt` job's libglvnd packages (libgl-dev, libglx-dev, libopengl-dev, libegl1) by
@@ -154,9 +158,12 @@ writes one private deb822 `snapshot.sources` file for `https://snapshot.ubuntu.c
 into a fresh private apt directory. It runs `apt-get update` and `apt-get download` once each,
 both with `-o Acquire::Retries=0` and the update with `--error-on=any`, and checks each pin's
 index stanza before the download. `admit` checks the archives and installed copyright files as
-before. Any failure, including an HTTP 503 from the snapshot service, fails the job with no
-retry; persistent 503s are an owner item. The contract is
-[ci-setup-gates-v1 §7](contracts/ci-setup-gates-v1.md).
+before. If either apt-get call exits nonzero, for example on an HTTP 503 from the snapshot
+service, the same step instead fetches the eight files once from this repository's
+`ubuntu-pins-<ID>` pre-release, checks each file's size, sha256 and `dpkg-deb` fields, and hands
+only those files to `admit`. Any other failure, or a failed fallback, fails the job with no
+retry; both sources failing is an owner item. The contract is
+[ci-setup-gates-v1 §7 and §7.1](contracts/ci-setup-gates-v1.md#71-fallback-the-release-mirror-1163).
 
 The step itself never retries, but a failed `native` job may be re-run by hand (owner
 decision 1125.8, on every PR and `main` push) only when its log shows a 5xx from

@@ -4,10 +4,23 @@ target_include_directories(subathon_receipt_intake PUBLIC "${CMAKE_CURRENT_SOURC
 target_link_libraries(subathon_receipt_intake PUBLIC subathon_core)
 subathon_target_options(subathon_receipt_intake)
 
+# #433: std-only scene content model and structural validator.
+add_library(subathon_scene STATIC src/scene_document.cpp)
+target_include_directories(subathon_scene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_scene PUBLIC subathon_core)
+subathon_target_options(subathon_scene)
+
 add_library(subathon_contribution_evidence STATIC src/contribution_evidence.cpp)
 target_include_directories(subathon_contribution_evidence PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(subathon_contribution_evidence PUBLIC subathon_contribution)
 subathon_target_options(subathon_contribution_evidence)
+
+# #832: the event announcement producer and its durable management owner above the storage port.
+add_library(subathon_event_announcements STATIC
+    src/event_announcement_producer.cpp src/event_announcement_service.cpp)
+target_include_directories(subathon_event_announcements PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_event_announcements PUBLIC subathon_core)
+subathon_target_options(subathon_event_announcements)
 
 add_library(subathon_connector_lifecycle STATIC src/connector_lifecycle.cpp)
 target_include_directories(subathon_connector_lifecycle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -82,6 +95,15 @@ if(BUILD_TESTING AND SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
         subathon_pause_policy subathon_connector_lifecycle subathon_downtime_recovery
         subathon_core subathon_rule_selection subathon_milestone_progression subathon_rule_chain)
     subathon_target_options(subathon_rule_simulator)
+endif()
+
+# RATES-009: pure EVK1 retained codec helpers over the core pipeline (core/src).
+if(TARGET subathon_exact_valuation)
+    add_library(subathon_retained_exact_valuation STATIC EXCLUDE_FROM_ALL src/retained_exact_valuation.cpp)
+    target_include_directories(subathon_retained_exact_valuation
+        PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" PRIVATE "${PROJECT_SOURCE_DIR}/core/src")
+    target_link_libraries(subathon_retained_exact_valuation PUBLIC subathon_exact_valuation)
+    subathon_target_options(subathon_retained_exact_valuation)
 endif()
 
 if(TARGET Sodium::Sodium)
@@ -455,6 +477,15 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     add_library(subathon_session_clock STATIC src/session_clock.cpp src/session_clock_host.cpp)
     target_link_libraries(subathon_session_clock PUBLIC subathon_api_host)
     subathon_target_options(subathon_session_clock)
+    # API-013 (#600): the host auth continuation; production composition links it with the
+    # SESSION-010 policy. No test seam is compiled here (rebase R4, R600C-3).
+    if(TARGET subathon_session_resolution AND TARGET Sodium::Sodium)
+        add_library(subathon_api_host_auth STATIC src/api_host_auth.cpp)
+        target_link_libraries(subathon_api_host_auth PUBLIC
+            subathon_api_host subathon_session_clock subathon_session_resolution
+            PRIVATE Sodium::Sodium)
+        subathon_target_options(subathon_api_host_auth)
+    endif()
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_sqlite_permission_graph

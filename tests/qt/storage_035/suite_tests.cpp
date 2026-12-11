@@ -23,6 +23,11 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <thread>
+#ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE
+// #1252 rows A17 and A23a, placed here by advisor 1252.14 (production list).
+#include "../support/keyed_recovery_writer_fixture.hpp"
+namespace krf = keyed_recovery_fixture;
+#endif
 
 namespace {
 using namespace storage_035_fixture;
@@ -557,6 +562,104 @@ class Storage035SuiteTests final : public QObject {
             s3::shutdown_writer(writer);
         });
     }
+#ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE
+    // #1252 A17 (CW): open() recognition recorded a refusal on k19's stopped v24 store with the
+    // forged v25 row. The keyed recovery probe and an ordinary control are invalid_work.
+    void keyed_recovery_a17_recognition_refusal() {
+        row([this] {
+            const auto s = open_v24();
+            s3::shutdown_writer(s->writer);
+            { // k19's forged row: the rules_007 fixture vN identity at version 25.
+                auto db = QSqlDatabase::addDatabase("QSQLITE", "a17_fixture_vn_row");
+                db.setDatabaseName(s->path());
+                require(db.open(), "Open the stopped v24 store");
+                QSqlQuery query(db);
+                query.prepare("INSERT INTO subathon_migration_history(version,migration_id,"
+                              "content_sha256) VALUES (25,?,?)");
+                query.addBindValue(text(sd::rules007_fixture_vn_identity.id));
+                query.addBindValue(
+                    QByteArray::fromHex(literal(sd::rules007_fixture_vn_identity.step_sha256_hex)));
+                require(query.exec(), "Seed the forged v25 history row");
+                require(query.exec("SELECT typeof(content_sha256),length(content_sha256) FROM "
+                                   "subathon_migration_history WHERE version=25") &&
+                            query.next() && query.value(0).toString() == "blob" &&
+                            query.value(1).toInt() == 32,
+                        "The seeded digest is a 32-byte BLOB");
+            }
+            QSqlDatabase::removeDatabase("a17_fixture_vn_row");
+            SqliteWriter writer;
+            require(writer.open(s->path(), {}) == StorageError::none,
+                    "A new writer with D opens the seeded store");
+            const auto before = file_state(s->path());
+            const auto control = std::make_shared<krf::ProbeCalls>(),
+                       probe = std::make_shared<krf::ProbeCalls>();
+            const auto ordinary =
+                writer.enqueue_work([control](auto) { return QVariant(++control->body); },
+                                    [control](auto) { ++control->done; });
+            const auto keyed = krf::catalog_probe(writer, probe);
+            QCoreApplication::processEvents();
+            require(ordinary == StorageError::invalid_work,
+                    "Negative control: the ordinary work is invalid_work");
+            require(keyed == StorageError::invalid_work,
+                    "A17: the keyed recovery probe is invalid_work" + krf::admission_note(keyed));
+            require(control->body == 0 && control->done == 0 && probe->body == 0 &&
+                        probe->done == 0,
+                    "No body or completion ran");
+            require(file_state(s->path()) == before, "The main file and WAL are unchanged");
+            s3::shutdown_writer(writer);
+        });
+    }
+
+    // #1252 A23a (CW): a successor fence and a shutdown in one owner turn, as in skip(), with
+    // the keyed probe before dispatch: busy, because the fence is checked before stopping_.
+    void keyed_recovery_a23a_fence_then_shutdown() {
+        row([this] {
+            const auto s = open_v23();
+            const auto catalog = [](SqliteWriter &writer) {
+                SqlRows rows;
+                in_session(writer, [&rows](const auto &session) {
+                    rows = session.execute(
+                        {"SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name",
+                         {}});
+                });
+                return rows;
+            };
+            const auto catalog_before = catalog(s->writer), history_before = history(s->writer);
+            std::optional<MigrationResult> r;
+            const auto delivered = std::make_shared<int>(0), stopped = std::make_shared<int>(0);
+            const auto probe = std::make_shared<krf::ProbeCalls>();
+            expect_admission(Fixture::enqueue(s->writer, {},
+                                              [&r, delivered](MigrationResult value) {
+                                                  r = std::move(value);
+                                                  ++*delivered;
+                                              }),
+                             {});
+            require(s->writer.shutdown([stopped] { ++*stopped; }) == StorageError::none,
+                    "Shutdown is requested before dispatch");
+            const auto keyed = krf::catalog_probe(s->writer, probe);
+            require(QTest::qWaitFor([=] { return *delivered && *stopped; }, 10000),
+                    "The skipped completion and the shutdown complete");
+            QCoreApplication::processEvents();
+            require(keyed == StorageError::busy,
+                    "A23a: the keyed recovery probe is busy" + krf::admission_note(keyed));
+            require(*delivered == 1 && *stopped == 1,
+                    "Exactly one successor and one shutdown delivery");
+            require(r->work.transaction == TransactionOutcome::not_started &&
+                        r->work.error == WorkError::writer_unavailable &&
+                        r->reason == MigrationReason::writer_unavailable && !r->report,
+                    "Skipped: {not_started, writer_unavailable}, reason writer_unavailable");
+            require(!r->work.value, "A23a: the skipped successor has no work value (V1252T-2)");
+            require(probe->body == 0 && probe->done == 0,
+                    "The probe's body and completion ran 0 times");
+            SqliteWriter fresh;
+            require(fresh.open(s->path(), s3::setup_profile) == StorageError::none,
+                    "A fresh writer opens the stopped store");
+            s3::expect_rows(catalog(fresh), catalog_before, "The logical catalog is unchanged");
+            s3::expect_rows(history(fresh), history_before, "The history is unchanged");
+            s3::shutdown_writer(fresh);
+        });
+    }
+#endif
 };
 
 QTEST_GUILESS_MAIN(Storage035SuiteTests)

@@ -14,7 +14,7 @@ verification/proposed rehash is not an accepted login. Permission evaluation is
 not authentication. Actual current-account, credential, installation, clock and
 session producers remain runtime gates. Browser cookies, desktop headers, Origin,
 CSRF, transport parsing, HTTP statuses and disclosure envelopes belong to
-[SESSIONCONTRACT-002](../tasks/EPIC-007/SESSIONCONTRACT-002.md).
+[SESSIONCONTRACT-002](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-007/SESSIONCONTRACT-002.md).
 
 ## 1. Token meaning, encoding and selected primitives
 

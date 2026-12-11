@@ -44,6 +44,29 @@ bool authorized(ManagementCommit commit) {
            commit.completion == ApplicationCompletion::committed;
 }
 
+// The Hold reference issue_reference issues next, without issuing it; none once exhausted.
+std::optional<std::string> next_reference(std::uint64_t sequence, std::string_view lifetime) {
+    if (sequence == std::numeric_limits<std::uint64_t>::max()) {
+        return std::nullopt;
+    }
+    // A newly constructed owner can use a fresh lifetime's namespace.
+    return std::to_string(sequence + 1) + ":" + std::string{lifetime};
+}
+
+// An action may start only when the turn has a fact for it and every fact for it is current.
+bool start_authorized(const EventAnnouncementAction &action, std::span<const StartFact> facts) {
+    bool result = false;
+    for (const auto &fact : facts) {
+        if (fact.action == action) {
+            result = fact.authority == ActionAuthority::current;
+            if (!result) {
+                break;
+            }
+        }
+    }
+    return result;
+}
+
 } // namespace
 
 bool Producer::SubmissionLess::operator()(const EventAnnouncementAction &left,
@@ -87,15 +110,7 @@ void Producer::admit(std::span<const Admission> arrivals) {
 void Producer::refresh_authority(std::span<const StartFact> facts) {
     management_capture_.reset();
     for (auto &item : waiting_) {
-        item.start_authorized = false;
-        for (const auto &fact : facts) {
-            if (fact.action == item.action) {
-                item.start_authorized = fact.authority == ActionAuthority::current;
-                if (!item.start_authorized) {
-                    break;
-                }
-            }
-        }
+        item.start_authorized = start_authorized(item.action, facts);
     }
 }
 
@@ -110,12 +125,10 @@ std::optional<Milliseconds> Producer::qualified_sample(ClockCut cut) const {
 }
 
 std::optional<std::string> Producer::issue_reference() {
-    if (reference_sequence_ == std::numeric_limits<std::uint64_t>::max()) {
-        return std::nullopt;
+    auto reference = next_reference(reference_sequence_, lifetime_);
+    if (reference) {
+        ++reference_sequence_;
     }
-    // A newly constructed owner can use a fresh lifetime's namespace.
-    auto reference = std::to_string(reference_sequence_ + 1) + ":" + lifetime_;
-    ++reference_sequence_;
     return reference;
 }
 
@@ -222,6 +235,16 @@ void Producer::restart(std::string_view new_lifetime,
     last_sample_.reset();
     active_.reset();
     management_capture_.reset();
+}
+
+void Producer::restart(std::string_view new_lifetime,
+                       std::span<const RetainedAnnouncement> arrivals,
+                       std::optional<std::string> recovered_hold) {
+    if (new_lifetime.empty() || lifetimes_.contains(new_lifetime)) {
+        return;
+    }
+    restart(new_lifetime, arrivals);
+    hold_ = std::move(recovered_hold);
 }
 
 void Producer::resolve(const EventAnnouncementAction &action, RecoveryDisposition evidence) {
@@ -374,7 +397,7 @@ CheckedManagementOutcome AnnouncementManagement::cancel(std::string_view observe
                                    choice != EventAnnouncementAfterCancel::continue_queue)) {
         return Outcome::refused;
     }
-    // Keep the head and authority checks in step with Producer::cancel.
+    // Keep the head and authority checks in step with Producer::cancel and preview_cancel.
     if (observed_owner != owner_reference_ || producer_.waiting_.empty() ||
         producer_.waiting_.front().action != request.expected_head) {
         return Outcome::stale;
@@ -413,6 +436,63 @@ CheckedManagementOutcome AnnouncementManagement::resume(std::string_view observe
     invalidate_capture();
     producer_.advance(admission.turn);
     return Outcome::applied;
+}
+
+// The S5 preview: the checks of cancel above, in its order, with no mutation. Eligibility uses
+// a refreshed copy of the head, and the Hold is the one cancel_waiting_head would keep or issue.
+ManagementPreview AnnouncementManagement::preview_cancel(std::string_view observed_owner,
+                                                         CancelStuckEventAnnouncement request,
+                                                         CheckedManagementTurn admission) const {
+    using Outcome = CheckedManagementOutcome;
+    if (const auto refusal = refuse(admission)) {
+        return {*refusal, std::nullopt};
+    }
+    const auto choice = request.after_cancel;
+    if (observed_owner.empty() || (choice != EventAnnouncementAfterCancel::hold &&
+                                   choice != EventAnnouncementAfterCancel::continue_queue)) {
+        return {Outcome::refused, std::nullopt};
+    }
+    const auto &waiting = producer_.waiting_;
+    if (observed_owner != owner_reference_ || waiting.empty() ||
+        waiting.front().action != request.expected_head) {
+        return {Outcome::stale, std::nullopt};
+    }
+    if (std::ranges::find(admission.turn.start_facts, request.expected_head, &StartFact::action) ==
+        admission.turn.start_facts.end()) {
+        return {Outcome::unavailable, std::nullopt};
+    }
+    auto head = waiting.front();
+    head.start_authorized = start_authorized(head.action, admission.turn.start_facts);
+    if (!head.stuck()) {
+        return {Outcome::stale, std::nullopt};
+    }
+    if (choice == EventAnnouncementAfterCancel::continue_queue) {
+        return {Outcome::applied, std::nullopt};
+    }
+    auto hold = producer_.hold_
+                    ? producer_.hold_
+                    : next_reference(producer_.reference_sequence_, producer_.lifetime_);
+    if (!hold) {
+        return {Outcome::unavailable, std::nullopt};
+    }
+    return {Outcome::applied, std::move(hold)};
+}
+
+// The S5 preview of resume: its checks, in its order, with no mutation.
+ManagementPreview AnnouncementManagement::preview_resume(std::string_view observed_owner,
+                                                         ResumeEventAnnouncementQueue request,
+                                                         CheckedManagementTurn admission) const {
+    using Outcome = CheckedManagementOutcome;
+    if (const auto refusal = refuse(admission)) {
+        return {*refusal, std::nullopt};
+    }
+    if (observed_owner.empty() || request.expected_hold_ref.empty()) {
+        return {Outcome::refused, std::nullopt};
+    }
+    if (observed_owner != owner_reference_ || !producer_.matches_resume(request)) {
+        return {Outcome::stale, std::nullopt};
+    }
+    return {Outcome::applied, std::nullopt};
 }
 
 } // namespace subathon::server::event_announcement_owner

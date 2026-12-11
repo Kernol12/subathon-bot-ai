@@ -2,7 +2,8 @@
 
 Tests establish bounded component behavior. They do not establish full v0.45 product
 or release readiness. [GitHub tasks](https://github.com/Kernol12/subathon-bot-ai/issues) records task status;
-[the evidence summary](evidence/README.md) records proof levels and remaining gates.
+each task's PR states its proof level and remaining gates. The former
+[evidence summary](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/evidence/README.md) is kept in the Git history.
 Detailed commands, reviewed revisions and historical red runs belong in PRs and the
 [published archive](https://github.com/Kernol12/subathon-bot-ai/tree/evidence-archive-2026-11/docs/evidence).
 This document describes current coverage and how to extend it, without a task ledger.

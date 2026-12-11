@@ -65,26 +65,27 @@ were caused by the procedure.
    identity checks that a CI job performs itself, such as the `native` job's SDK
    gate, are unchanged.
 
-   This replaces ADR-0013 point 4 and the standing test-binary admission in the
-   checkpoint. Every other ground for escalating to the owner in
-   [docs/ADVISOR.md](../ADVISOR.md) is unchanged, including real providers, live
+   This replaced ADR-0013 point 4 and the test-binary admission rule then recorded
+   in the checkpoint. Every other ground for escalating to the owner in
+   [the coordination page](../COORDINATION.md) is unchanged, including real providers, live
    credentials and real chat or payments.
 2. **The coordinator decides routine run mechanics.** Paths, environment, ref
    refreshes, rebuilds and merge-conflict resolutions are the coordinator's own
    choices. A choice is routine when it changes no test's isolation, needs no
-   sandbox exception and weakens no check or assertion. Isolation changes still go
-   to the advisor and sandbox exceptions to the owner, and a standing owner rule in
-   the checkpoint that stops a particular conflict for the owner still applies. The
+   sandbox exception and weakens no check or assertion. Isolation changes go to the advisor and sandbox exceptions go to the owner.
+   Follow "Merge conflicts" in the workflow for conflicts that go to the owner. The
    coordinator notes a choice in the PR when a reader needs it. A script for one
    task needs no approval when it is routine in this sense, stays in the task's
-   ignored build folder and is never committed or used by CI. The advisor runs when the coordinator
-   ends a turn or asks, and every 30 minutes otherwise. (This record first said once
+   ignored build folder and is never committed or used by CI. The advisor ran when the coordinator
+   ended a turn or asked, and every 30 minutes otherwise. (This record first said once
    an hour. The owner shortened it on 26 November 2026: in the first night the
    coordinator stopped after each step and waited about 3.5 of 6.5 hours for the next
-   hourly check.) The owner receives two digests a
+   hourly check. On 10 December 2026 the owner replaced the timed run with a
+   60-minute watchdog that every advisor run resets; "Advisor loop" in the
+   coordination page has the current rule.) The owner receives two digests a
    day. Up to two Claude tracks may run at once when their material is separate.
-   The coordinator may keep three tasks In progress at once, in different modules,
-   instead of two (`AGENTS.md`). The owner raised the limit on 26 November 2026: that
+   The owner raised the standing In progress limit from two to three tasks in
+   different modules on 26 November 2026 (`AGENTS.md` has the current limits): that
    evening two tasks filled both places while a third without an open question stayed
    parked, and the computer and the Codex allowance had room to spare. The limit of
    one migration at a time is unchanged.
@@ -94,16 +95,20 @@ were caused by the procedure.
    for settled contracts at night, and the rule that kept malformed-input, HTTP, SDK
    and ELF material away from the Codex coordinator at night. The owner's reason: the
    coordinator and the advisor now work unattended well enough that the night rules
-   are no longer needed. The advisor runs every 30 minutes at any hour and starts a
-   Claude track for a security-blocked task itself. (While the Claude trial of
-   29 November 2026 under "Roles and providers" in the checkpoint stands, a step
-   that a provider refused gets no such track; "Refused steps" there and the
-   exceptions it lists govern such a step.) What depends on the owner being
+   are no longer needed. The advisor ran every 30 minutes at any hour until 10 December 2026
+   ("Advisor loop" in the coordination page has the current rule) and starts a
+   Claude track for a security-blocked task itself. For a refused step, apply "Refused steps"
+   under "Roles and providers — Claude default" in the coordination page, including the
+   exceptions listed there. What depends on the owner being
    present is unchanged: the two digests, and the owner's own word for live steps and
    for a password prompt.
    Until the evening of 30 November 2026 the owner allowed five In progress and
-   fifteen Parked. That allowance has ended, and the limits of three and eight in
-   `AGENTS.md` apply.
+   fifteen Parked. That allowance has ended. The current In progress and
+   Parked limits are in `AGENTS.md`.
+   The Claude-track provisions above record the November procedure. From the BH
+   decision of 8 December 2026, follow "Restricted material" and
+   "Security-blocked tasks" in `docs/COORDINATION.md` for current task routing
+   and refusal handling.
 3. **Fewer and larger tasks.**
    - A prerequisite found during a task becomes its own issue only when it can
      merge on its own and either blocks more than one task or is larger than about
@@ -169,7 +174,4 @@ were caused by the procedure.
 
 ## Review of this decision
 
-After three working days the coordinator reports to the owner: PRs merged per day,
-issues closed and created, owner decisions per day, the share of advisor decisions
-about run mechanics, and any defect that the retired local procedure would plausibly
-have caught. The owner then keeps, adjusts or reverses each point.
+The owner canceled the three-working-day report on 6 December 2026.

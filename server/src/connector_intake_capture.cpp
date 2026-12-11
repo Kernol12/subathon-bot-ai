@@ -140,7 +140,7 @@ void write_valuation(Writer &w, const core::PlanValuation &v) {
 }
 
 core::PlanValuation read_valuation(Reader &r) {
-    core::PlanValuation v{core::PlanValuationState(r.tag(2)), {}};
+    core::PlanValuation v{core::PlanValuationState(r.tag(2)), {}, std::nullopt};
     if (r.flag()) {
         core::HistoricalValuation h;
         h.resolution_ref = r.text();
