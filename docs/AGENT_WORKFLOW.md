@@ -474,15 +474,24 @@ cleanup.
   a handoff, receipt or review names a directory, preserve its records with their
   relative paths. Save a manifest of original paths, SHA-256 hashes and
   executable bits, then verify that the saved regular files match it exactly.
-  Record the evidence directory on the issue's folder list. Treat uncertain files
-  as records. Preserve every ignored file except verified regenerable build
-  products and files covered by a saving form below. Treat source copies as
-  records unless their paths, file types, contents and executable bits exactly
-  match a recorded Git tree. The forms are:
-  - *Records:* logs, test results, red-run records, notes, checksums, raw
-    evidence, a `Testing/` directory, `CMakeCache.txt`, and any file that a
-    handoff, receipt, review or open escalation names. Copy them with their
-    relative paths.
+  Record the evidence directory on the issue's folder list. Evidence is what a
+  later reviewer or the owner needs to check a recorded claim and cannot get
+  again from Git and the recorded commands (owner decision of 11 December
+  2026). Treat an uncertain file as a record, unless a form below says that its
+  kind is not copied. The forms are:
+  - *Records:* logs, test results, red-run records, review packets, receipts,
+    notes, checksums and manifests, scripts written for a review, raw evidence,
+    a `Testing/` directory, `CMakeCache.txt`, and any file that a handoff,
+    receipt, review or open escalation names. Copy them with their relative
+    paths.
+  - *Compiled programs and libraries,* builds of deliberately broken variants
+    included, wherever they lie: not copied. Record the base commit, the patch
+    (each variant as its own diff), the build command and the SHA-256 hash of
+    the binary.
+  - *Copies of source trees* (exports, base trees, variant trees): not copied.
+    Record the commit or tree each copy came from and save a patch of every
+    difference against it. If no base can be found, save the copy as one
+    compressed archive with its SHA-256 hash, not as loose files.
   - *Symbolic links:* one line each, with path and target.
   - *Edits that are not committed:* Save staged and unstaged edits and untracked
     files as a patch that includes binary changes. Record the base commit and
@@ -496,9 +505,34 @@ cleanup.
   - *Build output* that the recorded command makes again from committed inputs
     is not saved.
 
-  If there is nothing to save, the folder list says "nothing to save". If
-  anything cannot be saved or a check fails, the folder stays and the folder list
-  says why.
+  If one save would copy more than 1 GB, stop before copying. The folder stays,
+  the coordinator names it and its size in the next cleanup report or digest,
+  and the owner decides. If there is nothing to save, the folder list says
+  "nothing to save". If anything cannot be saved or a check fails, the folder
+  stays and the folder list says why.
+- **Evidence of closed tasks** (owner decision of 11 December 2026). Two days
+  (48 hours) after a task's issue was closed, the coordinator may remove that
+  task's evidence folder, `build/evidence/<issue number>/` in the primary
+  checkout, as a whole. Read the closing time from GitHub immediately before the
+  removal. If the issue was reopened, the two days start again at its next
+  closing. The folder stays, and the folder list says why, when any of these
+  holds:
+  - an open issue, an open or parked pull request, a pending stage or an open
+    escalation names the folder or a path in it;
+  - the checkpoint, the coordination page or an advisor hold requires it, or
+    its task is security-blocked or handled on the advisor's Claude track;
+  - a file on `main` cites a path in it;
+  - it holds write-protected content;
+  - any of these checks cannot be completed.
+
+  Remove it with `rm -r -- <exact path of the folder>`, run from the primary
+  checkout, one folder per command, with no glob, no force option and no
+  permission change. This is the only use of `rm` that this section allows.
+  Record the removal and the freed size on the issue's folder list. A folder
+  under `build/evidence/` whose name is not an issue number stays until the
+  owner decides. Removing only part of an evidence folder, or thinning copies
+  saved before 11 December 2026, needs the owner's own word, per copy or as one
+  decision.
 - **Write-protected content.** Before removing a worktree or cleaning a build
   tree, check it for write-protected files or directories. If any are present,
   skip the removal or clean, list the protected paths on the task issue, and
@@ -526,7 +560,8 @@ cleanup.
   clean that turn. For other build cleans, leave output that a running session
   needs untouched. A
   pending stage or an open or parked PR keeps the worktree, not its build output.
-  Never delete a folder or files in it with `rm` or a similar command.
+  Never delete a folder or files in it with `rm` or a similar command, except
+  as "Evidence of closed tasks" allows.
 - **What stays.** Keep folders with nested worktrees and any folder needed by a
   session, pending stage, or open or parked PR. Build output in such a folder
   still follows "Idle tasks keep no build output" and "A round's build output
