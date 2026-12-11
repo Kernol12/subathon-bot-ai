@@ -334,8 +334,8 @@ struct SceneContent {
 // Structural refusals in check order (val:187-207). Phase 2: model version first,
 // then shapes, grammar, ranges and budgets. Phase 3: unique identities and local
 // forest, then external typed index, then cross-field relations. A fault in an
-// earlier phase is reported before any later-phase fault. No order among faults
-// inside one phase is frozen in S1 (val:209-211; advisor 433.11, N-8 = B).
+// earlier phase is reported before any later-phase fault. No order among faults inside phase 2, or
+// inside one of phase 3's three groups, is frozen in S1 (val:209-211; 433.11 N-8 = B; 433.29).
 enum class SceneContentFault : std::uint8_t {
     // Phase 2.
     unknown_model_version,

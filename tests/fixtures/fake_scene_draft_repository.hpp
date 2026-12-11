@@ -6,6 +6,7 @@
 // the committed store only at commit(); destruction without commit discards the copy.
 // `fail` injects one known uncommitted failure (advisor 433.11, N-4): the named step
 // throws SceneDraftStorageError before it changes anything.
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
@@ -34,6 +35,9 @@ class FakeSceneDraftRepository final : public SceneDraftRepository {
   public:
     SceneDraftStore committed;
     FailAt fail = FailAt::nothing;
+    // Primitive writes (insert_revision, put_draft) made by any transaction, committed or
+    // not; commit() is no write. A refusal or a replay makes none (l.93-94, l.116-117).
+    std::size_t writes = 0;
 
     std::unique_ptr<SceneDraftTransaction> begin() override {
         return std::make_unique<Transaction>(*this);
@@ -55,10 +59,12 @@ class FakeSceneDraftRepository final : public SceneDraftRepository {
             return found == work_.revisions.end() ? std::nullopt : std::optional{found->second};
         }
         void insert_revision(const SceneRevisionRecord &revision) override {
+            ++owner_.writes;
             fail_at(FailAt::insert_revision);
             work_.put(revision);
         }
         void put_draft(const SceneDraftRecord &draft) override {
+            ++owner_.writes;
             fail_at(FailAt::put_draft);
             work_.put(draft);
         }

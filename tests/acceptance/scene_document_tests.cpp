@@ -1005,13 +1005,13 @@ TEST(SceneDocumentT1, L22_L23_AggregateBytes) {
 
 // ==== Tests stage T2 (advisor 433.10): phase 3, check order and SceneDrafts ====
 // Row ids are those of sections 5-8 of the case table of record (t1-e40fcc69) and of
-// case-table corrections 3 and 4 (evidence folders t2-398032a8, t2-fix1-55bd995e).
-// Validator rows reuse the T1 helpers. Each input has one fault, or a second reading in
-// the same phase whose fault the contract's example names (P04, P08, P09: doc:425-426);
-// the order rows of section 7 carry two faults in different phases and expect the
-// earlier one (val:194-200). Draft rows
-// make one call on a FakeSceneDraftRepository seeded with the state the row's setup
-// leaves, and compare the whole result and the whole store after the call.
+// case-table corrections 3, 4, 4b, 4c and 5 (folders t2-398032a8, t2-fix1-55bd995e,
+// t2-fix2-60e08835, t2-fix3-550161bd). Validator rows reuse the T1 helpers. Each input has
+// one fault, or a second reading in the same phase whose fault the contract's example names
+// (P04, P08, P09: doc:425-426); E08 and the order rows of section 7 carry two faults in
+// different phases or phase-3 groups and expect the earlier one (val:194-200). Draft rows
+// make one call on a FakeSceneDraftRepository seeded with the state the row's setup leaves,
+// and compare the whole result, the whole store and, for no-write rows, the write count.
 
 namespace subathon::server {
 void PrintTo(const SceneDraftRefusal &refusal, std::ostream *os) {
@@ -1291,6 +1291,19 @@ TEST(SceneDocumentT2, E08_MalformedIndexOnlyEntry) {
             F::unknown_reference_version);
 }
 
+// E09a-b (correction 5, V433T2-2): Fam(timer) whose index entry for the timer binding differs
+// from its use only in the resource, then only in the definition: an extra entry and a
+// missing use (doc:193-198, schema:690).
+TEST(SceneDocumentT2, E09_IndexIdentityDiffers) {
+    refused(
+        lettered(
+            "E09",
+            {with(fam(Fam::timer), [](auto &c) { c.external_references[0].resource_id = "other"; }),
+             with(fam(Fam::timer),
+                  [](auto &c) { c.external_references[0].definition_id = "binding-r2"; })}),
+        F::reference_index_mismatch);
+}
+
 // Z01: S with radius "20.1" on a 100x40 frame, one step over half; never clamped
 // (doc:149-150, val:103).
 TEST(SceneDocumentT2, Z01_RadiusAboveHalfExtent) {
@@ -1456,20 +1469,29 @@ SceneDraftResult run(SceneDrafts &drafts, const EditSceneDraft &request) {
     return drafts.edit(request);
 }
 // One call on a repository holding `before`: the whole result, then the whole store.
+// Returns the primitive writes the call made.
 template <class Request>
-void expect_call(const SceneDraftStore &before, const Request &request,
-                 const SceneDraftResult &result, const SceneDraftStore &after) {
+std::size_t expect_call(const SceneDraftStore &before, const Request &request,
+                        const SceneDraftResult &result, const SceneDraftStore &after) {
     FakeSceneDraftRepository repo;
     repo.committed = before;
     SceneDrafts drafts(repo);
     EXPECT_EQ(run(drafts, request), result);
     EXPECT_EQ(repo.committed, after);
+    return repo.writes;
 }
-// A refusal writes nothing.
+// A refusal writes nothing (l.116-117): the store is unchanged and no primitive write is
+// made (correction 5, V433T2-4).
 template <class Request>
 void expect_refusal(const SceneDraftStore &before, const Request &request,
                     const SceneDraftResult &result) {
-    expect_call(before, request, result, before);
+    EXPECT_EQ(expect_call(before, request, result, before), 0U);
+}
+// A replay makes no new write (l.93-94, l.127-128): observed exactly as for a refusal.
+template <class Request>
+void expect_replay(const SceneDraftStore &before, const Request &request,
+                   const SceneDraftResult &result) {
+    expect_refusal(before, request, result);
 }
 
 // D01: create on an empty store: draft D at head r1 on explicit known-no-live, r1 stored
@@ -1638,11 +1660,12 @@ TEST(SceneDocumentT2, D21_StoredBytesExact) {
                 accepted(draft_record("S", "D", "r1")), created(content));
 }
 
-// D22: F3 is stored in input order, roots [G, B] and G's children [A, H]; nothing is
-// sorted by id (doc:61-65, doc:423).
+// D22 (correction 5, V433T2-3): F3 with G's children [H, A] is stored in input order, roots
+// [G, B] and children [H, A]; nothing is sorted by id (doc:61-65, doc:423).
 TEST(SceneDocumentT2, D22_StoredOrderKept) {
-    expect_call({}, create("S", "D", KnownNoLive{}, f3()), accepted(draft_record("S", "D", "r1")),
-                created(f3()));
+    const auto content = with(f3(), [](auto &c) { children(c, 0) = {NodeId{"H"}, NodeId{"A"}}; });
+    expect_call({}, create("S", "D", KnownNoLive{}, content),
+                accepted(draft_record("S", "D", "r1")), created(content));
 }
 
 // D23: a draft keeps an unresolved VisualAsset (C10), an unknown feature (C11) and a
@@ -1662,18 +1685,83 @@ TEST(SceneDocumentT2, D23_DraftKeepsUnresolvedItems) {
                 accepted(draft_record("S", "D", "r1")), created(content));
 }
 
+// U (correction 5, sweep V433T2-3): roots [B, A, G], G's children [E, D, F] and A's
+// animations [b, a, c] are out of order by NodeId, by label (m, z, a) and by reference, in
+// both directions, so any sort changes them (doc:61-65, doc:68).
+SceneContent unsorted(const char *revision) {
+    return with(at("S", revision), [](auto &c) {
+        c.nodes = {shape_node("B"),
+                   shape_node("A"),
+                   group_node("G", {NodeId{"E"}, NodeId{"D"}, NodeId{"F"}}),
+                   shape_node("E"),
+                   shape_node("D"),
+                   shape_node("F")};
+        c.styles.push_back(style("grp", GroupStyle{}));
+        c.roots = {NodeId{"B"}, NodeId{"A"}, NodeId{"G"}};
+        for (std::size_t i = 0; i < c.nodes.size(); ++i) {
+            c.nodes[i].label = std::string(1, "mzamza"[i]);
+        }
+        for (const std::string name : {"b", "a", "c"}) {
+            c.nodes[1].animations.push_back(indexed(c, ref(Kind::animation, name, name + "-r1")));
+        }
+    });
+}
+
+// D25a-b (correction 5, sweep V433T2-3): a create and an edit store U's lists as given.
+TEST(SceneDocumentT2, D25_StoredOrderKeptByCreateAndEdit) {
+    {
+        SCOPED_TRACE("D25a");
+        expect_call({}, create("S", "D", KnownNoLive{}, unsorted("r1")),
+                    accepted(draft_record("S", "D", "r1")), created(unsorted("r1")));
+    }
+    {
+        SCOPED_TRACE("D25b");
+        expect_call(
+            d01(), edit("S", "D", "r1", unsorted("r2")), accepted(draft_record("S", "D", "r2")),
+            plus(d01(), revision_record(unsorted("r2"), "D", "r1"), draft_record("S", "D", "r2")));
+    }
+}
+
+// D26a-h (correction 5, V433T2-5 and its sweep): one fault of each ordered validation unit
+// (version, forest, index, cross-field) reaches a create of E and an edit of D on D01, each to
+// an otherwise accepted S@r2 (l.124-125; scene_document.hpp l.334-338). D26d is V433T2-5's.
+TEST(SceneDocumentT2, D26_EachValidationUnitOnBothOperations) {
+    const std::pair<void (*)(SceneContent &), F> units[] = {
+        {[](SceneContent &c) { c.model_version = "subathon.scene-document.v2"; },
+         F::unknown_model_version},
+        {add_orphan, F::orphan_node},
+        {[](SceneContent &c) {
+             c.external_references.push_back(ref(Kind::package, "pkg", "pkg-r1"));
+         },
+         F::reference_index_mismatch},
+        {radius_20_1, F::corner_radius_too_large}};
+    char label = 'a';
+    for (const auto &[change, fault] : units) {
+        const auto content = with(at("S", "r2", "two"), change);
+        const SceneDraftResult invalid = SceneContentRefusal{fault};
+        {
+            SCOPED_TRACE(std::string("D26") + label++);
+            expect_refusal(d01(), create("S", "E", KnownNoLive{}, content), invalid);
+        }
+        {
+            SCOPED_TRACE(std::string("D26") + label++);
+            expect_refusal(d01(), edit("S", "D", "r1", content), invalid);
+        }
+    }
+}
+
 // N3a: the same create again replays its outcome before draft_exists and writes nothing
 // (doc:276-278; 433.11 N-3, N-5).
 TEST(SceneDocumentT2, N3a_CreateReplay) {
-    expect_call(d01(), create("S", "D", KnownNoLive{}, at("S", "r1")),
-                accepted(draft_record("S", "D", "r1"), true), d01());
+    expect_replay(d01(), create("S", "D", KnownNoLive{}, at("S", "r1")),
+                  accepted(draft_record("S", "D", "r1"), true));
 }
 
 // N3b: D at r3; the r1 -> r2 edit again replays its outcome (head r2) before stale_head;
 // the head stays r3 (doc:277-278; 433.11 N-3, N-5).
 TEST(SceneDocumentT2, N3b_EditReplay) {
-    expect_call(d_at_r3(), edit("S", "D", "r1", at("S", "r2", "two")),
-                accepted(draft_record("S", "D", "r2"), true), d_at_r3());
+    expect_replay(d_at_r3(), edit("S", "D", "r1", at("S", "r2", "two")),
+                  accepted(draft_record("S", "D", "r2"), true));
 }
 
 // N3c: D at r2; the r1 -> r2 edit with different content is no replay, and stale_head
@@ -1849,14 +1937,38 @@ TEST(SceneDocumentT2, Q14_EditReplayNeedsExpectedParent) {
 // Q15: D11's store; D's create again replays its original outcome, head r1 on p1, not
 // the current head r2 (l.93-94, l.129-130; doc:276-278).
 TEST(SceneDocumentT2, Q15_CreateReplayReturnsOriginalOutcome) {
-    expect_call(d11_store(), create("S", "D", PublicationId{"p1"}, at("S", "r1")),
-                accepted(draft_record("S", "D", "r1", PublicationId{"p1"}), true), d11_store());
+    expect_replay(d11_store(), create("S", "D", PublicationId{"p1"}, at("S", "r1")),
+                  accepted(draft_record("S", "D", "r1", PublicationId{"p1"}), true));
 }
 
 // Q16: D11's store; D11's edit again replays head r2 on the base p1 fixed at creation
 // (l.25-26, l.93-94, l.130-131).
 TEST(SceneDocumentT2, Q16_EditReplayKeepsLiveBase) {
-    expect_call(d11_store(), edit("S", "D", "r1", at("S", "r2", "two")),
-                accepted(draft_record("S", "D", "r2", PublicationId{"p1"}), true), d11_store());
+    expect_replay(d11_store(), edit("S", "D", "r1", at("S", "r2", "two")),
+                  accepted(draft_record("S", "D", "r2", PublicationId{"p1"}), true));
+}
+
+// Q17-Q19 (correction 5, advisor 433.29): the create replay's base leg (V433T2-1 and its
+// sweep) and validation before draft_not_found when the scenes match (sweep V433T2-5, c3).
+
+// Q17: D02's store; D's create again on base p2: the draft's base p1 is not p2, so no
+// replay, and draft_exists (l.129-130, l.132).
+TEST(SceneDocumentT2, Q17_CreateReplayNeedsEqualBaseBytes) {
+    expect_refusal(d01(PublicationId{"p1"}), create("S", "D", PublicationId{"p2"}, at("S", "r1")),
+                   refusal(DF::draft_exists));
+}
+
+// Q18: D02's store; D's create again on known-no-live: p1 is not known-no-live, so no
+// replay, and draft_exists (l.129-130, l.132).
+TEST(SceneDocumentT2, Q18_CreateReplayNeedsEqualBaseAlternative) {
+    expect_refusal(d01(PublicationId{"p1"}), create("S", "D", KnownNoLive{}, at("S", "r1")),
+                   refusal(DF::draft_exists));
+}
+
+// Q19 (c3): an edit of the missing S/D with S@r2 and frame x "1.00": validation before
+// draft_not_found with the request and content scenes equal (l.124-125, l.132).
+TEST(SceneDocumentT2, Q19_ValidationBeforeNotFoundSameScene) {
+    expect_refusal({}, edit("S", "D", "r1", with(at("S", "r2", "two"), frame_x_100)),
+                   SceneContentRefusal{F::invalid_geometry});
 }
 } // namespace

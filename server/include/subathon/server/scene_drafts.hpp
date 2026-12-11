@@ -71,18 +71,18 @@ class SceneDraftRepository {
     [[nodiscard]] virtual std::unique_ptr<SceneDraftTransaction> begin() = 0;
 };
 
-// Creates a draft whose first head is the fresh revision content.revision. The create
-// always stores a new revision: a revision id already used in the scene is
-// revision_id_reused, even with equal content (advisor 433.11, N-9).
+// Creates a draft whose first head is the fresh revision content.revision. The create always stores
+// a new revision: a revision id already used in the scene is revision_id_reused, even with equal
+// content (advisor 433.11, N-9). S1 does not validate request identities; the caller supplies
+// identities that satisfy doc:20-22 and val:167-168 (advisor 433.29). See #1286.
 struct CreateSceneDraft {
     SceneId scene;
     DraftId draft;
     SceneDraftBase base;
     SceneContent content;
 };
-
-// Moves the draft head from expected_head to the fresh revision content.revision.
-// Undo/redo arrives as an ordinary edit with restored content (doc:257-259).
+// Moves the draft head from expected_head to the fresh revision content.revision. Undo/redo arrives
+// as an ordinary edit with restored content (doc:257-259). Request identities: as above.
 struct EditSceneDraft {
     SceneId scene;
     DraftId draft;
