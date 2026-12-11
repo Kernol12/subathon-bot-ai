@@ -218,5 +218,6 @@ API-014 (#603). **G9:** no closure line; `api-host-native-debug` builds only in 
 HC11–HC13 use §R4's comparison; HC15 is §R3's three cases; HC17 uses §R2 (no completion
 clock); HC41 and HC45 use §R1's single-unit stage; HC24 the shipped storage deactivation;
 HC05 and every final-response row §R1's finish rule. New rows: no producer → `unavailable`
-(§R4), ordered peer → `ordered_peer` (§R5). Every admitted-path row is simulated (§R4);
-HC32, HC34 and HC33's job part use the `testing::` producer. Other rows keep v1 oracles.
+(§R4), ordered peer → `ordered_peer` (§R5). Every admitted-path row of #600 is simulated
+(§R4); #1129 converts rows under part 2's conversion rule; HC32, HC34 and HC33's job part
+use the `testing::` producer. Other rows keep v1 oracles.

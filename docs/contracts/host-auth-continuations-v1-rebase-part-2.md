@@ -198,10 +198,14 @@ a test-only path into `try_begin_auth`. It is defined in a translation unit link
 test targets. Production targets contain no registration entry point and no symbol for it,
 and their producer slot is always empty. The test review checks this on the built
 production library by a symbol and link check. Every row that uses it is listed with
-evidence level "simulated", never "integrated". #1129's case table converts the
-admitted-path rows (HC08–HC22, HC41, HC45, E28, E30 and every other row that needs a
-successful `try_begin_auth`) to rows through the hook, the reservation port and the
-test-only grammar. It names each row that stays simulated, with the reason.
+evidence level "simulated", never "integrated". #1129's case table converts every row
+that depends on admission or on the job, and every other row whose oracle reads a fact
+that the real path writes differently, to rows through the hook, the reservation port
+and the test-only grammar. It adds `RealAdmissionEqualsSimulated`, a leaf-level
+comparison of every `inspect()` field, the deadlines, the job bytes, the selection and
+the pin, with one mutant per field and passwords of 0 bytes, 1 byte and exactly
+`password_bytes` (advisor 1129.4 Q3). It names each row that stays simulated, with the
+reason.
 
 **Follow-up.** #1280 [API-013-REG] "Register the AUTH route, real producer and login body
 decoder in stock composition" registers them. Its concrete login body decoder follows
