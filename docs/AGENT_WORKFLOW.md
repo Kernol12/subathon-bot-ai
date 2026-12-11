@@ -500,12 +500,22 @@ cleanup.
   - *Commits that exist only locally:* Save local-only commits in a
     self-contained bundle. Verify the bundle and check that its advertised ref
     names the exact saved tip.
-  - *Downloaded libraries and tools:* not copied. One line each says where it
-    came from, which version and its checksum.
+  - *Downloaded archives and tools,* downloaded libraries included: not copied.
+    Record one line per item with its origin, version and SHA-256 hash.
   - *Build output* that the recorded command makes again from committed inputs
     is not saved.
 
-  If one save would copy more than 1 GB, stop before copying. The folder stays,
+  Apply the forms to the individual records inside a source-tree copy before
+  saving the tree as a patch or archive, and keep its required logs, scripts
+  and other records with their relative paths. For a program or library that a
+  handoff, receipt, review or open escalation names, save the build record
+  above and any recorded output needed to check the claim. If the saved
+  records cannot support the claim, keep the original folder and report why.
+  Before removing a source-tree copy, verify that its recorded base will remain
+  available and that the saved patch restores every difference against it.
+
+  If a single save would write more than 1 GB of evidence, including any
+  generated patch, bundle or archive, stop before saving. The folder stays,
   the coordinator names it and its size in the next cleanup report or digest,
   and the owner decides. If there is nothing to save, the folder list says
   "nothing to save". If anything cannot be saved or a check fails, the folder
@@ -513,25 +523,34 @@ cleanup.
 - **Evidence of closed tasks** (owner decision of 11 December 2026). Two days
   (48 hours) after a task's issue was closed, the coordinator may remove that
   task's evidence folder, `build/evidence/<issue number>/` in the primary
-  checkout, as a whole. Read the closing time from GitHub immediately before the
-  removal. If the issue was reopened, the two days start again at its next
-  closing. The folder stays, and the folder list says why, when any of these
-  holds:
-  - an open issue, an open or parked pull request, a pending stage or an open
-    escalation names the folder or a path in it;
-  - the checkpoint, the coordination page or an advisor hold requires it, or
-    its task is security-blocked or handled on the advisor's Claude track;
-  - a file on `main` cites a path in it;
+  checkout, as a whole. At final task cleanup, the folder list records why the
+  evidence folder stays. Immediately before the removal, the coordinator
+  verifies on GitHub that the issue is still closed and that at least 48 hours
+  have passed since its most recent closing. Apply "When a folder goes" and
+  "What stays". The folder stays, and the folder list says why, when any of
+  these holds:
+  - an open task, an open or parked pull request, a pending stage, an open
+    escalation or an active hold names or needs the folder or any of its
+    contents. Check their comments and linked handoffs and receipts, and the
+    holds recorded on the closed issue itself, in the checkpoint, on the
+    coordination page and by the advisor;
+  - its task is security-blocked or handled on the advisor's Claude track;
+  - a tracked file at the current tip of `main` on GitHub cites the folder or a
+    path in it;
   - it holds write-protected content;
   - any of these checks cannot be completed.
 
+  Before the removal, verify that the target is the real directory
+  `build/evidence/<issue number>/` inside the primary checkout, with no
+  symbolic link anywhere in that path. Once every condition here passes, remove
+  the folder without making a new save of the evidence already stored in it.
   Remove it with `rm -r -- <exact path of the folder>`, run from the primary
   checkout, one folder per command, with no glob, no force option and no
   permission change. This is the only use of `rm` that this section allows.
   Record the removal and the freed size on the issue's folder list. A folder
   under `build/evidence/` whose name is not an issue number stays until the
   owner decides. Removing only part of an evidence folder, or thinning copies
-  saved before 11 December 2026, needs the owner's own word, per copy or as one
+  saved under the previous rule, needs the owner's own word, per copy or as one
   decision.
 - **Write-protected content.** Before removing a worktree or cleaning a build
   tree, check it for write-protected files or directories. If any are present,
