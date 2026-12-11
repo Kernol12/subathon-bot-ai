@@ -6,6 +6,7 @@
 // The rows run through the real successor admission and the writer lifecycle. Expected
 // figures come from contract r5 and derive_b.py's per-head schedules (B5), never from a run.
 #include "../storage_047/path_forms.hpp"
+#include "../support/writer_open_probe.hpp"
 #include "contribution_review_writer_access.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "sqlite_clock_checkpoint.hpp"
@@ -473,9 +474,16 @@ class Storage035FixtureLifecycleTests final : public QObject {
                         result.reason == MigrationReason::uncertain_outcome,
                     "outcome_unknown / uncertain_outcome");
             require_stopped_closed(s->writer, s->path());
+            // #1170 revised baseline (advisor 1170.19 point 1): the uncertain outcome latches the
+            // path in this process (sqlite-writer-v1-corrections C2 (a), C6, C9), and the
+            // released connection is shown by another process opening the same path.
             SqliteWriter fresh;
-            require(fresh.open(s->path(), s3::setup_profile) == StorageError::none,
-                    "The connection and path lease are released: a fresh writer opens the path");
+            require(fresh.open(s->path(), s3::setup_profile) == StorageError::restart_required,
+                    "The path lease is latched: a fresh writer in this process gets "
+                    "restart_required");
+            require(writer_open_probe::open_in_child(s->path()) ==
+                        static_cast<int>(StorageError::none),
+                    "The connection is released: a writer in another process opens the path");
             s3::shutdown_writer(fresh);
         });
     }
