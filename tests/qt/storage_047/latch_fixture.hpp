@@ -3,12 +3,15 @@
 // STORAGE-047 (#1170) tests stage: a small plain store and the three ways a plain writer
 // latches its path in case table v6: L1 a lost work COMMIT acknowledgement, L2 a lost work
 // ROLLBACK acknowledgement (S4), and an old batch whose ROLLBACK is not established (S6).
+// S4 runs on each work caller (Route): ordinary, keyed recovery (#1252) and idle-owner.
+#include "../support/keyed_recovery_writer_fixture.hpp"
 #include "path_forms.hpp"
 
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QUuid>
+#include <algorithm>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 namespace storage_047 {
@@ -62,26 +65,52 @@ inline SqlStatement put(qint64 id, qint64 amount) {
     return {"INSERT INTO counters(id, amount) VALUES (?, ?)", {id, amount}};
 }
 
+// The writer's own connections open in this process. Connection names each one
+// "subathon-<uuid>" (server/src/sqlite_connection.hpp), and an uncertain outcome closes the
+// connection on its owner (writer-transactions-v1 l.186, correction 6).
+inline qsizetype writer_connections() {
+    return std::ranges::count_if(QSqlDatabase::connectionNames(), [](const QString &name) {
+        return name.startsWith(QLatin1StringView("subathon-"));
+    });
+}
+
+// The three callers of work: SqliteWriter::enqueue_work, the keyed recovery admission (#1252,
+// at its caps) and SqliteWriter::run_idle_owner_work. Each returns the work's result.
+enum class Route { ordinary, keyed, idle_owner };
+
+inline SqliteWorkResult run_route(SqliteWriter &writer, Route route, SqliteWriter::Work work) {
+    if (route == Route::ordinary)
+        return qt_test_support::run_work(writer, std::move(work), 10000);
+    if (route == Route::idle_owner)
+        return writer.run_idle_owner_work(work);
+    const auto done = std::make_shared<std::optional<SqliteWorkResult>>();
+    require(detail::testing::KeyedRecoveryWriterFixture::enqueue(
+                writer, keyed_recovery_fixture::caps, std::move(work),
+                [done](SqliteWorkResult result) { *done = std::move(result); }) ==
+                    StorageError::none &&
+                QTest::qWaitFor([done] { return done->has_value(); }, 10000),
+            "The keyed recovery work completes");
+    return std::move(**done);
+}
+
 // S4: one work item whose COMMIT (L1) or ROLLBACK (L2) acknowledgement is lost. The writer
 // fail-closes through its outcome-unknown path (sqlite_writer.cpp l.1433-1436).
-inline void latch_work(SqliteWriter &writer, WorkControlFault fault) {
+inline void latch_work(SqliteWriter &writer, WorkControlFault fault,
+                       Route route = Route::ordinary) {
     require(SqliteWriterWorkAccess::inject_next_control_ack_loss(writer, fault) ==
                 StorageError::none,
             "Arm one lost control acknowledgement on the idle writer");
     const bool commit = fault == WorkControlFault::lose_next_commit_ack;
-    const auto result = qt_test_support::run_work(
-        writer,
-        [commit](SqliteWorkContext context) {
-            auto session = context.begin();
-            (void)session.execute(put(1, 10));
-            try {
-                commit ? session.commit() : session.rollback();
-            } catch (const SqliteWorkFailure &) {
-                // The uncertainty reaches the result below.
-            }
-            return QVariant();
-        },
-        10000);
+    const auto result = run_route(writer, route, [commit](SqliteWorkContext context) {
+        auto session = context.begin();
+        (void)session.execute(put(1, 10));
+        try {
+            commit ? session.commit() : session.rollback();
+        } catch (const SqliteWorkFailure &) {
+            // The uncertainty reaches the result below.
+        }
+        return QVariant();
+    });
     require(result.transaction == TransactionOutcome::outcome_unknown &&
                 result.error == WorkError::uncertain_outcome,
             "The lost acknowledgement gives outcome_unknown / uncertain_outcome");

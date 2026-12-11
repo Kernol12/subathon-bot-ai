@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // STORAGE-047 (#1170) tests stage: the plain-writer rows of case table v6 (rows 1-5, 7-9,
-// 13-16, 22-25, 28, 29, 31-33, 35, 39) and the unarmed check of the batch seam. Expected
+// 13-16, 22-25, 28, 29, 31-33, 35, 39), the unarmed check of the batch seam and the route rows
+// of the 1170.21 mutation run (keyed, idle-owner, batch BEGIN). Expected
 // tokens come from docs/contracts/sqlite-writer-v1-corrections.md (C1-C10) and the frozen
 // writer contracts, never from a run.
 #include "latch_fixture.hpp"
@@ -445,6 +446,143 @@ class Storage047LatchTests final : public QObject {
                  StorageError::none);
         QTRY_VERIFY(failed);
         QCOMPARE(failed->error, StorageError::sql_failure);
+        stop(owner);
+        QCOMPARE(attempt(store.path), StorageError::none);
+    }
+
+    // V1170I-4 route rows (advisor 1170.21): S4 through the keyed recovery admission and
+    // run_idle_owner_work, as row 14 does for ordinary work. The uncertain outcome closes the
+    // owner's connection (writer-transactions-v1 l.186, correction 6) and latches the path
+    // (C2 (a)): the object keeps shutting_down (C2) and a new writer gets restart_required with
+    // the fail-closed object (x) alive, (y) shut down (C4) or (z) destroyed.
+    void route_latch_restart_required_data() {
+        QTest::addColumn<int>("route");
+        QTest::addColumn<int>("how");
+        QTest::addColumn<char>("owner");
+        for (const auto &[route_name, route] :
+             {std::pair{"keyed", Route::keyed}, std::pair{"idle-owner", Route::idle_owner}})
+            for (const auto &[name, how] :
+                 {std::pair{"L1", Latch::commit_ack}, std::pair{"L2", Latch::rollback_ack}})
+                for (const char owner : {'x', 'y', 'z'})
+                    QTest::addRow("%s %s %c", route_name, name, owner)
+                        << int(route) << int(how) << owner;
+    }
+    void route_latch_restart_required() {
+        QFETCH(int, route);
+        QFETCH(int, how);
+        QFETCH(char, owner);
+        row([route, how, owner] {
+            const Store store;
+            auto writer = std::make_unique<SqliteWriter>();
+            QCOMPARE(writer->open(store.path), StorageError::none);
+            const auto open = writer_connections();
+            latch_work(*writer,
+                       Latch(how) == Latch::commit_ack ? WorkControlFault::lose_next_commit_ack
+                                                       : WorkControlFault::lose_next_rollback_ack,
+                       Route(route));
+            QCOMPARE(writer->open(store.path), StorageError::shutting_down);
+            QCOMPARE(writer_connections(), open - 1);
+            if (owner == 'y')
+                stop(*writer);
+            if (owner == 'z')
+                writer.reset();
+            QCOMPARE(attempt(store.path), StorageError::restart_required);
+        });
+    }
+
+    // Control on the same routes: work that rolls back with its acknowledgement received ends
+    // rolled_back / not_committed (writer-transactions-v1 l.173) and does not latch (C2 normal
+    // close; keyed: keyed_recovery_writer_access.hpp "After a confirmed rollback the outcome is
+    // rolled_back"). After stop(), A2 gets `none` (C4, C5).
+    void route_known_rollback_does_not_latch_data() {
+        QTest::addColumn<int>("route");
+        QTest::newRow("keyed") << int(Route::keyed);
+        QTest::newRow("idle-owner") << int(Route::idle_owner);
+    }
+    void route_known_rollback_does_not_latch() {
+        QFETCH(int, route);
+        const Store store;
+        SqliteWriter owner;
+        QCOMPARE(owner.open(store.path), StorageError::none);
+        const auto result = run_route(owner, Route(route), [](SqliteWorkContext context) {
+            auto session = context.begin();
+            (void)session.execute(put(1, 10));
+            session.rollback();
+            return QVariant();
+        });
+        QCOMPARE(result.transaction, TransactionOutcome::rolled_back);
+        QCOMPARE(result.error, WorkError::not_committed);
+        stop(owner);
+        QCOMPARE(attempt(store.path), StorageError::none);
+    }
+
+    // Control: run_idle_owner_work refusals run no work and close nothing, so they do not
+    // latch (C2: only the latching outcomes latch). After the shutdown completes, A2 gets
+    // `none` (C4, C5). "stopping": shutdown() has started; "busy": ordinary work is queued;
+    // "no work": an empty Work.
+    void idle_owner_refusal_does_not_latch_data() {
+        QTest::addColumn<int>("gate");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("stopping") << 0 << int(WorkError::writer_unavailable);
+        QTest::newRow("busy") << 1 << int(WorkError::busy);
+        QTest::newRow("no work") << 2 << int(WorkError::protocol_error);
+    }
+    void idle_owner_refusal_does_not_latch() {
+        QFETCH(int, gate);
+        QFETCH(int, expected);
+        const Store store;
+        SqliteWriter owner;
+        QCOMPARE(owner.open(store.path), StorageError::none);
+        const auto stopped = std::make_shared<bool>(false);
+        const auto queued = std::make_shared<bool>(false);
+        if (gate == 0)
+            QCOMPARE(owner.shutdown([stopped] { *stopped = true; }), StorageError::none);
+        if (gate == 1)
+            QCOMPARE(owner.enqueue_work([](SqliteWorkContext) { return QVariant(); },
+                                        [queued](SqliteWorkResult) { *queued = true; }),
+                     StorageError::none);
+        const auto refused = owner.run_idle_owner_work(
+            gate == 2 ? SqliteWriter::Work{} : [](SqliteWorkContext) { return QVariant(); });
+        QCOMPARE(refused.transaction, TransactionOutcome::not_started);
+        QCOMPARE(refused.error, WorkError(expected));
+        if (gate == 0)
+            QTRY_VERIFY(*stopped);
+        else {
+            if (gate == 1)
+                QTRY_VERIFY(*queued);
+            stop(owner);
+        }
+        QCOMPARE(attempt(store.path), StorageError::none);
+    }
+
+    // Control: an old batch whose BEGIN IMMEDIATE is busy, because a raw connection holds the
+    // write lock, reports busy (sqlite-writer-v1 l.102) with no transaction to roll back, and
+    // does not latch (C2 normal close). After stop(), A2 gets `none` (C4, C5).
+    void batch_begin_busy_does_not_latch() {
+        const Store store;
+        SqliteWriter owner;
+        QCOMPARE(owner.open(store.path), StorageError::none);
+        const auto name = QUuid::createUuid().toString();
+        bool held = false;
+        std::optional<WriteResult> busy;
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(store.path);
+            QSqlQuery hold(db);
+            held = db.open() && hold.exec("BEGIN IMMEDIATE");
+            if (held && owner.enqueue({put(1, 10)}, [&busy](WriteResult r) { busy = r; }) ==
+                            StorageError::none)
+                (void)QTest::qWaitFor([&busy] { return busy.has_value(); }, 10000);
+            if (held)
+                hold.exec("ROLLBACK");
+            hold.finish();
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(name);
+        QVERIFY(held);
+        QVERIFY(busy);
+        QCOMPARE(busy->error, StorageError::busy);
+        QVERIFY(busy->rows.isEmpty());
         stop(owner);
         QCOMPARE(attempt(store.path), StorageError::none);
     }
