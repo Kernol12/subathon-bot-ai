@@ -610,8 +610,9 @@ void expect_store(const SceneDraftStore &before, Call call, const SceneDraftResu
 }
 
 using Changes = std::vector<std::pair<std::string, void (*)(SceneContent &)>>;
-// S with a second root B, an unused rectangle style "paint2", and on A an indexed animation
-// and an indexed ElementBindings attachment (R433OB-4).
+// S with a second root B, an unused rectangle style "paint2", on A an indexed animation and
+// an indexed ElementBindings attachment, and one indexed media attachment (R433OB-4,
+// R433OBR1-1).
 SceneContent s_ab() {
     return with(s(), [](auto &c) {
         c.nodes.push_back(shape_node("B"));
@@ -619,13 +620,16 @@ SceneContent s_ab() {
         c.styles.push_back(paint_style("paint2"));
         node0(c).animations = {indexed(c, ref(Kind::animation, "fade", "a-r1"))};
         node0(c).attachment = indexed(c, ref(Kind::element_bindings, "appearance", "binding-r1"));
+        c.media_attachments = {indexed(c, ref(Kind::media_attachment, "m", "r1"))};
     });
 }
 
 // V433T2-6: a replay needs the whole content byte-equal (scene_drafts.hpp l.127-131).
 // Each change of another part makes the replayed create draft_exists and the replayed
-// r1 -> r2 edit on D at r3 stale_head; nothing is written. Moving a use from A to B keeps
-// the index equal, so only the moved part differs (R433OB-4).
+// r1 -> r2 edit on D at r3 stale_head; nothing is written. Each row varies exactly one part
+// of the V433T2-6 audit list: moving or repeating a use keeps the index equal, and reversing
+// the index changes only its order, so no row is decided by another part (R433OB-4,
+// R433OBR1-1).
 TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
     const Changes changes = {
         {"frame.x", [](SceneContent &c) { node0(c).frame.x = dec("1"); }},
@@ -639,9 +643,10 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
     };
     const Changes ab_changes = {
         {"roots", [](SceneContent &c) { c.roots = {NodeId{"B"}, NodeId{"A"}}; }},
-        {"media",
+        {"media", [](SceneContent &c) { c.media_attachments.push_back(c.media_attachments[0]); }},
+        {"index",
          [](SceneContent &c) {
-             c.media_attachments = {indexed(c, ref(Kind::media_attachment, "m", "r1"))};
+             std::reverse(c.external_references.begin(), c.external_references.end());
          }},
         {"animations",
          [](SceneContent &c) { std::swap(node0(c).animations, c.nodes[1].animations); }},
@@ -653,7 +658,11 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
              std::get<RectangleStyle>(c.styles[0].body).fill = Rgba{1, 0, 0, 255};
          }},
     };
-    for (const auto &[base, table] : {std::pair{s(), changes}, std::pair{s_ab(), ab_changes}}) {
+    const Changes content_changes = {
+        {"node.content", [](SceneContent &c) { literal(c) = "other"; }},
+    };
+    for (const auto &[base, table] : {std::pair{s(), changes}, std::pair{s_ab(), ab_changes},
+                                      std::pair{text(), content_changes}}) {
         for (const auto &[name, change] : table) {
             SCOPED_TRACE(name);
             const auto created = with(at("r1", "", base), change);
