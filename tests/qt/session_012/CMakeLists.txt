@@ -11,6 +11,34 @@ add_executable(server_session_012_dual dual_tests.cpp budget_access.cpp
     "${PROJECT_SOURCE_DIR}/tests/qt/api_013/stub.cpp")
 target_include_directories(server_session_012_dual PRIVATE
     "${PROJECT_SOURCE_DIR}/tests/qt/api_013")
+# T2 real-edge producer (tests/session_012/edge_host.cpp): built where the foundation's
+# account-capture block built the RF suite; its rows run only with the pinned Caddy.
+if(TARGET session_012_foundation)
+    add_executable(session_012_edge_host "${PROJECT_SOURCE_DIR}/tests/session_012/edge_host.cpp"
+        budget_access.cpp)
+    set_target_properties(session_012_edge_host PROPERTIES AUTOMOC ON
+        BUILD_RPATH "${sbt_drogon_root}/lib")
+    target_include_directories(session_012_edge_host PRIVATE "${PROJECT_SOURCE_DIR}/server/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${PROJECT_BINARY_DIR}/tests/bounded_http_foundation/account-capture-private")
+    target_link_libraries(session_012_edge_host PRIVATE subathon_api_host_auth Qt6::Test
+        subathon_test_fixtures subathon_bounded_http_development subathon_session_resolution
+        subathon_native_websocket_profile Sodium::Sodium Drogon::Drogon Threads::Threads)
+    subathon_target_options(session_012_edge_host)
+    if(SUBATHON_SESSION010_CADDY)
+        foreach(row IN ITEMS RE01_admitted RE02_anchor_equality RE03_shipped_request_deadline
+                RE03c_shipped_control RE04_no_observation RE05_client_time_input
+                RE06_after_callback RE07_off_owner_inside_callback RE09_no_copy_in_output)
+            add_test(NAME "session-012-edge.${row}"
+                COMMAND "${Python3_EXECUTABLE}" -B
+                    "${PROJECT_SOURCE_DIR}/tests/session_012/edge_driver.py"
+                    --producer "$<TARGET_FILE:session_012_edge_host>" --row "${row}")
+            set_tests_properties("session-012-edge.${row}" PROPERTIES
+                LABELS "session-012-edge;server;loopback" TIMEOUT 90
+                ENVIRONMENT "SUBATHON_SESSION010_CADDY=${SUBATHON_SESSION010_CADDY};LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+        endforeach()
+    endif()
+endif()
 foreach(target IN LISTS session_012_targets)
     set_target_properties(${target} PROPERTIES AUTOMOC ON)
     target_include_directories(${target} PRIVATE
