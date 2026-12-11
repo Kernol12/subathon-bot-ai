@@ -1502,7 +1502,7 @@ jobs:
               "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^deployment-007$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 9 || { echo "Expected exactly 9 DEPLOYMENT-007 test modules, found $count"; exit 1; }
+          test "$count" = 10 || { echo "Expected exactly 10 DEPLOYMENT-007 test modules, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |

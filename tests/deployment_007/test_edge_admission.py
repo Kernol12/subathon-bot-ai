@@ -16,7 +16,7 @@ import sys
 import tempfile
 import unittest
 
-from edge_harness import ADDRESS, CONFIG, DECLARED, HOST, LAUNCHER, T1206, UPSTREAM_KEYS, Edge, chain_refusal
+from edge_harness import ADDRESS, CONFIG, DECLARED, HOST, LAUNCHER, UPSTREAM_KEYS, Edge, chain_refusal
 from edge_seams import (BASE_LINE, BASE_SHA256, D1_LINE, D1_SHA256, Pin, admitted_tree, d1_tree, edge_line,
                         handlers, server, shipped)
 
@@ -520,10 +520,6 @@ class UpstreamAdmission(Launcher):
         rows['empty transport'] = (lambda p, t: p.clear(), ['C6'])  # no keys (l.152-153); C6 (l.155-156)
         self.assertEqual({name: run(change) for name, (change, _) in rows.items()},
                          {name: wanted for name, (_, wanted) in rows.items()})
-
-
-if not T1206:
-    del UpstreamAdmission
 
 
 if __name__ == '__main__':
