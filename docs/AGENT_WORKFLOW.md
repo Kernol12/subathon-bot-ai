@@ -493,8 +493,9 @@ cleanup.
     difference against it. If no base can be found, save the copy as one
     compressed archive with its SHA-256 hash, not as loose files.
   - *Symbolic links:* one line each, with path and target.
-  - *Edits that are not committed:* Save staged and unstaged edits and untracked
-    files as a patch that includes binary changes. Record the base commit and
+  - *Edits that are not committed:* Apply the other saving forms to staged,
+    unstaged and untracked paths first. Save the remaining staged and unstaged
+    edits and untracked files as a patch that includes binary changes. Record the base commit and
     verify that restoring the patch there reproduces the saved changes. If Git
     refuses ordinary worktree removal, keep the worktree and record why.
   - *Commits that exist only locally:* Save local-only commits in a
@@ -511,8 +512,11 @@ cleanup.
   handoff, receipt, review or open escalation names, save the build record
   above and any recorded output needed to check the claim. If the saved
   records cannot support the claim, keep the original folder and report why.
-  Before removing a source-tree copy, verify that its recorded base will remain
-  available and that the saved patch restores every difference against it.
+  If a patch was saved for a source-tree copy, verify before removal that its
+  recorded base will remain available and that the patch restores every
+  difference required by the saving forms above. If an archive was saved,
+  verify its SHA-256 hash and check its contents against the manifest before
+  removal.
 
   If a single save would write more than 1 GB of evidence, including any
   generated patch, bundle or archive, stop before saving. The folder stays,
