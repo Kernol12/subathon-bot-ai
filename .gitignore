@@ -16,3 +16,4 @@ __pycache__/
 *.db-shm
 /local-secrets/
 /local-evidence/
+/.claude/

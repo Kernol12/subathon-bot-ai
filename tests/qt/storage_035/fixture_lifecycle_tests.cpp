@@ -21,6 +21,11 @@
 #include <map>
 #include <memory>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
+#ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE
+// #1252 rows A24 and A26, placed here by advisor 1252.14 (fixture list).
+#include "../support/keyed_recovery_writer_fixture.hpp"
+namespace krf = keyed_recovery_fixture;
+#endif
 
 namespace {
 using namespace storage_035_fixture;
@@ -674,6 +679,81 @@ class Storage035FixtureLifecycleTests final : public QObject {
                     "After the shutdown turn the refused request still has no completion");
         });
     }
+#ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE
+    // #1252 A24 (CW), one sequenced case: a successor fence whose committed advance closed the
+    // connection; nothing reopens it. A24.i inside the completion: busy. A24.ii after
+    // applied(): the probe and an ordinary control are not_open.
+    void keyed_recovery_a24_fence_with_closed_connection() {
+        row([this] {
+            const auto s = store();
+            const auto inner = std::make_shared<krf::ProbeCalls>(),
+                       outer = std::make_shared<krf::ProbeCalls>(),
+                       control = std::make_shared<krf::ProbeCalls>();
+            std::optional<std::pair<QByteArray, QByteArray>> snapshot;
+            auto inside = StorageError::none;
+            applied(*s, {{}, [&](const auto &) {
+                             snapshot = file_state(s->path());
+                             inside = krf::catalog_probe(s->writer, inner);
+                         }});
+            const auto after = krf::catalog_probe(s->writer, outer);
+            const auto ordinary =
+                s->writer.enqueue_work([control](auto) { return QVariant(++control->body); },
+                                       [control](auto) { ++control->done; });
+            QCoreApplication::processEvents();
+            require(inside == StorageError::busy,
+                    "A24.i: the keyed probe inside the completion is busy" +
+                        krf::admission_note(inside));
+            require(after == StorageError::not_open,
+                    "A24.ii: the keyed probe after applied() is not_open" +
+                        krf::admission_note(after));
+            require(ordinary == StorageError::not_open,
+                    "A24.ii negative control: the ordinary work is not_open");
+            for (const auto &calls : {inner, outer, control})
+                require(calls->body == 0 && calls->done == 0, "No body or completion ran");
+            require(snapshot && file_state(s->path()) == *snapshot,
+                    "The main file and WAL equal the snapshot taken inside the completion");
+        });
+    }
+
+    // #1252 A26 (CW): a successor fence and a full queue (pending_batches 1). The keyed probe in
+    // the admission turn is busy; the advance then delivers and e12's witness holds.
+    void keyed_recovery_a26_fence_with_full_queue() {
+        row([this] {
+            Store s;
+            v23_.copy_to(s.file);
+            auto profile = s3::setup_profile;
+            profile.pending_batches = 1;
+            require(s.writer.open(s.path(), profile) == StorageError::none,
+                    "Open once with s3::setup_profile but pending_batches 1");
+            const auto before = dump(s.path());
+            const auto probe = std::make_shared<krf::ProbeCalls>();
+            const auto result = std::make_shared<std::optional<MigrationResult>>();
+            expect_admission(
+                Fixture::enqueue(s.writer, {},
+                                 [result](MigrationResult value) { *result = std::move(value); }),
+                {});
+            const auto keyed = krf::catalog_probe(s.writer, probe);
+            require(QTest::qWaitFor([result] { return result->has_value(); }, 10000),
+                    "The successor advance delivers its completion");
+            QCoreApplication::processEvents();
+            require(keyed == StorageError::busy,
+                    "A26: the keyed recovery probe is busy" + krf::admission_note(keyed));
+            require(probe->body == 0 && probe->done == 0,
+                    "The probe's body and completion ran 0 times");
+            s3::expect_current(result->value(), 25, 2);
+            auto after = dump(s.path());
+            s3::expect_rows(after.at("subathon_migration_history"), history_to(25),
+                            "History gains (24, id, digest) and then (25, id, digest)");
+            for (const auto *key : {"subathon_migration_history", "fixture_successor_a",
+                                    "fixture_successor_b", "sqlite_schema", "schema_cookie"})
+                after.erase(key);
+            auto earlier = before;
+            for (const auto *key : {"subathon_migration_history", "sqlite_schema", "schema_cookie"})
+                earlier.erase(key);
+            require(after == earlier, "Every earlier row, clock rows included, is byte-equal");
+        });
+    }
+#endif
 };
 
 int run_fixture_lifecycle_tests(int argc, char **argv) {

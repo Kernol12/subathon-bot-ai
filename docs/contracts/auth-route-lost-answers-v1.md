@@ -14,7 +14,7 @@ after `R`, any `H` of §4 or the output deadline after reply commit. Host truth 
 every case: no retry, no new issuance, no raw-token recovery, no delivery claim (C:130–131,
 C:459–461, HC39). A refusal answer may follow a committed transparent change (a parameter
 upgrade, HC39), which needs nothing from the client; the refusal itself is recovered by a fresh
-request. `GE l.` cites [guarded-enrollment-recovery-v1.md](guarded-enrollment-recovery-v1.md).
+request. `GE l.` cites [guarded-enrollment-recovery-v1.md](guarded-enrollment-recovery-v1.md) as of 3af39aa4 (revision 1).
 
 | Auth route | Committed truth the client may not learn | Consequence | User recovery | Recoverable |
 | --- | --- | --- | --- | --- |
