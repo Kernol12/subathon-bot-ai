@@ -690,7 +690,7 @@ jobs:
           # reviewed totals (invocations plus both Qt hooks) and no Qt warning. Each I-PR adds
           # the suites it turns green; the others stay intentional-red and are not run here.
           expected = {"twitch-001.controls.suite": "4", "twitch-001.records.suite": "29",
-                      "twitch-001.store-outcome.suite": "40", "twitch-001.sqlite-store.suite": "30",
+                      "twitch-001.store-outcome.suite": "41", "twitch-001.sqlite-store.suite": "30",
                       "twitch-001.setup.suite": "32", "twitch-001.callback.suite": "29",
                       "twitch-001.management.suite": "21", "twitch-001.erasure.suite": "14",
                       "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "77"}
