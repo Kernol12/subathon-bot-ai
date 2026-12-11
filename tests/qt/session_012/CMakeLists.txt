@@ -2,8 +2,10 @@
 # SESSION-012 (#606) tests stage T1, opt-in (SUBATHON_BUILD_SESSION_012_STAGE1, default OFF),
 # against the production auth host. budget_access.cpp: #606's test-only seam (606.2 item 3).
 # One process per row: the native profile installs once per process (as api-host).
-set(session_012_targets server_session_012_budget server_session_012_dual)
+set(session_012_targets server_session_012_budget server_session_012_dual server_session_012_gap)
 add_executable(server_session_012_budget budget_tests.cpp budget_access.cpp)
+# T2 (advisor 606.12 Q8): two T1-gap host rows on the same fixture.
+add_executable(server_session_012_gap gap_tests.cpp budget_access.cpp)
 # I11d alone also compiles the unchanged API-013 seam, for its simulated budget.
 add_executable(server_session_012_dual dual_tests.cpp budget_access.cpp
     "${PROJECT_SOURCE_DIR}/tests/qt/api_013/stub.cpp")
@@ -51,6 +53,9 @@ foreach(case IN LISTS session_012_cases)
 endforeach()
 add_test(NAME "session-012.I11d_simulated_then_real"
     COMMAND server_session_012_dual I11d_simulated_then_real)
+foreach(case IN ITEMS HQ1_drain_not_extended HQ1c_admitted_before_stop HQ3_ordinary_route)
+    add_test(NAME "session-012.${case}" COMMAND server_session_012_gap "${case}")
+endforeach()
 get_property(session_012_tests DIRECTORY PROPERTY TESTS)
 set_tests_properties(${session_012_tests} PROPERTIES
     LABELS "session-012;acceptance;qt;server" TIMEOUT 180
