@@ -6,8 +6,6 @@
 #include <QString>
 #include <QStringList>
 
-#include <optional>
-
 namespace subathon::desktop {
 
 enum class ModifierClock { ActiveSubathon, RealElapsed };
@@ -59,6 +57,9 @@ class ModifierDefinitionModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    QList<ModifierDefinition> view_;
 };
 
 } // namespace subathon::desktop
