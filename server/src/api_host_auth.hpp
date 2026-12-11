@@ -261,6 +261,9 @@ class AuthHost final {
     // SESSION-010 release and before it returns, attaches Q's first-read observation to the
     // inert token. It travels to Qt only in this host-private token state; try_begin_auth
     // consumes it once. A token without one gives an unknown D (TB24).
+    // An attach off the peer's IO owner, after the IO0 release callback returned, or a second
+    // attach on the same token leaves the token with an unknown D, and neither keeps nor
+    // overwrites an earlier value (606.4 item 1).
     static void attach_first_read(AuthPeer &, FirstRead) noexcept;
 
   private:
