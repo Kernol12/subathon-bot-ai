@@ -30,7 +30,8 @@ enum class StorageError {
     busy,
     sql_failure,
     result_limit,
-    invalid_work
+    invalid_work,
+    restart_required
 };
 
 namespace detail {

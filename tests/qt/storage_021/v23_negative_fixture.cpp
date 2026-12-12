@@ -52,6 +52,8 @@ ReadResult V23NegativeOwner::read(const QString &sql) {
     if ((phase == Phase::mutate_copy || phase == Phase::omit_copy || phase == Phase::extra_copy) &&
         sql.startsWith(QLatin1StringView(copy_insert)))
         inject_copy_fault();
+    if (phase == Phase::rolled_back_restore && sql.startsWith(QLatin1StringView(copy_insert)))
+        inject_copy_fault(); // STORAGE-047 row 38: the mutate_copy fault
     if (sql == "PRAGMA foreign_keys")
         fault_readback(result);
 
@@ -70,6 +72,28 @@ ReadResult V23NegativeOwner::read(const QString &sql) {
 V23OwnerConnection::Control
 V23NegativeOwner::transaction(V23OwnerConnection::Transaction operation) {
     using Transaction = V23OwnerConnection::Transaction;
+    // STORAGE-047 (#1170, R1170TR2-1): a reader on its own connection holds SHARED through the
+    // owner COMMIT (journal DELETE inside the rebuild, busy_timeout 0), so the COMMIT is busy.
+    if (specimen_ && operation == Transaction::commit && specimen_->phase == Phase::busy_commit) {
+        const auto name = QStringLiteral("storage-047-busy-commit-reader");
+        V23OwnerConnection::Control control{};
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(specimen_->path);
+            QSqlQuery query(db);
+            specimen_->contender_locked = db.open() && query.exec("BEGIN") &&
+                                          query.exec("SELECT count(*) FROM sqlite_master") &&
+                                          query.next();
+            specimen_->attempts.append("COMMIT");
+            control = owner_.transaction(operation);
+            query.finish();
+            query.exec("ROLLBACK");
+            query.finish();
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(name);
+        return control;
+    }
     if (!specimen_ || operation != Transaction::begin ||
         specimen_->phase != Phase::busy_contender) {
         if (specimen_)
@@ -113,7 +137,12 @@ void V23NegativeOwner::fault_readback(ReadResult &result) {
         previous == "PRAGMA foreign_keys=ON" &&
         ((phase == Phase::off_and_on_readback && faults == 1) ||
          (phase == Phase::committed_restore && faults == 0 && attempts.contains("COMMIT")));
-    if ((!off && !on) || result.rows.size() != 1 || result.rows.front().size() != 1)
+    // STORAGE-047 row 38: the first FK ON readback after a ROLLBACK.
+    const bool rolled_back_on = previous == "PRAGMA foreign_keys=ON" &&
+                                phase == Phase::rolled_back_restore && faults == 0 &&
+                                attempts.contains("ROLLBACK");
+    if ((!off && !on && !rolled_back_on) || result.rows.size() != 1 ||
+        result.rows.front().size() != 1)
         return;
     result.rows = {{QString::number(result.rows.front().front().toLongLong())}};
     if (specimen_->readback_faults++ == 0)
@@ -128,7 +157,7 @@ void V23NegativeOwner::inject_copy_fault() {
     specimen_->injection_after = specimen_->attempts.size();
     const QString first = QLatin1StringView(first_staged);
     ReadResult fault;
-    if (specimen_->phase == Phase::mutate_copy) {
+    if (specimen_->phase == Phase::mutate_copy || specimen_->phase == Phase::rolled_back_restore) {
         fault = owner_.read(
             "UPDATE main.subathon_plan_revisions_rebuild SET "
             "policy_ref=CASE policy_ref WHEN X'01' THEN X'02' ELSE X'01' END WHERE rowid=" +
