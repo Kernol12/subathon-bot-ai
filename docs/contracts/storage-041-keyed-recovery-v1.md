@@ -12,9 +12,8 @@ or label names whichever part holds it (835.5 Q1). Nothing here is implemented o
 `server/src/sqlite_v22_catalog.cpp`. "follow": `server/src/sqlite_clock_follow.cpp`.
 Specification v0.45 §4 "Recovery checkpoints and review", TIMER-08 and TIMER-09 govern
 behaviour. **NEW** marks a decision made here, **ASSUMPTION** a reading for review; other
-rules restate a cited source. Advisor 835.3 (#835 comment 7660959594) answered Q1-Q4; 835.4
-(comment 7661167451) ruled on the C1 review; 835.5 (comment 7661462539) approved the split
-and ruled the resolve head move (C1b K4).
+rules restate a cited source. Advisor rulings (#835 comments): 835.3 (7660959594) Q1-Q4;
+835.4 (7661167451) the C1 review; 835.5 (7661462539) the split; 835.6 (7661738948) K4's form.
 
 ## 1. Scope
 
@@ -46,22 +45,27 @@ Shape: v22:461; unique indexes episode_once :382-383, operation_once :388-389, p
   refuses a slot root whose `member_count` is not 1 (follow:315) and stays unchanged. From the
   checked cut S(g, r) every keyed write appends two revisions (NEW): member revision r+1, a root
   with `member_count` 1 + its members (admission: episode (r+1, 1) and, NEW, pages (r+1, 1+k),
-  k = 1 … N, so 2 + N); then slot revision r+2, a root with `member_count` 1 and no members.
-  The slot moves to S(g+2, r+2) and never names r+1 (v22:459: revision ≤ generation, pending ≤
-  revision).
+  k = 1 … N, so 2 + N); then slot revision r+2, a root with `member_count` 1 and no members. The
+  slot moves to S(g+2, r+2), never naming r+1 (v22:459: revision ≤ generation, pending ≤ revision).
 - **L3.** No write goes through main's follow: `clock_follow` appends its root at slot revision
   + 1 (follow:337), the member revision here, and its CAS cannot set the pending pair or
-  document (follow:358-363). The writes are #835's own. Kept from #834 unchanged: the checks of
+  document (follow:358-364). The writes are #835's own. Kept from #834 unchanged: the checks of
   `clock_follow_basis` (follow:276-327, member_count 1 at r), the root envelope (follow:249), the
   one-row `changes()` check (follow:382-389) and the joined select (follow:15-29). Admission:
-  - **A1.** The before-cut checks of follow:276-324; the pending pair is NULL, else refuse (a
-    pending episode takes the reload path); g, r < max − 1, else `resource_limit` before any
-    write. Admission moves no head (NEW, 835.5 Q3): the Review hold is the slot's
-    RecoveryReview and pending pair, and the wait debits neither Main nor Grace (r3 l.97).
+  - **A1.** R0 (NEW), every keyed work's head read: one guarded SELECT of `subathon_app_states`
+    by the joined select's head token, LIMIT 2, returning the typed columns, no balance row and
+    no document (K4 adds it); never `Access::state`, whose balance pages
+    (`sqlite_application_bundle_access.cpp:529`) return up to 1,024 rows. Then the before-cut
+    checks of follow:276-324 (R0 gives the head's configuration, Main and Grace, :307-312); the
+    pending pair is NULL, else refuse (a pending episode takes the reload path); g, r < max − 1,
+    else `resource_limit` before any write. Admission moves no head (NEW, 835.5 Q3): the Review
+    hold is the slot's RecoveryReview and pending pair; the wait debits neither Main nor Grace (r3 l.97).
   - **A2.** Root (r+1, 0): installation, timer, lineage = the slot document's; base_token,
     configuration_ref = the head's; ledger_revision = the slot's; operation_scope = the work's;
-    NEW (835.5 Q3): operation_ref = SHA-256 of the first member's document; document = the
-    envelope (scope, that ref, head token, head token, g, r, g+1, r+1). Then `changes()` = 1.
+    NEW (835.5 Q3): operation_ref = SHA-256 of the first member's document, which ties the root
+    to its exact member bytes (main's `generated_ref`, `sqlite_financial_refunds.cpp:157-162`,
+    derives from the work key, already A4's ref); document = the envelope (scope, that ref, head
+    token, head token, g, r, g+1, r+1). Then `changes()` = 1.
   - **A3.** Episode (L5), then pages in ascending k (L6); the page link is an immediate foreign
     key (v22:461).
   - **A4.** Root (r+2, 0): as A2 with the work's own operation_ref and the envelope (scope, ref,
@@ -142,8 +146,9 @@ B ≥ 1 because every kind-1 and kind-2 body starts with its form byte (B1, K2).
 
 ## 7. Sizes and work increments
 
-Measured by `sizes-final.py` (C1 r2 evidence), `sizes-fix1.py` and `sizes-fix1b.py` (fix 1
-evidence): refs at 4,096 bytes, rows read before the work at their DDL maxima.
+Measured by `sizes-final.py` (C1 r2 evidence), `sizes-fix1.py`, `sizes-fix1b.py` and
+`sizes-fix2.py` (fix evidence): refs at 4,096 bytes, rows read before the work at their DDL
+maxima.
 
 | Quantity | Value |
 | --- | --- |
@@ -162,18 +167,18 @@ evidence): refs at 4,096 bytes, rows read before the work at their DDL maxima.
 - **S3 (NEW).** Recovery parts (fixed increments, requested for every work of the kind whatever
   its size): admission's 98 INSERTs (episode, 97 pages) and 98 SELECTs binding revision and
   ordinal (16 bytes; the parent returns 21 + 2 fanout cells); reload and resolve: the SELECTs.
-  Ordinary parts (S5): roots, slot, head, kind 2, witnesses, readbacks.
+  Ordinary parts (S5): R0 (A1), roots, slot, head, kind 2, witnesses, readbacks.
 
 | Work, part | Statements | Bound bytes | Rows | Result bytes |
 | --- | --- | --- | --- | --- |
 | Admission (L1), recovery increment | 196 | 27,330,858 | 98 | 27,329,306 |
 | Reload or resolve (§8, §9), recovery increment | 98 | 1,568 | 98 | 27,329,306 |
 | #1252 caps on an increment | 196 | 27,459,668 | 98 | 27,459,668 |
-| Admission A1-A5 and L7, ordinary | 11 | 164,492 | 8 | 562,098 |
-| Reload with its write (§8), ordinary | 8 | 127,326 | 6 | 524,940 |
-| Resolve without head move (K1), ordinary | 13 | 259,140 | 9 | 656,730 |
-| Resolve head move (C1b K4), added, for every b ≤ 1,024 balances | 5 | 303,240 | 2 | 274,560 |
-| Resolve with head move, ordinary | 18 | 562,380 | 11 | 931,290 |
+| Admission A1-A5 and L7, ordinary | 12 | 168,596 | 9 | 574,466 |
+| Reload without a write (§8), ordinary | 3 | 4,112 | 3 | 381,200 |
+| Reload with its write (§8), ordinary | 9 | 131,430 | 7 | 537,308 |
+| Resolve without head move (K1), ordinary | 14 | 263,244 | 10 | 669,098 |
+| Resolve with head move (K1, C1b K4), ordinary, every state within the bundle limits | 19 | 824,540 | 12 | 939,562 |
 | open() (`docs/contracts/writer-transactions-v1.md:221-225`) | 64 | 1,048,576 | 1,024 | 1,048,576 |
 
 - **S4 (NEW).** Evidence INSERTs (kinds 1, 2, 7) carry no `changes()` witness: an INSERT with
@@ -182,8 +187,11 @@ evidence): refs at 4,096 bytes, rows read before the work at their DDL maxima.
   its H3 proves them.
 - **S5.** One meter (keyed_recovery_writer_access.hpp:11-17): each counter is the open() limit
   plus the increment. The ordinary parts fit the open() limits alone, for every state within
-  `balances_per_state` 1,024 (`sqlite-application-bundle-v1.md:372`): a resolve head move
-  binds no balance and returns no balance row (C1b K4). No keyed work calls `meter_review`
+  value_bytes 262,144 and `balances_per_state` 1,024 (`sqlite-application-bundle-v1.md:370`,
+  :372): R0 returns no balance row, and a head move binds and returns none (C1b K4). The merged
+  bundle contract does not promise that a BundleLimits value fits the writer defaults, and
+  exhaustion rolls back honestly (`sqlite-application-bundle-v1.md:389-394`); K4 N3 states its
+  one limit. No keyed work calls `meter_review`
   (:62-64), reached only through `ContributionReviewWriterAccess::meter`
   (`sqlite_writer.cpp:1880-1882`, called from `contribution_review_dispatch.hpp:35`), so its
   clamp 768 × 8,448 + 2 MiB = 8,585,216 bound bytes (`sqlite_writer.cpp:874-880`) never applies.
@@ -192,10 +200,10 @@ evidence): refs at 4,096 bytes, rows read before the work at their DDL maxima.
 
 ## 8. Reading and validation order
 
-Reload and resolve read the episode the slot's pending pair names. The first failing step
-decides; restore returns the W6.6 refusal naming the W6 rule and the failing V-step or core
-refusal, and UnknownVersion stays distinct from contradictory data (r3 l.38-39). A reload that
-writes (resumed wait, r3 l.109) appends a slot revision as A4-A5, keeping pending pair and mask.
+After R0 (A1), reload and resolve read the episode the slot's pending pair names. The first
+failing step decides; restore returns the W6.6 refusal naming the W6 rule and the failing V-step
+or core refusal; UnknownVersion stays distinct from contradictory data (r3 l.38-39). A reload
+that writes (resumed wait, r3 l.109) appends a slot revision as A4-A5, keeping pair and mask.
 
 1. **V1.** Exactly one row at the pending pair, kind 1, refs within v22 bounds, episode_ref
    present, refs equal to the slot's installation, timer and lineage.
@@ -244,7 +252,7 @@ From r3 l.17-18, l.38-39, l.75-81, l.144-145, l.151-155; no older W6 source exis
 | Keyed preview, replay, wait, resolve | keyed.hpp:201-305 | contracted |
 | SHA-256 | `QCryptographicHash::Sha256`, used at `reference_application.cpp:315` | contracted |
 | Lost-ack and body-fault seams | writer `lose_next_commit_ack`; #834 W4 | observed |
-| Ordinary parts of a keyed work fit open() | §7 S3-S5 (`sizes-fix1.py`, `sizes-fix1b.py`) | derived |
+| Ordinary parts of a keyed work fit open() | §7 S3-S5 (`sizes-fix1.py`, `sizes-fix2.py`) | derived |
 | #720 ledger hydration within writer budgets | none | defined in C2 (835.3 Q2) |
 
 ## 15. Examples
@@ -285,5 +293,7 @@ Refs are 1 byte unless "max" (4,096). "Blocked" is W6.6. Each row drives one T2 
 
 The tests stage's case table adds rows for L4 (pending pair and RecoveryReview after
 admission); S2 (the writer refuses a body above B_max before any SQL); V7 (episode_ref
-mismatch, facts_bundle_ref mismatch, checkpoint_ref not below the episode revision); and X20
-split into one row per input. C1b §16 lists the rows for M1, M4, K1 and K4.
+mismatch, facts_bundle_ref mismatch, checkpoint_ref not below the episode revision); X20
+split into one row per input; A1 with a pending pair present (refused, no write); and A1 at
+g or r = max − 1 (`resource_limit` before any write). C1b §16 lists the rows for M1, M4, K1,
+K2 and K4.
