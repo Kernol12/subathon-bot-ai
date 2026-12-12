@@ -188,11 +188,11 @@ maxima.
 - **S5.** One meter (keyed_recovery_writer_access.hpp:11-17): each counter is the open() limit
   plus the increment. The ordinary parts fit the open() limits alone, for every state within
   value_bytes 262,144 and `balances_per_state` 1,024 (`sqlite-application-bundle-v1.md:370`,
-  :372): R0 returns no balance row, and a head move binds and returns none (C1b K4). The merged
-  bundle contract does not promise that a BundleLimits value fits the writer defaults, and
-  exhaustion rolls back honestly (`sqlite-application-bundle-v1.md:389-394`); K4 N3 states its
-  one limit. No keyed work calls `meter_review`
-  (:62-64), reached only through `ContributionReviewWriterAccess::meter`
+  :372): R0 returns no balance row, and a head move binds and returns no balance row or
+  per-balance value (C1b K4). The merged bundle contract does not promise that a BundleLimits
+  value fits the writer defaults, and exhaustion rolls back honestly
+  (`sqlite-application-bundle-v1.md:389-394`); K4 N3 states its one limit. No keyed work calls
+  `meter_review` (:62-64), reached only through `ContributionReviewWriterAccess::meter`
   (`sqlite_writer.cpp:1880-1882`, called from `contribution_review_dispatch.hpp:35`), so its
   clamp 768 × 8,448 + 2 MiB = 8,585,216 bound bytes (`sqlite_writer.cpp:874-880`) never applies.
   A work over its meter gives `resource_limit` or `result_limit` with known rollback, or

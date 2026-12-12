@@ -12,9 +12,10 @@ implemented or tested.
   refusal writes. (1) An access refusal returns AccessDenied or AccessUnknown before §8
   (keyed.hpp:293-294). The store checks access before any caller-input validation of its own;
   core's order (keyed.hpp:177-178) applies inside step (4). (2) No pending pair returns NoReviewPending (keyed.hpp:280) before §8.
-  (3) A §8 failure returns a typed refusal naming the V-step. (4) Core refusals of
-  `resolve_keyed_recovery_review` are returned. (5) Writes, route B (L2), from the checked cut
-  S(g, s) (s = r+2 after an admission at r): a branch that changes the typed base first moves
+  (3) A §8 failure returns a typed refusal naming the V-step; then a K5 failure refuses, no
+  write. (4) Core refusals of `resolve_keyed_recovery_review` are returned. (5) Writes, route B
+  (L2), from the checked cut S(g, s) (s = r+2 after an admission at r): a resolution whose
+  `resolved` timer or debt differs from o's typed columns (R0, the typed base) first moves
   the head as K4; then root (s+1, 0) as A2, kind 2 at (s+1, 1) linked to the episode, root
   (s+2, 0) as A4, and the slot CAS to S(g+2, s+2) with the pending pair NULL, RecoveryReview
   cleared and, after a head move, the new head's base, configuration, Main and Grace; then the
@@ -40,25 +41,34 @@ implemented or tested.
   balance: it holds timer values, pause and an optional correction (`downtime_recovery.hpp:212-222`;
   `timer_editorial_commands.hpp:21-25`, :100-107). With o the joined select's head token, R0
   (A1) here also returns o's document; then, before any write:
-  - **N1.** o's format_ref is the SAS1 state format (`reference_state_internal.hpp:7`); o's
-    document decodes by main's SAS1 grammar (`application_state_codec_internal.hpp:7-57`) and
-    agrees with R0's typed columns and balance_count as `check_state` compares them
-    (`application_service.cpp:544-562`); else contradictory data, no write.
+  - **N1.** Three distinct refusals, each before any write, as main keeps them apart (r3
+    l.38-39; C1a §8): an o format_ref other than the SAS1 state format
+    (`reference_state_internal.hpp:7`) refuses as unsupported (UnknownVersion class; main's
+    `unsupported_retained_format`, `application_service.cpp:238-239`, :1758); an o document
+    that does not decode by main's SAS1 grammar (`application_state_codec_internal.hpp:7-57`)
+    refuses as invalid (main's `invalid_known_document`, `application_service.cpp:240`, :245);
+    a decoded document that disagrees with R0's typed columns and balance_count as
+    `check_state` compares them (`application_service.cpp:544-562`) refuses as contradictory
+    data (`contradictory_document`, :562).
   - **N2.** New state: n = `generated_ref(work key, "keyed-recovery-state")`, the form of
     `sqlite_financial_refunds.cpp:157-162` (#949: "financial-state", :1355); format_ref,
     configuration_ref and balance_count = o's; timer and debt = `resolution.resolved`
-    (`downtime_recovery.cpp:714`, :738); balances = o's decoded vector. The store refuses, no
-    write, if `resolved.config` differs from the review snapshot's `current.values.config`
-    (`downtime_recovery.cpp:687`): a resolution carries no retained configuration (v22:453 FK).
+    (`downtime_recovery.cpp:714`, :738), which core builds from the review snapshot (:687) that
+    K5 binds; balances = o's decoded vector. A resolution carries no retained configuration
+    (v22:453 FK), so n keeps o's configuration_ref.
   - **N3.** n's document = SAS1 of N2 with basis o, as main's head moves
     (`application_service.cpp:835`; #949 `financial_refund_application.cpp:175-183`), and o's
     decoded clock observation and policy unchanged: the resolution observes no application
     clock (`downtime_recovery.hpp:233-234`); its decision observation is in kind 2 (K2).
     Stated limit: a document above value_bytes 262,144 (`sqlite-application-bundle-v1.md:370`;
     #949's bound, `financial_refund_application.cpp:177`, `sqlite_financial_values.hpp:15`)
-    gives `resource_limit` before any write, and the Review hold stays (X45).
+    gives `result_limit` before any write, and the Review hold stays (X45). That is main's code
+    for an over-cap state document (`application_service.cpp:241-243`;
+    `reference_state_internal.hpp:136`), and the writer's `WorkError` holds it
+    (`sqlite_writer.hpp:71`, :77); no enumerator is added.
 
-  Writes, with no balance bound or returned:
+  Writes; no balance row or per-balance value is bound or returned: the vector travels only
+  inside the documents that R0 returns and H1 and H3 bind, counted in S3.
   - **H1.** `INSERT INTO main.subathon_app_states VALUES(?,…)` binds N2-N3 as `prepare_state`'s
     state row (access.cpp:588-592).
   - **H2.** `INSERT INTO main.subathon_app_balances SELECT ?,balance_kind,target_ref,units FROM
@@ -71,7 +81,10 @@ implemented or tested.
     on (balance_kind, target_ref, units). It must return one row with every value H1 bound,
     the flag 1 and five equal counts; under the key (token, balance_kind, target_ref)
     (v22:431) that proves n's rows are o's. Otherwise the store refuses before COMMIT, with
-    known rollback.
+    known rollback. H3 binds each of the three values once, through one CTE
+    (`WITH p(d, n, o) AS (VALUES(?, ?, ?))`; the writer admits WITH, `sqlite_writer.cpp:151`) or
+    numbered parameters, and S3 counts one binding each. Binding n and o three times each
+    instead adds 16,416 bytes, 840,956 in total, still within open().
   - **H4.** `UPDATE main.subathon_app_head SET token=? WHERE singleton=1 AND token=?` (n, o), as
     #949 does (`sqlite_financial_refunds.cpp:1673`); `changes()` = 1.
 
@@ -81,15 +94,46 @@ implemented or tested.
 
   `check_state` agreement: n's document holds o's decoded balances and H3 proves n's rows are
   o's, so n agrees exactly when o's document agrees with o's rows, the head invariant that the
-  application service checks before it applies to a head (`application_service.cpp:1458`); N1
-  checks its counts and typed values. ASSUMPTION: o's per-balance agreement is not re-proved;
-  binding o's vector again needs ≥ 252,860 bound bytes at a full document, above the 224,036
-  left. A contradictory o gives a contradictory n, which that check refuses (fail-closed).
+  application service checks before it applies to a head (`application_service.cpp:1458`;
+  contracted at `application-service-api-v1.md:522`: "contradictory known copies are
+  contradictory_document"); N1 checks its counts and typed values. ASSUMPTION: o's per-balance
+  agreement is not re-proved; binding o's vector again needs ≥ 252,860 bound bytes at a full
+  document, above the 224,036 left. A contradictory o gives a contradictory n, which that check
+  refuses (fail-closed).
 
   Cost: at most 19 / 824,540 / 12 / 939,562 for every state within the bundle limits (C1a S3).
   Main's per-balance form (access.cpp:587-597) would need 1 + b statements. The merged bundle
   contract does not promise that a BundleLimits value fits the writer defaults, and exhaustion
   rolls back honestly (`sqlite-application-bundle-v1.md:389-394`).
+- **K5 (NEW, 835.7-835.8: option (b) of re-check 2).** The review snapshot
+  (`RecoveryKeyedReviewSnapshot`, keyed.hpp:234-237) is a caller input; the store checks it
+  against R0, the slot and the episode after §8 and before core. Main's precedent: core takes
+  the snapshot and binds it to the record (keyed.hpp:292-302), and bundle storage refuses a
+  caller state that differs from its head (`Access::initial`, access.cpp:600-603; `same_state`,
+  `sqlite_application_bundle_values.hpp:34-44`). The store refuses with StaleReview, no write
+  (NEW: core's refusal for a snapshot not bound to the review, keyed.hpp:279,
+  `downtime_recovery.cpp:688`), unless:
+  - `review.current.values.timer` (its five fields) and `time_debt_ms` equal o's typed columns
+    (R0);
+  - `review.pause` equals the slot document's decoded pause (M1), every `PauseState` field;
+  - `review.episode_ref` equals the pending episode's episode_ref (V1);
+  - `review.current.revision` is the checked cut S(g, s): i64 g then i64 s, 16 bytes, as R3's
+    checkpoint_ref (NEW); core binds the command's and authority's revision to it
+    (`downtime_recovery.cpp:633`, :636);
+  - while o's configuration_ref equals the input basis's `configuration_revision` (R3, V5),
+    `review.current.values.config` equals the decoded episode input's `config` (B2 bytes;
+    `downtime_recovery.hpp:87`). Reachable through main's core: core copies the snapshot's
+    config into `resolved` (`downtime_recovery.cpp:687`) and compares it with no stored value,
+    so a differing config reaches this check.
+
+  Core binds `timer_lineage` and `facts_bundle_ref` to the input basis
+  (`downtime_recovery.cpp:638-639`) and `record` to the stored record (RecordMismatch,
+  `downtime_recovery_keyed.cpp:703`). Neither bound nor refused, as main takes them from the
+  caller (§14; `application_service.hpp:197-198`, which `same_state` does not compare): the cap
+  `maximum_remaining_ms`, `observed_at`, and the config after a configuration_ref change, on
+  which the resolution is accepted (835.8). Kind 2 records all three (K2; r3 l.106). K5
+  compares values that R0, the joined select and §8 already read, so it adds no statement,
+  bound byte or result row (C1a S3 unchanged).
 
 ## 11. G834-1 restart restore (#318 comments 7284147343, 7284155206)
 
@@ -145,6 +189,10 @@ C1a §14 applies; these rows are added.
 | New head state producer (K4 N1-N3): SAS1 grammar, `check_state`, `generated_ref` form, basis convention | `application_state_codec_internal.hpp:7-57`; `application_service.cpp:544-562`, :835; `sqlite_financial_refunds.cpp:157-162`; `financial_refund_application.cpp:175-183` | observed (merged internal code); n's clock and policy copy is NEW |
 | INSERT … SELECT through the writer (K4 H2) | `sqlite_writer.cpp:151` admits INSERT; `rule_chain_store_access.cpp:104`, `sqlite_account_sessions.cpp:1109` | observed |
 | H3's correlated counts in a guarded SELECT | C1a §14 row "Correlated `count(*)`/`max()`" | unknown: T2 checks it |
+| Review snapshot fields K5 binds: timer, debt, pause, episode_ref, revision; config while configuration_ref is unchanged | R0, slot document (M1), V1, the checked cut, V5 | contracted (K5 checks each) |
+| Snapshot cap `review.current.values.maximum_remaining_ms` (K5) | caller, as main's `maximum_main_ms` (`application_service.hpp:197`) | unknown: unbound caller input (835.8); no stored source holds a cap (v22:453, SAS1, slot document); kind 2 records it |
+| Snapshot decision observation `review.observed_at` (K5) | caller, a fresh observation at the decision | unknown: unbound caller input (835.8); the slot holds only the restart observation; kind 2 records it |
+| Snapshot config after a configuration_ref change since admission (K5) | caller, as main's `timer_config` (`application_service.hpp:198`) | unknown: unbound caller input, accepted and not refused (835.8); the episode input holds the old config, and main decodes no retained configuration to TimerConfig; kind 2 records it |
 
 ## 15. Examples
 
@@ -168,14 +216,23 @@ Conventions as C1a §15.
 | X41 | K3 | fixture inserts a second kind 2 for X31's episode | SQL error, known rollback |
 | X42 | K1 | resolve with denied access on an X19 store | AccessDenied; no write; no V4 result disclosed |
 | X43 | M2 | client connected 1, then an admitted client Unknown | client fact absent; never read as connected |
-| X44 | K4, S5 | resolve with a head move on X3; o has 1,024 balances, every other ref max (basis 4,096, no clock segments), targets of 223 bytes (956) and 222 bytes (68): SAS1 fixed part 20,548 + 13 × 1,024 + 228,284 = 262,144 | commits within open() plus the reload increment; n's document is 262,144 bytes and decodes to o's balances; n's 1,024 rows equal o's; head, slot base and root after = n |
-| X45 | K4 N3 | as X44, but o has no basis and targets sized so that o's document is 262,144 | n's document would be 266,244: `resource_limit` before any write; Review hold kept |
+| X44 | K4, S5 | head move caused by Count: X3 with an Active timer and a record that admits CountElapsed over a positive qualified gap, resolved with choice Count and a snapshot K5 binds, so `resolved` Main is below o's; o has 1,024 balances, every other ref max (basis 4,096, no clock segments), targets of 223 bytes (956) and 222 bytes (68): SAS1 fixed part 20,548 + 13 × 1,024 + 228,284 = 262,144 | commits within open() plus the reload increment; n's document is 262,144 bytes and decodes to o's balances; n's 1,024 rows equal o's; head, slot base and root after = n |
+| X45 | K4 N3 | as X44 (the same Count head move), but o has no basis and targets sized so that o's document is 262,144 | n's document would be 266,244: `result_limit` before any write; Review hold kept |
 
-## 16. Tests-stage obligations (835.4 on R835C1-10; 835.5, re-check 1 for K2 and K4)
+## 16. Tests-stage obligations (835.4 on R835C1-10; 835.5, re-check 1 for K2 and K4; 835.7-835.8 for K5)
 
 The tests stage's case table adds rows for M1 (mask bits); M4 (lane composition); K1
 (AccessUnknown; a §8 failure under allowed access names the V-step; g or s = max − 1 gives
 `resource_limit` before any write); K2 (basis or selected_at_restart differs: refused, no
-write); and K4 (H3 refuses before COMMIT, known rollback, when one copied balance differs or
+write); K4 (H3 refuses before COMMIT, known rollback, when one copied balance differs or
 the head state row is missing; N1 refuses an o whose document disagrees with its typed
-columns; N2 refuses a changed `resolved.config`).
+columns; N1 with an unknown format_ref: unsupported, distinct from contradictory; N1 with an
+o document that does not decode: invalid, distinct from both); and K5, one row per refusal,
+each StaleReview with no write: a snapshot timer differing from o's in one field (five rows:
+lifecycle, phase, Main, Grace, awaiting_confirmation); debt; pause; episode_ref; revision
+(another cut); and, with configuration_ref unchanged since admission, a config other than the
+episode input's (bound). In each refusal row every other input matches, so core alone would
+accept it; in a timer row the snapshot timer equals the record's review hold
+(`downtime_recovery.cpp:688`) and the fixture's o differs from it in that field. One K5 row
+accepts: head and slot on a configuration_ref changed since admission and a caller config other
+than the episode input's; the resolution commits on the caller's config, and kind 2 records it.
