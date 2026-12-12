@@ -2,9 +2,13 @@
 // STORAGE-035 (#943) tests PR B2, contract r5: the writer-lifecycle rows of §10 on the fixture
 // list (N = 25) in server_storage_035_fixture: E10-E13, E14/E16 (fixture parts), E15, E17,
 // E18, E19, E21-E25, E28, E29, E31, E35, E39 and E40's reopen branch. Stores at v24-v26 are
-// written outside the writer, so setup needs no successor code.
+// written outside the writer, so setup needs no successor code. STORAGE-047 (#1170) adds the
+// E19 latch checks and E19's lost-ROLLBACK-acknowledgement row.
 // The rows run through the real successor admission and the writer lifecycle. Expected
 // figures come from contract r5 and derive_b.py's per-head schedules (B5), never from a run.
+#include "../storage_047/latch_fixture.hpp"
+#include "../storage_047/path_forms.hpp"
+#include "../support/writer_open_probe.hpp"
 #include "contribution_review_writer_access.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "sqlite_clock_checkpoint.hpp"
@@ -12,10 +16,12 @@
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 
+#include <QFile>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QSqlRecord>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <functional>
 #include <map>
@@ -227,6 +233,15 @@ class Storage035FixtureLifecycleTests final : public QObject {
         }
         s->open();
         return s;
+    }
+
+    // STORAGE-047 A4: a different canonical file opens.
+    static void other_file_opens() {
+        QTemporaryDir other;
+        require(other.isValid() &&
+                    storage_047_forms::attempt(other.filePath("other.sqlite"), s3::setup_profile) ==
+                        StorageError::none,
+                "A4: a different canonical file opens");
     }
 
     // E12: the populated v23 store advanced through both entries.
@@ -457,15 +472,81 @@ class Storage035FixtureLifecycleTests final : public QObject {
                     s->writer, subathon::server::testing::WorkControlFault::lose_next_commit_ack) ==
                     StorageError::none,
                 "Arm one lost commit acknowledgement");
+            const auto connections = storage_047::writer_connections();
             const auto result = advance(s->writer);
             require(result.work.transaction == TransactionOutcome::outcome_unknown &&
                         result.reason == MigrationReason::uncertain_outcome,
                     "outcome_unknown / uncertain_outcome");
             require_stopped_closed(s->writer, s->path());
+            // V1170I-3: the fail-close closed the owner's own connection (writer-transactions-v1
+            // l.186, sqlite-writer-v1-corrections C6), not only admission.
+            require(storage_047::writer_connections() == connections - 1,
+                    "The fail-close closed the owner's connection");
+            // #1170 revised baseline (advisor 1170.19 point 1): the uncertain outcome latches the
+            // path in this process (sqlite-writer-v1-corrections C2 (a), C6, C9). The latch is
+            // process-local and only a restart clears it (C2 l.74-75, l.78): a writer in another
+            // process opens the same path.
             SqliteWriter fresh;
-            require(fresh.open(s->path(), s3::setup_profile) == StorageError::none,
-                    "The connection and path lease are released: a fresh writer opens the path");
+            require(fresh.open(s->path(), s3::setup_profile) == StorageError::restart_required,
+                    "The path lease is latched: a fresh writer in this process gets "
+                    "restart_required");
+            require(writer_open_probe::open_in_child(s->path()) ==
+                        static_cast<int>(StorageError::none),
+                    "Only a process restart clears the latch: a writer in another process opens "
+                    "the path");
+            // R1170IT-1: the probe reports the child's own result. A file that is not a database
+            // is open_failed (sqlite-writer-v1 l.19-20, "failed PRAGMA setup are open_failed").
+            const QString not_a_database = s->path() + ".not-a-database";
+            QFile junk(not_a_database);
+            require(junk.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+                        junk.write(QByteArray(4096, 'x')) == 4096,
+                    "Write a file that is not a database");
+            junk.close();
+            require(writer_open_probe::open_in_child(not_a_database) ==
+                        static_cast<int>(StorageError::open_failed),
+                    "The child reports open_failed for a file that is not a database");
             s3::shutdown_writer(fresh);
+            // The latched object's own shutdown does not release the latch (C2, C4).
+            s3::shutdown_writer(s->writer);
+            require(storage_047_forms::attempt(s->path(), s3::setup_profile) ==
+                        StorageError::restart_required,
+                    "After the latched writer's shutdown a new writer still gets "
+                    "restart_required");
+        });
+    }
+
+    // 1170.21 item 3 (A3b): the successor's lost ROLLBACK acknowledgement. A cancel at
+    // before_commit rolls the advance back (E18); with the acknowledgement lost the outcome is
+    // outcome_unknown / uncertain_outcome (writer-transactions-v1 l.179), the owner's
+    // connection closes and the path latches (C2 (a), C6), also after the object's shutdown (C4).
+    void e19_lost_rollback_acknowledgement() {
+        row([this] {
+            const auto s = store();
+            using subathon::server::testing::SqliteWriterWorkAccess;
+            require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                        s->writer,
+                        subathon::server::testing::WorkControlFault::lose_next_rollback_ack) ==
+                        StorageError::none,
+                    "Arm one lost rollback acknowledgement");
+            const auto connections = storage_047::writer_connections();
+            const auto result =
+                advance(s->writer, {}, {[](const MigrationProgress &p) {
+                            return p.checkpoint == MigrationCheckpoint::before_commit;
+                        }});
+            require(result.work.transaction == TransactionOutcome::outcome_unknown &&
+                        result.reason == MigrationReason::uncertain_outcome,
+                    "outcome_unknown / uncertain_outcome");
+            require_stopped_closed(s->writer, s->path());
+            require(storage_047::writer_connections() == connections - 1,
+                    "The fail-close closed the owner's connection");
+            require(storage_047_forms::attempt(s->path(), s3::setup_profile) ==
+                        StorageError::restart_required,
+                    "The path lease is latched: a new writer gets restart_required");
+            s3::shutdown_writer(s->writer);
+            require(storage_047_forms::attempt(s->path(), s3::setup_profile) ==
+                        StorageError::restart_required,
+                    "After the latched writer's shutdown a new writer still gets "
+                    "restart_required");
         });
     }
 
@@ -645,6 +726,41 @@ class Storage035FixtureLifecycleTests final : public QObject {
                     "A new writer opens at head 25");
             s3::expect_rows(history(fresh), history_to(25), "History rows 24 and 25 persisted");
             s3::shutdown_writer(fresh);
+        });
+    }
+
+    // STORAGE-047 (#1170) rows 10, 11 and 27: the lease gap after an applied advance (S3c) and
+    // E39's stop-and-close (S7) release the lease for every path form (catalog l.136, l.145,
+    // l.216; sqlite-writer-v1 corrections 9 and 10).
+    void lease_gap_owner_reopens() {
+        row([this] {
+            const auto s = store();
+            applied(*s);
+            require(s->writer.open(s->path(), s3::setup_profile) == StorageError::none,
+                    "Row 10: the owner reopens after the applied advance");
+        });
+    }
+    void lease_gap_new_writer() {
+        row([this] {
+            const auto s = store();
+            applied(*s);
+            storage_047_forms::expect_each(storage_047_forms::same_file(s->path()),
+                                           StorageError::none, s3::setup_profile);
+            other_file_opens();
+        });
+    }
+    void e39_alias_and_other_file() {
+        row([this] {
+            const auto s = store();
+            const auto result =
+                advance(s->writer, {}, {{}, {}, [] { throw std::runtime_error("after_commit"); }});
+            require(result.work.transaction == TransactionOutcome::committed &&
+                        result.work.error == WorkError::work_exception,
+                    "E39: committed / work_exception");
+            require_stopped_closed(s->writer, s->path());
+            storage_047_forms::expect_each(storage_047_forms::aliases(s->path()),
+                                           StorageError::none, s3::setup_profile);
+            other_file_opens();
         });
     }
 

@@ -3,7 +3,7 @@
 Task: STORAGETEST-001 / STORAGE-001. Authority: specification v0.45 §2, DB-01,
 and [event/state boundaries revision 1](event-state-boundaries-v1.md).
 This internal infrastructure boundary does not finalize an application schema,
-repository adapter, migration, accounting transaction or external API.
+repository adapter, migration, accounting transaction or external API. Numbered [corrections](sqlite-writer-v1-corrections.md) amend quoted text (STORAGE-047).
 
 ## Thread and connection ownership
 

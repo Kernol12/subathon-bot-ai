@@ -912,6 +912,32 @@ class SqliteRetainedContextTests final : public QObject {
             QVERIFY(!unknown.result.value);
             QCOMPARE(count_config(), 1); // Physical commit, no normal reported success.
         }
+        // #1170 revised baseline (advisor 1170.19 point 2): the lost commit acknowledgement
+        // latched path_ (sqlite-writer-v1-corrections C2 (a), C6), so its reopen is asserted here
+        // and the rollback pass below runs on its own freshly seeded store.
+        {
+            SqliteWriter latched;
+            QCOMPARE(latched.open(path_), StorageError::restart_required);
+        }
+        path_ = directory_->filePath("retained-rollback.sqlite");
+        fixture_ = std::make_unique<Fixture>(path_);
+        QVERIFY(fixture_->open());
+        QVERIFY(seed());
+        // V1170I-2: the healthy configuration the commit-unknown block committed on the first
+        // store, retained the same way, so the full-rollback snapshot below holds it again.
+        {
+            SqliteWriter writer;
+            QCOMPARE(writer.open(path_), StorageError::none);
+            auto healthy = run(writer, [&](auto session) -> QVariant {
+                require(SqliteRetainedContextStore(session).retain(
+                            document(config("commit-unknown"), "c")) == RetainDisposition::inserted,
+                        "retain the healthy configuration");
+                session.commit();
+                return 1;
+            });
+            OK(healthy);
+        }
+        QCOMPARE(count_config(), 1);
         QVERIFY(seed_config("corrupt", "x"));
         QVERIFY(fixture_->exec("PRAGMA ignore_check_constraints=ON"));
         QVERIFY(fixture_->exec("UPDATE main.subathon_retained_configurations SET document=5 "
