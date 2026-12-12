@@ -70,6 +70,9 @@ class ModifierInstanceModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    std::optional<ModifierSnapshot> view_;
 };
 
 struct KeepModifierRemaining {
@@ -166,6 +169,16 @@ class ModifierCommandPreviewModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    struct ShownPreview {
+        ModifierCommandRequest request;
+        ModifierPreview reply;
+    };
+
+    ModifierCommandSource &source_;
+    std::optional<ShownPreview> shown_;
+    std::optional<ModifierCommandResult> result_;
 };
 
 } // namespace subathon::desktop

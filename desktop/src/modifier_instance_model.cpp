@@ -5,19 +5,39 @@ namespace subathon::desktop {
 
 ModifierInstanceModel::ModifierInstanceModel(QObject *parent) : QObject(parent) {}
 
-void ModifierInstanceModel::acceptSnapshot(const ModifierSnapshot &) {}
+void ModifierInstanceModel::acceptSnapshot(const ModifierSnapshot &sample) {
+    if (view_ == sample)
+        return;
+    view_ = sample;
+    emit changed();
+}
 
-std::optional<ModifierSnapshot> ModifierInstanceModel::view() const { return {}; }
+std::optional<ModifierSnapshot> ModifierInstanceModel::view() const { return view_; }
 
-ModifierCommandPreviewModel::ModifierCommandPreviewModel(ModifierCommandSource &, QObject *parent)
-    : QObject(parent) {}
+ModifierCommandPreviewModel::ModifierCommandPreviewModel(ModifierCommandSource &source,
+                                                         QObject *parent)
+    : QObject(parent), source_(source) {}
 
-void ModifierCommandPreviewModel::showPreview(const ModifierCommandRequest &) {}
+void ModifierCommandPreviewModel::showPreview(const ModifierCommandRequest &request) {
+    shown_ = ShownPreview{request, source_.preview(request)};
+    result_.reset();
+    emit changed();
+}
 
-std::optional<ModifierPreview> ModifierCommandPreviewModel::preview() const { return {}; }
+std::optional<ModifierPreview> ModifierCommandPreviewModel::preview() const {
+    if (!shown_)
+        return std::nullopt;
+    return shown_->reply;
+}
 
-void ModifierCommandPreviewModel::requestResult() {}
+void ModifierCommandPreviewModel::requestResult() {
+    if (!shown_)
+        return;
+    // A stale result carries its own current preview alongside the one the user submitted.
+    result_ = source_.result(shown_->request);
+    emit changed();
+}
 
-std::optional<ModifierCommandResult> ModifierCommandPreviewModel::result() const { return {}; }
+std::optional<ModifierCommandResult> ModifierCommandPreviewModel::result() const { return result_; }
 
 } // namespace subathon::desktop

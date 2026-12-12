@@ -57,16 +57,12 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_compile_definitions(desktop_contribution_tests PRIVATE
         SUBATHON_DESKTOP_CONTRIBUTION_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/contribution")
 
-    option(SUBATHON_BUILD_DESKTOP_MODIFIER_BASELINE
-        "Build the fixture-backed desktop modifier tests baseline" OFF)
-    if(SUBATHON_BUILD_DESKTOP_MODIFIER_BASELINE)
-        subathon_add_qt_suite(desktop_modifier_tests
-            NAME desktop-modifier.models SOURCES desktop_modifier_tests.cpp
-            LIBRARIES subathon_desktop_client
-            LABELS "desktop-modifier;intentional-red;acceptance;qt;desktop")
-        target_compile_definitions(desktop_modifier_tests PRIVATE
-            SUBATHON_DESKTOP_MODIFIER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/modifier")
-    endif()
+    subathon_add_qt_suite(desktop_modifier_tests
+        NAME desktop-modifier.models SOURCES desktop_modifier_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-modifier;acceptance;qt;desktop")
+    target_compile_definitions(desktop_modifier_tests PRIVATE
+        SUBATHON_DESKTOP_MODIFIER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/modifier")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
