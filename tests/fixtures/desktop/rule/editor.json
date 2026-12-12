@@ -1,5 +1,5 @@
 {
-  "ruleOrder": ["bonus", "tie", "smaller", "side", "independent", "disabled"],
+  "ruleOrder": ["bonus", "side", "tie", "smaller", "independent", "disabled"],
   "eventOrder": ["stars"],
   "rules": {
     "bonus": {
@@ -17,7 +17,7 @@
     "smaller": {
       "identity": ["rule-0003", "rev-03", "Small gifts", "Lower group member"],
       "enabled": true, "triggers": "gift", "condition": "gift",
-      "ranking": ["+0007.00", "gift-group", "0003"],
+      "ranking": [" +0007.00 ", "gift-group", " 0003 "],
       "exclusions": [], "actions": "time", "limits": "none"
     },
     "side": {
@@ -40,7 +40,7 @@
     },
     "enable-invalid": {"base": "disabled", "enabled": true},
     "bonus-edit": {
-      "base": "bonus", "ranking": ["+0010.00", "gift-group", "0000"], "actions": "edited",
+      "base": "bonus", "ranking": ["+0010.00", "gift-group", "0007"], "actions": "edited",
       "identity": ["rule-0001", "rev-01", " Étoiles de fête ", " Révision du bonus. "]
     },
     "bonus-saved": {
@@ -61,9 +61,9 @@
   },
   "conditions": {
     "nested": ["All", [
-      ["Event", ["gift.count", "integer", "at-least", "+0050"]],
+      ["Event", ["gift.count", "integer", "at-least", " +0050 "]],
       ["Any", [
-        ["Money", ["Event", "gift.value", "at-least", "+00025.5000", "EUR"]],
+        ["Money", ["Event", "gift.value", "at-least", " +00025.5000 ", "EUR"]],
         ["Not", [["Context", ["show.segment", "text", "equals", "  Préparation  "]]]]
       ]]
     ]],
@@ -104,14 +104,14 @@
     "connector": ["ConnectorAction", [["option", "opaque", " connector option "]], null]
   },
   "limits": {
-    "bonus": [["Executions per event", "0002"], ["Cooldown", "+00060.000"]],
+    "bonus": [["Executions per event", " 0002 "], ["Cooldown", "+00060.000"]],
     "none": []
   },
   "events": {
     "stars": {
       "identity": ["custom-0001", "event-rev-01", "  Pluie d’étoiles  "],
       "event": ["custom.stars", "schema-03"], "contexts": ["context-arrival", " context-show "],
-      "chain": ["event-root", "event-parent", "0032", "+00256"]
+      "chain": [" event-root ", " event-parent ", " 0032 ", " +00256 "]
     },
     "stars-edit": {
       "base": "stars", "identity": ["custom-0001", "event-rev-01", "  Étoiles de papier  "],

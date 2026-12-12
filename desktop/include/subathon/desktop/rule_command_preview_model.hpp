@@ -67,7 +67,7 @@ class RuleCommandPreviewModel : public QObject {
     // Display the scripted preview and retain the exact request for an explicit save.
     void showPreview(const RuleSaveRequest &request);
     std::optional<RuleEditPreview> preview() const;
-    // The feedback stays alongside the shown preview. Saved versions arrive by editorial snapshot.
+    // The feedback stays alongside the shown preview. Saved versions arrive by editor snapshot.
     void requestSave();
     std::optional<RuleSaveResult> result() const;
 

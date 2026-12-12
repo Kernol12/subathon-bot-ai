@@ -2,7 +2,7 @@
   "rule": {
     "request": [" op-rule ", "rev-01", "bonus-edit"],
     "invalid": [" op-enable ", "rev-06", "enable-invalid"],
-    "preview": ["bonus-edit", [["gift-group", "rule-0001"]], [["rule-0001", ["rule-0004", "rule-0005"]]], ["capability"]],
+    "preview": ["bonus-edit", [["gift-group", "rule-0002"]], [["rule-0002", ["rule-0004"]]], ["tie", "capability"]],
     "invalidPreview": ["enable-invalid", [], [], ["backward"]],
     "current": ["bonus-changed", [["gift-group", "rule-0002"]], [["rule-0002", ["rule-0004"]]], ["tie"]],
     "results": {

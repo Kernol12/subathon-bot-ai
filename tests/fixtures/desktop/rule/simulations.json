@@ -6,8 +6,8 @@
     "winners": ["rule-0002", "rule-0005"],
     "skipped": [
       ["rule-0001", "Tie", " Explicit tie order chose rule-0002. "],
-      ["rule-0003", "Group", " Higher priority in gift-group. "],
-      ["rule-0004", "Exclusion", " rule-0002 excludes this rule. "]
+      ["rule-0004", "Exclusion", " rule-0002 excludes this rule. "],
+      ["rule-0003", "Group", " Higher priority in gift-group. "]
     ],
     "warnings": ["tie"],
     "modifiers": [["mod-ribbon", "instance-rev-01"], ["mod-paper", "instance-rev-02"]],
@@ -16,7 +16,7 @@
       ["effect-score", "score", "rule-0005", "action-score", "rev-05", "+0005.5000"]
     ],
     "applied": [
-      ["effect-time", "main timer", "rule-0002", "action-time", "rev-02", "+00075.000"],
+      ["effect-time", "main timer", "rule-0002", "action-time", "rev-02", " +00075.000 "],
       ["effect-score", "score", "rule-0005", "action-score", "rev-05", "+0005.5000"]
     ],
     "milestones": [["milestone-paper", "Queued"], ["milestone-ribbon", "Skipped"]],
@@ -25,10 +25,10 @@
       ["  À vous !  ", "Broadcaster"]
     ],
     "generated": [
-      ["event-stars", "  Pluie d’étoiles  ", ["custom.stars", "schema-03"], "event-gift", "event-gift"],
-      ["event-paper", "  Étoiles de papier  ", ["custom.paper", "schema-04"], "event-stars", "event-gift"]
+      ["event-paper", "  Étoiles de papier  ", ["custom.paper", "schema-04"], "event-stars", "event-gift"],
+      ["event-stars", "  Pluie d’étoiles  ", ["custom.stars", "schema-03"], "event-gift", "event-gift"]
     ],
-    "limits": [["Depth", "0032", "+0032", " Depth limit reached. "]]
+    "limits": [["Depth", " 0002 ", " +0002 ", " Depth limit reached. "]]
   },
   "invalid-exclusion": {
     "request": ["event-draft", ["gift.bundle", "schema-02"], [" context-missing "], null],
@@ -44,6 +44,6 @@
     "warnings": ["unsupported", "capability"],
     "modifiers": [], "requested": [], "applied": [], "milestones": [], "messages": [],
     "generated": [["event-encore", "  Après la fête  ", ["custom.encore", "schema-06"], "event-show", "event-show"]],
-    "limits": [["Count", "+00256", "00256", " Generated-event count limit reached. "]]
+    "limits": [["Count", "+00001", "00001", " Generated-event count limit reached. "]]
   }
 }
