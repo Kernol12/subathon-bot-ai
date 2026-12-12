@@ -114,7 +114,10 @@ StorageError take_writer_lease(const QString &path) {
 }
 
 // Called before the close that ends a latching outcome; the lease stays held after it.
-void latch_writer_lease(const QString &path) {
+// The recording must never leave the path unmarked (V1170I-5): noexcept turns any throw
+// from the lock or the insert into std::terminate, so the process cannot continue unlatched.
+// Allocation failure cannot be injected into QSet, so this is a code-review obligation.
+void latch_writer_lease(const QString &path) noexcept {
     if (path.isEmpty())
         return;
     const std::lock_guard lock(writer_lease_mutex);
