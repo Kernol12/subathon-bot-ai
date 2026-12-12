@@ -1041,7 +1041,14 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
         fix, a takeover under "Claude takeover after a filter-refused Codex
         author or helper" and a shared-file edit written by the coordinator.
         Integrating an existing edit, reviewing and read-only help follow
-        their existing role rules and do not by themselves release the slot;
+        their existing role rules and do not by themselves release the slot.
+        One shared-file edit is excepted (owner decision, 2026-12-12): the
+        suite enrolment that "Kinds of work" above assigns to the coordinator
+        does not release the slot. The exception covers only the enrolment
+        lines that the assignment records, written as one separate commit
+        after the author's work for the stage is committed, and the stage's
+        reviewer reviews that commit too. Any other edit written by the
+        coordinator releases the slot before it is written;
       - when the task parks;
       - when the owner ends this item or the Claude trial, at that moment.
     - **Leaving the slot.** Apply the following in order whenever the task
