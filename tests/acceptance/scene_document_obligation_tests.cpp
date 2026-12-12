@@ -657,6 +657,62 @@ TEST(SceneDocumentObligations, V433T2_6_ExactRadius) {
                     F::corner_radius_too_large);
         }
     }
+    // R433OBR5-1, R433OBR5-2 (obligations-v7): the deciding user at `depth` (1 = root) is the
+    // only user (order 0), the first of two (1: root Z at (100, 100) on "paint" follows it in
+    // nodes and roots and never decides) or the later user after A (2).
+    const auto placed = [&](std::size_t depth, int order, const std::string &w,
+                            const std::string &h, const std::string &r) {
+        if (depth == 1 && order == 2) {
+            return later(w, h, r);
+        }
+        auto c = depth == 1 ? frame(w.c_str(), h.c_str(), r.c_str())
+                            : deep_user(depth, order == 2, w, h, r);
+        if (order == 1) {
+            c.nodes.push_back(shape_node("Z"));
+            c.nodes.back().frame.height = dec("100");
+            c.roots.push_back(NodeId{"Z"});
+        }
+        return c;
+    };
+    // R433OBR5-2 (obligations-v7 b): the first of several users decides, as a root, child
+    // (depth 2) or deep (depth 64) user, with the inputs of the rows above.
+    for (const auto &[place, depth] :
+         {std::pair{"first.", 1U}, std::pair{"child.first.", 2U}, std::pair{"deep.first.", 64U}}) {
+        const auto row = [&](const char *rest) { return std::string(place) + rest; };
+        const auto user = [&](const std::string &w, const std::string &h, const std::string &r) {
+            return placed(depth, 1, w, h, r);
+        };
+        admissible({{row("height-axis.extent-exact"), user("100", forty, over)},
+                    {row("width-axis.extent-exact"), user(forty, "100", over)},
+                    {row("height-axis.extent-exact.short"), user("100", short_forty, short_over)},
+                    {row("width-axis.extent-exact.short"), user(short_forty, "100", short_over)}});
+        refused({{row("height-axis.exact"), user("100", "40", over)},
+                 {row("width-axis.exact"), user("40", "100", over)},
+                 {row("height-axis.exact.short"), user("100", "40", short_over)},
+                 {row("width-axis.exact.short"), user("40", "100", short_over)}},
+                F::corner_radius_too_large);
+    }
+    // R433OBR5-1 (obligations-v7 c1): the close-axis rows at every list position and forest
+    // position that the axis rows above leave open (root only and root later are above).
+    for (const auto &[place, depth] :
+         {std::pair{"", 1U}, std::pair{"child.", 2U}, std::pair{"deep.", 64U}}) {
+        for (const auto &[order, position] :
+             {std::pair{0, ""}, std::pair{1, "first."}, std::pair{2, "later."}}) {
+            if (depth == 1 && order != 1) {
+                continue;
+            }
+            for (const auto &[r, e] :
+                 {std::pair{over, forty}, std::pair{short_over, short_forty}}) {
+                const auto row = [&](const char *limits) {
+                    return std::string(place) + "axis." + position + limits +
+                           (r == short_over ? ".short" : "");
+                };
+                refused({{row("width-limits"), placed(depth, order, "40", e, r)},
+                         {row("height-limits"), placed(depth, order, e, "40", r)}},
+                        F::corner_radius_too_large);
+            }
+        }
+    }
 }
 
 // --- Drafts (V433T2-6, N-2, N-10 are pinned elsewhere) ---
@@ -756,7 +812,11 @@ SceneContent empty_group() { // S with one empty group G on style "grp" (doc:59)
 // r1 -> r2 edit on D at r3 stale_head; nothing is written. Each row varies exactly one part
 // of the V433T2-6 audit list, except the joined none -> one witnesses media.first,
 // forest.first, children.first and index.first, which add a use or node together with the
-// part that must list it (V433OB-2, R433OBR3-1, R433OBR3-2). Moving or repeating a use keeps
+// part that must list it (V433OB-2, R433OBR3-1, R433OBR3-2), and the V433OBR-1 placements
+// children.first.nested and group.first.nested (a child list and the nodes), group.first (the
+// roots and the nodes), children.from-root (the roots and a child list) and
+// children.from-root.nested (the parent's child list and the group's) (R433OBR5-3). Moving or
+// repeating a use keeps
 // the index equal, and reversing the index changes only its order, so no other row is decided
 // by another part (R433OB-4, R433OBR1-1). Every row also runs in reverse (the store holds the
 // changed content), so each none -> one row also checks one -> none (V433OB-2, table b).
