@@ -247,6 +247,7 @@ jobs:
               "chat-commands": ({"acceptance", "core"}, 30),
               "acct-012": ({"acceptance", "server"}, None),
               "rates-009": ({"acceptance", "core"}, 60),
+              "scene-document": ({"acceptance", "server"}, 60),
           }
           discovery = json.loads(subprocess.check_output(
               ["ctest", "--preset", "core-acceptance-debug", "--show-only=json-v1"], text=True))
@@ -339,6 +340,9 @@ jobs:
           # RATES-009 (#553) I1: 57 T1 exact valuation and 28 T1b plan bound cases.
           if found["rates-009"] != 85:
               raise SystemExit(f"Expected 85 RATES-009 exact valuation cases, got {found['rates-009']}")
+          # SCENE-001 (#433) S1: 62 T1 validator, 80 T2 and 20 obligation cases.
+          if found["scene-document"] != 162:
+              raise SystemExit(f"Expected 162 SCENE-001 S1 cases, got {found['scene-document']}")
           if found["milestone-target-edit"] != 6:
               raise SystemExit(f"Expected 6 milestone target edit cases, got {found['milestone-target-edit']}")
           print(json.dumps({"time-credit": credit, **found}, indent=2))
