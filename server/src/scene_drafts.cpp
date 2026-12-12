@@ -5,8 +5,10 @@
 #include <utility>
 
 // SceneDrafts (SCENE-001 S1, #433): validation, then the operation refusals in the order
-// of scene_drafts.hpp, all inside one repository transaction. A refusal or replay
-// returns before any write, so the transaction rolls back on destruction.
+// of scene_drafts.hpp. Validation and scene_mismatch need no store and return before the
+// transaction; replay, the other refusals and the write run inside one repository
+// transaction. A refusal or replay returns before any write, so the transaction rolls back
+// on destruction.
 namespace subathon::server {
 namespace {
 SceneDraftResult refuse(SceneDraftFault fault) { return SceneDraftRefusal{fault}; }

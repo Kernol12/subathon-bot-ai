@@ -387,10 +387,4 @@ struct SceneContentRefusal {
 // (doc:209-211, doc:227-228). Returns nullopt when the content is admissible.
 [[nodiscard]] std::optional<SceneContentRefusal>
 validate_scene_content(const SceneContent &content);
-
-class SceneDocumentNotImplemented final : public std::logic_error {
-  public:
-    SceneDocumentNotImplemented()
-        : std::logic_error("Scene documents are intentionally unimplemented; review tests first") {}
-};
 } // namespace subathon::server
