@@ -89,7 +89,8 @@ inline SqliteWorkResult run_route(SqliteWriter &writer, Route route, SqliteWrite
 }
 
 // S4: one work item whose COMMIT (L1) or ROLLBACK (L2) acknowledgement is lost. The writer
-// fail-closes through its outcome-unknown path (sqlite_writer.cpp l.1433-1436).
+// fail-closes through its outcome-unknown path (execute_work's fail_close_, sqlite_writer.cpp
+// l.1514-1520).
 inline void latch_work(SqliteWriter &writer, WorkControlFault fault,
                        Route route = Route::ordinary) {
     require(SqliteWriterWorkAccess::inject_next_control_ack_loss(writer, fault) ==
