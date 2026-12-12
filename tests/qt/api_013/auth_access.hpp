@@ -34,5 +34,10 @@ class AuthAccess final {
     static void observe_job_release(AuthHost &, std::function<void(std::span<const std::byte>)>);
     // RC17: Q's original installation facts, once established.
     static std::optional<StoredInstallationFacts> original_facts(const AuthRequestHandle &);
+    // #1225 (600.53 Q1 rule): a weak observation of Q's elapsed control, the one record that
+    // Q's request, every AuthElapsed facade of Q and every worker floor retained for Q's job
+    // (on any thread) each keep alive. It expires once none of them holds the control any
+    // more. Empty when Q was never given a control.
+    static std::weak_ptr<const void> elapsed_control(const AuthRequestHandle &);
 };
 } // namespace subathon::server::api_host::auth::testing
