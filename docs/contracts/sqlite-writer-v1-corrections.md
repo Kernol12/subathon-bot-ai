@@ -247,11 +247,14 @@ BEGIN" half stays true: `work_control` drops an acknowledgement only for COMMIT 
 >
 > **The latch recording cannot leave the path unmarked.** When a writer records a latching
 > outcome (correction 2 (a)–(c)), it either marks the canonical path latched or ends the
-> process. `latch_writer_lease` is `noexcept`, so a throw from its lock or from the insert into
-> the latch set calls `std::terminate`, and no catch in a caller can absorb it. If the process
-> ends this way, the completions that admitted work and queued batches would otherwise
-> receive are not delivered. This case falls inside the limit above. `restart_required`
-> already demands a process restart, so ending the process adds no in-process recovery path.
+> process. `latch_writer_lease` is `noexcept`, so a `std::system_error` from locking the latch
+> mutex or a `std::bad_alloc` from the insert into the latch set calls `std::terminate`, and
+> no catch in a caller can absorb it. If the process ends this way, the completions that
+> admitted work and queued batches would otherwise receive are not delivered. This is a
+> stated limit. For the insert it falls inside the limit above; a `std::system_error` from
+> the mutex is a limit of the same kind, and no sentence, row or correction promises a
+> completion for it. `restart_required` already demands a process restart, so ending the
+> process adds no in-process recovery path.
 > Allocation failure cannot be injected into `QSet`. Code review checks this obligation; no test
 > covers it.
 
@@ -265,8 +268,9 @@ Shipped basis (head `fda922c4`):
   `not_started` / `writer_unavailable` (l.664). Only a result of `outcome_unknown` selects
   `retire_latched` (l.679–680). For `retire`, the writer closes the connection without a
   latch (`sqlite_writer.cpp` l.1579, `close()` at l.1426).
-- Latch recording: `latch_writer_lease(...) noexcept` (`sqlite_writer.cpp` l.120, insert
-  l.124). Its callers are l.1478 (old batch, correction 3), l.1518 (`fail_close_`,
+- Latch recording: `latch_writer_lease(...) noexcept` (`sqlite_writer.cpp` l.120): its
+  `std::lock_guard` (l.123) locks the `std::mutex` `writer_lease_mutex` (l.50), then the
+  insert (l.124). Its callers are l.1478 (old batch, correction 3), l.1518 (`fail_close_`,
   correction 6) and l.1581 (v23 `retire_latched`, correction 8). Without `noexcept`, a throw
   at l.1518 would be absorbed by the catch at l.1097 in `make_unknown`, leaving the path
   unlatched (V1170I-5).
