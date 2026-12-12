@@ -55,8 +55,9 @@ def lines_of(stream, sink):
         sink.put(raw)
 
 
-def scan(blobs, needles):  # whole tokens: maximal runs of [A-Za-z0-9_-], compared equal
-    return [n for n in needles for blob in blobs if n in re.split(rb'[^A-Za-z0-9_-]+', blob)]
+def scan(blobs, needles):  # PASSWORD anywhere; time values as whole [A-Za-z0-9_-] tokens
+    return [n for n in needles for blob in blobs
+            if n in (blob if n == PASSWORD else re.split(rb'[^A-Za-z0-9_-]+', blob))]
 
 
 def main():
