@@ -87,6 +87,21 @@ using AccountSessionResolution = std::variant<ResolvedAccountSession, SessionFai
 
 // Borrow the transport secret synchronously; callers erase their original after handoff.
 [[nodiscard]] PreparedAccountSession prepare_account_session(std::string_view token_hex);
+// Steps 1-4 of the resolver (session-resolution-v1 l.209-226): limits, request bounds,
+// one bounded load, record consistency, then revocation and both epochs, with the
+// resolver's exact failures and order. No clock is read. 730.37 item 1 (730.39 R730H-1):
+// #730's implementation stage extracts steps 1-4 from resolve_current_account_session into
+// this helper. The resolver calls it inside its existing catch-all, so its outputs stay
+// byte-identical, shown by the unchanged session-resolution suite (730.38 condition 2).
+// There is no second, divergent copy of these checks. The #730 removal owner calls it at
+// its check-order step 2, after its own step-1 caller-input checks (correction 08.2), and
+// then applies its own freshness rule. Exceptions from the helper propagate: the resolver
+// maps them to unavailable as today; the removal owner lets SqliteWorkFailure propagate
+// (credential_removal.hpp) and reports any other exception unavailable.
+using CurrentSessionCheck = std::variant<CompleteSessionFacts, SessionFailure>;
+[[nodiscard]] CurrentSessionCheck check_current_session(const SessionLookupRequest &,
+                                                        CurrentSessionSource &,
+                                                        const SessionLimits & = {});
 // A resolved value is owned metadata, never authority for a later execution scope.
 [[nodiscard]] AccountSessionResolution resolve_current_account_session(const SessionLookupRequest &,
                                                                        bool require_fresh,
