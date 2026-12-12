@@ -1,7 +1,8 @@
 # Agent workflow
 
 GitHub Issues own task status, assignment and prerequisites. Pull requests own review
-receipts. `progress/proofs` holds proof records for tier A tasks only. History before
+receipts. `progress/proofs` holds the proof records written until December 2026; no
+new record is written. History before
 the MIGRATE-004 cutover is kept as recorded and is not re-verified.
 
 This file is the single source for the task sequence and the review rules. Other
@@ -46,10 +47,9 @@ observed intended red → implementation → independent code review → relevan
   the reviewed tests pass, its review approves and the PR is merged.
 
 One feature is one GitHub issue with two stages, tests and implementation. The
-issue body is the brief and defines scope and acceptance. Every new task ID gets
-a short tracked pointer file under `docs/tasks` with one line each for `Task ID`,
-`Work type` and `Issue`. Use the full GitHub issue URL for `Issue` and include
-the pointer in a complete reviewed stage for publication.
+issue body is the brief and defines scope and acceptance. No task file is kept in
+the repository: the `docs/tasks` folder was removed in December 2026 and a new task
+gets no pointer file.
 
 An imported issue may name a separate `…TEST-nnn` baseline task. Read that as
 the tests stage of the same issue. A tier A task uses one PR per stage. A tier B
@@ -63,6 +63,9 @@ task uses one PR for both stages:
 4. Keep the new tests behind the task's default-OFF build option until the
    implementation commits enrol them in their CI job, so that no required check
    runs them red. Only the final head, with every required check passing, merges.
+
+For a task in the trial's fourth slot, apply "Fourth slot" in [the coordination page](COORDINATION.md) when
+the tests stage closes, before starting implementation.
 
 The tests stage adds at most 800 lines of tests and fixtures unless the issue names
 a larger number and the reason. Write one test per row of the examples table and
@@ -86,8 +89,8 @@ continues under its recorded limits and review sequence.
   treats them alike, and the row says why. Every row gives its expected result,
   its place in the contract and the test that covers it. A missing or conflicting
   requirement is not guessed: it goes the usual way, under "Readings of the
-  specification" and "Escalated to the owner" in [the advisor page](ADVISOR.md)
-  and "Contract corrections" in the checkpoint.
+  specification", "Escalated to the owner" and "Contract corrections" in
+  [the coordination page](COORDINATION.md).
 - **Where the table is.** The first review packet includes the case table. A
   re-check packet includes the changed rows and any table the sweep rule
   requires. In tier B these packets stay local until the tests review approves
@@ -156,7 +159,7 @@ apply to that stage.
 - **Disputed classification.** A disputed classification is recorded with the
   contract citation, the affected row or test and the reviewer's reason. A
   disputed reading of the contract goes under "Readings of the specification" in
-  [the advisor page](ADVISOR.md), and an unresolved question under the existing
+  [the coordination page](COORDINATION.md), and an unresolved question under the existing
   escalation rules. The dispute is resolved before the stage is approved. A
   classification decision grants no fix-round approval and does not replace the
   independent review.
@@ -183,7 +186,7 @@ apply to that stage.
   - An inconclusive check leaves the obligation open.
 
   These runs are local diagnostic runs. They earn no intended-red credit and no
-  passing credit. The checkpoint's limits on assignments, refusals and local test
+  passing credit. The coordination page's limits on assignments, refusals and local test
   runs apply to them.
 - **A test that has to be added.** If no reviewed test detects the behaviour, the
   author writes a test for it with its expected result from the contract, never
@@ -214,10 +217,8 @@ apply to that stage.
   deliberate local variant. If a code invariant rules out the violation, record
   the code reference and reasoning. Link the approved test-only commit where
   there is one. Each obligation's final
-  disposition and evidence are kept in the implementation PR's review record. In
-  tier A the coordinator writes the existing implementation proof after the
-  final closing approval, against the final reviewed candidate; the test-only
-  review receipts remain linked receipts. The implementation reviewer checks that
+  disposition and evidence are kept in the implementation PR's review record. The
+  test-only review receipts remain linked receipts. The implementation reviewer checks that
   required CI on the final head selects the added tests, or that the existing
   ADR-0014 local-only exception is recorded for a test that cannot run on a
   hosted runner. An entry closes when the
@@ -234,13 +235,15 @@ apply to that stage.
   implementation fix round, the test-only review, the code fix and their
   re-checks belong to that same round, and the approval and small-round rules
   apply to the full round. A separate test-only commit or review packet does not
-  restart its count. The checkpoint's revision rule applies to a genuinely new
-  review, and its owner stop to new defects found after a fix round.
+  restart its count. The coordination page's revision rule applies to a genuinely new
+  review. New defects found after a fix round follow "Fix rounds" below.
 
 ## Roles
 
 The coordinator selects dependency-ready tasks inside the owner scope, assigns paths,
-sets the review tier, integrates shared files and merges. Authors produce bounded work
+sets the review tier, integrates shared files and merges. It reviews the specification
+references of the issue brief when it dispatches the task and again when it closes it.
+Authors produce bounded work
 and factual evidence. Reviewers stay read-only and assess requirements, oracles,
 implementation and gaps.
 
@@ -248,15 +251,21 @@ implementation and gaps.
   refreshes, rebuilds and merge-conflict resolutions. A choice is routine when it
   changes no test's isolation, needs no sandbox exception and weakens no check or
   assertion. Isolation changes go to the advisor and sandbox exceptions to the
-  owner, and a standing owner rule in the checkpoint that stops a particular
-  conflict for the owner still applies.
+  owner.
+- **Merge conflicts (owner decision of 6 December 2026).** The coordinator
+  resolves merge conflicts. A conflict in a CI file or a frozen test goes to the
+  owner. Under the owner's 6 December decision "AG: A", the coordinator resolves a
+  CI conflict only when it consists solely of two tasks each adding one line to
+  the same list. Keep both added lines verbatim, carry through all
+  non-conflicting changes from both sides, and make no other edit. Show the
+  combined diff to the reviewer. Send every other CI conflict to the owner.
 - An author never approves their own work. A reviewer who writes a fix cannot approve
   that fix.
-- The default split is Codex authors and Claude reviewers. While the Claude trial
-  under "Roles and providers" in
-  [the checkpoint](../progress/coordinator-checkpoint.md) stands, Claude authors and
-  Codex reviews as that paragraph says, with the exception in its item "Codex
-  authors and helpers". The coordinator chooses the model for each
+- Claude sessions author and Codex sessions review. This began as the Claude
+  trial and is the normal rule since the owner's decision of 6 December 2026. Its
+  details are in "Roles and providers — Claude default" in
+  [the coordination page](COORDINATION.md), with the exception in
+  its item "Codex authors and helpers". The coordinator chooses the model for each
   review within these rules and records the actual provider/model in the review
   comment.
 - Use a fresh implementation session per task and separate worktrees for concurrent
@@ -267,25 +276,32 @@ implementation and gaps.
 
 ## Review tiers
 
-The coordinator states the tier in the PR description when the task is claimed.
+The coordinator states the tier on the task's issue when the task is claimed, and in
+the PR description when the PR opens.
 
 | Tier | Applies to | Review |
 | --- | --- | --- |
-| A — full cycle | Exact accounting, rounding and reversal; authentication, sessions, credentials and permissions; SQL migrations and the single writer; thread ownership, host lifecycle and shutdown; contracts that define any of these | Claude initial review → the author's fixes with a separate Codex verification → fresh Claude closing review |
-| B — single review | All other product code, tests, contracts, build and CI changes | One independent review; the same reviewer re-checks the fixes |
-| C — checks only | Documentation, briefs, checkpoint and comments that change no requirement, test, build or evidence claim | Required CI |
+| A — full cycle | Accounting (including exact accounting, rounding and reversal), authentication, sessions, credentials, permissions, migrations (including SQL migrations), the single writer, concurrency (including thread ownership, host lifecycle and shutdown), and contracts that define any of these. | Claude initial review → the author's fixes with a separate Codex verification → fresh Claude closing review |
+| B — single review | All other code, tests, contracts, build and CI changes. | One independent review; the same reviewer re-checks the fixes |
+| C — checks only | Documentation, briefs, checkpoint and comments that change no requirement, test, build, evidence claim or instruction for agents | Required CI |
 
 - When the tier is unclear, use the higher one. Any reviewer may escalate a change.
+- **Agent rules.** Any change to instructions for agents, wherever recorded,
+  requires the owner's decision on the content, one independent Codex review and
+  required CI.
 - Each stage (tests, implementation) gets its own review at the task's tier. Complete
   the tests review before observing intended red. The pre-review run above does
   not replace that review.
 - **Fix rounds.** The author may make the first two fix rounds of a review
   without a round approval. Rounds three to five need the
-  [advisor's](ADVISOR.md) approval. From the sixth round on, the advisor may
+  [advisor's](COORDINATION.md#advisor) approval. From the sixth round on, the advisor may
   approve a small round as defined below, up to and including the tenth; every
   other round from the sixth on, and every round after the tenth, needs the
   owner. A re-check of a fix belongs to the same review and keeps its round
-  count: sending a fix commit for re-check starts no new count.
+  count: sending a fix commit for re-check starts no new count. New defects
+  found after a fix round on the same revision use the next round. The first two
+  rounds need no round approval, rounds three to five need the advisor, and a
+  round addressing any such new defect from round six onward needs the owner.
 - **Sweep rule.** A finding repeats a kind when the same specific rule is broken
   in the same way as in an earlier finding of the same task; a shared symptom is
   not enough. For such a finding the author does not fix only the reported
@@ -322,10 +338,6 @@ The coordinator states the tier in the PR description when the task is claimed.
 - In tier A, if the initial review finds no blockers, still obtain the Codex
   verification before closing. Do not invent changes to exercise the cycle.
 
-Tiers B and C are a trial that began on 2026-11-14. After ten tier B tasks the
-coordinator reports to the owner any defect found later that a full cycle would
-plausibly have caught; the owner then keeps, widens or narrows tier A.
-
 ## Review handoffs and receipts
 
 Give the reviewer one packet per stage: task and brief, exact commit, owned paths,
@@ -343,35 +355,24 @@ protected catalog to the proposed version.
 
 Each review is one PR comment using [the review template](templates/REVIEW.md): tier,
 stage, reviewed commit, provider/model/session, verdict and findings with stable IDs,
-blockers marked. Lead with the verdict. Never delete a rejected review.
+blockers marked. Lead with the verdict. Never delete a rejected review. Keep every
+pre-PR review and re-check in the same form with its local packet. When the draft
+opens, post one comment per receipt whose exact reviewed commit is in the PR. Keep
+other receipts in the local packet and reference them on the PR by reviewed commit
+and packet digest.
 
 The reviewer verifies the commit and worktree before reviewing and may read
 surrounding code beyond the diff.
 
-## Proof records (tier A only)
+## Proof records (stopped)
 
-The PR comments are the review record. For a tier A task the coordinator also writes
-`progress/proofs/TASK-ID.json`, in one commit after the final closing approval and
-immediately before merge. That commit adds the record and its entry in
-`progress/proof-policy.json`.
+The PR comments are the review record. No new proof record is written, in any tier
+(owner decision of 6 December 2026). A fact that a rule placed in a tier A proof is
+recorded in the pull request instead: the authors of a stage, a replacement review
+with its re-checks, and the link to an owner decision.
 
-- Do not enroll a pending record first and do not commit after each review.
-- Record only what happened: actual identities, commits, verdicts and comment URLs.
-  Omit unknown times rather than estimating them.
-- Check the record before merge:
-
-```sh
-python3 tools/proofs.py validate
-python3 tools/check_publication.py --base origin/main --head HEAD \
-  --task TASK-ID --stage implementation --schema-python .venv/bin/python --complete
-```
-
-Repeat `--stage` for every required stage. The schema interpreter comes from the
-[isolated schema setup](schema-validation.md). The checker verifies recorded bindings
-and outgoing paths; it does not authenticate reviews or grant merge authority.
-
-Tier B and C tasks need no proof record. The 120 tasks finished before the cutover
-keep their frozen historical records and exemptions.
+The records under `progress/proofs`, `progress/proof-policy.json` and their tools stay
+as history. `python3 tools/proofs.py validate` still checks them.
 
 ## Contracts
 
@@ -384,6 +385,11 @@ rather than in prose. The specification stays the single statement of what to bu
   300 lines; split it or move detail into tests if it grows.
 - Existing contracts stay as they are. Trim one when a task next revises it, and
   prefer the header and tests over the prose once the code exists.
+- Inside one module, write no new prose contract. The public header or schema is
+  the contract, together with the case table where "Case tables" calls for one.
+- Write no new `-corrections` file. A correction goes into the contract it corrects.
+  A task that next revises a contract with corrections files folds them into that
+  contract and removes them.
 - Record each dependency capability a task relies on and whether it is contracted,
   observed or unknown. Unknown provider behavior is never a supported capability.
 - A prerequisite found during a task becomes its own issue only when it can merge on
@@ -395,15 +401,17 @@ rather than in prose. The specification stays the single statement of what to bu
 
 ## Branches, pull requests and merging
 
-1. Start a branch from current `main`, one per task, and claim the issue on GitHub.
+1. Start a branch from current `main` and claim the issue on GitHub. A task has one
+   branch, or one per stage when its stages have separate pull requests.
 2. Open a focused PR with [the template](../.github/pull_request_template.md); keep it
    a draft while work or review remains. A draft still runs CI, so keep unreviewed
    test source local until its review passes and observe intended red locally.
 3. Merge only when latest-head required CI passes, the tier's reviews approve,
    discussions are resolved and GitHub permits the protected merge. Recheck after new
    commits. Never bypass branch protection or hide a failure.
-4. After merging, read back the merge commit and close the issue with the PR link.
-   Do not open a follow-up PR only to record the merge.
+4. After merging, read back the merge commit. When the merge finishes the task's
+   last stage, complete final cleanup under "Temporary files", then close the
+   issue with the PR link. An earlier-stage merge leaves the issue open. Do not open a follow-up PR only to record the merge.
 
 Keep commits focused and do not overwrite another writer's work. Park a blocked
 branch until its prerequisites merge, then integrate `main` once before resuming.
@@ -412,239 +420,257 @@ checks and the latest owner instruction.
 
 ## Temporary files
 
-Build directories and scratch files of a task are disposable. They go under one
-directory named after the task, for example `${TMPDIR:-/tmp}/TASK-ID/`, with one
-subdirectory per session.
+Cleanup is part of finishing (owner decision of 6 December 2026). A task is done,
+and its slot is free, only when every folder made for it is gone or is listed on its
+issue with the reason it stays. No amount of free space starts, delays or replaces a
+cleanup.
 
-- Before reporting, a delegated author may remove only its exact disposable
-  scratch subdirectory, after saving and checking its records and confirming
-  that no session or pending stage needs it, including under another task. The
-  same checks apply to shared task scratch, and a refused deletion stops the
-  cleanup. If a scratch directory contains a build tree or a worktree, the
-  author keeps it, and the specific cleanup rule below for that tree applies.
-  For review sessions, follow the build cleanup rule below and retain the
-  session's records.
-- Before deleting, the session writes the commands and results it relies on into its
-  handoff or review comment. Raw evidence that must be kept moves to ignored private
-  storage outside the task directory, and the comment says where it is.
-- **Build output of a review session (owner decision, 2026-11-30, "build rule
-  yes").** When a review session has posted its review and owes no re-check, the
-  coordinator cleans the build-system output directories that the session left,
-  for example a CMake build tree. It does not wait for the merge.
-  - A review session builds only inside the worktree assigned to it, never in
-    the coordinator's own worktree, an author's worktree or the primary
-    checkout (owner decision, 2026-12-03, "Q: yes"). The coordinator says so in
-    every review brief and names the worktree path there and in the review
-    receipt on GitHub.
-  - Clean only a build-system output directory in the worktree assigned to that
-    reviewer for the same task, or one that the review session nonetheless left
-    in the coordinator's own worktree. The output directory may be
-    `build/TASK-ID/<session>/` itself or a directory beneath it. Before cleaning
-    it, check its contents and preserve all session records, including logs, test
-    results, checksums, notes and raw evidence, under the evidence rules above.
-  - Clean with the build tool's own clean command (owner decision, 2026-11-30,
-    "build clean"). For a Ninja tree, set `build_tree` to the exact path and run
-    `ninja -C "$build_tree" -t clean`. Do not delete the directory or files in
-    it with `rm` or a similar command. When a tree has no such clean command,
-    leave it in place and report it.
-  - Before either build clean, of a review build or of an author build, apply
-    the record and regeneration rules under "Save the records first" below,
-    including when a handoff, receipt or review names only a directory. Verify
-    that every path the command would remove is a regenerable build product
-    inside the exact build tree and that the command preserves the tree's
-    configuration and all required session records. For a
-    Ninja tree, the dry run `ninja -C "$build_tree" -n -t clean` lists those
-    paths and removes nothing. If you cannot verify this, leave the tree in
-    place and report it.
-  - Keep the review session's build trees while its latest posted verdict or a
-    pending review stage requires that same session to re-check. Clean an exact
-    build tree that is verified to belong to the review session only after its
-    review is posted, it owes no re-check, and no session or pending stage needs
-    the tree, including under another task.
-  - The coordinator cleans one exact build tree per command, with no glob and no
-    force option.
-  - It cleans nothing that the checkpoint, the advisor page or an open
-    escalation requires to be kept, nothing of a task that is parked as
-    security-blocked, and nothing of an author session before that session's
-    pull request is merged and read back.
-  - **Author build output after the merge (owner decision, 2026-12-03, "Q:
-    yes").** After reading back the author's merge, the coordinator cleans only
-    an exact build tree that it has verified to belong to that author session,
-    in a worktree that must stay under "What stays" below. It keeps the build
-    while any session or pending stage needs it, also under another task.
-    Apply every build-clean safeguard above, including the record and
-    regeneration rules, the dry run, the build tool's clean command for one
-    exact tree per command with no glob or force option, the keep rules for
-    protected material and security-blocked tasks, and the permission and
-    refusal rules. For an author build, the author's verified assignment
-    and the merge read-back establish ownership and timing.
-  - Run each clean command through the same permission check. If it is refused,
-    leave the tree in place, stop and follow "Refused steps" in
-    [the checkpoint](../progress/coordinator-checkpoint.md) for escalation to the
-    owner. A clean command deletes files and is excluded from "Plain second
-    attempt". The checkpoint's cleanup provision governs the scope of this stop.
-    No session retries or takes over the refused command.
+- **Where files go.** Every session works in the worktree assigned to it, never in
+  the coordinator's own worktree, another session's worktree or the primary
+  checkout. Its build output and scratch files go under `build/TASK-ID/<session>/`
+  in that worktree, with `TMPDIR` set there. Nothing goes in `/tmp`. Put helper
+  copies and scratch files inside the registered session worktree. The
+  coordinator names the worktree and that folder in every assignment and review
+  packet.
+- **The cache folder.** The checkpoint names one cache folder for the compiler
+  cache and for downloaded libraries and tools. It is the only place that is never
+  cleaned per task. Sessions put nothing else there.
+- **The folder list.** The coordinator keeps one comment on the task's issue, the
+  folder list. Register each folder's exact path, session and purpose when it is
+  created. When a folder goes or must stay, the coordinator writes that on its
+  line, with the reason for staying.
+- **When a folder goes.** In the turn a session finishes, remove its eligible
+  worktree or clean its eligible build output. A review finishes when it owes no
+  re-check and its receipt has been posted or, for a pre-PR review, saved and
+  verified in the local packet. When the draft opens, publish or reference the
+  receipt as required under "Review handoffs and receipts". An author finishes when its stage merge is
+  read back. Keep and explain any folder that cannot be removed by an approved
+  command. Run final cleanup before closing the issue as Done or freeing its
+  slot. When a helper finishes its assignment or a session ends without a merge,
+  apply the same cleanup checks that turn. Before any cleanup, verify that the
+  exact target still belongs to the recorded task and session. Keep and report a
+  reused or unverifiable target.
+- **Idle tasks keep no build output** (owner decision of 7 December 2026). When a
+  task moves to Blocked or Parked, or otherwise has no running session and no
+  stage that starts in the same turn, clean the build output of every folder on
+  its folder list in that turn. Check live session state and actual stage starts
+  in the coordinator's current turn. An issue assignment, a pending gate or a
+  retained slot alone does not count as either. The worktrees stay, with their
+  source, local commits and uncommitted edits. An expected rebuild is no reason
+  to keep build output. Record each clean on the folder list.
+- **A round's build output goes with the round** (owner decision of 7 December
+  2026). When a fix round or a review finishes, clean its build output in that
+  turn, even while the task keeps running. If the idle rule applies, clean every
+  eligible build tree. Otherwise, keep only the finished round's or review's
+  build tree for the exact commit under review or waiting for CI, if there is
+  one. Apply "Save first" and "How" to both rules.
+- **Save first.** `git worktree remove` deletes ignored files without a warning.
+  Save and verify required records before any cleanup command. For each
+  save, use a fresh private directory under
+  `build/evidence/TASK-ID/<worktree directory name>/` in the primary checkout,
+  which is ignored and never committed. Later handoffs and reviews locate the
+  saved records through that directory's manifest. Keep every record
+  required by the workflow, checkpoint, coordination page or an open escalation. When
+  a handoff, receipt or review names a directory, preserve its records with their
+  relative paths. Save a manifest of original paths, SHA-256 hashes and
+  executable bits, then verify that the saved regular files match it exactly.
+  Record the evidence directory on the issue's folder list. Evidence is what a
+  later reviewer or the owner needs to check a recorded claim and cannot get
+  again from Git and the recorded commands (owner decision of 11 December
+  2026). Treat an uncertain file as a record, unless a form below says that its
+  kind is not copied. The forms are:
+  - *Records:* logs, test results, red-run records, review packets, receipts,
+    notes, checksums and manifests, scripts written for a review, raw evidence,
+    a `Testing/` directory, `CMakeCache.txt`, and any file that a handoff,
+    receipt, review or open escalation names. Copy them with their relative
+    paths.
+  - *Compiled programs and libraries,* builds of deliberately broken variants
+    included, wherever they lie: not copied. Record the base commit, the patch
+    (each variant as its own diff), the build command and the SHA-256 hash of
+    the binary.
+  - *Copies of source trees* (exports, base trees, variant trees): not copied.
+    Record the commit or tree each copy came from and save a patch of every
+    difference against it. If no base can be found, save the copy as one
+    compressed archive with its SHA-256 hash, not as loose files.
+  - *Symbolic links:* one line each, with path and target.
+  - *Edits that are not committed:* Apply the other saving forms to staged,
+    unstaged and untracked paths first. Save the remaining staged and unstaged
+    edits and untracked files as a patch that includes binary changes. Record the base commit and
+    verify that restoring the patch there reproduces the saved changes. If Git
+    refuses ordinary worktree removal, keep the worktree and record why.
+  - *Commits that exist only locally:* Save local-only commits in a
+    self-contained bundle. Verify the bundle and check that its advertised ref
+    names the exact saved tip.
+  - *Downloaded archives and tools,* downloaded libraries included: not copied.
+    Record one line per item with its origin, version and SHA-256 hash.
+  - *Build output* that the recorded command makes again from committed inputs
+    is not saved.
 
-  Treat this as the owner's request for each such cleaning. It applies only to
-  the thread listed as coordinator under "Current coordinator and advisor
-  threads" in the checkpoint on `main`, and it grants no other deletion.
-- After each merge read-back the coordinator checks the worktrees it assigned to
-  that pull request under "Removing a session's worktree" below. It verifies
-  that each exact path still holds the worktree assigned to that pull request,
-  and keeps and reports a worktree whose path was reused or whose assignment
-  cannot be verified, unless "Closed tasks" below applies. It removes a
-  worktree only when no session or pending stage uses it and it holds no
-  uncommitted or unpushed work. Otherwise it keeps the worktree and reports it; it
-  never forces a removal. It keeps the shared task directory while any session or
-  pending stage needs it, and before deleting it saves the records it holds under
-  the evidence rules above.
-- **Removing a session's worktree (owner decision, 2026-12-01, "folders rule
-  yes").** This item says how the coordinator applies the item above to each
-  worktree.
-  - **When the pass runs (owner decision, 2026-12-03, "Q: yes").** In the same
-    turn in which a task's issue is closed, next to the epic check, the
-    coordinator runs this item and the branch item below for that task, and
-    then for one more closed task of the backlog until the backlog is done. It
-    does not wait for a free moment. Before starting any new stage, it reads
-    the space available on the file system that holds the worktrees. Below
-    100 GB, it checks closed tasks in the order of how much space their
-    eligible worktrees can free, largest first, under the usual removal and
-    refusal rules. It stops at 100 GB or more, or when no eligible cleanup is
-    left to try. The stage may then start, also below 100 GB, and the
-    coordinator reports the available space to the advisor for the owner's
-    next digest.
-  - **Older pull requests.** By the same owner decision, the coordinator uses
-    these checks for a pull request that merged before the decision, including
-    one whose worktrees an earlier coordinator assigned. It does this as a
-    backlog pass, task by task, and reads back the pull request's merge commit
-    first. A worktree belongs to that pull request only when a record from that
-    time names the exact worktree, the session and the pull request: the
-    assignment message in a coordinator's thread, the session's own thread, its
-    review receipt or its author handoff. The branch that is checked out in a
-    worktree is not such a record. Verify that the worktree registered at that
-    path now is the one the record identifies. If the path was reused, require
-    a record from that time for the current worktree. If you cannot establish
-    which worktree the record identifies, keep and report the current worktree.
-    Keep and report any worktree whose assignment cannot be verified this way,
-    unless "Closed tasks" below applies.
-  - **Closed tasks (owner decision, 2026-12-03, "Q: yes").** For a task whose
-    issue is closed and that has no open or parked pull request, this rule
-    replaces the assignment record and nothing else. Find every pull request
-    in the repository, merged or not, whose head branch in the same repository
-    is the worktree's checked-out branch, or whose commits include its
-    detached HEAD. There must be exactly one, it must be merged, and it must
-    belong to that closed task. Read back that pull request's merge commit
-    first. Before a removal, confirm that the
-    issue is still closed and that no current assignment, session, pending
-    stage, or open or parked pull request needs the worktree, including work
-    tracked under another issue. The worktree may then go when its records are
-    saved and checked as below and no other case under "What stays" applies. Keep and
-    report the worktree when the match is ambiguous, when its path or branch
-    was reused for other work, when its HEAD is on the first-parent history of
-    `main`, because it may then be a new session's start, or when any of
-    these checks cannot be made.
-  - **When a worktree may go.** A review session's worktree may go once the pull
-    request it reviewed is merged and read back, its review is posted, and
-    neither its latest posted verdict nor a pending review stage requires that
-    session to re-check. This holds while the task stays open for a later pull
-    request, because a later stage gets fresh review sessions. An author
-    session's worktree may go once its pull request is merged and read back and
-    no later stage of the task will use that session. When the coordinator
-    cannot tell, the worktree stays at least until the task's issue is closed.
-    For every worktree removal, also after the issue is closed, keep and report
-    the worktree unless you can verify that no session, pending stage or open
-    or parked pull request needs it, including under another issue.
-  - **Save the records first.** `git worktree remove` deletes ignored files
-    without a warning. The records are every ignored file in the worktree that
-    is not a regenerable build product: the session's logs, test results,
-    red-run records, checksums, notes and raw evidence, under `build/` or
-    elsewhere. They also include every file that the workflow, the checkpoint,
-    the advisor page or an open escalation requires to be kept, even when it is
-    regenerable. If you cannot tell whether a file is a regenerable build
-    product, treat it as a record.
-    Treat a build output as a regenerable build product only when you can
-    recreate it from the recorded build command and configuration and from
-    inputs that are committed to git or saved and checked as records. Keep any
-    evidence that a handoff, receipt or review identifies, also when it names
-    only the directory. These are always records: test results, logs, notes,
-    checksums, a `Testing/` directory and `CMakeCache.txt`. Source files are
-    records too, except a verified copy of a recorded git tree such as
-    `build/src-<sha>`. For that exception, check the paths, file types,
-    contents and executable bits against the recorded commit, with no missing
-    and no extra entry. If any check fails, the whole copy is a record.
-    After checking the worktree for records, skip steps 1 to 3 when there are
-    none. Make no directory for that worktree under `build/evidence/`, and
-    write "no records to save" in its line of the task's removal record.
-    1. List the records in the worktree and write the path, the SHA-256 hash
-       and the executable bit of each regular file, taken from the worktree,
-       into two lists: the hashes and the executable bits.
-    2. Make a new directory `build/evidence/TASK-ID/<worktree directory name>/`
-       in the primary checkout. `build/` there is ignored and is never
-       committed. If a directory of that name exists, leave it as it is and add
-       a suffix to the new one. Store the lists from step 1 in it as
-       `SHA256SUMS` and `MODES`, and copy the records, keeping relative paths
-       and executable bits, into its subdirectory `files/`.
-    3. Check that the relative paths of the regular files under `files/` are
-       exactly the paths in `SHA256SUMS`, with none missing and none extra, and
-       that each copied file matches the original's SHA-256 hash in
-       `SHA256SUMS` and its executable bit in `MODES`.
+  Apply the forms to the individual records inside a source-tree copy before
+  saving the tree as a patch or archive, and keep its required logs, scripts
+  and other records with their relative paths. For a program or library that a
+  handoff, receipt, review or open escalation names, save the build record
+  above and any recorded output needed to check the claim. If the saved
+  records cannot support the claim, keep the original folder and report why.
+  If a patch was saved for a source-tree copy, verify before removal that its
+  recorded base will remain available and that the patch restores every
+  difference required by the saving forms above. If an archive was saved,
+  verify its SHA-256 hash and check its contents against the manifest before
+  removal.
 
-    If a record is a symbolic link or another special file, if any record
-    cannot be copied, or if either check in step 3 fails, keep the worktree and
-    report why.
-  - **What stays.** A worktree stays, and is reported, in each of these cases:
-    it holds uncommitted or unpushed work, including an untracked file; its
-    current HEAD is not an ancestor of the current `main` on GitHub, checked
-    after a fetch, where the local `main` branch does not count and a squash or
-    rebase merge alone does not satisfy the check; a running session uses it; it contains another registered worktree; it
-    cannot be matched to a merged pull request; its task is security-blocked or
-    is handled on the advisor's Claude track; it holds material that must be
-    kept and that has not been saved and checked as above; or the checkpoint,
-    the advisor page or an open escalation requires the worktree itself to be
-    kept. The coordinator's own
-    worktree and the primary checkout are never removed.
-  - **How.** Remove with `git worktree remove` and the exact path, one worktree
-    per command, with no glob and no force option. Do not delete a worktree's
-    directory or files in it with `rm` or a similar command.
-  - **Record.** Keep one line per checked worktree in
-    `build/evidence/TASK-ID/removed-worktrees.md` in the primary checkout.
-    For each checked worktree, write the exact path, its branch or detached
-    HEAD, and its last commit before deciding whether to attempt a removal.
-    Then write the outcome and the reason, also when no removal is attempted:
-    removed, or kept and why. Write where the records were saved, that there
-    were none to save, or why they could not be saved. Post one comment on the
-    task's issue with the number removed and the number kept.
-  - **Refusal.** Run each removal through the same permission check. If it is
-    refused, leave the worktree in place, stop the cleanup and follow "Refused
-    steps" in [the checkpoint](../progress/coordinator-checkpoint.md) for
-    escalation to the owner. A removal deletes files and is excluded from "Plain
-    second attempt". The checkpoint's cleanup provision governs the scope of
-    this stop. No session retries or takes over the refused command. The same
-    holds for a refused branch deletion under the next item.
-- After the merge read-back the coordinator also deletes the task's local and remote
-  branches. During the backlog pass for older pull requests it checks, after
-  each merge read-back, that pull request's local and remote head branches under
-  the same conditions. It deletes a branch only when all its commits are in
-  `main`, no worktree or session uses it and no open or parked PR or pending stage
-  needs it. "In `main`" means that the current tip of the exact local or remote
-  branch is an ancestor of the current `main` on GitHub, after a fetch. It
-  deletes the branch only if it still belongs to the merged pull request, and
-  the deletion is conditional on the branch tip still being the exact commit
-  that was verified. Delete a local branch only if the deletion itself checks
-  that the tip still equals the verified commit, and the usual protections
-  against deleting a checked-out or unmerged branch still apply; keep and
-  report the branch if you cannot enforce those conditions. For a remote
-  branch, name the verified commit as the expected
-  value in the delete command, so that GitHub refuses the deletion when the tip
-  has moved; when no such condition can be given, keep the branch and report
-  it. Otherwise it keeps the branch and reports it; it never forces a
-  deletion.
-- When a task stops without a merge, the coordinator applies the same checks and
-  deletes only what no pending stage needs.
-- Delete only the task's own directory and worktrees. Never clear a shared temporary
-  location or the files of another live session.
-- Apply this cleanup after every merge and include the available space on the
-  volume that holds the worktrees in each morning coordination report.
+  If a single save would write more than 1 GB of evidence, including any
+  generated patch, bundle or archive, stop before saving. The folder stays,
+  the coordinator names it and its size in the next cleanup report or digest,
+  and the owner decides. If there is nothing to save, the folder list says
+  "nothing to save". If anything cannot be saved or a check fails, the folder
+  stays and the folder list says why.
+- **Evidence of closed tasks** (owner decision of 11 December 2026). Two days
+  (48 hours) after a task's issue was closed, the coordinator may remove that
+  task's evidence folder, `build/evidence/<issue number>/` in the primary
+  checkout, as a whole. At final task cleanup, the folder list records why the
+  evidence folder stays. Immediately before the removal, the coordinator
+  verifies on GitHub that the issue is still closed and that at least 48 hours
+  have passed since its most recent closing. Apply "When a folder goes" and
+  "What stays". The folder stays, and the folder list says why, when any of
+  these holds:
+  - an open task, an open or parked pull request, a pending stage, an open
+    escalation or an active hold names or needs the folder or any of its
+    contents. Check their comments and linked handoffs and receipts, and the
+    holds recorded on the closed issue itself, in the checkpoint, on the
+    coordination page and by the advisor;
+  - its task is security-blocked or handled on the advisor's Claude track;
+  - a tracked file at the current tip of `main` on GitHub cites the folder or a
+    path in it;
+  - it holds write-protected content;
+  - any of these checks cannot be completed.
+
+  Before the removal, verify that the target is the real directory
+  `build/evidence/<issue number>/` inside the primary checkout, with no
+  symbolic link anywhere in that path. Once every condition here passes, remove
+  the folder without making a new save of the evidence already stored in it.
+  Remove it with `rm -r -- <exact path of the folder>`, run from the primary
+  checkout, one folder per command, with no glob, no force option and no
+  permission change. This is the only use of `rm` that this section allows.
+  Record the removal and the freed size on the issue's folder list. A folder
+  under `build/evidence/` whose name is not an issue number stays until the
+  owner decides. Removing only part of an evidence folder, or thinning copies
+  saved under the previous rule, needs the owner's own word, per copy or as one
+  decision.
+- **Write-protected content.** Before removing a worktree or cleaning a build
+  tree, check it for write-protected files or directories. If any are present,
+  skip the removal or clean, list the protected paths on the task issue, and
+  report them to the owner. Do not change permissions. Read-only files that Git
+  itself writes into the object store of a Git repository inside a task's build
+  tree do not count as write-protected content (owner decisions of 7 and
+  8 December 2026). The object store is `.git/objects/` of a checkout, for
+  example `<build tree>/_deps/*-src/.git/objects/` in a FetchContent source
+  checkout, or `objects/` of a bare repository such as
+  `<build tree>/review.git/objects/`. List them on the folder line, then run the removal or clean
+  as usual, with no force option and no permission change. If the removal or
+  clean fails, record and report the exact error or refusal. Do not retry with
+  force. For a refused cleanup command, follow "Refusal" below. Read-only files
+  anywhere else remain write-protected content.
+- **How.** Remove a worktree with `git worktree remove` and its exact path, one
+  per command, with no glob and no force option. Clean build output in a worktree
+  that stays with the build tool's own clean command, for example
+  `ninja -C <exact build tree> -t clean`, one tree per command. Before a build
+  clean, preview its exact targets and verify each is a regenerable build product
+  inside that tree and that configuration and records will survive. Leave build
+  output untouched for security-blocked tasks and tasks on the advisor's Claude
+  track. Leave build output untouched if the checkpoint, coordination page or an
+  open escalation requires it to be kept. For a clean due under the idle or round
+  rule, arrange for any session using the tree to finish using it before the
+  clean that turn. For other build cleans, leave output that a running session
+  needs untouched. A
+  pending stage or an open or parked PR keeps the worktree, not its build output.
+  Never delete a folder or files in it with `rm` or a similar command, except
+  as "Evidence of closed tasks" allows.
+- **What stays.** Keep folders with nested worktrees and any folder needed by a
+  session, pending stage, or open or parked PR. Build output in such a folder
+  still follows "Idle tasks keep no build output" and "A round's build output
+  goes with the round". If any check is impossible, keep
+  the folder and record why. A folder also stays when its task is
+  security-blocked or is handled on the advisor's Claude track, when the
+  checkpoint, the coordination page or an open escalation requires it, when saving
+  failed, or when it holds write-protected content. The folder list gives the
+  reason. The coordinator's own worktree, the primary checkout and the cache
+  folder are never removed.
+- **Unregistered worktrees.** After fetching `origin`, apply the first-parent
+  rule first (owner decision of 8 December 2026). Remove an unregistered
+  worktree and its checked-out local branch when all of these hold: a local
+  branch other than `main` is checked out; HEAD and that branch tip name the
+  same commit on the first-parent history of `origin/main`; the worktree is
+  clean as described below; no T3 thread bound to it has a running session; its
+  path and branch were not reused; and no check is uncertain. This rule applies
+  regardless of historical PR matches. A worktree on that first-parent history
+  to which the rule does not apply, for example one with a detached HEAD, is
+  kept and reported.
+  - **Clean.** Check for staged and unstaged edits and list ignored and other
+    untracked files, for example with
+    `git status --porcelain=v1 --untracked-files=all --ignored --ignore-submodules=none`.
+    Check for `assume-unchanged` and `skip-worktree` entries, for example with
+    `git ls-files -v`. Verify independently that those entries hide no local
+    edits. If that cannot be verified, keep and report the worktree.
+    The worktree is clean when it has no staged or unstaged edits and every
+    untracked or ignored path is output of a build in a build tree of that
+    worktree. `git worktree remove` deletes ignored files without warning, so
+    if any path fails that check or its purpose is uncertain, keep and report
+    the worktree.
+  - **Checks.** Apply every general cleanup check of this section, including
+    "When a folder goes", "Save first", "Write-protected content", "How" and
+    "What stays". If the path is missing from the folder list, verify the exact
+    worktree, task and session from the available T3 and task records, then add
+    the path and its disposition to the task's folder list. If ownership cannot
+    be verified, keep and report the worktree.
+  - **Removal.** Recheck the worktree's identity, clean state and live session
+    use immediately before the removal, and arrange that no new session uses it
+    during the cleanup. After removing the worktree, verify that the local
+    branch still points to the same first-parent commit and that no worktree,
+    session, open or parked PR or pending stage uses it. Exclude concurrent ref
+    writers from that final tip check through `git branch -d`. Use no force
+    option. If a check cannot be completed or Git refuses either command, keep
+    and report what remains and follow "Refusal" below.
+
+  For every other unregistered worktree, keep and report it if its HEAD is on
+  the first-parent history of local `main`. Otherwise, find every PR in this
+  repository whose head branch matches the checked-out branch or whose commits
+  include the detached HEAD. Remove only after exactly one same-repository PR
+  matches, its merge has been verified on GitHub, and its task issue is still
+  closed. Otherwise keep and report the worktree. Keep and report the worktree if its path or branch was
+  reused or any check is
+  uncertain. Apply the same save, use and removal checks as for a registered
+  worktree. Keep and report the worktree unless its
+  current HEAD is an ancestor of `origin/main`.
+
+  In the turn a task closes, apply the unregistered-worktree rules above and any
+  applicable merged-PR branch checks below to one more closed task from the
+  backlog, until the backlog is clear.
+- **Branches.** After reading back a merge, the coordinator deletes the pull
+  request's remote head branch and its local branch. Before each deletion it
+  fetches and checks that the branch tip is the merged head commit, that this
+  commit is in `main` on GitHub and that no worktree, session, open or parked
+  pull request or pending stage uses the branch. For the remote branch it names
+  that commit as the expected value in the delete command. Fast-forward local `main`
+  first. After verifying that the local branch still belongs to the merged PR,
+  run `git branch -d` from the primary checkout on `main`, with concurrent ref
+  writers excluded from the final tip check through deletion. Keep and report the branch if this cannot be verified or Git refuses.
+- **Local `main`.** After every merge, fetch `origin`. In the primary checkout,
+  verify that `main` is checked out, the checkout is clean and local `main` is an
+  ancestor of `origin/main`. Run `git merge --ff-only origin/main`. If a check or
+  command fails, leave it in place and report the reason.
+- **Refusal.** Every cleanup command runs through the normal permission check. A
+  refused one follows the cleanup provision in "Refused steps" in
+  [the coordination page](COORDINATION.md) and is excluded from
+  "Plain second attempt".
+- **Checked.** Every advisor turn, perform the cleanup check in step 5 of
+  "Advisor loop" in the coordination page. Every digest
+  gives free space, the count of all registered task folders still on disk and
+  each kept path with its reason.
+
+Under "Work protocol" in [AGENTS.md](../AGENTS.md) the owner asks the coordinator
+in advance for each of these steps. That request applies only to the thread listed
+as coordinator under "Current coordinator and advisor threads" in the checkpoint
+on `main`, and it grants no other deletion.
 
 ## Continuous integration
 
@@ -660,10 +686,11 @@ needs the ruleset's required checks updated in the same change.
 
 - Distinguish planned, authored, reviewed, observed red, implemented, simulated and
   live/platform-verified. Never claim an unrun check.
-- Put commands, results, proof level and open gates in the PR. Keep
-  [the evidence summary](evidence/README.md) short and add no per-task receipt files.
-- The [checkpoint](../progress/coordinator-checkpoint.md) holds the owner scope, live
-  assignments, blockers and the next action. It is not a ledger.
+- Put commands, results, proof level and open gates in the PR. Add no receipt files
+  under `docs/evidence`.
+- The [checkpoint](../progress/coordinator-checkpoint.md) holds current state: the
+  thread list, the desktop target, the cache folder and open notes. It is not a
+  ledger and holds no rules.
 - Use fake connectors, synthetic fixtures and disposable databases. Automated tests
   must not trigger real chat or payment effects; live checks are separate.
 - Keep raw evidence in ignored private storage. Inspect every outgoing commit, not

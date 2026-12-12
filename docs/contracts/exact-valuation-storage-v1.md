@@ -1,6 +1,6 @@
 # Exact retained valuation API and storage — revision 1
 
-Task: [RATECONTRACT-002](../tasks/EPIC-017/RATECONTRACT-002.md).
+Task: [RATECONTRACT-002](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-017/RATECONTRACT-002.md).
 Authority: specification v0.45 §§3.5, 9, NUM-04, FX-03/06, and the reviewed
 [logical bridge](exact-retained-valuations-v1.md). This refines that bridge; its
 19 examples and owned/opaque provenance classification remain requirements.
@@ -36,7 +36,7 @@ This is additive versioned representation, not permission to edit migration4.
 must freeze the narrow controlled parent-table rebuild mechanism, exact final DDL,
 full catalog projection/framing and version/ID allocation, writer admission,
 foreign-key checking, backup/update authority and failure/cleanup sequence.
-[STORAGETEST-021](../tasks/EPIC-009/STORAGETEST-021.md) and
+[STORAGETEST-021](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/EPIC-009/STORAGETEST-021.md) and
 [STORAGE-021](https://github.com/Kernol12/subathon-bot-ai/issues/609) must separately review, observe
 real behavioral red and implement that prerequisite before RATESTEST-009 uses it.
 STORAGE-021 owns and ships BOTH the controlled mechanism and the concrete new
@@ -217,13 +217,13 @@ producer availability or claim those references were verified.
 
 ## 4. Finite ownership and admission profile
 
-Logical B/I use the rate API metric: string bytes; signed/unsigned64=8 bytes;
-enum/variant tag=1; optional absent0/present child; Exact=canonical component
-strings; ExactDecimal=original spelling plus Exact; vector contributes child B
-and length+recursive child I. Structs sum actual fields. No C++ padding, capacity,
-shared-target deduplication or phantom framing bytes enter this metric. Actual
-encoded document bytes have an independent length bound. Repeated actual owned
-copies count each time in the value that contains them.
+Logical B/I use the rate API metric: string bytes; signed/unsigned64=8 bytes; enum/variant
+tag=1; optional absent0/present child; Exact=canonical component strings;
+ExactDecimal=original spelling plus Exact; vector contributes child B and length+recursive
+child I. Structs sum actual fields. bool = 1; uint32 = 4 (as sqlite-application-holds-api-v1
+l.230–232). No C++ padding, capacity, shared-target deduplication or phantom framing bytes
+enter this metric. Actual encoded document bytes have an independent length bound. Repeated
+actual owned copies count each time in the value that contains them.
 
 The snapshot profile is the existing `RateSnapshotLimits` with: observations16,
 quotes_per_observation4096,total_quotes16384,overrides1024,constraints4096,currencies256,
@@ -517,6 +517,8 @@ Codec priority is normative and different only in its framing front end:
    absent body bytes, bad tag/magic or trailing bytes → malformed_document.
    Thus an over-limit count followed by truncated body is resource_limit;
    truncation before the count is malformed_document. No allocation in this pass.
+   Running logical valuation B/I totals (§4) are charged when each count or length
+   completes; a total above its ceiling is resource_limit before the body is read.
 4. Complete fitting input follows the DTO semantic stages above. ASCII rational
    contents (`05`,zero,unreduced,etc.) yield invalid_rate for both factory and
    known-format decode; framing alone does not certify the numeric grammar.

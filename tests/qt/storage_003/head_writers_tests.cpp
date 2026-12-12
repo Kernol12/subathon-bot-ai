@@ -41,15 +41,166 @@
 // pre-fix behaviour of both callers is the recorded red of H1-a1/a2; H1-b pins the schema
 // mechanism the fix relies on with the writer's own unfollowed head statement, so it holds
 // before and after the fix.
+//
+// #1005 (STORAGE-032 follow-up) tests stage T1, against contract C1
+// (docs/contracts/sqlite-application-bundle-v1-corrections.md at 02bc0e1e). Examples and refusal
+// sweep: build/evidence/1005/t1/ in the primary checkout. Rows G-i..G-iv: the unadapted
+// retain_initial_state on every governing head throws SqliteWorkFailure(invalid_statement) and
+// writes no rows, read back inside the same unit (C1005C-1). G-cur: the refusal comes before
+// current() (832.40 Note A). G-val: validate_initial keeps its place first. G-int: the intake's
+// work.error is work_exception with a confirmed rollback (1005.5, 1005.6 Q1). Row (v) is in
+// tests/qt/sqlite_application_bundle_tests.cpp.
+#include "../support/reference_intake_fixture.hpp"
+#include "../support/session_installation_epoch_fixture.hpp"
 #include "head_writers_fixture.hpp"
 
 using namespace head_writers;
+
+namespace {
+namespace epoch = installation_epoch_fixture;
+namespace intake = reference_intake_fixture;
+
+// The head, state and balance tables as one unit sees them.
+struct InitialTables {
+    SqlRows head;
+    qint64 states{-1}, balances{-1};
+    bool operator==(const InitialTables &) const = default;
+};
+InitialTables initial_tables(const SqliteWorkSession &s) {
+    const auto count = [&s](const QString &table) {
+        return s.execute({"SELECT count(*) FROM main." + table, {}})[0][0].toLongLong();
+    };
+    return {s.execute({"SELECT singleton,token FROM main.subathon_app_head", {}}),
+            count("subathon_app_states"), count("subathon_app_balances")};
+}
+
+// What one retain_initial_state call did: its return or the one typed failure it threw, and the
+// tables read in the same unit before and after it.
+struct InitialCall {
+    std::optional<SqliteBundleInitialDisposition> returned;
+    std::optional<WorkError> work;
+    std::optional<SqliteBundleInputError> input;
+    std::optional<SqliteBundleStorageReason> storage;
+    QString other;
+    InitialTables before, after;
+    bool read_after{false};
+
+    QString text() const {
+        const auto opt = [](const auto &v) { return v ? QString::number(int(*v)) : QString("-"); };
+        return QString(" (returned %1, work %2, input %3, storage %4, other '%5', read_after %6)")
+            .arg(opt(returned), opt(work), opt(input), opt(storage), other)
+            .arg(int(read_after));
+    }
+};
+
+// One unit: read the tables, call the entry once and catch what it throws, read the tables
+// again inside the unit, then roll back. A readback after the unit cannot tell "wrote nothing"
+// from "wrote, then rolled back" (C1005C-1).
+InitialCall call_initial(const s3::DisposableFile &store, const ApplicationStateSnapshot &c) {
+    InitialCall out;
+    SqliteWriter writer;
+    require(writer.open(store.path(), finance::limits()) == StorageError::none,
+            "#1005: open the governing store");
+    (void)qt_test_support::run_work(
+        writer,
+        [&](SqliteWorkContext context) -> QVariant {
+            const auto s = context.begin();
+            out.before = initial_tables(s);
+            try {
+                out.returned = SqliteApplicationBundleStore(s).retain_initial_state(c);
+            } catch (const SqliteWorkFailure &e) {
+                out.work = e.error();
+            } catch (const SqliteBundleInputFailure &e) {
+                out.input = e.error();
+            } catch (const SqliteBundleStorageFailure &e) {
+                out.storage = e.reason();
+            } catch (const std::exception &e) {
+                out.other = QString::fromUtf8(e.what());
+            }
+            out.after = initial_tables(s);
+            out.read_after = true;
+            s.rollback();
+            return 1;
+        },
+        10000);
+    s3::shutdown_writer(writer);
+    return out;
+}
+
+// The store's current snapshot, read by the shipped reader in its own committed unit.
+ApplicationStateSnapshot stored_state(const s3::DisposableFile &store) {
+    std::optional<ApplicationStateSnapshot> state;
+    SqliteWriter writer;
+    require(writer.open(store.path(), finance::limits()) == StorageError::none,
+            "#1005: open the occupied store");
+    s35::in_session(writer,
+                    [&](const auto &s) { state = SqliteApplicationBundleStore(s).read_state(); });
+    s3::shutdown_writer(writer);
+    require(state.has_value(), "#1005: the occupied store has a current snapshot");
+    return *state;
+}
+
+// A blank file advanced to v22 by the shipped W1 path (as storage_033 create_v22), then one
+// unit retains configuration K, so a candidate on K fails nothing but the head check.
+Owned empty_v22() {
+    auto file = std::make_unique<s3::DisposableFile>();
+    file->create_blank();
+    const auto witness = s3::candidate(*file, {0, sd::ClockPredecessor::blank, {}, {}});
+    SqliteWriter writer;
+    require(writer.open(file->path(), s3::profile(s3::blank_advance)) == StorageError::none,
+            "#1005: open the blank store");
+    s3::expect_guarded_v22_advance(writer, s3::compiled_successor(), witness);
+    s35::in_session(writer, [](const auto &s) {
+        require(SqliteRetainedContextStore(s).retain(
+                    {{RetainedKind::configuration, "K"}, "configuration", {}}) ==
+                    RetainDisposition::inserted,
+                "#1005: configuration K is retained on the empty v22 store");
+    });
+    s3::shutdown_writer(writer);
+    return file;
+}
+
+// The candidate for an empty head: valid, on the retained configuration K.
+const ApplicationStateSnapshot fresh_candidate{
+    "N", {"E", QByteArray("new")},
+    "K", {core::TimerLifecycle::Ready, core::CountdownPhase::Main, 0, 0, false},
+    0,   {}};
+
+// Governing head states of the examples table: e = empty head, u = occupied (Family) head.
+enum GoverningStore { e22, u22, e23, u23, u24, e25, u25 };
+bool occupied(int store) { return store == u22 || store == u23 || store == u24 || store == u25; }
+
+// One call, compared as whole tokens: exactly the expected WorkError or input error, no other
+// failure and no disposition. Inside the unit the tables after the call equal those before it
+// (one head row on an occupied store, none on an empty one); the stopped store is unchanged.
+void expect_initial(const s3::DisposableFile &store, const ApplicationStateSnapshot &c, int kind,
+                    const QString &row, std::optional<WorkError> work,
+                    std::optional<SqliteBundleInputError> input) {
+    const auto old = cut(store);
+    const auto call = call_initial(store, c);
+    require(call.work == work && call.input == input && !call.storage && !call.returned &&
+                call.other.isEmpty(),
+            row + ": exactly the expected typed failure" + call.text());
+    require(call.read_after && call.after == call.before &&
+                call.before.head.size() == (occupied(kind) ? 1 : 0) &&
+                (occupied(kind) || (call.before.states == 0 && call.before.balances == 0)),
+            row + ": the head, state and balance tables are unchanged inside the unit");
+    require(cut(store) == old, row + ": the stopped store is unchanged");
+}
+} // namespace
 
 class Storage003HeadWritersTests final : public QObject {
     Q_OBJECT
 
     Family family_;
     RefundFamily refunds_;
+    Owned e22_, e23_, e25_, u24_;
+
+    Owned governing_copy(int store) const {
+        const Owned *bases[] = {&e22_, &family_.u22, &e23_,       &family_.u23,
+                                &u24_, &e25_,        &family_.u25};
+        return copy_of(**bases[store]);
+    }
 
     // H1-a and H1-d: the head move commits, the slot follows to S(2,2) and one root is
     // appended at revision 2, all read back by an independent reader on the stopped store.
@@ -514,6 +665,31 @@ class Storage003HeadWritersTests final : public QObject {
                     "The revised slot document changes only the installation field");
             family_.build();
             refunds_.build();
+            // #1005: the empty heads at v22, v23 and v25 by the shipped advances, and an
+            // occupied v24 from Family's v23 (rates_015::build_v24, as STORAGE-036's S24).
+            e22_ = empty_v22();
+            e23_ = copy_of(*e22_);
+            advance_v23(*e23_);
+            e25_ = copy_of(*e23_);
+            SqliteWriter writer;
+            require(writer.open(e25_->path(), s3::setup_profile) == StorageError::none,
+                    "#1005: open the empty v23 copy");
+            s3::expect_current(s35::advance(writer), 25, 2);
+            s3::shutdown_writer(writer);
+            u24_ = copy_of(*family_.u23);
+            advance_v24(*u24_);
+            // Each #1005 store is governing at its head (storage_035 head(): 22 and 23 by their
+            // witnesses, above 23 by the history, with DDL refused before any SQL).
+            const std::pair<int, qint32> heads[] = {{e22, 22}, {u22, 22}, {e23, 23}, {u23, 23},
+                                                    {u24, 24}, {e25, 25}, {u25, 25}};
+            for (const auto &[store, head] : heads) {
+                const auto copy = governing_copy(store);
+                SqliteWriter governed;
+                require(governed.open(copy->path(), s3::setup_profile) == StorageError::none &&
+                            s35::head(governed) == head,
+                        QString("#1005: store %1 is governing at head %2").arg(store).arg(head));
+                s3::shutdown_writer(governed);
+            }
         });
     }
 
@@ -725,6 +901,175 @@ class Storage003HeadWritersTests final : public QObject {
     }
     void rphLiveReplayAfterHeadMove() {
         s3::check([this] { refund_replays_after_head_move(true, "RP-h2"); });
+    }
+
+    // #1005 G-i..G-iv (C1 l.47, rows (i)-(iv)): on every governing head the entry throws
+    // exactly SqliteWorkFailure(invalid_statement), in place of inserted, already_present and
+    // conflict, and writes no rows. Each row's single invalid input is the governing head; the
+    // candidate passes validate_initial and its configuration is retained.
+    void r1005GoverningHeadRefusesBeforeAnyWrite_data() {
+        QTest::addColumn<int>("store");
+        QTest::addColumn<bool>("different");
+        QTest::newRow("G-i v22 empty") << int(e22) << false;
+        QTest::newRow("G-ii v22 occupied, equal") << int(u22) << false;
+        QTest::newRow("G-ii v22 occupied, different") << int(u22) << true;
+        QTest::newRow("G-iii v23 empty") << int(e23) << false;
+        QTest::newRow("G-iii v23 occupied, equal") << int(u23) << false;
+        QTest::newRow("G-iv v24 occupied, equal") << int(u24) << false;
+        QTest::newRow("G-iv v25 empty") << int(e25) << false;
+        QTest::newRow("G-iv v25 occupied, equal") << int(u25) << false;
+    }
+    void r1005GoverningHeadRefusesBeforeAnyWrite() {
+        QFETCH(int, store);
+        QFETCH(bool, different);
+        s3::check([&] {
+            const auto copy = governing_copy(store);
+            auto candidate = occupied(store) ? stored_state(*copy) : fresh_candidate;
+            if (different)
+                candidate.envelope.document.append('x');
+            expect_initial(*copy, candidate, store, QTest::currentDataTag(),
+                           WorkError::invalid_statement, std::nullopt);
+        });
+    }
+
+    // #1005 G-cur (C1 l.47 "before current()"; 832.40 Note A): the occupied v22 head's stored
+    // state declares one balance more than it has, so Access::state fails it (bundle-v1 l.451,
+    // group shape -> invalid_stored_data; the precondition shows read_state trips on it). The
+    // entry still throws invalid_statement: the head check comes before current().
+    void r1005RefusalPrecedesCurrent() {
+        s3::check([this] {
+            const auto copy = governing_copy(u22);
+            const auto candidate = stored_state(*copy);
+            alter(*copy, "UPDATE subathon_app_states SET balance_count=balance_count+1 "
+                         "WHERE token=(SELECT token FROM subathon_app_head)");
+            std::optional<SqliteBundleStorageReason> read;
+            SqliteWriter writer;
+            require(writer.open(copy->path(), finance::limits()) == StorageError::none,
+                    "G-cur: open the edited store");
+            (void)qt_test_support::run_work(
+                writer,
+                [&read](SqliteWorkContext context) -> QVariant {
+                    const auto s = context.begin();
+                    try {
+                        (void)SqliteApplicationBundleStore(s).read_state();
+                    } catch (const SqliteBundleStorageFailure &e) {
+                        read = e.reason();
+                    }
+                    return 1;
+                },
+                10000);
+            s3::shutdown_writer(writer);
+            require(read == SqliteBundleStorageReason::invalid_stored_data,
+                    "G-cur precondition: current() fails on the stored state");
+            expect_initial(*copy, candidate, u22, "G-cur", WorkError::invalid_statement,
+                           std::nullopt);
+        });
+    }
+
+    // #1005 G-val (C1 l.47, l.135-136): validate_initial keeps its place first. A candidate
+    // whose only fault is time_debt_ms -1 fails with its existing input failure, invalid_state
+    // (state scalar shape, bundle-v1 l.396-403; validate_initial, sqlite_application_bundle.cpp
+    // l.200), not invalid_statement, on every governing head state.
+    void r1005ValidateInitialPrecedesHeadCheck_data() {
+        QTest::addColumn<int>("store");
+        QTest::newRow("G-val v22 empty") << int(e22);
+        QTest::newRow("G-val v22 occupied") << int(u22);
+        QTest::newRow("G-val v23 empty") << int(e23);
+        QTest::newRow("G-val v23 occupied") << int(u23);
+        QTest::newRow("G-val v24 occupied") << int(u24);
+        QTest::newRow("G-val v25 empty") << int(e25);
+        QTest::newRow("G-val v25 occupied") << int(u25);
+    }
+    void r1005ValidateInitialPrecedesHeadCheck() {
+        QFETCH(int, store);
+        s3::check([&] {
+            const auto copy = governing_copy(store);
+            auto candidate = occupied(store) ? stored_state(*copy) : fresh_candidate;
+            candidate.time_debt_ms = -1;
+            expect_initial(*copy, candidate, store, QTest::currentDataTag(), std::nullopt,
+                           SqliteBundleInputError::invalid_state);
+        });
+    }
+
+    // #1005 G-int (C1 l.82-96; 1005.5, 1005.6 Q1): the only caller, the reference intake's
+    // initial work, on a governing head without state: the empty v22 store with the owner's
+    // identity and permission graph, seeded as session_installation_epoch_tests.cpp's
+    // startup_case seeds them. With the rollback confirmed, the completion carries work.error
+    // work_exception and outcome rolled_back, no value, anchor or refusal, and nothing stays.
+    void r1005IntakeOnGoverningEmptyHeadRollsBack() {
+        s3::check([this] {
+            const auto copy = governing_copy(e22);
+            {
+                SqliteWriter writer;
+                require(writer.open(copy->path(), account_sessions_fixture::limits()) ==
+                            StorageError::none,
+                        "G-int: open the empty v22 store");
+                QString failure;
+                const auto seeded = qt_test_support::run_work(
+                    writer,
+                    [&failure](SqliteWorkContext context) -> QVariant {
+                        const auto s = context.begin();
+                        try {
+                            epoch::seed_identity(s, "AEO");
+                            reference_authority_fixture::seed_graph(s);
+                        } catch (const std::exception &e) {
+                            failure = QString::fromUtf8(e.what());
+                            throw;
+                        }
+                        s.commit();
+                        return 1;
+                    },
+                    10000);
+                s3::shutdown_writer(writer);
+                require(seeded.transaction == TransactionOutcome::committed && failure.isEmpty(),
+                        "G-int: the owner's identity and graph commit " + failure);
+            }
+            const auto old = cut(*copy);
+            const auto configurations = [&copy] {
+                return s3::read_stopped(*copy,
+                                        "SELECT reference,document FROM "
+                                        "subathon_retained_configurations ORDER BY reference",
+                                        8);
+            };
+            const auto kept = configurations();
+            ReferenceConfigurationArchive archive{intake::versions()};
+            intake::Sampler sampler;
+            sampler.next = ReferenceClockSample{100, 3000};
+            intake::Entropy entropy;
+            epoch::Clock clock;
+            ReferenceIntake unit(archive, sampler, entropy, clock, intake::connector());
+            std::optional<ReferenceInitialCompletion> out;
+            auto work = unit.make_initial_work(
+                {epoch::lookup(epoch::record('O')),
+                 "C",
+                 "a",
+                 "L",
+                 "O",
+                 {core::TimerLifecycle::Active, core::CountdownPhase::Main, 120000, 120000, false}},
+                [&out](ReferenceInitialCompletion c) { out = std::move(c); });
+            SqliteWriter writer;
+            require(writer.open(copy->path(), account_sessions_fixture::limits()) ==
+                            StorageError::none &&
+                        writer.enqueue_work(std::move(work.body), std::move(work.completion)) ==
+                            StorageError::none,
+                    "G-int: the writer admits the intake's initial work");
+            require(QTest::qWaitFor([&out] { return out.has_value(); }, 10000),
+                    "G-int: the intake completes");
+            s3::shutdown_writer(writer);
+            require(sampler.calls == 1, "G-int precondition: the intake passed the empty head "
+                                        "and sampled the clock before the entry");
+            require(out->work.error == WorkError::work_exception &&
+                        out->work.transaction == TransactionOutcome::rolled_back &&
+                        !out->work.value && !out->anchor && !out->refusal,
+                    QString("G-int: work_exception and rolled_back, nothing else (error %1, "
+                            "transaction %2)")
+                        .arg(int(out->work.error))
+                        .arg(int(out->work.transaction)));
+            require(
+                cut(*copy) == old && configurations() == kept &&
+                    s3::read_stopped(*copy, "SELECT token FROM subathon_app_states", 2).isEmpty(),
+                "G-int: no head, state or configuration stays");
+        });
     }
 };
 

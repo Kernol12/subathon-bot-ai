@@ -2,7 +2,7 @@
 
 CONTRACT-009 first logical document stage, from main `b2b14bb` and claim `24752c0`.
 Authority: specification v0.45 §11, API-01/03, UI-01/02/03/04 and MEDIA-02;
-[task](../tasks/CONTRACT-009.md),
+[task](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/tasks/CONTRACT-009.md),
 [ADR-0005](../decisions/0005-scene-contract-prerequisites.md) and reviewed
 [common values](wire-primitives-v1.md), blob `11eeb5f4`. Proposed model identity:
 `subathon.scene-document.v1`. It is not an advertised or implemented capability.

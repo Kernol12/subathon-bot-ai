@@ -111,7 +111,9 @@ jobs:
           -DSUBATHON_BUILD_SCHEDULE_846_F3=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_001_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1=ON
+          -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1=ON
           -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
+          -DSUBATHON_BUILD_RATES_009_STAGE1=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
@@ -214,6 +216,8 @@ jobs:
               "schedule-f3": ({"acceptance", "server"}, 30),
               "schedule-command": ({"acceptance", "server"}, 30),
               "announcement-management": ({"acceptance", "server"}, 30),
+              "announcement-service": ({"acceptance", "server"}, 30),
+              "announcement-service-fix2": ({"acceptance", "server"}, 30),
               "downtime-recovery": ({"acceptance", "core"}, 30),
               "finished-timer": ({"acceptance", "core"}, 30),
               "application-plan": ({"acceptance", "core"}, None),
@@ -242,6 +246,7 @@ jobs:
               "rule-simulator": ({"acceptance", "server"}, 30),
               "chat-commands": ({"acceptance", "core"}, 30),
               "acct-012": ({"acceptance", "server"}, None),
+              "rates-009": ({"acceptance", "core"}, 60),
           }
           discovery = json.loads(subprocess.check_output(
               ["ctest", "--preset", "core-acceptance-debug", "--show-only=json-v1"], text=True))
@@ -288,6 +293,12 @@ jobs:
               raise SystemExit(f"Expected 35 schedule command cases, got {found['schedule-command']}")
           if found["announcement-management"] != 18:
               raise SystemExit(f"Expected 18 announcement management cases, got {found['announcement-management']}")
+          # #832 T1a 57 and T1b 35 durable management service cases.
+          if found["announcement-service"] != 92:
+              raise SystemExit(f"Expected 92 announcement service cases, got {found['announcement-service']}")
+          # #832 fix rounds 2–4 V832I-1..3 and V832I2-1 cases, in their own executable (advisor 832.86).
+          if found["announcement-service-fix2"] != 13:
+              raise SystemExit(f"Expected 13 announcement service fix round cases, got {found['announcement-service-fix2']}")
           if found["downtime-recovery"] != 152:
               raise SystemExit(f"Expected 152 downtime recovery cases, got {found['downtime-recovery']}")
           if found["finished-timer"] != 22:
@@ -325,6 +336,9 @@ jobs:
           # ACCT-012 (#1046) PR-I1: 20 settlement policy and 4 simulator budget cases.
           if found["acct-012"] != 24:
               raise SystemExit(f"Expected 24 ACCT-012 pure cases, got {found['acct-012']}")
+          # RATES-009 (#553) I1: 57 T1 exact valuation and 28 T1b plan bound cases.
+          if found["rates-009"] != 85:
+              raise SystemExit(f"Expected 85 RATES-009 exact valuation cases, got {found['rates-009']}")
           if found["milestone-target-edit"] != 6:
               raise SystemExit(f"Expected 6 milestone target edit cases, got {found['milestone-target-edit']}")
           print(json.dumps({"time-credit": credit, **found}, indent=2))
@@ -460,6 +474,7 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_027_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_036_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_035_STAGE1=ON
+          -DSUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
           -DSUBATHON_BUILD_RATES_016_STAGE1=ON
           -DSUBATHON_BUILD_RULES_007_STAGE1=ON
@@ -563,7 +578,7 @@ jobs:
               "storage-003-w1-admission-supplement.suite": "4",
               "storage-003-w2-w4.suite": "14",
               "storage-003-w2-w4-probes.suite": "10",
-              "storage-003-head-writers.suite": "35",
+              "storage-003-head-writers.suite": "52",
               "storage-033-stage1.suite": "53",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/storage-003-w1-results.xml").getroot()
@@ -587,6 +602,34 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+      - name: Run and verify the keyed recovery writer allowance acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^keyed-recovery-writer$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/keyed-recovery-writer-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #1252: the keyed recovery suite exactly once, with its reviewed totals (160 reviewed
+          # invocations plus both Qt hooks) and no Qt warning. Its rows A17, A23a, A24 and A26
+          # run in the storage-035 step above.
+          expected = {"keyed-recovery-writer.suite": "162"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/keyed-recovery-writer-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"Keyed recovery ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every reviewed invocation and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run STORAGE-025 guarded shared-reader acceptance
         # Every storage-025 suite is implemented since I3, so none keeps intentional-red
         # and the step no longer excludes it (advisor 750.47 Q4).
@@ -839,6 +882,12 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-client$' --no-tests=error
       - name: Run reviewed desktop timer acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-timer$' --no-tests=error
+      - name: Run reviewed desktop milestone acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-milestone$' --no-tests=error
+      - name: Run reviewed desktop contribution acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-contribution$' --no-tests=error
+      - name: Run reviewed desktop modifier acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-modifier$' --no-tests=error
       - name: Run reviewed initial-capture codec acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^reference-capture-values$' --no-tests=error
       - name: Run reviewed initial-capture SQL acceptance
@@ -1243,15 +1292,17 @@ jobs:
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    # 90: about 75 min measured on main (runs 48005978743, 47951085000), plus the four-minute
+    # DEPLOYMENT-007 test_edge_upstream module (#1206).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Prepare authenticated Ubuntu package acquisition
         run: python3 tools/prepare_ubuntu_apt.py
-      - name: Acquire the exact Ubuntu SDK inputs from the fixed snapshot
-        # One private signed apt update and one download, no retry (ci-setup-gates-v1 §7).
+      - name: Acquire the exact Ubuntu SDK inputs
+        # The fixed snapshot, else one release-mirror fallback; no retry (ci-setup-gates-v1 §§7–7.1).
         run: python3 tools/ubuntu_pins.py acquire
       - name: Verify exact Ubuntu SDK inputs before installation, then install them
         run: python3 tools/ubuntu_pins.py admit
@@ -1289,6 +1340,7 @@ jobs:
             LD_LIBRARY_PATH="$RUNNER_TEMP/native-ws-candidate4/sdk/lib" \
             "$ctest_command" --preset native-websocket-profile-debug -L '^native-websocket-cutoff$' --no-tests=error --verbose
       - name: Run existing infrastructure and tooling
+        # Once in native (#1273): the later build trees register the same four scaffold tests.
         run: ctest --preset native-websocket-profile-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Prepare and seal the bounded HTTP successor SDK
         # The artifact/recipe/gate remain part of the tier A source review packet.
@@ -1452,10 +1504,8 @@ jobs:
               "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^deployment-007$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 9 || { echo "Expected exactly 9 DEPLOYMENT-007 test modules, found $count"; exit 1; }
+          test "$count" = 10 || { echo "Expected exactly 10 DEPLOYMENT-007 test modules, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
-      - name: Run existing infrastructure and tooling
-        run: ctest --test-dir build/bounded-http-foundation-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |
           echo "QT_PREFIX=$RUNNER_TEMP/qt-6.12.0" >> "$GITHUB_ENV"
@@ -1499,6 +1549,7 @@ jobs:
             -DSUBATHON_BUILD_API_023_HOST_CONSUMER_TESTS=ON \
             -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
             -DSUBATHON_BUILD_API_040_STAGE1=ON \
+            -DSUBATHON_BUILD_API_013_STAGE1=ON \
             -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --parallel 2
       - name: Verify the shared SDK seal is unchanged after the host baseline build
@@ -1546,6 +1597,19 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 128 || { echo "Expected exactly 128 API-040 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success API-013 host auth continuation acceptance
+        # -j4: the runner's four cores (#1273); still one process per case. Cases that rest on
+        # wall-clock windows carry RUN_SERIAL in tests/qt/api_013/CMakeLists.txt.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-013$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 17825 || { echo "Expected exactly 17825 API-013 tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
           python3 - <<'PYTHON'
@@ -1627,8 +1691,6 @@ jobs:
                  for case in results):
               raise SystemExit("Startup custody requires 28 passes with zero skips")
           PYTHON
-      - name: Check existing infrastructure and tooling
-        run: ctest --preset api-host-native-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Admit the exact native Host probe
         run: >-
           python3 tools/native_websocket_ci.py gate --profile bounded-http-foundation

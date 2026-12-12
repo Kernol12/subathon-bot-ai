@@ -1399,15 +1399,16 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
     event.identity = refund->identity;
     event.facts = refund->original_facts;
     event.arrival = refund->original_arrival;
-    core::CapturedPlanRevision capture{1,
-                                       {},
-                                       {std::move(event),
-                                        contribution.state,
-                                        {core::PlanValuationState::not_applicable, {}},
-                                        std::move(requests->capture)},
-                                       original.rules,
-                                       original.modifiers,
-                                       {}};
+    core::CapturedPlanRevision capture{
+        1,
+        {},
+        {std::move(event),
+         contribution.state,
+         {core::PlanValuationState::not_applicable, {}, std::nullopt},
+         std::move(requests->capture)},
+        original.rules,
+        original.modifiers,
+        {}};
 
     const auto result_ref = generated_ref(command.operation, "financial-refund");
     PreparedApplicationBundle bundle{

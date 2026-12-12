@@ -4,7 +4,9 @@
 // Contract r11 (PR #960 §2, merged at a4a52eaa): this header, the PR body's refusals and
 // examples, docs/contracts/twitch-authorization-state-v1.md (behaviour) and
 // docs/contracts/twitch-authorization-records-v1.md (persisted bytes, see
-// twitch_authorization_records.hpp). The app-token lifecycle and sign-in are #965.
+// twitch_authorization_records.hpp). The app-token lifecycle and sign-in are #965 (TWITCH-001b):
+// docs/contracts/twitch-authorization-app-token-sign-in-v1.md. Its members below are additive
+// declarations (965.2 C6); no slice-1 signature changes.
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -155,9 +157,27 @@ enum class Refusal : std::uint8_t {
     scope_mismatch,
     grant_unavailable,
     credential_unreadable,
-    store_failed
+    store_failed,
+    // #965 (appended so earlier values keep their numbers; precedence: app-token contract §4).
+    sign_in_unavailable,
+    binding_mismatch
 };
 template <class T> using Outcome = std::variant<T, Refusal>;
+
+// #965 app token (app-token contract §2). An app token has no role and no scopes.
+enum class AppTokenState : std::uint8_t { absent, healthy, unverified, uncertain };
+struct AppTokenLease {
+    SecretBytes access_token;
+    std::uint64_t generation{0};
+};
+// #965 sign-in (333.16): production always passes unavailable_until_live_check.
+enum class SignInAvailability : std::uint8_t { unavailable_until_live_check, available };
+// A Twitch identity verified through validate `user_id` (333.14); no grant is installed.
+struct VerifiedTwitchIdentity {
+    std::string user_id;
+    std::string login;
+};
+using CallbackResult = std::variant<GrantHealth, VerifiedTwitchIdentity>;
 
 // not_sent only when the port proves no request byte reached the transport: name
 // resolution failed, connection refused or unreachable, TLS handshake failed before the
@@ -205,8 +225,8 @@ class StateSource {
     virtual std::array<unsigned char, 32> next() = 0;
 };
 
-// The three #270 records (records contract "Scope and slots").
-enum class Slot : std::uint8_t { application, broadcaster, bot };
+// The #270 records (records contract "Scope and slots"); app_token is #965, appended.
+enum class Slot : std::uint8_t { application, broadcaster, bot, app_token };
 
 // A guard compares the slot's exact stored plaintext; nullopt means "missing".
 struct SlotGuard {
@@ -291,6 +311,14 @@ class GrantObserver {
     virtual void ended(GrantRole, std::uint64_t generation) = 0;
 };
 
+// #965: app-token consumers end every session that uses this generation; same threading rule
+// as GrantObserver.
+class AppTokenObserver {
+  public:
+    virtual ~AppTokenObserver() = default;
+    virtual void ended(std::uint64_t generation) = 0;
+};
+
 enum class AuditOutcome : std::uint8_t {
     application_configured,
     grant_linked,
@@ -317,6 +345,10 @@ class Authorization final {
   public:
     Authorization(HttpPort &, Clock &, StateSource &, GrantStore &, AuthorityPort &,
                   GrantObserver &, AuditPort &);
+    // #965: adds the app-token observer and sign-in availability. The constructor above stays
+    // and behaves as this one with no app-token consumer and unavailable_until_live_check.
+    Authorization(HttpPort &, Clock &, StateSource &, GrantStore &, AuthorityPort &,
+                  GrantObserver &, AuditPort &, AppTokenObserver &, SignInAvailability);
     ~Authorization();
     Authorization(const Authorization &) = delete;
     Authorization &operator=(const Authorization &) = delete;
@@ -348,6 +380,26 @@ class Authorization final {
     [[nodiscard]] GrantHealth health(GrantRole) const;
     // The API-005 projection (PR #960 §3).
     [[nodiscard]] ConnectorReport report(GrantRole) const;
+
+    // --- #965 app token (app-token contract §§2-3) ---
+    // Declares a need (as C333-REG); no I/O. Without a consumer the slot is only loaded (N1).
+    void register_app_token_consumer(std::string_view consumer);
+    Outcome<AppTokenLease> acquire_app_token();
+    [[nodiscard]] bool app_token_current(std::uint64_t generation) const;
+    // A consumer got HTTP 401 for this app-token generation.
+    void report_app_token_rejected(std::uint64_t generation);
+    [[nodiscard]] AppTokenState app_token_state() const;
+
+    // --- #965 optional sign-in (app-token contract §4) ---
+    [[nodiscard]] SignInAvailability sign_in_availability() const;
+    // Returns the authorize URL; the binding is the browser binding (G-2 cookie), 1-64 bytes.
+    Outcome<std::string> begin_sign_in(std::span<const unsigned char> browser_binding,
+                                       const ConnectorSetupContext &);
+    // Completes a grant or a sign-in attempt, chosen by the `state` parameter. The one-argument
+    // complete_callback above sees grant attempts only: a sign-in state there is unknown_state.
+    Outcome<CallbackResult>
+    complete_callback(const CallbackQuery &,
+                      std::optional<std::span<const unsigned char>> browser_binding);
 
   private:
     struct State;

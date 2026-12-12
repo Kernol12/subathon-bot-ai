@@ -1,0 +1,71 @@
+{
+  "target-edit": {
+    "edit-preview": {"target": ["b", "2000.25", "1450.125"], "progress": ["before-edit", "edit-crossing"], "release": ["edit-choice"]},
+    "edit-run": {"target": ["b", "2000.25", "1450.125"], "progress": ["before-edit", "edit-crossing"], "release": ["edit-run"]},
+    "edit-defer": {"target": ["b", "2000.25", "1450.125"], "progress": ["before-edit", "edit-crossing"], "release": ["edit-defer"]},
+    "edit-skip": {"target": ["b", "2000.25", "1450.125"], "progress": ["before-edit", "edit-crossing"], "release": ["edit-skip"]},
+    "edit-no-crossing": {"target": ["b", "2000.25", "2250.25"], "progress": ["before-edit", "edit-no-crossing"], "release": []},
+    "edit-completed": {"target": ["a", "1000", "900"], "progress": ["before-refund-a", "corrected-a"], "release": []},
+    "edit-order-rejected": {"target": ["b", "2000.25", "3100"], "progress": ["before-edit", "before-edit"], "release": []}
+  },
+  "manual": {
+    "manual-preview": ["before-edit", "manual-sequence", "manual-choice"],
+    "manual-next-run": ["before-edit", "manual-next", "edit-run"],
+    "manual-next-defer": ["before-edit", "manual-next", "edit-defer"],
+    "manual-next-skip": ["before-edit", "manual-next", "edit-skip"],
+    "manual-sequence-run": ["before-edit", "manual-sequence", "sequence-run"],
+    "manual-sequence-defer": ["before-edit", "manual-sequence", "sequence-defer"],
+    "manual-sequence-skip": ["before-edit", "manual-sequence", "sequence-skip"],
+    "scripted-403": ["before-edit", "manual-next", "edit-run"]
+  },
+  "manualActor": "Example operator",
+  "manualReason": "Résumé after the showcase.",
+  "release": {
+    "edit-choice": [["b"], ["Run", "Defer", "Skip"], null, []],
+    "edit-run": [["b"], ["Run", "Defer", "Skip"], "Run", [["b", "Queued"]]],
+    "edit-defer": [["b"], ["Run", "Defer", "Skip"], "Defer", [["b", "Deferred"]]],
+    "edit-skip": [["b"], ["Run", "Defer", "Skip"], "Skip", [["b", "Skipped"]]],
+    "manual-choice": [["b", "c"], ["Run", "Defer", "Skip"], null, []],
+    "sequence-run": [["b", "c"], ["Run", "Defer", "Skip"], "Run", [["b", "Queued"], ["c", "Queued"]]],
+    "sequence-defer": [["b", "c"], ["Run", "Defer", "Skip"], "Defer", [["b", "Deferred"], ["c", "Deferred"]]],
+    "sequence-skip": [["b", "c"], ["Run", "Defer", "Skip"], "Skip", [["b", "Skipped"], ["c", "Skipped"]]]
+  },
+  "reset": {
+    "reset-score-blocked": {"progress": ["reset-equal", "reset-equal"], "below": false, "correction": "1990.25", "replay": null},
+    "reset-keep": {"progress": ["reset-corrected", "reset-proposed"], "below": true, "correction": null, "replay": "KeepPerformed"},
+    "reset-replay": {"progress": ["reset-corrected", "reset-proposed"], "below": true, "correction": null, "replay": "ReplayWhenEarned"}
+  },
+  "resetDetails": {"first": "b", "threshold": "2000.25", "affected": ["b", "c"], "cancel": ["gc"], "retain": ["b-performed"], "choices": ["KeepPerformed", "ReplayWhenEarned"]},
+  "timing": {
+    "global-timing": ["regular", "new-global"],
+    "milestone-timing": ["regular", "new-override"]
+  },
+  "controls": {
+    "pause": ["review-held", "review-held-paused"],
+    "resume": ["review-held-paused", "review-held"],
+    "follow": ["countdown-paused", "countdown-followed"],
+    "unfollow": ["countdown-followed", "countdown-paused"]
+  },
+  "replace": {
+    "replace-default": ["a-playing", "a-revised-default"],
+    "replace-bot": ["a-playing", "a-revised-bot"],
+    "replace-broadcaster": ["a-playing", "a-revised-broadcaster"]
+  },
+  "stop": {
+    "stop-preview": ["both-held", null],
+    "stop-continue": ["review-b-only", "Continue"],
+    "stop-hold": ["both-held", "Hold"]
+  },
+  "stopDetails": {"current": "a-playing", "proposed": "a-stop-projected", "playback": [["animation-a", "Requested"], ["audio-a", "Unsupported"]], "choices": ["Continue", "Hold"], "default": "Hold"},
+  "refund": {
+    "refund-continue": ["Continue", "running", ["a-performed", "b-queued", "c-queued"]],
+    "refund-review": ["Review", "review-held", ["a-performed", "b-held", "c-held"]],
+    "refund-skip": ["Skip", "running", ["a-performed", "b-skipped", "c-skipped"]]
+  },
+  "refundDetails": {"progress": "refund-shortfall", "current": ["a-performed", "b-queued", "c-queued"], "choices": ["Continue", "Review", "Skip"], "default": "Review"},
+  "feedback": {
+    "accepted": ["Accepted", null, "Example accepted"],
+    "edit-order-rejected": ["Rejected", null, "Targets must remain in ascending order"],
+    "scripted-403": ["Rejected", 403, "Example command rejected"]
+  }
+}

@@ -478,6 +478,7 @@ class Api040Tests final : public QObject {
                     o.limits.response_bytes = o.limits.response_capacity = 4;
                 else
                     o.limits.associations = o.limits.per_peer = 2;
+                o.auth.requests = std::min(o.auth.requests, o.limits.associations); // R6, 600.18
             });
             r.start();
             auto u = r.peer();

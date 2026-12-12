@@ -38,6 +38,31 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LABELS "desktop-timer;acceptance;qt;desktop")
     target_compile_definitions(desktop_timer_tests PRIVATE
         SUBATHON_DESKTOP_TIMER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/timer")
+
+    subathon_add_qt_suite(desktop_milestone_tests
+        NAME desktop-milestone.models SOURCES desktop_milestone_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-milestone;acceptance;qt;desktop")
+    target_compile_definitions(desktop_milestone_tests PRIVATE
+        SUBATHON_DESKTOP_MILESTONE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/milestone")
+    subathon_add_qt_suite(desktop_milestone_r1179_3_tests
+        NAME desktop-milestone.r1179-3 SOURCES desktop_milestone_r1179_3_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-milestone;acceptance;qt;desktop")
+
+    subathon_add_qt_suite(desktop_contribution_tests
+        NAME desktop-contribution.models SOURCES desktop_contribution_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-contribution;acceptance;qt;desktop")
+    target_compile_definitions(desktop_contribution_tests PRIVATE
+        SUBATHON_DESKTOP_CONTRIBUTION_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/contribution")
+
+    subathon_add_qt_suite(desktop_modifier_tests
+        NAME desktop-modifier.models SOURCES desktop_modifier_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-modifier;acceptance;qt;desktop")
+    target_compile_definitions(desktop_modifier_tests PRIVATE
+        SUBATHON_DESKTOP_MODIFIER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/modifier")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
@@ -625,6 +650,27 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
 endif()
 
+# #1252 (default OFF; the CI reviewed SQL suites job turns it on): the keyed recovery writer
+# allowance suite. Rows A17/A23a and A24/A26 compile into the two storage_035 executables
+# (1252.14), so they need SUBATHON_BUILD_STORAGE_035_STAGE1 too.
+if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
+    if(NOT TARGET subathon_sqlite_writer)
+        message(FATAL_ERROR "The #1252 tests need the Qt SQL writer (for example sqlite-writer-debug)")
+    endif()
+    subathon_add_qt_suite(server_keyed_recovery_writer
+        NAME keyed-recovery-writer SOURCES keyed_recovery_writer_tests.cpp
+        LIBRARIES subathon_sqlite_writer
+        LABELS "keyed-recovery-writer" TIMEOUT 500)
+    target_include_directories(server_keyed_recovery_writer PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src")
+    if(SUBATHON_BUILD_STORAGE_035_STAGE1)
+        target_compile_definitions(server_storage_035_suite PRIVATE
+            SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)
+        target_compile_definitions(server_storage_035_fixture PRIVATE
+            SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)
+    endif()
+endif()
+
 # STORAGE-047 (#1170) tests stage: the path-lease latch rows of case table v6 (default OFF;
 # CI enables none of them in this stage). Every test carries intentional-red until the
 # implementation PR. Rows 10, 11, 27 (storage-035-fixture) and 30, 38 (storage-021.negative)
@@ -775,4 +821,13 @@ if(SUBATHON_BUILD_TWITCH_001_STAGE1)
         message(FATAL_ERROR "TWITCH-001 tests require Qt Sql and Test (for example sqlite-writer-debug)")
     endif()
     add_subdirectory(twitch_001)
+endif()
+# TWITCH-001b (#965) tests stage T1 (default OFF): app-token suites, intentional red against a
+# test-only stub, kept out of the qt CI job until the implementation stage enrols them.
+option(SUBATHON_BUILD_TWITCH_001B_T1 "Build the TWITCH-001b T1 suites (intentional red)" OFF)
+if(SUBATHON_BUILD_TWITCH_001B_T1)
+    if(NOT SUBATHON_BUILD_TWITCH_001_STAGE1)
+        message(FATAL_ERROR "TWITCH-001b T1 requires SUBATHON_BUILD_TWITCH_001_STAGE1")
+    endif()
+    add_subdirectory(twitch_001b)
 endif()

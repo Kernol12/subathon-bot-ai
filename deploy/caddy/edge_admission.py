@@ -32,7 +32,7 @@ import sys
 # The admitted artifact and configuration (593.2 Q6; THIRD_PARTY_NOTICES.md). A change to
 # either is a new admission (ST l.157-162): the template pin moves with its review.
 CADDY_SHA256 = '4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6'  # 2.10.2
-TEMPLATE_SHA256 = 'fe400a33d0d777791c8e6136ecba873806bcd56e124d0eb446f87a47dc086590'
+TEMPLATE_SHA256 = 'e0f06e6e1d0a49bb9bc1564d576063ebf91a7f91c7a1a5f0c82ac19a3188fcad'
 TEMPLATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'caddy.json')
 COPY, RECORD = 'edge.json', 'record.json'  # inside SUBATHON_EDGE_PRIVATE; `.json` forces no adapter
 
@@ -95,6 +95,11 @@ ALLOWED = ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'HOME', 'XDG_DATA_HOM
 
 CLOSED_ADMIN = {'disabled': True, 'config': {'persist': False}}  # SC "Verdict"
 DISCARD = {'writer': {'output': 'discard'}}  # ST l.285-287
+# The admitted upstream transport members (bundled-edge-upstream-v1 §5, C12): exactly these
+# ten JSON keys. No `read_timeout` (D1) and no `keep_alive` (Caddy's default keep-alive).
+UPSTREAM_KEYS = frozenset({'protocol', 'versions', 'compression', 'dial_timeout',
+                           'response_header_timeout', 'read_buffer_size', 'write_buffer_size',
+                           'max_conns_per_host', 'write_timeout', 'max_response_header_size'})
 
 
 class Refused(Exception):
@@ -424,8 +429,10 @@ def _walk(node):
 
 def _facts(config, private):
     """Q5 config facts and the closed admin/logging profile, read from the loaded copy
-    (SC Q5 table; ST l.251-255, l.285-290). The admitted template carries each; a missing
-    one keeps readiness closed even if the template itself changed."""
+    (SC Q5 table; ST l.251-255, l.285-290), and the upstream transport allowlist (C12,
+    bundled-edge-upstream-v1 §5). The admitted template carries each; a missing fact, or an
+    unadmitted transport member, keeps readiness closed even if the template itself changed.
+    Failed names keep the dict order (the fixed line order in the README)."""
     failed = []
     servers = list(config.get('apps', {}).get('http', {}).get('servers', {}).values())
     nodes = list(_walk(config))
@@ -438,6 +445,9 @@ def _facts(config, private):
         'C8': config.get('apps', {}).get('tls', {}).get('session_tickets') == {'disabled': True},
         'C6': bool(proxies) and all(p.get('transport', {}).get('max_conns_per_host') for p in proxies),
         'C7': bool(bodies) and all(b.get('max_size') for b in bodies),
+        # C12: every key of every proxy's transport is admitted, as whole strings; a missing
+        # transport has no keys. `protocol` is a key like any other: its value is not read.
+        'C12': all(set(p.get('transport', {})) <= UPSTREAM_KEYS for p in proxies),
         'servers': bool(servers),
     }
     for s in servers:

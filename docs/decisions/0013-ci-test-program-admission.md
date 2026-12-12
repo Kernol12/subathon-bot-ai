@@ -4,7 +4,7 @@ Date: 24 November 2026. Status: approved by the owner and merged in #844 on
 24 November 2026. Point 4 was clarified in #859 and replaced on 25 November 2026 by
 [ADR-0014](0014-plain-test-runs-and-leaner-tasks.md); it remains below as history.
 Authority: owner-chosen direction (options 2 and 3) relayed by the advisor; rule 4(e)
-and the CI/tools rule in [ADVISOR.md](../ADVISOR.md) item 3.
+and the CI/tools rule in [the coordination page](../COORDINATION.md), item 3 of "Escalated to the owner".
 
 ## Context
 
@@ -20,7 +20,7 @@ and Trantor SDK of API-012/API-016, which sits beside the stock SDK
 ([native WebSocket profile §1](../contracts/native-websocket-profile-v1.md) requires a
 distinct, admitted prefix). The hazard is real: stock Drogon behaves differently,
 for example the contaminated Pong during fragmented text recorded for PR108 in the
-[evidence summary](../evidence/README.md). Loading the stock SDK by mistake would
+[evidence summary](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/evidence/README.md). Loading the stock SDK by mistake would
 change results. The owner then widened the procedure step by step:
 
 | Date | Step | Source |
@@ -30,7 +30,7 @@ change results. The owner then widened the procedure step by step:
 | 2026-11-18 | Every Qt or GoogleTest binary; `.dynsym`/`.symtab` Session ruling | `292c55f2`, [#703 ruling](https://github.com/Kernol12/subathon-bot-ai/pull/703#issuecomment-6971865504) |
 
 None of these decisions cites a failure. Issues, PRs, `git log` on `main`, the
-[evidence summary](../evidence/README.md) and tag `evidence-archive-2026-11` record
+[evidence summary](https://github.com/Kernol12/subathon-bot-ai/blob/312d48705cc07b8455e72f680d977bc9b8c5bc57/docs/evidence/README.md) and tag `evidence-archive-2026-11` record
 no run in which a wrong SDK or library was loaded or a symbol mismatch changed
 behaviour. The incidents recorded around 2026-11-18 were caused by the procedure:
 
