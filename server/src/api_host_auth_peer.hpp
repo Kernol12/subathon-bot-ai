@@ -8,5 +8,7 @@ namespace subathon::server::api_host {
 struct AuthPeer::Impl {
     PeerLease lease;
     std::shared_ptr<void> peer; // detail::PeerRef: the same peer, type-erased
+    // SESSION-012 (#606): Q's first-read observation, consumed once by try_begin_auth.
+    std::optional<auth::FirstRead> first_read = std::nullopt;
 };
 } // namespace subathon::server::api_host
