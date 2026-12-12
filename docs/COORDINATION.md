@@ -1009,10 +1009,9 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       stages qualify" and was started with a Codex author under this item, with
       the assignment recorded on the issue before the start; "Record" below
       says what is recorded for the slot. A stage with a Claude
-      author never uses the fourth slot. The coordinator's suite enrolment
-      under "When the slot is released" below is the one exception: when it
-      is the coordinator's only contribution to the stage, the stage still
-      counts as started with a Codex author for this slot.
+      author may use the fourth slot only if the coordinator's suite
+      enrolment allowed under "When the slot is released" below is the only
+      part of the stage written by any Claude session.
     - **Counting.** Each In progress task counts in exactly one slot. At most
       three tasks hold ordinary slots and at most one holds the fourth slot.
       The different-module limit and the limit of one migration apply across
