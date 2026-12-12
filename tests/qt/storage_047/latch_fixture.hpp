@@ -3,15 +3,15 @@
 // STORAGE-047 (#1170) tests stage: a small plain store and the three ways a plain writer
 // latches its path in case table v6: L1 a lost work COMMIT acknowledgement, L2 a lost work
 // ROLLBACK acknowledgement (S4), and an old batch whose ROLLBACK is not established (S6).
-// S4 runs on each work caller (Route): ordinary, keyed recovery (#1252) and idle-owner.
+// S4 runs on three work routes (Route): ordinary, keyed recovery (#1252) and idle-owner.
 #include "../support/keyed_recovery_writer_fixture.hpp"
+#include "../support/writer_connections.hpp"
 #include "path_forms.hpp"
 
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QUuid>
-#include <algorithm>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 namespace storage_047 {
@@ -65,17 +65,12 @@ inline SqlStatement put(qint64 id, qint64 amount) {
     return {"INSERT INTO counters(id, amount) VALUES (?, ?)", {id, amount}};
 }
 
-// The writer's own connections open in this process. Connection names each one
-// "subathon-<uuid>" (server/src/sqlite_connection.hpp), and an uncertain outcome closes the
-// connection on its owner (writer-transactions-v1 l.186, correction 6).
-inline qsizetype writer_connections() {
-    return std::ranges::count_if(QSqlDatabase::connectionNames(), [](const QString &name) {
-        return name.startsWith(QLatin1StringView("subathon-"));
-    });
-}
+using qt_test_support::writer_connections;
 
-// The three callers of work: SqliteWriter::enqueue_work, the keyed recovery admission (#1252,
-// at its caps) and SqliteWriter::run_idle_owner_work. Each returns the work's result.
+// The three work routes Route covers: SqliteWriter::enqueue_work, the keyed recovery admission
+// (#1252, at its caps) and SqliteWriter::run_idle_owner_work. Each returns the work's result.
+// Work has two more routes: the successor advance (covered by storage_035 e19) and the
+// migration runner's admission, CatalogWriterAccess::enqueue (covered by sqlite-migrations).
 enum class Route { ordinary, keyed, idle_owner };
 
 inline SqliteWorkResult run_route(SqliteWriter &writer, Route route, SqliteWriter::Work work) {
@@ -122,6 +117,7 @@ inline void latch_batch(SqliteWriter &writer) {
     require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
                 writer, WorkControlFault::lose_next_batch_rollback_ack) == StorageError::none,
             "Arm the batch ROLLBACK fault on the idle writer");
+    const auto open = writer_connections();
     const auto done = std::make_shared<std::optional<WriteResult>>();
     require(writer.enqueue({put(1, 10), put(1, 20)}, [done](WriteResult r) { *done = r; }) ==
                     StorageError::none &&
@@ -131,6 +127,9 @@ inline void latch_batch(SqliteWriter &writer) {
             "The duplicate key fails the batch with sql_failure");
     require(writer.enqueue({put(2, 20)}, [](WriteResult) {}) == StorageError::shutting_down,
             "Admission is closed after the failed rollback");
+    // R1170TF-2: the failed rollback also closes the connection (C3 l.100-102,
+    // writer-transactions-v1 l.186); the latched lease no longer shows it.
+    require(writer_connections() == open - 1, "The failed rollback closed the owner's connection");
 }
 
 enum class Latch { commit_ack, rollback_ack, batch_rollback };

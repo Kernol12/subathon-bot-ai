@@ -12,6 +12,7 @@
 #include "../storage_021/fake_ops02_update_hold.hpp"
 #include "../storage_021/owner_checks.hpp"
 #include "../storage_021/v23_negative_fixture.hpp"
+#include "../support/writer_connections.hpp"
 #include "path_forms.hpp"
 
 #include <QCoreApplication>
@@ -73,6 +74,7 @@ void rebuild_exception_unproved_rollback_latches(const QString &donor) {
     V23NegativeSpecimen specimen(file.path(), V23NegativeSpecimen::Phase::throw_rebuild);
     SqliteWriter owner;
     require(owner.open(file.path(), setup_profile) == StorageError::none, "Open the owner");
+    const auto open = qt_test_support::writer_connections();
     require(subathon::server::testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(
                 owner, subathon::server::testing::WorkControlFault::lose_next_rollback_ack) ==
                 StorageError::none,
@@ -89,6 +91,8 @@ void rebuild_exception_unproved_rollback_latches(const QString &donor) {
     require(result.work.transaction == TransactionOutcome::outcome_unknown &&
                 result.reason == MigrationReason::uncertain_outcome,
             "The rebuild reports (u) outcome_unknown / uncertain_outcome");
+    require(qt_test_support::writer_connections() == open - 1,
+            "The latched retire closed the owner's connection (R1170TF-2)");
     require_retired(owner);
     storage_047_forms::expect_each(storage_047_forms::same_file(file.path()),
                                    StorageError::restart_required, setup_profile);

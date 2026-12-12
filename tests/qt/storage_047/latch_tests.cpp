@@ -451,16 +451,19 @@ class Storage047LatchTests final : public QObject {
     }
 
     // V1170I-4 route rows (advisor 1170.21): S4 through the keyed recovery admission and
-    // run_idle_owner_work, as row 14 does for ordinary work. The uncertain outcome closes the
-    // owner's connection (writer-transactions-v1 l.186, correction 6) and latches the path
-    // (C2 (a)): the object keeps shutting_down (C2) and a new writer gets restart_required with
-    // the fail-closed object (x) alive, (y) shut down (C4) or (z) destroyed.
+    // run_idle_owner_work, as row 14 does for ordinary work; ordinary work too for the
+    // connection check (R1170TF-2). The uncertain outcome closes admission (enqueue gets
+    // shutting_down) and the owner's connection (writer-transactions-v1 l.186, correction 6)
+    // and latches the path (C2 (a)): the object keeps shutting_down (C2) and a new writer gets
+    // restart_required with the fail-closed object (x) alive, (y) shut down (C4) or (z)
+    // destroyed.
     void route_latch_restart_required_data() {
         QTest::addColumn<int>("route");
         QTest::addColumn<int>("how");
         QTest::addColumn<char>("owner");
         for (const auto &[route_name, route] :
-             {std::pair{"keyed", Route::keyed}, std::pair{"idle-owner", Route::idle_owner}})
+             {std::pair{"ordinary", Route::ordinary}, std::pair{"keyed", Route::keyed},
+              std::pair{"idle-owner", Route::idle_owner}})
             for (const auto &[name, how] :
                  {std::pair{"L1", Latch::commit_ack}, std::pair{"L2", Latch::rollback_ack}})
                 for (const char owner : {'x', 'y', 'z'})
@@ -481,6 +484,8 @@ class Storage047LatchTests final : public QObject {
                                                        : WorkControlFault::lose_next_rollback_ack,
                        Route(route));
             QCOMPARE(writer->open(store.path), StorageError::shutting_down);
+            QCOMPARE(writer->enqueue({put(2, 20)}, [](WriteResult) {}),
+                     StorageError::shutting_down);
             QCOMPARE(writer_connections(), open - 1);
             if (owner == 'y')
                 stop(*writer);
@@ -518,14 +523,15 @@ class Storage047LatchTests final : public QObject {
 
     // Control: run_idle_owner_work refusals run no work and close nothing, so they do not
     // latch (C2: only the latching outcomes latch). After the shutdown completes, A2 gets
-    // `none` (C4, C5). "stopping": shutdown() has started; "busy": ordinary work is queued;
-    // "no work": an empty Work.
+    // `none` (C4, C5). "stopping": shutdown() has started, writer_unavailable as the reviewed
+    // milestone_006_slice2/owner_tests.cpp:361 pins it; "busy": ordinary work is queued, busy
+    // as owner_tests.cpp:335 pins it. R1170TF-1: no contract or reviewed test names the
+    // refusal of an empty Work here, so that case has no row.
     void idle_owner_refusal_does_not_latch_data() {
         QTest::addColumn<int>("gate");
         QTest::addColumn<int>("expected");
         QTest::newRow("stopping") << 0 << int(WorkError::writer_unavailable);
         QTest::newRow("busy") << 1 << int(WorkError::busy);
-        QTest::newRow("no work") << 2 << int(WorkError::protocol_error);
     }
     void idle_owner_refusal_does_not_latch() {
         QFETCH(int, gate);
@@ -541,8 +547,8 @@ class Storage047LatchTests final : public QObject {
             QCOMPARE(owner.enqueue_work([](SqliteWorkContext) { return QVariant(); },
                                         [queued](SqliteWorkResult) { *queued = true; }),
                      StorageError::none);
-        const auto refused = owner.run_idle_owner_work(
-            gate == 2 ? SqliteWriter::Work{} : [](SqliteWorkContext) { return QVariant(); });
+        const auto refused =
+            owner.run_idle_owner_work([](SqliteWorkContext) { return QVariant(); });
         QCOMPARE(refused.transaction, TransactionOutcome::not_started);
         QCOMPARE(refused.error, WorkError(expected));
         if (gate == 0)
