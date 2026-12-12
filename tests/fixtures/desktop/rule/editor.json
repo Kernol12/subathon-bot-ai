@@ -79,7 +79,7 @@
     },
     "bonus-changed": {
       "base": "bonus",
-      "identity": ["rule-0001", "rev-08", " Étoiles du soir ", " Réglage distant. "], "actions": "none"
+      "identity": ["rule-0001", "rev-08", " Étoiles du soir ", " Réglage distant. "]
     }
   },
   "triggers": {

@@ -10,7 +10,7 @@
       ["rule-0003", "Group", " Higher priority in gift-group. "],
       ["rule-0013", "Tie", " Later tie position than rule-0002. "]
     ],
-    "warnings": ["tie"],
+    "warnings": ["capability", "tie", "unsupported"],
     "modifiers": [["mod-ribbon", "instance-rev-01"], ["mod-amber", "instance-rev-03"], ["mod-paper", "instance-rev-02"]],
     "requested": [
       ["effect-time", "main timer", "rule-0002", "action-time", "rev-02", "+00120.000"],
@@ -46,7 +46,7 @@
     "request": ["event-show", ["gift.bundle", "schema-05"], ["context-show"], " Example host "],
     "input": ["event-show", ["gift.bundle", "schema-05"], ["context-show", " context-fixture ", "context-stage"], " Example host "],
     "matches": ["rule-0001"], "winners": ["rule-0001"], "skipped": [],
-    "warnings": ["unsupported", "capability", "tie"],
+    "warnings": ["tie", "unsupported", "capability"],
     "modifiers": [], "requested": [], "applied": [], "milestones": [], "messages": [],
     "generated": [["event-encore", "  Après la fête  ", ["custom.encore", "schema-06"], "event-show", "event-show"]],
     "limits": [["Count", "+00001", "00001", " Generated-event count limit reached. "]]

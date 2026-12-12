@@ -5,10 +5,10 @@
     "preview": ["bonus-edit",
       [["gift-group", "rule-0002"], ["accent-group", "rule-0008"], ["show-group", "rule-0007"]],
       [["rule-0007", ["rule-0012"]], ["rule-0008", ["rule-0011", "rule-0009", "rule-0010"]], ["rule-0002", ["rule-0004"]]],
-      ["tie", "capability", "unsupported"]],
+      ["unsupported", "capability", "tie"]],
     "invalidPreview": ["enable-invalid", [], [], ["backward"]],
     "current": ["bonus-changed",
-      [["gift-group", "rule-0002"], ["accent-group", "rule-0008"], ["show-group", "rule-0007"]],
+      [["show-group", "rule-0007"], ["accent-group", "rule-0008"], ["gift-group", "rule-0002"]],
       [["rule-0008", ["rule-0011", "rule-0009", "rule-0010"]], ["rule-0002", ["rule-0004"]], ["rule-0007", ["rule-0012"]]],
       ["capability", "tie", "unsupported"]],
     "results": {
