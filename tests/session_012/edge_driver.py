@@ -6,10 +6,10 @@ started through tests/deployment_007/edge_harness.py unchanged.
 
 The driver starts the producer, reads its READY line, starts the edge in front of the
 producer's HTTP listener, sends the row's one request over verified TLS 1.3 / HTTP/1.1,
-checks the status the client receives, writes 'S' and requires the producer's own exit
-status. RE09 also scans the producer's output and Caddy's work tree for the synthetic
-password and RE05's time values. All data is synthetic; nothing here prints request bytes
-or child output.
+checks the client's reply (606.15: a refusal's status is unspecified, #1290), writes 'S'
+and requires the producer's own exit status. RE09 also scans the producer's output and
+Caddy's work tree for the synthetic password and RE05's time values. All data is
+synthetic; nothing here prints request bytes or child output.
 """
 import argparse
 import importlib.util
@@ -80,8 +80,9 @@ def main():
         edge = harness.Edge(upstream=f'{harness.ADDRESS}:{port}')
         require(edge.gate() is True, 'edge readiness')
         response = edge.send(request(args.row))
-        require(response.status == (200 if args.row in ADMITTED else 503),
-                f'{args.row}: client status')
+        scripted = (response.status, response.body) == (200, b'env')  # the admission's reply
+        require(response.status == 200 if args.row in ADMITTED else not scripted,
+                f'{args.row}: client reply')
         if args.row == 'RE09_no_copy_in_output':
             files = [p.read_bytes() for p in edge.work.rglob('*') if p.is_file()]
             child.stdin.write(b'S')

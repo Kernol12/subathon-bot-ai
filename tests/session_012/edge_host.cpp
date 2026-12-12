@@ -5,8 +5,8 @@
 // the synthetic D1 pair. edge_driver.py runs one row per process behind the pinned Caddy with
 // deploy/caddy/caddy.json. Test-only: the route entry (the binding's bodyless GET mapped to
 // sign_in, Q1) and the transport callback that calls release, auth_peer and #606's product
-// producer step. Consumer and password producer are T1's simulated ones. Defaults (TB §8):
-// read 1000, callback 1300, admission 1500, request_ms 20000: D 16000, T 16000.
+// producer step. T1's simulated consumer (one stage, then 200 "env") and password producer.
+// Defaults (TB §8): read 1000, callback 1300, admission 1500, request_ms 20000: D 16000, T 16000.
 // Protocol: the producer prints "SESSION012_READY <row> http=<port>"; the driver sends one
 // request through the edge, then writes 'S'; the producer prints "SESSION012_RESULT <row>
 // <token>" and its own assertion decides the exit status.
@@ -78,11 +78,11 @@ class EdgeTransport final : public host::Transport {
         // Native peers as the Host's own native profile (Options::native), as the shipped
         // transport composes them; one HTTP peer.
         const auto n = native.connections + native.incomplete_upgrades;
-        auto created = bh::create(
-            {1 + n, 1, n, 1, 1, 8192, 4096, 5000, 5000, row_.request_ms, 5000, 10}, routes_,
-            {"/foundation/ws", nullptr, nullptr, nullptr}, clock_,
-            {this, connected, request, [](void *, void *) {}, [](void *, void *, bh::End) {},
-             removed, drained, [](void *, void *, bh::ReadSample) {}});
+        auto created =
+            bh::create({1 + n, 1, n, 1, 1, 8192, 4096, 5000, 5000, row_.request_ms, 5000, 10},
+                       routes_, {"/foundation/ws", nullptr, nullptr, nullptr}, clock_,
+                       {this, connected, request, on_ready, [](void *, void *, bh::End) {}, removed,
+                        drained, [](void *, void *, bh::ReadSample) {}});
         auto *made = std::get_if<std::unique_ptr<bh::Foundation>>(&created);
         require(made != nullptr, "FIXTURE: foundation");
         foundation_ = std::move(*made);
@@ -112,21 +112,13 @@ class EdgeTransport final : public host::Transport {
         framework_ = std::thread([&app] { app.run(); });
         return host::StartAccepted{};
     }
-    // The consumer's reply: written on IO0 to the one retained request.
+    // The consumer's reply, written as a 200 by on_ready (IO0): replies are reserved in ready.
     void handoff(host::ResponseLease lease) override {
-        auto owned = std::make_shared<host::ResponseLease>(std::move(lease));
-        drogon::app().getIOLoop(0)->queueInLoop([this, owned] {
-            auto view = owned->take();
-            const auto *v = std::get_if<host::CommandView>(&view);
-            reply(200,
-                  v ? std::string(reinterpret_cast<const char *>(v->bytes.data()), v->bytes.size())
-                    : std::string());
-        });
+        pending_.emplace(std::move(lease));
+        (void)foundation_->post(wake_.value(), bh::Intent::owner_ready);
     }
-    // A refusal on Qt: an empty 503 on IO0.
-    void refuse() {
-        drogon::app().getIOLoop(0)->queueInLoop([this] { reply(503, {}); });
-    }
+    // A refusal on Qt closes the peer; its client status is not asserted (606.15, #1290).
+    void refuse() { (void)foundation_->post(wake_.value(), bh::Intent::close); }
     void stop(host::StopDeadline deadline, host::NetworkBarrierObserver done) override {
         if (!foundation_ || !framework_.joinable()) // start failed: nothing to drain
             return done({true, true, true, true});
@@ -146,24 +138,12 @@ class EdgeTransport final : public host::Transport {
     std::optional<bh::Peer> peer_;
     std::optional<host::PeerLease> lease_;
     std::optional<bh::Request> retained_;
+    std::optional<bh::Wake> wake_;               // the peer's, issued once at connect
+    std::optional<host::ResponseLease> pending_; // set on Qt before the owner_ready post
     host::NetworkBarrierObserver done_;
     std::thread framework_;
 
     static EdgeTransport &self(void *owner) { return *static_cast<EdgeTransport *>(owner); }
-    void reply(std::uint16_t status, std::string body) {
-        if (!retained_)
-            return;
-        auto reserved = retained_->reserve_reply({status, body.size(), false});
-        if (auto *r = std::get_if<bh::Reply>(&reserved)) {
-            (void)r->fill(&body, [](void *b, std::span<std::byte> out) -> bh::U64 {
-                const auto &s = *static_cast<std::string *>(b);
-                std::memcpy(out.data(), s.data(), std::min(out.size(), s.size()));
-                return std::min(out.size(), s.size());
-            });
-            replied = std::holds_alternative<bh::Done>(r->commit());
-        }
-        retained_.reset();
-    }
     // Hands Q's token and handoff to the Qt owner, where the row's admission runs.
     void post(std::shared_ptr<host::AuthPeer> t, si::Handoff h) {
         QMetaObject::invokeMethod(
@@ -179,6 +159,25 @@ class EdgeTransport final : public host::Transport {
             return;
         s.lease_.emplace(std::move(*l));
         s.peer_.emplace(std::move(peer));
+        s.wake_.emplace(std::get<bh::Wake>(s.peer_->wake()));
+    }
+    static void on_ready(void *owner, void *) {
+        auto &s = self(owner);
+        auto view = s.pending_->take();
+        const auto *v = std::get_if<host::CommandView>(&view);
+        std::string body(v ? reinterpret_cast<const char *>(v->bytes.data()) : "",
+                         v ? v->bytes.size() : 0);
+        auto reserved = s.retained_.value().reserve_reply({200, body.size(), false});
+        if (auto *r = std::get_if<bh::Reply>(&reserved)) {
+            (void)r->fill(&body, [](void *b, std::span<std::byte> out) -> bh::U64 {
+                const auto &text = *static_cast<std::string *>(b);
+                std::memcpy(out.data(), text.data(), std::min(out.size(), text.size()));
+                return std::min(out.size(), text.size());
+            });
+            s.replied = std::holds_alternative<bh::Done>(r->commit());
+        }
+        s.retained_.reset();
+        s.pending_.reset();
     }
     static void request(void *owner, void *, bh::Request request) {
         auto &s = self(owner);
@@ -215,6 +214,7 @@ class EdgeTransport final : public host::Transport {
             [&s] {
                 s.framework_.join();
                 s.retained_.reset();
+                s.wake_.reset();
                 s.peer_.reset();
                 s.lease_.reset();
                 (void)s.foundation_->finish();
@@ -253,6 +253,7 @@ void run(const Row &row) {
                                   std::make_unique<DispatcherOwner>(std::make_shared<Dispatcher>()),
                                   {elapsed, [log](const auto &e) { log->add(e); }});
     auto consumer = std::make_shared<Consumer>();
+    consumer->done = [](auto &c) { (void)c.finish_auth(auth::ReplyKind::success, reply("env")); };
     auth::AuthPorts ports;
     ports.directory = std::make_shared<Directory>();
     ports.dispatchers[auth::AuthPurpose::sign_in] = consumer;
@@ -262,11 +263,14 @@ void run(const Row &row) {
     elapsed->now = 500 * ms;
     (void)ok(auth_host->register_budget(pair), "Cold budget registration");
     std::optional<auth::AuthResult<auth::AuthRequestHandle>> result;
+    std::optional<bool> clean; // a refusal left the fresh host with no association
     transport.begin = [&](std::shared_ptr<host::AuthPeer> t, si::Handoff h) {
         elapsed->now = row.admission_ms * ms;
         result = auth_host->try_begin_auth(std::move(*t), h, auth::AuthPurpose::sign_in);
-        if (!std::holds_alternative<auth::AuthRequestHandle>(*result))
-            transport.refuse();
+        if (auto *q = std::get_if<auth::AuthRequestHandle>(&*result))
+            return (void)q->try_stage(StageKind::initial_read, bytes("a"));
+        clean = instance->inspect().associations == 0;
+        transport.refuse();
     };
     success(instance->start([](auto r) { success(std::move(r), "Startup completion"); }),
             "Host::start");
@@ -276,9 +280,9 @@ void run(const Row &row) {
     elapsed->now = 1000 * ms; // the accept and the first positive read
     std::printf("SESSION012_READY %s http=%u\n", row.name, unsigned(transport.port.load()));
     std::fflush(stdout);
-    require(QTest::qWaitFor([&] { return result.has_value() && transport.replied.load(); },
-                            wait_ms * 2),
-            "FIXTURE: request through the edge");
+    require(
+        QTest::qWaitFor([&] { return result && (transport.replied.load() || clean); }, wait_ms * 2),
+        "FIXTURE: request through the edge");
     const std::string got = token(*result);
     const auto dispatches = consumer->completions.load();
     std::printf("SESSION012_RESULT %s %s dispatches=%u\n", row.name, got.c_str(), dispatches);
@@ -288,9 +292,9 @@ void run(const Row &row) {
     instance->request_stop();
     require(QTest::qWaitFor([&] { return instance->inspect().network_barrier; }, wait_ms),
             "FIXTURE: network barrier");
-    // The row's own assertion; an admitted row also completes its one dispatch (RE01).
+    // Own assertion: admitted, one dispatch (RE01); refused, no stage, nothing reserved (TB).
     if (row.expect)
-        require(got == row.expect && (got != "admitted" || dispatches == 1), row.name);
+        require(got == row.expect && (clean ? *clean && !dispatches : dispatches == 1), row.name);
 }
 } // namespace
 
