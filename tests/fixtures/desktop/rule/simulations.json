@@ -25,7 +25,7 @@
       ["  À vous !  ", "Broadcaster"]
     ],
     "generated": [
-      ["event-paper", "  Étoiles de papier  ", ["custom.paper", "schema-04"], "event-stars", "event-gift"],
+      ["event-tinsel", "  Étoiles de papier  ", ["custom.paper", "schema-04"], "event-stars", "event-gift"],
       ["event-stars", "  Pluie d’étoiles  ", ["custom.stars", "schema-03"], "event-gift", "event-gift"]
     ],
     "limits": [["Depth", " 0002 ", " +0002 ", " Depth limit reached. "]]
