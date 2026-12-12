@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SESSION-012 (#606) T2 real-foundation rows RF01-RF14 of case-table-t2 v3 (606.12, 606.16):
+// SESSION-012 (#606) T2 real-foundation rows RF01-RF15 of case-table-t2 v4 (606.12, 606.19):
 // bounded-http-foundation R4 correction 20, the first-read observation, on the real foundation
 // and the real SESSION-010 binding over loopback. One selector per process. The elapsed source
 // is a test clock the foundation samples; each row names the instant of the read and of the
@@ -48,7 +48,8 @@ class Rig {
     std::shared_ptr<Clock> clock = std::make_shared<Clock>();
     std::array<fx::Socket, 2> clients;
 
-    Rig() {
+    // `http`: HTTP peers; 2 is opt-in, for RF15 only (606.19).
+    explicit Rig(std::uint64_t http = 1) {
         static auto *const logs = new fx::LogObservation;
         fx::bind_checked_log(*logs);
         scratch_.acquire();
@@ -56,7 +57,7 @@ class Rig {
         native_ = take<std::unique_ptr<ws::Profile>>(ws::create_profile(
             {1, 1, 64, 64, 16, 2, 128, 256, 256, 64, 256, 254, 8, 50, 50, 100, 50}, clock));
         foundation_ = take<std::unique_ptr<bh::Foundation>>(
-            bh::create({2, 1, 1, 1, 1, 8192, 4, 5000, 6000, 7000, 8000, 10}, routes_,
+            bh::create({http + 1, http, 1, 1, 1, 8192, 4, 5000, 6000, 7000, 8000, 10}, routes_,
                        {"/foundation/ws", nullptr, nullptr, nullptr}, clock,
                        {this, on_connected, on_request, [](void *, void *) {},
                         [](void *, void *, bh::End) {}, on_removed, on_drained, on_read}));
@@ -473,4 +474,31 @@ TEST(Session012Foundation, RF14_take_after_release) {
     f.send(0, upstream(fx::desktop));
     ASSERT_TRUE(f.requests(1));
     expect_record(f.seen[0].takes.at(0), f.seen[0], 1000, 8000, "RF14_take_after_release");
+}
+// RF15 (T606T2AR1-1): connection 1's handle, kept past its callback (after reply and release),
+// is stale in connection 2's callback: unavailable, never connection 2's record; connection 2's
+// own handle then gets its record (BH l.609, l.615). Two HTTP peers (opt-in).
+TEST(Session012Foundation, RF15_stale_handle) {
+    Rig f(2);
+    std::optional<bh::Request> stale;
+    f.enter_ms = {1300, 3300};
+    f.after_release = true;
+    f.hook = [&stale](unsigned index, bh::Request &request, Seen &seen) {
+        if (index == 0) {
+            stale.emplace(std::move(request));
+            return;
+        }
+        seen.takes.push_back(bh::take_first_read(*stale));
+        seen.takes.push_back(bh::take_first_read(request));
+        stale.reset();
+    };
+    f.at(1000);
+    f.send(0, upstream(fx::desktop));
+    ASSERT_TRUE(f.requests(1));
+    f.clients[0].reset();
+    f.at(3000);
+    f.send(1, upstream(fx::desktop));
+    ASSERT_TRUE(f.requests(2));
+    EXPECT_TRUE(is(f.seen[1].takes.at(0), bh::Error::unavailable)) << "RF15_stale_handle";
+    expect_record(f.seen[1].takes.at(1), f.seen[1], 3000, 10000, "RF15_stale_handle own");
 }
