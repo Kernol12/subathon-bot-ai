@@ -29,13 +29,14 @@ if(TARGET session_012_foundation)
         foreach(row IN ITEMS RE01_admitted RE02_anchor_equality RE03_shipped_request_deadline
                 RE03c_shipped_control RE04_no_observation RE05_client_time_input
                 RE06_after_callback RE07_off_owner_inside_callback RE09_no_copy_in_output)
+            # The Caddy path travels in the command: the directory-wide properties at the end
+            # of this file replace each test's ENVIRONMENT and LABELS.
             add_test(NAME "session-012-edge.${row}"
-                COMMAND "${Python3_EXECUTABLE}" -B
+                COMMAND "${CMAKE_COMMAND}" -E env
+                    "SUBATHON_SESSION010_CADDY=${SUBATHON_SESSION010_CADDY}"
+                    "${Python3_EXECUTABLE}" -B
                     "${PROJECT_SOURCE_DIR}/tests/session_012/edge_driver.py"
                     --producer "$<TARGET_FILE:session_012_edge_host>" --row "${row}")
-            set_tests_properties("session-012-edge.${row}" PROPERTIES
-                LABELS "session-012-edge;server;loopback" TIMEOUT 90
-                ENVIRONMENT "SUBATHON_SESSION010_CADDY=${SUBATHON_SESSION010_CADDY};LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
         endforeach()
     endif()
 endif()
