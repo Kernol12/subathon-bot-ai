@@ -7,13 +7,13 @@
       "identity": ["rule-0001", "rev-01", " Étoiles bonus ", " Après cinquante cadeaux. "],
       "enabled": true, "triggers": "gift-and-stars", "condition": "nested",
       "ranking": ["+0010.00", "gift-group", "0002"],
-      "exclusions": ["rule-0004", "rule-0009", "rule-0005"], "actions": "bonus", "limits": "bonus"
+      "exclusions": ["rule-0009", "rule-0004", "rule-0005"], "actions": "bonus", "limits": "bonus"
     },
     "tie": {
       "identity": ["rule-0002", "rev-02", "Big gifts", " Fellow group member "],
-      "enabled": true, "triggers": "gift", "condition": "gift",
+      "enabled": true, "triggers": "gift-and-stars", "condition": "nested",
       "ranking": ["+0010.00", "gift-group", "0001"],
-      "exclusions": ["rule-0004"], "actions": "tie-winner", "limits": "none"
+      "exclusions": ["rule-0004"], "actions": "tie-winner", "limits": "bonus"
     },
     "smaller": {
       "identity": ["rule-0003", "rev-03", "Small gifts", "Lower group member"],
@@ -37,7 +37,7 @@
       "identity": ["rule-0006", "rev-06", "Draft bonus", "Backward exclusion in saved draft"],
       "enabled": false, "triggers": "gift", "condition": "gift",
       "ranking": ["+0001.00", null, "0006"],
-      "exclusions": ["rule-0002"], "actions": "none", "limits": "none"
+      "exclusions": ["rule-0002"], "actions": "bonus", "limits": "none"
     },
     "glow": {
       "base": "side", "identity": ["rule-0007", "rev-09", "Afterglow", "Show highlight"],
@@ -65,7 +65,7 @@
       "ranking": ["+0008.00", null, "0013"]
     },
     "pair": {
-      "base": "smaller", "identity": ["rule-0013", "rev-15", "A gift pair", "Another equal priority"],
+      "base": "smaller", "identity": ["rule-0013", "rev-15", "  A gift pair", "Another equal priority"],
       "ranking": ["+0010.00", "gift-group", "0014"]
     },
     "enable-invalid": {"base": "disabled", "enabled": true},
@@ -94,8 +94,8 @@
     "nested": ["All", [
       ["Event", ["gift.count", "integer", "at-least", " +0050 "]],
       ["Any", [
-        ["Money", ["Event", "gift.value", "at-least", " +00025.5000 ", "EUR"]],
         ["Not", [["Context", ["show.segment", "text", "equals", "  Préparation  "]]]],
+        ["Money", ["Event", "gift.value", "at-least", " +00025.5000 ", "EUR"]],
         ["Event", ["gift.kind", "text", "equals", "bundle"]]
       ]],
       ["Context", ["show.phase", "text", "equals", "main"]]
@@ -113,9 +113,9 @@
   ],
   "actionSets": {
     "bonus": ["chat-default", "time", "named", "score", "extend", "counter", "activate",
-      "chat-bot", "terminate", "animation", "timer", "announcement", "chat-broadcaster", "connector"],
-    "edited": ["named", "time", "chat-edit"],
-    "tie-winner": ["time", "chat-default", "activate", "chat-broadcaster", "chat-bot", "named"],
+      "chat-bot", "terminate", "animation", "timer", "announcement", "connector", "chat-broadcaster"],
+    "edited": ["time", "chat-edit", "named"],
+    "tie-winner": ["chat-default", "time", "activate", "chat-broadcaster", "named", "chat-bot"],
     "glow": ["glow-score"],
     "ribbon": ["counter"],
     "time": ["time"],
@@ -158,7 +158,7 @@
       "event": ["custom.dawn", "schema-09"]
     },
     "sunset": {
-      "base": "stars", "identity": ["custom-0002", "event-rev-04", "  Sunset  "],
+      "base": "stars-edit", "identity": ["custom-0002", "event-rev-04", "  Sunset  "],
       "event": ["custom.sunset", "schema-08"]
     },
     "stars-edit": {

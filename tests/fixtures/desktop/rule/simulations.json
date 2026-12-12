@@ -39,7 +39,7 @@
     "request": ["event-draft", ["gift.bundle", "schema-02"], [" context-missing "], null],
     "input": ["event-draft", ["gift.bundle", "schema-02"], [" context-missing "], null],
     "matches": ["rule-0006"], "winners": [], "skipped": [],
-    "warnings": ["backward", "reference", "tie"],
+    "warnings": ["backward", "tie", "reference"],
     "modifiers": [], "requested": [], "applied": [], "milestones": [], "messages": [], "generated": [], "limits": []
   },
   "unsupported": {
