@@ -220,3 +220,53 @@ New:
 > `close()` releases the in-process writer lease unless the writer is latched (sqlite-writer-v1 correction 2), and the reopen takes it again (`:958`); a latched writer's close keeps it until process restart.
 
 The rest of l.145 and the catalog file are unchanged (advisor 1170.4 item 2).
+
+## Correction 11 — allocation failure inside Qt types; the latch recording (1170.21 items -1, -5)
+
+Old: none. This correction supersedes, by reference only, the "throwing BEGIN" half of the
+first two sentences of Correction 2's closing paragraph (l.85–86: "Not covered: an
+unacknowledged or throwing BEGIN. It cannot occur on main …, so it sets no latch here."),
+and it is the numbered correction that l.86–87 asks for ("If it becomes reachable, it needs
+its own numbered correction"). Correction 2's text stays as written. Its "unacknowledged
+BEGIN" half stays true: `work_control` drops an acknowledgement only for COMMIT and ROLLBACK
+(`sqlite_writer.cpp` l.1497, l.1501). Added text:
+
+> **Limit: exceptions inside Qt types in the writer.** A `std::bad_alloc` raised inside Qt
+> types in the writer, for example while it runs a control statement, executes a statement
+> or builds a result, is outside this contract. Its transaction outcome is unknown unless
+> this correction establishes it below; otherwise no sentence, row or correction of this
+> contract promises an outcome for it. An exception
+> thrown by the work body itself is not covered by this limit and keeps its existing rows.
+> For BEGIN, the reported result depends on the path. Transaction work whose BEGIN throws
+> reports `outcome_unknown` / `uncertain_outcome`: it is retired through `fail_close_`, and
+> the path lease latches (correction 2 (a)). A v23 rebuild whose BEGIN throws has applied
+> nothing, because no statement runs after its BEGIN, so no change can commit. It reports
+> `not_started` / `writer_unavailable`, the writer closes the connection, and the path does
+> not latch (correction 8). Whether the physical BEGIN ran stays unknown in both cases. Only
+> the transaction-work result depends on it, and that result promises nothing.
+>
+> **The latch recording cannot leave the path unmarked.** When a writer records a latching
+> outcome (correction 2 (a)–(c)), it either marks the canonical path latched or ends the
+> process. `latch_writer_lease` is `noexcept`, so a throw from its lock or from the insert into
+> the latch set calls `std::terminate`, and no catch in a caller can absorb it. If the process
+> ends this way, the completions that admitted work and queued batches would otherwise
+> receive are not delivered. This case falls inside the limit above. `restart_required`
+> already demands a process restart, so ending the process adds no in-process recovery path.
+> Allocation failure cannot be injected into `QSet`. Code review checks this obligation; no test
+> covers it.
+
+Shipped basis (head `fda922c4`):
+- Transaction work: `begin()` calls `run_control(WorkControl::begin)` (`sqlite_writer.cpp`
+  l.863). The catch in `run_control` (l.1080, catch l.1083) calls `make_unknown()` (l.1090),
+  which calls `fail_close_()` (l.1096) inside a best-effort catch (l.1097). The `fail_close_`
+  lambda (l.1514–1520) latches at l.1518.
+- v23 rebuild: BEGIN at `sqlite_v23_rebuild.cpp` l.309 comes before `uncertain()` at l.314.
+  A throw there reaches the job's catch (l.676) with the result still at its initial
+  `not_started` / `writer_unavailable` (l.664). Only a result of `outcome_unknown` selects
+  `retire_latched` (l.679–680). For `retire`, the writer closes the connection without a
+  latch (`sqlite_writer.cpp` l.1579, `close()` at l.1426).
+- Latch recording: `latch_writer_lease(...) noexcept` (`sqlite_writer.cpp` l.120, insert
+  l.124). Its callers are l.1478 (old batch, correction 3), l.1518 (`fail_close_`,
+  correction 6) and l.1581 (v23 `retire_latched`, correction 8). Without `noexcept`, a throw
+  at l.1518 would be absorbed by the catch at l.1097 in `make_unknown`, leaving the path
+  unlatched (V1170I-5).
