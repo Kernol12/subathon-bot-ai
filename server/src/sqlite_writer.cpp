@@ -49,6 +49,11 @@ using detail::sql_error;
 
 std::mutex writer_lease_mutex;
 QSet<QString> writer_leases;
+// Canonical paths whose writer ended in a latching outcome (sqlite-writer-v1 corrections 2, 6
+// and 8): an uncertain work outcome, an old batch whose rollback is not established, or an
+// uncertain v23 rebuild. A latched lease is never released in this process, and open() of
+// that path returns restart_required. Only a process restart clears it.
+QSet<QString> latched_leases;
 
 // Existing files resolve symlinks; a new file resolves its existing parent first.
 QString canonical_file(const QString &path) {
@@ -97,19 +102,35 @@ bool sqlite_meets_floor() {
            std::tie(floor.major, floor.minor, floor.patch);
 }
 
-bool take_writer_lease(const QString &path) {
+// open()'s lease check: a latched path refuses before a held one.
+StorageError take_writer_lease(const QString &path) {
     const std::lock_guard lock(writer_lease_mutex);
+    if (latched_leases.contains(path))
+        return StorageError::restart_required;
     if (writer_leases.contains(path))
-        return false;
+        return StorageError::writer_already_open;
     writer_leases.insert(path);
-    return true;
+    return StorageError::none;
 }
 
+// Called before the close that ends a latching outcome; the lease stays held after it.
+// The recording must never leave the path unmarked (V1170I-5): noexcept turns any throw
+// from the lock or the insert into std::terminate, so the process cannot continue unlatched.
+// Allocation failure cannot be injected into QSet, so this is a code-review obligation.
+void latch_writer_lease(const QString &path) noexcept {
+    if (path.isEmpty())
+        return;
+    const std::lock_guard lock(writer_lease_mutex);
+    latched_leases.insert(path);
+}
+
+// Every close, shutdown and destruction goes through here; a latched lease is kept.
 void release_writer_lease(QString &path) {
     if (path.isEmpty())
         return;
     const std::lock_guard lock(writer_lease_mutex);
-    writer_leases.remove(path);
+    if (!latched_leases.contains(path))
+        writer_leases.remove(path);
     path.clear();
 }
 
@@ -1211,8 +1232,8 @@ class SqliteWriter::Impl {
         const QString canonical = canonical_file(path);
         if (canonical.isEmpty())
             return StorageError::open_failed;
-        if (!take_writer_lease(canonical))
-            return StorageError::writer_already_open;
+        if (const auto leased = take_writer_lease(canonical); leased != StorageError::none)
+            return leased;
         lease_ = canonical;
         if (!connection_.open(canonical, false) ||
             !pragma_equals(connection_, "PRAGMA journal_mode=WAL", QString("wal")) ||
@@ -1452,7 +1473,9 @@ class SqliteWriter::Impl {
             if (rolled_back != StorageError::none) {
                 // Unknown transaction state cannot admit further writes. Already
                 // admitted batches still receive an error through normal dispatch.
+                // The path lease latches (sqlite-writer-v1 correction 3).
                 stopping_ = true;
+                latch_writer_lease(lease_);
                 close();
             }
             return {error, {}};
@@ -1488,8 +1511,11 @@ class SqliteWriter::Impl {
         auto state = std::make_shared<detail::SqliteWorkState>(
             connection_, successor ? successor->successor_limits : keyed_limits.value_or(limits_),
             [this](detail::WorkControl operation) { return work_control(operation); },
+            // fail_close_: only make_unknown() calls it, for ordinary, successor and keyed work
+            // alike, so every uncertain outcome latches the path lease (correction 6).
             [this] {
                 stopping_ = true;
+                latch_writer_lease(lease_);
                 close();
             },
             catalog_.head, successor ? std::optional{successor->successor_head} : std::nullopt);
@@ -1545,10 +1571,16 @@ class SqliteWriter::Impl {
                         state = pending.v23_job(port);
                     } catch (...) {
                     }
+                    // A latched retire does not start shutting down (correction 8): this
+                    // object's own later open() reaches the lease check.
                     if (state == detail::V23OwnerState::committed_v23)
                         catalog_ = {23, MigrationReason::none};
                     else if (state == detail::V23OwnerState::retire)
                         close();
+                    else if (state == detail::V23OwnerState::retire_latched) {
+                        latch_writer_lease(lease_);
+                        close();
+                    }
                 }
                 pending.v23_fence.reset();
                 active_ = false;
