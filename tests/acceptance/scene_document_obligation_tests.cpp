@@ -546,6 +546,25 @@ TEST(SceneDocumentObligations, R433T1CL1_RepeatedUseAtEverySlot) {
 
 // --- Cross-field radius (V433T2-6) ---
 
+// Rectangle user B at `depth` (2..64) under groups g0..g{depth-2} on "grp", frame (w, h) on
+// "paint" with radius r. With `later`, root A at (100, 100) on "paint" is the first user.
+SceneContent deep_user(std::size_t depth, bool later, const std::string &w, const std::string &h,
+                       const std::string &r) {
+    auto c = chain(depth - 1);
+    c.styles.push_back(paint_style());
+    std::get<RectangleStyle>(c.styles.back().body).corner_radius = dec(r);
+    std::get<GroupContent>(c.nodes.back().content).children = {NodeId{"B"}};
+    c.nodes.push_back(shape_node("B"));
+    c.nodes.back().frame.width = dec(w);
+    c.nodes.back().frame.height = dec(h);
+    if (later) {
+        c.nodes.insert(c.nodes.begin(), shape_node("A"));
+        c.nodes.front().frame.height = dec("100");
+        c.roots.insert(c.roots.begin(), NodeId{"A"});
+    }
+    return c;
+}
+
 // V433T2-6: the radius bound holds on both axes, exactly, at zero and for every user of a
 // shared style (doc:149-150, val:103). `over` (20 + 10^-253) and `forty` (2 x over), each 256
 // bytes, are beyond long double for the radius and the extent operand (R433OB-1, R433OB-2).
@@ -600,6 +619,44 @@ TEST(SceneDocumentObligations, V433T2_6_ExactRadius) {
              {"later.height-axis.exact.short", later("100", "40", short_over)},
              {"later.width-axis.exact.short", later("40", "100", short_over)}},
             F::corner_radius_too_large);
+    // V433OBR-2 (obligations-v6 b): a child (depth 2) or deep (depth 64) user decides, as the
+    // only user or after A, with the inputs of the root rows.
+    for (const auto &[place, depth] : {std::pair{"child.", 2U}, std::pair{"deep.", 64U}}) {
+        for (const bool later_user : {false, true}) {
+            const auto row = [&](const char *rest) {
+                return place + std::string(later_user ? "later." : "") + rest;
+            };
+            const auto user = [&](const std::string &w, const std::string &h,
+                                  const std::string &r) {
+                return deep_user(depth, later_user, w, h, r);
+            };
+            admissible(
+                {{row("height-axis.extent-exact"), user("100", forty, over)},
+                 {row("width-axis.extent-exact"), user(forty, "100", over)},
+                 {row("height-axis.extent-exact.short"), user("100", short_forty, short_over)},
+                 {row("width-axis.extent-exact.short"), user(short_forty, "100", short_over)}});
+            refused({{row("height-axis.exact"), user("100", "40", over)},
+                     {row("width-axis.exact"), user("40", "100", over)},
+                     {row("height-axis.exact.short"), user("100", "40", short_over)},
+                     {row("width-axis.exact.short"), user("40", "100", short_over)}},
+                    F::corner_radius_too_large);
+        }
+    }
+    // V433OBR-3 (obligations-v6 c): the extents are equal in binary64 and 2r equals the larger
+    // one, so only the exact smaller extent refuses, in both orders.
+    for (const bool later_user : {false, true}) {
+        for (const auto &[r, e] : {std::pair{over, forty}, std::pair{short_over, short_forty}}) {
+            const auto row = [&](const char *limits) {
+                return "axis." + std::string(later_user ? "later." : "") + limits +
+                       (r == short_over ? ".short" : "");
+            };
+            const auto user = [&](const std::string &w, const std::string &h) {
+                return later_user ? later(w, h, r) : frame(w.c_str(), h.c_str(), r.c_str());
+            };
+            refused({{row("width-limits"), user("40", e)}, {row("height-limits"), user(e, "40")}},
+                    F::corner_radius_too_large);
+        }
+    }
 }
 
 // --- Drafts (V433T2-6, N-2, N-10 are pinned elsewhere) ---
@@ -669,13 +726,24 @@ SceneContent empty() { // SD02 (doc:422): no roots, nodes, styles or features
         c.required_features.clear();
     });
 }
-SceneContent no_forest() { // S without roots and nodes (doc:58)
+SceneContent no_forest() { // S without roots and nodes (doc:59)
     return with(s(), [](auto &c) {
         c.roots.clear();
         c.nodes.clear();
     });
 }
-SceneContent empty_group() { // S with one empty group G on style "grp" (doc:58)
+// S plus style "grp" with the given forest (V433OBR-1, obligations-v6 a2).
+SceneContent forest(std::vector<NodeId> roots, std::vector<SceneNode> nodes) {
+    return with(s(), [&](auto &c) {
+        c.styles.push_back(style("grp", GroupStyle{}));
+        c.roots = std::move(roots);
+        c.nodes = std::move(nodes);
+    });
+}
+std::vector<NodeId> &kids(SceneContent &c, std::size_t node) {
+    return std::get<GroupContent>(c.nodes[node].content).children;
+}
+SceneContent empty_group() { // S with one empty group G on style "grp" (doc:59)
     return with(s(), [](auto &c) {
         c.styles.push_back(style("grp", GroupStyle{}));
         c.nodes = {group_node("G", {})};
@@ -754,11 +822,53 @@ TEST(SceneDocumentObligations, V433T2_6_ReplayComparesWholeContent) {
         {"features.first", [](SceneContent &c) { c.required_features = {"example.more.v1"}; }},
         {"styles.first", [](SceneContent &c) { c.styles = {paint_style()}; }},
     };
+    // V433OBR-1 (obligations-v6 a2): an empty <-> non-empty child list at a root or nested
+    // group, for a new child, a child from another group, a child from the parent's list and
+    // an added empty group; roster and index stay equal except for the new definition.
+    const NodeId P{"P"}, G{"G"}, H{"H"}, A{"A"};
+    const std::vector<std::pair<SceneContent, Changes>> placements = {
+        {forest({P}, {group_node("P", {G}), group_node("G", {})}),
+         {{"children.first.nested",
+           [](SceneContent &c) {
+               kids(c, 1) = {NodeId{"A"}};
+               c.nodes.push_back(shape_node("A"));
+           }}}},
+        {forest({G, H}, {group_node("G", {A}), group_node("H", {}), shape_node("A")}),
+         {{"children.move", [](SceneContent &c) { std::swap(kids(c, 0), kids(c, 1)); }}}},
+        {forest({P}, {group_node("P", {G, H}), group_node("G", {A}), group_node("H", {}),
+                      shape_node("A")}),
+         {{"children.move.nested", [](SceneContent &c) { std::swap(kids(c, 1), kids(c, 2)); }}}},
+        {forest({G, A}, {group_node("G", {}), shape_node("A")}),
+         {{"children.from-root",
+           [](SceneContent &c) {
+               c.roots = {NodeId{"G"}};
+               kids(c, 0) = {NodeId{"A"}};
+           }}}},
+        {forest({P}, {group_node("P", {G, A}), group_node("G", {}), shape_node("A")}),
+         {{"children.from-root.nested",
+           [](SceneContent &c) {
+               kids(c, 0) = {NodeId{"G"}};
+               kids(c, 1) = {NodeId{"A"}};
+           }}}},
+        {forest({A}, {shape_node("A")}),
+         {{"group.first",
+           [](SceneContent &c) {
+               c.roots.push_back(NodeId{"G"});
+               c.nodes.push_back(group_node("G", {}));
+           }}}},
+        {forest({P}, {group_node("P", {})}),
+         {{"group.first.nested",
+           [](SceneContent &c) {
+               kids(c, 0) = {NodeId{"G"}};
+               c.nodes.push_back(group_node("G", {}));
+           }}}},
+    };
     for (const auto &[base, table] :
          {std::pair{s(), changes}, std::pair{s_ab(), ab_changes},
           std::pair{text(), content_changes}, std::pair{s_ab(false), first_media},
           std::pair{empty(), empty_changes}, std::pair{no_forest(), forest_changes},
-          std::pair{empty_group(), children_changes}}) {
+          std::pair{empty_group(), children_changes}, placements[0], placements[1], placements[2],
+          placements[3], placements[4], placements[5], placements[6]}) {
         for (const auto &[name, change] : table) {
             SCOPED_TRACE(name);
             const auto created = with(at("r1", "", base), change);
