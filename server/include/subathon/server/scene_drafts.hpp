@@ -121,10 +121,12 @@ using SceneDraftResult = std::variant<SceneDraftAccepted, SceneContentRefusal, S
 // Called by the authoritative writer with owned values and caller-supplied fresh
 // identities; it generates no IDs (doc:43, advisor 433.3). Validation and scene_mismatch need
 // no store and return before any transaction is begun; doc:275-276 fixes no transaction design.
-// Replay, the other refusals and the write run in one repository transaction. Only an accepted
-// fresh write commits, and it returns only after commit (val:204-206). A replay or refusal
-// commits nothing and writes nothing (replay: doc:276-278, advisor 433.11 N-3; stale_head:
-// doc:270-271). Live selection is never changed here.
+// Replay, the other refusals and the write run in one repository transaction
+// (SceneDraftTransaction, the writer-owned port at l.50-53). S1 places it here, as
+// doc:275-276 fixes no transaction design, and the writer commits and reports the outcome
+// (val:204-206). Only an accepted fresh write commits, and it returns only after commit
+// (val:204-206). A replay or refusal commits nothing and writes nothing (replay: doc:276-278,
+// advisor 433.11 N-3; stale_head: doc:270-271). Live selection is never changed here.
 //
 // Each call first validates the content (validate_scene_content). Operation refusals
 // then apply in this order (advisor 433.11, N-5):

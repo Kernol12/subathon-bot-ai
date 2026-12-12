@@ -328,7 +328,8 @@ std::optional<Fault> check_counts(const SceneContent &content) {
         }
     }
     // Each node's style reference and each direct external use, repeats included;
-    // placements and index entries are not counted (doc:322, doc:343-351, schema:690).
+    // placements are not counted (doc:322, doc:343-351). Index entries are not reference
+    // occurrences but have their own item limit (schema:688-690).
     std::size_t references = content.nodes.size();
     every_use(content, [&](const SceneReference &, SceneReferenceKind) { ++references; });
     if (content.nodes.size() > Limits::nodes) {
@@ -345,6 +346,9 @@ std::optional<Fault> check_counts(const SceneContent &content) {
     }
     if (references > Limits::reference_occurrences) {
         return Fault::too_many_references;
+    }
+    if (content.external_references.size() > Limits::index_entries) {
+        return Fault::too_many_index_entries;
     }
     return std::nullopt;
 }

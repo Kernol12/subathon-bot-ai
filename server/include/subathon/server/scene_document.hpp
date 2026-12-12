@@ -42,6 +42,7 @@ struct SceneStructureLimits {
     static constexpr std::size_t depth = 64; // root depth 1 (doc:320)
     static constexpr std::size_t placements = 4096;
     static constexpr std::size_t reference_occurrences = 32768;
+    static constexpr std::size_t index_entries = 32768; // externalReferences (schema:688-690)
     static constexpr std::size_t required_features = 256;
     static constexpr std::size_t identity_bytes = 65536; // also 010/011 ids (val:167-168)
     static constexpr std::size_t label_bytes = 65536;
@@ -353,6 +354,7 @@ enum class SceneContentFault : std::uint8_t {
     too_many_styles,
     too_many_placements,
     too_many_references,
+    too_many_index_entries, // externalReferences above 32768 items (schema:688-690)
     too_many_required_features,
     identity_too_long,
     label_too_long,
