@@ -1,47 +1,52 @@
 {
   "tie": {
-    "request": ["event-gift", ["gift.bundle", "schema-02"], ["context-arrival"], " Example guest "],
-    "input": ["event-gift", ["gift.bundle", "schema-02"], ["context-arrival", " context-show "], " Example guest "],
-    "matches": ["rule-0002", "rule-0001", "rule-0003", "rule-0004", "rule-0005"],
-    "winners": ["rule-0002", "rule-0005"],
+    "request": ["event-gift", ["gift.bundle", "schema-02"], ["context-arrival", "context-stage", "context-main"], " Example guest "],
+    "input": ["event-gift", ["gift.bundle", "schema-02"], ["context-arrival", " context-show ", "context-main", "context-stage"], " Example guest "],
+    "matches": ["rule-0002", "rule-0013", "rule-0001", "rule-0003", "rule-0004", "rule-0005", "rule-0007", "rule-0008"],
+    "winners": ["rule-0002", "rule-0008", "rule-0005", "rule-0007"],
     "skipped": [
       ["rule-0001", "Tie", " Explicit tie order chose rule-0002. "],
       ["rule-0004", "Exclusion", " rule-0002 excludes this rule. "],
-      ["rule-0003", "Group", " Higher priority in gift-group. "]
+      ["rule-0003", "Group", " Higher priority in gift-group. "],
+      ["rule-0013", "Tie", " Later tie position than rule-0002. "]
     ],
     "warnings": ["tie"],
-    "modifiers": [["mod-ribbon", "instance-rev-01"], ["mod-paper", "instance-rev-02"]],
+    "modifiers": [["mod-ribbon", "instance-rev-01"], ["mod-amber", "instance-rev-03"], ["mod-paper", "instance-rev-02"]],
     "requested": [
       ["effect-time", "main timer", "rule-0002", "action-time", "rev-02", "+00120.000"],
+      ["effect-counter", "stars", "rule-0008", "action-counter", "rev-10", "+0002"],
+      ["effect-glow", "score", "rule-0007", "action-glow", "rev-09", "+0001.00"],
       ["effect-score", "score", "rule-0005", "action-score", "rev-05", "+0005.5000"]
     ],
     "applied": [
+      ["effect-counter", "stars", "rule-0008", "action-counter", "rev-10", "+0002"],
       ["effect-time", "main timer", "rule-0002", "action-time", "rev-02", " +00075.000 "],
-      ["effect-score", "score", "rule-0005", "action-score", "rev-05", "+0005.5000"]
+      ["effect-score", "score", "rule-0005", "action-score", "rev-05", "+0005.5000"],
+      ["effect-glow", "score", "rule-0007", "action-glow", "rev-09", "+0001.00"]
     ],
-    "milestones": [["milestone-paper", "Queued"], ["milestone-ribbon", "Skipped"]],
+    "milestones": [["milestone-paper", "Queued"], ["milestone-amber", "Performed"], ["milestone-ribbon", "Skipped"]],
     "messages": [
-      ["  Merci, les étoiles !  ", "Default"], ["  Ça brille !  ", "Bot"],
-      ["  À vous !  ", "Broadcaster"]
+      ["  À vous !  ", "Broadcaster"], ["  Merci, les étoiles !  ", "Default"],
+      ["  Ça brille !  ", "Bot"]
     ],
     "generated": [
       ["event-tinsel", "  Étoiles de papier  ", ["custom.paper", "schema-04"], "event-stars", "event-gift"],
-      ["event-stars", "  Pluie d’étoiles  ", ["custom.stars", "schema-03"], "event-gift", "event-gift"]
-    ],
+      ["event-stars", "  Pluie d’étoiles  ", ["custom.stars", "schema-03"], "event-gift", "event-gift"],
+      ["event-twinkle", "  Éclat scintillant  ", ["custom.flash", "schema-07"], "event-stars", "event-gift"]],
     "limits": [["Depth", " 0002 ", " +0002 ", " Depth limit reached. "]]
   },
   "invalid-exclusion": {
     "request": ["event-draft", ["gift.bundle", "schema-02"], [" context-missing "], null],
     "input": ["event-draft", ["gift.bundle", "schema-02"], [" context-missing "], null],
     "matches": ["rule-0006"], "winners": [], "skipped": [],
-    "warnings": ["backward", "reference"],
+    "warnings": ["backward", "reference", "tie"],
     "modifiers": [], "requested": [], "applied": [], "milestones": [], "messages": [], "generated": [], "limits": []
   },
   "unsupported": {
     "request": ["event-show", ["gift.bundle", "schema-05"], ["context-show"], " Example host "],
-    "input": ["event-show", ["gift.bundle", "schema-05"], ["context-show", " context-fixture "], " Example host "],
+    "input": ["event-show", ["gift.bundle", "schema-05"], ["context-show", " context-fixture ", "context-stage"], " Example host "],
     "matches": ["rule-0001"], "winners": ["rule-0001"], "skipped": [],
-    "warnings": ["unsupported", "capability"],
+    "warnings": ["unsupported", "capability", "tie"],
     "modifiers": [], "requested": [], "applied": [], "milestones": [], "messages": [],
     "generated": [["event-encore", "  Après la fête  ", ["custom.encore", "schema-06"], "event-show", "event-show"]],
     "limits": [["Count", "+00001", "00001", " Generated-event count limit reached. "]]

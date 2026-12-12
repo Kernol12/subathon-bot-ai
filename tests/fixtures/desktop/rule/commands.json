@@ -2,9 +2,15 @@
   "rule": {
     "request": [" op-rule ", "rev-01", "bonus-edit"],
     "invalid": [" op-enable ", "rev-06", "enable-invalid"],
-    "preview": ["bonus-edit", [["gift-group", "rule-0002"]], [["rule-0002", ["rule-0004"]]], ["tie", "capability"]],
+    "preview": ["bonus-edit",
+      [["gift-group", "rule-0002"], ["accent-group", "rule-0008"], ["show-group", "rule-0007"]],
+      [["rule-0007", ["rule-0012"]], ["rule-0008", ["rule-0011", "rule-0009", "rule-0010"]], ["rule-0002", ["rule-0004"]]],
+      ["tie", "capability", "unsupported"]],
     "invalidPreview": ["enable-invalid", [], [], ["backward"]],
-    "current": ["bonus-changed", [["gift-group", "rule-0002"]], [["rule-0002", ["rule-0004"]]], ["tie"]],
+    "current": ["bonus-changed",
+      [["gift-group", "rule-0002"], ["accent-group", "rule-0008"], ["show-group", "rule-0007"]],
+      [["rule-0007", ["rule-0012"]], ["rule-0008", ["rule-0011", "rule-0009", "rule-0010"]], ["rule-0002", ["rule-0004"]]],
+      ["unsupported", "capability", "tie"]],
     "results": {
       "accepted": ["Accepted", null, " Rule saved. ", "rev-07"],
       "rejected": ["ValidationRejected", null, " Correct the backward exclusion before enabling. ", null],
