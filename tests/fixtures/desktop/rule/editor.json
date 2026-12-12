@@ -1,13 +1,13 @@
 {
-  "ruleOrder": ["bonus", "smaller", "pair", "tie", "side", "independent", "disabled",
-    "glow", "ribbon", "amber", "maple", "violet", "silver"],
+  "ruleOrder": ["bonus", "smaller", "pair", "silver", "tie", "side", "independent", "disabled",
+    "glow", "ribbon", "amber", "maple", "violet"],
   "eventOrder": ["stars", "dawn", "sunset"],
   "rules": {
     "bonus": {
       "identity": ["rule-0001", "rev-01", " Étoiles bonus ", " Après cinquante cadeaux. "],
       "enabled": true, "triggers": "gift-and-stars", "condition": "nested",
       "ranking": ["+0010.00", "gift-group", "0002"],
-      "exclusions": ["rule-0009", "rule-0004", "rule-0005"], "actions": "bonus", "limits": "bonus"
+      "exclusions": ["rule-0009", "rule-0003", "rule-0008", "rule-0004", "rule-0006", "rule-0005"], "actions": "bonus", "limits": "bonus"
     },
     "tie": {
       "identity": ["rule-0002", "rev-02", "Big gifts", " Fellow group member "],
@@ -62,13 +62,13 @@
     },
     "silver": {
       "base": "amber", "identity": ["rule-0012", "rev-14", "Silver", "Large bundle"],
-      "ranking": ["+0008.00", null, "0013"]
+      "ranking": ["+0010.00", "gift-group", "0013"], "enabled": false, "triggers": "stars", "actions": "none"
     },
     "pair": {
       "base": "smaller", "identity": ["rule-0013", "rev-15", "  A gift pair", "Another equal priority"],
       "ranking": ["+0010.00", "gift-group", "0014"]
     },
-    "enable-invalid": {"base": "disabled", "enabled": true},
+    "enable-invalid": {"base": "disabled", "enabled": true, "actions": "none"},
     "bonus-edit": {
       "base": "bonus", "ranking": ["+0010.00", "gift-group", "0007"], "actions": "edited",
       "identity": ["rule-0001", "rev-01", " Étoiles de fête ", " Révision du bonus. "]
@@ -79,11 +79,11 @@
     },
     "bonus-changed": {
       "base": "bonus",
-      "identity": ["rule-0001", "rev-08", " Étoiles du soir ", " Réglage distant. "]
+      "identity": ["rule-0001", "rev-08", " Étoiles du soir ", " Réglage distant. "], "actions": "none"
     }
   },
   "triggers": {
-    "gift": [["Contribution", ["gift.bundle", "schema-02"]]],
+    "gift": [["Contribution", ["gift.bundle", "schema-02"]]], "stars": [["Named event", ["custom.stars", "schema-03"]]],
     "gift-and-stars": [
       ["Contribution", ["gift.bundle", "schema-02"]],
       ["Named event", ["custom.stars", "schema-03"]],
@@ -93,13 +93,13 @@
   "conditions": {
     "nested": ["All", [
       ["Event", ["gift.count", "integer", "at-least", " +0050 "]],
-      ["Any", [
-        ["Not", [["Context", ["show.segment", "text", "equals", "  Préparation  "]]]],
+      ["Any", [["Not", [["Context", ["show.segment", "text", "equals", "  Préparation  "]]]],
         ["Money", ["Event", "gift.value", "at-least", " +00025.5000 ", "EUR"]],
-        ["Event", ["gift.kind", "text", "equals", "bundle"]]
-      ]],
-      ["Context", ["show.phase", "text", "equals", "main"]]
-    ]],
+        ["Event", ["gift.kind", "text", "equals", "bundle"]]]],
+      ["Any", [["Money", ["Event", "gift.value", "at-least", " +0010.00 ", "EUR"]],
+        ["Not", [["Context", ["show.segment", "text", "equals", "pause"]]]],
+        ["Context", ["show.round", "integer", "equals", "+0002"]]]],
+      ["Context", ["show.phase", "text", "equals", "main"]]]],
     "large": ["Event", ["gift.count", "integer", "at-least", "+0100"]],
     "gift": ["Event", ["gift.count", "integer", "at-least", "+0001"]]
   },
@@ -114,10 +114,10 @@
   "actionSets": {
     "bonus": ["chat-default", "time", "named", "score", "extend", "counter", "activate",
       "chat-bot", "terminate", "animation", "timer", "announcement", "connector", "chat-broadcaster"],
-    "edited": ["time", "chat-edit", "named"],
+    "edited": ["animation", "time", "chat-edit", "counter", "named", "chat-broadcaster", "extend", "score",
+      "activate", "chat-default", "timer", "terminate", "connector", "chat-bot", "announcement"],
     "tie-winner": ["chat-default", "time", "activate", "chat-broadcaster", "named", "chat-bot"],
-    "glow": ["glow-score"],
-    "ribbon": ["counter"],
+    "glow": ["glow-score"], "ribbon": ["counter"],
     "time": ["time"],
     "score": ["score"],
     "none": []
@@ -155,7 +155,7 @@
     },
     "dawn": {
       "base": "stars", "identity": ["custom-0003", "event-rev-05", "  Dawn  "],
-      "event": ["custom.dawn", "schema-09"]
+      "event": ["custom.dawn", "schema-09"], "contexts": ["context-stage"]
     },
     "sunset": {
       "base": "stars-edit", "identity": ["custom-0002", "event-rev-04", "  Sunset  "],
