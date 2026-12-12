@@ -339,7 +339,7 @@ if(SUBATHON_BUILD_RECEIPT_INTAKE_TESTS)
         LABELS "receipt-intake;acceptance;simulation;server")
 endif()
 
-# #433 S1 T1: scene validator tests; selected only as the scene-document suite.
+# #433 S1 T1 and T2: scene validator and draft tests; selected only as the scene-document suite.
 if(SUBATHON_BUILD_SCENE_DOCUMENT_TESTS)
     add_executable(server_scene_document_acceptance acceptance/scene_document_tests.cpp)
     target_link_libraries(server_scene_document_acceptance PRIVATE subathon_scene GTest::gtest_main)

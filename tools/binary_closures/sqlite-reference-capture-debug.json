@@ -208,6 +208,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/desktop_contribution_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_milestone_r1179_3_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_milestone_tests": "qt-test",
+    "build/sqlite-reference-capture-debug/tests/qt/desktop_modifier_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_timer_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006/server_milestone_006_stage1_store": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006/server_milestone_006_stage1_timing": "qt-test",

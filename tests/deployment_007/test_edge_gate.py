@@ -15,7 +15,7 @@ import threading
 import time
 import unittest
 
-from edge_harness import ADDRESS, BEARER, HOST, T1206, Edge, accept_ping, request, tcp_sockets
+from edge_harness import ADDRESS, BEARER, HOST, Edge, accept_ping, request, tcp_sockets
 from edge_seams import (Pin, admitted_tree, edge_line, gate_line, handlers, replace_copy, restart,
                         rewrite_record, server, shipped)
 from test_edge_ready import GRACE, stopped
@@ -261,11 +261,11 @@ def four(transport, tree):  # C6, C7, C12 and C1-C5 fail together: the §5 line 
     server(tree).pop('read_timeout')
 
 
-if T1206:  # C12 (§5): each E16 change alone, and C12 directly after C7 in the fixed line
-    FACTS.update({
-        'F-C12-rt-15s': (d1(lambda p, t: p.update(read_timeout='15s')), refused('C12')),
-        'F-C12-keep-alive': (d1(lambda p, t: p.update(keep_alive={'enabled': False})), refused('C12')),
-        'F-C12-order': (d1(four), refused('C6', 'C7', 'C12', 'C1-C5'))})
+# C12 (§5): each E16 change alone, and C12 directly after C7 in the fixed line
+FACTS.update({
+    'F-C12-rt-15s': (d1(lambda p, t: p.update(read_timeout='15s')), refused('C12')),
+    'F-C12-keep-alive': (d1(lambda p, t: p.update(keep_alive={'enabled': False})), refused('C12')),
+    'F-C12-order': (d1(four), refused('C6', 'C7', 'C12', 'C1-C5'))})
 
 
 class Facts(unittest.TestCase):
@@ -317,10 +317,6 @@ class Facts(unittest.TestCase):
         replace_copy(edge.private, shipped(pin.root).render(pin.template.read_bytes(), edge.env))
         self.assertEqual((control, restart(edge, args[1:], process_state, gate=pin.ready)),
                          (READY, refused('C9')))
-
-
-if not T1206:
-    del Facts.test_f_c12
 
 
 if __name__ == '__main__':

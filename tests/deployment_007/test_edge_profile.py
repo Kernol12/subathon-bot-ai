@@ -5,8 +5,10 @@ template, so a changed limit can only arrive through a reviewed template change.
 pin the template to its sources: the EXACT ST l.254 server values, buffers and response-header
 cap; ST l.250-252 protocol and body values; the SC Q5 TLS and storage facts; 64 for
 `max_conns_per_host` (593.24 item 5); `dial_timeout` as a declared template pin (removal or 0
-gives Caddy's 3 s default, httptransport.go l.216-217); the other three transport timeouts
-positive and finite (ST l.255 finite work; Go's 0 is no timeout). Four rows check behaviour.
+gives Caddy's 3 s default, httptransport.go l.216-217); the response-header and write transport
+timeouts positive and finite (ST l.255 finite work; Go's 0 is no timeout); no upstream
+`read_timeout` and the transport keys exactly `UPSTREAM_KEYS` (#1206, bundled-edge-upstream-v1
+§5). Four rows check behaviour.
 Expected values are typed from those sources, never taken from a run."""
 import json
 import os
@@ -15,7 +17,7 @@ import socket
 import threading
 import unittest
 
-from edge_harness import (ADDRESS, BEARER, CONFIG, T1206, TARGET, UPSTREAM_KEYS, Edge, EdgeCase, expected,
+from edge_harness import (ADDRESS, BEARER, CONFIG, TARGET, UPSTREAM_KEYS, Edge, EdgeCase, expected,
                           read_response, request)
 from edge_seams import handlers, server
 
@@ -63,8 +65,7 @@ class Template(unittest.TestCase):
             'V-ocsp': tls.get('disable_ocsp_stapling'),
             'V-storage': os.path.normpath(tree['storage']['root']).startswith('{env.SUBATHON_EDGE_PRIVATE}/'),
             'V-xfwd': [h.get('request', {}).get('delete') for _, h in handlers(tree, 'headers')]}
-        for name, key in (('V-up-rht', 'response_header_timeout'), ('V-up-rt', 'read_timeout'),
-                          ('V-up-wt', 'write_timeout')):
+        for name, key in (('V-up-rht', 'response_header_timeout'), ('V-up-wt', 'write_timeout')):
             value = seconds(transport.get(key))
             found[name] = value is not None and value > 0
         wanted = {
@@ -74,10 +75,10 @@ class Template(unittest.TestCase):
             'V-no-body-replace': [], 'V-no-retries': False, 'V-no-dynamic': False, 'V-no-tracing': [],
             'V-dial': '3s', 'V-maxconns': 64, 'V-tickets': {'disabled': True}, 'V-ocsp': True,
             'V-storage': True, 'V-xfwd': [['Forwarded', 'X-Forwarded-*']],
-            'V-up-rht': True, 'V-up-rt': True, 'V-up-wt': True}
-        if T1206:  # #1206 (bundled-edge-upstream-v1 §5): V-up-rt "absent" replaces "positive and finite"
-            found.update({'V-up-rt': 'read_timeout' in transport, 'V-up-keys': sorted(transport)})
-            wanted.update({'V-up-rt': False, 'V-up-keys': sorted(UPSTREAM_KEYS)})  # whole JSON keys
+            'V-up-rht': True, 'V-up-wt': True}
+        # #1206 (bundled-edge-upstream-v1 §5): V-up-rt "absent" replaces "positive and finite"
+        found.update({'V-up-rt': 'read_timeout' in transport, 'V-up-keys': sorted(transport)})
+        wanted.update({'V-up-rt': False, 'V-up-keys': sorted(UPSTREAM_KEYS)})  # whole JSON keys
         self.assertEqual(found, wanted)
 
 
