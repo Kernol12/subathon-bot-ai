@@ -1009,7 +1009,9 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       stages qualify" and was started with a Codex author under this item, with
       the assignment recorded on the issue before the start; "Record" below
       says what is recorded for the slot. A stage with a Claude
-      author never uses the fourth slot.
+      author may use the fourth slot only if the coordinator's suite
+      enrolment allowed under "When the slot is released" below is the only
+      part of the stage written by any Claude session.
     - **Counting.** Each In progress task counts in exactly one slot. At most
       three tasks hold ordinary slots and at most one holds the fourth slot.
       The different-module limit and the limit of one migration apply across
@@ -1041,7 +1043,16 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
         fix, a takeover under "Claude takeover after a filter-refused Codex
         author or helper" and a shared-file edit written by the coordinator.
         Integrating an existing edit, reviewing and read-only help follow
-        their existing role rules and do not by themselves release the slot;
+        their existing role rules and do not by themselves release the slot.
+        One shared-file edit is excepted (owner decision, 2026-12-12): the
+        suite enrolment that "Kinds of work" above assigns to the coordinator
+        does not release the slot. The coordinator records the exact CI job
+        and library-list lines in the assignment before writing them. Once
+        the Codex author's work for the stage has been committed and checked,
+        the coordinator adds only those lines in one separate final commit
+        for the stage. The stage's existing review sequence covers that
+        commit too. Any other edit to the stage by the coordinator releases
+        the slot before the edit is made;
       - when the task parks;
       - when the owner ends this item or the Claude trial, at that moment.
     - **Leaving the slot.** Apply the following in order whenever the task
