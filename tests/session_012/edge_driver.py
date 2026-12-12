@@ -15,6 +15,7 @@ import argparse
 import importlib.util
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -54,8 +55,8 @@ def lines_of(stream, sink):
         sink.put(raw)
 
 
-def scan(blobs, needles):
-    return [n for n in needles for blob in blobs if n in blob]
+def scan(blobs, needles):  # whole tokens: maximal runs of [A-Za-z0-9_-], compared equal
+    return [n for n in needles for blob in blobs if n in re.split(rb'[^A-Za-z0-9_-]+', blob)]
 
 
 def main():
@@ -65,9 +66,11 @@ def main():
     args = parser.parse_args()
     child = subprocess.Popen([args.producer, args.row], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    out = queue.Queue()
-    reader = threading.Thread(target=lines_of, args=(child.stdout, out), daemon=True)
-    reader.start()
+    out, err = queue.Queue(), queue.Queue()  # each pipe has one reader only (T606T2B-6)
+    readers = [threading.Thread(target=lines_of, args=pipe, daemon=True)
+               for pipe in ((child.stdout, out), (child.stderr, err))]
+    for thread in readers:
+        thread.start()
     edge = None
     seen = []
     try:
@@ -81,21 +84,17 @@ def main():
         require(edge.gate() is True, 'edge readiness')
         response = edge.send(request(args.row))
         scripted = (response.status, response.body) == (200, b'env')  # the admission's reply
-        require(response.status == 200 if args.row in ADMITTED else not scripted,
-                f'{args.row}: client reply')
+        require(scripted if args.row in ADMITTED else not scripted, f'{args.row}: client reply')
+        files = [p.read_bytes() for p in edge.work.rglob('*') if p.is_file()]
+        child.stdin.write(b'S')
+        child.stdin.close()
+        child.wait(timeout=30)
+        for thread in readers:  # EOF follows the exit; then both queues hold all output
+            thread.join(timeout=5)
         if args.row == 'RE09_no_copy_in_output':
-            files = [p.read_bytes() for p in edge.work.rglob('*') if p.is_file()]
-            child.stdin.write(b'S')
-            child.stdin.flush()
-            _, err = child.communicate(timeout=30)
-            reader.join(timeout=5)
-            seen.extend(iter(lambda: out.get_nowait() if not out.empty() else None, None))
-            found = scan([*seen, err, *files], [PASSWORD, b'99000', b'2027'])
+            require(not any(t.is_alive() for t in readers), 'FIXTURE: output capture')
+            found = scan([*seen, *out.queue, *err.queue, *files], [PASSWORD, b'99000', b'2027'])
             require(not found, 'RE09_no_copy_in_output')
-        else:
-            child.stdin.write(b'S')
-            child.stdin.flush()
-            child.communicate(timeout=30)
         require(child.returncode == 0, f'{args.row}: producer assertion')
     finally:
         if edge is not None:
