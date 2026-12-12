@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "support/sqlite_test_support.hpp"
+#include "support/writer_connections.hpp"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -824,6 +825,7 @@ class SqliteMigrationTests final : public QObject {
     void lostCommitAckFailsClosedWithPhysicalTarget() {
         SqliteWriter writer;
         QCOMPARE(writer.open(path_), StorageError::none);
+        const auto open = qt_test_support::writer_connections();
         QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
                      writer, WorkControlFault::lose_next_commit_ack),
                  StorageError::none);
@@ -855,6 +857,9 @@ class SqliteMigrationTests final : public QObject {
         });
         QCOMPARE(admission.error, StorageError::none);
         QTRY_COMPARE(order.size(), 3);
+        // STORAGE-047 R1170TF-2: the migration route's fail-close closed the owner's connection
+        // (writer-transactions-v1 l.186, sqlite-writer-v1-corrections C6).
+        QCOMPARE(qt_test_support::writer_connections(), open - 1);
         QCOMPARE(order, QList<int>({1, 2, 3}));
         failed(first, MigrationReason::uncertain_outcome, WorkError::uncertain_outcome,
                TransactionOutcome::outcome_unknown);
@@ -878,6 +883,7 @@ class SqliteMigrationTests final : public QObject {
         const auto before = fixture_->snapshot();
         SqliteWriter writer;
         QCOMPARE(writer.open(path_), StorageError::none);
+        const auto open = qt_test_support::writer_connections();
         QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
                      writer, WorkControlFault::lose_next_rollback_ack),
                  StorageError::none);
@@ -913,6 +919,7 @@ class SqliteMigrationTests final : public QObject {
         });
         QCOMPARE(admission.error, StorageError::none);
         QTRY_COMPARE(order.size(), 3);
+        QCOMPARE(qt_test_support::writer_connections(), open - 1); // R1170TF-2, as above
         QCOMPARE(order, QList<int>({1, 2, 3}));
         failed(first, MigrationReason::uncertain_outcome, WorkError::uncertain_outcome,
                TransactionOutcome::outcome_unknown);

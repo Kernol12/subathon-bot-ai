@@ -6,6 +6,7 @@
 // storage-021.controls, with the donor as its argument.
 #include "../storage_021/fake_ops02_update_hold.hpp"
 #include "../storage_021/owner_checks.hpp"
+#include "../support/writer_connections.hpp"
 #include "path_forms.hpp"
 
 #include <QCoreApplication>
@@ -36,6 +37,7 @@ struct Latched {
         auto inspected = inspect_v22_pre_open(file.path(), setup_profile);
         require(std::holds_alternative<V22PreOpenWitness>(inspected), "Authenticate the donor");
         require(owner->open(file.path(), setup_profile) == StorageError::none, "Open the owner");
+        const auto open = qt_test_support::writer_connections();
         require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
                     *owner, commit
                                 ? WorkControlFault::lose_next_commit_ack
@@ -55,6 +57,9 @@ struct Latched {
         require(result.work.transaction == TransactionOutcome::outcome_unknown &&
                     result.reason == MigrationReason::uncertain_outcome,
                 "The rebuild reports outcome_unknown / uncertain_outcome");
+        // R1170TF-2: the latched retire closes the owner's connection (C2 (c), C8).
+        require(qt_test_support::writer_connections() == open - 1,
+                "The latched retire closed the owner's connection");
         require_retired(*owner);
     }
     QString path() const { return file.path(); }

@@ -75,7 +75,9 @@ class V23OwnerConnection {
 
 // How the writer continues after the fenced job. Every non-normal state
 // other than a verified v23 commit closes the connection before delivery.
-enum class V23OwnerState { normal, committed_v23, retire };
+// retire_latched is a retire after an outcome_unknown / uncertain_outcome result: the
+// close keeps the path lease latched (sqlite-writer-v1 corrections 2 (c) and 8).
+enum class V23OwnerState { normal, committed_v23, retire, retire_latched };
 using V23OwnerJob = std::function<V23OwnerState(V23OwnerConnection &)>;
 
 namespace testing {

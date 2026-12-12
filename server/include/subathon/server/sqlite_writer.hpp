@@ -184,6 +184,9 @@ class SqliteWriter final : public QObject {
     using WorkCompletion = std::function<void(SqliteWorkResult)>;
     explicit SqliteWriter(QObject *parent = nullptr);
     ~SqliteWriter() override;
+    // One writer per canonical file in this process. A path whose writer ended in an uncertain
+    // outcome is latched and returns restart_required until the process restarts
+    // (docs/contracts/sqlite-writer-v1-corrections.md, correction 2).
     [[nodiscard]] StorageError open(const QString &path, StorageLimits limits = {});
     [[nodiscard]] StorageError enqueue(const WriteBatch &batch, Completion completion);
     [[nodiscard]] StorageError enqueue_work(Work work, WorkCompletion completion);
