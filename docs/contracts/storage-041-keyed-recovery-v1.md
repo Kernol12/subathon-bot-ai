@@ -1,23 +1,28 @@
 # STORAGE-041 keyed durable recovery storage v1
 
-Task #835, "[STORAGE-003] Map pause signals and keyed durable recovery", task ID STORAGE-041
-(advisor 835.1). Tier A, module storage. Contract stage C1, base main `e25bae6d`. Status:
-proposal for the independent Tier A contract review. Nothing here is implemented or tested.
-
-**Sources.** "r3 l.N": STORAGE-003 r3, #318 comment 7062487409 (sha256 `1b265c92…8d91`).
-"fix2 l.N": the 182 A writer/catalog prerequisite fix2 (sha256 `1ea6643d…26dd`), found by this
-stage and bound under 835.2 ("bind to it if found"). Allowance: #1252,
-`server/src/keyed_recovery_writer_access.hpp`. "keyed.hpp": #1133's
+Task #835 "[STORAGE-003] Map pause signals and keyed durable recovery", ID STORAGE-041 (835.1).
+Tier A, module storage. Contract C1, part C1a (layout and admission), fix round 1 on
+`6939ff6c`, base main `e25bae6d`. Part C1b, `storage-041-keyed-resolution-v1.md`, holds
+resolution and restore (§9, §11-§13); both parts share one section numbering, and a bare §
+or label names whichever part holds it (835.5 Q1). Nothing here is implemented or tested.
+**Sources:** "r3 l.N": #318 comment 7062487409 (sha256 `1b265c92…8d91`). "fix2 l.N": the
+182 A writer/catalog prerequisite fix2 (sha256 `1ea6643d…26dd`), the governing layout
+(835.3 Q1). Allowance: #1252, `server/src/keyed_recovery_writer_access.hpp`. "keyed.hpp":
 `core/include/subathon/core/downtime_recovery_keyed.hpp`. "v22":
-`server/src/sqlite_v22_catalog.cpp`. Specification v0.45 §4 "Recovery checkpoints
-and review", TIMER-08 and TIMER-09 govern behaviour. **NEW** marks a decision made here;
-**ASSUMPTION** marks a reading for review. Every other rule restates a cited source. Open
-questions Q1-Q4 for the advisor are in the C1 evidence `open-questions.md`.
+`server/src/sqlite_v22_catalog.cpp`. "follow": `server/src/sqlite_clock_follow.cpp`.
+Specification v0.45 §4 "Recovery checkpoints and review", TIMER-08 and TIMER-09 govern
+behaviour. **NEW** marks a decision made here, **ASSUMPTION** a reading for review; other
+rules restate a cited source. Advisor 835.3 (#835 comment 7660959594) answered Q1-Q4; 835.4
+(comment 7661167451) ruled on the C1 review; 835.5 (comment 7661462539) approved the split
+and ruled the resolve head move (C1b K4).
 
 ## 1. Scope
 
-Not owned: kind 3–6 bodies and #720 hydration (Q2), live projection, cadence and Review
-workload (#836), host and catalog selection (#294).
+C1 holds the layout and admission of kinds 0, 1, 2 and 7. A second contract file C2 of #835
+(835.3 Q2), started after C1 approves, defines the kind 3–6 body grammar, ScheduledPauseState
+(#720) hydration, delivered identities, same-lineage deduplication and terminal demotion. Not
+owned by #835: live projection, cadence and Review workload (#836), host and catalog selection
+(#294).
 
 ## 2. Evidence kinds (fix2 l.50)
 
@@ -25,41 +30,62 @@ workload (#836), host and catalog selection (#294).
 | --- | --- | --- | --- |
 | 0 | Revision root: operation identity, `member_count` includes the root (fix2 l.49) | none | §3 |
 | 1 | Immutable episode admission | none | §3–§8 |
-| 2 | Immutable resolution of its matching kind 1 | kind 1 | §9 |
-| 3 | Keyed #720 admission | none | Q2 |
-| 4 | Genuine or reconciled stop | kind 3 | Q2 |
-| 5 | Immutable epoch/zone binding | none | Q2 |
-| 6 | Terminal demotion; never expiry | kind 3 | Q2 |
+| 2 | Immutable resolution of its matching kind 1 | kind 1 | C1b §9 |
+| 3–6 | Keyed #720 admission; stop; epoch/zone binding; terminal demotion (never expiry) | 4, 6: kind 3 | C2 |
 | 7 | One chunk (page) of one evidence document | its typed parent | §4 |
 
-Shape: v22:461, page_once :390-391, episode_once :382-383; same DDL on v23-v25. **No new
-successor head or migration is needed for §3–§9.** No kind is assigned here: fix2 and 835.2's
-fallback agree on kind 1 (episode) and kind 7 (pages); the review checks the binding.
+Shape: v22:461; unique indexes episode_once :382-383, operation_once :388-389, page_once
+:390-391; same DDL on v23-v25. **No new successor head or migration is needed.**
 
-## 3. The keyed episode revision
+## 3. Revisions (route B, 835.4)
 
 - **L1.** Review admission (r3 l.93-95) is one adopted keyed-recovery work with one COMMIT
   (r3 l.43), admitted through `KeyedRecoveryWriterAccess::enqueue` with the increment of §7.
-- **L2.** It appends revision r+1 through the #834 follow (`sqlite_clock_follow_p.hpp:6-8`):
-  root (r+1, 0); episode (r+1, 1); NEW: pages (r+1, 1+k), k = 1 … N, directly after their
-  parent. `member_count` = 2 + N (N = 0 when inline).
-- **L3.** Write order: root, episode, pages in ascending k, then the slot CAS. The page link is
-  an immediate (non-deferrable) foreign key (v22:461), so the parent precedes its pages.
-- **L4.** The slot CAS advances generation and revision as #834 does and sets the pending pair
-  to (r+1, 1). The pending pair exists iff the slot pause mask has RecoveryReview (fix2 l.50).
+- **L2.** fix2 l.49: "Every semantic revision owns one root at ordinal 0 with operation identity
+  and member_count including root, plus ordinals 1 through member_count−1". Main's follow
+  refuses a slot root whose `member_count` is not 1 (follow:315) and stays unchanged. From the
+  checked cut S(g, r) every keyed write appends two revisions (NEW): member revision r+1, a root
+  with `member_count` 1 + its members (admission: episode (r+1, 1) and, NEW, pages (r+1, 1+k),
+  k = 1 … N, so 2 + N); then slot revision r+2, a root with `member_count` 1 and no members.
+  The slot moves to S(g+2, r+2) and never names r+1 (v22:459: revision ≤ generation, pending ≤
+  revision).
+- **L3.** No write goes through main's follow: `clock_follow` appends its root at slot revision
+  + 1 (follow:337), the member revision here, and its CAS cannot set the pending pair or
+  document (follow:358-363). The writes are #835's own. Kept from #834 unchanged: the checks of
+  `clock_follow_basis` (follow:276-327, member_count 1 at r), the root envelope (follow:249), the
+  one-row `changes()` check (follow:382-389) and the joined select (follow:15-29). Admission:
+  - **A1.** The before-cut checks of follow:276-324; the pending pair is NULL, else refuse (a
+    pending episode takes the reload path); g, r < max − 1, else `resource_limit` before any
+    write. Admission moves no head (NEW, 835.5 Q3): the Review hold is the slot's
+    RecoveryReview and pending pair, and the wait debits neither Main nor Grace (r3 l.97).
+  - **A2.** Root (r+1, 0): installation, timer, lineage = the slot document's; base_token,
+    configuration_ref = the head's; ledger_revision = the slot's; operation_scope = the work's;
+    NEW (835.5 Q3): operation_ref = SHA-256 of the first member's document; document = the
+    envelope (scope, that ref, head token, head token, g, r, g+1, r+1). Then `changes()` = 1.
+  - **A3.** Episode (L5), then pages in ascending k (L6); the page link is an immediate foreign
+    key (v22:461).
+  - **A4.** Root (r+2, 0): as A2 with the work's own operation_ref and the envelope (scope, ref,
+    head token, head token, g+1, r+1, g+2, r+2). Then `changes()` = 1. NEW (835.5 Q3): the
+    work's operation key (scope, ref) is a caller input, an unknown capability (C1b §14); the
+    store never derives or defaults it.
+  - **A5.** Slot CAS to generation g+2, revision r+2, pending (r+1, 1), document = the before-cut
+    document with RecoveryReview set (M1), pending durations cleared (M3) and the frontier of P4;
+    other columns unchanged; WHERE singleton=1, base_token, configuration_ref, generation and
+    revision equal the before-cut's, root_ordinal=0, pending_revision IS NULL. `changes()` = 1.
+- **L4.** The pending pair exists iff the slot pause mask has RecoveryReview (fix2 l.50): A5
+  sets both, K1 (C1b) clears both.
 - **L5.** Episode row: installation, timer, lineage = the slot document's (§11); base_token,
-  configuration_ref = the new head's; ledger_revision = the slot's; episode_ref §6; document §4.
-- **L6.** Page rows share the parent's revision, installation, timer, lineage, base_token,
-  configuration_ref and ledger_revision; operation fields, episode_ref and schedule fields are
-  NULL; link = (r+1, 1); `page_no` = k (fix2 l.51; v22:461 CHECKs).
-- **L7.** Before COMMIT the same session reads back the joined head/slot/root (#834), the
-  parent with its fanout (§8 V1-V2) and every page (§8 V3), and compares each with what it
-  bound (r3 l.224). A mismatch refuses the unit before COMMIT.
-- **L8.** #834's follow refuses a root whose `member_count` is not 1
-  (`sqlite_clock_follow.cpp:315`). NEW: the follow accepts `member_count` ≥ 1 and leaves member
-  checking to the reader of each member (§8); every other follow check is unchanged.
-- **L9.** A duplicate page or a second kind-1 row for the same (installation, episode_ref) is
-  refused by its unique index; the work ends with the writer's SQL error and known rollback.
+  configuration_ref = the head's; ledger_revision = the slot's; episode_ref §6; document §4.
+- **L6.** Page rows share the parent's revision, installation, timer, lineage, base_token and
+  configuration_ref (fix2 l.51) and, NEW, ledger_revision; operation fields, episode_ref and
+  schedule fields are NULL; link = (r+1, 1); `page_no` = k (fix2 l.51; v22:461 CHECKs).
+- **L7.** Before COMMIT the session reads back the joined head/slot/root (A5's slot, root r+2),
+  both roots in full, the parent with its fanout (§8 V1-V2) and every page (§8 V3), and compares
+  each with what it bound (r3 l.224). A mismatch refuses before COMMIT.
+- **L8.** Later works read S(g+2, r+2) with a member_count 1 root: main's follow and fence apply
+  unchanged, and the follow keeps the pending pair and slot document (follow:365-366).
+- **L9.** A duplicate page, a second kind 1 for the same (installation, episode_ref) or a root
+  repeating (installation, scope, ref) is refused by its unique index: SQL error, known rollback.
 
 ## 4. Framing and paging (fix2 l.51)
 
@@ -67,15 +93,16 @@ All integers are big-endian. The `document` of a kind-1 or kind-2 row is one of:
 
 | Form | Bytes | Total |
 | --- | --- | --- |
-| Inline | tag `00`, u32 body length B, body | 5 + B, with 1 ≤ B ≤ 262,139 |
+| Inline | tag `00`, u32 body length B, body | 5 + B, with B ≤ 262,139 (fix2 l.51) |
 | Chunked | tag `01`, u32 total T, u32 count N, 32-byte SHA-256 of the body | 41 |
 
+B ≥ 1 because every kind-1 and kind-2 body starts with its form byte (B1, K2).
 - **F1.** Inline iff the body has at most 262,139 bytes; chunked iff it has more. A chunked
   parent with T ≤ 262,139 is non-canonical.
 - **F2.** N = ceil(T / 262,144). Pages 1 … N−1 hold exactly 262,144 bytes; page N holds
   T − (N−1) × 262,144 bytes, a full page on an exact multiple. Page k holds body bytes
   [(k−1) × 262,144, min(k × 262,144, T)). Pages carry raw bytes and no framing of their own.
-- **F3.** Kind-2 bodies are always inline (§9). Examples X1-X5.
+- **F3 (NEW, from F1 and K2's maximum).** Kind-2 bodies are always inline. Examples X1-X5.
 
 ## 5. Episode body grammar v1
 
@@ -105,7 +132,7 @@ All integers are big-endian. The `document` of a kind-1 or kind-2 row is one of:
 
 - **R1 (NEW).** `record_ref` = the 32-byte SHA-256 of the encoded `RecoveryKeyedPreview`;
   `RecoveryKeyedRecordRef.version` = 1. The reader recomputes and compares it (§8 V7).
-- **R2 (NEW).** `episode_ref` = the 32-byte SHA-256 of the episode body. For a chunked parent
+- **R2 (NEW).** `episode_ref` = the 32-byte SHA-256 of the episode body; for a chunked parent
   it equals the header digest.
 - **R3 (NEW).** Input basis, built by the store from the slot cut read at restart:
   `timer_lineage` = slot lineage bytes (§11); `checkpoint_ref` = i64 generation then i64
@@ -115,7 +142,8 @@ All integers are big-endian. The `document` of a kind-1 or kind-2 row is one of:
 
 ## 7. Sizes and work increments
 
-Measured by `sizes-final.py` in the evidence folder. Refs at their 4,096-byte maxima.
+Measured by `sizes-final.py` (C1 r2 evidence), `sizes-fix1.py` and `sizes-fix1b.py` (fix 1
+evidence): refs at 4,096 bytes, rows read before the work at their DDL maxima.
 
 | Quantity | Value |
 | --- | --- |
@@ -129,34 +157,50 @@ Measured by `sizes-final.py` in the evidence folder. Refs at their 4,096-byte ma
 - **S1.** Overhead is what the tariff does not charge: 4 bytes per reference (record: 7 plus one
   per closure row, ≤ 16,384; input: 11 plus one per schedule (≤ 128, keyed.hpp:24) and retained
   row, entries ≤ 16,384), 4 per vector or span count, ≤ 1 per pause mask.
-- **S2.** A body above B_max is refused: by the writer before any SQL, by the reader before any
-  page fetch (§8 V2).
-- **S3 (NEW).** Fixed increments, requested for every work of the kind whatever its actual size:
+- **S2.** A body above B_max is refused by the writer before any SQL and by the reader before
+  any page fetch (§8 V2).
+- **S3 (NEW).** Recovery parts (fixed increments, requested for every work of the kind whatever
+  its size): admission's 98 INSERTs (episode, 97 pages) and 98 SELECTs binding revision and
+  ordinal (16 bytes; the parent returns 21 + 2 fanout cells); reload and resolve: the SELECTs.
+  Ordinary parts (S5): roots, slot, head, kind 2, witnesses, readbacks.
 
-| Work | Statements | Bound bytes | Rows | Result bytes |
+| Work, part | Statements | Bound bytes | Rows | Result bytes |
 | --- | --- | --- | --- | --- |
-| Admission (L1) | 196 | 27,330,858 | 98 | 27,329,306 |
-| Reload or resolve (§8, §9) | 98 | 1,568 | 98 | 27,329,306 |
-| #1252 caps | 196 | 27,459,668 | 98 | 27,459,668 |
+| Admission (L1), recovery increment | 196 | 27,330,858 | 98 | 27,329,306 |
+| Reload or resolve (§8, §9), recovery increment | 98 | 1,568 | 98 | 27,329,306 |
+| #1252 caps on an increment | 196 | 27,459,668 | 98 | 27,459,668 |
+| Admission A1-A5 and L7, ordinary | 11 | 164,492 | 8 | 562,098 |
+| Reload with its write (§8), ordinary | 8 | 127,326 | 6 | 524,940 |
+| Resolve without head move (K1), ordinary | 13 | 259,140 | 9 | 656,730 |
+| Resolve head move (C1b K4), added, for every b ≤ 1,024 balances | 5 | 303,240 | 2 | 274,560 |
+| Resolve with head move, ordinary | 18 | 562,380 | 11 | 931,290 |
+| open() (`docs/contracts/writer-transactions-v1.md:221-225`) | 64 | 1,048,576 | 1,024 | 1,048,576 |
 
-- **S4.** Admission: 98 INSERTs, 98 SELECTs binding revision and ordinal (16 bytes); the parent
-  SELECT returns 21 + 2 fanout cells; guard companions are uncharged. Reload: the SELECTs only.
-- **S5.** One meter (keyed_recovery_writer_access.hpp:11-17). The increment is sized for the
-  recovery parts alone; the ordinary parts (head, root, slot, #312 bundle, hold, kind-2 row,
-  `changes()` witnesses, joined readback) are sized to fit the open() limits. A work over its
-  meter gives `resource_limit` or `result_limit` with known rollback, or `outcome_unknown` when
-  the rollback is not confirmed (W6).
+- **S4 (NEW).** Evidence INSERTs (kinds 1, 2, 7) carry no `changes()` witness: an INSERT with
+  no conflict clause inserts one row or fails, and L7 reads every row back. Witnesses are one per
+  root INSERT, slot CAS and head CAS: at most 4 per work, never 98. K4's H1 and H2 carry none;
+  its H3 proves them.
+- **S5.** One meter (keyed_recovery_writer_access.hpp:11-17): each counter is the open() limit
+  plus the increment. The ordinary parts fit the open() limits alone, for every state within
+  `balances_per_state` 1,024 (`sqlite-application-bundle-v1.md:372`): a resolve head move
+  binds no balance and returns no balance row (C1b K4). No keyed work calls `meter_review`
+  (:62-64), reached only through `ContributionReviewWriterAccess::meter`
+  (`sqlite_writer.cpp:1880-1882`, called from `contribution_review_dispatch.hpp:35`), so its
+  clamp 768 × 8,448 + 2 MiB = 8,585,216 bound bytes (`sqlite_writer.cpp:874-880`) never applies.
+  A work over its meter gives `resource_limit` or `result_limit` with known rollback, or
+  `outcome_unknown` when the rollback is not confirmed (W6). No merged writer limit changes.
 
 ## 8. Reading and validation order
 
-Reload reads the episode the slot's pending pair names; resolve reads the same. The first
-failing step decides; every failure is "contradictory durable data" and blocks restore (W6).
+Reload and resolve read the episode the slot's pending pair names. The first failing step
+decides; restore returns the W6.6 refusal naming the W6 rule and the failing V-step or core
+refusal, and UnknownVersion stays distinct from contradictory data (r3 l.38-39). A reload that
+writes (resumed wait, r3 l.109) appends a slot revision as A4-A5, keeping pending pair and mask.
 
 1. **V1.** Exactly one row at the pending pair, kind 1, refs within v22 bounds, episode_ref
    present, refs equal to the slot's installation, timer and lineage.
-2. **V2.** Framing and fanout, before any page body: the document is canonical per F1; the
-   parent row's cells `count(*)` and `max(page_no)` of kind-7 rows linked to it equal N
-   (0 and NULL when inline); T ≤ B_max.
+2. **V2.** Before any page body: the document is canonical per F1; the parent's cells `count(*)`
+   and `max(page_no)` of kind-7 rows linked to it equal N (0 and NULL inline); T ≤ B_max.
 3. **V3.** For k = 1 … N, the row at (r, o+k): kind 7, link (r, o), page_no k, shared columns
    equal the parent's (L6), length per F2.
 4. **V4.** SHA-256 of the concatenated pages equals the header digest.
@@ -166,21 +210,9 @@ failing step decides; every failure is "contradictory durable data" and blocks r
    `basis.timer_lineage` equals the row's lineage_ref; `checkpoint_ref` names a revision below
    the episode's revision.
 8. **V8.** `replay_keyed_downtime_recovery(input, record)` returns the stored preview
-   (keyed.hpp:225-231); any refusal blocks restore.
+   (keyed.hpp:225-231).
 
 Nothing decoded is disclosed before V8 passes (fix2 l.51).
-
-## 9. Resolution row (kind 2)
-
-- **K1.** Resolution (r3 l.99-108) is one keyed-recovery work with the reload increment. It
-  runs §8, then `resolve_keyed_recovery_review`, then appends kind 2 at a new revision, links
-  it to the episode, clears the pending pair and RecoveryReview, and reads it back.
-- **K2 (NEW).** Body = form byte `01`, then `RecoveryKeyedReviewResolution` per B2 without
-  `resolution.basis` and `resolution.selected_at_restart`. Core sets them to the input basis and
-  the record's Freeze or Count proposal (`downtime_recovery.cpp:705-707`, `:742-744`); the
-  reader rebuilds them from the episode. Maximum body 69,883 bytes, so always inline.
-- **K3.** One resolution per episode: `subathon_clock_episode_once` (installation, episode_ref,
-  kind). A kind-2 row whose episode_ref or link differs from its kind 1 is contradictory.
 
 ## 10. W6: uncertainty reconciliation (ASSUMPTION, fail-closed; 835.1)
 
@@ -189,67 +221,31 @@ From r3 l.17-18, l.38-39, l.75-81, l.144-145, l.151-155; no older W6 source exis
   encoding, storage and restore; no default, zero or empty value stands for it.
 - **W6.2** An unknown outcome blocks restore. After `outcome_unknown`, or a body failure after
   COMMIT, of admission, reload write or resolution: no publication, anchor or dependent effect.
-- **W6.3** An independent reopen decides: the exact new closure (root, episode, all pages,
-  slot, hold) reconciles once; the exact old closure with no effect admits a fresh attempt;
-  anything mixed, partial or unproved stays blocked. No blind retry.
+- **W6.3** An independent reopen decides and itself writes nothing. The exact new closure (both
+  roots, every member, the slot at S(g+2, r+2)) restores as committed: V1-V8 pass and the Review
+  wait returns for its pending pair. The exact old closure with no effect admits a fresh attempt.
+  Anything mixed, partial or unproved stays blocked. No blind retry.
 - **W6.4** A failure of §8 blocks restore; it never reads as "no episode".
 - **W6.5** A known unavailability inside the record (gap or keyed) is a retained fact, not a
   failure: it selects the #181 hold (r3 l.93) and restore proceeds.
 - **W6.6** "Blocked" means: the restore entry returns a typed refusal naming the W6 rule, makes
   no write, keeps the file bytes, and publishes nothing.
 
-## 11. G834-1 restart restore (#318 comments 7284147343, 7284155206)
-
-- **G1.** The #835 store is the only production caller of `stage_clock_checkpoint_initial`
-  (`sqlite_clock_checkpoint.hpp:48-52`); installation, timer and lineage come from the admitted
-  Start that calls it, then the slot document binds them (`sqlite_clock_follow.cpp:90-98`).
-  Main admits the initial stage on v22 only (`sqlite_application_bundle.cpp:92`): Q3.
-- **G2.** Restore reads the slot's installation, timer and lineage first. The pending episode
-  (V1), the input basis (R3) and every new evidence row must equal them, else restore is
-  blocked (W6.6).
-- **G3.** A store with no slot has no checkpoint to restore (r3 l.248): restore refuses and
-  never stages an initial checkpoint itself.
-
-## 12. `last_proved_frontier` (1133.1)
-
-- **P1 (NEW).** `delivery.last_proved_frontier` = the restored cut's slot frontier (fix2 l.52).
-- **P2 (ASSUMPTION).** With both present, a frontier after the cut's checkpoint UTC is
-  contradictory and blocks restore.
-- **P3.** A slot coverage hold present at the cut sets `declared_unavailable` =
-  UnresolvedFrontier (r3 l.145; keyed.hpp:100-102).
-- **P4.** After the restore commits, the slot frontier is the restart UTC iff the keyed outcome
-  is a closure; otherwise it stays `last_proved_frontier` (r3 l.144-145).
-
-## 13. Slot pause mapping (fix2 l.52; `pause_policy.hpp`)
-
-- **M1.** Pause mask bit i is `PauseReason` index i (Manual … StreamStatusUnknown); pending
-  durations in `PauseState` order (offline, client, unknown); then the notice.
-- **M2.** Stream fact status is `StreamStatus` index (Online 0, Offline 1, Unknown 2); client
-  fact connected 0 or 1. An absent fact and an admitted Unknown stay distinct (r3 l.29).
-- **M3.** Before the first restored live state, resumed wait included, restore applies
-  `clear_pause_pending_at_restart` (`pause_policy.hpp:107`; r3 l.19-21); the episode input keeps
-  the stored pending values.
-- **M4.** Fresh facts after restart go through `observe_stream_signal` and
-  `observe_client_signal` (`pause_policy.hpp:84`, `:96`) and compose on one PauseState.
-
 ## 14. Dependency capabilities
 
 | Capability | Source | Status |
 | --- | --- | --- |
-| v22 evidence DDL, page/episode unique indexes, immediate link FK | v22:461, :382-391 | contracted |
+| v22 evidence DDL, unique indexes, immediate link FK, slot CHECKs | v22:382-391, :459, :461 | contracted |
 | Same clock DDL on v23-v25 | `v23_executor/step_data.cpp`; no entry names a clock object | observed |
-| Keyed allowance, caps, one meter, refusal order | keyed_recovery_writer_access.hpp:11-66 | contracted |
-| Guard companions uncharged | `sqlite_guarded_projection.hpp:17-19` | contracted |
+| #834 follow basis, root envelope, changes() check, joined select | follow:15-29, :249, :276-327, :382-389 | contracted |
+| Keyed allowance, caps, one meter, refusal order; guard companions uncharged | keyed_recovery_writer_access.hpp:11-66; `sqlite_guarded_projection.hpp:17-19` | contracted |
 | QSQLITE binds and returns 262,144-byte BLOBs | #1252 CK8 | observed |
-| Correlated `count(*)`/`max()` in a guarded SELECT | none | unknown: T2 checks it |
+| Correlated `count(*)`/`max()` in a guarded SELECT (V2; C1b K4 proof) | none | unknown: T2 checks it |
 | Keyed preview, replay, wait, resolve | keyed.hpp:201-305 | contracted |
-| Resolution's basis and selected proposal | `downtime_recovery.cpp:705-707, :742-744` | observed |
 | SHA-256 | `QCryptographicHash::Sha256`, used at `reference_application.cpp:315` | contracted |
 | Lost-ack and body-fault seams | writer `lose_next_commit_ack`; #834 W4 | observed |
-| Ordinary parts of a keyed work fit open() | none | unknown: T2 measures |
-| Admitted Start producer of installation/timer/lineage | none on main | unknown (Q3) |
-| Restart observation, gap qualification | #294, #836 | unknown: tests supply them |
-| #720 ledger hydration within writer budgets | none | unknown (Q2) |
+| Ordinary parts of a keyed work fit open() | §7 S3-S5 (`sizes-fix1.py`, `sizes-fix1b.py`) | derived |
+| #720 ledger hydration within writer budgets | none | defined in C2 (835.3 Q2) |
 
 ## 15. Examples
 
@@ -257,16 +253,16 @@ Refs are 1 byte unless "max" (4,096). "Blocked" is W6.6. Each row drives one T2 
 
 | ID | Rule | Input | Expected |
 | --- | --- | --- | --- |
-| X1 | F1, L2 | body 1,000 | inline document 1,005; member_count 2; no kind 7 |
+| X1 | F1, L2 | body 1,000 | inline document 1,005; member root member_count 2; no kind 7 |
 | X2 | F1 | body 262,139 | inline 262,144 bytes |
-| X3 | F1-F2 | body 262,140 | chunked 41; N 1; page 262,140; member_count 3 |
+| X3 | F1-F2, L2 | body 262,140 | chunked 41; N 1; page 262,140; member root 3; slot root 1; S(g+2, r+2) |
 | X4 | F2 | body 524,288 | N 2; pages 262,144 and 262,144 |
 | X5 | F2 | body 524,289 | N 3; last page 1 |
-| X6 | S3 | body B_max, refs max | N 97, last 135,825; commits within the admission increment |
+| X6 | S3 | body B_max, refs max | N 97, last 135,825; commits within open() plus the admission increment |
 | X7 | S5 | X6 plus ordinary bindings 1 byte above the work's remaining bound meter | `resource_limit`, known rollback, file unchanged |
 | X8 | L7 | readback differs from bound page | refused before COMMIT; old closure |
 | X9 | L9 | second kind 1, same episode_ref | SQL error, known rollback |
-| X10 | L8 | contribution after X3's cut | follow accepts member_count 3; pending pair kept |
+| X10 | L8 | contribution after X3's admission | follow accepts root r+2 (member_count 1); root r+3 member_count 1; pending (r+1, 1) and slot document kept |
 | X11 | V2 | X4 store with page 2 removed | blocked; no page body read |
 | X12 | V2 | X4 store plus page 3 | blocked |
 | X13 | V2 | X5 store, page 3 renumbered 4 | blocked (max 4 ≠ 3) |
@@ -281,19 +277,13 @@ Refs are 1 byte unless "max" (4,096). "Blocked" is W6.6. Each row drives one T2 
 | X22 | V6 | preview version 2, hash recomputed | blocked (UnknownVersion) |
 | X23 | V7 | record_ref not the preview's SHA-256 | blocked |
 | X24 | V8 | other well-formed record, hashes recomputed | blocked (RecordMismatch) |
-| X25 | V1, G2 | slot lineage differs from episode lineage | blocked |
-| X26 | R3, G2 | valid store, reload | input basis = slot lineage, cut generation/revision, config ref |
-| X27 | W6.2-3 | admission with lost COMMIT ack | fenced; reopen finds full closure: reconciled once |
-| X28 | W6.3 | lost ack, reopen finds old closure | fresh admission allowed |
+| X27 | W6.2-3 | admission with lost COMMIT ack | `outcome_unknown` with uncertain_outcome (writer fail-closed); an independent reopen passes V1-V8 on the new closure and returns the Review wait for (r+1, 1); it writes no evidence row; a second reopen gives the same result |
+| X28 | W6.3 | lost ack, reopen finds old closure | restore admits a new episode at the next revisions as in X3 |
 | X29 | W6.3 | lost ack, reopen copy without page 2 | blocked |
-| X30 | W6.5 | record with gap Unknown, Count configured | restore proceeds with the Review hold |
-| X31 | K1-K2 | resolve Freeze on X3 | kind 2 inline, linked; pending cleared; rebuilt selected = freeze |
-| X32 | K3 | second resolution of X31's episode | SQL error, known rollback |
-| X33 | K1 | resolve with denied access | no write; nothing from the record disclosed |
-| X34 | P1 | slot frontier absent; then 5,000 | input frontier absent; 5,000 |
-| X35 | P2 | frontier 9,000, checkpoint UTC 8,000 | blocked |
-| X36 | P3 | slot coverage hold present | declared UnresolvedFrontier |
-| X37 | P4 | closure at restart 12,000; then unavailable | slot frontier 12,000; unchanged |
-| X38 | M3 | pending 900/400/200 stored; restart | live pending all absent; episode input keeps 900/400/200 |
-| X39 | M2 | stream fact absent vs admitted Unknown | different slot bytes; Unknown sets notice |
-| X40 | G3 | v22 store with head and no slot | restore refuses; no slot staged |
+
+## 16. Tests-stage obligations (835.4 on R835C1-10)
+
+The tests stage's case table adds rows for L4 (pending pair and RecoveryReview after
+admission); S2 (the writer refuses a body above B_max before any SQL); V7 (episode_ref
+mismatch, facts_bundle_ref mismatch, checkpoint_ref not below the episode revision); and X20
+split into one row per input. C1b §16 lists the rows for M1, M4, K1 and K4.
