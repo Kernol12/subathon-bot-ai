@@ -2400,7 +2400,8 @@ Result<AuthPeer> Ingress::auth_peer(const PeerLease &p) {
         return Failure::disconnected;
     try {
         return AuthPeer(std::make_unique<AuthPeer::Impl>(
-            AuthPeer::Impl{PeerLease(std::make_unique<PeerLease::Impl>(*p.impl_)), p.impl_->peer}));
+            AuthPeer::Impl{PeerLease(std::make_unique<PeerLease::Impl>(*p.impl_)), p.impl_->peer,
+                           p.impl_->peer->owner}));
     } catch (...) {
         return Failure::resource_limit;
     }
