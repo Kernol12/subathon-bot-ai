@@ -1154,24 +1154,40 @@ SqlRows execute_compiled_migration_sql(const CompiledMigrationSqlKey &,
 
 // A4 (V872-1): the metered history append of a successor session. Version, ID and digest come
 // from the sealed leaf entry; the ordinal must be the next version above the admitted head.
+// A fresh-store session (#1304 §8a FS5, admitted head 0) appends 1 ... N: v1-v22 from
+// sqlite_v22_catalog(), v23 from sqlite_v23_step_data() and the entries from the leaf.
 // The ID is an SQLite string literal with every ' doubled; the text is concatenated, never
 // rescanned by chained arg() calls. Ordinary SQL policy is not consulted and stays unchanged.
 SqlRows append_successor_history(const CompiledMigrationSqlKey &,
                                  const std::weak_ptr<SqliteWorkState> &ticket, qint32 ordinal) {
     auto state = live_work_state(ticket);
     state->require_successor();
+    const auto &v22 = sqlite_v22_catalog().steps;
+    const auto &v23 = sqlite_v23_step_data();
     const auto entries = sqlite_successor_catalog().entries;
-    const qint32 first = sqlite_v23_step_data().version + 1;
+    const qint32 first = *state->successor_head_ == 0 ? 1 : v23.version + 1;
     if (ordinal != state->successor_next_ || ordinal < first ||
-        ordinal - first >= static_cast<qint32>(entries.size()))
+        ordinal - v23.version > static_cast<qint32>(entries.size()))
         state->fail(WorkError::protocol_error);
-    const auto &entry = entries[static_cast<std::size_t>(ordinal - first)];
-    auto id = catalog_text(entry.id);
+    std::string_view literal_id, literal_digest;
+    if (ordinal <= static_cast<qint32>(v22.size())) {
+        const auto &step = v22[static_cast<std::size_t>(ordinal - 1)];
+        literal_id = step.id;
+        literal_digest = step.content_sha256_hex;
+    } else if (ordinal == v23.version) {
+        literal_id = v23.id;
+        literal_digest = v23.step_sha256_hex;
+    } else {
+        const auto &entry = entries[static_cast<std::size_t>(ordinal - v23.version - 1)];
+        literal_id = entry.id;
+        literal_digest = entry.step_sha256_hex;
+    }
+    auto id = catalog_text(literal_id);
     id.replace(u'\'', QStringLiteral("''"));
     const QString sql = QStringLiteral("INSERT INTO main.subathon_migration_history"
                                        "(version,migration_id,content_sha256) VALUES (") +
                         QString::number(ordinal) + QStringLiteral(",'") + id +
-                        QStringLiteral("',X'") + catalog_text(entry.step_sha256_hex) +
+                        QStringLiteral("',X'") + catalog_text(literal_digest) +
                         QStringLiteral("')");
     auto rows = state->execute_metered({sql, {}}, nullptr, [] {});
     ++state->successor_next_;
@@ -1741,21 +1757,31 @@ MigrationAdmission detail::CatalogWriterAccess::successor_precheck(SqliteWriter 
     return {};
 }
 
-MigrationAdmission
-detail::CatalogWriterAccess::enqueue_successor(SqliteWriter &writer, StorageLimits session,
-                                               SqliteWriter::Work work,
-                                               SqliteWriter::WorkCompletion done) {
+MigrationAdmission detail::CatalogWriterAccess::enqueue_successor(
+    SqliteWriter &writer, StorageLimits session, SqliteWriter::Work work,
+    SqliteWriter::WorkCompletion done, std::optional<StorageLimits> fresh) {
     if (const auto refused = successor_precheck(writer); refused.error != StorageError::none)
         return refused;
     auto &impl = *writer.impl_;
     if (impl.catalog_.refusal != MigrationReason::none)
         return {StorageError::invalid_options, impl.catalog_.refusal};
-    // L5: admitted heads are exactly {23} plus each entry version; v22 stays with #609's owner.
     const auto head = impl.catalog_.head;
     const auto entries = sqlite_successor_catalog().entries;
-    if (head != sqlite_v23_step_data().version &&
-        std::ranges::none_of(entries, [head](const auto &e) { return e.version == head; }))
+    const auto v23 = sqlite_v23_step_data().version;
+    if (fresh) {
+        // §8a FS2: head 0 runs the fresh store and the compiled head N verifies only. Every other
+        // recognized head is a non-empty store, whose update stays with #855.
+        const auto n = entries.empty() ? v23 : entries.back().version;
+        if (head != 0 && head != n)
+            return {StorageError::invalid_options, MigrationReason::feature_not_implemented};
+        // FS6: the fresh allowance meters only the head-0 run; head N keeps §5's `session`.
+        if (head == 0)
+            session = *fresh;
+    } else if (head != v23 &&
+               std::ranges::none_of(entries, [head](const auto &e) { return e.version == head; })) {
+        // L5: admitted heads are exactly {23} plus each entry version; v22 stays with #609's owner.
         return {StorageError::invalid_options, MigrationReason::unsupported_version};
+    }
     if (!work || !done)
         return {StorageError::invalid_work, MigrationReason::none};
     // Pushed directly onto the empty queue, not through enqueue_work (K12).

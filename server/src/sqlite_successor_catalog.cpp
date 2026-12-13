@@ -156,6 +156,32 @@ SuccessorAllowance allowance_of(const MigrationManifest &manifest, const QList<Q
     return allowance;
 }
 
+// §8a FS6: the fresh-store session from head 0. An empty-store inspection (encoding, schema,
+// integrity, foreign keys: the encoding and integrity rows), bootstrap (two DDL statements and
+// the bound header row), every statement of v1-vN, one append per version and the final
+// inspection at N. The width covers every statement, every append and the inspection queries;
+// bootstrap's three statements (at most 131 bytes) are shorter than the 187-byte schema query.
+SuccessorAllowance fresh_of(const MigrationManifest &manifest, const QList<QByteArray> &hashes) {
+    const auto n = static_cast<qint32>(manifest.steps.size());
+    const auto &last = manifest.steps.back();
+    SuccessorAllowance fresh{4 + 3 + inspection_statements, inspection_width(manifest, hashes),
+                             2 + (last.expected_schema.size() + n + 3),
+                             encoding_row + integrity_row + encoding_row + header_row +
+                                 integrity_row};
+    for (const auto &step : manifest.steps) {
+        add_size(fresh.statements, step.sql.size() + 1);
+        for (const auto &sql : step.sql)
+            fresh.statement_utf8_bytes = std::max(fresh.statement_utf8_bytes, utf8_size(sql));
+        fresh.statement_utf8_bytes = std::max(fresh.statement_utf8_bytes, append_width(step));
+        add_size(fresh.result_value_bytes, history_row + 2 * utf8_size(step.id));
+    }
+    for (const auto &o : last.expected_schema)
+        add_size(fresh.result_value_bytes,
+                 schema_row + 2 * (utf8_size(o.type) + utf8_size(o.name) + utf8_size(o.table_name) +
+                                   (o.sql ? utf8_size(*o.sql) : 0)));
+    return fresh;
+}
+
 bool same(const MigrationLimits &a, const MigrationLimits &b) {
     return a.versions == b.versions && a.id_bytes == b.id_bytes &&
            a.schema_objects == b.schema_objects && a.manifest_utf8_bytes == b.manifest_utf8_bytes;
@@ -163,6 +189,10 @@ bool same(const MigrationLimits &a, const MigrationLimits &b) {
 bool same(const SuccessorAllowance &a, const SuccessorAllowance &b) {
     return a.statements == b.statements && a.statement_utf8_bytes == b.statement_utf8_bytes &&
            a.result_rows == b.result_rows && a.result_value_bytes == b.result_value_bytes;
+}
+bool within_caps(const SuccessorAllowance &a) {
+    return a.statements <= caps.statements && a.statement_utf8_bytes <= caps.statement_utf8_bytes &&
+           a.result_rows <= caps.result_rows && a.result_value_bytes <= caps.result_value_bytes;
 }
 
 const CompiledSuccessorCatalog *compiled_or_null() {
@@ -205,11 +235,16 @@ compile_successor_catalog(const SuccessorCatalog &list) {
         }
         out.limits = limits_of(out.manifest);
         out.allowance = allowance_of(out.manifest, out.hashes, first_head);
-        const auto &a = out.allowance;
-        if (!same(out.limits, list.sealed.migration) || !same(a, list.sealed.allowance) ||
-            a.statements > caps.statements || a.statement_utf8_bytes > caps.statement_utf8_bytes ||
-            a.result_rows > caps.result_rows || a.result_value_bytes > caps.result_value_bytes)
+        if (!same(out.limits, list.sealed.migration) ||
+            !same(out.allowance, list.sealed.allowance) || !within_caps(out.allowance))
             return refused;
+        // §8a FS6: a sealed fresh allowance is recomputed and compared like `sealed`. A list
+        // without one compiles as before, and its fresh entry refuses invalid_manifest.
+        if (list.fresh) {
+            out.fresh = fresh_of(out.manifest, out.hashes);
+            if (!same(*out.fresh, *list.fresh) || !within_caps(*out.fresh))
+                return refused;
+        }
         MigrationRequest request{MigrationMode::inspect, out.manifest, out.limits, {}};
         if (migration_preflight(request) != out.hashes)
             return refused;
@@ -230,17 +265,21 @@ MigrationAdmission enqueue_successor_advance(SqliteWriter &, V23Cancellation,
     return {StorageError::invalid_options, MigrationReason::resource_limit};
 }
 
-// §8a: tests-stage stub, refused until the implementation (#1304).
-MigrationAdmission enqueue_fresh_store(SqliteWriter &, V23Cancellation,
-                                       SqliteMigrationRunner::Completion) {
-    return {StorageError::invalid_options, MigrationReason::resource_limit};
+// §8a FS1: the production fresh-store entry, without an OPS-02 hold (S6).
+MigrationAdmission enqueue_fresh_store(SqliteWriter &writer, V23Cancellation cancel,
+                                       SqliteMigrationRunner::Completion completion) {
+    return SuccessorAdvanceExecution::enqueue_fresh(writer, &compiled_or_null, std::move(cancel),
+                                                    std::move(completion), {}, {});
 }
 
-MigrationAdmission SuccessorAdvanceAccess::enqueue_fresh(SqliteWriter &, V23Cancellation,
-                                                         SqliteMigrationRunner::Completion,
-                                                         std::function<void(SuccessorMeterReading)>,
-                                                         std::function<void()>) {
-    return {StorageError::invalid_options, MigrationReason::resource_limit};
+MigrationAdmission
+SuccessorAdvanceAccess::enqueue_fresh(SqliteWriter &writer, V23Cancellation cancel,
+                                      SqliteMigrationRunner::Completion completion,
+                                      std::function<void(SuccessorMeterReading)> at_before_commit,
+                                      std::function<void()> after_commit) {
+    return SuccessorAdvanceExecution::enqueue_fresh(
+        writer, &compiled_or_null, std::move(cancel), std::move(completion),
+        std::move(at_before_commit), std::move(after_commit));
 }
 
 MigrationAdmission
