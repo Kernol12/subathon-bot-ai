@@ -51,15 +51,17 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
 - A docs-only PR skips `core`, `qt` and `native` through a job-level `if:`, so their
   required checks report "skipped" (#1300). The `changes` job lists the PR's own
   changed paths, from the merge base of the PR base and head to the PR head
-  (`git diff --no-renames --name-only base...head`, so a rename lists both paths).
-  The PR is docs-only when that list is not empty and every path in it qualifies. A
-  path qualifies only if it is not under `tools/` or `.github/`, is not a CMake file
-  (`CMakeLists.txt`, `*.cmake` or `*.cmake.in`, at any depth), and either ends in
-  `.md` or is under `docs/` and ends in `.txt`, `.png`, `.jpg`, `.jpeg`, `.gif`,
-  `.svg` or `.pdf`. Any other path, such as code, source or a script under `docs/`,
-  keeps the full run. The three jobs skip only when `changes` succeeds and reports
-  docs-only; if the list cannot be established or `changes` fails for any reason, they
-  run. Pushes to `main` and manual runs never skip.
+  (`git diff -z --no-renames --name-only base...head`, so a rename lists both paths).
+  Under advisor ruling 1300.1, the PR is docs-only when that list is not empty and
+  every path in it is either under `docs/` and ends in `.md`, `.rst`, `.adoc`, `.txt`,
+  `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp` or `.pdf`, or a `.md` file anywhere
+  outside `tools/` and `.github/`. CMake files never qualify: `CMakeLists.txt`, the
+  one CMake name with a listed ending, is excluded at any depth. Any other path, such
+  as code, CMake or a script under `docs/`, keeps the full run. The step fails closed:
+  it publishes docs-only only after every path was read and classified, and any error
+  (diff, read, an incomplete list) fails it before it publishes anything. The three
+  jobs skip only when `changes` succeeds and reports docs-only; if `changes` fails for
+  any reason, they run. Pushes to `main` and manual runs never skip.
 - Every `cmake --build` call in the workflow passes `--parallel 4` and the libsodium
   builds use `make -j4`; the sealed recipe in `tools/native_websocket_ci.py` keeps its
   own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time

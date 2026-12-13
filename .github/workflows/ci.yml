@@ -101,30 +101,36 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          # Any failed command fails this step, and then core, qt and native run.
+          # Fails closed: any failed command fails this step before anything is
+          # published, and then core, qt and native run.
           set -euo pipefail
           docs_only=false
           if [ "$EVENT_NAME" = pull_request ]; then
             # The PR's own change list: from the merge base of base and head to head.
-            # --no-renames lists both sides of a rename.
-            paths="$RUNNER_TEMP/changed-paths.txt"
-            git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$paths"
-            cat "$paths"
+            # --no-renames lists both sides of a rename; -z ends every path with NUL.
+            paths="$RUNNER_TEMP/changed-paths"
+            git diff -z --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$paths"
+            mapfile -d '' -t changed < "$paths"
             # An empty list keeps the full run.
-            if [ -s "$paths" ]; then
-              docs_only=true
-              read_count=0
-              while IFS= read -r path; do
-                read_count=$((read_count + 1))
+            if [ "${#changed[@]}" -gt 0 ]; then
+              # The paths read, each ended by NUL, must be the whole list byte for
+              # byte: this rejects a partial read and a last path without its NUL.
+              printf '%s\0' "${changed[@]}" | cmp -s - "$paths"
+              printf '%s\n' "${changed[@]}"
+              # Advisor ruling 1300.1 (see docs/CI.md): an allow-list.
+              qualified=yes
+              for path in "${changed[@]}"; do
                 case "$path" in
                   tools/* | .github/* | CMakeLists.txt | */CMakeLists.txt | *.cmake | *.cmake.in)
-                    docs_only=false ;;
-                  *.md | docs/*.txt | docs/*.png | docs/*.jpg | docs/*.jpeg | docs/*.gif | docs/*.svg | docs/*.pdf) ;;
-                  *) docs_only=false ;;
+                    qualified=no ;;
+                  docs/*.rst | docs/*.adoc | docs/*.txt | docs/*.png | docs/*.jpg | docs/*.jpeg | \
+                  docs/*.gif | docs/*.svg | docs/*.webp | docs/*.pdf | *.md) ;;
+                  *) qualified=no ;;
                 esac
-              done < "$paths"
-              # A read that stopped early must not count as "no match".
-              test "$read_count" -eq "$(wc -l < "$paths")"
+              done
+              if [ "$qualified" = yes ]; then
+                docs_only=true
+              fi
             fi
           fi
           echo "docs_only=$docs_only"
