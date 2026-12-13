@@ -209,7 +209,7 @@ reviewed table, re-checked at main `28124ac0` (D8).
 | R | Reader (normal entry) | Version or marker check on main | Upgrade control at N |
 | --- | --- | --- | --- |
 | R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Sealed v22, v23 and list entries, heads 22–25 | Verified head N, governing policy, a governed batch admitted. A forged row N (correct ID, wrong digest) gives `catalog_mismatch`; one past the highest entry gives `unsupported_version` [02.2]. Neither mutates |
-| R2 | Clock initial staging (`sqlite_application_bundle.cpp:106`) | `verified_v22()` exact | `invalid_statement`, no rows |
+| R2 | Clock initial staging (`sqlite_application_bundle.cpp:106`) | `verified_v22()`, or routed heads 23–25 on an empty store (ruling 1296.1) | `invalid_statement`, no rows |
 | R3 | Plan finds, bundle audit, hold, reference capture | `verified_v23`, `verified_v24` or `verified_rules007` | The exact set gains `verified_v26`, never a range [L5; C4]. Legacy and exact revisions read byte-equal to v25 |
 | R4 | `SqliteMigrationRunner::enqueue` | Caller manifests above v22 refused | Canonical v22 advance `unsupported_version`, inspect refused typed. A caller manifest through N gives `invalid_manifest` before SQL |
 | R5 | Clock pre-open probe (v21 manifest), guarded clock advance (compiled v22) | `clock_predecessor_version` 21 | Both `unsupported_version` from `inspect_store` [V872-3]. File unchanged |
