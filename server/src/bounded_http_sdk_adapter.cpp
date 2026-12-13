@@ -39,6 +39,11 @@ struct PeerRecord final : io::PeerStorage {
         output{none};
     U64 accept_deadline{}, request_deadline{}, idle_deadline{}, output_deadline{},
         native_upgrade_deadline{}, ordinal{}, bytes_read{};
+    // R4 correction 20 (SESSION-012, #606): the anchor sample of the positive read that
+    // started the current ordinary sequence; live until taken, the issuing request callback
+    // returns or the sequence ends. in_request: that callback is running.
+    U64 first_read{};
+    bool first_read_live{}, in_request{};
     U64 arena_used{}, field_count{}, method_size{}, target_size{}, header_size{}, reply_size{};
     std::byte *payload{}, *metadata{};
     io::Transport *transport{};
@@ -824,7 +829,12 @@ void PeerRecord::read_witness(io::ReadWitness w) noexcept {
         o.bytes_read += static_cast<U64>(w.returned);
         if (!native)
             raw_live = true; // includes partial/malformed bytes before parser completion
+        const bool started = request_started;
         core->request_started(*this);
+        if (!started && request_started && !native) { // this read started the sequence
+            first_read = core->now_ns;                // the sample request_deadline uses
+            first_read_live = true;
+        }
     }
     if (w.iovcnt == 1)
         ++o.one_iovec_reads;
@@ -1049,7 +1059,11 @@ void Core::complete(io::PeerStorage &value) noexcept {
     ++observation.requests;
     try {
         auto request = Factory::issue<Request>(*this, p, request_bit, 1);
-        if (!callback([&] { callbacks.request(callbacks.owner, p.context, std::move(request)); }))
+        p.in_request = true;
+        const bool ok =
+            callback([&] { callbacks.request(callbacks.owner, p.context, std::move(request)); });
+        p.in_request = p.first_read_live = false; // correction 20: cleared at callback return
+        if (!ok)
             terminate(p, End::callback_failed);
     } catch (...) {
         terminate(p, End::callback_failed);
@@ -1254,7 +1268,7 @@ void Core::owner_turn() noexcept {
                 }
                 ++p.sequence;
                 p.ended = p.delivered = p.reserved = p.filled = p.wire_done = p.has_end =
-                    p.raw_revoked = p.request_started = false;
+                    p.raw_revoked = p.request_started = p.first_read_live = false;
                 p.committed.store(false, std::memory_order_release);
                 p.request_deadline = p.output_deadline = 0;
             }
@@ -1447,6 +1461,21 @@ Result<Done> Reply::commit() noexcept {
         return Error::unavailable;
     p.committed.store(true, std::memory_order_release);
     return Done{};
+}
+// R4 correction 20: the issuing callback's one take of its first-read record.
+Result<FirstRead> take_first_read(Request &request) noexcept {
+    const auto *s = Factory::state(request);
+    if (!s)
+        return Error::unavailable; // moved-from
+    auto &c = *s->core;
+    if (!c.is_io())
+        return Error::wrong_thread; // nothing read or cleared
+    auto &p = *s->peer;
+    if (state_guard(s) != Error::unavailable || !p.in_request || !p.first_read_live)
+        return Error::unavailable; // stale, outside the callback, successor, taken or cleared
+    p.first_read_live = false;
+    return FirstRead{c.http_listener_id, p.capture_facts.connection, s->sequence,
+                     Tick{p.first_read}, Tick{p.request_deadline}};
 }
 void Request::release_raw() noexcept {
     if (!state_)
