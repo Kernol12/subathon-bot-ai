@@ -622,7 +622,8 @@ if(SUBATHON_BUILD_STORAGE_036_STAGE1)
 endif()
 
 # STORAGE-035 (#943), run by the required qt CI job: the production-list rows of
-# contract r5 §10 (E01 is the L7 shipped-list gate) and the fixture-list rows.
+# contract r5 §10 (E01 is the L7 shipped-list gate), #1304's fresh-store rows X01-X15 (§8a)
+# and the fixture-list rows.
 option(SUBATHON_BUILD_STORAGE_035_STAGE1 "Build the STORAGE-035 successor catalog suites" OFF)
 if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
@@ -630,7 +631,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     endif()
     subathon_add_qt_suite(server_storage_035_suite
         NAME storage-035
-        SOURCES storage_035/suite_tests.cpp
+        SOURCES storage_035/suite_tests.cpp storage_035/fresh_store_tests.cpp
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support Qt6::Sql

@@ -230,6 +230,19 @@ MigrationAdmission enqueue_successor_advance(SqliteWriter &, V23Cancellation,
     return {StorageError::invalid_options, MigrationReason::resource_limit};
 }
 
+// §8a: tests-stage stub, refused until the implementation (#1304).
+MigrationAdmission enqueue_fresh_store(SqliteWriter &, V23Cancellation,
+                                       SqliteMigrationRunner::Completion) {
+    return {StorageError::invalid_options, MigrationReason::resource_limit};
+}
+
+MigrationAdmission SuccessorAdvanceAccess::enqueue_fresh(SqliteWriter &, V23Cancellation,
+                                                         SqliteMigrationRunner::Completion,
+                                                         std::function<void(SuccessorMeterReading)>,
+                                                         std::function<void()>) {
+    return {StorageError::invalid_options, MigrationReason::resource_limit};
+}
+
 MigrationAdmission
 SuccessorAdvanceAccess::enqueue(SqliteWriter &writer, V23Cancellation cancel,
                                 SqliteMigrationRunner::Completion completion,
