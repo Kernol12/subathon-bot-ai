@@ -42,7 +42,7 @@ their own work.
   - When the class is unclear, the advisor decides and records the reason on the
     issue.
   - Who reviews is unchanged. The review of a careful task follows the rules of
-    [the coordination page](COORDINATION.md) for a tier A initial review, its Codex
+    [the coordination page](COORDINATION.md) for a tier A initial review, its
     verification follows those for a tier A verification, and the review of a
     normal task follows those for a tier B review.
 - **What blocks.** A finding blocks the merge only if it shows one of these, and
