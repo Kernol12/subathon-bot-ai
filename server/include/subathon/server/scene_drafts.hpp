@@ -71,9 +71,10 @@ class SceneDraftRepository {
     [[nodiscard]] virtual std::unique_ptr<SceneDraftTransaction> begin() = 0;
 };
 
-// Creates a draft whose first head is the fresh revision content.revision. The create always stores
-// a new revision: a revision id already used in the scene is revision_id_reused, even with equal
-// content (advisor 433.11, N-9). S1 does not validate request identities; the caller supplies
+// Creates a draft whose first head is the fresh revision content.revision. A fresh create always
+// stores a new revision: a revision id already used in the scene is revision_id_reused, even with
+// equal content (advisor 433.11, N-9). A replay returns the original outcome and writes nothing
+// (doc:276-278; advisor 433.11, N-3). S1 does not validate request identities; the caller supplies
 // identities that satisfy doc:20-22 and val:167-168 (advisor 433.29). See #1286.
 struct CreateSceneDraft {
     SceneId scene;
@@ -118,8 +119,14 @@ struct SceneDraftRefusal {
 using SceneDraftResult = std::variant<SceneDraftAccepted, SceneContentRefusal, SceneDraftRefusal>;
 
 // Called by the authoritative writer with owned values and caller-supplied fresh
-// identities; it generates no IDs (doc:43, advisor 433.3). Each call runs in one
-// transaction and returns only after commit. Live selection is never changed here.
+// identities; it generates no IDs (doc:43, advisor 433.3). Validation and scene_mismatch need
+// no store and return before any transaction is begun; doc:275-276 fixes no transaction design.
+// Replay, the other refusals and the write run in one repository transaction
+// (SceneDraftTransaction, the writer-owned port at l.50-53). S1 places it here, as
+// doc:275-276 fixes no transaction design, and the writer commits and reports the outcome
+// (val:204-206). Only an accepted fresh write commits, and it returns only after commit
+// (val:204-206). A replay or refusal commits nothing and writes nothing (replay: doc:276-278,
+// advisor 433.11 N-3; stale_head: doc:270-271). Live selection is never changed here.
 //
 // Each call first validates the content (validate_scene_content). Operation refusals
 // then apply in this order (advisor 433.11, N-5):

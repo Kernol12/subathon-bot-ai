@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -33,16 +32,17 @@ inline constexpr std::string_view scene_assets_version = "subathon.scene-assets-
 // Reference occurrences count each node's style reference and each direct external
 // reference use, repeats included; placements and index entries are not counted
 // (doc:343-351, val:167, schema:690). The aggregate charge counts only the
-// unambiguous owned variable bytes: identities, reference bytes, Text and geometry
-// spellings (doc:328, doc:343-345). Representation, tag and framing costs are 012's
-// to budget (doc:352); the exact 16777216 boundary is an S3 obligation (advisor
-// 433.11, N-6 = C).
+// unambiguous owned variable bytes: identities, reference bytes, Text, geometry
+// spellings, the model version and feature labels (doc:328, doc:343-345).
+// Representation, tag and framing costs are 012's to budget (doc:352); the exact
+// 16777216 boundary is an S3 obligation (advisor 433.11, N-6 = C).
 struct SceneStructureLimits {
     static constexpr std::size_t nodes = 4096;
     static constexpr std::size_t styles = 4096;
     static constexpr std::size_t depth = 64; // root depth 1 (doc:320)
     static constexpr std::size_t placements = 4096;
     static constexpr std::size_t reference_occurrences = 32768;
+    static constexpr std::size_t index_entries = 32768; // externalReferences (schema:688-690)
     static constexpr std::size_t required_features = 256;
     static constexpr std::size_t identity_bytes = 65536; // also 010/011 ids (val:167-168)
     static constexpr std::size_t label_bytes = 65536;
@@ -334,8 +334,8 @@ struct SceneContent {
 // Structural refusals in check order (val:187-207). Phase 2: model version first,
 // then shapes, grammar, ranges and budgets. Phase 3: unique identities and local
 // forest, then external typed index, then cross-field relations. A fault in an
-// earlier phase is reported before any later-phase fault. No order among faults inside phase 2, or
-// inside one of phase 3's three groups, is frozen in S1 (val:209-211; 433.11 N-8 = B; 433.29).
+// earlier phase is reported before any later-phase fault. Apart from the model version first,
+// no order in phase 2 or in one phase 3 group is frozen in S1 (val:209-211; 433.11 N-8; 433.29).
 enum class SceneContentFault : std::uint8_t {
     // Phase 2.
     unknown_model_version,
@@ -354,6 +354,7 @@ enum class SceneContentFault : std::uint8_t {
     too_many_styles,
     too_many_placements,
     too_many_references,
+    too_many_index_entries, // externalReferences above 32768 items (schema:688-690)
     too_many_required_features,
     identity_too_long,
     label_too_long,
@@ -387,10 +388,4 @@ struct SceneContentRefusal {
 // (doc:209-211, doc:227-228). Returns nullopt when the content is admissible.
 [[nodiscard]] std::optional<SceneContentRefusal>
 validate_scene_content(const SceneContent &content);
-
-class SceneDocumentNotImplemented final : public std::logic_error {
-  public:
-    SceneDocumentNotImplemented()
-        : std::logic_error("Scene documents are intentionally unimplemented; review tests first") {}
-};
 } // namespace subathon::server

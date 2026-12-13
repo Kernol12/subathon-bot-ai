@@ -111,6 +111,11 @@ decision.
 Review tiers, fix rounds and the sweep rule are in "Review tiers" in
 `docs/AGENT_WORKFLOW.md`. An author never approves their own work.
 
+**Until the first running version (owner decision, 2026-12-13).** While the section
+of that name in `docs/AGENT_WORKFLOW.md` is in force, it replaces the sequence above
+and the review tiers: one PR per task, two classes of tasks, at most two fix rounds,
+and findings that do not block go to one follow-up issue.
+
 The issue body is the task brief. The form of a contract is in "Contracts" in the
 same document, and the size limit of a tests stage, "Case tables" and "End of a
 tests stage" are in its "Task sequence".
