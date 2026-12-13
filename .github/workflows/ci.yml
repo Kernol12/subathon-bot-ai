@@ -1627,6 +1627,8 @@ jobs:
             -DSUBATHON_BUILD_API_013_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
+            -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
+            -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
             -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --parallel 4
       - name: Verify the shared SDK seal is unchanged after the host baseline build
@@ -1694,6 +1696,19 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 17825 || { echo "Expected exactly 17825 API-013 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-012 auth-route transport budget acceptance
+        # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
+        # 17 foundation cases, one process each.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^session-012$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 118 || { echo "Expected exactly 118 SESSION-012 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
           python3 - <<'PYTHON'
