@@ -412,6 +412,17 @@ if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_session_resolutio
     subathon_target_options(subathon_reference_intake)
 endif()
 
+# SESSION-018 (#1297): the admitted timer Start producer and the keyed recovery review
+# authority echo. Both run read-only inside a caller-owned writer work.
+if(TARGET subathon_sqlite_account_sessions AND TARGET subathon_session_resolution)
+    add_library(subathon_timer_command_authority STATIC src/timer_command_authority.cpp)
+    target_include_directories(subathon_timer_command_authority PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_timer_command_authority PUBLIC
+        subathon_original_application_service subathon_sqlite_account_sessions
+        subathon_session_resolution subathon_downtime_recovery)
+    subathon_target_options(subathon_timer_command_authority)
+endif()
+
 if(TARGET Drogon::Drogon)
     set(sbt_native_source "${CMAKE_CURRENT_SOURCE_DIR}/src/native_websocket_profile.cpp")
     if(sbt_bounded_http_successor)
