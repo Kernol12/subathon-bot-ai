@@ -34,11 +34,11 @@ their own work.
     or the single database writer. The author commits the tests before the code
     and records in the PR one plain local run of that tests commit that fails for
     the intended reason; the first bullet of "Task sequence" says what does not
-    count as red. One independent review covers tests and code together. If it
-    has blocking findings, a separate Codex session verifies the author's fixes.
-    No closing review follows.
-  - **Normal:** all other work that tier A or B covered. One independent review;
-    the same reviewer re-checks the fixes once.
+    count as red. One independent review covers tests and code together. If the
+    review has blocking findings, follow "Two fix rounds" for verification. No
+    closing review follows.
+  - **Normal:** all other work that tier A or B covered. One independent review.
+    For fix checks, follow "Two fix rounds".
   - When the class is unclear, the advisor decides and records the reason on the
     issue.
   - Who reviews is unchanged. The review of a careful task follows the rules of
@@ -59,9 +59,13 @@ their own work.
   label; the coordinator creates that label when it first needs it.
 - **Two fix rounds.** A PR has at most two fix rounds. A re-check belongs to the
   round it checks. The approval steps of "Fix rounds", the "Sweep rule" and "Small
-  rounds" in "Review tiers" do not apply. Use one fix-check reviewer for the PR:
-  the initial reviewer for normal work and one separate Codex session for careful
-  work. That reviewer checks each submitted fix round once. If a blocker remains
+  rounds" in "Review tiers" do not apply. The initial reviewer checks fixes for
+  Normal work. A separate Codex session checks fixes for Careful work, subject to
+  the standing provider and refusal rules in
+  [the coordination page](COORDINATION.md), including "Claude review after a
+  filter-refused Codex review". The assigned reviewer checks each submitted fix
+  round once. Keep that reviewer across rounds unless those rules authorize a
+  replacement. If a blocker remains
   after two fix rounds, the advisor decides whether to allow one more round or
   put the blocker in the follow-up issue. Escalate that decision to the owner
   only for a money finding or security hole. Merge only when required checks and
@@ -88,8 +92,10 @@ their own work.
   transferring an obligation that belongs to owner-approved task scope.
 - **Hardening pass.** Before the first real subathon, perform a hardening pass on
   the careful class, including careful work with no follow-up issue. Work through
-  the open `hardening` issues under the ordinary workflow. That the owner confirms every use of real providers, live credentials,
-  real chat or payments is unchanged.
+  the open `hardening` issues under the standing workflow, the other sections of
+  this file, without this section, even if it is still in force then. That the
+  owner confirms every use of real providers, live credentials, real chat or
+  payments is unchanged.
 - **End.** This section ends on the owner's word. A documentation PR then removes
   it.
 
