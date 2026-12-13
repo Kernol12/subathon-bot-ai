@@ -789,6 +789,16 @@ if(SUBATHON_BUILD_SESSION_016_STAGE1)
     add_subdirectory(session_016)
 endif()
 
+# SESSION-018 (#1297, default OFF; the CI qt job turns it on): the admitted Start producer and
+# the keyed review authority echo, rows S1-S16 and E1-E10.
+option(SUBATHON_BUILD_SESSION_018_TESTS "Build the SESSION-018 Start and review authority suites" OFF)
+if(SUBATHON_BUILD_SESSION_018_TESTS)
+    if(NOT TARGET subathon_timer_command_authority OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "SESSION-018 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(session_018)
+endif()
+
 # STORAGE-025 (#750): guarded shared-reader suites (default OFF; the CI qt job sets it).
 option(SUBATHON_BUILD_STORAGE_025_STAGE1 "Build the STORAGE-025 guarded shared-reader suites" OFF)
 if(SUBATHON_BUILD_STORAGE_025_STAGE1)
