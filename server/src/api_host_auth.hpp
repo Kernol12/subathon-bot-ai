@@ -263,7 +263,8 @@ class AuthHost final {
     // consumes it once. A token without one gives an unknown D (TB24).
     // An attach off the peer's IO owner, after the IO0 release callback returned, or a second
     // attach on the same token leaves the token with an unknown D, and neither keeps nor
-    // overwrites an earlier value (606.4 item 1).
+    // overwrites an earlier value (606.4 item 1). After the callback the producer step
+    // (attach_foundation_first_read) has no value to attach: take_first_read refuses there.
     static void attach_first_read(AuthPeer &, FirstRead) noexcept;
 
   private:

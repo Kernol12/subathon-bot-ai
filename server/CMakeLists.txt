@@ -440,7 +440,7 @@ if(TARGET Drogon::Drogon AND TARGET Sodium::Sodium AND sbt_bounded_http_successo
     # Successor producer and SDK interfaces are reviewed together in the tier A cycle.
     # SESSION-010 S3 (#893): the ingress binding shares the adapter's private fence.
     add_library(subathon_bounded_http_development STATIC src/bounded_http_sdk_adapter.cpp
-        src/account_capture_observer.cpp src/session_ingress.cpp src/bounded_http_first_read.cpp
+        src/account_capture_observer.cpp src/session_ingress.cpp
         $<TARGET_OBJECTS:subathon_bounded_http_storage>)
     set(sbt_account_seal "${sbt_drogon_root}/dependency-build.json")
     set(sbt_account_profile "${sbt_drogon_root}/share/subathon-bounded-http-foundation/manifest.json")
@@ -481,7 +481,8 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     # SESSION-010 policy. No test seam is compiled here (rebase R4, R600C-3).
     if(TARGET subathon_session_resolution AND TARGET Sodium::Sodium)
         add_library(subathon_api_host_auth STATIC src/api_host_auth.cpp)
-        target_sources(subathon_api_host_auth PRIVATE src/auth_budget.cpp) # SESSION-012 (#606)
+        target_sources(subathon_api_host_auth PRIVATE src/auth_budget.cpp # SESSION-012 (#606)
+            src/auth_budget_foundation.cpp)
         target_link_libraries(subathon_api_host_auth PUBLIC
             subathon_api_host subathon_session_clock subathon_session_resolution
             PRIVATE Sodium::Sodium)

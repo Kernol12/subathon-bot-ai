@@ -169,6 +169,15 @@ std::optional<U64> sample_qt(State &s, Engine &e) {
     s.qt_last = n->nanoseconds;
     return n->nanoseconds;
 }
+// TB §4: Q's transport deadline T = min(D, R, H), fixed once at admission. Unknown (nullopt)
+// without an observation, with an unknown D or without the foundation's R.
+std::optional<U64> transport_deadline(const EdgeIdentity &edge, const si::Handoff &handoff,
+                                      const std::optional<FirstRead> &read) {
+    const auto d = read ? edge_deadline(edge, handoff, *read) : std::nullopt;
+    if (!d || !read->request_deadline)
+        return std::nullopt;
+    return std::min({*d, *read->request_deadline, read->exposed_deadline.value_or(never)});
+}
 // [host lock] The current gates of C:223-225 and C:226-229 for Q: request state, stop,
 // peer, registration, policy, readiness, then elapsed and the original lease and live
 // pipeline (equality expires). A failure ends Q with that cause; an ended Q keeps its own.
@@ -872,6 +881,8 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
     const auto e = s->engine.lock();
     if (!e || !s->host || !token.impl_ || !token.impl_->peer)
         return AuthFailure::unavailable;
+    // SESSION-012 (#606): the token's first-read observation, consumed here once (TB §3).
+    const auto read = std::exchange(token.impl_->first_read, std::nullopt);
     auto q = std::make_shared<Request>(std::move(token.impl_->lease));
     q->peer = token.impl_->peer;
     q->purpose = purpose;
@@ -888,12 +899,13 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
         step.pre = AuthFailure::unavailable; // C:154-155: missing registration
     else if (!s->producer || !(input = s->producer(handoff)))
         step.pre = AuthFailure::unavailable; // R4 interim: no password producer
-    else if (!s->budget)
+    else if (!s->budget && !s->edge)
         step.pre = AuthFailure::unavailable; // G4: no transport budget registered
     else if (input->password.size() > s->limits.password_bytes)
         step.pre = AuthFailure::resource_limit; // C:486: before any job copy
     if (!step.pre) {
-        const auto edge = s->budget();
+        // The simulated budget (API-013 seam) or T = min(D, R, H) of the registered producer.
+        const auto edge = s->budget ? s->budget() : transport_deadline(*s->edge, handoff, read);
         const auto now = sample_qt(*s, *e);
         if (!edge)
             step.pre = AuthFailure::unavailable; // C:81: unknown budget
@@ -957,10 +969,25 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
     h->owner = s->owner;
     return AuthRequestHandle(std::move(h));
 }
-// SESSION-012 (#606) tests stage: interface stubs. Registration is accepted and has no effect,
-// and the observation is not kept, so admission keeps its current result (G4 unavailable).
-AuthResult<BudgetRegistered> AuthHost::register_budget(EdgeIdentity) { return BudgetRegistered{}; }
-void AuthHost::attach_first_read(AuthPeer &, FirstRead) noexcept {}
+AuthResult<BudgetRegistered> AuthHost::register_budget(EdgeIdentity id) {
+    const auto s = impl_->state;
+    if (!on(s->owner))
+        return AuthFailure::wrong_thread;
+    if (s->edge || s->budget || !s->host || s->host->inspect().state != api_host::State::cold ||
+        !id.artifact || !id.config || !id.grammar)
+        return AuthFailure::unavailable; // the earlier registration (or none) stays
+    s->edge = id;
+    return BudgetRegistered{};
+}
+void AuthHost::attach_first_read(AuthPeer &token, FirstRead read) noexcept {
+    auto *t = token.impl_.get();
+    if (!t)
+        return;
+    // Once, on the issuing IO owner; otherwise no value is kept (606.4 item 1).
+    const bool valid = !t->attached && t->io_owner == std::this_thread::get_id();
+    t->attached = true;
+    t->first_read = valid ? std::optional(read) : std::nullopt;
+}
 
 struct AuthJob::Impl {
     std::weak_ptr<State> state;
