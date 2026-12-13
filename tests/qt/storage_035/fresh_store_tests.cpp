@@ -523,7 +523,17 @@ class Storage035FreshStoreTests final : public QObject {
                 const auto stopped = std::make_shared<bool>(false);
                 require(s.writer.shutdown([stopped] { *stopped = true; }) == StorageError::none,
                         "Shutdown is requested");
-                refuse(s.path(), {StorageError::shutting_down, MigrationReason::none}, admit);
+                // refuse() inlined (1304.2): the bytes are compared as soon as the admission
+                // returns, because processEvents() lets the shutdown close the writer, and the
+                // close's own checkpoint changes the main file and WAL.
+                const auto before = file_state(s.path());
+                const auto calls = std::make_shared<int>(0);
+                expect_admission(admit([calls](MigrationResult) { ++*calls; }),
+                                 {StorageError::shutting_down, MigrationReason::none});
+                require(file_state(s.path()) == before,
+                        "An admission refusal leaves the main file and WAL unchanged");
+                QCoreApplication::processEvents();
+                require(*calls == 0, "An admission refusal calls no completion");
                 require(QTest::qWaitFor([stopped] { return *stopped; }, 10000),
                         "The shutdown completes");
                 break;
