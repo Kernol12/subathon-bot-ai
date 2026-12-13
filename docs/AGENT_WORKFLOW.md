@@ -27,9 +27,11 @@ their own work.
   not stay local: the draft PR may open once tests and code are committed, and the
   same PR adds a new suite to its CI job.
 - **Two classes.** The coordinator states the class on the issue when the task is
-  claimed and in the PR description, in place of tier A or B.
-  - **Careful:** code that calculates time, score or money, login and sessions,
-    and the single database writer. The author commits the tests before the code
+  claimed and in the PR description, in place of tier A or B. In the PR template
+  and the review template, enter the class where they ask for the tier and
+  `implementation` where they ask for the stage.
+  - **Careful:** work on time, score or money calculations, login and sessions,
+    or the single database writer. The author commits the tests before the code
     and records in the PR one plain local run of that tests commit that fails for
     the intended reason; the first bullet of "Task sequence" says what does not
     count as red. One independent review covers tests and code together. If it
@@ -48,7 +50,7 @@ their own work.
   - (a) behaviour that a user of the product would see as wrong;
   - (b) wrong time, score or money, or lost data;
   - (c) a security hole;
-  - (d) a broken build or a failing required check.
+  - (d) a broken build or CI failure.
 - **Follow-up issue.** Every other finding goes to a follow-up: a missing test
   combination, wording, a citation or line number, an evidence label. A task has
   at most one follow-up issue. The coordinator opens it before the merge, lists
@@ -57,30 +59,36 @@ their own work.
   label; the coordinator creates that label when it first needs it.
 - **Two fix rounds.** A PR has at most two fix rounds. A re-check belongs to the
   round it checks. The approval steps of "Fix rounds", the "Sweep rule" and "Small
-  rounds" in "Review tiers" do not apply. If a blocking finding is still open
-  after the re-check of the second round, the advisor decides between one more
-  round and a merge with the finding in the follow-up issue. For a finding under
-  (b) or (c) the owner decides instead. A finding under (d) is always fixed.
+  rounds" in "Review tiers" do not apply. Use one fix-check reviewer for the PR:
+  the initial reviewer for normal work and one separate Codex session for careful
+  work. That reviewer checks each submitted fix round once. If a blocker remains
+  after two fix rounds, the advisor decides whether to allow one more round or
+  put the blocker in the follow-up issue. Escalate that decision to the owner
+  only for a money finding or security hole. Merge only when required checks and
+  reviews pass and GitHub permits the protected merge.
 - **Test check.** The reviewer checks that every acceptance criterion has a test
   and that each of these tests fails without the code. Reviewers write no
   alternative or deliberately wrong implementations to search for untested cases,
   and ask for no combinations beyond the acceptance criteria and the examples
   table. A defect a reviewer sees in the code is still reported under "What
   blocks".
-- **Daily demonstration.** From the day a server program that is not the
+- **Daily demonstration.** The daily end-to-end demonstration is the main
+  evidence that the parts work together. From the day a server program that is not the
   development skeleton exists on `main`, the coordinator runs one end-to-end
   demonstration a day on current `main` and reports the result to the advisor in
   the same turn. The advisor names the steps, extends them as parts are joined
   and puts each result in the owner's next digest.
 - **Work already under way.** A review that is running finishes its current
   round, and its findings are sorted under "What blocks" and "Follow-up issue".
-  Rounds made before this section count toward the two fix rounds. A tests stage
-  that is already approved stays as it is; its implementation continues in the
-  same PR, or in a new one if the tests PR is merged, under this section. Open
-  obligations of such a tests stage go to the follow-up issue unless they block.
-- **Hardening pass.** Before the first real subathon, the open `hardening` issues
-  are worked through under the other sections of this file, without this
-  section. That the owner confirms every use of real providers, live credentials,
+  Count earlier fix rounds on the PR that continues. If that PR has already used
+  two or more rounds, apply the advisor's disposition rule to any remaining
+  blocker. Keep completed test approvals and red records. Continue in the open
+  PR, or open one implementation PR if the tests PR already merged. Use the
+  follow-up rule for non-blocking findings. Obtain the owner's decision before
+  transferring an obligation that belongs to owner-approved task scope.
+- **Hardening pass.** Before the first real subathon, perform a hardening pass on
+  the careful class, including careful work with no follow-up issue. Work through
+  the open `hardening` issues under the ordinary workflow. That the owner confirms every use of real providers, live credentials,
   real chat or payments is unchanged.
 - **End.** This section ends on the owner's word. A documentation PR then removes
   it.
