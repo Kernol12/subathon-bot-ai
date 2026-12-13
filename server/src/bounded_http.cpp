@@ -54,6 +54,7 @@ Result<Done> testing::Access::arm_listener_observer(Foundation &,
 Result<U64> testing::Access::post_peer_visits(Foundation &) noexcept { return NI{}; }
 Result<U64> testing::Access::pending_peers(Foundation &) noexcept { return NI{}; }
 Result<Done> seal_listener_registration(Foundation &) noexcept { return NI{}; }
+Result<FirstRead> take_first_read(Request &) noexcept { return NI{}; } // R4 correction 20
 void Request::release_raw() noexcept {} // No issued State or native owner exists in NI.
 void Reply::cancel() noexcept {}
 Result<std::unique_ptr<Foundation>> create(Limits, std::span<const Route>, NativeBinding,

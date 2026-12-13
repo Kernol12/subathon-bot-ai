@@ -127,7 +127,7 @@ These are RATES-015's own additions under #943 L5 and #867, each an exact litera
 
 #943's examples own the mechanism controls (E08, E12, E14, E15, E21–E25, E38–E40). RATES-015 keeps the controls that depend on its entry:
 - (1) A populated v23 store with rate rows, exact and legacy plan values, and clock checkpoint and evidence rows advances to v24 through `SuccessorAdvanceAccess`. Every earlier row stays byte-equal, and one history row (24, `rate-sync-publications-v1`, digest) is added (#943 A2, A4).
-- (2) After the completion returns, the same process reopens the same `SqliteWriter`. It verifies head 24, admits the {23, 24} plan gate (R3) and refuses clock staging (R2) (#943 K10).
+- (2) After the completion returns, the same process reopens the same `SqliteWriter`. It verifies head 24, admits the {23, 24} plan gate (R3) and refuses clock staging on this populated store (R2) (#943 K10).
 - (3) `enqueue_successor_advance` refuses `{invalid_options, resource_limit}` (#943 §8, `sqlite_successor_catalog.cpp:228–231`).
 
 ## Catalog readers and upgrade controls [02.3; 03.7]
@@ -139,7 +139,7 @@ cases it compares the main-file digest and WAL before and after.
 | R | Reader (normal entry) | Check on main `6b4472e5` | Upgrade control at v24 |
 | --- | --- | --- | --- |
 | R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Literal-digest recognition of v22, v23 and each list entry (#943 L6) | Head 24, governing; a governed batch commits. A forged v24 row (correct ID, wrong digest) refuses `catalog_mismatch`. A head one past the list refuses `unsupported_version` [02.2 / 872.11]. Charge as in the entry table |
-| R2 | Clock checkpoint initial staging (`sqlite_application_bundle.cpp:124`) | `verified_v22()` exact | `invalid_statement`, no rows written |
+| R2 | Clock checkpoint initial staging (`sqlite_application_bundle.cpp:124`) | `verified_v22()`, or routed heads 23–25 on an empty store (ruling 1296.1) | Populated store: `invalid_statement`, no rows written |
 | R3 | Plan full find and targeted read, bundle audit, hold, reference-capture ports | `verified_v23()` exact | Gate {23, 24} [C4]. Legacy and exact revisions return values byte-equal to the v23 read |
 | R4 | `SqliteMigrationRunner::enqueue` (inspect, advance) | Caller manifests above v22 refused (#943 A1, E26) | A caller v1–v23 or v1–v24 manifest gets `{invalid_options, invalid_manifest}` before SQL. [03.10 / V872-6] Canonical v22 `inspect` reaches the shared inspector (`sqlite_migrations.cpp:314`) and completes with `unsupported_version` (`sqlite_catalog_inspection.cpp:195–196`). Canonical v22 advance takes the dequeue refusal `unsupported_version` (`sqlite_migrations.cpp:253–255`) and runs no SQL. Neither mutates |
 | R5 | Clock pre-open probe; guarded clock advance [V872-3] | Probe: v21 manifest, `clock_predecessor_version` 21 (`sqlite_clock_checkpoint.cpp:165–172`). Guarded advance: compiled v22 manifest | Probe: `unsupported_version`. Guarded advance: `unsupported_version` from `inspect_store` (`sqlite_catalog_inspection.cpp:195–196`, reached at `sqlite_migrations.cpp:399`) before `inspect_guarded_predecessor` can set `changed_basis` (`:403`). Both refuse without mutation |
