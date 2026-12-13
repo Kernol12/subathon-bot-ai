@@ -49,12 +49,21 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   alone. The tooling check (`^scaffold$`) does not run in `native`; it runs in
   `scaffold`, in both `schema-validation` jobs and in `core` (#1300).
 - A docs-only PR skips `core`, `qt` and `native` through a job-level `if:`, so their
-  required checks report "skipped" (#1300). A PR is docs-only when every changed path
-  is under `docs/` or ends in `.md` and none is under `tools/` or `.github/`; the
-  `changes` job decides this from the PR's merge commit. Pushes to `main` and manual
-  runs never skip. If `changes` fails, the three jobs run.
-- Build steps use four cores, and every `ctest` call in the `qt` job runs four tests
-  at a time (`CTEST_PARALLEL_LEVEL`, #1300).
+  required checks report "skipped" (#1300). The `changes` job lists the PR's own
+  changed paths, from the merge base of the PR base and head to the PR head
+  (`git diff --no-renames --name-only base...head`, so a rename lists both paths).
+  The PR is docs-only when that list is not empty and every path in it qualifies. A
+  path qualifies only if it is not under `tools/` or `.github/`, is not a CMake file
+  (`CMakeLists.txt`, `*.cmake` or `*.cmake.in`, at any depth), and either ends in
+  `.md` or is under `docs/` and ends in `.txt`, `.png`, `.jpg`, `.jpeg`, `.gif`,
+  `.svg` or `.pdf`. Any other path, such as code, source or a script under `docs/`,
+  keeps the full run. The three jobs skip only when `changes` succeeds and reports
+  docs-only; if the list cannot be established or `changes` fails for any reason, they
+  run. Pushes to `main` and manual runs never skip.
+- Every `cmake --build` call in the workflow passes `--parallel 4` and the libsodium
+  builds use `make -j4`; the sealed recipe in `tools/native_websocket_ci.py` keeps its
+  own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time
+  (`CTEST_PARALLEL_LEVEL`, #1300).
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
   and libsodium archives by SHA-256, Boost 1.83 headers by package version, and the
   `qt` job's libglvnd packages (libgl-dev, libglx-dev, libopengl-dev, libegl1) by
@@ -106,8 +115,8 @@ native
 Until 2026-11-14 the ruleset required 21 contexts, one per former workflow file. The
 change that introduced `ci.yml` must update the ruleset to the seven contexts above
 after its own PR shows them passing and before it merges; otherwise PRs wait forever
-for the retired contexts. Renaming, adding or removing a job needs the same update in
-the same change. The earlier procedure and receipts are in the
+for the retired contexts. Renaming, adding or removing a required job needs the same
+update in the same change. The earlier procedure and receipts are in the
 [CI-002 contract](contracts/ci-setup-gates-v1.md).
 
 ## Ubuntu package preparation
