@@ -2,13 +2,44 @@
 # SESSION-012 (#606) tests stage T1, opt-in (SUBATHON_BUILD_SESSION_012_STAGE1, default OFF),
 # against the production auth host. budget_access.cpp: #606's test-only seam (606.2 item 3).
 # One process per row: the native profile installs once per process (as api-host).
-set(session_012_targets server_session_012_budget server_session_012_dual)
+set(session_012_targets server_session_012_budget server_session_012_dual server_session_012_gap)
 add_executable(server_session_012_budget budget_tests.cpp budget_access.cpp)
+# T2 (advisor 606.12 Q8): two T1-gap host rows on the same fixture.
+add_executable(server_session_012_gap gap_tests.cpp budget_access.cpp)
 # I11d alone also compiles the unchanged API-013 seam, for its simulated budget.
 add_executable(server_session_012_dual dual_tests.cpp budget_access.cpp
     "${PROJECT_SOURCE_DIR}/tests/qt/api_013/stub.cpp")
 target_include_directories(server_session_012_dual PRIVATE
     "${PROJECT_SOURCE_DIR}/tests/qt/api_013")
+# T2 real-edge producer (tests/session_012/edge_host.cpp): built where the foundation's
+# account-capture block built the RF suite; its rows run only with the pinned Caddy.
+if(TARGET session_012_foundation)
+    add_executable(session_012_edge_host "${PROJECT_SOURCE_DIR}/tests/session_012/edge_host.cpp"
+        budget_access.cpp)
+    set_target_properties(session_012_edge_host PROPERTIES AUTOMOC ON
+        BUILD_RPATH "${sbt_drogon_root}/lib")
+    target_include_directories(session_012_edge_host PRIVATE "${PROJECT_SOURCE_DIR}/server/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${PROJECT_BINARY_DIR}/tests/bounded_http_foundation/account-capture-private")
+    target_link_libraries(session_012_edge_host PRIVATE subathon_api_host_auth Qt6::Test
+        subathon_test_fixtures subathon_bounded_http_development subathon_session_resolution
+        subathon_native_websocket_profile Sodium::Sodium Drogon::Drogon Threads::Threads)
+    subathon_target_options(session_012_edge_host)
+    if(SUBATHON_SESSION010_CADDY)
+        foreach(row IN ITEMS RE01_admitted RE02_anchor_equality RE03_shipped_request_deadline
+                RE03c_shipped_control RE04_no_observation RE05_client_time_input
+                RE06_after_callback RE07_off_owner_inside_callback RE09_no_copy_in_output)
+            # The Caddy path travels in the command: the directory-wide properties at the end
+            # of this file replace each test's ENVIRONMENT and LABELS.
+            add_test(NAME "session-012-edge.${row}"
+                COMMAND "${CMAKE_COMMAND}" -E env
+                    "SUBATHON_SESSION010_CADDY=${SUBATHON_SESSION010_CADDY}"
+                    "${Python3_EXECUTABLE}" -B
+                    "${PROJECT_SOURCE_DIR}/tests/session_012/edge_driver.py"
+                    --producer "$<TARGET_FILE:session_012_edge_host>" --row "${row}")
+        endforeach()
+    endif()
+endif()
 foreach(target IN LISTS session_012_targets)
     set_target_properties(${target} PROPERTIES AUTOMOC ON)
     target_include_directories(${target} PRIVATE
@@ -51,6 +82,9 @@ foreach(case IN LISTS session_012_cases)
 endforeach()
 add_test(NAME "session-012.I11d_simulated_then_real"
     COMMAND server_session_012_dual I11d_simulated_then_real)
+foreach(case IN ITEMS HQ1_drain_not_extended HQ1c_admitted_before_stop HQ3_ordinary_route)
+    add_test(NAME "session-012.${case}" COMMAND server_session_012_gap "${case}")
+endforeach()
 get_property(session_012_tests DIRECTORY PROPERTY TESTS)
 set_tests_properties(${session_012_tests} PROPERTIES
     LABELS "session-012;acceptance;qt;server" TIMEOUT 180
