@@ -8,6 +8,83 @@ the MIGRATE-004 cutover is kept as recorded and is not re-verified.
 This file is the single source for the task sequence and the review rules. Other
 documents link here instead of repeating them.
 
+## Until the first running version
+
+**Owner decision, 2026-12-13.** This section applies from its merge until the owner
+says that the first running version runs. Where it disagrees with another part of
+this file, with `AGENTS.md`, with [the coordination page](COORDINATION.md) or with
+[the test strategy](TEST_STRATEGY.md) about the task sequence, reviews or fix
+rounds, this section applies. Everything it does not name stays in force, among it
+required CI, branch protection, review receipts as PR comments, "Agent rules" and
+tier C in "Review tiers", "Temporary files", and that an author never approves
+their own work.
+
+- **One PR per task.** A task has one branch and one PR that holds its tests, its
+  code and any contract change it needs. There is no separate tests stage, tests
+  review, tests PR or contract PR. "Case tables", "End of a tests stage" and the
+  line limit of a tests stage do not apply. The author writes one test per
+  acceptance criterion and per row of the examples table. Unreviewed tests need
+  not stay local: the draft PR may open once tests and code are committed, and the
+  same PR adds a new suite to its CI job.
+- **Two classes.** The coordinator states the class on the issue when the task is
+  claimed and in the PR description, in place of tier A or B.
+  - **Careful:** code that calculates time, score or money, login and sessions,
+    and the single database writer. The author commits the tests before the code
+    and records in the PR one plain local run of that tests commit that fails for
+    the intended reason; the first bullet of "Task sequence" says what does not
+    count as red. One independent review covers tests and code together. If it
+    has blocking findings, a separate Codex session verifies the author's fixes.
+    No closing review follows.
+  - **Normal:** all other work that tier A or B covered. One independent review;
+    the same reviewer re-checks the fixes once.
+  - When the class is unclear, the advisor decides and records the reason on the
+    issue.
+  - Who reviews is unchanged. The review of a careful task follows the rules of
+    [the coordination page](COORDINATION.md) for a tier A initial review, its Codex
+    verification follows those for a tier A verification, and the review of a
+    normal task follows those for a tier B review.
+- **What blocks.** A finding blocks the merge only if it shows one of these, and
+  the reviewer marks it with the letter:
+  - (a) behaviour that a user of the product would see as wrong;
+  - (b) wrong time, score or money, or lost data;
+  - (c) a security hole;
+  - (d) a broken build or a failing required check.
+- **Follow-up issue.** Every other finding goes to a follow-up: a missing test
+  combination, wording, a citation or line number, an evidence label. A task has
+  at most one follow-up issue. The coordinator opens it before the merge, lists
+  the finding IDs and links the review receipts. It gets the `after-mvp` label and
+  never `mvp`. The follow-up issue of a careful task also gets the `hardening`
+  label; the coordinator creates that label when it first needs it.
+- **Two fix rounds.** A PR has at most two fix rounds. A re-check belongs to the
+  round it checks. The approval steps of "Fix rounds", the "Sweep rule" and "Small
+  rounds" in "Review tiers" do not apply. If a blocking finding is still open
+  after the re-check of the second round, the advisor decides between one more
+  round and a merge with the finding in the follow-up issue. For a finding under
+  (b) or (c) the owner decides instead. A finding under (d) is always fixed.
+- **Test check.** The reviewer checks that every acceptance criterion has a test
+  and that each of these tests fails without the code. Reviewers write no
+  alternative or deliberately wrong implementations to search for untested cases,
+  and ask for no combinations beyond the acceptance criteria and the examples
+  table. A defect a reviewer sees in the code is still reported under "What
+  blocks".
+- **Daily demonstration.** From the day a server program that is not the
+  development skeleton exists on `main`, the coordinator runs one end-to-end
+  demonstration a day on current `main` and reports the result to the advisor in
+  the same turn. The advisor names the steps, extends them as parts are joined
+  and puts each result in the owner's next digest.
+- **Work already under way.** A review that is running finishes its current
+  round, and its findings are sorted under "What blocks" and "Follow-up issue".
+  Rounds made before this section count toward the two fix rounds. A tests stage
+  that is already approved stays as it is; its implementation continues in the
+  same PR, or in a new one if the tests PR is merged, under this section. Open
+  obligations of such a tests stage go to the follow-up issue unless they block.
+- **Hardening pass.** Before the first real subathon, the open `hardening` issues
+  are worked through under the other sections of this file, without this
+  section. That the owner confirms every use of real providers, live credentials,
+  real chat or payments is unchanged.
+- **End.** This section ends on the owner's word. A documentation PR then removes
+  it.
+
 ## Task sequence
 
 For new behavior: contract/examples → authored tests → independent test review →
@@ -275,6 +352,9 @@ implementation and gaps.
   buy usage without the owner.
 
 ## Review tiers
+
+While "Until the first running version" above is in force, it replaces tiers A and
+B, the fix-round approvals, the sweep rule and small rounds of this section.
 
 The coordinator states the tier on the task's issue when the task is claimed, and in
 the PR description when the PR opens.

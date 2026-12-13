@@ -332,6 +332,11 @@ lists below put them.
   review and fresh intended red, provided the correction does not make a test
   easier to pass.
 - **Isolation changes** that keep the setup at least as strict.
+- **After the second fix round**, while "Until the first running version" in
+  [the workflow](AGENT_WORKFLOW.md) is in force: one more round, or a merge with
+  the open finding in the follow-up issue, except for a finding about wrong time,
+  score or money, lost data or a security hole, which goes to the owner. The
+  class of a task when it is unclear.
 - **Fix rounds three to five.**
 - **Small rounds six to ten**, only under the conditions in
   [the workflow](AGENT_WORKFLOW.md), each recorded in the owner's next digest.
