@@ -58,8 +58,9 @@ Shape: v22:461; unique indexes episode_once :382-383, operation_once :388-389, p
     (`sqlite_application_bundle_access.cpp:529`) return up to 1,024 rows. Then the before-cut
     checks of follow:276-324 (R0 gives the head's configuration, Main and Grace, :307-312); the
     pending pair is NULL, else refuse (a pending episode takes the reload path); g, r < max − 1,
-    else `resource_limit` before any write. Admission moves no head (NEW, 835.5 Q3): the Review
-    hold is the slot's RecoveryReview and pending pair; the wait debits neither Main nor Grace (r3 l.97).
+    else `resource_limit` before any write. Admission moves no head (NEW, 835.5 Q3), except C1b
+    K6 E1 (NEW, 835.10: a hold Finished at restart): the Review hold is the slot's RecoveryReview
+    and pending pair; the wait debits neither Main nor Grace (r3 l.97).
   - **A2.** Root (r+1, 0): installation, timer, lineage = the slot document's; base_token,
     configuration_ref = the head's; ledger_revision = the slot's; operation_scope = the work's;
     NEW (835.5 Q3): operation_ref = SHA-256 of the first member's document, which ties the root
@@ -147,8 +148,7 @@ B ≥ 1 because every kind-1 and kind-2 body starts with its form byte (B1, K2).
 ## 7. Sizes and work increments
 
 Measured by `sizes-final.py` (C1 r2 evidence), `sizes-fix1.py`, `sizes-fix1b.py` and
-`sizes-fix2.py` (fix evidence): refs at 4,096 bytes, rows read before the work at their DDL
-maxima.
+`sizes-fix2.py` (fix evidence): refs at 4,096 bytes, rows read before the work at their DDL maxima.
 
 | Quantity | Value |
 | --- | --- |
@@ -203,7 +203,8 @@ maxima.
 After R0 (A1), reload and resolve read the episode the slot's pending pair names. The first
 failing step decides; restore returns the W6.6 refusal naming the W6 rule and the failing V-step
 or core refusal; UnknownVersion stays distinct from contradictory data (r3 l.38-39). A reload
-that writes (resumed wait, r3 l.109) appends a slot revision as A4-A5, keeping pair and mask.
+that writes (resumed wait, r3 l.109) appends a slot revision as A4-A5, keeping pair and mask;
+when the wait observes the hard end, C1b K6 E2 first moves the head (NEW, 835.10).
 
 1. **V1.** Exactly one row at the pending pair, kind 1, refs within v22 bounds, episode_ref
    present, refs equal to the slot's installation, timer and lineage.

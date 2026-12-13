@@ -134,6 +134,31 @@ implemented or tested.
   which the resolution is accepted (835.8). Kind 2 records all three (K2; r3 l.106). K5
   compares values that R0, the joined select and §8 already read, so it adds no statement,
   bound byte or result row (C1a S3 unchanged).
+- **K6 (NEW, 835.9-835.10: option (b) of re-check 3).** Hard-end head move. Core accepts a
+  snapshot timer other than the hold's only when it is Finished (`consistent_hold`,
+  `downtime_recovery.cpp:642-650`, checked at :688) and refuses an Active one whose deadline is
+  reached (WaitObservationRequired, :691-694). K5 binds the snapshot timer to o, so the stored
+  head carries the hard end before a resolution. Exactly two writes move the head for it, and
+  nothing else at admission moves the head (C1a A1):
+  - **E1.** Admission (C1a L1), when the record's preview `review_hold` timer
+    (`downtime_recovery.hpp:128`; keyed.hpp:165-169) is Finished and differs from o's typed
+    timer: the hard end at restart (`make_preview` applies `observe_hard_end`, :603, :488-490;
+    the keyed preview, `downtime_recovery_keyed.cpp:280`, :301). n's timer = the hold's timer.
+  - **E2.** The resumed-wait write (C1a §8), when the wait observation (`observe_validated_wait`,
+    :655-663, via `downtime_recovery_keyed.cpp:637`) returns a Finished timer while o's is
+    Active: the hard end passed during the wait (:660-661). n's timer = that Finished timer.
+
+  The hard end sets lifecycle Finished and awaiting_confirmation 0 and keeps Main and Grace
+  (`timer_lifecycle.cpp:44-48`). Each move runs in its work's existing transaction, after A1's
+  checks and before the work's first root, as K4 with n's debt = o's: R0 also returns o's
+  document (or a second R0 does, when the work decides after the typed R0); N1-N3, H1-H4 and
+  "After H4" apply, so the roots' base and before token, the slot CAS's base, configuration,
+  Main and Grace and, in E1, the episode and page rows (C1a L5-L6) take n; L7 adds H3. N3's
+  limit refuses the work with `result_limit` before any write, known rollback (E1: no episode is
+  admitted; E2: the Review hold stays as stored). W6.3's exact new closure includes head n and
+  its rows. Ordinary parts, upper bounds counting both R0 reads (`sizes-fix4.py`): admission
+  18 / 733,996 / 12 / 857,298 and reload with its write 15 / 696,830 / 10 / 820,140, within
+  open(); H3's triple binding adds 16,416 bound bytes. C1a S3's rows are unchanged.
 
 ## 11. G834-1 restart restore (#318 comments 7284147343, 7284155206)
 
@@ -218,6 +243,8 @@ Conventions as C1a §15.
 | X43 | M2 | client connected 1, then an admitted client Unknown | client fact absent; never read as connected |
 | X44 | K4, S5 | head move caused by Count: X3 with an Active timer and a record that admits CountElapsed over a positive qualified gap, resolved with choice Count and a snapshot K5 binds, so `resolved` Main is below o's; o has 1,024 balances, every other ref max (basis 4,096, no clock segments), targets of 223 bytes (956) and 222 bytes (68): SAS1 fixed part 20,548 + 13 × 1,024 + 228,284 = 262,144 | commits within open() plus the reload increment; n's document is 262,144 bytes and decodes to o's balances; n's 1,024 rows equal o's; head, slot base and root after = n |
 | X45 | K4 N3 | as X44 (the same Count head move), but o has no basis and targets sized so that o's document is 262,144 | n's document would be 266,244: `result_limit` before any write; Review hold kept |
+| X46 | K6 E1, K5 | hold Finished at restart: X3 under policy Review with o Active, the restart input's timer o's and the hard end at or before the restart UTC; then resolve Freeze with a snapshot K5 binds | admission moves the head to n: Finished, awaiting 0, o's Main, Grace and debt (:603, :488-490; `timer_lifecycle.cpp:45-48`); slot base n. The resolution is accepted through the store: `consistent_hold` passes on Finished (:645), the deadline check skips a timer that is not Active (:691), the timer is kept (:708-715), so `resolved` equals n and moves no head (K1(5)); kind 2 written; pending pair and RecoveryReview cleared |
+| X47 | K6 E2, K5 | hard end passed during the wait: X3 under policy Review with o Active, the restart input's timer o's and the hard end after the restart UTC, so the hold is o's Active timer; a reload whose wait observation is at or after the hard end; then resolve Freeze with a snapshot K5 binds | a resolution before that wait write, observed at or after the hard end: core's WaitObservationRequired (:691-694), no write; the wait write moves the head to n (Finished, awaiting 0, o's Main, Grace and debt; :655-663, :488-490) before A4-A5, keeping pair and mask; then the resolution is accepted as in X46 |
 
 ## 16. Tests-stage obligations (835.4 on R835C1-10; 835.5, re-check 1 for K2 and K4; 835.7-835.8 for K5)
 
