@@ -1,5 +1,5 @@
-# SESSION-012 (#606) T2: real-foundation rows of correction 20, opt-in intentional red
-# (SUBATHON_BUILD_SESSION_012_STAGE1, default OFF; no CI job enables it). Added from the
+# SESSION-012 (#606) T2: real-foundation rows of correction 20, opt-in
+# (SUBATHON_BUILD_SESSION_012_STAGE1, default OFF; the native CI job enables it). Added from the
 # foundation's account-capture block, whose private headers and producer it reuses.
 add_executable(session_012_foundation foundation_tests.cpp)
 target_include_directories(session_012_foundation PRIVATE "${sbt_account_private}"
