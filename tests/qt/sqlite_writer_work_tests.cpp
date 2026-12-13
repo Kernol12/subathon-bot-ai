@@ -561,6 +561,18 @@ class SqliteWriterWorkTests final : public QObject {
 
     void lostRollbackAcknowledgmentFailsClosed() {
         for (const bool automatic_rollback : {false, true}) {
+            if (automatic_rollback) {
+                // #1170 revised baseline (advisor 1170.19 point 2): the first pass latched path_
+                // (sqlite-writer-v1-corrections C2 (a), C6), so its reopen is asserted here and
+                // this pass runs on its own fresh store.
+                SqliteWriter latched;
+                QCOMPARE(latched.open(path_), StorageError::restart_required);
+                path_ = directory_->filePath("work-automatic-rollback.sqlite");
+                observer_ = std::make_unique<Observer>(path_);
+                QVERIFY(observer_->open());
+                QVERIFY(observer_->exec(
+                    "CREATE TABLE counters(id INTEGER PRIMARY KEY, amount INTEGER)"));
+            }
             SqliteWriter writer;
             QCOMPARE(writer.open(path_), StorageError::none);
             QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
