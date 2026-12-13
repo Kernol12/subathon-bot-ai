@@ -1,0 +1,103 @@
+{
+  "rates": {
+    "arrival": [" rate-arrival ", " Frankfurter ", " EUR/CHF ", "0.9400", "00.940000", " 2026-12-08T00:00:00Z ", " 2026-12-08T12:00:00Z "],
+    "override": [" rate-revised ", " Manual ", " EUR/CHF ", "0.9400", "00.950000", " 2026-12-08T00:00:00Z ", " 2026-12-08T12:00:00Z ", " revision-review "]
+  },
+  "overrides": {
+    "review": [" revision-review ", " Operator A ", " Verified valuation after review. ", "override"],
+    "rejected": [" revision-rejected ", " Operator B ", " Keep the historical match explanation. "]
+  },
+  "effects": {
+    "planned-time": ["plan-time", " timer main (ms) ", "contrib-0001", "event-0001", " rule-a ", " time-a ", " rev-01 ", "+0360000.000"],
+    "planned-score": ["plan-score", " score points ", "contrib-0001", "event-0001", " rule-a ", " score-a ", " rev-01 ", "+040.0000005"],
+    "planned-count": ["plan-count", " contribution count ", "contrib-0001", "event-0001", " rule-a ", " count-a ", " rev-01 ", "+001"],
+    "credited-time": ["effect-time", " timer main (ms) ", "contrib-0001", "event-0001", " rule-a ", " time-a ", " rev-01 ", "+0360000.000", "+0300000.000", " cap +0300000.000 ms "],
+    "credited-score": ["effect-score", " score points ", "contrib-0001", "event-0001", " rule-a ", " score-a ", " rev-01 ", "+040.0000005", "+040.000000", null, " Half-to-even at six decimal places "],
+    "credited-count": ["effect-count", " contribution count ", "contrib-0001", "event-0001", " rule-a ", " count-a ", " rev-01 ", "+001", "+001"],
+    "observed-partial": ["effect-past-partial", " timer main (ms) ", "contrib-0005", "event-refund-five", " rule-a ", " time-a ", " rev-01 ", "-075000.000", "-075000.000", " prior timer floor ", " Half-to-even at millisecond precision ", "effect-five-time"],
+    "observed-full": ["effect-past-full", " contribution count ", "contrib-0006", "event-refund-six", " rule-a ", " count-a ", " rev-01 ", "-001", "-001", null, null, "effect-six-count"],
+    "planned-review-time": ["plan-review-time", " timer main (ms) ", "contrib-0007", "event-0007", " rule-b ", " time-b ", " rev-02 ", "+036000.000"],
+    "planned-review-score": ["plan-review-score", " score points ", "contrib-0007", "event-0007", " rule-b ", " score-b ", " rev-02 ", "+004.0000005"],
+    "review-time": ["effect-review-time", " timer main (ms) ", "contrib-0007", "event-0007", " rule-b ", " time-b ", " rev-02 ", "+036000.000", "+030000.000", " cap +030000.000 ms "],
+    "review-score": ["effect-review-score", " score points ", "contrib-0007", "event-0007", " rule-b ", " score-b ", " rev-02 ", "+004.0000005", "+004.000000", null, " Half-to-even at six decimal places "],
+    "review-second": ["effect-review-second", " score points ", "contrib-0008", "event-0008", " rule-b ", " score-c ", " rev-02 ", "+003.250000", "+003.250000"],
+    "review-override": ["effect-review-override", " score points ", "contrib-0007", "event-0007", " rule-b ", " score-b ", " revision-review ", "+004.500000", "+004.500000"],
+    "review-current": ["effect-review-current", " timer main (ms) ", "contrib-0007", "event-0007", " rule-b ", " time-b ", " rev-02 ", "+036000.000", "+025000.000", " revised cap +025000.000 ms "],
+    "partial-time": ["effect-refund-time", " timer main (ms) ", "contrib-0005", "event-refund", " rule-a ", " time-a ", " rev-01 ", "-075000.000", "-030000.000", " timer floor ", " Half-to-even at millisecond precision ", "effect-five-time"],
+    "partial-held": ["effect-refund-time", " timer main (ms) ", "contrib-0005", "event-refund", " rule-a ", " time-a ", " rev-01 ", "-075000.000", null, " timer adjustment held ", " Half-to-even at millisecond precision ", "effect-five-time"],
+    "partial-current": ["effect-refund-time", " timer main (ms) ", "contrib-0005", "event-refund", " rule-a ", " time-a ", " rev-01 ", "-075000.000", "-010000.000", " current timer floor ", " Half-to-even at millisecond precision ", "effect-five-time"],
+    "partial-score": ["effect-refund-score", " score points ", "contrib-0005", "event-refund", " rule-a ", " score-a ", " rev-01 ", "-010.000000", "-010.000000", null, " Cumulative half-to-even ", "effect-five-score"],
+    "partial-count": ["effect-refund-count", " contribution count ", "contrib-0005", "event-refund", " rule-a ", " count-a ", " rev-01 ", "+000", "+000", null, null, "effect-five-count"],
+    "full-time": ["effect-refund-time", " timer main (ms) ", "contrib-0005", "event-refund", " rule-a ", " time-a ", " rev-01 ", "-0225000.000", "-030000.000", " timer floor ", null, "effect-five-time"],
+    "full-held": ["effect-refund-time", " timer main (ms) ", "contrib-0005", "event-refund", " rule-a ", " time-a ", " rev-01 ", "-0225000.000", null, " timer adjustment held ", null, "effect-five-time"],
+    "full-current": ["effect-refund-time", " timer main (ms) ", "contrib-0005", "event-refund", " rule-a ", " time-a ", " rev-01 ", "-0225000.000", "-010000.000", " current timer floor ", null, "effect-five-time"],
+    "full-score": ["effect-refund-score", " score points ", "contrib-0005", "event-refund", " rule-a ", " score-a ", " rev-01 ", "-030.000000", "-030.000000", null, null, "effect-five-score"],
+    "full-count": ["effect-refund-count", " contribution count ", "contrib-0005", "event-refund", " rule-a ", " count-a ", " rev-01 ", "-001", "-001", null, null, "effect-five-count"]
+  },
+  "sample": [
+    {
+      "tag": "applied", "id": "contrib-0001",
+      "event": ["event-0001", " payment received ", " 01 ", " synthetic provider A ", " connection A ", [" A/connection A/payment one ", " A/connection A/receipt one "], " 2026-12-08T12:00:00Z ", " 2026-12-08T12:01:00Z ", " Supporter A ", " event-parent ", " event-root ", [" event-linked ", " receipt-a "], " config-01 "],
+      "source": [["Present", "020.0000"], ["Present", " EUR "], ["Present", " Supporter A "]],
+      "states": ["Confirmed", "Ready", "NotRequired", "Applied", "None"],
+      "calculation": {
+        "matched": [" rule-a ", " rule-b "], "excluded": [" rule-b exclusion "], "modifiers": [" modifier-half ", " modifier-bonus "],
+        "rate": "arrival", "intended": ["planned-time", "planned-score", "planned-count"]
+      },
+      "applied": ["credited-time", "credited-score", "credited-count"]
+    },
+    {
+      "tag": "pending", "id": "contrib-0002",
+      "event": ["event-0002", " payment reported ", " 01 ", " synthetic provider B ", " connection B ", [], null, " 2026-12-08T12:02:00Z ", null, null, null, [], " config-02 "],
+      "source": [["Unknown"], ["Hidden"], ["Present", " Supporter B "]],
+      "states": ["Unconfirmed", "MissingRate", "Pending", "NotApplied", "None"],
+      "calculation": {"matched": [" rule-pending "]}
+    },
+    {
+      "tag": "accepted-held", "id": "contrib-0003",
+      "event": ["event-0003", " payment reported ", " 01 ", " synthetic provider B ", " connection B ", [" B/connection B/report three "], null, " 2026-12-08T12:03:00Z ", null, "event-0002", "event-0002", ["contrib-0002"], " config-02 "],
+      "source": [["Hidden"], ["Present", " CHF "], ["Unknown"]],
+      "states": ["Unknown", "MissingRate", "Accepted", "NotApplied", "None"],
+      "calculation": {"matched": [" rule-pending "], "modifiers": [" modifier-held "]}
+    },
+    {
+      "tag": "rejected", "id": "contrib-0004",
+      "event": ["event-0004", " non-payment contribution ", " 02 ", " synthetic console ", " console A ", [], null, " 2026-12-08T12:04:00Z ", " Example operator ", null, null, [], " config-03 "],
+      "source": [["Present", "+001.0"], ["Unknown"], ["Hidden"]],
+      "states": ["NotApplicable", "Ready", "Rejected", "NotApplied", "None"],
+      "calculation": {"excluded": [" rule-excluded "], "override": "rejected"}
+    },
+    {
+      "tag": "partial", "id": "contrib-0005",
+      "event": ["event-0005", " payment received ", " 01 ", " synthetic provider A ", " connection A ", [" A/connection A/payment five "], " 2026-12-08T13:04:00Z ", " 2026-12-08T13:05:00Z ", " Supporter A ", " event-parent-five ", " event-root-five ", ["event-refund-five", "effect-five-time", "effect-five-score", "effect-five-count"], " config-04 "],
+      "source": [["Present", "020.0000"], ["Present", " EUR "], ["Present", " Supporter A "]],
+      "states": ["Confirmed", "Ready", "Accepted", "Applied", "Partial"],
+      "calculation": {"matched": [" rule-a "], "rate": "arrival"},
+      "applied": ["observed-partial"]
+    },
+    {
+      "tag": "full", "id": "contrib-0006",
+      "event": ["event-0006", " payment received ", " 01 ", " synthetic provider C ", " connection C ", [" C/connection C/payment six "], " 2026-12-08T14:00:00Z ", " 2026-12-08T14:01:00Z ", " Supporter C ", null, null, ["event-refund-six", "effect-six-count"], " config-05 "],
+      "source": [["Present", "015.0000"], ["Present", " EUR "], ["Present", " Supporter C "]],
+      "states": ["Confirmed", "Ready", "Accepted", "Applied", "Full"],
+      "calculation": {"matched": [" rule-a "], "rate": "arrival"},
+      "applied": ["observed-full"]
+    },
+    {
+      "tag": "pending-planned",
+      "id": "contrib-0007",
+      "event": ["event-0007", " payment received ", " 01 ", " synthetic provider A ", " connection A ", [" A/connection A/payment seven "], null, " 2026-12-08T15:01:00Z ", " Supporter D ", null, null, [], " config-05 "],
+      "source": [["Present", "004.2000"], ["Present", " EUR "], ["Present", " Supporter D "]],
+      "states": ["Confirmed", "Ready", "Pending", "NotApplied", "None"],
+      "calculation": {"matched": [" rule-b "], "rate": "arrival",
+                      "intended": ["planned-review-time", "planned-review-score"]}
+    },
+    {
+      "id": "contrib-0008",
+      "event": ["event-0008", " payment received ", " 01 ", " synthetic provider A ", " connection A ", [" A/connection A/payment eight "], null, " 2026-12-08T15:02:00Z ", " Supporter E ", null, null, [], " config-05 "],
+      "source": [["Present", "003.2500"], ["Present", " EUR "], ["Present", " Supporter E "]],
+      "states": ["Confirmed", "Ready", "Pending", "NotApplied", "None"],
+      "calculation": {"matched": [" rule-b "], "rate": "arrival"}
+    }
+  ]
+}

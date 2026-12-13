@@ -111,6 +111,11 @@ decision.
 Review tiers, fix rounds and the sweep rule are in "Review tiers" in
 `docs/AGENT_WORKFLOW.md`. An author never approves their own work.
 
+**Until the first running version (owner decision, 2026-12-13).** While the section
+of that name in `docs/AGENT_WORKFLOW.md` is in force, it replaces the sequence above
+and the review tiers: one PR per task, two classes of tasks, at most two fix rounds,
+and findings that do not block go to one follow-up issue.
+
 The issue body is the task brief. The form of a contract is in "Contracts" in the
 same document, and the size limit of a tests stage, "Case tables" and "End of a
 tests stage" are in its "Task sequence".
@@ -203,11 +208,12 @@ unchanged. Any other new thread still needs my own request, and this grants noth
 else.
 
 **The coordinator cleans up without asking (owner decisions, 2026-11-28 to
-2026-12-08).** I, the owner, ask the coordinator in advance to do every step that
+2026-12-11).** I, the owner, ask the coordinator in advance to do every step that
 "Temporary files" in `docs/AGENT_WORKFLOW.md` requires: to remove worktrees and
 other task folders, to clean build output, to delete a merged pull request's local
 and remote head branch in `Kernol12/subathon-bot-ai`, to delete the local branch
-under the 8 December 2026 first-parent rule in "Unregistered worktrees", and to fast-forward `main` in
+under the 8 December 2026 first-parent rule in "Unregistered worktrees", to remove a
+closed task's evidence folder under "Evidence of closed tasks", and to fast-forward `main` in
 the primary checkout. Treat this as my request for each such step. It applies only
 to the thread listed as coordinator under "Current coordinator and advisor threads"
 in `progress/coordinator-checkpoint.md` on the `main` branch of

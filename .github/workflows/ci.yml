@@ -25,7 +25,7 @@ jobs:
       - name: Configure the infrastructure-only preset
         run: cmake --preset scaffold-debug
       - name: Build
-        run: cmake --build --preset scaffold-debug
+        run: cmake --build --preset scaffold-debug --parallel 4
       - name: Scaffold checks
         run: ctest --preset scaffold-debug
   # Real repository schemas and examples on both admitted CPython versions.
@@ -72,14 +72,75 @@ jobs:
           cmake --preset schema-validation-debug
           -DPython3_EXECUTABLE="$RUNNER_TEMP/schema-validation-venv/bin/python"
       - name: Build ordinary infrastructure
-        run: cmake --build --preset schema-validation-debug
+        run: cmake --build --preset schema-validation-debug --parallel 4
       - name: Validate every actual schema and positive/negative example
         run: ctest --preset schema-validation-debug -L '^schema-validation$' --no-tests=error --verbose
       - name: Check ordinary repository infrastructure
         run: ctest --preset schema-validation-debug -L '^scaffold$' --no-tests=error --verbose
+  # Classifies a PR as docs-only (#1300) under the rule in docs/CI.md. core, qt and
+  # native then skip through a job-level if:, so their required checks report
+  # "skipped", never "pending". Pushes and manual runs are never docs-only. Not a
+  # required check: unless this job succeeds with docs_only=true, the three jobs run.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          # Full history, so that the merge base of the PR base and head is present.
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Classify the changed paths
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Fails closed: any failed command fails this step before anything is
+          # published, and then core, qt and native run.
+          set -euo pipefail
+          docs_only=false
+          if [ "$EVENT_NAME" = pull_request ]; then
+            # The PR's own change list: from the merge base of base and head to head.
+            # --no-renames lists both sides of a rename; -z ends every path with NUL.
+            paths="$RUNNER_TEMP/changed-paths"
+            git diff -z --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$paths"
+            mapfile -d '' -t changed < "$paths"
+            # An empty list keeps the full run.
+            if [ "${#changed[@]}" -gt 0 ]; then
+              # The paths read, each ended by NUL, must be the whole list byte for
+              # byte: this rejects a partial read and a last path without its NUL.
+              printf '%s\0' "${changed[@]}" | cmp -s - "$paths"
+              printf '%s\n' "${changed[@]}"
+              # Advisor ruling 1300.1 (see docs/CI.md): an allow-list.
+              qualified=yes
+              for path in "${changed[@]}"; do
+                case "$path" in
+                  tools/* | .github/* | CMakeLists.txt | */CMakeLists.txt | *.cmake | *.cmake.in)
+                    qualified=no ;;
+                  docs/*.rst | docs/*.adoc | docs/*.txt | docs/*.png | docs/*.jpg | docs/*.jpeg | \
+                  docs/*.gif | docs/*.svg | docs/*.webp | docs/*.pdf | *.md) ;;
+                  *) qualified=no ;;
+                esac
+              done
+              if [ "$qualified" = yes ]; then
+                docs_only=true
+              fi
+            fi
+          fi
+          echo "docs_only=$docs_only"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
   # All pure GoogleTest suites in one build: credit, numeric, timer, pause, debt,
   # editorial, milestones, permissions, rates, receipts, evidence and plans.
   core:
+    needs: changes
+    # Docs-only PRs skip this job (#1300); any other classification result runs it.
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -118,7 +179,7 @@ jobs:
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
       - name: Build all pure core suites once
-        run: cmake --build --preset core-acceptance-debug
+        run: cmake --build --preset core-acceptance-debug --parallel 4
       - name: Check core-acceptance-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/core-acceptance-debug.json
@@ -247,6 +308,7 @@ jobs:
               "chat-commands": ({"acceptance", "core"}, 30),
               "acct-012": ({"acceptance", "server"}, None),
               "rates-009": ({"acceptance", "core"}, 60),
+              "scene-document": ({"acceptance", "server"}, 60),
           }
           discovery = json.loads(subprocess.check_output(
               ["ctest", "--preset", "core-acceptance-debug", "--show-only=json-v1"], text=True))
@@ -339,6 +401,9 @@ jobs:
           # RATES-009 (#553) I1: 57 T1 exact valuation and 28 T1b plan bound cases.
           if found["rates-009"] != 85:
               raise SystemExit(f"Expected 85 RATES-009 exact valuation cases, got {found['rates-009']}")
+          # SCENE-001 (#433) S1: 62 T1 validator, 80 T2 and 20 obligation cases.
+          if found["scene-document"] != 162:
+              raise SystemExit(f"Expected 162 SCENE-001 S1 cases, got {found['scene-document']}")
           if found["milestone-target-edit"] != 6:
               raise SystemExit(f"Expected 6 milestone target edit cases, got {found['milestone-target-edit']}")
           print(json.dumps({"time-credit": credit, **found}, indent=2))
@@ -359,8 +424,14 @@ jobs:
   # service, password hashing and session resolution, translation catalogs, and last
   # the development server executable.
   qt:
+    needs: changes
+    # Docs-only PRs skip this job (#1300); any other classification result runs it.
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      # Every ctest call in this job runs four tests at a time (#1300).
+      CTEST_PARALLEL_LEVEL: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -444,8 +515,8 @@ jobs:
         run: |
           ulimit -c 0
           CC=gcc CFLAGS=-O2 /usr/bin/bash "$RUNNER_TEMP/sodium-source/libsodium-1.0.22/configure" --prefix="$SUBATHON_SODIUM_ROOT" --libdir="$SUBATHON_SODIUM_ROOT/lib" --disable-shared --enable-static
-          make -j2
-          make -j2 install
+          make -j4
+          make -j4 install
       - name: Build the development server with GCC 14 and tests disabled
         run: |
           if ! compiler="$(command -v g++-14)"; then
@@ -458,7 +529,7 @@ jobs:
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
             -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
             -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
-          cmake --build build/product --target subathon_dev_server --parallel 2
+          cmake --build build/product --target subathon_dev_server --parallel 4
       - name: Configure reviewed SQL suites
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
@@ -474,7 +545,9 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_027_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_036_STAGE1=ON
           -DSUBATHON_BUILD_STORAGE_035_STAGE1=ON
+          -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON
           -DSUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE=ON
+          -DSUBATHON_BUILD_SESSION_018_TESTS=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
           -DSUBATHON_BUILD_RATES_016_STAGE1=ON
           -DSUBATHON_BUILD_RULES_007_STAGE1=ON
@@ -492,7 +565,7 @@ jobs:
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
       - name: Build reviewed SQL suites
-        run: cmake --build --preset sqlite-reference-capture-debug
+        run: cmake --build --preset sqlite-reference-capture-debug --parallel 4
       - name: Check sqlite-reference-capture-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/sqlite-reference-capture-debug.json
@@ -509,7 +582,7 @@ jobs:
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
             -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
             -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
-          cmake --build build/release-002-acceptance --target release_002_stage1 --parallel 2
+          cmake --build build/release-002-acceptance --target release_002_stage1 --parallel 4
           python3 tools/binary_closure.py --expected tools/binary_closures/release-002-acceptance.json \
             --build-dir build/release-002-acceptance \
             --root QT_PREFIX="$QT_PREFIX" --root RUNNER_TEMP="$RUNNER_TEMP" \
@@ -602,6 +675,9 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+      - name: Run STORAGE-047 path-lease latch acceptance
+        # The latch and v23 rows; the Host rows run in the API host job.
+        run: ctest --preset sqlite-reference-capture-debug -L '^storage-047$' --output-on-failure --no-tests=error
       - name: Run and verify the keyed recovery writer allowance acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^keyed-recovery-writer$' \
@@ -627,6 +703,32 @@ jobs:
               totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
               if totals != [(expected[name], "0", "0", "0")]:
                   raise SystemExit(f"{name} must pass every reviewed invocation and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
+      - name: Run and verify the SESSION-018 Start and review authority acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^session-018$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/session-018-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #1297: both suites exactly once, each row (S1-S16, E1-E10) plus both Qt hooks.
+          expected = {"session-018-start.suite": "18", "session-018-echo.suite": "12"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/session-018-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"SESSION-018 ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
@@ -686,7 +788,7 @@ jobs:
           # reviewed totals (invocations plus both Qt hooks) and no Qt warning. Each I-PR adds
           # the suites it turns green; the others stay intentional-red and are not run here.
           expected = {"twitch-001.controls.suite": "4", "twitch-001.records.suite": "29",
-                      "twitch-001.store-outcome.suite": "40", "twitch-001.sqlite-store.suite": "30",
+                      "twitch-001.store-outcome.suite": "41", "twitch-001.sqlite-store.suite": "30",
                       "twitch-001.setup.suite": "32", "twitch-001.callback.suite": "29",
                       "twitch-001.management.suite": "21", "twitch-001.erasure.suite": "14",
                       "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "77"}
@@ -884,6 +986,10 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-timer$' --no-tests=error
       - name: Run reviewed desktop milestone acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-milestone$' --no-tests=error
+      - name: Run reviewed desktop contribution acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-contribution$' --no-tests=error
+      - name: Run reviewed desktop modifier acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-modifier$' --no-tests=error
       - name: Run reviewed initial-capture codec acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^reference-capture-values$' --no-tests=error
       - name: Run reviewed initial-capture SQL acceptance
@@ -1129,8 +1235,8 @@ jobs:
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
       - name: Build reviewed password acceptance
         run: |
-          cmake --build --preset password-hashing-debug
-          cmake --build --preset password-hashing-debug --target password_hashing_fixture_generator
+          cmake --build --preset password-hashing-debug --parallel 4
+          cmake --build --preset password-hashing-debug --target password_hashing_fixture_generator --parallel 4
       - name: Check password-hashing-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/password-hashing-debug.json
@@ -1182,7 +1288,7 @@ jobs:
             -DSUBATHON_BUILD_SESSION_POLICY_S2_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_POLICY_ZERO_CHANNEL_TESTS=ON \
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
-          cmake --build --preset session-resolution-debug
+          cmake --build --preset session-resolution-debug --parallel 4
       - name: Check session-resolution-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/session-resolution-debug.json
@@ -1227,7 +1333,7 @@ jobs:
       - name: Configure catalog generation and generated-QM verifier
         run: cmake --preset translation-catalog-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
       - name: Build catalogs and verify generated source consistency
-        run: cmake --build --preset translation-catalog-debug
+        run: cmake --build --preset translation-catalog-debug --parallel 4
       - name: Check translation-catalog-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/translation-catalog-debug.json
@@ -1287,6 +1393,9 @@ jobs:
   # The bounded successor serves native44/foundation and the host consumers.
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
+    needs: changes
+    # Docs-only PRs skip this job (#1300); any other classification result runs it.
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
     # 90: about 75 min measured on main (runs 48005978743, 47951085000), plus the four-minute
     # DEPLOYMENT-007 test_edge_upstream module (#1206).
@@ -1314,7 +1423,7 @@ jobs:
       - name: Configure the corrected native profile and build the observer
         run: |
           cmake --preset native-websocket-profile-debug -DSUBATHON_DROGON_ROOT="$RUNNER_TEMP/native-ws-candidate4/sdk"
-          cmake --build --preset native-websocket-profile-debug --parallel 2
+          cmake --build --preset native-websocket-profile-debug --parallel 4
       - name: Record consumer commands without loading the observer
         run: ninja -C build/native-websocket-profile-debug -t commands native_websocket_probe
       - name: Check passive native44 inventory and ELF closure, then gate controlled identity
@@ -1335,9 +1444,6 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
             LD_LIBRARY_PATH="$RUNNER_TEMP/native-ws-candidate4/sdk/lib" \
             "$ctest_command" --preset native-websocket-profile-debug -L '^native-websocket-cutoff$' --no-tests=error --verbose
-      - name: Run existing infrastructure and tooling
-        # Once in native (#1273): the later build trees register the same four scaffold tests.
-        run: ctest --preset native-websocket-profile-debug -L '^scaffold$' --no-tests=error --verbose
       - name: Prepare and seal the bounded HTTP successor SDK
         # The artifact/recipe/gate remain part of the tier A source review packet.
         run: python3 tools/native_websocket_ci.py prepare --profile bounded-http-foundation --root "$RUNNER_TEMP/bounded-http-foundation"
@@ -1356,8 +1462,8 @@ jobs:
         run: |
           ulimit -c 0
           CC=gcc CFLAGS=-O2 /usr/bin/bash "$RUNNER_TEMP/sodium-source/libsodium-1.0.22/configure" --prefix="$SUBATHON_SODIUM_ROOT" --libdir="$SUBATHON_SODIUM_ROOT/lib" --disable-shared --enable-static
-          make -j2
-          make -j2 install
+          make -j4
+          make -j4 install
       - name: Fetch and verify the pinned Caddy 2.10.2 edge for SESSION-010
         working-directory: ${{ runner.temp }}
         # Official release asset over HTTPS only. The pin is the SHA-256 of the caddy
@@ -1381,7 +1487,7 @@ jobs:
             -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
-          cmake --build --preset bounded-http-foundation-debug --parallel 2
+          cmake --build --preset bounded-http-foundation-debug --parallel 4
       - name: Record consumer commands without loading either observer
         run: ninja -C build/bounded-http-foundation-debug -t commands native_websocket_probe bounded_http_probe
       - name: Verify enabled ordinary foundation and native suite registration
@@ -1500,7 +1606,7 @@ jobs:
               "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^deployment-007$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 9 || { echo "Expected exactly 9 DEPLOYMENT-007 test modules, found $count"; exit 1; }
+          test "$count" = 10 || { echo "Expected exactly 10 DEPLOYMENT-007 test modules, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |
@@ -1546,8 +1652,12 @@ jobs:
             -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
             -DSUBATHON_BUILD_API_040_STAGE1=ON \
             -DSUBATHON_BUILD_API_013_STAGE1=ON \
+            -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
+            -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
+            -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
+            -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
             -DSUBATHON_FETCH_GOOGLETEST=ON
-          cmake --build --preset api-host-native-debug --parallel 2
+          cmake --build --preset api-host-native-debug --parallel 4
       - name: Verify the shared SDK seal is unchanged after the host baseline build
         # The host consumers reuse the bounded successor prepared, sealed and
         # gated above. A consumer build must only read it.
@@ -1580,6 +1690,13 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 28 || { echo "Expected exactly 28 SESSION-010 S4 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success STORAGE-047 Host latch acceptance
+        # The seven Host rows of #1170, one process each. STORAGE-047 needs the STORAGE-021
+        # option, which also builds its suites here; they run in the qt job.
+        run: |
+          count="$(ctest --preset api-host-native-debug -N -R '^storage-047\.host\.' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 7 || { echo "Expected exactly 7 STORAGE-047 Host tests, found $count"; exit 1; }
+          ctest --preset api-host-native-debug -R '^storage-047\.host\.' --no-tests=error --output-on-failure
       - name: Run required-success API-023 Host fatal consumer acceptance
         run: ctest --preset api-host-native-debug -L '^api-023-host-consumer$' --no-tests=error --output-on-failure
       - name: Run required-success API-040 ordered-peer acceptance
@@ -1606,6 +1723,19 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 17825 || { echo "Expected exactly 17825 API-013 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-012 auth-route transport budget acceptance
+        # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
+        # 17 foundation cases, one process each.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^session-012$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 118 || { echo "Expected exactly 118 SESSION-012 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
           python3 - <<'PYTHON'

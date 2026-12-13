@@ -1,0 +1,80 @@
+{
+  "reviewActor": " Operator A ",
+  "currentActor": " Operator C ",
+  "releaseOptions": ["Run", "Defer", "Skip"],
+  "review": {
+    "single-normal": {"op": " op-single-normal ", "revision": 17, "ids": ["contrib-0007"], "decision": "Accept", "mode": "Normal", "releases": [[" milestone-b ", "Run"]], "items": ["normal"], "current": ["current-first"]},
+    "single-silent": {"op": " op-single-silent ", "revision": 17, "ids": ["contrib-0007"], "decision": "Accept", "mode": "Silent", "releases": [[" milestone-b ", "Defer"]], "items": ["silent"], "current": ["current-first"]},
+    "single-reject": {"op": " op-single-reject ", "revision": 18, "ids": ["contrib-0007"], "decision": "Reject", "items": ["rejected-first"], "current": ["current-first"]},
+    "batch-normal": {"op": " op-batch-normal ", "revision": 19, "ids": ["contrib-0007", "contrib-0002"], "decision": "Accept", "mode": "Normal", "releases": [[" milestone-b ", "Skip"]], "items": ["normal-skipped", "accepted-held"], "current": ["current-first", "current-pending"]},
+    "batch-silent": {"op": " op-batch-silent ", "revision": 19, "ids": ["contrib-0007", "contrib-0008", "contrib-0002"], "decision": "Accept", "mode": "Silent", "releases": [[" milestone-b ", "Run"], [" milestone-c ", "Defer"], [" milestone-d ", "Skip"]], "items": ["silent-run", "silent-mixed", "accepted-held"], "current": ["current-first", "current-second", "current-pending"]},
+    "batch-reject": {"op": " op-batch-reject ", "revision": 20, "ids": ["contrib-0007", "contrib-0002"], "decision": "Reject", "items": ["rejected-first", "rejected-pending"], "current": ["current-first", "current-pending"]},
+    "override": {"op": " op-override ", "revision": 22, "ids": ["contrib-0007"], "decision": "Accept", "mode": "Normal", "override": "review", "previewOverride": "review", "items": ["override"], "current": ["current-first"]}
+  },
+  "reviewItems": {
+    "normal": ["contrib-0007", ["Confirmed", "Ready", "Accepted", "Applied", "None"], ["review-time", "review-score"], [[" milestone-b ", "Queued"]], [" ordinary alert A "]],
+    "silent": ["contrib-0007", ["Confirmed", "Ready", "Accepted", "Applied", "None"], ["review-time", "review-score"], [[" milestone-b ", "Deferred"]], []],
+    "normal-skipped": ["contrib-0007", ["Confirmed", "Ready", "Accepted", "Applied", "None"], ["review-time", "review-score"], [[" milestone-b ", "Skipped"]], [" ordinary alert A "]],
+    "silent-run": ["contrib-0007", ["Confirmed", "Ready", "Accepted", "Applied", "None"], ["review-time", "review-score"], [[" milestone-b ", "Queued"]], []],
+    "silent-mixed": ["contrib-0008", ["Confirmed", "Ready", "Accepted", "Applied", "None"], ["review-second"], [[" milestone-c ", "Deferred"], [" milestone-d ", "Skipped"]], []],
+    "accepted-held": ["contrib-0002", ["Unconfirmed", "MissingRate", "Accepted", "NotApplied", "None"], [], [], []],
+    "rejected-first": ["contrib-0007", ["Confirmed", "Ready", "Rejected", "NotApplied", "None"], [], [], []],
+    "rejected-pending": ["contrib-0002", ["Unconfirmed", "MissingRate", "Rejected", "NotApplied", "None"], [], [], []],
+    "override": ["contrib-0007", ["Confirmed", "Ready", "Accepted", "Applied", "None"], ["review-override"], [], [" ordinary alert B "]],
+    "current-first": ["contrib-0007", ["Confirmed", "Ready", "Accepted", "Applied", "None"], ["review-current", "review-score"], [[" milestone-b ", "Skipped"]], []],
+    "current-second": ["contrib-0008", ["Confirmed", "Ready", "Accepted", "Applied", "None"], ["review-second"], [[" milestone-c ", "Queued"], [" milestone-d ", "Deferred"]], []],
+    "current-pending": ["contrib-0002", ["Unconfirmed", "MissingRate", "Rejected", "NotApplied", "None"], [], [], []]
+  },
+  "reversal": {
+    "partial-carry": {"op": " op-partial-carry ", "revision": 23, "terms": "partial", "overflow": "CarryDebt", "policy": "Review", "time": "partial-time", "debt": ["+0000.000", "+045000.000"], "groups": "partial-review"},
+    "partial-stop": {"op": " op-partial-stop ", "revision": 23, "terms": "partial", "overflow": "StopAtZero", "policy": "Continue", "time": "partial-time", "debt": ["+0000.000", "+0000.000"], "groups": "partial-continue"},
+    "partial-review": {"op": " op-partial-review ", "revision": 23, "terms": "partial", "overflow": "RequireReview", "policy": "Skip", "time": "partial-held", "debt": ["+0000.000", "+0000.000"], "groups": "partial-skip"},
+    "full-stop": {"op": " op-full-stop ", "revision": 24, "terms": "full", "overflow": "StopAtZero", "policy": "Skip", "time": "full-time", "debt": ["+0000.000", "+0000.000"], "groups": "full-skip"},
+    "full-carry": {"op": " op-full-carry ", "revision": 24, "terms": "full", "overflow": "CarryDebt", "policy": "Continue", "time": "full-time", "debt": ["+0000.000", "+0195000.000"], "groups": "full-continue"},
+    "full-review": {"op": " op-full-review ", "revision": 24, "terms": "full", "overflow": "RequireReview", "policy": "Review", "time": "full-held", "debt": ["+0000.000", "+0000.000"], "groups": "full-review"}
+  },
+  "terms": {
+    "partial": {
+      "credit": " credit-0005 ", "contribution": "contrib-0005", "event": "event-0005", "originalMoney": ["020.0000", " EUR "], "rate": "arrival",
+      "extent": "Partial", "refund": ["005.0000", " EUR "],
+      "timeAmounts": ["+0150000.000", "+075000.000", "+0150000.000"],
+      "scoreAndCount": [["partial-score", "+020.000000", "+010.000000", "+020.000000"], ["partial-count", "+000", "+000", "+001"]],
+      "current": {"overflow": "CarryDebt", "time": "partial-current", "debt": ["+0000.000", "+065000.000"]}
+    },
+    "full": {
+      "credit": " credit-0005 ", "contribution": "contrib-0005", "event": "event-0005", "originalMoney": ["020.0000", " EUR "], "rate": "arrival",
+      "extent": "Full", "refund": ["015.0000", " EUR "],
+      "timeAmounts": ["+0300000.000", "+075000.000", "+0000.000"],
+      "scoreAndCount": [["full-score", "+040.000000", "+010.000000", "+000.000000"], ["full-count", "+001", "+000", "+000"]],
+      "current": {"overflow": "CarryDebt", "time": "full-current", "debt": ["+0000.000", "+0215000.000"]}
+    }
+  },
+  "achievements": {
+    "partial-review": {
+      "completed": [[" group-a ", " milestone-a ", "Performed", "+000.000000", [], [" reward A "]], [" group-b ", " milestone-b ", "Held", "+005.000000", [" reward B "], []], [" group-c ", " milestone-c ", "Held", "+010.000000", [" reward C "], []]],
+      "holds": [[" hold-b ", " group-b "], [" hold-c ", " group-c "]], "waiting": [" group-c ", " group-d "]
+    },
+    "partial-continue": {
+      "completed": [[" group-a ", " milestone-a ", "Performed", "+000.000000", [], [" reward A "]], [" group-b ", " milestone-b ", "Queued", "+005.000000", [" reward B "], []], [" group-c ", " milestone-c ", "Queued", "+010.000000", [" reward C "], []]]
+    },
+    "partial-skip": {
+      "completed": [[" group-a ", " milestone-a ", "Performed", "+000.000000", [], [" reward A "]], [" group-b ", " milestone-b ", "Skipped", "+005.000000", [], []], [" group-c ", " milestone-c ", "Skipped", "+010.000000", [], []]]
+    },
+    "full-review": {
+      "completed": [[" group-a ", " milestone-a ", "Performed", "+015.000000", [], [" reward A "]], [" group-b ", " milestone-b ", "Held", "+025.000000", [" reward B "], []], [" group-c ", " milestone-c ", "Held", "+030.000000", [" reward C "], []]],
+      "holds": [[" hold-b ", " group-b "], [" hold-c ", " group-c "]], "waiting": [" group-c ", " group-d "]
+    },
+    "full-continue": {
+      "completed": [[" group-a ", " milestone-a ", "Performed", "+015.000000", [], [" reward A "]], [" group-b ", " milestone-b ", "Queued", "+025.000000", [" reward B "], []], [" group-c ", " milestone-c ", "Queued", "+030.000000", [" reward C "], []]]
+    },
+    "full-skip": {
+      "completed": [[" group-a ", " milestone-a ", "Performed", "+015.000000", [], [" reward A "]], [" group-b ", " milestone-b ", "Skipped", "+025.000000", [], []], [" group-c ", " milestone-c ", "Skipped", "+030.000000", [], []]]
+    }
+  },
+  "results": {
+    "current": ["Current", null, " Decision reflects the current revision. "],
+    "rejected": ["Rejected", null, " The scripted decision was rejected. "],
+    "forbidden": ["Rejected", 403, " The scripted request was refused. "],
+    "stale": ["Stale", 409, " The current preview has changed. ", 31]
+  }
+}

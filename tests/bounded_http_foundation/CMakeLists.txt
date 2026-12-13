@@ -167,6 +167,10 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
             LABELS "session-010-via;server;loopback" TIMEOUT 40)
     endif()
 
+    if(SUBATHON_BUILD_SESSION_012_STAGE1) # SESSION-012 (#606) T2, default OFF
+        add_subdirectory("${PROJECT_SOURCE_DIR}/tests/session_012" session_012)
+    endif()
+
     if(SUBATHON_BUILD_SESSION_HOST_S4_TESTS)
         add_executable(session_010_host_composition
             "${PROJECT_SOURCE_DIR}/tests/session_010/session_010_host_composition.cpp")

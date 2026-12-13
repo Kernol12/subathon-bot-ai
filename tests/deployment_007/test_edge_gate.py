@@ -244,6 +244,30 @@ for key in ('max_header_bytes', 'read_header_timeout', 'read_timeout', 'write_ti
     FACTS['F-C1-C5-' + key] = ((lambda k: lambda t: server(t).pop(k))(key), refused('C1-C5'))
 
 
+def d1(change):
+    """#1206 E16: `change` on the shipped template's tree without `read_timeout` (D1's transport
+    key set; C12 reads keys only, so the l.46 value is not set)."""
+    def apply(tree):
+        transport = handlers(tree, 'reverse_proxy')[0][1]['transport']
+        transport.pop('read_timeout', None)
+        change(transport, tree)
+    return apply
+
+
+def four(transport, tree):  # C6, C7, C12 and C1-C5 fail together: the §5 line order
+    transport.pop('max_conns_per_host')
+    transport.update(read_timeout='15s')
+    handlers(tree, 'request_body')[0][1].pop('max_size')
+    server(tree).pop('read_timeout')
+
+
+# C12 (§5): each E16 change alone, and C12 directly after C7 in the fixed line
+FACTS.update({
+    'F-C12-rt-15s': (d1(lambda p, t: p.update(read_timeout='15s')), refused('C12')),
+    'F-C12-keep-alive': (d1(lambda p, t: p.update(keep_alive={'enabled': False})), refused('C12')),
+    'F-C12-order': (d1(four), refused('C6', 'C7', 'C12', 'C1-C5'))})
+
+
 class Facts(unittest.TestCase):
     """Q5 config facts and the closed admin and logging profile (SC Q5, Verdict, P1-P3, P5;
     ST l.250-254, l.285-288), each decided by the gate alone through S-pin."""
@@ -278,6 +302,9 @@ class Facts(unittest.TestCase):
         for prefix in ('F-C11', 'F-h1'):
             with self.subTest(prefix):
                 self.check(prefix)
+
+    def test_f_c12(self):  # #1206 E16; its `"0s"` change is E17 at `_facts` only (stated limit #1235)
+        self.check('F-C12')
 
     def test_f_c9_normalized(self):  # F-C9 (S-exec): the launcher refuses this template (L-C9)
         edge = edge_for(self)

@@ -1,8 +1,8 @@
 # Bounded selected HTTP foundation — v1, correction R4
 
 Revision R4 comprises corrections 1–18, implemented in API-016 and reviewed in
-[PR #664](https://github.com/Kernol12/subathon-bot-ai/pull/664), and correction 19
-(API-024, #685). The #664 record covers
+[PR #664](https://github.com/Kernol12/subathon-bot-ai/pull/664), correction 19
+(API-024, #685) and correction 20 (SESSION-012, #606). The #664 record covers
 the source/interface, allocation inventory, artifact/recipe/gate and selected Linux
 CI evidence. First-party declarations and the reviewed baseline remain unchanged.
 This evidence establishes no release, platform or security verification.
@@ -575,6 +575,51 @@ Caller-owned histories must have their own finite reservation: F07 uses two fixe
 vector or log per read. Each latch is write-once; later samples only update bounded
 counters, so splitting cannot overwrite it. Invalid/missing expected latches are
 fixture failures, not skips or product-red claims. No witness setter grants IO.
+
+Correction 20 (SESSION-012, [#606](https://github.com/Kernol12/subathon-bot-ai/issues/606);
+owner item CG): first-read observation. When a positive receive read starts an ordinary
+HTTP request sequence (§5, "Active HTTP request"), the foundation keeps the elapsed sample
+it takes at that read, which anchors that request's deadline, in one fixed record of the
+peer's slot, keyed by the peer's listener and connection and the request sequence. A
+buffered or pipelined successor, started without a positive read of its own, gets no
+record; no later read, sample or attribution writes or replaces one. `take_first_read`
+returns the record once, on IO0, during the request callback that issued the Request,
+with `request_deadline` copied from the request deadline the foundation already keeps,
+and clears it. The record is also cleared, unread, when that callback returns, and at the
+request's or the peer's earlier end. It is a nonsecret copy and grants no IO, admission,
+reply or deadline authority; the foundation keeps enforcing the request deadline
+unchanged. No new clock read, allocation, SDK function, SDK header or patch is added: the
+sample is the one the request deadline already uses. NI builds define the function
+returning NI (§8, "other declared functions"). Declaration, in the public header after
+`class Request`:
+
+```cpp
+// R4 correction 20 (SESSION-012, #606). Nonsecret; grants no authority.
+struct FirstRead {
+    U64 listener, connection, sequence; // the request's own key
+    Tick anchor;                        // the sample at the positive read
+    Tick request_deadline;              // anchor + Limits::request_ms, as enforced
+};
+// IO0, noexcept, nonallocating. Value at most once per request.
+Result<FirstRead> take_first_read(Request &) noexcept;
+```
+
+| Property | Rule |
+| --- | --- |
+| Key | `listener`, `connection`, `sequence` are the values the account capture reports for this request (`NativeConnectionFacts::listener`, `connection`, `request_sequence`) and SESSION-010 copies into `Provenance{listener, connection, sequence}`. The caller compares all three with the handoff's `Provenance` exactly; any mismatch means `A` unknown (auth-route-transport-budget-v1 l.122–124, TB08). The handle selects the record, so one slot's record can never be read through another request. |
+| `anchor` | `A`: the foundation's own elapsed sample at the positive read that started the sequence, from the same shared `native_ws::ElapsedSource` (auth-route-transport-budget-v1 K13, K14). Never re-sampled, never the release, callback or admission time. |
+| `request_deadline` | `R`: the request deadline the foundation enforces for this request, anchored at `anchor` (§5, "Active HTTP request"). Copied at the take from the request deadline the foundation already keeps, not stored in the record and not recomputed by the reader. |
+| Ownership | The foundation owns the record: one fixed record per peer slot, holding the anchor and its key, inside that peer's existing metadata allowance; no allocation per request. The caller receives a value copy. |
+| Thread | IO0 only. Off IO0: `wrong_thread`, nothing read or cleared. |
+| Lifetime | Written once, at the positive read that starts the sequence. Readable only inside the request callback that issued this `Request`, before or after `release_raw` (so before or after SESSION-010 `release`). Cleared by the first of: a successful take; return of that callback; the request's end (cancel, expiry, stop, disconnect, refused head); peer removal. Never persisted or restored. |
+| Absent | `unavailable`, with no `FirstRead` value: a buffered or pipelined successor; already taken; outside the issuing callback; a cleared record; a moved-from or stale handle. No fallback value exists: never the release, admission or a later sample. |
+| Sample failure | Unchanged: a failed, regressed or overflowing sample at that read ends the peer `elapsed_failed` (BH l.1010–1011, numbered before this correction), so no record and no request exist (TB04). A record therefore always has a representable `request_deadline`. |
+| NI | `NI` in the NI build. |
+
+What a reader gets when no observation exists: the `unavailable` error (or `wrong_thread`,
+or `NI`), never a `FirstRead`. #606's producer maps every non-value result to `A` unknown, so
+`D` is unknown and `try_begin_auth` refuses `unavailable` with nothing reserved
+(auth-route-transport-budget-v1 l.97–101, TB24).
 
 ### Cross-thread intents and real stop drain
 
