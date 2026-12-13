@@ -427,7 +427,7 @@ endif()
 # writer work and the production TimerStartSource. The RCF1 codec is API-036's.
 if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_review)
     add_library(subathon_server_file_configuration STATIC EXCLUDE_FROM_ALL
-        src/server_file_configuration.cpp)
+        src/server_file_configuration.cpp src/server_file_json.cpp)
     target_include_directories(subathon_server_file_configuration PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_server_file_configuration PUBLIC
         subathon_timer_command_authority subathon_contribution_review
