@@ -704,10 +704,9 @@ from its merge until the owner ends it.
   one new folder of that branch, `design/<area>/`, with one sub-folder per
   version, each with a `README.md` that names the style direction and says how
   to open the version, and one index file that lists the versions. The author
-  adds screenshots where it can render them. When the author's session cannot
-  render them, the coordinator may render screenshots of the unchanged files
-  with one recorded command and commits them in a separate commit that says so;
-  it changes no mock-up file. Every file is written for the task: no downloaded
+  adds screenshots where it can render them. If rendering is unavailable, the
+  version's `README.md` remains the way to open it. Apply "A refusal or a usage
+  limit" when its conditions are met. Every file is written for the task: no downloaded
   library, font, image or other third-party file, no third-party logo or brand
   mark, and no network reference such as a CDN or a web font. Twitch and
   StreamElements appear as plain text, and only system fonts are used. The data
@@ -738,10 +737,10 @@ from its merge until the owner ends it.
   the standing workflow and writes its own files. No design branch, design
   commit or mock-up file may be merged or copied into `main` or into a branch
   intended for `main`.
-- **Path tasks keep priority.** In every turn the coordinator serves the tasks
-  outside the design slots first: their picks, reviews, fix checks, merges and
-  fresh-start notes come before any design step. A design task never delays one
-  of these. When path work needs the capacity, the advisor pauses one or both
+- **Path tasks keep priority.** In every turn the coordinator serves path tasks
+  before design tasks, regardless of whether a design task currently holds a
+  slot. Path picks, reviews, fix checks, merges and fresh-start notes come
+  before any design step. When path work needs the capacity, the advisor pauses one or both
   design slots, records on the issue the reason and whether the pause defers a
   start or stops a running assignment, lifts the pause when the reason has
   cleared, and says so in the owner's next digest.
@@ -752,9 +751,13 @@ from its merge until the owner ends it.
   under "Temporary files". Record each unfinished issue's state and every open
   refusal, and obtain the owner's disposition before publishing unfinished work.
   The documentation PR removes this section, the design paragraph in
-  `AGENTS.md`, the "Design tasks" section and its exceptions in the workflow,
-  the design bullet under "The advisor decides", the design exception under
-  "Roles" and the design addition to step 4 of "Advisor loop".
+  `AGENTS.md`, the "Design tasks" section and the design exceptions in "Until
+  the first running version" and "Roles" in the workflow, the design bullet
+  under "The advisor decides", the design exception under "Roles" on this page
+  and the design addition to step 4 of "Advisor loop". If "Fourth slot (owner
+  decision, 2026-12-06)" is still in force, restore its Counting sentence to
+  "The different-module limit and the limit of one migration apply across all
+  In progress tasks."
 
 ### Standing owner rules for this path
 
