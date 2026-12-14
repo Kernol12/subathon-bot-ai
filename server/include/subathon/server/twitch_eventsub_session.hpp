@@ -184,7 +184,6 @@ class Session {
     void enable(const Now &);
     void add_gap(GapRecord);
 
-    std::string broadcaster_user_id_;
     std::uint64_t token_generation_{};
     bool started_{};
     bool resumed_{};
