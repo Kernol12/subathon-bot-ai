@@ -145,7 +145,8 @@ struct Options {
     // #1338 (foundation correction 21, §5 "Host public routes"): exact public HTTP routes
     // admitted after the four internal POST paths. A public route without a composed
     // handler answers the fixed 503. Empty by default; configuration, never client input.
-    // API-004 (#284) composes negotiate and the overlay pages here (PublicRoute::handler).
+    // API-004 (#284) composes negotiate and the overlay pages here with compose_public_routes
+    // (api_public_routes.hpp).
     std::vector<PublicRoute> public_routes;
 };
 struct PoolUsage {

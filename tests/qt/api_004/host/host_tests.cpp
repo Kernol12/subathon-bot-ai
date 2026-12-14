@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <subathon/server/api_host_drogon.hpp>
 #include <subathon/server/api_negotiation.hpp>
+#include <subathon/server/api_public_routes.hpp>
 #include <subathon/server/overlay_assets.hpp>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -44,14 +45,7 @@ const std::array<oa::Asset, 2> synthetic{
 std::vector<host::PublicRoute> api_004_routes() {
     auto made = an::make_profile(true, {}, "https://subathon.example");
     require(std::holds_alternative<an::Profile>(made), "FIXTURE: profile");
-    const auto profile = std::get<an::Profile>(std::move(made));
-    std::vector<host::PublicRoute> routes;
-    routes.push_back({"POST", "/api/v1/negotiate",
-                      [profile](const an::Request &r) { return an::negotiate(profile, r); }});
-    for (const auto target : oa::targets)
-        routes.push_back({"GET", std::string(target),
-                          [](const an::Request &r) { return oa::serve(synthetic, r); }});
-    return routes;
+    return host::compose_public_routes(std::get<an::Profile>(std::move(made)), synthetic);
 }
 
 // Sends one request to the host's HTTP listener and returns every byte until the host closes

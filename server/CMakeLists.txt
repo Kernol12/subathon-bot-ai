@@ -567,7 +567,8 @@ endif()
 # uses fake transport; the native child links the separate shipped Drogon adapter.
 if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     add_library(subathon_api_host STATIC
-        src/api_host.cpp src/api_host_signal_linux.cpp src/api_host_elapsed_linux.cpp)
+        src/api_host.cpp src/api_host_signal_linux.cpp src/api_host_elapsed_linux.cpp
+        src/api_public_routes.cpp) # API-004 (#284): the public route composition
     target_include_directories(subathon_api_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_api_host PUBLIC
         subathon_sqlite_account_sessions subathon_native_websocket_profile subathon_api_negotiation
