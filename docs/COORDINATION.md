@@ -150,7 +150,10 @@ step below in every run.
    on its issue ([AGENTS.md](../AGENTS.md)). For a task in the trial's fourth
    slot, apply "Holding it" in "Fourth slot" under "Standing owner rules" instead: verify
    that its current stage is still eligible and that the issue records what
-   accounts for the slot.
+   accounts for the slot. For a task in a design slot, check that the issue
+   records running work, pending delivery or cleanup, a pause on the existing
+   Codex allocation, a pause required for path work, or a Parked-limit hold.
+   Apply the standing Parked and Blocked rules when their conditions are met.
 5. Check the cleanup. Every advisor turn, compare the folder lists for finished
    tasks, newly finished sessions and every In progress, Parked and Blocked task
    with what is on disk. Apply "Temporary files" in
@@ -336,9 +339,9 @@ lists below put them.
   is in force, the advisor decides unclear task classes and follows that
   section's fix-round and escalation rules in place of the standing fix-round
   rules.
-- While "Design exploration" under "Standing owner rules" is in force, the
-  advisor proposes the design tasks, names their order and may pause a design
-  slot, as that section says.
+- While "Design exploration (owner decision, 2026-12-14)" is in force, the
+  advisor proposes the design tasks, orders eligible design tasks and may pause
+  a design slot when path work needs priority.
 - **Fix rounds three to five.**
 - **Small rounds six to ten**, only under the conditions in
   [the workflow](AGENT_WORKFLOW.md), each recorded in the owner's next digest.
@@ -659,32 +662,33 @@ from its merge until the owner ends it.
 - **Design tasks.** A design task makes several clearly different look-and-feel
   versions of one of the three areas as mock-ups with fake data. The advisor
   proposes the tasks and has them filed as issues with the `design` label and
-  never `mvp`; the coordinator creates that label when it first needs it. The
-  issue names the area, the design slot, the number of versions, what every
-  version must show and how the owner can look at it. A design task changes no
-  product behaviour, no scope and no specification. The mock-ups of the layout
-  editor prepare later work; the plan for the MVP is unchanged.
-- **Two design slots.** Beside the In progress tasks that
-  [AGENTS.md](../AGENTS.md) and "Fourth slot" below allow, the coordinator may
-  keep two design tasks In progress: at most one in the desktop slot, for the
-  desktop app screens and the layout editor, and at most one in the HTML slot,
-  for the overlay timer and progress bar. Only a design task uses a design slot,
-  and a design task uses no other slot. A design task does not count for the
-  three ordinary slots, the fourth slot, the different-module limit or the
-  migration limit, and it takes no Parked place. When it cannot continue, it
-  stays in its design slot with the reason recorded on its issue. The MVP rule
-  and the pick order of [AGENTS.md](../AGENTS.md) do not apply to the pick of a
-  design task; the advisor names the order of the design tasks. At every start
-  and release the coordinator records the issue, the design slot and the time on
-  the issue and on the board.
-- **Who writes.** Only Codex sessions on `gpt-6.3-astra` with reasoning effort
-  high write a design task, as authors and as helpers. The coordinator records
-  the provider, the model and the effort on the issue before the session starts.
-  No Claude session writes or changes any part of a mock-up. The coordinator
-  commits the author's files unchanged and pushes the branch; that is not
-  writing a mock-up. A design task gets no restricted material. "Kinds of work",
-  "Which stages qualify", "Reviews", "Two refusals close a kind" and "Fourth
-  slot" of "Codex authors and helpers" below do not apply to a design task.
+  never `mvp` or `after-mvp`; the coordinator creates that label when it first
+  needs it. The issue names the area, the design slot, the number of versions,
+  what every version must show and how the owner can look at it. A design task
+  changes no product behaviour, no scope and no specification, and a mock-up
+  shows nothing that suggests a feature outside the specification. The mock-ups
+  of the layout editor prepare later work; the plan for the MVP is unchanged.
+- **Two design slots.** Keep at most one design task In progress in the desktop
+  slot, for the small MVP desktop screens or the layout editor GUI, and at most
+  one in the HTML slot, for HTML mock-ups of the overlay timer and progress bar.
+  Each In progress design task uses exactly one design slot. It uses no product
+  slot and reserves no product module. Select dependency-ready design issues
+  from Ready under the standing selection and hold rules, with the MVP
+  exceptions in [AGENTS.md](../AGENTS.md). The advisor orders eligible design
+  tasks after path work. Apply the standing Parked and Blocked rules, including
+  the cleanup exception for a refused cleanup command. If a task must park and
+  Parked is full, record the reason and hold it in its design slot. A task in
+  Parked or Blocked releases its design slot and may resume only in its
+  designated design slot. At each claim, hold, status change or release, record
+  the time, slot and reason on the issue and update the board.
+- **Who does the design work.** Assign a fresh Codex author on `gpt-6.3-astra`
+  with high reasoning effort. Record the provider, model and effort on the issue
+  before the assignment. Any separately authorized design helper uses the same
+  provider, model and effort and stays read-only. These rules grant no
+  additional helper assignment. Give design sessions no restricted material. The
+  coordinator may perform the publication check and commit and push the author's
+  files unchanged. The Codex authoring trial does not govern design
+  assignments.
 - **A refusal or a usage limit.** When a filter, a safeguard or a permission
   check refuses a design session or one of its steps, "Refused steps" below
   applies and the step goes to the owner. Nobody retries the session or rewords
@@ -692,48 +696,65 @@ from its merge until the owner ends it.
   never applies to a design task, and no other provider or model takes the work.
   The coordinator keeps what the session wrote and records the refusal on the
   issue. At a Codex usage limit the design session waits on its allocation. In
-  the order of "Reviews come first" below, design sessions come last: every
-  ready Codex review and fix check and every Codex author or helper of another
-  task goes first, in starting and in the hourly resume attempts.
+  the order of "Reviews come first" below, eligible design work comes last:
+  ready Codex reviews and fix checks and the Codex authors and helpers of path
+  tasks go first, in new starts and in the hourly resume attempts.
 - **Where the mock-ups live.** Each design task has its own worktree and one
-  branch from current `main`. Its files stay in one new folder of that branch,
-  `design/<area>/`, with one sub-folder per version and one index file that
-  lists the versions and says how to open each. The author adds screenshots
-  where it can render them. Every file is written for the task: no downloaded
-  library, font, image or other third-party file. The data is invented: no
-  credentials, no real names, no supporter data, and neither the Twitch Client
-  ID nor the login name. Before the push the coordinator checks that the branch
-  changes only files in that folder and that these two rules hold. The branch is
-  pushed to GitHub. No pull request is opened for it, and it is never merged
-  into `main` or into a branch that goes to `main`.
-- **No reviews.** The task sequence, the classes and tiers, reviews, red runs and
-  fix rounds of [the workflow](AGENT_WORKFLOW.md) do not apply to a design task.
-  Nobody approves a mock-up; the owner picks. A design session runs no project
-  build and no project test. The task is complete when the branch is pushed, the
-  coordinator's check has passed and the advisor has the index file. The
-  coordinator then closes the issue and frees the design slot. "Temporary files"
-  in the workflow applies: the worktree goes at the close. The pushed branch
-  stays until the owner says otherwise.
+  branch from current `main`, named `design/<issue>-<area>`. Its files stay in
+  one new folder of that branch, `design/<area>/`, with one sub-folder per
+  version, each with a `README.md` that names the style direction and says how
+  to open the version, and one index file that lists the versions. The author
+  adds screenshots where it can render them. When the author's session cannot
+  render them, the coordinator may render screenshots of the unchanged files
+  with one recorded command and commits them in a separate commit that says so;
+  it changes no mock-up file. Every file is written for the task: no downloaded
+  library, font, image or other third-party file, no third-party logo or brand
+  mark, and no network reference such as a CDN or a web font. Twitch and
+  StreamElements appear as plain text, and only system fonts are used. The data
+  is invented: no credentials, no real names or accounts, no supporter data, and
+  neither the Twitch Client ID nor the login name. The branch is pushed to
+  GitHub. No pull request is opened for it, not even a draft, and it is never
+  merged into `main` or into a branch that goes to `main`.
+- **The publication check.** Before the push the coordinator checks that the
+  branch changes only files in that folder, that every version folder exists
+  with its `README.md`, that the files are the author's bytes unchanged, and
+  that the two rules on third-party files and invented data hold. This check is
+  the coordinator's and is not a review round.
+- **No reviews.** Nobody approves a mock-up; the owner picks. A design session
+  runs no project build and no project test. Once the coordinator's publication
+  check passes, verify that the pushed branch names the delivered commit and
+  give the advisor the index. Apply "Temporary files" before closing the issue
+  or freeing the slot. Remove each eligible worktree and record why any retained
+  folder stays. The author's worktree may stay, recorded on the folder list,
+  until the owner has picked, so that the owner can open the versions. Then
+  close the issue with a comment that lists the branch head and the version
+  folders, set it to Done on the board and release the design slot. Keep the
+  local and remote design branches unless the owner authorizes their deletion.
 - **The owner picks.** The advisor puts every completed design task in the
   owner's next digest, with the branch, the index file and how to look at the
   versions. The owner picks a version, mixes parts or asks for another round;
-  another round is a new design task. A picked version is input to the brief of
-  the real task for that screen or page. That task follows the standing workflow
-  and writes its own files; no mock-up file reaches `main` except through that
-  task's own pull request and review.
+  another round is a new design task. The advisor records the owner's selection
+  in the brief for the product task that will implement it. That task follows
+  the standing workflow and writes its own files. No design branch, design
+  commit or mock-up file may be merged or copied into `main` or into a branch
+  intended for `main`.
 - **Path tasks keep priority.** In every turn the coordinator serves the tasks
   outside the design slots first: their picks, reviews, fix checks, merges and
   fresh-start notes come before any design step. A design task never delays one
-  of these. When design work takes attention that the other tasks need, the
-  advisor pauses one or both design slots and says so in the owner's next
-  digest.
+  of these. When path work needs the capacity, the advisor pauses one or both
+  design slots, records on the issue the reason and whether the pause defers a
+  start or stops a running assignment, lifts the pause when the reason has
+  cleared, and says so in the owner's next digest.
 - **Report.** The advisor lists in every digest the design tasks started and
   completed, each refusal and each wait on a usage limit.
-- **End.** This section ends on the owner's word. A documentation PR then removes
-  it and its pointers: in the MVP and slot rules of [AGENTS.md](../AGENTS.md),
-  in "Design tasks" in the workflow, in "The advisor decides" and in "Roles"
-  below. At that moment the coordinator starts no new design task, running
-  design sessions stop, and their work stays on its branches.
+- **End.** When the owner ends design exploration, start no new design task and
+  stop active design work. Keep pushed branches and preserve any local work
+  under "Temporary files". Record each unfinished issue's state and every open
+  refusal, and obtain the owner's disposition before publishing unfinished work.
+  The documentation PR removes this section, the design paragraph in
+  `AGENTS.md`, the "Design tasks" section and its exceptions in the workflow,
+  the design bullet under "The advisor decides", the design exception under
+  "Roles" and the design addition to step 4 of "Advisor loop".
 
 ### Standing owner rules for this path
 
@@ -840,7 +861,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   session that is still running then.
 - **Roles.** The coordinator is a Claude thread. Claude sessions author, fix,
   investigate and measure. Codex sessions only review, except as "Codex authors
-  and helpers" below and "Design exploration" above allow.
+  and helpers (trial, owner decision, 2026-12-04)" and "Design exploration
+  (owner decision, 2026-12-14)" allow.
 - **Reviews.** Tier A keeps its order: a Claude initial review, a Codex
   verification and a Claude closing review, with the fixes written by a Claude
   author. Tier B is one Codex review.
@@ -1111,8 +1133,9 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       part of the stage written by any Claude session.
     - **Counting.** Each In progress task counts in exactly one slot. At most
       three tasks hold ordinary slots and at most one holds the fourth slot.
-      The different-module limit and the limit of one migration apply across
-      all In progress tasks. The Parked limit, serialized local test execution
+      The different-module limit applies across the ordinary slots and the
+      fourth slot. The limit of one migration applies across all In progress
+      tasks. The Parked limit, serialized local test execution
       and "Reviews come first" above are unchanged. The MVP rule, the desktop
       priority and the normal order in [AGENTS.md](../AGENTS.md) decide the
       pick among the Ready tasks eligible for the fourth slot.

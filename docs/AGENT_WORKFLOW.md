@@ -11,7 +11,8 @@ documents link here instead of repeating them.
 ## Until the first running version
 
 **Owner decision, 2026-12-13.** This section applies from its merge until the owner
-says that the first running version runs. Where it disagrees with another part of
+says that the first running version runs. "Design tasks" below defines the
+exception for design mock-ups. Where it disagrees with another part of
 this file, with `AGENTS.md`, with [the coordination page](COORDINATION.md) or with
 [the test strategy](TEST_STRATEGY.md) about the task sequence, reviews or fix
 rounds, this section applies. Everything it does not name stays in force, among it
@@ -101,11 +102,15 @@ their own work.
 
 ## Design tasks
 
-**Owner decision, 2026-12-14.** A design task under "Design exploration" in
-[the coordination page](COORDINATION.md) makes mock-ups that never reach `main`.
-The task sequence, the classes and tiers, reviews, red runs and fix rounds of this
-file do not apply to it. "Agent rules" and "Temporary files" apply. This paragraph
-ends with that section.
+**Owner decision, 2026-12-14.** A design task follows
+[Design exploration (owner decision, 2026-12-14)](COORDINATION.md#design-exploration-owner-decision-2026-12-14).
+Claim its GitHub issue before editing and use a dedicated branch from current
+`main`. The design section supplies the assignment, publication and completion
+steps in place of the task sequence, classes, tiers, tests, reviews, fix rounds,
+pull requests and merges required for product work by this file, the work protocol
+in `AGENTS.md` and the coordinator loop. "Temporary files" applies. The
+documentation PR that establishes, changes or removes the design rules follows
+"Agent rules". This section ends with the design exploration rule.
 
 ## Task sequence
 
@@ -364,7 +369,8 @@ implementation and gaps.
   trial and is the normal rule since the owner's decision of 6 December 2026. Its
   details are in "Roles and providers — Claude default" in
   [the coordination page](COORDINATION.md), with the exception in
-  its item "Codex authors and helpers". The coordinator chooses the model for each
+  its item "Codex authors and helpers" and the design exception under "Design
+  exploration (owner decision, 2026-12-14)". The coordinator chooses the model for each
   review within these rules and records the actual provider/model in the review
   comment.
 - Use a fresh implementation session per task and separate worktrees for concurrent
