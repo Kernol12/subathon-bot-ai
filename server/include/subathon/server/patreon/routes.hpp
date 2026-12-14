@@ -100,7 +100,8 @@ class Routes final : public QObject {
     unsigned verifying_ = 0;
     Snapshot current(const Initiator &, Operation);
     bool reserve(const Response &);
-    void receive(Callback, Response);
-    void exchange(Pending, QByteArray, Response);
+    void discard_attempts(std::optional<qint64> now = {});
+    void receive(Callback &, Response);
+    void exchange(Pending, QByteArray &, Response);
 };
 } // namespace subathon::server::patreon

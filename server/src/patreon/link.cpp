@@ -151,6 +151,28 @@ Result publication(const SqliteWorkResult &work, Result provisional) {
 GrantWriter::GrantWriter(SqliteWriter &writer, const CredentialKey &key, Authority &authority)
     : writer_(writer), key_(key), authority_(authority) {}
 
+// Installation guidance requires its own authorization, independent of any
+// selected source, scopes, account consent or readable credential record.
+Result GrantWriter::authorize_setup(const Initiator &who, const QByteArray &installation,
+                                    const QByteArray &connector, quint64 revision) {
+    if (!valid_ref(who.principal) || !valid_ref(who.session) || !valid_ref(installation) ||
+        !valid_ref(connector))
+        return Result::forbidden;
+    Result decision = Result::forbidden;
+    const auto work = writer_.run_idle_owner_work([&](SqliteWorkContext context) {
+        const auto unit = context.begin();
+        if (auto policy = authority_.current(unit, who, Operation::setup)) {
+            const bool matches = policy->installation == installation &&
+                                 policy->connector == connector &&
+                                 policy->setup_revision == revision;
+            decision = matches ? Result::ready : Result::stale;
+        }
+        unit.commit();
+        return QVariant(true);
+    });
+    return publication(work, decision);
+}
+
 Snapshot GrantWriter::read(const Initiator &who, Operation op) {
     Snapshot result{Result::forbidden, {}, ConnectorConsent::unknown};
     if (!valid_ref(who.principal) || !valid_ref(who.session))

@@ -84,6 +84,10 @@ class GrantWriter final {
     const CredentialKey &key_;
     Authority &authority_;
     Result change(const Attempt &, const Evidence *);
+
+    friend class Routes;
+    Result authorize_setup(const Initiator &, const QByteArray &installation,
+                           const QByteArray &connector, quint64 revision);
 };
 
 // Check the provider response before entering the writer and again against

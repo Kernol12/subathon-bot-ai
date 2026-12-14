@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <sodium.h>
+#include <utility>
 
 namespace subathon::server::patreon {
 namespace {
@@ -17,6 +18,18 @@ void wipe(QByteArray &value) {
         sodium_memzero(value.data(), size_t(value.size()));
 }
 QByteArray own(const QByteArray &bytes) { return QByteArray(bytes.constData(), bytes.size()); }
+
+// Keep a unique input allocation all the way to provider transfer. A queued
+// functor that Qt discards on teardown still destroys this owner.
+struct CallbackOwner {
+    Callback input;
+    explicit CallbackOwner(Callback &&value) : input(std::move(value)) {}
+    CallbackOwner(CallbackOwner &&) = default;
+    ~CallbackOwner() {
+        wipe(input.code);
+        wipe(input.state);
+    }
+};
 
 bool hosted(const QUrl &url) {
     return url.isValid() && url.scheme() == "https" && !url.host().isEmpty() &&
@@ -100,7 +113,21 @@ Routes::Routes(Installation site, GrantWriter &grants, Provider &provider, Runti
     site_.webhook_key.detach();
 }
 
-Routes::~Routes() { wipe(site_.webhook_key); }
+Routes::~Routes() {
+    discard_attempts();
+    wipe(site_.webhook_key);
+}
+
+void Routes::discard_attempts(std::optional<qint64> now) {
+    for (auto it = attempts_.begin(); it != attempts_.end();) {
+        if (!now || expired(it->second.started, *now)) {
+            auto node = attempts_.extract(it++);
+            wipe(node.key());
+        } else {
+            ++it;
+        }
+    }
+}
 
 Snapshot Routes::current(const Initiator &who, Operation op) {
     auto snapshot = grants_.read(who, op);
@@ -114,10 +141,14 @@ Snapshot Routes::current(const Initiator &who, Operation op) {
 }
 
 Guidance Routes::setup(const Initiator &who) {
-    const auto snapshot = current(who, Operation::setup);
-    if (!snapshot.attempt)
-        return {snapshot.result, {}, {}};
-    const auto info = report(site_, snapshot.consent);
+    const auto allowed =
+        grants_.authorize_setup(who, site_.installation, site_.connector, site_.revision);
+    if (allowed != Result::ready)
+        return {allowed, {}, {}};
+    // Consent is optional metadata. A missing selection or unreadable slot
+    // leaves it unknown and never produces an attempt usable for linking.
+    const auto consent = current(who, Operation::health).consent;
+    const auto info = report(site_, consent);
     const bool ready = info.installation == ConnectorInstallation::validated;
     ConnectorSetupGuidance guide{info.installation,
                                  info.account_consent,
@@ -128,7 +159,7 @@ Guidance Routes::setup(const Initiator &who) {
                                  ready ? ConnectorLink::available : ConnectorLink::needs_setup};
     if (hosted(site_.callback))
         guide.callback_url = site_.callback.toString(QUrl::FullyEncoded).toStdString();
-    return {ready ? snapshot.result : Result::setup_required, std::move(guide),
+    return {ready ? Result::ready : Result::setup_required, std::move(guide),
             hosted(site_.webhook) ? site_.webhook : QUrl{}};
 }
 
@@ -139,10 +170,11 @@ Link Routes::begin(const Initiator &who) {
     if (!configured(site_))
         return {Result::setup_required, {}};
     const auto now = runtime_.now_ms();
-    std::erase_if(attempts_, [now](const auto &item) { return expired(item.second.started, now); });
+    discard_attempts(now);
     if (attempts_.size() >= capacity)
         return {Result::unavailable, {}};
     auto state = runtime_.new_state();
+    const auto clear_state = qScopeGuard([&] { wipe(state); });
     if (state.isEmpty() || state.size() > field_limit || attempts_.contains(state) ||
         !std::ranges::all_of(state, [](char c) {
             return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -162,7 +194,7 @@ Result Routes::disconnect(const Initiator &who) {
         return snapshot.result;
     const auto result = grants_.disconnect(*snapshot.attempt);
     if (result == Result::disconnected) {
-        attempts_.clear();
+        discard_attempts();
         failure_.reset();
     }
     return result;
@@ -218,7 +250,9 @@ void Routes::webhook(Webhook input, Response response) {
         Qt::QueuedConnection);
 }
 
-void Routes::callback(Callback input, Response response) {
+void Routes::callback(Callback request, Response response) {
+    CallbackOwner owner(std::move(request));
+    auto &input = owner.input;
     if (input.code.size() > field_limit || input.state.size() > field_limit) {
         respond(response, Result::too_large);
         return;
@@ -229,22 +263,24 @@ void Routes::callback(Callback input, Response response) {
     }
     if (!reserve(response))
         return;
-    input.state = own(input.state);
-    input.code = own(input.code);
+    // detach copies borrowed or shared input only, leaving the caller's
+    // storage untouched and preserving an already unique buffer.
+    input.state.detach();
+    input.code.detach();
     QMetaObject::invokeMethod(
         this,
-        [this, input = std::move(input), response = std::move(response)]() mutable {
+        [this, owner = std::move(owner), response = std::move(response)]() mutable {
             --queued_;
-            receive(std::move(input), std::move(response));
+            receive(owner.input, std::move(response));
         },
         Qt::QueuedConnection);
 }
 
-void Routes::receive(Callback input, Response response) {
-    const auto cleanup = qScopeGuard([&] { wipe(input.code); });
+void Routes::receive(Callback &input, Response response) {
     auto entry = attempts_.extract(input.state);
     if (entry.empty())
         return respond(response, Result::invalid_callback);
+    wipe(entry.key());
     auto &pending = entry.mapped();
     if (expired(pending.started, runtime_.now_ms()))
         return respond(response, Result::expired);
@@ -261,12 +297,12 @@ void Routes::receive(Callback input, Response response) {
     }
     if (verifying_ >= capacity)
         return respond(response, Result::unavailable);
-    exchange(std::move(pending), std::move(input.code), std::move(response));
+    exchange(std::move(pending), input.code, std::move(response));
 }
 
-// The timer and the provider race only on the owner thread. Whichever finishes
-// first takes the single pending operation, including on synchronous completion.
-void Routes::exchange(Pending pending, QByteArray code, Response response) {
+// The reply deadline and provider completion run on the owner thread. Only
+// the first may publish a result, but only provider completion frees capacity.
+void Routes::exchange(Pending pending, QByteArray &code, Response response) {
     struct InFlight {
         Pending pending;
         Response response;
@@ -276,7 +312,6 @@ void Routes::exchange(Pending pending, QByteArray code, Response response) {
     auto *deadline = new QTimer(this);
     deadline->setSingleShot(true);
     deadline->setTimerType(Qt::PreciseTimer);
-    ++verifying_;
     auto finish = [this, guard = QPointer<QTimer>(deadline), slot](Verification verified) {
         auto *evidence = std::get_if<Evidence>(&verified);
         const auto cleanup = qScopeGuard([&] {
@@ -289,7 +324,6 @@ void Routes::exchange(Pending pending, QByteArray code, Response response) {
         slot->reset();
         guard->stop();
         guard->deleteLater();
-        --verifying_;
         auto &attempt = operation.pending.attempt;
         Result result;
         if (expired(operation.pending.started, runtime_.now_ms()))
@@ -302,10 +336,14 @@ void Routes::exchange(Pending pending, QByteArray code, Response response) {
                 result = grants_.install(attempt, *evidence);
         }
 
-        if (result == Result::linked)
+        if (result == Result::linked) {
             failure_.reset();
-        else
+        } else if (result != Result::stale &&
+                   current(attempt.initiator, Operation::callback).attempt == attempt) {
+            // Provider failures and deadlines may bypass install. Never evict
+            // a current failure with an obsolete policy or grant revision.
             failure_ = {std::move(attempt), result};
+        }
         respond(operation.response, result);
     };
     connect(deadline, &QTimer::timeout, this, [finish] { finish(ProviderFailure::unavailable); });
@@ -316,10 +354,20 @@ void Routes::exchange(Pending pending, QByteArray code, Response response) {
         return;
     }
     deadline->start(int(lifetime_ms - (now - start)));
+    auto completed = std::make_shared<bool>(false);
+    std::function<void(Verification)> complete = [routes = QPointer<Routes>(this), completed,
+                                                  finish](Verification result) {
+        if (routes && !std::exchange(*completed, true))
+            --routes->verifying_;
+        finish(std::move(result));
+    };
+    ++verifying_;
     try {
         provider_.verify({site_.client_id, site_.callback, site_.revision, std::move(code)},
-                         finish);
+                         std::move(complete));
     } catch (...) {
+        // A throw cannot prove that provider work stopped. The reply is
+        // bounded even if the port never signals completion.
         finish(ProviderFailure::unavailable);
     }
 }
