@@ -87,11 +87,15 @@ enum class Event {
     association_full
 };
 // A disconnect returns the peer's own control charge (A21's `base`, the inherited host
-// overhead), which no auth step holds: after peer_gone or closed, `b`'s control charge is the
-// host's charge measured before the peer existed. Every other leaf keeps its value in `b`.
+// overhead), which no auth step holds: after peer_gone or closed (and G2 `cancelled`, advisor
+// 1129.20), `b`'s control charge is the host's charge measured before the peer existed. Every
+// other leaf keeps its value in `b`.
+void peer_left(AuthRig::Before &b, std::uint64_t without_peer) {
+    b.h.control_charge = without_peer;
+}
 void peer_left(Event v, AuthRig::Before &b, std::uint64_t without_peer) {
     if (v == Event::peer_gone || v == Event::closed)
-        b.h.control_charge = without_peer;
+        peer_left(b, without_peer);
 }
 // E2-E14 (P2-P17 after a successful IO reservation): one shipped refusal, then R2.
 void qt_step_refusal(Event v, AuthFailure expected) {
@@ -264,8 +268,9 @@ void dropped_on_io(Drop d) {
     scenario([d] {
         AuthRig r;
         real_start(r);
+        const auto without_peer = r.instance->inspect().control_charge;
         auto p = r.peer();
-        const auto b = r.before();
+        auto b = r.before();
         const auto pin = r.policy->acquire();
         auto h = std::make_shared<si::Handoff>(r.transport->on_io([&] {
             auto x = r.handoff_for(pin);
@@ -278,6 +283,8 @@ void dropped_on_io(Drop d) {
         require(h->job.pending(), "A job was reserved");
         if (d == Drop::stopped)
             r.instance->request_stop();
+        if (d == Drop::cancelled) // the peer left on IO (advisor 1129.20 (1))
+            peer_left(b, without_peer);
         r.transport->on_io([&] { h.reset(); }); // no handoff leaves: dropped on IO
         r.reservation_released(b, 12, "R2 when no handoff leaves");
     });

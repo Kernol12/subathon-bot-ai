@@ -1207,6 +1207,26 @@ struct E20Path {
             r.reservation_released(b, password.size(), "S0r: R2 against Q's own IO step");
     }
 };
+// E20 S0r (advisor 1129.20 (2)): at K0r the real path also shows R2 for Q's own IO step,
+// which the simulated path (no IO step) cannot. So the real K0r line equals the simulated
+// one except permit_acquisitions + 1, permit_releases + 1 and one more released region:
+// Q's whole allocation of `password` bytes, all zero. Any other line is expected unchanged.
+std::string expected_real(const std::string &simulated, std::size_t password) {
+    const std::string head = "K0r a:";
+    if (!simulated.starts_with(head))
+        return simulated;
+    std::vector<std::size_t> commas;
+    for (auto at = simulated.find(',', head.size()); at != std::string::npos && commas.size() < 5;
+         at = simulated.find(',', at + 1))
+        commas.push_back(at);
+    require(commas.size() == 5, "K0r: the a: leaves");
+    const auto bump = [&](std::size_t field) { // field 3 or 4 of a:, between two commas
+        const auto from = commas[field - 1] + 1;
+        return std::to_string(std::stoull(simulated.substr(from, commas[field] - from)) + 1);
+    };
+    return simulated.substr(0, commas[2] + 1) + bump(3) + ',' + bump(4) +
+           simulated.substr(commas[4]) + std::to_string(password) + "z.";
+}
 // E20: one path, run to the end in its own process.
 std::vector<std::string> e20_path(bool real, const std::string &password, int mode) {
     E20Path e(real, password, mode == 1);
@@ -3797,7 +3817,7 @@ class Api013ResourcesTests final : public QObject {
     // same reads, sample counts, inspect() leaves, observer calls and K leaves, step by step.
     // Each path runs on its own rig, one after the other, and asserts each step's expected
     // value itself. Rows: three passwords (empty, 1 byte, AuthLimits::password_bytes), A08's
-    // clipping budget (K0 only) and S0r (M39).
+    // clipping budget (K0 only) and S0r (M39; K0r's three R2 leaves: expected_real, 1129.20).
     void RealAdmissionEqualsSimulated_data() {
         QTest::addColumn<QByteArray>("password");
         QTest::addColumn<int>("mode");
@@ -3819,12 +3839,13 @@ class Api013ResourcesTests final : public QObject {
             });
             return;
         }
-        scenario([] {
+        scenario([&] {
             const auto simulated =
                 child_run("RealAdmissionEqualsSimulated", "API013_E20_PATH", "simulated");
             const auto real = child_run("RealAdmissionEqualsSimulated", "API013_E20_PATH", "real");
             for (std::size_t i = 0; i < std::min(simulated.size(), real.size()); ++i)
-                if (simulated[i] != real[i])
+                if (expected_real(simulated[i], static_cast<std::size_t>(password.size())) !=
+                    real[i])
                     throw AssertionFailure("E20 step " + std::to_string(i) +
                                            " differs: simulated [" + simulated[i] + "] real [" +
                                            real[i] + "]");

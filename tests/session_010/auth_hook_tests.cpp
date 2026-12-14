@@ -171,6 +171,11 @@ TEST(Session010AuthHook, LatchedDecodesThenQtWipes) {
     auto g2 = auth_facts();
     g2.logging = 2;
     const auto held = f.next(g2); // g1 retired and held by the binding, g2 held here
+    // Advisor 1129.20 (3): g2 retired and g2b held too, so g1, g2 and g2b fill the
+    // fixture's three retained snapshots (Budgets {4, 4, 3}) and g3 latches.
+    auto g2b = auth_facts();
+    g2b.logging = 4;
+    const auto held_too = f.next(g2b);
     auto g3 = auth_facts();
     g3.logging = 3;
     EXPECT_THROW((void)f.next(g3), std::runtime_error) << "the retained budget must latch";
@@ -183,6 +188,7 @@ TEST(Session010AuthHook, LatchedDecodesThenQtWipes) {
     EXPECT_TRUE(f.handoffs[0].job.pending());
     EXPECT_EQ(f.handoffs[0].provenance.pin->reference, "g1");
     (void)held;
+    (void)held_too;
 }
 // B5 (§R4 step 1, "no visit"): the peer ends inside the body: no visit, no handoff.
 TEST(Session010AuthHook, DisconnectBeforeVisitNoReservation) {
