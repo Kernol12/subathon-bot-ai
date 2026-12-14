@@ -127,6 +127,10 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
                                const QByteArray &after, qint64 generation, qint64 revision,
                                qint64 next_generation, qint64 next_revision);
 
+// #836 D3/D4: `successor` accepts the heartbeat form below; `strict` keeps slot = head
+// (the keyed recovery store, which refuses that form as a1_cut).
+enum class ClockFollowForm { successor, strict };
+
 // Selects and checks the slot against the current head before any write. The
 // selected root's installation, timer and lineage must equal the slot
 // document's, which binds them for this follow (r5 correction 03).
@@ -134,13 +138,22 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
 // keeps its trigger refusal); a slot without its root refuses. Drift fails the
 // unit as sql_failure before any write; counter exhaustion fails it as the
 // writer's own resource_limit, also before any write.
+// #836 D3: the slot's Main/Grace equal the head's, or the slot is in heartbeat form: its
+// generation is above the selected root's counters[2] (a heartbeat since that root), the
+// head is Active and not awaiting, and the slot keeps the head's phase (Main phase: Grace
+// equal; Grace phase: Main 0). With the 836.1 condition, the after-state is then an SAS1
+// document whose basis is the head and whose first clock segment is exactly the slot
+// document's heartbeat step {elapsed, UTC, not paused}, and that step advances the head to
+// the slot's Main/Grace inside its phase. Otherwise the follow refuses as drift. No new
+// statement, row or bound byte.
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const PreparedApplicationBundle &bundle);
 // #949 H1: the same basis for a head writer with no #312 bundle (the financial timer
 // resolution): the operation that moves the head and the after-state it moves to.
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const ApplicationOperationKey &operation,
-                                              const ApplicationStateSnapshot &after);
+                                              const ApplicationStateSnapshot &after,
+                                              ClockFollowForm form = ClockFollowForm::successor);
 
 // The single steps after the head CAS. Each changes() witness must be exactly
 // one row, one cell, value 1. Statement failures use the writer's own path.
