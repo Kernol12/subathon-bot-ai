@@ -203,8 +203,9 @@ class KeyedRecoveryStore final {
     using Done = std::function<void(KeyedOutcome)>;
     // Restart restore (C1b §11): with a pending pair, the read-only reload (§8, W6.3) returns
     // the Review hold; without one, the keyed preview is computed and a Review hold is
-    // admitted (C1a L1-L7, C1b K6 E1). The refusals of KeyedRecoveryWriterAccess::enqueue are
-    // returned unchanged.
+    // admitted (C1a L1-L7, C1b K6 E1). An input that needs a kind 3-6 row is blocked before any
+    // write (C1a §1, 835.16). The refusals of KeyedRecoveryWriterAccess::enqueue are returned
+    // unchanged.
     static StorageError restore(SqliteWriter &writer, KeyedRestoreRequest request, Done done);
     // The resumed Review wait with its write (C1a §8, r3 l.109; C1b K6 E2).
     static StorageError resume_wait(SqliteWriter &writer, KeyedWaitRequest request, Done done);
