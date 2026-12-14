@@ -533,7 +533,7 @@ jobs:
       - name: Configure reviewed SQL suites
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
-          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006;app-access;desktop-client"
+          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006;app-access;desktop-client;rules-authority;rules-action-owner"
           -DSUBATHON_BUILD_REFERENCE_INTAKE_BASELINE=ON
           -DSUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE=ON
           -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON
@@ -770,8 +770,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #835: both suites exactly once, each C1a/C1b row plus both Qt hooks.
-          expected = {"storage-041-admission.suite": "39", "storage-041-resolution.suite": "50"}
+          # #835: both suites exactly once, each C1a/C1b row, the six 835.16 refusal rows and both Qt hooks.
+          expected = {"storage-041-admission.suite": "45", "storage-041-resolution.suite": "50"}
           cases = ET.parse("build/sqlite-reference-capture-debug/storage-041-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -830,6 +830,10 @@ jobs:
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$'
           --output-on-failure --no-tests=error
+      - name: Run the RULES permission-graph rule authority adapter (#1113)
+        run: ctest --preset sqlite-reference-capture-debug -L '^rules-authority$' --output-on-failure --no-tests=error
+      - name: Run the RULES server-file rule-delta action owner (#1121)
+        run: ctest --preset sqlite-reference-capture-debug -L '^rules-action-owner$' --output-on-failure --no-tests=error
       - name: Run and verify TWITCH-001 suites turned green
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^twitch-001$' -LE '^intentional-red$' \

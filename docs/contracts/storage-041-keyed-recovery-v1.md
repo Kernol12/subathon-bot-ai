@@ -17,11 +17,11 @@ rules restate a cited source. Advisor rulings (#835 comments): 835.3 (7660959594
 
 ## 1. Scope
 
-C1 holds the layout and admission of kinds 0, 1, 2 and 7. A second contract file C2 of #835
-(835.3 Q2), started after C1 approves, defines the kind 3–6 body grammar, ScheduledPauseState
-(#720) hydration, delivered identities, same-lineage deduplication and terminal demotion. Not
-owned by #835: live projection, cadence and Review workload (#836), host and catalog selection
-(#294).
+C1 holds the layout and admission of kinds 0, 1, 2 and 7. Advisor 835.16 cut C2 (835.3 Q2:
+kind 3–6 bodies, #720 hydration, delivered identities, same-lineage deduplication, terminal
+demotion) to #1308; until then a restore input with a delivered or retained #720 key,
+retained_delivery_keys above 0 or a zone refuses before any write (W6.6). Not owned by #835:
+live projection, cadence and Review workload (#836), host and catalog selection (#294).
 
 ## 2. Evidence kinds (fix2 l.50)
 

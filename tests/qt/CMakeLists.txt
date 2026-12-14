@@ -425,6 +425,26 @@ if(SUBATHON_BUILD_SQLITE_PERMISSION_GRAPH_TESTS)
     endif()
 endif()
 
+# RULES (#1113): the permission-graph rule authority adapter on a real SQLite store.
+if(SUBATHON_BUILD_RULES_AUTHORITY_TESTS)
+    subathon_add_qt_suite(server_rules_authority_acceptance
+        NAME rules-authority SOURCES rules_authority_tests.cpp
+        LIBRARIES subathon_rule_action_authority
+        LABELS "rules-authority;acceptance;qt;server")
+endif()
+
+# RULES-008c (#1121): the production rule-chain action owner on a real application bundle store.
+# Rows C, A and R of the #1121 examples table; rows B are in rules_007/chain_tests.cpp.
+if(SUBATHON_BUILD_RULES_ACTION_OWNER_TESTS)
+    if(NOT TARGET subathon_rule_action_owner)
+        message(FATAL_ERROR "rules-action-owner needs the Qt SQL rule-chain and server-file libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    subathon_add_qt_suite(server_rules_action_owner_acceptance
+        NAME rules-action-owner SOURCES rules_action_owner_tests.cpp
+        LIBRARIES subathon_rule_action_owner
+        LABELS "rules-action-owner;acceptance;qt;server")
+endif()
+
 if(SUBATHON_BUILD_SQLITE_REFERENCE_AUTHORITY_TESTS)
     subathon_add_qt_suite(server_sqlite_reference_authority_acceptance
         NAME sqlite-reference-authority SOURCES sqlite_reference_authority_tests.cpp

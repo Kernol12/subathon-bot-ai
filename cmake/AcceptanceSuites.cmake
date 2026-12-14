@@ -13,6 +13,7 @@ set(subathon_acceptance_suites
     sqlite-account-sessions native-websocket-profile api-host api-host-native
     bounded-http-foundation account-capture sqlite-permission-graph sqlite-reference-authority reference-rule dev-server
     chat-commands scheduled-pause milestone-target-edit sqlite-milestone-target-edits downtime-recovery finished-timer rule-actions rule-chain rule-simulator
+    rules-authority rules-action-owner
     frankfurter-rates exchange-rate-api open-exchange-rates api-031 api-029 api-030 api-034
     api-006 app-access desktop-client scene-document)
 
@@ -91,6 +92,13 @@ function(subathon_resolve_acceptance_suites output)
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph sqlite-reference-authority reference-rule "${suite}")
         elseif(suite STREQUAL "sqlite-reference-authority")
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph sqlite-reference-authority)
+        elseif(suite STREQUAL "rules-authority")
+            # #1113: the graph store; exact-numeric also requires Boost for the core rule chain.
+            list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions
+                sqlite-permission-graph rules-authority)
+        elseif(suite STREQUAL "rules-action-owner")
+            # #1121: the rule-chain host's production action owner on a real bundle store.
+            list(APPEND selected ${sqlite_test_prefix} exact-numeric rules-action-owner)
         elseif(suite STREQUAL "sqlite-permission-graph")
             # Separate child; existing host/account selections keep their closure.
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph)

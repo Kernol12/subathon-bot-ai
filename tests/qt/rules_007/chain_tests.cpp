@@ -7,7 +7,8 @@
 // authored by `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each
 // bound action's exact request tuple (delta, modifier activation, chat and emit actions);
 // FakeActions answers the owner-side execution, target and capability checks with permit, true and
-// supported. Only c1026a to c1026d script otherwise; each states its own.
+// supported. Only c1026a to c1026d and #1113's b1113a to b1113d (a recording port) script
+// otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
 namespace {
@@ -535,6 +536,14 @@ struct ChainCases {
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
     void c1026zkClosedWriterDecisionStops();
+    void b1113aFixedMillisecondsDeltaBindsItsOperation();
+    void b1113bFixedMicroPointsDeltaBindsItsOperation();
+    void b1113cCalculationDeltaIsUnresolvedAndNotAsked();
+    void b1113dConfiguredDefaultSenderIsUnresolvedAndNotAsked();
+    void b1121aCreditFoldsIntoTheUnitOperation();
+    void b1121bRolledBackAttemptCreditsOnceOnRetry();
+    void b1121cHeldCreditAppliesOnceAfterResume();
+    void b1121dOwnerDispatchIsNotHeld();
 };
 } // namespace
 
@@ -631,6 +640,8 @@ void ChainCases::c36BoundedInternalReceiptIdentity() {
 // namespace and each byte-string field through Encode::b (u32 big-endian length, then bytes),
 // an integer field through Encode::u32 alone; lowercase hex SHA-256.
 #include <subathon/server/delivery_jobs.hpp>
+#include <subathon/server/rule_action_owner.hpp>
+#include <subathon/server/sqlite_application_bundle.hpp>
 
 namespace {
 QByteArray be32(quint32 value) {
@@ -793,6 +804,24 @@ class RulesChainState : public QObject, GuardedCases {
     void c1026dSilentTargetOwnerStopsUnresolvedInput() {
         guard(&ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput);
     }
+    void b1113aFixedMillisecondsDeltaBindsItsOperation() {
+        guard(&ChainCases::b1113aFixedMillisecondsDeltaBindsItsOperation);
+    }
+    void b1113bFixedMicroPointsDeltaBindsItsOperation() {
+        guard(&ChainCases::b1113bFixedMicroPointsDeltaBindsItsOperation);
+    }
+    void b1113cCalculationDeltaIsUnresolvedAndNotAsked() {
+        guard(&ChainCases::b1113cCalculationDeltaIsUnresolvedAndNotAsked);
+    }
+    void b1113dConfiguredDefaultSenderIsUnresolvedAndNotAsked() {
+        guard(&ChainCases::b1113dConfiguredDefaultSenderIsUnresolvedAndNotAsked);
+    }
+    void b1121aCreditFoldsIntoTheUnitOperation() {
+        guard(&ChainCases::b1121aCreditFoldsIntoTheUnitOperation);
+    }
+    void b1121bRolledBackAttemptCreditsOnceOnRetry() {
+        guard(&ChainCases::b1121bRolledBackAttemptCreditsOnceOnRetry);
+    }
     void c1026eRepeatedRollbackHoldsUnitUntilRestart() {
         guard(&ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart);
     }
@@ -950,6 +979,10 @@ class RulesChainRecovery : public QObject, GuardedCases {
     void c1026zkClosedWriterDecisionStops() {
         guard(&ChainCases::c1026zkClosedWriterDecisionStops);
     }
+    void b1121cHeldCreditAppliesOnceAfterResume() {
+        guard(&ChainCases::b1121cHeldCreditAppliesOnceAfterResume);
+    }
+    void b1121dOwnerDispatchIsNotHeld() { guard(&ChainCases::b1121dOwnerDispatchIsNotHeld); }
 };
 } // namespace
 
@@ -1240,6 +1273,298 @@ void ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput() {
     }
     QCOMPARE(s.credit("R"), 0);
     QVERIFY(s.run().empty());
+}
+// #1113 B1-B4 (rule_action_authority.hpp catalog table, advisor 1113.1 D2 and D3): the request
+// the host binds for each action. The recording port keeps every request it is asked about and
+// answers nothing, so each asked action stops at its position with authority_unavailable and no
+// owner runs; the unit commits its pass.
+class RecordingAuthority final : public AuthorityPort {
+  public:
+    std::vector<core::PermissionRequest> requests;
+    std::optional<core::RuleActionAuthorityFacts> facts(const SqliteWorkSession &, std::string_view,
+                                                        const core::PermissionRequest &r) override {
+        requests.push_back(r);
+        return std::nullopt;
+    }
+};
+core::RuleActionDefinition delta(core::RuleDeltaUnit unit, std::string target,
+                                 std::variant<core::RuleFixedDelta, core::RuleCalculation> amount) {
+    auto id = "d-" + target; // Action refs are unique within the configuration.
+    return {std::move(id), "v1", core::RuleDeltaAction{unit, std::move(target), std::move(amount)}};
+}
+// One rule per action (S, then U), all authored by `author`; returns each rule's stop.
+std::vector<core::RuleStop> bound_stops(RecordingAuthority &port,
+                                        std::vector<core::RuleActionDefinition> actions) {
+    Scenario s;
+    s.authority_port = &port;
+    require(s.vn() == ChainRefusal::none, "vN store");
+    std::vector<core::RuleDefinition> rules;
+    for (std::size_t i = 0; i < actions.size(); ++i)
+        rules.push_back(rule(i == 0 ? "S" : "U", Kind::cheer, {}, {std::move(actions[i])}));
+    s.arrive("R", configure({32, 256}, std::move(rules)));
+    require(s.step().outcome == TurnOutcome::committed, "The unit commits its pass");
+    const auto r = s.rows("R");
+    require(r.units.size() == 1 && r.units.at(0).pass &&
+                r.units.at(0).pass->rules.size() == actions.size(),
+            "One pass with every rule");
+    std::vector<core::RuleStop> stops;
+    for (const auto &consumed : r.units.at(0).pass->rules) {
+        require(consumed.accepted.empty() && consumed.stop.has_value(),
+                "Each rule stops at its action");
+        stops.push_back(*consumed.stop);
+    }
+    return stops;
+}
+bool at_0(const core::RuleStop &stop, core::RuleActionRefusal refusal) {
+    return stop.position == 0 && stop.refusal == refusal;
+}
+const auto unavailable = core::RuleActionRefusal::authority_unavailable;
+const auto unresolved = core::RuleActionRefusal::unresolved_input;
+// The one request the port was asked about binds target `target` and one amount.
+bool asked_once(const RecordingAuthority &port, const char *target) {
+    if (port.requests.size() != 1)
+        return false;
+    const auto &r = port.requests.front();
+    return r.resources.size() == 1 && r.resources.front().slot == "target" &&
+           r.resources.front().resource == target && r.quantities.size() == 1 &&
+           r.quantities.front().slot == "amount";
+}
+// B1: a fixed milliseconds delta to timer-a binds rule.delta.milliseconds, target timer-a,
+// amount 5000 in milliseconds.
+void ChainCases::b1113aFixedMillisecondsDeltaBindsItsOperation() {
+    RecordingAuthority port;
+    const auto stops = bound_stops(
+        port, {delta(core::RuleDeltaUnit::milliseconds, "timer-a", core::RuleFixedDelta{"5000"})});
+    QVERIFY(stops.size() == 1 && at_0(stops.at(0), unavailable));
+    QVERIFY(asked_once(port, "timer-a"));
+    const auto &r = port.requests.front();
+    QCOMPARE(r.operation, std::string("rule.delta.milliseconds"));
+    QCOMPARE(r.quantities.front().unit, std::string("milliseconds"));
+    QVERIFY(r.quantities.front().value.numerator == "5000" &&
+            r.quantities.front().value.denominator == "1");
+}
+// B2: a fixed micro_points delta to track-a binds rule.delta.micro_points, unit micro_points.
+void ChainCases::b1113bFixedMicroPointsDeltaBindsItsOperation() {
+    RecordingAuthority port;
+    const auto stops = bound_stops(
+        port, {delta(core::RuleDeltaUnit::micro_points, "track-a", core::RuleFixedDelta{"250"})});
+    QVERIFY(stops.size() == 1 && at_0(stops.at(0), unavailable));
+    QVERIFY(asked_once(port, "track-a"));
+    const auto &r = port.requests.front();
+    QCOMPARE(r.operation, std::string("rule.delta.micro_points"));
+    QCOMPARE(r.quantities.front().unit, std::string("micro_points"));
+    QVERIFY(r.quantities.front().value.numerator == "250" &&
+            r.quantities.front().value.denominator == "1");
+}
+// B3 [D3]: S's calculation delta stops at its position with unresolved_input and is never bound;
+// the port is asked only about U's fixed delta to timer-u.
+void ChainCases::b1113cCalculationDeltaIsUnresolvedAndNotAsked() {
+    RecordingAuthority port;
+    const auto stops = bound_stops(
+        port, {delta(core::RuleDeltaUnit::milliseconds, "timer-a", core::RuleCalculation{"calc"}),
+               delta(core::RuleDeltaUnit::milliseconds, "timer-u", core::RuleFixedDelta{"700"})});
+    QVERIFY(stops.size() == 2 && at_0(stops.at(0), unresolved) && at_0(stops.at(1), unavailable));
+    QVERIFY(asked_once(port, "timer-u"));
+}
+// B4 [D3]: S's chat with the configured-default sender stops at its position with
+// unresolved_input and is never bound; the port is asked only about U's fixed delta.
+void ChainCases::b1113dConfiguredDefaultSenderIsUnresolvedAndNotAsked() {
+    RecordingAuthority port;
+    const auto stops = bound_stops(
+        port,
+        {core::RuleActionDefinition{
+             "c", "v1",
+             core::RuleChatAction{"route", core::RuleChatSender::configured_default, "tpl", {}}},
+         delta(core::RuleDeltaUnit::milliseconds, "timer-u", core::RuleFixedDelta{"700"})});
+    QVERIFY(stops.size() == 2 && at_0(stops.at(0), unresolved) && at_0(stops.at(1), unavailable));
+    QVERIFY(asked_once(port, "timer-u"));
+}
+// #1121 B1-B4 (the #1121 PR examples table, rows B; rule_action_owner.hpp): the production owner
+// ServerFileRuleActions in the host, on head H of the credit base (main 3600000, debt 0, the
+// track-a score balance) with clock K (advances 0 ms; paused only where the row says). File F:
+// R = W (H's configuration), timer-a, track-a, no cap. FakeAuthority grants the author's
+// request. Rule S credits a fixed +60000 ms to timer-a, so the expected head main after one
+// credit is 3600000 + 60000 = 3660000 and its observation {60000, 60000, 0, 0, 3660000}.
+class CreditClock final : public RuleCreditClock {
+  public:
+    bool paused = false;
+    std::optional<RuleCreditCut> advance(const SqliteWorkSession &,
+                                         const ApplicationStateSnapshot &head) override {
+        return RuleCreditCut{head, {}, {}, paused};
+    }
+};
+ServerFileResolution credit_file() {
+    return ServerFileConfiguration{
+        .configuration_ref = "W",
+        .file_ref = "W/file",
+        .rules_document = {},
+        .file_document = {},
+        .currency = "EUR",
+        .timer = {.timer_ref = "timer-a",
+                  .initial_main_ms = 3600000,
+                  .maximum_main_ms = std::nullopt,
+                  .config = {}},
+        .streamelements_settlement = {},
+        .milestones = {.track_ref = "track-a", .targets = {}},
+        .rules = core::validate_rule_configuration({"W", {}, {}}),
+    };
+}
+// Declared in this order so the host (in `s`) ends before the owner it borrows.
+struct CreditRig {
+    ServerFileResolution file = credit_file();
+    CreditClock clock;
+    ServerFileRuleActions owner{file, clock};
+    Scenario s{ChainStoreLimits{}, v23_credit_base()};
+    CreditRig() { s.action_port = &owner; }
+};
+RootCapture credit_rule() {
+    return configure({32, 256}, {rule("S", Kind::cheer, {},
+                                      {delta(core::RuleDeltaUnit::milliseconds, "timer-a",
+                                             core::RuleFixedDelta{"60000"})})});
+}
+ApplicationStateSnapshot app_head(Scenario &s) {
+    std::optional<ApplicationStateSnapshot> head;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            head = SqliteApplicationBundleStore(session).read_state();
+            session.rollback();
+            return QVariant(1);
+        },
+        10000);
+    require(head.has_value(), "The application head reads");
+    return *head;
+}
+std::optional<RecordedApplicationBundle> unit_operation(Scenario &s, const std::string &unit) {
+    std::optional<RecordedApplicationBundle> out;
+    (void)qt_test_support::run_work(
+        *s.writer,
+        [&](SqliteWorkContext ctx) {
+            const auto session = ctx.begin();
+            out = SqliteApplicationBundleStore(session).lookup({"I", operation_key("R", unit)});
+            session.rollback();
+            return QVariant(1);
+        },
+        10000);
+    return out;
+}
+// Every stored effect row, and the Main credit of all of them together.
+qint64 effect_rows(Scenario &s) {
+    return s.scalar("SELECT count(*) FROM main.subathon_app_effects");
+}
+qint64 main_credit(Scenario &s) {
+    return s.scalar("SELECT COALESCE(SUM(units),0) FROM main.subathon_app_components WHERE "
+                    "component_kind=0");
+}
+bool one_time_credit(const RecordedApplicationBundle &op) {
+    if (op.effects.size() != 1)
+        return false;
+    const auto &e = op.effects.front();
+    return e.request_ordinal == 1 &&
+           e.arithmetic_role == ApplicationArithmeticRole::time_addition &&
+           e.unit == core::RequestedUnit::milliseconds && e.requested_units == 60000 &&
+           e.components.size() == 3 &&
+           e.components[0].kind == ApplicationComponentKind::main_delta &&
+           e.components[0].units == 60000 &&
+           e.components[1].kind == ApplicationComponentKind::debt_delta &&
+           e.components[1].units == 0 &&
+           e.components[2].kind == ApplicationComponentKind::cap_limited_time &&
+           e.components[2].units == 0;
+}
+// B1: the accepted credit is in the unit's own operation and the head; the pass observes the
+// same credit; a restart finds nothing to run and leaves the head as it is.
+void ChainCases::b1121aCreditFoldsIntoTheUnitOperation() {
+    CreditRig rig;
+    auto &s = rig.s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", credit_rule());
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto op = unit_operation(s, "U1");
+    QVERIFY(op.has_value());
+    QVERIFY(one_time_credit(*op));
+    const auto head = app_head(s);
+    QCOMPARE(head.timer.main_remaining_ms, std::int64_t{3660000});
+    const auto r = s.rows("R");
+    QVERIFY(r.units.size() == 1 && r.units.at(0).pass && r.units.at(0).pass->rules.size() == 1);
+    const auto &accepted = r.units.at(0).pass->rules.at(0).accepted;
+    QCOMPARE(accepted.size(), std::size_t{1});
+    const auto *observed = std::get_if<core::RuleEffectObservation>(&accepted.at(0).observed);
+    QVERIFY(observed);
+    QCOMPARE(observed->effect_ref, std::string("d-timer-a#1"));
+    const auto *time = std::get_if<core::RuleTimeObservation>(&observed->change);
+    QVERIFY(time);
+    QVERIFY((*time == core::RuleTimeObservation{60000, 60000, 0, 0, 3660000}));
+    CHAIN_OK(s.restart());
+    QVERIFY(s.step().outcome == TurnOutcome::idle);
+    const auto again = app_head(s);
+    QCOMPARE(again.token, head.token);
+    QCOMPARE(again.timer.main_remaining_ms, std::int64_t{3660000});
+    QCOMPARE(effect_rows(s), qint64(1));
+}
+// B2: the unit's first attempt is rolled back by the writer: no effect after the rollback, and
+// exactly one +60000 after the automatic retry.
+void ChainCases::b1121bRolledBackAttemptCreditsOnceOnRetry() {
+    CreditRig rig;
+    auto &s = rig.s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", credit_rule());
+    CHAIN_OK(s.fail_next_unit());
+    QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+    QCOMPARE(effect_rows(s), qint64(0));
+    QCOMPARE(app_head(s).timer.main_remaining_ms, std::int64_t{3600000});
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QCOMPARE(effect_rows(s), qint64(1));
+    QCOMPARE(main_credit(s), qint64(60000));
+    QCOMPARE(app_head(s).timer.main_remaining_ms, std::int64_t{3660000});
+    QVERIFY(s.run().empty());
+    QCOMPARE(effect_rows(s), qint64(1));
+}
+// B3 (advisor 1121.1 D4 condition, 1121.2 option A): K paused. The owner's numeric_hold rolls the
+// unit back, it is retried once, and then waits as automatic_attempts_stopped (cause
+// writer_rollback) with no effect and the head unchanged at every point. After K unpauses, Resume
+// releases one attempt: exactly one +60000, never two.
+void ChainCases::b1121cHeldCreditAppliesOnceAfterResume() {
+    CreditRig rig;
+    auto &s = rig.s;
+    rig.clock.paused = true;
+    CHAIN_OK(s.vn());
+    const auto receipt = s.arrive("R", credit_rule());
+    QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+    QCOMPARE(effect_rows(s), qint64(0));
+    QCOMPARE(app_head(s).timer.main_remaining_ms, std::int64_t{3600000});
+    QVERIFY(s.step().outcome == TurnOutcome::rolled_back);
+    QCOMPARE(effect_rows(s), qint64(0));
+    QVERIFY(s.run().empty());
+    const auto items = s.review();
+    const auto item = std::ranges::find_if(items, [&](const HeldItem &i) {
+        return i.reason == HoldReason::automatic_attempts_stopped && i.receipt == receipt;
+    });
+    QVERIFY(item != items.end());
+    QVERIFY(item->cause == StopCause::writer_rollback);
+    QVERIFY(item->offers == std::vector<Offer>{Offer::resume});
+    QCOMPARE(effect_rows(s), qint64(0));
+    QCOMPARE(app_head(s).timer.main_remaining_ms, std::int64_t{3600000});
+    rig.clock.paused = false;
+    CHAIN_OK(s.host->resume(*item, operator_decision));
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    QCOMPARE(effect_rows(s), qint64(1));
+    QCOMPARE(main_credit(s), qint64(60000));
+    QCOMPARE(app_head(s).timer.main_remaining_ms, std::int64_t{3660000});
+    QVERIFY(s.run().empty());
+    QCOMPARE(effect_rows(s), qint64(1));
+    QCOMPARE(app_head(s).timer.main_remaining_ms, std::int64_t{3660000});
+}
+// B4 (D6): the owner's recovery read answers, so review() lists no dispatch_unavailable item.
+void ChainCases::b1121dOwnerDispatchIsNotHeld() {
+    CreditRig rig;
+    auto &s = rig.s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", credit_rule());
+    QVERIFY(s.step().outcome == TurnOutcome::committed);
+    const auto items = s.review();
+    QVERIFY(std::ranges::none_of(
+        items, [](const HeldItem &i) { return i.reason == HoldReason::dispatch_unavailable; }));
 }
 // I1026-RB (advisor 1026.8 point 3, conditions a-c): a writer-reported rollback (C7) is retried
 // automatically once; the same unit rolled back again is held, only that unit and its chain

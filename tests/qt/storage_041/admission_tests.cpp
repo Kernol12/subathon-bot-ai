@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // STORAGE-041 (#835) contract C1a (docs/contracts/storage-041-keyed-recovery-v1.md): one method
 // per row of the §15 examples table (X1-X24, X27-X29) and per §16 obligation (L4, S2, V7 x3,
-// X20 split, A1 x3). Framing rows X1-X19 drive the admission with synthetic bodies through the
-// acceptance seam; X20-X29 use real episodes admitted by the restore entry. Expected values
-// come from the contract, fix2 l.49-52 and the v22 DDL, never from the implementation.
+// X20 split, A1 x3), plus one per §1 refusal of advisor 835.16 (kinds 3-6 cut to #1308).
+// Framing rows X1-X19 drive the admission with synthetic bodies through the acceptance seam;
+// X20-X29 use real episodes admitted by the restore entry. Expected values come from the
+// contract, fix2 l.49-52 and the v22 DDL, never from the implementation.
 #include "fixture.hpp"
 
 using namespace storage_041;
@@ -119,6 +120,19 @@ constexpr qsizetype input_at = 5, checkpoint_ref_at = 18, facts_ref_at = 43, har
                     mask_at = 106;
 // The record starts after u32 Lr; its preview after record_ref (4 + 32) and version (4).
 qsizetype record_at(const QByteArray &body) { return input_at + u32_at(body, 1) + 4; }
+
+// C1a §1 (835.16): a restore whose input needs a kind 3-6 row is blocked before any write
+// (W6.6), the store file unchanged, and returns neither an episode nor a no-Review preview.
+void expect_c2_unavailable(const Facts &facts, const QString &what) {
+    Store store;
+    const auto before = store.seal();
+    const auto o = store.restore(facts);
+    expect_blocked(o, Step::c2_unavailable, sd::KeyedW6::w6_6, before, store.seal(), what);
+    require(!o.admitted && !o.no_review, what + ": no episode and no no-Review preview");
+}
+// Schedule "A" at 00:00:10 local, nominal key 10,000 ms, first run.
+const core::ScheduleOccurrenceId key_a{core::ScheduleLocalTime{std::chrono::milliseconds{10'000}},
+                                       core::ScheduleFoldRun::First};
 
 } // namespace
 
@@ -669,6 +683,60 @@ class Storage041Admission : public QObject {
             const auto o = store.restore({});
             expect_refused(o, Step::a1_limit, before, store.seal(), "A1 at r = max - 1");
             require(o.error == WorkError::resource_limit, "A1: resource_limit before any write");
+        });
+    }
+
+    // ---- C1a §1, advisor 835.16: kinds 3-6 refuse visibly ----
+    // Each input is valid for core and admitted by C1's restore without the refusal; it needs a
+    // kind 3-6 row that C2 (#1308) would read or write. Schedules alone stay admitted (X29).
+    void c2_delivered_key() {
+        row([] {
+            Facts facts; // no zone: core's schedule Coverage is unavailable, the hold is Review
+            facts.schedule_at = 10'000;
+            facts.delivered = {key_a};
+            facts.retained_keys = 1;
+            expect_c2_unavailable(facts, "835.16: a delivered #720 key (kind 3)");
+        });
+    }
+    void c2_retained_key() {
+        row([] {
+            Facts facts; // expired at 7,000, before the checkpoint: no Schedule pause at the cut
+            facts.retained = {{"A", key_a, {5'000, 7'000}, std::nullopt}};
+            facts.retained_keys = 1;
+            expect_c2_unavailable(facts, "835.16: a retained #720 key (kind 3)");
+        });
+    }
+    void c2_retained_stop() {
+        row([] {
+            Facts facts;
+            facts.retained = {{"A", key_a, {5'000, 70'000}, core::RecoveryUtcInstant{7'000}}};
+            facts.retained_keys = 1;
+            expect_c2_unavailable(facts, "835.16: a retained #720 stop (kind 4)");
+        });
+    }
+    void c2_retained_keys_outside_input() {
+        row([] {
+            Facts facts; // stopped, expired, replay-only or demoted keys (kinds 3, 4, 6)
+            facts.retained_keys = 3;
+            expect_c2_unavailable(facts, "835.16: retained_delivery_keys above 0");
+        });
+    }
+    void c2_zone_selects_new_key() {
+        row([] {
+            Facts facts; // the zone binds an epoch (kind 5) and selects key 10,000 in the gap
+            facts.schedule_at = 10'000;
+            facts.zone = true;
+            expect_c2_unavailable(facts, "835.16: a zone that selects a new #720 key (kind 5)");
+        });
+    }
+    void c2_no_review_restore() {
+        row([] {
+            Facts facts; // Freeze selects no Review hold; C2 would fence the key (kind 3)
+            facts.policy = core::DowntimePolicy::Freeze;
+            facts.schedule_at = 10'000;
+            facts.delivered = {key_a};
+            facts.retained_keys = 1;
+            expect_c2_unavailable(facts, "835.16: a delivered key on the no-Review path");
         });
     }
 };

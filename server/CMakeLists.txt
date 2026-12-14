@@ -390,6 +390,15 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
     subathon_target_options(subathon_rule_chain_state)
 endif()
 
+# RULES (#1113): the permission-graph AuthorityPort of the rule-chain host. It only reads the
+# graph; the port is the header-only interface in rule_chain_state.hpp over the core rule chain.
+if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_rule_chain)
+    add_library(subathon_rule_action_authority STATIC EXCLUDE_FROM_ALL src/rule_action_authority.cpp)
+    target_link_libraries(subathon_rule_action_authority PUBLIC subathon_sqlite_permission_graph
+        subathon_rule_chain)
+    subathon_target_options(subathon_rule_action_authority)
+endif()
+
 # Current reference authority and finite selected historical reads.
 if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_session_resolution)
     add_library(subathon_sqlite_reference_authority STATIC src/sqlite_reference_authority.cpp)
@@ -433,6 +442,15 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
         subathon_timer_command_authority subathon_contribution_review
         subathon_sqlite_retained_context subathon_rule_definition subathon_exact_numeric)
     subathon_target_options(subathon_server_file_configuration)
+endif()
+
+# RULES-008c (#1121): the production ActionOwner of the rule-chain host for the server file's
+# fixed deltas. It reads the application head inside the unit's work and writes nothing itself.
+if(TARGET subathon_rule_chain_state AND TARGET subathon_server_file_configuration)
+    add_library(subathon_rule_action_owner STATIC EXCLUDE_FROM_ALL src/rule_action_owner.cpp)
+    target_link_libraries(subathon_rule_action_owner PUBLIC subathon_rule_chain_state
+        subathon_server_file_configuration)
+    subathon_target_options(subathon_rule_action_owner)
 endif()
 
 # STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution

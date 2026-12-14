@@ -264,6 +264,12 @@ struct Facts {
     std::optional<core::RecoveryScheduleUnavailable> schedule_unavailable;
     qsizetype large_schedules{0}; // 4,096-byte schedule refs that make a chunked episode body
     std::optional<core::RecoveryKeyedUnavailable> declared;
+    // 835.16 rows: #720 facts that would need a kind 3-6 row (C2, cut to #1308).
+    std::optional<qint64> schedule_at;                 // schedule "A" at this local ms, 1 minute
+    std::vector<core::ScheduleOccurrenceId> delivered; // schedule "A"'s delivered keys
+    std::vector<core::RecoveryRetainedPause> retained;
+    bool zone{false}; // a UTC zone covering three days either side of the gap
+    std::size_t retained_keys{0};
 };
 // The store replaces basis, checkpoint, pause and the frontier/coverage facts (C1b R3, P1, P3,
 // M1); these placeholders only make the struct complete.
@@ -278,6 +284,13 @@ inline std::shared_ptr<const sd::KeyedInputStorage> input_of(const Facts &f) {
     }
     for (const auto &r : refs)
         schedules.push_back({str(r), core::RecurringSchedule{}, std::chrono::minutes{1}, {}});
+    if (f.schedule_at)
+        schedules.push_back({"A",
+                             core::RecurringSchedule{std::chrono::milliseconds{*f.schedule_at}},
+                             std::chrono::minutes{1}, f.delivered});
+    std::optional<core::ScheduleZoneRules> zone;
+    if (f.zone)
+        zone = core::ScheduleZoneRules{-259'200'000, 259'200'000, 0, {}};
     core::RecoveryKeyedInput input;
     input.original.basis = {"placeholder", "placeholder", "placeholder", "placeholder"};
     input.original.policy = f.policy;
@@ -295,8 +308,8 @@ inline std::shared_ptr<const sd::KeyedInputStorage> input_of(const Facts &f) {
         input.original.schedule = *f.schedule_unavailable;
     else
         input.original.schedule = core::RecoveryScheduleCoverage{
-            "F", "D", std::nullopt, std::span<const core::RecoveryRecurringPause>(schedules), {}};
-    input.delivery = {"B", "E", 0, std::nullopt, f.declared};
+            "F", "D", zone, std::span<const core::RecoveryRecurringPause>(schedules), f.retained};
+    input.delivery = {"B", "E", f.retained_keys, std::nullopt, f.declared};
     return std::make_shared<const sd::KeyedInputStorage>(sd::KeyedInputStorage::copy(input));
 }
 
