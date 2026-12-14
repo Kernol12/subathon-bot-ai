@@ -770,8 +770,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #835: both suites exactly once, each C1a/C1b row plus both Qt hooks.
-          expected = {"storage-041-admission.suite": "39", "storage-041-resolution.suite": "50"}
+          # #835: both suites exactly once, each C1a/C1b row, the six 835.16 refusal rows and both Qt hooks.
+          expected = {"storage-041-admission.suite": "45", "storage-041-resolution.suite": "50"}
           cases = ET.parse("build/sqlite-reference-capture-debug/storage-041-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
