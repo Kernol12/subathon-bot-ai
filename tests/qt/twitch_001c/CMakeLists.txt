@@ -23,7 +23,7 @@ function(twitch_001c_suite target)
     foreach(row IN LISTS ARG_ROWS)
         add_test(NAME twitch-001c.${row} COMMAND ${target} ${row})
         set_tests_properties(twitch-001c.${row} PROPERTIES
-            LABELS "twitch-001c;acceptance;qt;server" TIMEOUT 120
+            LABELS "twitch-001c;acceptance;server" TIMEOUT 120
             FIXTURES_REQUIRED twitch_001c_certificates)
     endforeach()
 endfunction()
