@@ -783,7 +783,11 @@ The process thread prepares the coordinator and advisor start files and this
 documentation PR. It merges the PR only after the owner resumes the main track and
 the "Agent rules" checks pass. The owner starts the two Codex threads and may do so
 before the merge; until the merge the threads read this section from the PR's
-branch. Each start file identifies its role, counterpart, repository, side branch
+branch. Before main-track selection resumes, the process thread gives the main
+coordinator the current side-claim list and the pre-merge claim rule. While both
+tracks are active, each coordinator checks the other track's claim before dispatch.
+If both tracks claim the same issue, hold both dispatches and refer the conflict to
+the owner. Each start file identifies its role, counterpart, repository, side branch
 and route for owner decisions. This section governs the track until the owner ends
 it.
 
@@ -798,31 +802,32 @@ it.
   authorization for any thread or publication step that requires it. The
   checkpoint-listed draft PR, receipt, helper-launch and cleanup grants remain
   with the named main-track threads.
-- **Scope.** Select unclaimed `after-mvp` issues for the five later connectors
-  (betterplace public API, Patreon, Streamlabs, Ko-fi and TipeeeStream), the two
-  later rate providers (ExchangeRate-API and Open Exchange Rates), and German
-  language. The issue may be Ready or Planned on the board; ask the owner before
-  taking an issue in any other board state. An `after-mvp` issue outside these
-  groups is taken only on the owner's word, also when an issue in scope depends on
-  it. Apply the standing hold, security, end-phase, hardening and
-  restricted-material rules. Treat a prerequisite as met only when the issue
-  records a disposition that satisfies it on the current side base, or its
-  required work is present there in a verified side-track merge. Use synthetic or
-  redacted fixtures and record any outstanding live verification on the PR. Real
-  providers, accounts, credentials, chat and payments require the existing owner
-  approval. Apply the standing scope and approval rules to specification,
+- **Scope.** Select open, unclaimed `after-mvp` issues without the `mvp` label for
+  the five later connectors (betterplace public API, Patreon, Streamlabs, Ko-fi and
+  TipeeeStream), the two later rate providers (ExchangeRate-API and Open Exchange
+  Rates), and German language. Ready and Planned issues are eligible when their
+  prerequisites are met. Ask the owner before taking an issue in any other board
+  state or outside these groups, including an out-of-scope prerequisite. Apply the
+  standing hold, security, end-phase and hardening rules. Refer any assignment that
+  requires restricted material to the owner for disposition under "Restricted
+  material" and keep it outside the side queue. Treat a prerequisite as met only
+  when the issue records a disposition that satisfies it on the current side base,
+  or its required work is present there in a verified side-track merge. Use
+  synthetic or redacted fixtures and record any outstanding live verification on the
+  PR. Real providers, accounts, credentials, chat and payments require the existing
+  owner approval. Apply the standing scope and approval rules to specification,
   process, tooling and shared build changes.
 - **Side branch.** When the owner has started the track, its coordinator verifies
   the repository and creates `side/codex-track` from the current tip of
   `origin/main`. Record the starting SHA and verify the published tip. If the ref
   already exists, verify its recorded origin and ownership before using it. Start
-  each task branch from the current published side tip and target
-  `side/codex-track` for every task PR. Use the PR count required by the workflow
-  in force. The side coordinator may bring `origin/main` into the side branch by a
-  merge that repository protections permit. Send a sync resolution that changes
-  reviewed side work through the applicable review and check gates. Preserve
-  shared branch history and keep side-track pushes and PRs within the side branch
-  family.
+  each task branch from the current published side tip and target `side/codex-track`
+  for every task PR. Use the PR count required by the workflow in force. The side
+  coordinator may bring `origin/main` into the side branch by a merge that
+  repository protections permit. Send every manual conflict resolution or other edit
+  made during a sync through the applicable side review and check gates before
+  updating the published side branch. Preserve shared branch history and keep
+  side-track pushes and PRs within the side branch family.
 - **Sequence and reviews.** Use the task sequence, classes, stages, review rounds
   and independence rules in `docs/AGENT_WORKFLOW.md` that apply at the time. For
   side work only, use Codex authors and substitute independent Codex sessions for
@@ -844,23 +849,24 @@ it.
   include it in the adoption PR against `main`, where the ordinary CI and
   suite-enrolment requirements apply.
 - **Unknown provider behaviour.** Preserve unknown provider values as unknown.
-  Record what the documentation leaves unresolved and which acceptance criteria
-  it affects. Continue independent in-scope work. If meeting an acceptance
-  criterion requires a decision about the unresolved behaviour, hold that
+  Record on the task issue what the documentation leaves unresolved and which
+  acceptance criteria it affects. Continue independent in-scope work. If meeting an
+  acceptance criterion requires a decision about the unresolved behaviour, hold that
   criterion and escalate through the side advisor before changing the approved
   scope.
 - **Issues and board.** Before editing, verify that the issue has no main-track
   claim or active assignment. Record the side claim and apply `codex-track` before
-  dispatch; the side coordinator creates that label when it first needs it. The
-  main coordinator leaves a claimed issue alone and refers any conflict to the
-  owner. Record side status, stage, branch, PR, merge SHA and holds in issue
-  comments. Leave shared issue scope, prerequisites, assignment, other labels and
+  dispatch; the side coordinator creates that label when it first needs it. The main
+  coordinator leaves a claimed issue alone and refers any conflict to the owner.
+  Record side status, stage, branch, PR, merge SHA and holds in issue comments.
+  Leave shared issue scope, prerequisites, assignment, other labels and
   project-board fields to their existing owners. When the workflow requires a
   follow-up issue, open and link the one required issue with its required labels,
   leaving board placement to the main-track workflow. On withdrawal or handoff,
   record the disposition and release `codex-track` on the owner's instruction. A
-  released claim leaves the Opus gate in force for the side work. Only the
-  ordinary main-track completion rule closes a product issue.
+  released claim leaves the Opus gate in force for the side work. The side
+  coordinator leaves issues open. Product task completion and issue closure follow
+  the ordinary main-track rule.
 - **Own limits.** Keep at most three side tasks at a time, in different modules.
   Count each side task from claim through its pending checks, reviews, holds and
   cleanup. A wait keeps its slot until the side coordinator records a release on
@@ -876,29 +882,34 @@ it.
   questions affecting main scope, shared issue state or main capacity to the
   owner's process thread. The side coordinator records the wait and proceeds with
   eligible work within the side limit.
-- **Refusals and usage limits.** Apply "Refused steps" to side work, including
-  its separate cleanup provision. For a refused task step, record the exact step,
-  preserve the evidence, record the side hold and leave any review gate pending.
-  Escalate to the owner. Where the standing rule calls for a shared safeguard
-  label, request that disposition from the owner and keep the side stop in force.
-  A refusal authorizes neither a retry, rewording, workaround nor replacement
-  session. Resume only after an owner disposition permits the step and applicable
-  safeguards allow it. For a usage limit, use the notice, hourly same-allocation
-  resume and review-priority rules in "Provider usage limits". Continue eligible
-  work that needs no limited allocation. Follow any pause the owner directs.
-- **Folders.** Register each side worktree and its owner on the issue before use,
-  including the two standing side worktrees. Treat those paths and refs as
-  registered side-track resources in the main cleanup inventory. Keep the primary
-  checkout, its evidence and advisor folders, and all main-track worktrees
-  read-only for side work. Apply "Temporary files" to folder registration,
-  evidence verification, use checks, build cleanup, protected content and
-  refusals. Use a private evidence location named in the side start files in
-  place of the primary checkout's evidence folder. The owner authorizes in
-  advance that the side coordinator removes the side track's own registered task
-  worktrees with `git worktree remove`, and its own task branches, local and
-  remote, after checking each against its verified merge into the side base,
-  never forced. Any other side deletion needs the owner's own request. Keep and
-  record anything that cannot be safely saved, verified or removed.
+- **Refusals and usage limits.** For side work, this paragraph supplies the refusal
+  disposition in place of main-board parking and every standing retry, takeover or
+  substitute-review exception. For a refused cleanup, apply the separate cleanup
+  provision in "Refused steps". For any other refusal, stop the exact step, preserve
+  the evidence, record the side hold and leave every affected review gate pending.
+  Escalate to the owner. Request any required shared safeguard label from the owner.
+  Keep the stop in force across sessions and handoffs. Resume the step only after an
+  owner disposition permits it and applicable safeguards allow it. For a usage
+  limit, use the notice, hourly same-allocation resume and review-priority rules in
+  "Provider usage limits". Continue eligible work that needs no limited allocation.
+  Follow any pause the owner directs.
+- **Folders.** Register each side task worktree's exact path, ref, session and owner
+  on its issue before use. Register the two standing worktrees in the side start
+  files and give their paths and refs to the main coordinator for the cleanup
+  inventory. The main coordinator keeps registered side resources out of main
+  cleanup. The primary checkout, its evidence and advisor folders, and main-track
+  worktrees are read-only for side work. Apply the standing per-session worktree,
+  save, verification, use, protected-content and refusal rules. Save evidence in the
+  private location named in the side start files. The side coordinator may remove
+  eligible registered side task worktrees by exact path with `git worktree remove`.
+  It may delete a side task's local or remote head branch after verifying its merge
+  into `side/codex-track`, confirming that the ref still names the merged head and
+  checking that no worktree, session, pending stage or open or parked PR uses it.
+  Protect the remote deletion with an exact expected ref value and exclude
+  concurrent local ref writers through `git branch -d` from a side worktree. Use no
+  forced deletion. Keep and record any target when a check or ordinary command
+  fails. The standing worktrees, the published side base, standalone build cleans
+  and every other side deletion require separate owner authorization.
 - **Before anything reaches `main`.** The owner separately authorizes each
   adoption and commissions an independent Claude Opus review. The adoption PR
   links an approving receipt that identifies the side commits and the exact
