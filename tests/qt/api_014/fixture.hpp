@@ -208,7 +208,9 @@ struct GuardedRig : AuthRig {
     // Per-purpose bindings (M10): an entry here replaces `producers` for that purpose; a null
     // entry leaves the purpose unbound.
     std::map<GuardedPurpose, std::shared_ptr<Producers>> own;
-    std::shared_ptr<EntryDirectory> entries = std::make_shared<EntryDirectory>(directory);
+    // Built by start_guarded() from the current `directory`; null when `directory` is null
+    // (advisor 603.34 (i)).
+    std::shared_ptr<EntryDirectory> entries;
     bool bind_keys = true, bind_producers = true, simulated_input = true;
     // Distinct role values (R603T1R-5): actor B, selection target T, P12's M3 target A.
     auth::testing::SimulatedGuardedInput input{std::nullopt,      "c1", "synthetic-pw",
@@ -217,6 +219,7 @@ struct GuardedRig : AuthRig {
     void start_guarded() {
         start();
         at(1000);
+        entries = directory ? std::make_shared<EntryDirectory>(directory) : nullptr;
         auth::AuthPorts ap{{}, entries};
         ap.dispatchers[auth::AuthPurpose::sign_in] = consumer; // login originals (permit rows)
         auth::GuardedPorts gp;
