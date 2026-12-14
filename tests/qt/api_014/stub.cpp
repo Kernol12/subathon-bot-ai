@@ -1,40 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// API-014 tests only: inert definitions of the proposed guarded surface (GE §2 refined under
-// Z1), linked into the API-014 test target and never into subathon_api_host_auth (API-013
-// T1a stub precedent). Each guarded entry answers NotImplemented and reserves nothing, so every
-// row fails at its own first guarded call (intended red), not at link time. The seams record
-// nothing. The implementation stage replaces this file with seams over the host state.
+// API-014 tests only: the testing::GuardedAccess seam definitions (GE G2, G3, P15, ER39; the
+// symbol and link check of the test review). They fill the auth host's empty production slots
+// through the server-private state header; nothing here is compiled into a production
+// library, so the built libraries carry no seam symbol (API-013 stub precedent). Rows that use
+// them have evidence level "simulated" (GE Z2).
+#include "api_host_auth_state.hpp"
 #include "guarded_access.hpp"
 
 namespace subathon::server::api_host::auth {
-struct ConsoleIssuerScope::Impl {};
-ConsoleIssuerScope::ConsoleIssuerScope(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
-ConsoleIssuerScope::ConsoleIssuerScope(ConsoleIssuerScope &&) noexcept = default;
-ConsoleIssuerScope &ConsoleIssuerScope::operator=(ConsoleIssuerScope &&) noexcept = default;
-ConsoleIssuerScope::~ConsoleIssuerScope() = default;
-
-AuthHost::AuthHost(Host &h, session_policy::Policy &p, AuthPorts ports, GuardedPorts)
-    : AuthHost(h, p, std::move(ports)) {}
-AuthResult<AuthRequestHandle> AuthHost::try_begin_guarded(AuthPeer, const si::Handoff &,
-                                                          GuardedPurpose) {
-    return NotImplemented{};
+void testing::GuardedAccess::register_simulated_input(AuthHost &h, SimulatedGuardedProducer p) {
+    h.impl_->state->guarded_input =
+        [p = std::move(p)](const si::Handoff &x) -> std::optional<detail::ProducedInput> {
+        auto in = p(x);
+        if (!in)
+            return std::nullopt;
+        detail::ProducedInput out{std::move(in->selection), std::move(in->password)};
+        out.username = std::move(in->username);
+        out.token = std::move(in->token);
+        out.actor = std::move(in->actor);
+        out.target = std::move(in->target);
+        return out;
+    };
 }
-AuthResult<AuthRequestHandle> AuthHost::try_begin_console(ConsoleIssuerScope &, GuardedPurpose) {
-    return NotImplemented{};
+// The simulated console adapter (G3): one scope over a live console invocation of this host.
+ConsoleIssuerScope testing::GuardedAccess::console_scope(AuthHost &h) {
+    auto impl = std::make_unique<ConsoleIssuerScope::Impl>();
+    impl->state = h.impl_->state;
+    impl->invocation = std::make_shared<detail::ConsoleInvocation>();
+    return ConsoleIssuerScope(std::move(impl));
 }
-AuthResult<std::uint64_t> AuthRequestHandle::try_guarded_stage(GuardedStage,
-                                                               std::span<const std::byte>) {
-    return NotImplemented{};
+void testing::GuardedAccess::observe_storage(AuthHost &h,
+                                             std::function<void(const StorageCall &)> f) {
+    h.impl_->state->storage_observer = [f = std::move(f)](std::string_view operation,
+                                                          std::string_view installation,
+                                                          std::string_view account) {
+        f(StorageCall{std::string(operation), std::string(installation), std::string(account)});
+    };
 }
-
-void testing::GuardedAccess::register_simulated_input(AuthHost &, SimulatedGuardedProducer) {}
-ConsoleIssuerScope testing::GuardedAccess::console_scope(AuthHost &) {
-    return ConsoleIssuerScope(std::make_unique<ConsoleIssuerScope::Impl>());
+void testing::GuardedAccess::inject_installation_read(AuthHost &h, InstallationRead r) {
+    h.impl_->state->installation_fault = std::move(r);
 }
-void testing::GuardedAccess::observe_storage(AuthHost &, std::function<void(const StorageCall &)>) {
-}
-void testing::GuardedAccess::inject_installation_read(AuthHost &, InstallationRead) {}
-std::optional<std::string> testing::GuardedAccess::bound_candidate(const AuthRequestHandle &) {
-    return std::nullopt;
+std::optional<std::string> testing::GuardedAccess::bound_candidate(const AuthRequestHandle &q) {
+    const auto s = q.impl_ ? q.impl_->state.lock() : nullptr;
+    const auto e = s ? s->engine.lock() : nullptr;
+    if (!e)
+        return std::nullopt;
+    std::lock_guard lock(e->host_mutex());
+    return q.impl_->request->candidate;
 }
 } // namespace subathon::server::api_host::auth
