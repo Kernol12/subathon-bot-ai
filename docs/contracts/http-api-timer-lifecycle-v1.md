@@ -34,7 +34,7 @@ recovery-review decision (988.1). No route is registered for them; an unlisted p
 is 404 (http-api-v1 §1). A store that holds a pending recovery review refuses every
 route of this family with 503 (§5), because the live clock does not start
 (`live_clock.hpp:61`). [#280](https://github.com/Kernol12/subathon-bot-ai/issues/280)
-implements the routes and gate G2; #1306 composes them.
+implements the routes and gates G2 and G5; #1306 composes them.
 
 Timer editorial commands (K4, http-api-timer-commands-v1) stay separate: its
 first-Start check "is not Start" (timer-editorial-commands-api-v1 l.222).
@@ -111,6 +111,10 @@ Order: http-api-v1 §4.1 with `timer.start`; closed schema validation; then one
 Start work (`clock_start_checkpoint.hpp:10-11`; 318.1):
 `LiveClock::issue_start()` → `admit_timer_start` → `stage_timer_start` →
 retain the server file → COMMIT acknowledged → `LiveClock::started()`.
+Admission uses the Start observation of the same work: the Start facts'
+`observed_utc_ms` is the `utc_ms` of that work's `issue_start()` observation, with
+no second sample (988.2; gate G5). W1 requires the two to be equal
+(`clock_start_checkpoint.hpp:31`).
 Operation key: scope `api.timer-lifecycle.v1.start`, ref = the decoded
 `operation_id` bytes; it becomes the initial checkpoint's key.
 
@@ -160,7 +164,11 @@ the change (`live_clock_store.hpp:135-137`).
 - Permission is evaluated at execution on the owner thread immediately before
   the clock enqueues the pause work. The store work itself has no permission
   step.
-- A retry after a lost reply answers `unchanged` when the first one committed.
+- Retry: `unchanged` is decided by the Manual state when the request executes. A
+  retry applies its target again against the current state, so after an opposite
+  change in between it answers `applied`, and on a Finished head it answers
+  `finished`. After 503/outcome_unknown the client reads GET before any retry, as
+  S11 does for Start. No operation ID is stored (988.1).
 
 ## 5. Failures common to all three routes
 
@@ -183,16 +191,25 @@ body carries state. Every 200 body above is closed (`disposition` only, for POST
   catalog revision, the owner's grants cover them, and the production
   `TimerCommandPermission` binding maps `start` to `timer.start` (#1306 under
   1113.1 D9 and its 1297.1 note; catalog revision #1156). Until then: 503.
-- **G2 live clock and Finished.** #280 makes the live clock treat a Manual pause
-  refused as `finished` like `unchanged`: no write and no latch. The routes then
-  reply 200 `{"disposition":"finished"}` (§4). Until that change, the row P05 is
-  not met.
+- **G2 live clock, Finished and completion.** #280 makes the live clock treat a
+  Manual pause refused as `finished` like `unchanged`: no write and no latch. The
+  routes then reply 200 `{"disposition":"finished"}` (§4). #280 also makes
+  `set_manual_pause` complete each request exactly once on every path, including
+  its prerequisite resync (`live_clock.cpp:469-480`, `:256-314`): if that resync
+  finds no head or a Ready head, the request answers 200 `not_started`; any other
+  failed resync answers 503/unavailable with no pause write. Until those changes,
+  the rows P05 and P10 are not met.
 - **G3 capability.** Three steps: the registry row in http-api-v1 §6, a later
   commit of this family's PR; the code registry entry in `api_negotiation::registry`
   (#280); enabling it at composition (#1306). Until all three hold, no server
   advertises `api.timer-lifecycle.v1`.
 - **G4 seeded balances.** Start seeds the balances #1306 F3 names; outside this
   family's rows.
+- **G5 one Start observation.** #280 wires the Start work so that the facts
+  `admit_timer_start` admits carry `issue_start()`'s `utc_ms` as `observed_utc_ms`
+  (§3), with no second clock read. The production `ServerFileTimerStartSource`
+  samples the clock in `facts()` (`server_file_configuration.hpp:182-190`). Until
+  then, the row S12 is not met.
 
 ## 7. Examples (acceptance oracles)
 
@@ -208,7 +225,7 @@ every row is permitted unless stated.
 | L02 | GET right after S01 (head observation UTC 1000, no heartbeat) | 200 `active`, `main`, `"3600000"`, `"120000"`, false, `[]`, `"1000"` |
 | L03 | GET; L02's head plus heartbeat step (5000, UTC 6000) | 200 `active`, `main`, `"3595000"`, `"120000"`, false, `[]`, `"6000"` |
 | L04 | GET after P01 | 200 `active`, `main`, `"3598000"`, `"120000"`, false, `["manual"]`, `"3000"` |
-| L05 | GET; head Finished after Grace expiry | 200 `finished`, `grace`, `"0"`, `"0"`, false, `[]`, the head's observation UTC |
+| L05 | GET; head Finished after an unpaused Grace expiry | 200 `finished`, `grace`, `"0"`, `"0"`, false, `[]`, the head's observation UTC |
 | L06 | GET; clock latched (`stopped`, `review_pending`, `reanchor_required`, `unqualified`, `configuration`) or `entering` | 503/unavailable; no stale values |
 | L07 | GET; no `LiveConfig` for the head's `configuration_ref` | 503/unavailable |
 | L08 | GET with `?x`, a body, or `If-None-Match`; POST to `/api/v1/timer` | 400/invalid_primitive; 405 with `Allow: GET` |
@@ -223,20 +240,23 @@ every row is permitted unless stated.
 | S09 | Permission deny at §4.1; or allowed at §4.1 and `denied` inside the work | 403/not_authorized; nothing written |
 | S10 | Clock `entering`, or `issue_start` gives `unqualified` | 503/unavailable; nothing written |
 | S11 | COMMIT acknowledgement lost | 503/outcome_unknown; the client reads GET before any retry |
+| S12 | Ready; `hard_end_utc_ms` 1000; `issue_start` sample UTC 999; a clock whose next read would give 1000 | 200 `started` |
 | P01 | Active after S01; pause `true` at (2000, UTC 3000) | 200 `applied`; then L04 |
 | P02 | P01 again | 200 `unchanged`; nothing written |
 | P03 | After P01, pause `false` at (10000, UTC 13000) | 200 `applied`; GET `active`, `main`, `"3598000"`, `"120000"`, false, `[]`, `"13000"` |
 | P04 | Pause `true` before any Start | 200 `not_started`; nothing written |
-| P05 | Pause `true` on a Finished head | 200 `finished`; nothing written; a later GET is L05, not 503 |
+| P05 | Pause `true` on L05's head (Finished after an unpaused Grace expiry) | 200 `finished`; nothing written; the GET after the refusal equals the GET before it (L05), not 503 |
 | P06 | `paused` missing, `"true"` or `1`; or an `expected_revision` member | 400/invalid_primitive |
 | P07 | Clock latched | 503/unavailable |
 | P08 | Store has a pending recovery review at startup | 503/unavailable on all three routes; L06 |
 | P09 | Revoked owner session, any route | 401 with the Bearer challenge |
+| P10 | Admitted pause whose prerequisite resync fails other than by no head or a Ready head | 503/unavailable; nothing written; the request completes |
 | C01 | POST `/api/v1/timer/reopen` or `/api/v1/timer/recovery-review` | 404/invalid_primitive (cut; not registered) |
 
 Values: L03 is 3600000 − 5000; L04 is 3600000 − 2000 at the pause observation;
-P03 keeps 3598000 because the pause was in force over (3000, 13000]. S03 and S04
-follow spec l.171 ("at or before").
+P03 keeps 3598000 because the pause was in force over (3000, 13000]. S03, S04 and
+S12 follow spec l.171 ("at or before"); in S12 admission sees the `issue_start`
+sample 999, never the later read of 1000 (§3).
 
 The bodies of L01, L04, S01, S03, P01 and P05 are the package examples
 `timer-lifecycle-*.json`. Schema-only cases: `operation_id` `01` and 256 bytes
