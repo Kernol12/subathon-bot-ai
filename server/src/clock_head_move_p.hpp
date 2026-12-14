@@ -132,10 +132,14 @@ struct Head {
 };
 
 // ---- K4: the head move (N1-N3, H1-H4) ----
+// #836: the live clock store passes its new clock observation (SAS1 lineage, observation, UTC
+// and segments) and its own token purpose; the keyed store keeps o's clock and its purpose.
 template <class Shared>
 Head move_head(const SqliteWorkSession &s, Shared &st, const Head &o, const core::TimerState &timer,
                qint64 debt, const ApplicationOperationKey &op,
-               const std::function<void(const SqliteWorkSession &)> &after_balances) {
+               const std::function<void(const SqliteWorkSession &)> &after_balances,
+               const std::optional<ApplicationClockObservation> &clock = std::nullopt,
+               const std::string &purpose = "keyed-recovery-state") {
     // The second R0: o's format and document.
     const auto sel =
         ba::clock_select({"format_ref", "document"}, "rd",
@@ -157,13 +161,15 @@ Head move_head(const SqliteWorkSession &s, Shared &st, const Head &o, const core
         refuse(st, KeyedStep::k4_contradictory);
     // N2, N3
     Head n = o;
-    n.token = bytes(generated_ref(op, "keyed-recovery-state"));
+    n.token = bytes(generated_ref(op, purpose));
     n.timer = timer;
     n.debt = debt;
     auto next = *decoded;
     next.basis = text(o.token);
     next.timer = timer;
     next.debt = debt;
+    if (clock)
+        next.clock = *clock;
     const auto document = encode_sas1(next);
     if (document.size() > state_document_max)
         refuse(st, KeyedStep::k4_limit, KeyedW6::none, WorkError::result_limit);
