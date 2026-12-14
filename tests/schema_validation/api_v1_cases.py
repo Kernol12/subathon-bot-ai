@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 2 and
-http-api-timer-commands-v1 revision 1).
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 4,
+http-api-timer-commands-v1 revision 1 and http-api-milestone-progress-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -11,6 +11,13 @@ _OFFER = {"supported_versions": ["api.v1"], "required_capabilities": []}
 _SELECTED = {"selected_version": "api.v1", "capabilities": []}
 _IDENTIFIERS_16 = [f"example.v{index}" for index in range(16)]
 _IDENTIFIERS_64 = [f"example.c{index}" for index in range(64)]
+_MILESTONE = {"milestone_ref": "61", "target_micro_points": "1000000000"}
+_INTERVAL = {"earned_micro_points": "500000000", "span_micro_points": "1000000000"}
+_PROGRESS = {"track_ref": "74", "score_micro_points": "1500000000",
+             "milestones": [_MILESTONE, {"milestone_ref": "62",
+                                         "target_micro_points": "2000000000"}],
+             "completed_count": "1", "deficit_micro_points": "0",
+             "remaining_micro_points": "500000000", "interval": _INTERVAL}
 
 
 def _failure(code, correlation=None):
@@ -223,4 +230,46 @@ API_V1_CASES = (
     ("warning.numeric_reduction", "TimerCapWarning",
      {"main_remaining_ms": "100", "old_cap_ms": None, "proposed_cap_ms": "60",
       "reduction_ms": 40}, False),
+) + (
+    # Milestone progress read family (http-api-milestone-progress-v1 section 6).
+    ("milestone_ref.one_byte", "MilestoneReference", "00", True),
+    ("milestone_ref.maximum_bytes", "MilestoneReference", "ab" * 256, True),
+    ("milestone_ref.too_many_bytes", "MilestoneReference", "ab" * 257, False),
+    ("milestone_ref.uppercase", "MilestoneReference", "AB", False),
+    ("milestone_ref.odd_hex", "MilestoneReference", "abc", False),
+    ("milestone_ref.empty", "MilestoneReference", "", False),
+    ("micro_points.minimum", "MilestoneMicroPoints", "-9223372036854775808", True),
+    ("micro_points.maximum", "MilestoneMicroPoints", "9223372036854775807", True),
+    ("micro_points.below_minimum", "MilestoneMicroPoints", "-9223372036854775809", False),
+    ("micro_points.negative_zero", "MilestoneMicroPoints", "-0", False),
+    ("micro_points.numeric_type", "MilestoneMicroPoints", 5, False),
+    ("distance.zero", "MilestoneDistance", "0", True),
+    ("distance.maximum", "MilestoneDistance", "18446744073709551615", True),
+    ("distance.above_maximum", "MilestoneDistance", "18446744073709551616", False),
+    ("distance.negative", "MilestoneDistance", "-1", False),
+    ("distance.leading_zero", "MilestoneDistance", "01", False),
+    ("count.zero", "MilestoneCompletedCount", "0", True),
+    ("count.maximum", "MilestoneCompletedCount", "64", True),
+    ("count.above_maximum", "MilestoneCompletedCount", "65", False),
+    ("count.leading_zero", "MilestoneCompletedCount", "01", False),
+    ("count.numeric_type", "MilestoneCompletedCount", 1, False),
+    ("entry.target", "MilestoneEntry", _MILESTONE, True),
+    ("entry.extra_member", "MilestoneEntry", {**_MILESTONE, "name": "Example"}, False),
+    ("entry.numeric_target", "MilestoneEntry",
+     {"milestone_ref": "61", "target_micro_points": 1000000000}, False),
+    ("interval.deficit_zero", "MilestoneInterval",
+     {"earned_micro_points": "0", "span_micro_points": "1000000000"}, True),
+    ("interval.zero_span", "MilestoneInterval",
+     {"earned_micro_points": "0", "span_micro_points": "0"}, False),
+    ("interval.missing_span", "MilestoneInterval", {"earned_micro_points": "0"}, False),
+    ("progress.between", "MilestoneProgress", _PROGRESS, True),
+    ("progress.sixty_four_entries", "MilestoneProgress",
+     {**_PROGRESS, "milestones": [_MILESTONE] * 64}, True),
+    ("progress.sixty_five_entries", "MilestoneProgress",
+     {**_PROGRESS, "milestones": [_MILESTONE] * 65}, False),
+    ("progress.missing_interval", "MilestoneProgress",
+     {key: value for key, value in _PROGRESS.items() if key != "interval"}, False),
+    ("progress.extra_member", "MilestoneProgress", {**_PROGRESS, "percent": "50"}, False),
+    ("progress.numeric_count", "MilestoneProgress", {**_PROGRESS, "completed_count": 1},
+     False),
 )
