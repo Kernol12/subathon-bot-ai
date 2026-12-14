@@ -7,7 +7,8 @@
 // authored by `author` (configure()'s default), whom FakeAuthority grants USE and GRANT for each
 // bound action's exact request tuple (delta, modifier activation, chat and emit actions);
 // FakeActions answers the owner-side execution, target and capability checks with permit, true and
-// supported. Only c1026a to c1026d script otherwise; each states its own.
+// supported. Only c1026a to c1026d and #1113's b1113a to b1113d (a recording port) script
+// otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
 namespace {
@@ -535,6 +536,10 @@ struct ChainCases {
     void c1026ziUnavailableHoldIsReleasedWithItsCause();
     void c1026zjBusyDecisionIsRetriedWithoutStopping();
     void c1026zkClosedWriterDecisionStops();
+    void b1113aFixedMillisecondsDeltaBindsItsOperation();
+    void b1113bFixedMicroPointsDeltaBindsItsOperation();
+    void b1113cCalculationDeltaIsUnresolvedAndNotAsked();
+    void b1113dConfiguredDefaultSenderIsUnresolvedAndNotAsked();
 };
 } // namespace
 
@@ -792,6 +797,18 @@ class RulesChainState : public QObject, GuardedCases {
     }
     void c1026dSilentTargetOwnerStopsUnresolvedInput() {
         guard(&ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput);
+    }
+    void b1113aFixedMillisecondsDeltaBindsItsOperation() {
+        guard(&ChainCases::b1113aFixedMillisecondsDeltaBindsItsOperation);
+    }
+    void b1113bFixedMicroPointsDeltaBindsItsOperation() {
+        guard(&ChainCases::b1113bFixedMicroPointsDeltaBindsItsOperation);
+    }
+    void b1113cCalculationDeltaIsUnresolvedAndNotAsked() {
+        guard(&ChainCases::b1113cCalculationDeltaIsUnresolvedAndNotAsked);
+    }
+    void b1113dConfiguredDefaultSenderIsUnresolvedAndNotAsked() {
+        guard(&ChainCases::b1113dConfiguredDefaultSenderIsUnresolvedAndNotAsked);
     }
     void c1026eRepeatedRollbackHoldsUnitUntilRestart() {
         guard(&ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart);
@@ -1240,6 +1257,111 @@ void ChainCases::c1026dSilentTargetOwnerStopsUnresolvedInput() {
     }
     QCOMPARE(s.credit("R"), 0);
     QVERIFY(s.run().empty());
+}
+// #1113 B1-B4 (rule_action_authority.hpp catalog table, advisor 1113.1 D2 and D3): the request
+// the host binds for each action. The recording port keeps every request it is asked about and
+// answers nothing, so each asked action stops at its position with authority_unavailable and no
+// owner runs; the unit commits its pass.
+class RecordingAuthority final : public AuthorityPort {
+  public:
+    std::vector<core::PermissionRequest> requests;
+    std::optional<core::RuleActionAuthorityFacts> facts(const SqliteWorkSession &, std::string_view,
+                                                        const core::PermissionRequest &r) override {
+        requests.push_back(r);
+        return std::nullopt;
+    }
+};
+core::RuleActionDefinition delta(core::RuleDeltaUnit unit, std::string target,
+                                 std::variant<core::RuleFixedDelta, core::RuleCalculation> amount) {
+    auto id = "d-" + target; // Action refs are unique within the configuration.
+    return {std::move(id), "v1", core::RuleDeltaAction{unit, std::move(target), std::move(amount)}};
+}
+// One rule per action (S, then U), all authored by `author`; returns each rule's stop.
+std::vector<core::RuleStop> bound_stops(RecordingAuthority &port,
+                                        std::vector<core::RuleActionDefinition> actions) {
+    Scenario s;
+    s.authority_port = &port;
+    require(s.vn() == ChainRefusal::none, "vN store");
+    std::vector<core::RuleDefinition> rules;
+    for (std::size_t i = 0; i < actions.size(); ++i)
+        rules.push_back(rule(i == 0 ? "S" : "U", Kind::cheer, {}, {std::move(actions[i])}));
+    s.arrive("R", configure({32, 256}, std::move(rules)));
+    require(s.step().outcome == TurnOutcome::committed, "The unit commits its pass");
+    const auto r = s.rows("R");
+    require(r.units.size() == 1 && r.units.at(0).pass &&
+                r.units.at(0).pass->rules.size() == actions.size(),
+            "One pass with every rule");
+    std::vector<core::RuleStop> stops;
+    for (const auto &consumed : r.units.at(0).pass->rules) {
+        require(consumed.accepted.empty() && consumed.stop.has_value(),
+                "Each rule stops at its action");
+        stops.push_back(*consumed.stop);
+    }
+    return stops;
+}
+bool at_0(const core::RuleStop &stop, core::RuleActionRefusal refusal) {
+    return stop.position == 0 && stop.refusal == refusal;
+}
+const auto unavailable = core::RuleActionRefusal::authority_unavailable;
+const auto unresolved = core::RuleActionRefusal::unresolved_input;
+// The one request the port was asked about binds target `target` and one amount.
+bool asked_once(const RecordingAuthority &port, const char *target) {
+    if (port.requests.size() != 1)
+        return false;
+    const auto &r = port.requests.front();
+    return r.resources.size() == 1 && r.resources.front().slot == "target" &&
+           r.resources.front().resource == target && r.quantities.size() == 1 &&
+           r.quantities.front().slot == "amount";
+}
+// B1: a fixed milliseconds delta to timer-a binds rule.delta.milliseconds, target timer-a,
+// amount 5000 in milliseconds.
+void ChainCases::b1113aFixedMillisecondsDeltaBindsItsOperation() {
+    RecordingAuthority port;
+    const auto stops = bound_stops(
+        port, {delta(core::RuleDeltaUnit::milliseconds, "timer-a", core::RuleFixedDelta{"5000"})});
+    QVERIFY(stops.size() == 1 && at_0(stops.at(0), unavailable));
+    QVERIFY(asked_once(port, "timer-a"));
+    const auto &r = port.requests.front();
+    QCOMPARE(r.operation, std::string("rule.delta.milliseconds"));
+    QCOMPARE(r.quantities.front().unit, std::string("milliseconds"));
+    QVERIFY(r.quantities.front().value.numerator == "5000" &&
+            r.quantities.front().value.denominator == "1");
+}
+// B2: a fixed micro_points delta to track-a binds rule.delta.micro_points, unit micro_points.
+void ChainCases::b1113bFixedMicroPointsDeltaBindsItsOperation() {
+    RecordingAuthority port;
+    const auto stops = bound_stops(
+        port, {delta(core::RuleDeltaUnit::micro_points, "track-a", core::RuleFixedDelta{"250"})});
+    QVERIFY(stops.size() == 1 && at_0(stops.at(0), unavailable));
+    QVERIFY(asked_once(port, "track-a"));
+    const auto &r = port.requests.front();
+    QCOMPARE(r.operation, std::string("rule.delta.micro_points"));
+    QCOMPARE(r.quantities.front().unit, std::string("micro_points"));
+    QVERIFY(r.quantities.front().value.numerator == "250" &&
+            r.quantities.front().value.denominator == "1");
+}
+// B3 [D3]: S's calculation delta stops at its position with unresolved_input and is never bound;
+// the port is asked only about U's fixed delta to timer-u.
+void ChainCases::b1113cCalculationDeltaIsUnresolvedAndNotAsked() {
+    RecordingAuthority port;
+    const auto stops = bound_stops(
+        port, {delta(core::RuleDeltaUnit::milliseconds, "timer-a", core::RuleCalculation{"calc"}),
+               delta(core::RuleDeltaUnit::milliseconds, "timer-u", core::RuleFixedDelta{"700"})});
+    QVERIFY(stops.size() == 2 && at_0(stops.at(0), unresolved) && at_0(stops.at(1), unavailable));
+    QVERIFY(asked_once(port, "timer-u"));
+}
+// B4 [D3]: S's chat with the configured-default sender stops at its position with
+// unresolved_input and is never bound; the port is asked only about U's fixed delta.
+void ChainCases::b1113dConfiguredDefaultSenderIsUnresolvedAndNotAsked() {
+    RecordingAuthority port;
+    const auto stops = bound_stops(
+        port,
+        {core::RuleActionDefinition{
+             "c", "v1",
+             core::RuleChatAction{"route", core::RuleChatSender::configured_default, "tpl", {}}},
+         delta(core::RuleDeltaUnit::milliseconds, "timer-u", core::RuleFixedDelta{"700"})});
+    QVERIFY(stops.size() == 2 && at_0(stops.at(0), unresolved) && at_0(stops.at(1), unavailable));
+    QVERIFY(asked_once(port, "timer-u"));
 }
 // I1026-RB (advisor 1026.8 point 3, conditions a-c): a writer-reported rollback (C7) is retried
 // automatically once; the same unit rolled back again is held, only that unit and its chain

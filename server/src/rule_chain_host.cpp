@@ -330,7 +330,7 @@ bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::Sto
     return true;
 }
 
-// ---- Bound requests ([69], non-normative names; #1113 owns the catalog mapping). ----
+// ---- Bound requests: the catalog of permission-rules-v1 (rule_action_authority.hpp, #1113). ----
 
 core::PermissionRational rational(const std::string &decimal) {
     // A JSON-number spelling: an optional sign, digits, an optional fraction.
@@ -362,10 +362,12 @@ core::RuleActionBinding bind(const core::RuleActionPayload &payload) {
         const auto *fixed = std::get_if<core::RuleFixedDelta>(&delta->delta);
         if (!fixed)
             return core::RuleActionRefusal::unresolved_input;
-        const char *unit = delta->unit == core::RuleDeltaUnit::milliseconds   ? "milliseconds"
-                           : delta->unit == core::RuleDeltaUnit::micro_points ? "micro_points"
-                                                                              : "whole_count";
-        return bound({"rule.delta",
+        // One operation per unit, since a quantity slot has one unit [D2]. A calculation stays
+        // unresolved_input above and is never bound with an Any amount [D3, #1322].
+        const std::string unit = delta->unit == core::RuleDeltaUnit::milliseconds   ? "milliseconds"
+                                 : delta->unit == core::RuleDeltaUnit::micro_points ? "micro_points"
+                                                                                    : "whole_count";
+        return bound({"rule.delta." + unit,
                       {{"target", delta->target_ref}},
                       {{"amount", unit, rational(fixed->original_decimal)}}});
     }
@@ -379,7 +381,7 @@ core::RuleActionBinding bind(const core::RuleActionPayload &payload) {
     if (const auto *terminate = std::get_if<core::RuleTerminateModifier>(&payload))
         return bound({"rule.modifier.terminate", {{"modifier", terminate->modifier_ref}}, {}});
     if (const auto *chat = std::get_if<core::RuleChatAction>(&payload)) {
-        if (chat->sender == core::RuleChatSender::configured_default)
+        if (chat->sender == core::RuleChatSender::configured_default) // [D3, #1322]
             return core::RuleActionRefusal::unresolved_input;
         return bound(
             {"rule.chat",
