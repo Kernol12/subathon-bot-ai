@@ -329,7 +329,8 @@ struct Turn {
 // The rule author's delegated automation authority (spec l.369-371, [69] I1026-AUTH): the facts
 // for one bound action, read on the unit's session. An empty answer, or no port, gives
 // authority_unavailable at that action's position; the host never supplies or widens facts.
-// Production composes no port until the permission-graph adapter (#1113) exists.
+// The production port is PermissionGraphRuleAuthority (rule_action_authority.hpp, #1113); until
+// the server program composes it (#1306), production has no port.
 class AuthorityPort {
   public:
     virtual ~AuthorityPort() = default;
