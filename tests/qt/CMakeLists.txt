@@ -425,6 +425,14 @@ if(SUBATHON_BUILD_SQLITE_PERMISSION_GRAPH_TESTS)
     endif()
 endif()
 
+# RULES (#1113): the permission-graph rule authority adapter on a real SQLite store.
+if(SUBATHON_BUILD_RULES_AUTHORITY_TESTS)
+    subathon_add_qt_suite(server_rules_authority_acceptance
+        NAME rules-authority SOURCES rules_authority_tests.cpp
+        LIBRARIES subathon_rule_action_authority
+        LABELS "rules-authority;acceptance;qt;server")
+endif()
+
 if(SUBATHON_BUILD_SQLITE_REFERENCE_AUTHORITY_TESTS)
     subathon_add_qt_suite(server_sqlite_reference_authority_acceptance
         NAME sqlite-reference-authority SOURCES sqlite_reference_authority_tests.cpp
