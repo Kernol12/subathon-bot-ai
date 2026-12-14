@@ -1038,7 +1038,10 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     std::optional<chain::UnitResult> prepared;
     std::optional<core::RuleStagedPass> staged;
     std::optional<ChainRefusal> refused;
-    bool owner_fault = false;    // An owner result no non-named action can have (C17).
+    bool owner_fault = false; // An owner result no non-named action can have (C17).
+    // #1121 (advisor 1121.2): the pass failed with an action owner's numeric_hold. The host's
+    // named submit always accepts, so only ActionOwner::apply gives a RulePassFailure here.
+    bool owner_hold = false;
     bool groups_unknown = false; // The group owner cannot answer inside the unit (1026.12).
     const auto result = st.writer.run_idle_owner_work([&](const SqliteWorkContext &context)
                                                           -> QVariant {
@@ -1115,6 +1118,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                     chain::chain_action_submit(unit, propose, submit_named, submit_other));
                 if (auto *complete = std::get_if<core::RuleStagedPass>(&pass))
                     staged = std::move(*complete);
+                owner_hold = std::holds_alternative<core::RulePassFailure>(pass);
                 prepared = owner_fault ? chain::UnitResult{chain::Conflict{}}
                            : staged    ? chain::prepare_unit(unit, staged)
                                        : chain::UnitResult{chain::RolledBack{}};
@@ -1337,8 +1341,10 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     discard_speculative();
     const auto conflict =
         refused || (prepared && std::holds_alternative<chain::Conflict>(*prepared));
-    const auto capacity =
-        !conflict && prepared && !std::holds_alternative<chain::Publication>(*prepared);
+    // An owner's numeric_hold is writer-rollback-class, not 153B (advisor 1121.2): one automatic
+    // retry, then automatic_attempts_stopped until Resume.
+    const auto capacity = !conflict && !owner_hold && prepared &&
+                          !std::holds_alternative<chain::Publication>(*prepared);
     std::uint32_t closures = 0;
     const auto closed = write_work(st.writer, [&](const SqliteWorkSession &s) {
         store::insert_closure(s, oc.key, unit_ref, 0, std::nullopt);
