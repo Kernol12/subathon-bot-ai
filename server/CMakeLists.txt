@@ -450,15 +450,6 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
-# RULES-008c (#1121): the production ActionOwner of the rule-chain host for the server file's
-# fixed deltas. It reads the application head inside the unit's work and writes nothing itself.
-if(TARGET subathon_rule_chain_state AND TARGET subathon_server_file_configuration)
-    add_library(subathon_rule_action_owner STATIC EXCLUDE_FROM_ALL src/rule_action_owner.cpp)
-    target_link_libraries(subathon_rule_action_owner PUBLIC subathon_rule_chain_state
-        subathon_server_file_configuration)
-    subathon_target_options(subathon_rule_action_owner)
-endif()
-
 # STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
 # on the v22 slot), run as keyed-recovery works on the controlled writer.
 if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)
@@ -479,6 +470,18 @@ if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_appli
         subathon_downtime_recovery subathon_pause_policy subathon_timer_lifecycle
         PRIVATE subathon_original_application_service)
     subathon_target_options(subathon_live_clock_store)
+endif()
+
+# RULES-008c (#1121): the production ActionOwner of the rule-chain host for the server file's
+# fixed deltas. It reads the application head inside the unit's work and writes nothing itself.
+# #1336: it rebuilds the after-state's SAS1 with #836's codec in the keyed recovery store, so
+# its block follows that store's.
+if(TARGET subathon_rule_chain_state AND TARGET subathon_server_file_configuration
+   AND TARGET subathon_keyed_recovery_store)
+    add_library(subathon_rule_action_owner STATIC EXCLUDE_FROM_ALL src/rule_action_owner.cpp)
+    target_link_libraries(subathon_rule_action_owner PUBLIC subathon_rule_chain_state
+        subathon_server_file_configuration PRIVATE subathon_keyed_recovery_store)
+    subathon_target_options(subathon_rule_action_owner)
 endif()
 
 # #1328 STORAGE-003b: the live clock runtime (cadence, hard-end wake, normal-entry anchor,

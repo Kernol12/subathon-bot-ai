@@ -434,7 +434,8 @@ if(SUBATHON_BUILD_RULES_AUTHORITY_TESTS)
 endif()
 
 # RULES-008c (#1121): the production rule-chain action owner on a real application bundle store.
-# Rows C, A and R of the #1121 examples table; rows B are in rules_007/chain_tests.cpp.
+# Rows C, A and R of the #1121 examples table and rows O of #1336's; rows B and H are in
+# rules_007/chain_tests.cpp.
 if(SUBATHON_BUILD_RULES_ACTION_OWNER_TESTS)
     if(NOT TARGET subathon_rule_action_owner)
         message(FATAL_ERROR "rules-action-owner needs the Qt SQL rule-chain and server-file libraries (for example sqlite-reference-capture-debug)")
