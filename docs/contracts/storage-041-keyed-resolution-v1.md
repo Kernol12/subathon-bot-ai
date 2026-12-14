@@ -183,7 +183,7 @@ implemented or tested.
 
 ## 11. G834-1 restart restore (#318 comments 7284147343, 7284155206)
 
-- **G1.** The #835 store is the only production caller of `stage_clock_checkpoint_initial`
+- **G1.** The #318 Start stage is the only production caller of `stage_clock_checkpoint_initial`
   (`sqlite_clock_checkpoint.hpp:48-52`); installation, timer and lineage come from the admitted
   Start that calls it, then the slot document binds them (follow:90-98). Main admits the initial
   stage on v22 only (`sqlite_application_bundle.cpp:92`). Dependency of #835's implementation
