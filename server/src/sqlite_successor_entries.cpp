@@ -244,7 +244,7 @@ std::array<V23SchemaObject, 338> v25_projection(const std::array<V23SchemaObject
 }
 
 // The production list: v24 (RATES-015) and v25 (RULES-007), placed by L2. Its `sealed` limits
-// and allowance are the re-sealed values at N = 25 (#943 §4, §5; K17).
+// and allowance are the re-sealed values at N = 25 (#943 §4, §5; K17), and `fresh` is §8a's.
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -255,8 +255,12 @@ const SuccessorCatalog &production_catalog() noexcept {
         {rules007_v25_identity.version, rules007_v25_identity.id, v25_statements, p25,
          rules007_v25_identity.step_sha256_hex,
          "06ebb0f084f1ee6cc5af7480e7590ab1015cfd37378fc9f5940895f51fa5351d"}};
-    static const SuccessorCatalog catalog{
-        entries, {{25, 55, 338, 2'425'738}, {35, 3'564, 1'321, 1'487'408}}};
+    // #1304 §8a FS6: the fresh-store allowance at N = 25, the 609.16 empty-store profile
+    // (advisor 1304.1): statements 4 + 3 + (164 + 25) + 6, width 8,804 (the widest v6
+    // statement), rows 2 + (338 + 25 + 3), value bytes 23 + 396,074.
+    static const SuccessorCatalog catalog{entries,
+                                          {{25, 55, 338, 2'425'738}, {35, 3'564, 1'321, 1'487'408}},
+                                          SuccessorAllowance{202, 8'804, 368, 396'097}};
     return catalog;
 }
 #endif
