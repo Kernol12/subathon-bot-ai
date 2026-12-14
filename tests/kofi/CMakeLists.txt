@@ -26,3 +26,10 @@ subathon_add_qt_suite(kofi_webhook_tests
     NAME kofi-webhook SOURCES webhook_tests.cpp
     LIBRARIES kofi_webhook subathon_receipt_intake
     LABELS "kofi;acceptance;qt;server")
+
+# Offline only. Keep the provisional decoder out of the normal route target.
+subathon_add_qt_suite(kofi_provisional_tests
+    NAME kofi-provisional SOURCES provisional_tests.cpp "${root}/integrations/kofi/provisional.cpp"
+    LIBRARIES kofi_webhook subathon_server_file_json Sodium::Sodium
+    LABELS "kofi;acceptance;qt;server")
+target_include_directories(kofi_provisional_tests PRIVATE "${root}/server/src")
