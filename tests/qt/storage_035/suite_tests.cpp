@@ -775,5 +775,13 @@ class Storage035SuiteTests final : public QObject {
 #endif
 };
 
-QTEST_GUILESS_MAIN(Storage035SuiteTests)
+// #1304: this suite's rows, then the fresh-store rows X01-X15 (fresh_store_tests.cpp).
+int run_fresh_store_tests(int argc, char **argv);
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    Storage035SuiteTests suite;
+    const int rows = QTest::qExec(&suite, argc, argv);
+    return rows + run_fresh_store_tests(argc, argv);
+}
 #include "suite_tests.moc"

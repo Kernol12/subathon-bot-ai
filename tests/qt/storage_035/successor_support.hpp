@@ -27,6 +27,15 @@ class SuccessorAdvanceFixture final {
         return SuccessorAdvanceAccess::enqueue(writer, std::move(cancel), std::move(completion),
                                                std::move(reading), std::move(after_commit));
     }
+    // #1304 §8a: the fresh-store entry with the same testing hooks.
+    static MigrationAdmission enqueue_fresh(SqliteWriter &writer, V23Cancellation cancel,
+                                            SqliteMigrationRunner::Completion completion,
+                                            std::function<void(SuccessorMeterReading)> reading = {},
+                                            std::function<void()> after_commit = {}) {
+        return SuccessorAdvanceAccess::enqueue_fresh(writer, std::move(cancel),
+                                                     std::move(completion), std::move(reading),
+                                                     std::move(after_commit));
+    }
     static std::array<qsizetype, 5> recognition_charge(const SqliteWriter &writer) {
         return SuccessorAdvanceAccess::recognition_charge(writer);
     }
