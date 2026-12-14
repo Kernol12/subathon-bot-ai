@@ -1678,7 +1678,7 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
             e.snapshot.state = State::starting;
         }
         if (auto *composition = dynamic_cast<detail::TransportComposition *>(e.transport.get())) {
-            composition->configure(e.elapsed, l);
+            composition->configure(e.elapsed, l, e.options.public_routes);
             composition->bind_fatal(e.fatal_relay());
         }
         if (auto hook = std::exchange(e.before_writer_open, {}))

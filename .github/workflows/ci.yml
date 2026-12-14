@@ -1571,7 +1571,7 @@ jobs:
             -DSUBATHON_DROGON_ROOT="$RUNNER_TEMP/bounded-http-foundation/sdk" \
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
             -DSUBATHON_BOUNDED_HTTP_ADMISSION="$RUNNER_TEMP/bounded-http-foundation/receipts/foundation/development-admission.json" \
-            -DSUBATHON_ACCEPTANCE_SUITES="bounded-http-foundation;account-capture" \
+            -DSUBATHON_ACCEPTANCE_SUITES="bounded-http-foundation;account-capture;bounded-http-public-profile" \
             -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON \
             -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
             -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON \
@@ -1644,6 +1644,18 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
             LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
             "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^bounded-http-foundation$' --no-tests=error --verbose
+      - name: Run required-success bounded HTTP public profile acceptance (#1338)
+        # Correction 21 rows S, H, I, Z, R and U01-U03, one process per case.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^bounded-http-public-profile$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 37 || { echo "Expected exactly 37 public profile tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
       - name: Run required-success account-capture synthetic loopback acceptance
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
@@ -1811,6 +1823,18 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 128 || { echo "Expected exactly 128 API-040 tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success host public reply acceptance (#1338)
+        # Rows G01-G03, one process each, on the real Drogon transport over loopback.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^public-reply-host$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 3 || { echo "Expected exactly 3 public reply host tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-013 host auth continuation acceptance
         # -j4: the runner's four cores (#1273); still one process per case. Cases that rest on

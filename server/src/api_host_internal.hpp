@@ -26,7 +26,9 @@ class TransportComposition {
     virtual void peer_connected(const void *) = 0;
     virtual void close_peer(const void *) = 0;
     virtual void handoff_peer(const void *, ResponseLease) = 0;
-    virtual void configure(std::shared_ptr<const native_ws::ElapsedSource>, const Limits &) = 0;
+    // The host's limits and its public routes (Options::public_routes, #1338), before start.
+    virtual void configure(std::shared_ptr<const native_ws::ElapsedSource>, const Limits &,
+                           const std::vector<PublicRoute> &) = 0;
     // Called once on the Qt owner before transport start.
     virtual void bind_fatal(FatalRelay) noexcept = 0;
 };
