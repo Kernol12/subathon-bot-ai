@@ -359,3 +359,178 @@ if(NOT api_013_serial_count EQUAL 19)
     message(FATAL_ERROR "Expected 19 serial API-013 cases, found ${api_013_serial_count}")
 endif()
 set_tests_properties(${api_013_serial} PROPERTIES RUN_SERIAL TRUE)
+# #1129 T2a: route 1-A's Qt-lane rows (Q), admitted through the AUTH hook, the host's
+# reservation port and the test grammar on the IO owner, then try_begin_auth on Qt.
+add_executable(server_api_013_real real_tests.cpp stub.cpp)
+set_target_properties(server_api_013_real PROPERTIES AUTOMOC ON)
+target_include_directories(server_api_013_real PRIVATE
+    "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(server_api_013_real PRIVATE
+    subathon_api_host_auth Qt6::Test subathon_test_fixtures)
+subathon_target_options(server_api_013_real)
+foreach(api_013_case IN ITEMS
+        GetOnAuthRouteNoJob AuthPostReservesAndAdmits SuspendedAtIoNoJob LatchedDecodesThenQtWipes
+        EmptyPasswordOneByteJob PasswordWithinLimitExact:1 PasswordWithinLimitExact:1024
+        PasswordOverLimitNoJob PasswordBytesPreserved Pass2FailureWipesJob BusyPermitAtIo
+        RequestLimitAtIo StageRecordsFullAtIo StoppingAtIo StorageInactiveWipes QtStepWrongThread
+        QtStepAfterWrongThreadAdmits QtStepHostGone QtStepUnknownPeer QtStepOrderedPeer
+        RealOrderedRace QtStepClosedPeer QtStepStopping QtStepSuperseded QtStepForeignOwnerPin
+        QtStepNoDispatcher QtStepRevokedRegistration QtStepNoBudget QtStepEdgeUnknown
+        QtStepElapsedUnavailable QtStepExpired QtStepDeadlineOverflow QtStepAssociationFull
+        QtStepAdopts HandleSpentOnce AdmittedPathAcquiresOnce RealControlChargeAtIo
+        RealRefusalLeavesPeerMarkable:busy RealRefusalLeavesPeerMarkable:malformed
+        RealPermitTwoRequests:live RealPermitTwoRequests:cancelled E30RealJobBytesThenWipe:nul
+        E30RealJobBytesThenWipe:empty E28RealCancelledJob PairMalformedWrongThread
+        PairMalformedEmptyToken:malformed PairMalformedEmptyToken:simulated_p9
+        PairMalformedUnknownPeer PairMalformedOrdered PairMalformedClosed PairMalformedStopping
+        PairMalformedPin:malformed PairMalformedPin:simulated_p9
+        PairMalformedUnregistered:malformed PairMalformedUnregistered:simulated_p9
+        PairBusyNoBudget PairOversizeNoBudget UncleanReleaseWipes
+        CancelledReleaseWipes:cancelled CancelledReleaseWipes:stopped DroppedHandoffWipes)
+    add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_real "${api_013_case}")
+    set_tests_properties("api-013.${api_013_case}" PROPERTIES
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
+        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endforeach()
+# #1129 T2b and T2c: E20, E24-E26, and the twins I1-I55 (H3 real-admission mode). A twin is a
+# slot beside its shipped function X that reruns X unchanged with Q admitted on the real path;
+# its rows are X's registered rows (its named variants only) under the twin's name.
+foreach(api_013_case IN ITEMS
+        RealA05QueueEntryDeadline:5999 RealA05QueueEntryDeadline:6000
+        RealA05QueueEntryDeadline:6001 RealA20ReplyReservation:slots
+        RealA20ReplyReservation:capacity RealA20ReplyReservation:excess
+        RealA04OriginalSurvivesStages RealA06PipelineDeadline:10999 RealA06PipelineDeadline:11000
+        RealA06PipelineDeadline:11001 RealA07LeaseDeadline:12999 RealA07LeaseDeadline:13000
+        RealA08BudgetClip:2001 RealA11StageAttempts RealA14EntryVersusRunning:6001
+        RealA14EntryVersusRunning:11000 RealA15MissingThenChange RealA16MissingStageGate:refusal
+        RealA16MissingStageGate:success RealA17StaleUnchanged:refusal
+        RealA17StaleUnchanged:success)
+    add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_continuation "${api_013_case}")
+    set_tests_properties("api-013.${api_013_case}" PROPERTIES
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
+        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endforeach()
+set(api_013_settlement_twins RealB11TeardownDrain RealB12EarlyEdgeClosure
+    RealB14SettleThrows RealB16RecordPoolFullLaterStage RealB06MissingDirectory
+    RealB18RegisteredPhase RealB15StageAtLease)
+foreach(api_013_row IN ITEMS disconnect stop policy)
+    list(APPEND api_013_settlement_twins "RealB03RevokedDuringRead:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS a_save_E b_read_F c_expected_F)
+    list(APPEND api_013_settlement_twins "RealB05InstallationRebind:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS before_writer writer_accepted)
+    list(APPEND api_013_settlement_twins "RealB07DisconnectBeforeEntry:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS before_post queued pipeline_live)
+    list(APPEND api_013_settlement_twins "RealB08Stop:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS commit_ack rollback_ack after_cancel)
+    list(APPEND api_013_settlement_twins "RealB09CommitUncertainty:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS absent throws)
+    list(APPEND api_013_settlement_twins "RealB10AbnormalEnvelope:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS 12999 13000)
+    list(APPEND api_013_settlement_twins "RealB01HandoffDeadline:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS before_post before_entry)
+    list(APPEND api_013_settlement_twins "RealB02PolicyChanged:${api_013_row}")
+endforeach()
+foreach(api_013_where IN ITEMS handle completion)
+    foreach(api_013_kind IN ITEMS upgrade_read upgrade_check_before upgrade_check_after
+            save_upgrade value_6 value_255)
+        list(APPEND api_013_settlement_twins "RealB17ForeignPhase:${api_013_where}_${api_013_kind}")
+    endforeach()
+endforeach()
+foreach(api_013_case IN LISTS api_013_settlement_twins)
+    add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_settlement "${api_013_case}")
+    set_tests_properties("api-013.${api_013_case}" PROPERTIES
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
+        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endforeach()
+# Resources twins: named variants listed; C20-C29 take every registered row of their function.
+set(api_013_resources_twins RealC04QueuedStage:queued RealC04CrossThread:cross_thread
+    RealC32ThreadExitRead RealC18MovedBorrow RealC06CumulativeCopies RealC08StageAfterCancel
+    RealJobFreedElapsedUnavailable)
+foreach(api_013_row IN ITEMS value failed regression obtain)
+    list(APPEND api_013_resources_twins "RealC30RetiredIo:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS holder foreign concurrent)
+    list(APPEND api_013_resources_twins "RealC10WorkerElapsed:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS returned_same holder_exited second_worker second_qt work_ended
+        second_io second_facade_worker)
+    list(APPEND api_013_resources_twins "RealC11ReaderLifetime:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS bound job_retired f7)
+    list(APPEND api_013_resources_twins "RealC31WorkerFloors:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS returned_same_qt returned_same_worker holder_exited_qt
+        holder_exited_worker second_facades_qt second_facades_worker)
+    list(APPEND api_013_resources_twins "RealC12OtherBorrow:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS returned_a later_borrow)
+    list(APPEND api_013_resources_twins "RealC13SameWorkerBorrow:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS other_qt other_worker)
+    list(APPEND api_013_resources_twins "RealC14WorkEndedOtherBorrow:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS w_x io_w qt_w w_io w_qt io_qt)
+    list(APPEND api_013_resources_twins "RealC16FloorPairs:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS w_two_borrows other_job)
+    list(APPEND api_013_resources_twins "RealC17FloorScope:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS own_returned foreign)
+    list(APPEND api_013_resources_twins "RealC19BeforeForwarding:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS queue_full not_open shutting_down)
+    list(APPEND api_013_resources_twins "RealC01WriterAdmissionRefused:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS retained_clock foreign_thread reentrant)
+    list(APPEND api_013_resources_twins "RealC05ScopeMisuse:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS empty one max clip s0r)
+    list(APPEND api_013_resources_twins "RealAdmissionEqualsSimulated:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS regression io_hi_kept io_hi_drop io_lo_kept io_lo_drop w_hi_kept
+        w_hi_drop w_lo_kept w_lo_drop)
+    list(APPEND api_013_resources_twins "RealQtReaderFloor:${api_013_row}")
+endforeach()
+foreach(api_013_row IN ITEMS C05_elapsed_revoked C10_revoked C11_cancelled C11_host_revoked
+        C11_peer_closed C15_worker_regression C15_io_regression C15_source_failed C19_host_gone
+        C19_cancelled C19_revoked_pending C19_host_destroyed_live)
+    list(APPEND api_013_resources_twins "RealElapsedControlLinks:${api_013_row}")
+endforeach()
+set(api_013_twin_C20_floor_order RealC20FloorOrder)
+set(api_013_twin_C21_reader_cells RealC21ReaderCells)
+set(api_013_twin_C22_floor_read_order RealC22FloorReadOrder)
+set(api_013_twin_C23_floor_interleave RealC23FloorInterleave)
+set(api_013_twin_C24_floor_events RealC24FloorEvents)
+set(api_013_twin_C25_floor_crowd RealC25FloorCrowd)
+set(api_013_twin_C26_floor_event_runs RealC26FloorEventRuns)
+set(api_013_twin_C27_floor_cases RealC27FloorCases)
+set(api_013_twin_C28_floor_ops RealC28FloorOps)
+set(api_013_twin_C29_floor_stage RealC29FloorStage)
+foreach(api_013_case IN LISTS api_013_resources_cases)
+    if(api_013_case MATCHES "^(C2[0-9]_[a-z_]+):(.+)$")
+        list(APPEND api_013_resources_twins "${api_013_twin_${CMAKE_MATCH_1}}:${CMAKE_MATCH_2}")
+    endif()
+endforeach()
+foreach(api_013_case IN LISTS api_013_resources_twins)
+    add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_resources "${api_013_case}")
+    set_tests_properties("api-013.${api_013_case}" PROPERTIES
+        LABELS "api-013;acceptance;qt;server" TIMEOUT 180
+        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endforeach()
+# The #1129 rows that rest on wall-clock windows run alone, as their shipped originals do:
+# E4b (A18's race), the twins of B16, B17, C10 and C32, and E26's twin of C10 revoked.
+get_property(api_013_real_serial DIRECTORY PROPERTY TESTS)
+list(FILTER api_013_real_serial INCLUDE REGEX
+     "^api-013\\.(RealOrderedRace|RealB16RecordPoolFullLaterStage|RealB17ForeignPhase:.+|RealC10WorkerElapsed:.+|RealC32ThreadExitRead|RealElapsedControlLinks:C10_revoked)$")
+list(LENGTH api_013_real_serial api_013_real_serial_count)
+if(NOT api_013_real_serial_count EQUAL 19)
+    message(FATAL_ERROR "Expected 19 serial #1129 API-013 cases, found ${api_013_real_serial_count}")
+endif()
+set_tests_properties(${api_013_real_serial} PROPERTIES RUN_SERIAL TRUE)

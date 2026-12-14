@@ -244,9 +244,20 @@ class AuthHost final {
     ~AuthHost();
     AuthHost(const AuthHost &) = delete;
     AuthHost &operator=(const AuthHost &) = delete;
-    // R5 with RC15: one synchronized step under the host lock. Any refusal reserves
-    // nothing. Without a password producer it answers unavailable (R4 interim).
+    // R5 with RC15: one synchronized step under the host lock. Route 1-A (#1129): after the
+    // thread check it takes the handoff's job handle once; it adopts this host's IO
+    // reservation on success, and returns a refusal the port recorded at the place of the
+    // check it replaces. Any refusal wipes and frees the job and releases the reservation
+    // before it returns, and reserves nothing else. Without a reserved job (and, in tests,
+    // without a simulated producer) it answers unavailable (R4 interim).
     AuthResult<AuthRequestHandle> try_begin_auth(AuthPeer, const si::Handoff &, AuthPurpose);
+    // Route 1-A (#1129; rebase part 2 §R4 step 3): this host's reservation port, which host
+    // composition passes to the SESSION-010 AUTH hook (no reverse dependency, C:499). Its
+    // reserve runs on the peer's IO owner: one step under the host lock that reserves the
+    // permit, the request and first-stage records (charging AuthLimits::control_bytes each)
+    // and the guarded job of max(length, 1) bytes, or refuses and reserves nothing. Once this
+    // host is gone it refuses stopping. Qt owner, any time; null off the owner.
+    std::shared_ptr<si::AuthReservationPort> reservation_port();
     // SESSION-012 (#606), TB §3 and advisor 606.1 Q5: registers this host's one bundled-edge
     // budget producer (auth_budget.hpp) with its admitted edge identity. Qt owner, cold:
     // before Host::start, hence before listener registration. It refuses unavailable and

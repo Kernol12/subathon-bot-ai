@@ -15,8 +15,8 @@ The alternative-proxy edge is #1068; direct TLS stays unavailable (C:124).
 ## 1. Imports, unchanged
 
 Imported complete and, apart from Correction AK (§7), unchanged, including their failure,
-resource, trust and release limits: host-auth-continuations v1 with its rebase and three
-rebase-corrections files (C, R; #598, #600); [account ingress v1 r2](account-ingress-v1.md) (AI);
+resource, trust and release limits: host-auth-continuations v1 with its rebase, whose three
+parts hold the folded rebase corrections RC1–RC20 (C, R; #598, #600); [account ingress v1 r2](account-ingress-v1.md) (AI);
 [session transport v1 R2](session-transport-v1.md) (ST);
 [host lifecycle v1](api-host-lifecycle-v1.md) with corrections and
 [boundary](api-host-lifecycle-boundary-v1.md) (HL);
