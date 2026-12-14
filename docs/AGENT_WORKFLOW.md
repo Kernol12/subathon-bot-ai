@@ -8,6 +8,15 @@ the MIGRATE-004 cutover is kept as recorded and is not re-verified.
 This file is the single source for the task sequence and the review rules. Other
 documents link here instead of repeating them.
 
+For assignments under "Codex side track (owner decision, 2026-12-14)" in
+`docs/COORDINATION.md`, that section supplies the task branch, PR base, author and
+reviewer providers, and side merge checks. This exception applies during "Until the
+first running version" and under the standing workflow. For merges into
+`side/codex-track`, its recorded local candidate checks satisfy the project's CI
+evidence gate. GitHub-required checks, required reviews, resolved discussions and
+branch protections still apply. A new suite's CI enrolment may be deferred to the
+adoption PR, which must meet the ordinary CI and enrolment rules for `main`.
+
 ## Until the first running version
 
 **Owner decision, 2026-12-13.** This section applies from its merge until the owner
@@ -20,14 +29,6 @@ required CI, branch protection, review receipts as PR comments, "Agent rules" an
 tier C in "Review tiers", "Temporary files", and that an author never approves
 their own work.
 
-For assignments under "Codex side track (owner decision, 2026-12-14)" in
-`docs/COORDINATION.md`, that section supplies the task branch, PR base, author and
-reviewer providers, and side merge checks, both during this temporary workflow and
-under the standing workflow. For merges into `side/codex-track`, its recorded local
-candidate checks satisfy the project's CI evidence gate. GitHub-required checks,
-required reviews, resolved discussions and branch protections still apply. A new
-suite's CI enrolment may be deferred to the adoption PR, which must meet the
-ordinary CI and enrolment rules for `main`.
 
 - **One PR per task.** A task has one branch and one PR that holds its tests, its
   code and any contract change it needs. There is no separate tests stage, tests

@@ -770,14 +770,15 @@ from its merge until the owner ends it.
 The owner decided on 14 December 2026: "Codex side track: yes, with a Codex
 coordinator, a Codex advisor and Codex reviewers. After-MVP connectors, rate
 providers and German language on a side branch, Opus review later. Process thread:
-write the two start files and the documentation PR; merge the PR after resume."
-The owner had asked the same day for a Codex astra coordinator and Codex sol
-reviewers. Later that day the owner answered "Yes to all your suggestions" to these
-five points of the process thread: at most three side tasks at a time; the side
-track may take Planned after-MVP tasks whose prerequisites are met; the side
-coordinator may remove its own worktrees and merged task branches without asking,
-never forced; the track may start before this documentation PR merges; authors work
-on `gpt-6.3-astra` with high reasoning effort.
+write the two start files and the documentation PR; merge the PR after resume." The
+owner had asked the same day for a Codex astra coordinator and Codex sol reviewers.
+Later that day the owner answered "Yes to all your suggestions" to these five points
+of the process thread: at most three side tasks at a time; the side track may take
+Planned after-MVP tasks whose prerequisites are met; the side coordinator may remove
+its own worktrees and merged task branches without asking, never forced; the track
+may start before this documentation PR merges; authors work on `gpt-6.3-astra` with
+high reasoning effort. The owner also clarified that day: "First i clarify that only
+the side track advisor and coordinator or the main once run."
 
 The process thread prepares the coordinator and advisor start files and this
 documentation PR. It merges the PR only after the owner resumes the main track and
@@ -785,12 +786,21 @@ the "Agent rules" checks pass. The owner starts the two Codex threads and may do
 before the merge; until the merge the threads read this section from the PR's
 branch. Before main-track selection resumes, the process thread gives the main
 coordinator the current side-claim list and the pre-merge claim rule. While both
-tracks are active, each coordinator checks the other track's claim before dispatch.
-If both tracks claim the same issue, hold both dispatches and refer the conflict to
-the owner. Each start file identifies its role, counterpart, repository, side branch
-and route for owner decisions. This section governs the track until the owner ends
-it.
+tracks have open claims or assignments, each coordinator records its own claim
+before dispatch and then reads the current issue on GitHub to check for the other
+track's claim or active assignment. If both tracks have claimed or assigned the
+issue, hold any pending dispatch, pause any active assignment on that issue and
+refer the conflict to the owner. Each start file identifies its role, counterpart,
+repository, side branch and route for owner decisions. This section governs the
+track until the owner ends it.
 
+- **One track at a time.** Either the side track runs or the main track runs, never
+  both at the same time. The side coordinator and the side advisor work only while
+  the main coordinator and the main advisor are paused on the owner's word. Before
+  the owner resumes the main track, the side track pauses on the owner's word: it
+  starts nothing new, lets no session run on and records its state. It resumes only
+  on the owner's word. The claim, path-ownership and cleanup rules of this section
+  also protect the work that the paused track has left open.
 - **Separate roles.** The owner starts and identifies the Codex coordinator and
   Codex advisor. Each verifies the other's T3 thread and the repository before
   acting. Main-track threads leave side assignments and side questions to those

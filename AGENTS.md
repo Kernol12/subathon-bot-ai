@@ -82,8 +82,8 @@ must wait, it stays in its design slot with the reason recorded on its issue.
 Its exceptions apply only to the owner-started side-track threads and their
 authorized assignments. Main-track selection, including the MVP, desktop priority
 and design rules, continues under its existing rules. The side track uses its own
-branch and capacity. Admission of its work to `main` follows "Before anything
-reaches `main`" in that section.
+branch and capacity and runs only while the main track is paused. Admission of its
+work to `main` follows "Before anything reaches `main`" in that section.
 
 Keep at most three In progress in different modules, including work waiting for CI
 or merge, and at most one migration at a time. While the trial item "Codex authors and
