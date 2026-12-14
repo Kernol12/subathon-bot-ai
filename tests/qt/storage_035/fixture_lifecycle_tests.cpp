@@ -15,6 +15,7 @@
 #include "sqlite_successor_readers.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
+#include "w1_heads.hpp"
 
 #include <QFile>
 #include <QSqlDatabase>
@@ -793,6 +794,34 @@ class Storage035FixtureLifecycleTests final : public QObject {
             QCoreApplication::processEvents();
             require(*calls == 0,
                     "After the shutdown turn the refused request still has no completion");
+        });
+    }
+
+    // STORAGE-049 (#1296; 1296.1 (a), (b)): the fixture heads 24 and 25 are not routed, so W1
+    // refuses there even on an empty store, writes nothing and leaves W1's relations empty.
+    void s1296_w1_empty_unrouted_fixture_heads_refuse() {
+        row([] {
+            s3::DisposableFile empty_v23;
+            build_empty_v22(empty_v23);
+            rebuild_v23(empty_v23);
+            for (const qint32 at : {24, 25}) {
+                const auto where = QString("Empty unrouted fixture head %1").arg(at);
+                Store s;
+                empty_v23.copy_to(s.file);
+                {
+                    Raw raw(s.path());
+                    for (int version = 24; version <= at; ++version)
+                        raw.apply(version);
+                }
+                s.open();
+                require(head(s.writer) == at, where + ": the store is at that head");
+                require(!routed(s.writer), where + ": the head is not routed");
+                expect_w1_rows(w1_rows(s.writer), no_w1_rows(), where + " before W1");
+                const auto before = file_state(s.path());
+                expect_w1(stage_initial(s.writer), WorkError::invalid_statement, where);
+                require(file_state(s.path()) == before, where + ": main file and WAL unchanged");
+                expect_w1_rows(w1_rows(s.writer), no_w1_rows(), where + " after W1");
+            }
         });
     }
 #ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE

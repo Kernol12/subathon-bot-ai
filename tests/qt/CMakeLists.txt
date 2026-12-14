@@ -63,6 +63,17 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LABELS "desktop-modifier;acceptance;qt;desktop")
     target_compile_definitions(desktop_modifier_tests PRIVATE
         SUBATHON_DESKTOP_MODIFIER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/modifier")
+
+    option(SUBATHON_BUILD_DESKTOP_RULE_BASELINE
+        "Build the fixture-backed desktop rule tests baseline" OFF)
+    if(SUBATHON_BUILD_DESKTOP_RULE_BASELINE)
+        subathon_add_qt_suite(desktop_rule_tests
+            NAME desktop-rule.models SOURCES desktop_rule_tests.cpp
+            LIBRARIES subathon_desktop_client
+            LABELS "desktop-rule;intentional-red;acceptance;qt;desktop")
+        target_compile_definitions(desktop_rule_tests PRIVATE
+            SUBATHON_DESKTOP_RULE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/rule")
+    endif()
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
@@ -94,6 +105,9 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     endif()
     if(SUBATHON_BUILD_API_013_STAGE1)
         add_subdirectory(api_013)
+    endif()
+    if(SUBATHON_BUILD_SESSION_012_STAGE1)
+        add_subdirectory(session_012)
     endif()
 
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)
@@ -611,7 +625,8 @@ if(SUBATHON_BUILD_STORAGE_036_STAGE1)
 endif()
 
 # STORAGE-035 (#943), run by the required qt CI job: the production-list rows of
-# contract r5 §10 (E01 is the L7 shipped-list gate) and the fixture-list rows.
+# contract r5 §10 (E01 is the L7 shipped-list gate), #1304's fresh-store rows X01-X15 (§8a)
+# and the fixture-list rows.
 option(SUBATHON_BUILD_STORAGE_035_STAGE1 "Build the STORAGE-035 successor catalog suites" OFF)
 if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
@@ -619,7 +634,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     endif()
     subathon_add_qt_suite(server_storage_035_suite
         NAME storage-035
-        SOURCES storage_035/suite_tests.cpp
+        SOURCES storage_035/suite_tests.cpp storage_035/fresh_store_tests.cpp
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support Qt6::Sql
@@ -773,6 +788,16 @@ if(SUBATHON_BUILD_SESSION_016_STAGE1)
         message(FATAL_ERROR "SESSION-016 requires the STORAGE-021 and STORAGE-035 stage options")
     endif()
     add_subdirectory(session_016)
+endif()
+
+# SESSION-018 (#1297, default OFF; the CI qt job turns it on): the admitted Start producer and
+# the keyed review authority echo, rows S1-S16 and E1-E10.
+option(SUBATHON_BUILD_SESSION_018_TESTS "Build the SESSION-018 Start and review authority suites" OFF)
+if(SUBATHON_BUILD_SESSION_018_TESTS)
+    if(NOT TARGET subathon_timer_command_authority OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "SESSION-018 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(session_018)
 endif()
 
 # STORAGE-025 (#750): guarded shared-reader suites (default OFF; the CI qt job sets it).

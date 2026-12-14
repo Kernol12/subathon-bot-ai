@@ -15,6 +15,7 @@
 #include "fake_ops02_update_hold.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
+#include "w1_heads.hpp"
 
 #include "contribution_review_writer_access.hpp"
 #include "sqlite_migration_inspection.hpp"
@@ -143,9 +144,82 @@ class Storage035SuiteTests final : public QObject {
         return store;
     }
 
+    // STORAGE-049 (#1296): an empty head-22 store from a blank file; a copy of it raised to v23;
+    // and a copy where W1 staged at 22 before the rebuild (head, state, slot and root present).
+    s3::DisposableFile empty_v22_, empty_v23_, staged_v23_;
+
+    // A copy of a v23 store at the routed head `at` of the production list: 23, the sealed v24
+    // head (rates_015::build_v24) or the production advance to 25, with the writer open.
+    std::unique_ptr<Store> routed_copy(const s3::DisposableFile &v23, qint32 at) {
+        auto store = std::make_unique<Store>();
+        v23.copy_to(store->file);
+        if (at == 24)
+            rates_015::build_v24(store->file);
+        store->open();
+        if (at == 25) {
+            s3::expect_current(advance(store->writer), 25, 2);
+            store->open();
+        }
+        require(head(store->writer) == at, QString("The store is at head %1").arg(at));
+        require(routed(store->writer), QString("Head %1 is routed and not head 22").arg(at));
+        return store;
+    }
+
+    // 1296.1 (b): on an empty store at a routed head W1 commits what it commits on head 22.
+    void empty_routed_stages(qint32 at) {
+        const auto s = routed_copy(empty_v23_, at);
+        const auto where = QString("Empty routed head %1").arg(at);
+        expect_w1_rows(w1_rows(s->writer), no_w1_rows(), where + " before W1");
+        expect_w1(stage_initial(s->writer), SqliteBundleInitialDisposition::inserted, where);
+        expect_w1_rows(w1_rows(s->writer), initial_w1_rows(), where + " after W1");
+    }
+
+    // W1 refuses with invalid_statement and changes neither the main file nor the WAL.
+    void routed_refuses(Store &s, const std::string &configuration, const QString &where) {
+        const auto rows = w1_rows(s.writer);
+        const auto before = file_state(s.path());
+        expect_w1(stage_initial(s.writer, configuration), WorkError::invalid_statement, where);
+        require(file_state(s.path()) == before, where + ": main file and WAL unchanged");
+        expect_w1_rows(w1_rows(s.writer), rows, where + " after W1");
+    }
+
+    // 1296.2 condition 3: the donor's only row in W1's relations is the retained configuration
+    // K (bounds_tests.cpp:53, X'4b' with document X'01'). W1 with configuration W refuses.
+    void retained_only_refuses(qint32 at) {
+        const auto s = routed_copy(v23_, at);
+        const auto where = QString("Retained-only routed head %1").arg(at);
+        auto only = no_w1_rows();
+        only["configurations"] = {{s3::blob("K"), s3::blob(QByteArray::fromHex("01"))}};
+        expect_w1_rows(w1_rows(s->writer), only, where + " before W1");
+        routed_refuses(*s, "W", where);
+        expect_w1_rows(w1_rows(s->writer), only, where + " keeps only K");
+    }
+
+    // 1296.1 (b): a store with W1's own rows keeps invalid_statement for the same input, where
+    // head 22 would return already_present.
+    void staged_refuses(qint32 at) {
+        const auto s = routed_copy(staged_v23_, at);
+        const auto where = QString("Populated routed head %1").arg(at);
+        expect_w1_rows(w1_rows(s->writer), initial_w1_rows(), where + " before W1");
+        routed_refuses(*s, "K", where);
+    }
+
   private slots:
     void initTestCase() {
         row([this] { build_v23(v23_); });
+        row([this] {
+            build_empty_v22(empty_v22_);
+            empty_v22_.copy_to(empty_v23_);
+            rebuild_v23(empty_v23_);
+            empty_v22_.copy_to(staged_v23_);
+            SqliteWriter writer;
+            require(writer.open(staged_v23_.path(), s3::setup_profile) == StorageError::none,
+                    "Open the empty v22 copy");
+            expect_w1(stage_initial(writer), SqliteBundleInitialDisposition::inserted,
+                      "W1 at head 22");
+            s3::shutdown_writer(writer);
+            rebuild_v23(staged_v23_);
+        });
     }
 
     void e00_production_list_is_v24_and_v25() {
@@ -562,6 +636,45 @@ class Storage035SuiteTests final : public QObject {
             s3::shutdown_writer(writer);
         });
     }
+
+    // STORAGE-049 (#1296) head-22 control: W1 on the empty v22 store commits exactly
+    // initial_w1_rows(), the rows the routed-head rows expect.
+    void s1296_w1_empty_v22_control() {
+        row([this] {
+            Store s;
+            empty_v22_.copy_to(s.file);
+            s.open();
+            expect_w1_rows(w1_rows(s.writer), no_w1_rows(), "Empty head 22 before W1");
+            expect_w1(stage_initial(s.writer), SqliteBundleInitialDisposition::inserted,
+                      "Empty head 22");
+            expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Empty head 22 after W1");
+        });
+    }
+    void s1296_w1_empty_routed_v23() {
+        row([this] { empty_routed_stages(23); });
+    }
+    void s1296_w1_empty_routed_v24() {
+        row([this] { empty_routed_stages(24); });
+    }
+    void s1296_w1_empty_routed_v25() {
+        row([this] { empty_routed_stages(25); });
+    }
+    void s1296_w1_retained_only_routed_v23_refuses() {
+        row([this] { retained_only_refuses(23); });
+    }
+    void s1296_w1_retained_only_routed_v24_refuses() {
+        row([this] { retained_only_refuses(24); });
+    }
+    void s1296_w1_retained_only_routed_v25_refuses() {
+        row([this] { retained_only_refuses(25); });
+    }
+    // Head 25 with W1's rows is pinned by storage_021 control_tests.cpp:393 (1296.1 (b)).
+    void s1296_w1_populated_routed_v23_refuses() {
+        row([this] { staged_refuses(23); });
+    }
+    void s1296_w1_populated_routed_v24_refuses() {
+        row([this] { staged_refuses(24); });
+    }
 #ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE
     // #1252 A17 (CW): open() recognition recorded a refusal on k19's stopped v24 store with the
     // forged v25 row. The keyed recovery probe and an ordinary control are invalid_work.
@@ -662,5 +775,13 @@ class Storage035SuiteTests final : public QObject {
 #endif
 };
 
-QTEST_GUILESS_MAIN(Storage035SuiteTests)
+// #1304: this suite's rows, then the fresh-store rows X01-X15 (fresh_store_tests.cpp).
+int run_fresh_store_tests(int argc, char **argv);
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    Storage035SuiteTests suite;
+    const int rows = QTest::qExec(&suite, argc, argv);
+    return rows + run_fresh_store_tests(argc, argv);
+}
 #include "suite_tests.moc"
