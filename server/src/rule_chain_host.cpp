@@ -525,16 +525,22 @@ void write_event(const SqliteWorkSession &s, const chain::AdmittedEvent &event,
           encode_receipt_uint64(receipt.value)}});
 }
 
-// Route (a), 1026.3 Q2: the unit's operation through the shipped plan and bundle owners, with
-// no effect; it advances the application head to a new state token. The cutoff unit's
-// operation carries the notice job ([63]), read back through SqliteDeliveryJobStore::lookup.
-void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
+// Route (a), 1026.3 Q2: the unit's operation through the shipped plan and bundle owners; it
+// advances the application head to a new state token. With no accepted effect (the owner's
+// default unit_effects) the operation carries none. #1121: otherwise it carries the owner's
+// requests in its plan and the owner's effects, cut and after state in its bundle, written by
+// the same plan and bundle owners; a head that moved since the owner read it is a conflict.
+// The cutoff unit's operation carries the notice job ([63]), read back through
+// SqliteDeliveryJobStore::lookup.
+void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain::ChainKey &key,
                      const std::string &unit, const chain::EventBinding &anchor,
                      core::ReceiptId receipt, const std::optional<chain::Cutoff> &cutoff) {
     const auto operation = keys::operation(key.root, unit);
     const auto record = read_receipt(s, receipt);
     if (!record)
         refuse(ChainRefusal::unavailable);
+    auto folded = owner.unit_effects(s);
+    const bool fold = !folded.requests.empty();
     const auto plan_ref = "rule-chain.plan:" + operation;
     core::CapturedPlanRevision revision;
     revision.revision = 1;
@@ -548,13 +554,17 @@ void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
                                std::nullopt};
     revision.captured.valuation = {core::PlanValuationState::not_applicable, std::nullopt,
                                    std::nullopt};
+    if (fold)
+        revision.captured.requested_effects = folded.requests;
     if (SqliteApplicationPlanStore(s).retain_initial(plan_ref, revision) !=
         SqlitePlanInitialDisposition::inserted)
         refuse(ChainRefusal::conflict);
     const auto head = SqliteApplicationBundleStore(s).read_state();
     if (!head)
         refuse(ChainRefusal::unavailable);
-    auto after = *head;
+    if (fold && folded.base_token != head->token)
+        refuse(ChainRefusal::conflict);
+    auto after = fold ? std::move(folded.after) : *head;
     after.token = "rule-chain.state:" + operation;
     PreparedApplicationBundle bundle;
     bundle.intent = {{key.installation, operation},
@@ -567,7 +577,12 @@ void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
                      std::nullopt,
                      {"rule-chain.unit.v1", QByteArray("", 0)},
                      std::nullopt};
-    bundle.advanced_before = *head;
+    bundle.advanced_before = fold ? std::move(folded.advanced_before) : *head;
+    if (fold) {
+        bundle.advance_explanation = std::move(folded.advance_explanation);
+        bundle.effects = std::move(folded.effects);
+        bundle.transitions = std::move(folded.transitions);
+    }
     bundle.after = std::move(after);
     bundle.result = {"rule-chain.unit-result.v1", QByteArray("", 0)};
     bundle.audit = {
@@ -1028,6 +1043,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     const auto result = st.writer.run_idle_owner_work([&](const SqliteWorkContext &context)
                                                           -> QVariant {
         const auto s = context.begin();
+        st.ports.actions.begin_unit(s); // #1121: the owner's ledger starts empty for this unit.
         if (std::exchange(st.fail_unit, false)) // ChainStoreAccess::fail_next_unit.
             (void)s.execute(
                 {"INSERT INTO main.subathon_rule_chain_seam_failure DEFAULT VALUES", {}});
@@ -1198,7 +1214,8 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                             internal_receipt(s, oc.key, internal_event_namespace,
                                              child.binding.event, child.binding.parent, capture));
             }
-            write_operation(s, oc.key, unit_ref, anchor, unit_receipt, publication->cutoff);
+            write_operation(s, st.ports.actions, oc.key, unit_ref, anchor, unit_receipt,
+                            publication->cutoff);
             const QVariant none(QMetaType::fromType<QByteArray>());
             const QVariant no_int(QMetaType::fromType<qint64>());
             QVariant document = none;
