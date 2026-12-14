@@ -13,6 +13,7 @@
 
 #include <QCryptographicHash>
 #include <QtEndian>
+#include <algorithm>
 #include <limits>
 #include <subathon/core/pause_policy.hpp>
 
@@ -1571,6 +1572,22 @@ bool hard_end_move(const core::TimerState &next, const core::TimerState &o,
     return same(next, hard_end_form(o)) && deadline == core::RecoveryDeadlineStatus::Reached;
 }
 
+// C1a §1 (835.16): true when the restore input needs a kind 3-6 row, which C2 (#1308) would
+// hydrate or write: a delivered or retained #720 key (a retained stop included), retained keys
+// outside the input, or a zone, which binds an epoch and is what selects new keys. Schedules
+// alone need none.
+bool needs_ledger_rows(const core::RecoveryKeyedInput &input) {
+    if (input.delivery.retained_delivery_keys != 0)
+        return true;
+    const auto *coverage = std::get_if<core::RecoveryScheduleCoverage>(&input.original.schedule);
+    if (!coverage)
+        return false;
+    return coverage->zone || !coverage->retained.empty() ||
+           std::ranges::any_of(coverage->schedules, [](const core::RecoveryRecurringPause &s) {
+               return !s.delivered.empty();
+           });
+}
+
 } // namespace
 
 // ---- Entries ----
@@ -1604,6 +1621,9 @@ StorageError KeyedRecoveryStore::restore(SqliteWriter &writer, KeyedRestoreReque
             // P2
             if (slot.frontier_utc_ms && slot.utc_ms && *slot.frontier_utc_ms > *slot.utc_ms)
                 refuse(st, KeyedStep::p2, KeyedW6::w6_6);
+            // C1a §1 (835.16): kinds 3-6 are cut to #1308; blocked before any write.
+            if (needs_ledger_rows(request.input->input))
+                refuse(st, KeyedStep::c2_unavailable, KeyedW6::w6_6);
             // R3, P1, P3, M1 and the checkpoint observation from the slot cut.
             auto storage =
                 std::make_shared<KeyedInputStorage>(KeyedInputStorage::copy(request.input->input));
