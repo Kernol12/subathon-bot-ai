@@ -202,3 +202,22 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
             LABELS "session-010-s4;acceptance;server;loopback" TIMEOUT 40)
     endif()
 endif()
+
+# #1338 (correction 21): public reply profile and route pool rows, one process per case.
+if(SUBATHON_BUILD_BOUNDED_HTTP_PUBLIC_PROFILE_TESTS)
+    if(NOT sbt_bounded_http_successor OR NOT TARGET subathon_bounded_http_development OR
+       NOT sbt_bounded_http_producer STREQUAL "subathon_bounded_http_development")
+        message(FATAL_ERROR "The public reply profile requires the actual successor foundation target")
+    endif()
+    if(NOT TARGET GTest::gtest_main)
+        include("${PROJECT_SOURCE_DIR}/cmake/GoogleTestDependency.cmake")
+    endif()
+    include(GoogleTest)
+    add_executable(bounded_http_public_profile public_profile_tests.cpp)
+    target_link_libraries(bounded_http_public_profile PRIVATE ${sbt_bounded_http_producer}
+        subathon_native_websocket_profile Drogon::Drogon Threads::Threads GTest::gtest_main)
+    subathon_target_options(bounded_http_public_profile)
+    set_target_properties(bounded_http_public_profile PROPERTIES BUILD_RPATH "${sbt_drogon_root}/lib")
+    subathon_discover_gtests(bounded_http_public_profile
+        LABELS "bounded-http-public-profile;acceptance;server;loopback" TIMEOUT 40)
+endif()
