@@ -294,6 +294,7 @@ jobs:
               "exchange-rate-api": ({"acceptance", "simulation", "server"}, 10),
               "streamelements-001": ({"acceptance"}, None),
               "twitch-002": ({"acceptance"}, None),
+              "twitch-005": ({"acceptance"}, None),
               "open-exchange-rates": ({"acceptance", "simulation", "server"}, 10),
               "rate-override": ({"acceptance", "core"}, 30),
               "valuation-snapshot-codec": ({"acceptance", "core"}, 30),
@@ -372,6 +373,8 @@ jobs:
               raise SystemExit(f"Expected 47 StreamElements cases, got {found['streamelements-001']}")
           if found["twitch-002"] != 25:
               raise SystemExit(f"Expected 25 Twitch EventSub cases, got {found['twitch-002']}")
+          if found["twitch-005"] != 42:
+              raise SystemExit(f"Expected 42 Twitch EventSub session cases, got {found['twitch-005']}")
           if found["exchange-rate-api"] != 28:
               raise SystemExit(f"Expected 28 ExchangeRate-API cases, got {found['exchange-rate-api']}")
           if found["open-exchange-rates"] != 53:
