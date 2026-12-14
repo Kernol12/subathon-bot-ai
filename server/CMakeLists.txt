@@ -453,6 +453,16 @@ if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_appli
         subathon_sqlite_writer subathon_sqlite_application_bundle subathon_downtime_recovery
         PRIVATE subathon_original_application_service)
     subathon_target_options(subathon_keyed_recovery_store)
+
+    # #836 STORAGE-003: the live clock store (heartbeat, Manual pause and normal-entry anchor
+    # writes on the v22 slot), run as ordinary works on the controlled writer.
+    add_library(subathon_live_clock_store STATIC EXCLUDE_FROM_ALL src/live_clock_store.cpp)
+    target_include_directories(subathon_live_clock_store PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_live_clock_store PUBLIC
+        subathon_keyed_recovery_store subathon_sqlite_writer subathon_sqlite_application_bundle
+        subathon_downtime_recovery subathon_pause_policy subathon_timer_lifecycle
+        PRIVATE subathon_original_application_service)
+    subathon_target_options(subathon_live_clock_store)
 endif()
 
 if(TARGET Drogon::Drogon)
