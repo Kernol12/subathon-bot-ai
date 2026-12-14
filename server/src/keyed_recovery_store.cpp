@@ -8,6 +8,7 @@
 #include "keyed_recovery_store.hpp"
 
 #include "application_state_codec_internal.hpp"
+#include "clock_head_move_p.hpp"
 #include "sqlite_clock_follow_p.hpp"
 #include "sqlite_financial_values.hpp"
 
@@ -21,17 +22,26 @@ namespace subathon::server::detail {
 namespace {
 namespace ba = bundle_access;
 
-// reference_state_internal.hpp:7, the SAS1 state format (C1b K4 N1).
-constexpr std::string_view state_format = "subathon.internal.application-state.v1";
-constexpr qint64 max_counter = std::numeric_limits<qint64>::max();
-constexpr qsizetype max_ref = 4096;
-constexpr qsizetype state_document_max = 262'144; // sqlite-application-bundle-v1.md:370
+// #836: the head-move helpers and the SAS1 codec live in clock_head_move_p.hpp.
+using clock_head::blob;
+using clock_head::bytes;
+using clock_head::decode_sas1;
+using clock_head::encode_sas1;
+using clock_head::generated_ref;
+using clock_head::Head;
+using clock_head::In;
+using clock_head::is_blob;
+using clock_head::max_ref;
+using clock_head::move_head;
+using clock_head::same;
+using clock_head::Sas1;
+using clock_head::sha256;
+using clock_head::state_document_max;
+using clock_head::state_format;
+using clock_head::text;
 
-QByteArray bytes(const std::string &s) { return QByteArray(s.data(), qsizetype(s.size())); }
-std::string text(QByteArrayView b) { return std::string(b.data(), size_t(b.size())); }
-QByteArray sha256(QByteArrayView b) {
-    return QCryptographicHash::hash(b, QCryptographicHash::Sha256);
-}
+constexpr qint64 max_counter = std::numeric_limits<qint64>::max();
+
 QVariant null_value() { return QVariant(QMetaType::fromType<qint64>()); }
 QByteArray be64(qint64 v) {
     char b[8];
@@ -72,83 +82,6 @@ class Out {
         for (const auto &x : c)
             f(x);
     }
-};
-
-class In {
-  public:
-    explicit In(QByteArrayView v) : v_(v) {}
-    [[nodiscard]] bool ok() const { return ok_; }
-    [[nodiscard]] bool end() const { return ok_ && pos_ == v_.size(); }
-    void fail() { ok_ = false; }
-    QByteArrayView take(qsizetype n) {
-        if (!ok_ || n < 0 || n > v_.size() - pos_) {
-            ok_ = false;
-            return {};
-        }
-        const auto out = v_.sliced(pos_, n);
-        pos_ += n;
-        return out;
-    }
-    unsigned u8(unsigned max = 255) {
-        const auto t = take(1);
-        if (!ok_)
-            return 0;
-        const unsigned x = quint8(t[0]);
-        if (x > max)
-            ok_ = false;
-        return ok_ ? x : 0;
-    }
-    bool flag() { return u8(1) != 0; }
-    quint32 u32() {
-        const auto t = take(4);
-        return ok_ ? qFromBigEndian<quint32>(t.data()) : 0;
-    }
-    qint32 i32() { return qint32(u32()); }
-    quint64 u64() {
-        const auto t = take(8);
-        return ok_ ? qFromBigEndian<quint64>(t.data()) : 0;
-    }
-    qint64 i64() { return qint64(u64()); }
-    std::string str(qsizetype ceiling = max_ref) {
-        const auto n = u32();
-        if (qsizetype(n) > ceiling)
-            ok_ = false;
-        const auto t = take(qsizetype(n));
-        return ok_ ? text(t) : std::string();
-    }
-    // A count within its ceiling and no larger than the remaining bytes (each element ≥ 1).
-    qsizetype count(qsizetype ceiling) {
-        const auto n = qsizetype(u32());
-        if (!ok_ || n > ceiling || n > v_.size() - pos_) {
-            ok_ = false;
-            return 0;
-        }
-        return n;
-    }
-    template <class E> E e(unsigned count) { return E(u8(count - 1)); }
-    template <class T, class F> void opt(std::optional<T> &v, F f) {
-        v.reset();
-        if (flag()) {
-            T x{};
-            f(x);
-            v = std::move(x);
-        }
-    }
-    template <class T, class F> void vec(std::vector<T> &v, qsizetype ceiling, F f) {
-        const auto n = count(ceiling);
-        v.clear();
-        v.reserve(size_t(n));
-        for (qsizetype i = 0; i < n && ok_; ++i) {
-            T x{};
-            f(x);
-            v.push_back(std::move(x));
-        }
-    }
-
-  private:
-    QByteArrayView v_;
-    qsizetype pos_{0};
-    bool ok_{true};
 };
 
 // Count ceilings (B3): the core limits that bound each vector.
@@ -611,12 +544,6 @@ std::optional<DecodedBody> decode_body(QByteArrayView body) {
 }
 
 // ---- Equality of core values (K2, K5, K6) ----
-bool same(const core::TimerState &a, const core::TimerState &b) {
-    return a.lifecycle == b.lifecycle && a.phase == b.phase &&
-           a.main_remaining_ms == b.main_remaining_ms &&
-           a.grace_remaining_ms == b.grace_remaining_ms &&
-           a.awaiting_confirmation == b.awaiting_confirmation;
-}
 bool same(const core::TimerConfig &a, const core::TimerConfig &b) {
     return a.end_mode == b.end_mode && a.grace_duration_ms == b.grace_duration_ms &&
            a.grace_reuse == b.grace_reuse && a.hard_end_utc_ms == b.hard_end_utc_ms;
@@ -643,103 +570,6 @@ core::TimerState hard_end_form(core::TimerState t) {
     t.lifecycle = core::TimerLifecycle::Finished;
     t.awaiting_confirmation = false;
     return t;
-}
-
-// ---- SAS1 (application_state_codec_internal.hpp) ----
-struct Sas1Writer {
-    QByteArray out;
-    void raw(std::string_view v) { out.append(v.data(), qsizetype(v.size())); }
-    void u32(quint32 v) {
-        char b[4];
-        qToBigEndian(v, b);
-        out.append(b, 4);
-    }
-    void b(std::string_view v) {
-        u32(quint32(v.size()));
-        raw(v);
-    }
-    void u8(unsigned v) { out.append(char(v)); }
-    void i64(std::int64_t v) {
-        char b[8];
-        qToBigEndian(v, b);
-        out.append(b, 8);
-    }
-    template <class C, class F> void vec(const C &c, F f) {
-        u32(quint32(c.size()));
-        for (const auto &x : c)
-            f(x);
-    }
-};
-struct Sas1 {
-    std::string configuration;
-    std::optional<std::string> basis;
-    ApplicationClockObservation clock;
-    std::string policy;
-    core::TimerState timer;
-    std::int64_t debt{0};
-    std::vector<ApplicationBalance> balances;
-};
-// main's grammar and checks (application_service.cpp:235-290, :498-524, state_codec::read).
-std::optional<Sas1> decode_sas1(QByteArrayView document) {
-    In in(document);
-    if (in.take(4) != QByteArrayView("SAS1"))
-        return std::nullopt;
-    const auto reference = [&] {
-        auto s = in.str();
-        if (s.empty())
-            in.fail();
-        return s;
-    };
-    Sas1 m;
-    m.configuration = reference();
-    in.opt(m.basis, [&](std::string &b) { b = reference(); });
-    m.clock.clock_lineage_ref = reference();
-    m.clock.observation_ref = reference();
-    m.clock.observed_utc_ms = in.i64();
-    in.vec(m.clock.segments, 1024, [&](core::TimerClockStep &s) {
-        s.elapsed_ms = in.i64();
-        s.utc_now_ms = in.i64();
-        s.paused = in.flag();
-        if (s.elapsed_ms < 0)
-            in.fail();
-    });
-    m.policy = reference();
-    m.timer.lifecycle = core::TimerLifecycle(in.u8(2));
-    m.timer.phase = core::CountdownPhase(in.u8(1));
-    m.timer.main_remaining_ms = in.i64();
-    m.timer.grace_remaining_ms = in.i64();
-    m.timer.awaiting_confirmation = in.flag();
-    if (m.timer.main_remaining_ms < 0 || m.timer.grace_remaining_ms < 0)
-        in.fail();
-    m.debt = in.i64();
-    in.vec(m.balances, 1024, [&](ApplicationBalance &b) {
-        b.kind = ApplicationBalanceKind(in.u8(3));
-        b.target_ref = reference();
-        b.units = in.i64();
-    });
-    if (!in.end())
-        return std::nullopt;
-    return m;
-}
-QByteArray encode_sas1(const Sas1 &m) {
-    ApplicationStateSnapshot s;
-    s.configuration_ref = m.configuration;
-    s.timer = m.timer;
-    s.time_debt_ms = m.debt;
-    s.balances = m.balances;
-    Sas1Writer w;
-    std::optional<std::string_view> basis;
-    if (m.basis)
-        basis = *m.basis;
-    state_codec::write(w, s, basis, m.clock, m.policy);
-    return w.out;
-}
-
-// N2: the form of sqlite_financial_refunds.cpp:157-162.
-std::string generated_ref(const ApplicationOperationKey &key, const std::string &purpose) {
-    financial_sql::Document doc;
-    doc.operation(key);
-    return purpose + "-" + sha256(doc.finish()).toHex().toStdString();
 }
 
 // ---- Guarded rows ----
@@ -831,17 +661,11 @@ ba::ClockSelect evidence_select(qint64 revision, qint64 ordinal, bool fanout) {
                             "e.ordinal=? LIMIT 2",
                             {revision, ordinal});
 }
-bool is_blob(const SqlRow &row, const ba::ClockSelect &s, int column) {
-    return ba::stored_as(row, s.cells[column], "blob") && !row[s.cells[column].value].isNull();
-}
 bool is_integer(const SqlRow &row, const ba::ClockSelect &s, int column) {
     return ba::stored_as(row, s.cells[column], "integer");
 }
 bool is_null(const SqlRow &row, const ba::ClockSelect &s, int column) {
     return ba::stored_as(row, s.cells[column], "null");
-}
-QByteArray blob(const SqlRow &row, const ba::ClockSelect &s, int column) {
-    return row[s.cells[column].value].toByteArray();
 }
 qint64 integer(const SqlRow &row, const ba::ClockSelect &s, int column) {
     return row[s.cells[column].value].toLongLong();
@@ -1058,12 +882,6 @@ KeyedWork keyed_work(Body body, KeyedRecoveryStore::Done done) {
 }
 
 // ---- The checked cut (A1) ----
-struct Head {
-    QByteArray token, format, configuration;
-    core::TimerState timer;
-    qint64 debt{0};
-    qint64 balance_count{0};
-};
 struct Cut {
     Head o;
     SqlRow before; // the joined row's main cells (follow.before)
@@ -1117,7 +935,8 @@ Cut read_cut(const SqliteWorkSession &s, Shared &st, const ApplicationOperationK
     head.timer = cut.o.timer;
     head.time_debt_ms = cut.o.debt;
     st.on_sql = KeyedStep::a1_cut;
-    const auto follow = ba::clock_follow_basis(access, head, op, head);
+    // #836 D4: C1 binds slot = head; the heartbeat form refuses here as a1_cut.
+    const auto follow = ba::clock_follow_basis(access, head, op, head, ba::ClockFollowForm::strict);
     st.on_sql = KeyedStep::none;
     if (!follow)
         refuse(st, KeyedStep::g3, w6);
@@ -1273,92 +1092,6 @@ Episode read_episode(const SqliteWorkSession &s, Shared &st, const Cut &cut, Key
     out.episode = {pair, episode_ref, decoded->input, record};
     out.parent = values(p, ps, 21);
     return out;
-}
-
-// ---- K4: the head move (N1-N3, H1-H4) ----
-Head move_head(const SqliteWorkSession &s, Shared &st, const Head &o, const core::TimerState &timer,
-               qint64 debt, const ApplicationOperationKey &op,
-               const std::function<void(const SqliteWorkSession &)> &after_balances) {
-    // The second R0: o's format and document.
-    const auto sel =
-        ba::clock_select({"format_ref", "document"}, "rd",
-                         "FROM main.subathon_app_states WHERE token=? LIMIT 2", {o.token});
-    const auto rows = s.execute(sel.statement);
-    if (rows.size() != 1 || !is_blob(rows.front(), sel, 0))
-        fail_closure(s, st, KeyedStep::a1_cut);
-    const auto &row = rows.front();
-    // N1
-    if (blob(row, sel, 0) != QByteArray(state_format.data(), qsizetype(state_format.size())))
-        refuse(st, KeyedStep::k4_unsupported);
-    if (!is_blob(row, sel, 1))
-        refuse(st, KeyedStep::k4_invalid);
-    auto decoded = decode_sas1(blob(row, sel, 1));
-    if (!decoded)
-        refuse(st, KeyedStep::k4_invalid);
-    if (bytes(decoded->configuration) != o.configuration || !same(decoded->timer, o.timer) ||
-        decoded->debt != o.debt || qint64(decoded->balances.size()) != o.balance_count)
-        refuse(st, KeyedStep::k4_contradictory);
-    // N2, N3
-    Head n = o;
-    n.token = bytes(generated_ref(op, "keyed-recovery-state"));
-    n.timer = timer;
-    n.debt = debt;
-    auto next = *decoded;
-    next.basis = text(o.token);
-    next.timer = timer;
-    next.debt = debt;
-    const auto document = encode_sas1(next);
-    if (document.size() > state_document_max)
-        refuse(st, KeyedStep::k4_limit, KeyedW6::none, WorkError::result_limit);
-    // H1
-    (void)s.execute(
-        {"INSERT INTO main.subathon_app_states VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-         {n.token, n.format, document, n.configuration, qint64(timer.lifecycle),
-          qint64(timer.phase), qint64(timer.main_remaining_ms), qint64(timer.grace_remaining_ms),
-          qint64(timer.awaiting_confirmation ? 1 : 0), qint64(debt), qint64(n.balance_count)}});
-    // H2
-    (void)s.execute({"INSERT INTO main.subathon_app_balances SELECT ?,balance_kind,target_ref,"
-                     "units FROM main.subathon_app_balances WHERE token=?",
-                     {n.token, o.token}});
-    if (after_balances)
-        after_balances(s);
-    // H3
-    const auto proof = s.execute(
-        {"WITH p(d,n,o) AS (VALUES(?,?,?)) SELECT s.format_ref,s.configuration_ref,s.lifecycle,"
-         "s.phase,s.main_remaining_ms,s.grace_remaining_ms,s.awaiting_confirmation,"
-         "s.time_debt_ms,s.balance_count,s.document=p.d,"
-         "(SELECT x.balance_count FROM main.subathon_app_states x WHERE x.token=p.o),"
-         "(SELECT count(*) FROM main.subathon_app_balances a WHERE a.token=p.o),"
-         "(SELECT count(*) FROM main.subathon_app_balances b WHERE b.token=p.n),"
-         "(SELECT count(*) FROM main.subathon_app_balances a JOIN main.subathon_app_balances b "
-         "ON b.token=p.n AND b.balance_kind=a.balance_kind AND b.target_ref=a.target_ref AND "
-         "b.units=a.units WHERE a.token=p.o) "
-         "FROM p JOIN main.subathon_app_states s ON s.token=p.n LIMIT 2",
-         {document, n.token, o.token}});
-    bool proved = proof.size() == 1 && proof.front().size() == 14;
-    if (proved) {
-        const auto &x = proof.front();
-        const auto bc = n.balance_count;
-        proved = x[0].toByteArray() == n.format && x[1].toByteArray() == n.configuration &&
-                 x[2].toLongLong() == qint64(timer.lifecycle) &&
-                 x[3].toLongLong() == qint64(timer.phase) &&
-                 x[4].toLongLong() == timer.main_remaining_ms &&
-                 x[5].toLongLong() == timer.grace_remaining_ms &&
-                 x[6].toLongLong() == (timer.awaiting_confirmation ? 1 : 0) &&
-                 x[7].toLongLong() == debt && x[8].toLongLong() == bc && x[9].toLongLong() == 1 &&
-                 x[10].toLongLong() == bc && x[11].toLongLong() == bc && x[12].toLongLong() == bc &&
-                 x[13].toLongLong() == bc;
-        for (const int c : {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13})
-            proved = proved && !x[c].isNull();
-    }
-    if (!proved)
-        fail_closure(s, st, KeyedStep::k4_h3);
-    // H4
-    (void)s.execute({"UPDATE main.subathon_app_head SET token=? WHERE singleton=1 AND token=?",
-                     {n.token, o.token}});
-    (void)ba::clock_changes(s);
-    st.out.head_moved = true;
-    return n;
 }
 
 // ---- Writes and the L7 readback ----
