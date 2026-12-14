@@ -77,6 +77,13 @@ requirement and desktop-target pick order. The standing Ready, hold and
 prerequisite rules still apply. A design task never takes a Parked place: when it
 must wait, it stays in its design slot with the reason recorded on its issue.
 
+**Codex side track (owner decision, 2026-12-14).** The section of that name in
+`docs/COORDINATION.md` lets a separate Codex coordinator and Codex advisor work on
+selected `after-mvp` issues on the branch `side/codex-track`. That work uses no
+slot of the limits below, never merges into `main` and is no exception for the
+coordinator and advisor named in the checkpoint: they keep taking only `mvp` tasks
+and do not pick an issue labelled `codex-track`.
+
 Keep at most three In progress in different modules, including work waiting for CI
 or merge, and at most one migration at a time. While the trial item "Codex authors and
 helpers" in `docs/COORDINATION.md` is in force, its paragraph "Fourth

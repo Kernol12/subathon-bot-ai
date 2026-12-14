@@ -765,6 +765,86 @@ from its merge until the owner ends it.
   "The different-module limit and the limit of one migration apply across all
   In progress tasks."
 
+### Codex side track (owner decision, 2026-12-14)
+
+The owner decided on 14 December 2026: "Codex side track: yes, with a Codex
+coordinator, a Codex advisor and Codex reviewers. After-MVP connectors, rate
+providers and German language on a side branch, Opus review later. Process thread:
+write the two start files and the documentation PR; merge the PR after resume."
+The owner starts the track; this section governs it until the owner ends it.
+
+- **Separate from the main track.** The side track has its own coordinator thread
+  and its own advisor thread, both Codex and both started by the owner. They are
+  not the threads listed under "Current coordinator and advisor threads" in
+  `progress/coordinator-checkpoint.md` and hold none of the authorizations that
+  `AGENTS.md` and this page give to those threads. The main coordinator and the
+  main advisor do no side-track work and take no side-track questions. Every
+  author, reviewer and helper of the side track is a Codex session. No Claude
+  session takes over side-track work, also not after a refusal or at a usage
+  limit.
+- **Scope.** The side track takes only open issues labelled `after-mvp` in three
+  groups: the five later connectors (betterplace, Patreon, Streamlabs, Ko-fi and
+  TipeeeStream), the two further rate providers (ExchangeRate-API and Open
+  Exchange Rates), and German language. It takes no `mvp`, `end-phase`,
+  `hardening`, `owner-hold` or `security-blocked` issue, no task that needs a
+  live provider, an account, a credential or another machine, and no task whose
+  open prerequisite is neither closed nor finished on the side branch. It changes
+  no file under `.github/` or `tools/`, and none of `AGENTS.md`, `CLAUDE.md`,
+  `docs/AGENT_WORKFLOW.md`, `docs/COORDINATION.md` and `docs/specification.md`.
+  The scope of the release and the plan for the MVP are unchanged.
+- **Side branch.** All side-track work lands on the branch `side/codex-track`,
+  created once from `main`. A task uses its own branch from `side/codex-track`
+  and one pull request whose base is `side/codex-track`. The side track opens no
+  pull request against `main`, merges nothing into `main` and never pushes to
+  `main`. It brings `main` into `side/codex-track` by a merge commit when its
+  advisor says so, and never rebases or force-pushes a shared branch. CI runs
+  only for `main`, so every check of a side-track pull request is a local run
+  recorded in that pull request.
+- **Sequence and reviews.** "Test-first and review gates" in `AGENTS.md` and the
+  section "Until the first running version" in `docs/AGENT_WORKFLOW.md`, while it
+  is in force, apply with Codex in every role. The author works on
+  `gpt-6.3-astra`; the reviewer is a different Codex session on `gpt-6.2-sol`. A
+  side-track pull request merges into `side/codex-track` only with an approving
+  review receipt as a comment on it and its recorded local runs passing. An
+  author never approves their own work.
+- **Unknown provider behaviour.** The rule in `AGENTS.md` holds without
+  exception: what the checked documentation does not settle stays unknown. The
+  author records the open point on the issue, leaves the affected part out and
+  does not guess a value.
+- **Issues and board.** The side-track coordinator marks an issue it takes with
+  the label `codex-track`, which it creates when it first needs it, and records
+  on the issue the branch, the pull request and the merge commit on
+  `side/codex-track`. It closes no issue and moves no item on the project board:
+  the board and its limits count only work for `main`. The main coordinator does
+  not pick an issue that carries `codex-track`.
+- **Own limits.** The side track keeps at most three tasks in work at a time, in
+  different modules. These tasks use no slot and no Parked place of the main
+  track. A side-track task that needs a file that an In progress task of the
+  main track is changing waits for that task.
+- **Side-track advisor.** The Codex advisor decides for the side track what
+  "The advisor decides" on this page lists, with the same limits, and records
+  each decision on the issue. A question that only the owner can answer goes to
+  the owner's process thread; the task waits and the next one starts.
+- **Folders.** Each side-track thread and each of its sessions works in its own
+  worktree. `build/advisor`, `build/coordinator` and `build/evidence` in the
+  primary checkout, and every worktree of the main track, are read-only for the
+  side track. It removes only its own worktrees and its own merged task branches,
+  with `git worktree remove` and `git branch -d`, and never with force.
+- **Usage limit.** At a Codex usage limit the side track stops and waits; nothing
+  switches provider. When the main track needs Codex capacity for its reviews,
+  the owner or the main advisor tells the process thread, and the side track
+  pauses on the owner's word.
+- **Before anything reaches `main`.** Work on `side/codex-track` is not part of
+  the product. It reaches `main` only after a review by Claude Opus 5.5 that the
+  owner orders, and then through ordinary pull requests against `main` under the
+  workflow in force at that time, with all of their checks and reviews. A
+  side-track review receipt does not count for such a pull request. An issue is
+  closed only when its work has merged into `main`.
+- **End.** When the owner ends the side track, its coordinator starts nothing
+  new, pushes what is committed, records on each open issue the state reached
+  and leaves `side/codex-track` in place. The documentation PR removes this
+  section and the side-track paragraph in `AGENTS.md`.
+
 ### Standing owner rules for this path
 
 **Contract corrections.** Every correction to a task's contract is a numbered item in
