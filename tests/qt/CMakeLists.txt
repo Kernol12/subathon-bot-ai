@@ -818,6 +818,16 @@ if(SUBATHON_BUILD_CONFIG_1305_TESTS)
     add_subdirectory(config_1305)
 endif()
 
+# STORAGE-041 (#835, default OFF; the CI qt job turns it on): the keyed recovery store, the
+# examples and §16 rows of contract C1 (C1a admission, C1b resolution and restore).
+option(SUBATHON_BUILD_STORAGE_041_TESTS "Build the STORAGE-041 keyed recovery store suites" OFF)
+if(SUBATHON_BUILD_STORAGE_041_TESTS)
+    if(NOT TARGET subathon_keyed_recovery_store)
+        message(FATAL_ERROR "STORAGE-041 tests need the Qt SQL application libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(storage_041)
+endif()
+
 # STORAGE-025 (#750): guarded shared-reader suites (default OFF; the CI qt job sets it).
 option(SUBATHON_BUILD_STORAGE_025_STAGE1 "Build the STORAGE-025 guarded shared-reader suites" OFF)
 if(SUBATHON_BUILD_STORAGE_025_STAGE1)
