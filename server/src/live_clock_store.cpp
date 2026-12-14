@@ -608,4 +608,9 @@ StorageError LiveClockStore::anchor(SqliteWriter &writer, AnchorRequest request,
         std::move(done));
 }
 
+// #1328 tests stage: a stub that admits nothing (the read lands in its own commit).
+StorageError LiveClockStore::read(SqliteWriter &, std::function<void(LiveReadOutcome)>) {
+    return StorageError::feature_not_implemented;
+}
+
 } // namespace subathon::server::detail

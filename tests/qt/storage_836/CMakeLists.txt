@@ -7,3 +7,12 @@ subathon_add_qt_suite(server_storage_836_store
         subathon_sqlite_v23_rebuild_support subathon_original_application_service Qt6::Sql
     LABELS "storage-836;acceptance;qt;server" TIMEOUT 500)
 target_include_directories(server_storage_836_store PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+
+# #1328 STORAGE-003b: the live clock runtime, one method per RT row of EXAMPLES.md, with a fake
+# sampler, fake entropy and a manual scheduler (RT19: the Qt scheduler on the event loop).
+subathon_add_qt_suite(server_storage_836_runtime
+    NAME storage-836-runtime SOURCES runtime_tests.cpp
+    LIBRARIES subathon_live_clock subathon_live_clock_store subathon_keyed_recovery_store
+        subathon_sqlite_v23_rebuild_support subathon_original_application_service Qt6::Sql
+    LABELS "storage-836;acceptance;qt;server" TIMEOUT 500)
+target_include_directories(server_storage_836_runtime PRIVATE "${PROJECT_SOURCE_DIR}/server/src")

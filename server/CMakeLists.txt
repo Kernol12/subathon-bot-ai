@@ -475,6 +475,18 @@ if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_appli
     subathon_target_options(subathon_live_clock_store)
 endif()
 
+# #1328 STORAGE-003b: the live clock runtime (cadence, hard-end wake, normal-entry anchor,
+# projection and the RuleCreditClock adapter) on the writer's owner thread. It takes the sampler
+# interface only (N17) and does not link subathon_reference_intake.
+if(TARGET subathon_live_clock_store AND TARGET subathon_rule_action_owner
+   AND TARGET subathon_reference_application)
+    add_library(subathon_live_clock STATIC EXCLUDE_FROM_ALL src/live_clock.cpp)
+    target_include_directories(subathon_live_clock PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_live_clock PUBLIC subathon_live_clock_store
+        subathon_rule_action_owner subathon_reference_application Qt6::Core)
+    subathon_target_options(subathon_live_clock)
+endif()
+
 if(TARGET Drogon::Drogon)
     set(sbt_native_source "${CMAKE_CURRENT_SOURCE_DIR}/src/native_websocket_profile.cpp")
     if(sbt_bounded_http_successor)
