@@ -40,6 +40,12 @@ target_include_directories(subathon_twitch_eventsub PUBLIC "${CMAKE_CURRENT_SOUR
 target_link_libraries(subathon_twitch_eventsub PUBLIC subathon_core)
 subathon_target_options(subathon_twitch_eventsub)
 
+# TWITCH-005 (#341): pure EventSub session state machine and Helix create; no Qt, no network.
+add_library(subathon_twitch_eventsub_session STATIC EXCLUDE_FROM_ALL src/twitch/eventsub_session.cpp)
+target_include_directories(subathon_twitch_eventsub_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_twitch_eventsub_session PUBLIC subathon_twitch_eventsub)
+subathon_target_options(subathon_twitch_eventsub_session)
+
 # The explicit acceptance suite requires dependencies that ordinary builds may omit.
 if(BUILD_TESTING AND SUBATHON_BUILD_FRANKFURTER_RATES_TESTS)
     if(NOT TARGET subathon_rate_overrides)
