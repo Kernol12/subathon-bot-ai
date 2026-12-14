@@ -68,6 +68,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     DrogonOptions options_;
     ListenersObserver observer_;
     Limits limits_;
+    std::vector<PublicRoute> public_routes_; // #1338; set in configure, immutable after start
     std::shared_ptr<const native_ws::ElapsedSource> elapsed_;
     detail::FatalRelay fatal_relay_{};
     Ingress *ingress_ = nullptr;
@@ -150,10 +151,15 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         struct Visit {
             DrogonTransport &s;
             ConnectionRecord &p;
-            bool accepted = false;
+            bool accepted = false, published = false;
         } visit{s, p};
         const auto result = p.request->visit(&visit, [](void *data, bh::RequestView v) {
             auto &x = *static_cast<Visit *>(data);
+            // #1338: routes after the four internal ones are public and never use ingress.
+            if (v.route_index > 3) {
+                x.published = true;
+                return;
+            }
             std::array<std::byte, 256> correlation{};
             std::size_t count = 0;
             for (auto field : v.fields) {
@@ -188,8 +194,37 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                                          static_cast<RouteId>(v.route_index), v.body));
         });
         p.request->release_raw();
-        if (!ok(result) || !visit.accepted)
+        if (ok(result) && visit.published)
+            s.unavailable(p);
+        else if (!ok(result) || !visit.accepted)
             s.close(p);
+    }
+    // Foundation correction 21 (§5 "Host public routes", #1338). No public handler is composed
+    // yet, so every admitted public request gets the fixed 503: close, no_store, json and
+    // nosniff, no correlation. If its reservation, fill or commit fails, the host closes
+    // without output, as before.
+    void unavailable(ConnectionRecord &p) {
+        static constexpr std::string_view body = R"({"code":"unavailable","correlation_id":null})";
+        auto reserved =
+            p.request->reserve_reply({503, body.size(), true, {true, true, false, true, false}});
+        auto *reply = std::get_if<bh::Reply>(&reserved);
+        if (!reply) {
+            close(p);
+            return;
+        }
+        const auto filled = reply->fill(nullptr, [](void *, std::span<std::byte> into) -> bh::U64 {
+            if (into.size() != body.size())
+                return 0;
+            std::memcpy(into.data(), body.data(), body.size());
+            return body.size();
+        });
+        if (!ok(filled) || !ok(reply->commit()))
+            close(p);
+    }
+    bool public_route(std::string_view method, std::string_view target) const {
+        return std::any_of(public_routes_.begin(), public_routes_.end(), [&](const PublicRoute &r) {
+            return r.method == method && r.target == target;
+        });
     }
     static void ready(void *owner, void *context) {
         auto &s = self(owner);
@@ -433,11 +468,14 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                     return request->method() == drogon::Get && path == "/api-host/ws" ? nullptr
                                                                                       : refusal;
                 if (transport->custody_->route(identity, sc::Role::overlay, port) !=
-                        sc::Route::use_existing_predicates ||
-                    request->method() != drogon::Post)
+                    sc::Route::use_existing_predicates)
                     return refusal;
-                if (path != "/api-host/diagnostic" && path != "/api-host/installation" &&
-                    path != "/api-host/credential" && path != "/api-host/account")
+                const bool internal =
+                    request->method() == drogon::Post &&
+                    (path == "/api-host/diagnostic" || path == "/api-host/installation" ||
+                     path == "/api-host/credential" || path == "/api-host/account");
+                // #1338: the composed public routes, by exact method and path.
+                if (!internal && !transport->public_route(request->methodString(), path))
                     return refusal;
                 for (const auto *name : {"upgrade", "content-encoding", "transfer-encoding", "te",
                                          "trailer", "expect"})
@@ -508,10 +546,11 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         if (framework_.joinable())
             std::terminate(); // no fabricated shutdown for an unreturned owner
     }
-    void configure(std::shared_ptr<const native_ws::ElapsedSource> source,
-                   const Limits &l) override {
+    void configure(std::shared_ptr<const native_ws::ElapsedSource> source, const Limits &l,
+                   const std::vector<PublicRoute> &public_routes) override {
         elapsed_ = std::move(source);
         limits_ = l;
+        public_routes_ = public_routes;
     }
     // Kept for the IO0 Foundation relay, which lands with the producer slice.
     void bind_fatal(detail::FatalRelay relay) noexcept override { fatal_relay_ = relay; }
@@ -547,11 +586,15 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                               5000,
                               5000,
                               10};
-            const std::array<bh::Route, 4> routes{
-                {{"POST", "/api-host/diagnostic", limits_.envelope_bytes, 0, 0},
-                 {"POST", "/api-host/installation", limits_.envelope_bytes, 0, 0},
-                 {"POST", "/api-host/credential", limits_.envelope_bytes, 0, 0},
-                 {"POST", "/api-host/account", limits_.envelope_bytes, 0, 0}}};
+            // The four internal POST paths, then the composed public routes (#1338); the
+            // foundation copies them and refuses more than its route cap or target pool.
+            std::vector<bh::Route> routes{
+                {"POST", "/api-host/diagnostic", limits_.envelope_bytes, 0, 0},
+                {"POST", "/api-host/installation", limits_.envelope_bytes, 0, 0},
+                {"POST", "/api-host/credential", limits_.envelope_bytes, 0, 0},
+                {"POST", "/api-host/account", limits_.envelope_bytes, 0, 0}};
+            for (const auto &r : public_routes_)
+                routes.push_back({r.method, r.target, limits_.envelope_bytes, 0, 0});
             auto foundation =
                 bh::create(limits, routes, {"/api-host/ws", opened, message, closed}, elapsed_,
                            {this, connected, request, ready, ended, removed, drained, nullptr});

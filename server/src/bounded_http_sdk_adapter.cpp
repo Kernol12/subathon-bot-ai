@@ -107,9 +107,12 @@ struct Core final : io::Producer, sdk::Sink {
     ingress::Fence fence{}; // SESSION-010 S3: private request-start fence, cold only
     U64 connection_counter{}, http_listener_id{};
     Observation observation{};
-    std::array<Route, 8> routes{};
-    std::array<std::array<char, 16>, 8> methods{};
-    std::array<std::array<char, 2048>, 8> targets{};
+    // R4 correction 21 (§3, #1338): at most 24 routes, every target in one shared 4096-byte
+    // pool. Storage only: the match loop compares the same Route views as before.
+    static constexpr std::size_t max_routes = 24, target_pool = 4096;
+    std::array<Route, max_routes> routes{};
+    std::array<std::array<char, 16>, max_routes> methods{};
+    std::array<char, target_pool> targets{};
     std::array<char, 128> native_target{};
     std::size_t route_count{};
     std::unique_ptr<std::byte, MetaDelete> metadata;
@@ -1368,6 +1371,92 @@ Result<Done> Request::visit(void *owner, void (*visitor)(void *, RequestView)) c
     }
     return Done{};
 }
+namespace {
+// R4 correction 21 (§5, #1338): the public reply profile. The plain profile is status 200
+// with no header flag and no correlation; it keeps the SDK hook. Every other ReplySize gets
+// this first-party head from fixed literals; only the checked correlation is copied.
+bool plain_profile(const ReplySize &size) noexcept {
+    const auto &h = size.headers;
+    return size.status == 200 && !h.no_store && !h.json && !h.html && !h.nosniff && !h.upgrade &&
+           size.correlation.empty();
+}
+// The closed status set and its status lines; empty outside the set.
+std::string_view public_status_line(std::uint16_t status) noexcept {
+    switch (status) {
+    case 200:
+        return "HTTP/1.1 200 OK\r\n";
+    case 400:
+        return "HTTP/1.1 400 Bad Request\r\n";
+    case 403:
+        return "HTTP/1.1 403 Forbidden\r\n";
+    case 406:
+        return "HTTP/1.1 406 Not Acceptable\r\n";
+    case 409:
+        return "HTTP/1.1 409 Conflict\r\n";
+    case 413:
+        return "HTTP/1.1 413 Payload Too Large\r\n";
+    case 415:
+        return "HTTP/1.1 415 Unsupported Media Type\r\n";
+    case 422:
+        return "HTTP/1.1 422 Unprocessable Content\r\n";
+    case 431:
+        return "HTTP/1.1 431 Request Header Fields Too Large\r\n";
+    case 503:
+        return "HTTP/1.1 503 Service Unavailable\r\n";
+    default:
+        return {};
+    }
+}
+// reference-http-v1 §1: even lowercase hex, 2..512 characters.
+bool valid_correlation(std::string_view value) noexcept {
+    return value.size() >= 2 && value.size() <= 512 && value.size() % 2 == 0 &&
+           std::all_of(value.begin(), value.end(),
+                       [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+// Writes the public head (status line, framing, connection, the closed table in its fixed
+// order, CRLF) to `out`, or only counts it when `out` is null. Returns the head size, or 0
+// when the ReplySize is outside the profile (status, json with html, or correlation).
+U64 public_head(const ReplySize &size, bool close, std::byte *out) noexcept {
+    const auto status = public_status_line(size.status);
+    const auto &h = size.headers;
+    if (status.empty() || (h.json && h.html) ||
+        (!size.correlation.empty() && !valid_correlation(size.correlation)))
+        return 0;
+    std::array<char, 20> digits{};
+    std::size_t length = 0;
+    U64 value = size.bytes;
+    do
+        digits[digits.size() - ++length] = static_cast<char>('0' + value % 10);
+    while (value /= 10);
+    U64 used = 0;
+    auto put = [&](std::string_view text) {
+        if (out)
+            std::memcpy(out + used, text.data(), text.size());
+        used += text.size();
+    };
+    put(status);
+    put("Content-Length: ");
+    put({digits.data() + digits.size() - length, length});
+    put(close ? "\r\nConnection: close\r\n" : "\r\nConnection: keep-alive\r\n");
+    if (h.no_store)
+        put("Cache-Control: no-store\r\n");
+    if (h.json)
+        put("Content-Type: application/json\r\n");
+    if (h.html)
+        put("Content-Type: text/html; charset=utf-8\r\n");
+    if (h.nosniff)
+        put("X-Content-Type-Options: nosniff\r\n");
+    if (h.upgrade)
+        put("X-Subathon-Upgrade: compatible-client-or-server\r\n");
+    if (!size.correlation.empty()) {
+        put("X-Subathon-Correlation-Id: ");
+        put(size.correlation);
+        put("\r\n");
+    }
+    put("\r\n");
+    return used;
+}
+} // namespace
 Result<Reply> Request::reserve_reply(ReplySize size) noexcept {
     if (auto e = state_guard(state_.get()); e != Error::unavailable)
         return e;
@@ -1377,7 +1466,12 @@ Result<Reply> Request::reserve_reply(ReplySize size) noexcept {
         return Error::reentrant;
     if (p.reserved)
         return Error::already_replied;
-    if (size.status != 200 || size.bytes > c.limits.reply_bytes)
+    // Correction 21: every value check precedes the reservation; a refusal reserves, renders
+    // and writes nothing and keeps the response right.
+    const bool plain = plain_profile(size);
+    const U64 head = plain ? 0 : public_head(size, p.close_reply || size.close, nullptr);
+    if (size.bytes > c.limits.reply_bytes ||
+        (!plain && (!head || head + size.bytes > c.limits.reply_bytes + 128)))
         return Error::invalid_size;
     if (!c.guard(p))
         return p.end == End::expired ? Error::expired : Error::revoked;
@@ -1391,9 +1485,12 @@ Result<Reply> Request::reserve_reply(ReplySize size) noexcept {
             c.observation.current.output_capacity += c.limits.reply_bytes + 128;
             c.observation.current.metadata_charge += 128;
             c.peaks();
-            p.header_size = sdk::Runtime::render_reply(
-                {c.output_data(i), static_cast<std::size_t>(c.limits.reply_bytes + 128)},
-                size.status, size.bytes, p.close_reply);
+            p.header_size =
+                plain
+                    ? sdk::Runtime::render_reply(
+                          {c.output_data(i), static_cast<std::size_t>(c.limits.reply_bytes + 128)},
+                          size.status, size.bytes, p.close_reply)
+                    : public_head(size, p.close_reply, c.output_data(i));
             if (!p.header_size) {
                 c.terminate(p, End::cancelled);
                 return Error::invalid_state;
@@ -1762,7 +1859,7 @@ Result<std::unique_ptr<Foundation>> create(Limits l, std::span<const Route> rout
     if (l.peers > static_cast<U64>(INT_MAX) - 8 || plan.mapped > static_cast<U64>(PTRDIFF_MAX) ||
         l.body_bytes > static_cast<U64>(SSIZE_MAX) || l.reply_bytes > static_cast<U64>(SSIZE_MAX))
         return Error::invalid_config;
-    if (!source || routes.empty() || routes.size() > 8 || native.target.empty() ||
+    if (!source || routes.empty() || routes.size() > Core::max_routes || native.target.empty() ||
         native.target.size() > 128 || !valid_target(native.target) || !cb.connected ||
         !cb.request || !cb.ready || !cb.ended || !cb.removed || !cb.stop_drained)
         return Error::invalid_config;
@@ -1775,10 +1872,15 @@ Result<std::unique_ptr<Foundation>> create(Limits l, std::span<const Route> rout
         return Error::invalid_config;
     if (!std::holds_alternative<Tick>(source->sample()))
         return Error::elapsed_unavailable;
-    for (auto r : routes)
+    std::size_t pool = 0; // at most 24 x 2048, no overflow
+    for (auto r : routes) {
         if (!token(r.method) || r.method.size() > 16 || !valid_target(r.target) ||
             r.target.size() > 2048 || r.body_ceiling > l.body_bytes)
             return Error::invalid_config;
+        pool += r.target.size();
+    }
+    if (pool > Core::target_pool)
+        return Error::invalid_config;
     try {
         auto c = std::make_unique<Core>(l, plan, std::move(source), cb, native);
         c->mapped = plan.mapped;
@@ -1806,12 +1908,14 @@ Result<std::unique_ptr<Foundation>> create(Limits l, std::span<const Route> rout
         for (U64 i = 0; i < l.input_slots + l.output_slots; ++i)
             new (meta + l.peers * metadata_stride + i * 128) PoolSlot;
         c->route_count = routes.size();
-        for (std::size_t i = 0; i < routes.size(); ++i) {
+        for (std::size_t i = 0, used = 0; i < routes.size(); ++i) {
             auto r = routes[i];
+            char *target = c->targets.data() + used;
             std::memcpy(c->methods[i].data(), r.method.data(), r.method.size());
-            std::memcpy(c->targets[i].data(), r.target.data(), r.target.size());
+            std::memcpy(target, r.target.data(), r.target.size());
+            used += r.target.size();
             c->routes[i] = {{c->methods[i].data(), r.method.size()},
-                            {c->targets[i].data(), r.target.size()},
+                            {target, r.target.size()},
                             r.body_ceiling,
                             r.header_semantic_ceiling,
                             r.total_semantic_ceiling};
