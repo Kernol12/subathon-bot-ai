@@ -24,6 +24,9 @@ class PublicPollingTests final : public QObject {
     void sharedSpacingAndClockBasis();
     void B10_roundLimitsAndUnqualifiedCurrency();
     void B11_dateWaitRequiresReceiptUtc();
+    void B11_elapsedLeapSecond_data();
+    void B11_elapsedLeapSecond();
+    void B11_leapSecondEvidence();
     void routeFailuresAndCancellation();
     void B12_passiveReportAndSuppliedGap();
 };
@@ -501,6 +504,61 @@ void PublicPollingTests::B11_dateWaitRequiresReceiptUtc() {
     QVERIFY(p.state.detail.provider_wait_ms == 120000 && p.state.detail.retry_at_ms == 120010);
     QVERIFY(blocked(p.next(detail("r2"), 120009), DispatchRefusal::not_due));
     QVERIFY(p.dispatch(detail("r2"), 120010));
+}
+
+void PublicPollingTests::B11_elapsedLeapSecond_data() {
+    QTest::addColumn<QByteArray>("date");
+    QTest::addColumn<qint64>("receipt");
+    QTest::newRow("imf") << QByteArray("Sat, 31 Dec 2016 23:59:60 GMT") << 1767225600000LL;
+    QTest::newRow("rfc850") << QByteArray("Saturday, 31-Dec-16 23:59:60 GMT") << 1767225600000LL;
+    QTest::newRow("asctime") << QByteArray("Sat Dec 31 23:59:60 2016") << 1767225600000LL;
+    // At 2066-12-31 23:59:59.999 UTC, 2116's :60 would be over 50 years ahead.
+    QTest::newRow("rfc850-century")
+        << QByteArray("Saturday, 31-Dec-16 23:59:60 GMT") << 3061065599999LL;
+}
+
+void PublicPollingTests::B11_elapsedLeapSecond() {
+    QFETCH(QByteArray, date);
+    QFETCH(qint64, receipt);
+    Poll p;
+    QVERIFY(p.dispatch(detail("r1"), 0));
+    const PublicFrame busy{503, {{"Retry-After", date.toStdString()}}, "", 0};
+    QVERIFY(refused(p.finish(busy, 10, receipt), Failure::unavailable));
+    auto manual = opinions("manual");
+    manual.intent = Intent::manual;
+    const auto early = p.next(manual, 60009);
+    QVERIFY(p.dispatch(detail("r2"), 60010));
+    QVERIFY(blocked(early, DispatchRefusal::not_due));
+    QVERIFY(p.state.detail.provider_wait_ms == 0 && p.state.detail.retry_at_ms == 60010);
+}
+
+void PublicPollingTests::B11_leapSecondEvidence() {
+    const PublicFrame limited{429, {{"Retry-After", "Sat, 31 Dec 2016 23:59:60 GMT"}}, "", 0};
+    constexpr std::int64_t midnight = 1483228800000; // 2017-01-01 00:00:00 UTC
+    Poll p;
+    QVERIFY(p.dispatch(opinions("p1"), 0));
+    auto manual = detail("manual");
+    manual.intent = Intent::manual;
+    for (const auto utc : {std::optional<std::int64_t>{}, std::optional{midnight - 1}}) {
+        Poll uncertain = p;
+        QVERIFY(refused(uncertain.finish(limited, 10, utc), Failure::limited));
+        QVERIFY(blocked(uncertain.next(manual, 60010), DispatchRefusal::elapsed_unavailable));
+    }
+    Poll missing = p;
+    QVERIFY(refused(complete_public_poll(missing.state, missing.receive(limited, {}, midnight)),
+                    Failure::limited));
+    QVERIFY(blocked(missing.next(manual, 60010), DispatchRefusal::elapsed_unavailable));
+
+    Poll malformed = p;
+    const PublicFrame invalid{429, {{"Retry-After", "Sat, 31 Dec 2016 23:59:61 GMT"}}, "", 0};
+    QVERIFY(refused(malformed.finish(invalid, 10, midnight), Failure::limited));
+    QVERIFY(!malformed.state.opinions.provider_wait_ms);
+    QVERIFY(malformed.dispatch(manual, 60010));
+
+    QVERIFY(refused(p.finish(limited, 10, midnight), Failure::limited));
+    QVERIFY(p.state.opinions.provider_wait_ms == 0);
+    QVERIFY(blocked(p.next(detail("due"), 60009), DispatchRefusal::not_due));
+    QVERIFY(p.dispatch(manual, 60010));
 }
 
 void PublicPollingTests::routeFailuresAndCancellation() {
